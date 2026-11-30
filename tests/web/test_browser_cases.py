@@ -151,10 +151,10 @@ def test_a_case_is_created_with_each_environment_the_engine_knows(page, server, 
 def test_a_case_without_a_name_is_refused(page):
     _cases_tab(page)
     page.click('#cases-view [data-act="new-case"]')
-    page.click("#case-confirm")
-    page.wait_for_function(
-        "document.getElementById('status').innerText.includes('name is required')"
-    )
+    dialog = page.get_by_role("dialog", name="New case")
+    dialog.get_by_role("button", name="Create").click()
+    assert dialog.get_by_role("alert").inner_text() == "A name is required"
+    assert dialog.get_by_role("textbox", name="Name").evaluate("field => field.matches(':focus')")
 
 
 def test_edit_changes_the_name_the_description_the_environment_and_the_status(page, server):

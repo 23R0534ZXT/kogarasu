@@ -73,8 +73,8 @@
     <div class="menu" data-for="view">
       <div class="item" data-act="group-column">Group by…</div>
       <div class="item" data-act="summaries">Group summaries and order…</div>
-      <div class="item" data-act="expand-groups">Expand every group</div>
-      <div class="item" data-act="collapse-groups">Collapse every group</div>
+      <div class="item" data-act="expand-groups">Expand every group<span class="key">Ctrl+M in grid</span></div>
+      <div class="item" data-act="collapse-groups">Collapse every group<span class="key">Ctrl+K in grid</span></div>
       <div class="item" data-act="columns">Columns…</div>
       <div class="item" data-act="row-height">Row height…</div>
       <div class="item" data-act="reset-widths">Reset the widths</div>
@@ -399,14 +399,14 @@
       </div>
 
       <div id="actions-view" role="tabpanel" aria-labelledby="tab-actions" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
-        <div class="subtabs">
-          <div class="subtab active" data-sub="actions">Actions</div>
-          <div class="subtab" data-sub="indicators">Indicators</div>
-          <div class="subtab" data-sub="entities">Machines &amp; accounts</div>
-          <div class="subtab" data-sub="tracking">Investigation log</div>
+        <div class="subtabs" id="tracking-tabs" role="tablist" aria-label="Actions &amp; tracking views">
+          <button type="button" class="subtab active" data-sub="actions" id="subtab-actions" role="tab" aria-controls="sub-actions" aria-selected="true" tabindex="0">Actions</button>
+          <button type="button" class="subtab" data-sub="indicators" id="subtab-indicators" role="tab" aria-controls="sub-indicators" aria-selected="false" tabindex="-1">Indicators</button>
+          <button type="button" class="subtab" data-sub="entities" id="subtab-entities" role="tab" aria-controls="sub-entities" aria-selected="false" tabindex="-1">Machines &amp; accounts</button>
+          <button type="button" class="subtab" data-sub="tracking" id="subtab-tracking" role="tab" aria-controls="sub-tracking" aria-selected="false" tabindex="-1">Investigation log</button>
         </div>
 
-        <div class="subview investigation-view" id="sub-tracking" style="display:none">
+        <div class="subview investigation-view" id="sub-tracking" role="tabpanel" aria-labelledby="subtab-tracking" style="display:none">
           <div class="filterbar">
             <label>Tags <select id="tracking-tags" multiple size="3" aria-label="Filter by tags"></select></label>
             <label><input type="checkbox" id="tracking-fp"> False positives</label>
@@ -426,7 +426,7 @@
           <details open><summary>Connection graph</summary><div id="tracking-network"></div></details>
           <details><summary>Observed sequence by machine</summary><div id="tracking-sequences"></div></details>
         </div>
-        <div class="subview" id="sub-actions" style="display:flex;flex-direction:column;flex:1;min-height:0">
+        <div class="subview" id="sub-actions" role="tabpanel" aria-labelledby="subtab-actions" style="display:flex;flex-direction:column;flex:1;min-height:0">
           <div class="panel-title">
             <h2>Actions and tracking</h2>
             <p>One action per row. The date, priority, status, type, person and details are stored in the case.</p>
@@ -489,7 +489,7 @@
           <div class="pager"><div class="info" id="action-summary"></div></div>
         </div>
 
-        <div class="subview" id="sub-indicators" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div class="subview" id="sub-indicators" role="tabpanel" aria-labelledby="subtab-indicators" style="display:none;flex-direction:column;flex:1;min-height:0">
           <div class="filterbar">
             <textarea id="indicator-values" rows="2"
               placeholder="One indicator, or a pasted list — one per line"></textarea>
@@ -510,7 +510,7 @@
           </div>
         </div>
 
-        <div class="subview" id="sub-entities" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div class="subview" id="sub-entities" role="tabpanel" aria-labelledby="subtab-entities" style="display:none;flex-direction:column;flex:1;min-height:0">
           <div class="filterbar">
             <select class="select" id="entity-kind">
               <option value="machine">machine</option>
@@ -587,8 +587,8 @@
         </div>
         <div class="filterbar">
           <button class="btn" id="ioc-all-iocs" title="Show the details of every indicator again">All IOCs</button>
-          <button class="btn" id="ioc-prev">Previous</button>
-          <button class="btn" id="ioc-next">Next</button>
+          <button class="btn" id="ioc-prev" disabled>Previous</button>
+          <button class="btn" id="ioc-next" disabled>Next</button>
           <button class="btn" data-act="ioc-export-matches">Export the matches</button>
           <button class="btn" data-act="ioc-export-summary">Export the summary</button>
           <div class="grow"></div>
@@ -872,6 +872,16 @@
       <button class="btn" data-act="preview-import" id="preview-import" disabled>Import</button>
       <button class="btn" data-act="settings-close">Cancel</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="collected-preview-modal">
+  <div class="dialog" style="width:min(920px,94vw)">
+    <h3>Preview of a collected file</h3>
+    <div class="body">
+      <div id="collected-preview-body" class="preview-body"></div>
+    </div>
+    <div class="foot"><button class="btn" data-act="settings-close" data-initial-focus>Close</button></div>
   </div>
 </div>
 
@@ -1508,7 +1518,7 @@
   <div class="dialog" style="width:min(1040px,94vw)">
     <h3>Import verification and diagnostics</h3>
     <div class="body">
-      <div class="row">
+      <div class="row coverage-toolbar">
         <label for="coverage-profile">Expected families</label>
         <select id="coverage-profile">
           <option value="observed">Only what was observed</option>
@@ -1520,9 +1530,10 @@
         <label><input type="checkbox" id="coverage-hashes"> Recheck the SHA-256</label>
         <label><input type="checkbox" id="coverage-deep" checked> Empty columns and identifiers</label>
         <button class="btn" id="coverage-run">Check the coverage</button>
-        <div class="grow"></div>
-        <button class="btn" id="coverage-export-json">Export JSON</button>
-        <button class="btn" id="coverage-export-csv">Export CSV</button>
+        <div class="coverage-exports">
+          <button class="btn" id="coverage-export-json">Export JSON</button>
+          <button class="btn" id="coverage-export-csv">Export CSV</button>
+        </div>
       </div>
       <div class="row">
         <select id="coverage-level" aria-label="Coverage severity">
@@ -1789,7 +1800,8 @@
   <div class="dialog">
     <h3 id="case-modal-title">New case</h3>
     <div class="body">
-      <div class="row"><label for="case-name">Name</label><input id="case-name"></div>
+      <div class="row"><label for="case-name">Name</label><input id="case-name" aria-required="true" aria-describedby="case-name-error"></div>
+      <div id="case-name-error" role="alert"></div>
       <div class="row"><label for="case-description">Description</label><textarea id="case-description" rows="3"></textarea></div>
       <div class="row"><label for="case-environment">Environment</label>
         <select id="case-environment">

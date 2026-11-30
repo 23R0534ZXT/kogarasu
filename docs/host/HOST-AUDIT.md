@@ -42,7 +42,7 @@ Legend: **yes** = the Host does it, **partial** = it does part of it, **no** = m
 | Domain | Desktop screens and commands | Host |
 | --- | --- | --- |
 | Window, menus, tabs | 9 tabs, 6 menus, status bar, toolbar | **yes** |
-| Command palette | "Commandes" (a keyboard launcher over every command) | **yes** — Commands… (Ctrl+K): every command the window offers, filtered and run |
+| Command palette | "Commandes" (a keyboard launcher over every command) | **yes** — Commands… opens the palette. Ctrl+K opens it outside the grouped evidence grid |
 | Messages | "Messages" (the application's own log) | **yes** — View > Messages: every line the status bar showed, newest first |
 | Open analyses | "Analyses ouvertes…" (list, close, reorder) | **yes** — Analysis > Open analyses: open, close, reorder the tabs and keep the order |
 | Open analyses — closed | a closed tab stays in the case and opens again | **yes** — the tree lists "Closed (kept in the case)"; the session keeps it in its own `closed` list, as the desktop does, and an import never drops it |
@@ -58,7 +58,7 @@ Legend: **yes** = the Host does it, **partial** = it does part of it, **no** = m
 | Grid — sorting | one column, multi-column, **a priority dialog** | **yes** — Sort priority (add, reorder, remove, direction), on top of shift-click |
 | Grid — filters | per column with operators, advanced ET/OU/NON | **yes** |
 | Grid — relative dates | "Filtrer une date…", "Ajouter une condition de date relative" | **yes** — Filter a date: the core's 25 named windows, or one day / month / year, added to the advanced filter |
-| Grid — grouping | by column, date intervals, drill-down | **yes** |
+| Grid — grouping | by column, date intervals, inline branches | **yes** — open sibling branches together, or focus one branch through its dedicated button |
 | Grid — group summaries | "Résumés et tri des groupes" | **yes** — up to 16 aggregates beside each group, and the groups ordered by count, value or a summary |
 | Grid — bookmarks, notes | row marks, row notes, cell notes, on a selection | **yes** |
 | Grid — colour rules | local rules, from a cell, the value chart and its statistics | **yes** — colours, text colour, bold, row or cell target, the value chart, and the statistics (most and least frequent, duplicates, values seen once, above or below the average) resolved on the server |
@@ -117,13 +117,14 @@ finishes first.
 | Detach, dock, presets, splash | a browser tab has no window manager |
 | Destruction photo attachments | `case_destruction.destroy_case` — the core the Host calls — takes no attachments today; the desktop's own dialog fingerprints them separately. Wiring them means changing the shared core, which is a task of its own, not a display gap |
 
-Two more structural differences are worth naming, because they are visible without
-being missing features:
+In the Analyses grid, the disclosure beside each group expands or collapses that
+branch and keeps its siblings visible. The group count covers all matching
+evidence, including rows on other pages. Ctrl+M expands every group and Ctrl+K
+collapses every group when the grouped grid has focus. The EZTools manual illustrates
+two open Channel groups alongside closed siblings. [Timeline Explorer manual, Groups](https://github.com/EZToolsManuals/EZToolsManuals/blob/main/manuscript/timelineexplorer.txt#L78-L110)
 
-- the grouped grid **drills down** (Root / a group / back) instead of expanding its
-  groups inline: the same groups are reachable, one level per page;
-- the graph is drawn by the server and read in the window: the nodes are not dragged
-  or zoomed like the desktop's canvas.
+The investigation graph uses a server-rendered diagram. Node dragging and canvas zoom
+remain desktop interactions.
 
 ### What the catch-up added, in the order it was done
 

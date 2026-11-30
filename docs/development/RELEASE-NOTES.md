@@ -1,3 +1,38 @@
+# Kogarasu 0.15.3 — Nested groups and investigation workflow fixes
+
+## Review grouped evidence
+
+Drag column headers into the grouping bar and open several branches in the same
+analysis grid, as in Timeline Explorer. Use **Ctrl+M** and **Ctrl+K** in the focused
+grouped grid to expand or collapse groups. Collapsing an individual branch leaves
+its neighbours open. Switching analysis layouts preserves calculated columns, and
+**Go to…** selects the requested position when the grid contains ISO timestamps.
+
+## Manage cases and imports
+
+Create a separate Driver case from an open workspace. The Driver refuses to open or
+erase a volume that contains another case, and the erasure receipt stays visible
+after the catalogue refreshes. Standalone Host handles portable imports and storage
+archives. Collected-file previews are read-only. Coverage reports now include disk
+inventories and keep their source references when reopened. Older cases with Excel
+sources can still be exported and restored from portable files.
+
+## Investigate and report
+
+Timeline distinguishes sources that share a file name, and grouped IOC results
+stop at the last page. Cross-case action commands target the selected case and
+action, even when a portable import reuses action identifiers. CSV exports follow
+the active scope and filters and report incomplete cross-case reads.
+
+Hayabusa findings, the attack graph and client reports use the last completed
+result for each collection. Stopping or failing a new run preserves the previous
+result and shows the job outcome. Graph badges open their own evidence links, and
+the case library, name validation, palettes and clipboard controls reflect their
+current state.
+
+The desktop browser recipe includes import, evidence integrity, Driver and
+multi-level grouping checks. [Qualification report and screenshots](https://github.com/23R0534ZXT/kogarasu/blob/v0.15.3/docs/validation/reports/20261130-release-audit/README.md)
+
 # Kogarasu 0.15.2 — Evidence review and investigation follow-up
 
 - Use **Go to…** in Analyses to jump to a result in the current sort and filters, or

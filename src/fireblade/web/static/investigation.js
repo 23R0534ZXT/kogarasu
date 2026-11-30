@@ -347,7 +347,7 @@ let hypothesisView = null;
 
 async function openHypotheses() {
   const id = state.openCase?.id;
-  if (!id) return;
+  if (!id) { say("Open a case first", true, "actions"); return; }
   const view = { id, items: [], observations: new Map(), draft: null };
   hypothesisView = view;
   $("hypotheses-overview").hidden = false;
@@ -518,7 +518,8 @@ document.addEventListener("DOMContentLoaded", () => {
   for (const format of ["xlsx", "docx"]) {
     $(`tracking-${format}`).addEventListener("click", () => {
       const id = state.openCase?.id;
-      if (id) window.location.assign(url(`/api/cases/${id}/tracking/export/${format}?${trackingParams()}`));
+      if (!id) { say("Open a case first", true, "actions"); return; }
+      window.location.assign(url(`/api/cases/${id}/tracking/export/${format}?${trackingParams()}`));
     });
   }
   for (const id of ["tracking-rows", "tracking-network", "tracking-sequences"]) $(id).addEventListener("click", (event) => {
@@ -680,7 +681,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("incident-open").addEventListener("click", async () => {
     const id = state.openCase?.id;
-    if (!id) return;
+    if (!id) { say("Open a case first", true, "actions"); return; }
     try {
       const result = await api(`/api/cases/${id}/incident-context`);
       if (state.openCase?.id !== id) return;

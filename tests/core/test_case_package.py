@@ -93,6 +93,47 @@ def test_changed_source_refuses_export_and_keeps_previous_archive(tmp_path):
         case.close()
 
 
+@pytest.mark.parametrize("release", [False, True], ids=["portable", "archive"])
+def test_legacy_workbook_can_round_trip_through_case_backup(tmp_path, release):
+    from openpyxl import Workbook
+
+    from fireblade.core.case_storage import archive_and_release, restore_archive
+
+    workbook = Workbook()
+    workbook.active.append(["User", "Identifier"])
+    workbook.active.append(["Alice", "000001"])
+    source = tmp_path / "legacy.xlsx"
+    workbook.save(source)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    library = InvestigationLibrary(tmp_path / "cases")
+    data = library.create("Legacy workbook", "")
+    case = Case(library.folder(data["id"]) / "workbook.timeline")
+    try:
+        case.import_excel(source, "Sheet")
+        document = AnalysisSnapshot(str(case.path), dict(case.info, label="Review"), View(), b"")
+    finally:
+        case.close()
+    data = library.save(data["id"], [document], 0, [], None, data["revision"])
+
+    archive = tmp_path / "workbook.fireblade-case"
+    if release:
+        archive_and_release(library, data["id"], archive)
+        assert not Path(document.path).exists()
+        restored = restore_archive(library, data["id"])["case"]
+    else:
+        export_package(library, data, [document], 0, archive, include_sources=True)
+        restored = import_package(library, archive)["case"]
+    snapshots, _ = read_session(library.session_path(restored))
+    reopened = Case(snapshots[0].path)
+    try:
+        assert reopened.info == snapshots[0].source_info
+        assert reopened.info["sha256"] == digest
+        assert reopened.page(View())[0][1:] == ("Alice", "000001")
+    finally:
+        reopened.close()
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == digest
+
+
 def test_import_rejects_tampering_and_publishes_no_case(tmp_path):
     library, data, document, case, source = prepared(tmp_path)
     archive = tmp_path / "good.fireblade-case"

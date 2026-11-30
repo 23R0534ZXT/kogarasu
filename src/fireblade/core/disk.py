@@ -387,8 +387,14 @@ class DiskCollection(Collection):
                     )
             for partition, root in roots:
 
-                def failed(error):
-                    self.disk["errors"].append(str(error))
+                def failed(error, partition=partition):
+                    self.disk["errors"].append(
+                        dict(
+                            partition=partition,
+                            path=str(getattr(error, "filename", None) or ""),
+                            reason=str(error),
+                        )
+                    )
                     on_error(error)
 
                 if self.source_kind == "mounted":
@@ -471,9 +477,17 @@ class DiskCollection(Collection):
                         except Exception as exc:
                             if isinstance(exc, OperationCancelled):
                                 raise
-                            self.disk["errors"].append(str(source) + ": " + str(exc))
+                            self.disk["errors"].append(
+                                dict(partition=partition, path=str(source), reason=str(exc))
+                            )
                             self.report["files"].append(
-                                dict(path=str(source), status="error", tools=[], error=str(exc))
+                                dict(
+                                    path=str(source),
+                                    partition=partition,
+                                    status="error",
+                                    tools=[],
+                                    error=str(exc),
+                                )
                             )
         finally:
             resources.close()

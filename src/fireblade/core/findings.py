@@ -114,6 +114,8 @@ class Group:
     samples: list = field(default_factory=list)  # row ids, at most MAX_SAMPLES
     details: str = ""
     incident: str = ""
+    analysis: int | None = None
+    source: str = ""
 
     @property
     def severity(self):

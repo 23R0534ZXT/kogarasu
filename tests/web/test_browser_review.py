@@ -49,8 +49,12 @@ def test_recmd_batch_exports_can_be_grouped_sorted_and_filtered(tmp_path):
         dialog = page.locator("#recmd-modal")
         review.click()
         dialog.get_by_role("button", name="Group by category → rule → source hive").click()
-        page.locator('#body tr[data-group-depth="0"][data-value="Autoruns"]').click()
-        page.locator('#body tr[data-group-depth="1"][data-value="Run keys"]').click()
+        page.locator('#body tr[data-group-depth="0"][data-value="Autoruns"]').locator(
+            ".group-focus"
+        ).click()
+        page.locator('#body tr[data-group-depth="1"][data-value="Run keys"]').locator(
+            ".group-focus"
+        ).click()
         hives = page.locator('#body tr[data-group-depth="2"]')
         hives.first.wait_for()
         assert sorted(hives.evaluate_all("rows => rows.map(row => row.dataset.value)")) == [
@@ -132,12 +136,12 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.locator("#group-levels [data-group-level='1']").check()
         page.locator("#group-levels [data-group-level='2']").check()
         page.locator("#group-modal [data-act='group-apply']").click()
-        page.locator("#body tr[data-group-depth='0']").first.click()
-        page.locator("#body tr[data-group-depth='1']").first.click()
+        page.locator("#body tr[data-group-depth='0']").first.locator(".group-focus").click()
+        page.locator("#body tr[data-group-depth='1']").first.locator(".group-focus").click()
         page.wait_for_function("state.path.length === 2 && !state.grouped && rowsRequest === null")
         page.click("#grid-group-back")
         page.wait_for_function("state.path.length === 1 && state.grouped && rowsRequest === null")
-        page.locator("#body tr[data-group]").first.click()
+        page.locator("#body tr[data-group]").first.locator(".group-focus").click()
         mark = page.locator("#body .markcell button").first
         mark.click()
         page.get_by_role("button", name="Mark row 1, High").wait_for()
@@ -157,6 +161,21 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.click("#workspace-back")
         page.wait_for_function("state.path.length === 2 && !state.grouped && rowsRequest === null")
         assert mark.inner_text() == "V"
+
+
+def test_an_empty_bookmark_filter_describes_the_view_and_preserves_rows(server):
+    title = "Bookmarks-only empty state"
+    make_case(server, title, "User\nalice\n")
+    with browser_page(server[0], title) as page:
+        row = page.get_by_role("cell", name="alice", exact=True)
+        row.wait_for()
+        toggle = page.get_by_role("button", name="Bookmarks", exact=True)
+        toggle.click()
+        empty = page.locator("#grid-empty")
+        empty.wait_for()
+        assert empty.inner_text() == "No bookmarked rows match this view."
+        toggle.click()
+        row.wait_for()
 
 
 def test_sources_and_family_layout_follow_the_artifact(tmp_path):
@@ -323,3 +342,86 @@ def test_timeline_assumes_a_source_zone_only_for_dates_without_offsets(server):
     assert rows[0]["Assumed_source_timezone"] == ""
     assert rows[1]["Date_UTC"] == "2026-01-02 08:00:00.123456789 UTC"
     assert rows[1]["Assumed_source_timezone"] == "Europe/Paris"
+
+
+def test_expand_two_group_branches_inline_and_collapse_one(server):
+    name = "Independent group branches"
+    make_case(server, name, "Channel,Provider,Message\nSecurity,Audit,first\nSystem,Disk,second\n")
+    with browser_page(server[0], name) as page:
+        page.click("#groupbar [data-act='group-column']")
+        for label in ("Channel", "Provider"):
+            page.locator("#group-levels").get_by_role("checkbox", name=label, exact=True).check()
+        page.click("#group-modal [data-act='group-apply']")
+        body = page.locator("#body")
+        for label in ("Security", "System", "Audit", "Disk"):
+            body.get_by_role("button", name=f"Expand {label}", exact=True).click(timeout=4000)
+            body.get_by_role("button", name=f"Collapse {label}", exact=True).wait_for()
+        assert body.locator("tr[data-row]").count() == 2
+        body.get_by_role("button", name="Collapse Security", exact=True).click()
+        body.get_by_role("button", name="Expand Security", exact=True).wait_for()
+        assert body.get_by_role("button", name="Collapse System", exact=True).is_visible()
+        assert body.locator("tr[data-row]").count() == 1
+        assert "second" in body.locator("tr[data-row]").inner_text()
+        page.wait_for_function("rowsRequest === null")
+        assert page.locator(":focus").get_attribute("aria-label") == "Expand Security"
+        page.keyboard.press("Control+m")
+        body.get_by_role("button", name="Collapse Security", exact=True).wait_for()
+        body.get_by_role("button", name="Collapse System", exact=True).click()
+        body.get_by_role("button", name="Expand System", exact=True).wait_for()
+        assert "first" in body.locator("tr[data-row]").inner_text()
+        page.keyboard.press("Control+k")
+        page.wait_for_function("document.querySelectorAll('#body tr[data-row]').length === 0")
+        assert body.get_by_role("button", name="Expand Security", exact=True).is_visible()
+        assert body.get_by_role("button", name="Expand System", exact=True).is_visible()
+
+
+def test_focused_disclosure_preserves_other_branches_and_allows_stacked_drag(server):
+    name = "Focus and stacked column drag"
+    make_case(server, name, "Channel,Provider\nSecurity,Audit\nSystem,Disk\n")
+    with browser_page(server[0], name) as page:
+        head = page.locator("#head")
+        bar = page.locator("#groupbar")
+        head.get_by_role("columnheader", name="Channel", exact=False).first.drag_to(bar)
+        body = page.locator("#body")
+        body.get_by_role("button", name="Expand Security", exact=True).wait_for()
+        head.get_by_role("columnheader", name="Provider", exact=False).first.drag_to(
+            bar, timeout=4000
+        )
+        page.wait_for_function("state.groups.length === 2 && rowsRequest === null")
+        for open_all in (False, True):
+            body.get_by_role("button", name="Expand Security", exact=True).focus()
+            if open_all:
+                page.keyboard.press("Control+m")
+                body.get_by_role("button", name="Collapse System", exact=True).click()
+                body.get_by_role("button", name="Expand System", exact=True).wait_for()
+            else:
+                body.get_by_role("button", name="Expand Security", exact=True).click()
+                body.get_by_role("button", name="Expand Audit", exact=True).click()
+                body.get_by_role("button", name="Collapse Audit", exact=True).wait_for()
+            body.get_by_role("button", name="Focus Security", exact=True).click()
+            body.get_by_role("button", name="Expand Audit", exact=True).click()
+            body.get_by_role("button", name="Collapse Audit", exact=True).wait_for()
+            assert body.get_by_role("button", name="Expand System", exact=True).is_visible()
+            assert body.locator("tr[data-row]").count() == 1
+            page.keyboard.press("Control+k")
+            body.get_by_role("button", name="Expand Security", exact=True).wait_for()
+
+
+def test_long_branch_selection_and_last_collapsed_page(server):
+    title = "Group header pagination"
+    identifier = make_case(
+        server, title, "Channel,Event\n" + "".join(f"g{i},{i}\n" for i in range(101))
+    )
+    url = f"{server[0]}/api/cases/{identifier}/analyses/0/rows"
+    options = {"group": 0, "limit": 100, "offset": 200, "footer_mode": "always"}
+    long_paths = [["g0"], *[["long path " * 25 + str(i)] for i in range(100)]]
+    opened = httpx.post(url, params=options, json=long_paths)
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["page_total"] == 203
+    collapsed = httpx.post(url, params=options, json=[]).json()
+    assert collapsed["page_total"] == 202 and len(collapsed["outline"]) == 2
+    options["footer_mode"] = "hidden"
+    root = httpx.get(url, params=options).json()
+    assert root["offset"] == 100 and len(root["rows"]) == 1
+    invalid = httpx.post(url, params=options, json=[["g0", "extra"]])
+    assert invalid.status_code == 400 and invalid.json()["detail"] == invalid.json()["error"]

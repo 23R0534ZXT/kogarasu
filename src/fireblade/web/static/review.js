@@ -280,13 +280,14 @@ function rememberReviewPlace() {
     tab, caseId: state.openCase?.id, analysis: state.analysis, offset: state.offset,
     analysisPath: currentAnalysis()?.path,
     scrollTop: $("gridbody").scrollTop, scrollLeft: $("gridbody").scrollLeft,
-    path: [...state.path], expandAll: state.expandAll,
+    path: [...state.path], expandAll: state.expandAll, branches: [...state.groupBranches],
     parents: structuredClone(gridGroupPositions),
     view: structuredClone(currentViewFields()),
     sub: $("actions-view").querySelector(".subtab.active")?.dataset.sub,
   };
   const previous = reviewHistory.at(-1);
   if (previous && ["tab", "caseId", "analysis", "offset", "sub"].every(key => previous[key] === place[key])
+    && place.expandAll === previous.expandAll && JSON.stringify(place.branches) === JSON.stringify(previous.branches)
     && JSON.stringify(place.path) === JSON.stringify(previous.path)
     && JSON.stringify(place.view) === JSON.stringify(previous.view)) return;
   reviewHistory.push(place);
@@ -312,6 +313,7 @@ async function reviewBack() {
       resetAnalysisQuery();
       applyViewFields(place.view);
       state.expandAll = place.expandAll;
+      state.groupBranches = new Set(place.branches);
       state.path = place.path;
       for (const [key, offset] of place.parents) gridGroupPositions.set(key, offset);
       state.offset = place.offset;
@@ -491,6 +493,7 @@ function openRecmdReview() {
 }
 
 function reloadRecmdView() {
+  state.groupBranches.clear();
   state.expandAll = false;
   state.path = [];
   gridGroupPositions.clear();
@@ -1078,7 +1081,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique" }],
     "imports-rows": [null, { 0: "Status", 1: "File", 2: "Reader", 3: "Reason" }],
     "tracking-rows": [null, { 2: "Machine and source", 3: "Tags", 4: "Level, confidence and verdict" }],
-    "action-rows": [null, { 1: "Status", 2: "Priority", 3: "Owner" }],
+    "action-rows": [null, { 2: "Priority", 3: "Status", 5: "Owner" }],
     "indicator-rows": [null, { 0: "Type", 3: "Status" }],
     "entity-rows": [null, { 0: "Kind", 2: "Hostname" }],
     "ioc-list-rows": [null, { 0: "Type", 3: "Label" }],

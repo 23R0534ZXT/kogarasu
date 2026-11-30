@@ -37,7 +37,8 @@ def _item(group, analysis):
         "start": group.start.isoformat() if group.start else None,
         "end": group.end.isoformat() if group.end else None,
         "count": int(group.count),
-        "analysis": analysis,
+        "analysis": group.analysis if group.source else analysis,
+        "source": group.source,
         "rows": [int(row) for row in list(group.samples)[:MAX_ROWS]],
         "rows_total": len(group.samples),
     }
@@ -74,6 +75,8 @@ def _where(source):
             f"the alert analysis “{source.get('label') or 'Hayabusa alerts'}” of this case "
             f"(its {source.get('rows', 0)} row(s) are the detection engine's own output)"
         )
+    if source.get("label"):
+        return source["label"]
     return f"the detection output file {source.get('file') or 'hayabusa.csv'}"
 
 

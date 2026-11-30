@@ -93,6 +93,14 @@ the Docker socket, which grants control of the host Docker daemon. Only the driv
 the socket. Each case container sees its own case volume. The driver writes destruction
 certificates outside those volumes.
 
+The **New case** action in an open case workspace creates and opens a separate driver
+case. **Archive** changes its status in the library. Use standalone Host to import a
+portable case, or to archive and free space and later restore that archive.
+
+The driver refuses to open or erase a volume that contains another case directory,
+even when that directory’s manifest is unreadable. Preserve the volume at the path
+in the message and recover those cases before retrying.
+
 ```mermaid
 flowchart LR
     B[Browser] --> D[Driver]

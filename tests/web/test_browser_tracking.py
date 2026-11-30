@@ -294,6 +294,27 @@ def test_indicators_are_recognised_by_kind(page):
 # -- the hunt window ---------------------------------------------------------------------------
 
 
+def test_ioc_pager_disables_unavailable_pages_for_matches_and_groups(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("tab", name="IOC hunting").click()
+    page.locator("#ioc-input").fill("10.0.0.1")
+    page.get_by_role("button", name="Hunt", exact=True).click()
+    expect(page.locator("#ioc-status")).to_have_text("1–12 / 12 details", timeout=60000)
+
+    previous = page.get_by_role("button", name="Previous", exact=True)
+    next_page = page.get_by_role("button", name="Next", exact=True)
+    expect(previous).to_be_disabled()
+    expect(next_page).to_be_disabled()
+
+    page.get_by_role("button", name="Group matches…").click()
+    page.get_by_role("checkbox", name="IOC", exact=True).check()
+    page.get_by_role("button", name="Apply grouping").click()
+    expect(page.locator("#ioc-status")).to_have_text("1 group(s) of stored matches")
+    expect(previous).to_be_disabled()
+    expect(next_page).to_be_disabled()
+
+
 def test_an_indicator_list_is_read_from_a_text_file(page, tmp_path):
     listing = tmp_path / "iocs.txt"
     listing.write_text("10.0.0.2\n10.0.0.4\nnot an indicator\n10.0.0.2\n")

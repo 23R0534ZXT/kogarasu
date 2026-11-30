@@ -11,7 +11,7 @@ from contextlib import suppress
 from itertools import count
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -204,9 +204,10 @@ def create_app(
     plugins_root: str | Path | None = None,
 ) -> FastAPI:
     library = Library(root, tools_root=tools_root, plugins_root=plugins_root)
+    edition = os.environ.get("FIREBLADE_EDITION", "host")
     # One check per process, cached for hours: the page asks once, the registry is not
     # polled, and a failure is reported as a failure.
-    updates = Checker(version or "0", os.environ.get("FIREBLADE_EDITION", "host"))
+    updates = Checker(version or "0", edition)
     app = FastAPI(
         title="Kogarasu Host",
         version=version or "0",
@@ -245,8 +246,16 @@ def create_app(
     def cases():
         return library.cases()
 
+    def require_case_library():
+        if edition == "case":
+            raise HTTPException(
+                status_code=409,
+                detail="Create cases in the driver library. Portable import and case storage archives are available in standalone Host.",
+            )
+
     @app.post("/api/cases")
     def create_case(payload: dict):
+        require_case_library()
         payload = payload or {}
         try:
             return library.create_case(
@@ -807,6 +816,7 @@ def create_app(
 
     @app.post("/api/cases/{identifier}/archive")
     def archive_case(identifier: str):
+        require_case_library()
         try:
             return library.archive_case(identifier)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
@@ -815,6 +825,7 @@ def create_app(
 
     @app.post("/api/cases/{identifier}/restore")
     def restore_case(identifier: str):
+        require_case_library()
         try:
             return library.restore_case(identifier)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
@@ -855,6 +866,7 @@ def create_app(
 
     @app.post("/api/cases/import-package")
     def import_package(file: UploadFile = File(...)):
+        require_case_library()
         name = Path(file.filename or "case.fireblade").name
         if not name.endswith(".fireblade"):
             raise HTTPException(
@@ -1649,6 +1661,7 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
+    @app.post("/api/cases/{identifier}/analyses/{index}/rows")
     @app.get("/api/cases/{identifier}/analyses/{index}/rows")
     def rows(
         identifier: str,
@@ -1664,6 +1677,7 @@ def create_app(
         path: list[str] = Query(default=[]),
         group_path: str = "",
         expanded: bool = False,
+        branches: list[list[str | None]] | None = Body(default=None),
         sortkey: list[str] = Query(default=[]),
         interval: str = "",
         expression_json: str = "",
@@ -1708,6 +1722,7 @@ def create_app(
             groups=group,
             path=path,
             expanded=expanded,
+            branches=branches,
             sorts=sorts,
             interval=interval,
             expression=expression,

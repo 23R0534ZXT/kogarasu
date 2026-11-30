@@ -8,6 +8,7 @@ writes it, so a route cannot drift into a decorated stub without a red test.
 
 import csv
 import hashlib
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -72,6 +73,22 @@ def test_health_and_settings_expose_what_the_instance_runs(service):
     assert payload["readers"], "the reader inventory must never be empty"
     assert "auto" in payload["csv_encodings"]
     assert ";" in payload["csv_delimiters"]
+
+
+def test_go_to_position_is_preserved_when_dates_are_formatted(service):
+    from fireblade.core.sessions import read_session
+
+    library, identifier = service
+    data = library.library.read(identifier)
+    documents, active = read_session(library.library.session_path(data))
+    documents[0].view.timestamp_columns = [0]
+    library.library.save(identifier, documents, active, [], None, data["revision"])
+
+    payload = library.rows(identifier, 0, limit=1, position=3, date_format="iso7")
+    assert payload["offset"] == 2
+    assert payload["rows"][0][0] == 3
+    assert payload["rows"][0][1].endswith(".0000000Z")
+    assert payload["located_position"] == 3
 
 
 def test_the_profile_catalogue_is_readable(service):
@@ -324,6 +341,168 @@ def test_detection_refuses_with_a_readable_reason(service):
     message = str(caught.value)
     assert message and "Hayabusa" not in message or message.endswith("."), message
     assert len(message) > 10, "a refusal must say why"
+
+
+@pytest.mark.parametrize(("level", "events"), [("high", ["104"]), ("critical", [])])
+def test_detection_reports_and_exports_only_the_current_run(service, monkeypatch, level, events):
+    from types import SimpleNamespace
+
+    from fireblade.core.collection import Collection
+
+    library, identifier = service
+    collection = library.library.folder(identifier) / "collections" / "import-evtx"
+    older = collection / "results" / "hayabusa-a-older"
+    latest = collection / "results" / "hayabusa-z-latest"
+    older.mkdir(parents=True)
+    latest.mkdir()
+    header = "Timestamp,RuleTitle,Level,Computer,EventID\n"
+    high = "2026-11-02T10:00:00Z,High fixture,high,PC-1,104\n"
+    medium = "2026-11-02T11:00:00Z,Medium fixture,med,PC-1,7040\n"
+    for name in ("hayabusa.csv", "Alertes Hayabusa.csv"):
+        (older / name).write_text(header + high + medium, encoding="utf-8")
+    output = latest / "Alertes Hayabusa.csv"
+    report = {"files": [{"tools": ["EvtxECmd"]}]}
+    report_path = collection / "collection.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    def analyze(min_level, *, rules_base):
+        text = header + (high if min_level == "high" else "")
+        (latest / "hayabusa.csv").write_text(text, encoding="utf-8")
+        output.write_text(text, encoding="utf-8")
+        report["detection"] = {"outputs": [{"csv": str(output)}], "status": "complete"}
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    monkeypatch.setattr(
+        Collection, "reopen", lambda *_: SimpleNamespace(report=report, analyze=analyze)
+    )
+    result = library.detect(identifier, level)
+    source = library.detection_sources(identifier, collection.name)
+    with source.open(encoding="utf-8", newline="") as stream:
+        exported_events = [row["EventID"] for row in csv.DictReader(stream)]
+    assert [row["EventID"] for row in result["findings"]] == events
+    assert result["total"] == len(events)
+    assert exported_events == events
+    assert library.graph(identifier).get("groups", 0) == len(events)
+
+
+def test_empty_latest_detection_replaces_previous_findings_and_graph(service):
+    library, identifier = service
+    folder = library.library.folder(identifier)
+    record = library.library.read(identifier)
+    header = "Timestamp,RuleTitle,Level,Computer,EventID,MitreTactics,MitreTags\n"
+    prior_row = "2026-11-02T10:00:00Z,History only,high,PC-1,104,Stealth,T1070.001\n"
+    analyses = []
+    for position, content in enumerate((header + prior_row, header)):
+        source = folder / f"Hayabusa alerts {position}.csv"
+        source.write_text(content, encoding="utf-8")
+        analysis = Case(source.with_suffix(".timeline"))
+        try:
+            analysis.import_csv(source)
+            analyses.append(
+                AnalysisSnapshot(
+                    path=str(analysis.path),
+                    source_info=dict(analysis.info),
+                    view=View(),
+                    header_state=b"",
+                )
+            )
+        finally:
+            analysis.close()
+    library.library.save(identifier, analyses, 1, [], None, record["revision"])
+
+    findings = library.findings_view(identifier)
+    graph = library.graph(identifier)
+    assert (findings["analysis"], findings["groups"], graph.get("empty")) == (1, [], True)
+
+
+@pytest.mark.parametrize("second_events", ([], ["7040"]))
+def test_case_findings_use_the_completed_run_of_every_collection(service, second_events):
+    library, identifier = service
+    folder = library.library.folder(identifier)
+    case_record = library.library.read(identifier)
+    header = "Timestamp,RuleTitle,Level,Computer,EventID,MitreTactics,MitreTags\n"
+    snapshots = []
+    for collection_name, run, events in (
+        ("import-a", "current-a", ["104"]),
+        ("import-b", "historical-b", ["9999"]),
+        ("import-b", "current-b", second_events),
+    ):
+        collection = folder / "collections" / collection_name
+        result = collection / "results" / ("hayabusa-" + run)
+        result.mkdir(parents=True)
+        source = result / "Alertes Hayabusa.csv"
+        source.write_text(
+            header
+            + "".join(
+                f"2026-11-02T10:00:00Z,Shared rule,high,PC-1,{event},Stealth,T1070.001\n"
+                for event in events
+            ),
+            encoding="utf-8",
+        )
+        analysis = Case(collection / "analyses" / (run + ".timeline"))
+        try:
+            analysis.import_csv(source)
+            snapshots.append(
+                AnalysisSnapshot(
+                    path=str(analysis.path),
+                    source_info=dict(analysis.info),
+                    view=View(),
+                    header_state=b"",
+                )
+            )
+        finally:
+            analysis.close()
+        receipt = {
+            "documents": [
+                {"path": item.path, "source": item.source_info}
+                for item in snapshots
+                if Path(item.path).parent.parent == collection
+            ],
+            "detection": {
+                "status": "complete",
+                "analysis": str(analysis.path),
+                "outputs": [{"csv": str(source), "analysis": str(analysis.path)}],
+            },
+        }
+        (collection / "collection.json").write_text(json.dumps(receipt), encoding="utf-8")
+    library.library.save(identifier, snapshots, 2, [], None, case_record["revision"])
+    expected = ["104", *second_events]
+
+    def evidence():
+        graph = library.graph(identifier)
+        return next(node for node in graph["nodes"] if node["kind"] == "host")["evidence"]
+
+    assert [
+        group["event_ids"][0] for group in library.findings_view(identifier)["groups"]
+    ] == expected
+    assert [
+        (item["event_ids"][0], item["analysis"], item["rows"]) for item in evidence()["items"]
+    ] == [
+        ("104", 0, [1]),
+        *([("7040", 2, [1])] if second_events else []),
+    ]
+    library.close_analysis(identifier, 2)
+    assert [
+        group["event_ids"][0] for group in library.findings_view(identifier)["groups"]
+    ] == expected
+    assert [(item["event_ids"][0], item["analysis"]) for item in evidence()["items"]] == [
+        ("104", 0),
+        *([("7040", None)] if second_events else []),
+    ]
+    assert library.client_report(identifier, preview=True)["findings"] == len(expected)
+
+    latest_receipt = folder / "collections" / "import-b" / "collection.json"
+    receipt = json.loads(latest_receipt.read_text(encoding="utf-8"))
+    for interrupted in ("cancelled", "error"):
+        receipt["detection"] = {"status": interrupted, "outputs": []}
+        latest_receipt.write_text(json.dumps(receipt), encoding="utf-8")
+        assert [
+            group["event_ids"][0] for group in library.findings_view(identifier)["groups"]
+        ] == expected
+        with library.detection_sources(identifier, "import-b").open(
+            encoding="utf-8", newline=""
+        ) as stream:
+            assert [row["EventID"] for row in csv.DictReader(stream)] == second_events
 
 
 def test_the_unknown_case_is_refused_everywhere(service):
@@ -795,6 +974,45 @@ def test_the_coverage_check_reads_the_case_and_keeps_its_report(service):
         library.coverage(identifier, expected="nonsense")
 
 
+def test_coverage_checks_the_expected_readers_against_the_collection(
+    service, tmp_path, monkeypatch
+):
+    library, identifier = service
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    source = evidence / "System.evtx"
+    source.write_bytes(b"ElfFile\0" + b"\0" * 48)
+    (evidence / "not-selected.txt").write_text("Outside the selected single-file scope.")
+    pack = tmp_path / "pack"
+    evtx = pack / "EvtxECmd"
+    evtx.mkdir(parents=True)
+    (evtx / "EvtxECmd.dll").touch()
+    dotnet = pack / "dotnet"
+    dotnet.mkdir()
+    for binary in ("dotnet", "dotnet.exe"):
+        (dotnet / binary).touch()
+
+    def parse_evtx(command, cwd, log, timeout=3600):
+        target = Path(command[command.index("--csv") + 1]) / "events.csv"
+        target.write_text("EventID,Computer,RecordID\n4624,PC01,12\n")
+
+    monkeypatch.setattr("fireblade.core.collection.execute", parse_evtx)
+    result = library.import_source(identifier, source, tools_root=pack)
+    assert result["status"] == "complete"
+    files = library.collection_files(identifier)["files"]
+    assert [(item["name"], item["tools"], item["status"]) for item in files] == [
+        ("System.evtx", ["EvtxECmd"], "complete")
+    ]
+
+    report = library.coverage(identifier, expected_tools=["EvtxECmd", "RECmd"])["report"]
+    assert [item["path"] for item in report["findings"] if item["code"] == "missing_family"] == [
+        "RECmd"
+    ]
+    assert all(
+        item["code"] not in ("no_inventory", "uninventoried_file") for item in report["findings"]
+    )
+
+
 def test_the_timeline_exports_a_verified_file(service):
     """The desktop's "Exporter la chronologie": rows written and counted."""
     library, identifier = service
@@ -1110,6 +1328,31 @@ def test_a_disk_is_walked_in_the_background(service, tmp_path):
         assert disk.get("visited", 0) >= 1
     with pytest.raises(ServiceError):
         library.start_disk_job(identifier, str(volume), "nonsense")
+
+
+def test_coverage_uses_the_inventory_of_a_completed_disk_import(service, tmp_path):
+    import time
+
+    library, identifier = service
+    volume = tmp_path / "volume"
+    log = volume / "var" / "log" / "auth.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("2026-11-03T12:00:00Z host sshd[42]: Accepted publickey for alice\n")
+    job = library.start_disk_job(identifier, str(volume), "mounted")["job"]
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        state = library.import_job(job)
+        if state["status"] not in ("running", "cancelling"):
+            break
+        time.sleep(0.1)
+    assert state["status"] == "complete", state
+    assert state["result"]["analyses_added"] == 1
+
+    report = library.coverage(identifier, expected="linux_logs", verify_hashes=True)["report"]
+    assert "LinuxLogs" in report["observed_readers"]
+    assert not {"missing_family", "no_inventory"}.intersection(
+        finding["code"] for finding in report["findings"]
+    )
 
 
 def test_a_colour_rule_can_carry_a_statistic(service):
@@ -1434,6 +1677,7 @@ def test_a_workbook_offers_its_sheets(tmp_path):
     second.append(["Account", "Rights"])
     second.append(["admin.svc", "domain admin"])
     sheets.save(workbook)
+    workbook_hash = hashlib.sha256(workbook.read_bytes()).hexdigest()
     library = Library(root)
     try:
         names = library.excel_sheets(workbook)["sheets"]
@@ -1442,12 +1686,16 @@ def test_a_workbook_offers_its_sheets(tmp_path):
         assert preview["kind"] == "table"
         assert preview["sheet"] == "Machines" and preview["sheets"] == names
         assert [column["name"] for column in preview["columns"]] == ["Host", "Score"]
-        made = library.import_table(identifier, workbook, sheet="Accounts")
+        made = library.import_table(identifier, workbook, sheet="Accounts", label="Account review")
         assert made["analyses"] == 1 and made["sheet"] == "Accounts"
-        assert made["rows"] == 1
+        assert made["rows"] == 1 and made["label"] == "Account review"
         opened = library.rows(identifier, 0, limit=5)
         assert opened["columns"][1:] == ["Account", "Rights"]
-        assert opened["rows"][0][1] == "admin.svc"
+        assert opened["rows"][0][1:] == ["admin.svc", "domain admin"]
+        report = library.coverage(identifier, verify_hashes=True)["report"]
+        assert report["sources"][0]["read"] == report["sources"][0]["selected"] == 1
+        assert "source_verified" in {item["code"] for item in report["findings"]}
+        assert hashlib.sha256(workbook.read_bytes()).hexdigest() == workbook_hash
         with pytest.raises(ServiceError):
             library.import_table(identifier, workbook, sheet="Nope")
     finally:
@@ -1996,3 +2244,28 @@ def test_import_file_outputs_distinguish_failed_and_partly_read_sources(service)
 def test_individual_reader_tables_share_their_forensic_family(service, parser, family):
     lib, _identifier = service
     assert lib._family_of({"source_info": {"path": "opaque-table.csv", "parser": parser}}) == family
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "body"),
+    [
+        ("", {"json": {"name": "Unexpected local case"}}),
+        ("/import-package", {"files": {"file": ("sample.fireblade", b"fixture")}}),
+        ("/{identifier}/archive", {"json": {}}),
+        ("/{identifier}/restore", {"json": {}}),
+    ],
+)
+def test_case_edition_rejects_writes_that_create_cases_in_its_volume(
+    case_with_analysis, monkeypatch, endpoint, body
+):
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+
+    root, identifier = case_with_analysis
+    monkeypatch.setenv("FIREBLADE_EDITION", "case")
+    path = f"/api/cases{endpoint.format(identifier=identifier)}"
+    with TestClient(create_app(root)) as client:
+        response = client.post(path, **body)
+        assert response.status_code == 409, response.text
+        assert [item["id"] for item in client.get("/api/cases").json()["cases"]] == [identifier]

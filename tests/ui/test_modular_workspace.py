@@ -172,8 +172,14 @@ def test_column_drag_is_saved_without_closing_artifact(qt_application, tmp_path)
         settle(qt_application, window)
         header = window.tree.header()
         header.moveSection(header.visualIndex(4), 1)
-        QTest.qWait(850)
-        saved, _path = load_auto_layout(window.case.headers, window.case.info)
+        deadline = time.monotonic() + 5
+        saved = None
+        while time.monotonic() < deadline:
+            qt_application.processEvents()
+            saved, _path = load_auto_layout(window.case.headers, window.case.info)
+            if saved is not None:
+                break
+            time.sleep(0.01)
         assert saved is not None and saved.view.header_state
         add_case(window, tmp_path, "OtherEVTX")
         settle(qt_application, window)

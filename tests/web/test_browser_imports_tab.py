@@ -54,6 +54,26 @@ def _lines(page):
     )
 
 
+def test_view_collected_file_is_read_only(page):
+    page.locator('[data-tab="imports"]').click()
+    page.locator("#imports-rows tr", has_text="events.csv").click()
+    page.get_by_role("button", name="View file").click()
+
+    preview = page.get_by_role("dialog", name="Preview of a collected file")
+    preview.wait_for()
+    assert preview.get_by_text("events.csv", exact=True).is_visible()
+    assert preview.get_by_role("columnheader", name="User", exact=True).is_visible()
+    assert preview.get_by_role("textbox", name="Server path").count() == 0
+    assert preview.get_by_role("button", name="Choose a file…").count() == 0
+    assert preview.get_by_role("button", name="Import", exact=True).count() == 0
+    preview.get_by_role("button", name="Close").click()
+    assert not preview.is_visible()
+
+    pick_import_source(page, "import-file")
+    importer = page.get_by_role("dialog", name="Import a file")
+    assert importer.get_by_role("textbox", name="Server path").is_visible()
+
+
 def test_a_late_import_report_cannot_fill_a_different_case(page, server):
     base = server[0]
     original = page.evaluate("state.openCase.id")

@@ -33,6 +33,7 @@ const state = {
   cellNotes: new Map(),
   bookmarksOnly: false,
   groups: [],          // column indexes, outer first
+  groupBranches: new Set(),
   expandAll: false,    // paginated outline of group headers and evidence rows
   interval: "",        // date interval applied to the grouped column
   expression: null,    // FilterGroup sent to the core
@@ -122,9 +123,11 @@ async function startDiskAnalysis() {
     await openCase(state.openCase.id);
     if (outcome.status === "complete") {
       const disk = (outcome.result && outcome.result.disk) || {};
+      const errors = disk.errors || [];
+      for (const error of errors) rememberMessage(error, true);
       say(`Disk analysed: ${disk.visited ?? 0} path(s) visited, ${disk.extracted ?? 0} artifact(s), `
         + `${(outcome.result && outcome.result.analyses_added) || 0} analysis(es) added`
-        + ((disk.errors || []).length ? `, ${disk.errors.length} error(s)` : ""));
+        + (errors.length ? `, ${errors.length} error(s) — see Messages` : ""), errors.length > 0);
     } else {
       say(outcome.message || outcome.error || outcome.status, true);
     }
@@ -572,8 +575,14 @@ async function api(path) {
   return response.json();
 }
 
-async function apiAbortable(path, signal) {
-  const response = await fetch(url(path), { headers: { Accept: "application/json" }, signal });
+async function apiAbortable(path, signal, body) {
+  const options = { headers: { Accept: "application/json" }, signal };
+  if (body !== undefined) {
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(url(path), options);
   if (!response.ok) {
     let detail = response.statusText;
     try {
@@ -1405,6 +1414,7 @@ function openCaseDialog(mode) {
   if (mode === "rename" && !current) { say("Select or open a case first", true); return; }
   $("case-modal-title").textContent = mode === "rename" ? "Edit the case" : "New case";
   $("case-name").value = current ? current.name : "";
+  clearCaseNameError();
   $("case-description").value = current ? current.description || "" : "";
   $("case-environment").value = current ? current.environment || "unspecified" : "unspecified";
   $("case-status").value = current ? current.status || "open" : "open";
@@ -1413,6 +1423,11 @@ function openCaseDialog(mode) {
   $("case-confirm").textContent = mode === "rename" ? "Save" : "Create";
   $("case-modal").dataset.target = current ? current.id : "";
   $("case-modal").classList.add("show");
+}
+
+function clearCaseNameError() {
+  $("case-name").removeAttribute("aria-invalid");
+  $("case-name-error").textContent = "";
 }
 
 async function saveCase() {
@@ -1434,8 +1449,14 @@ async function saveCase() {
 }
 
 async function confirmCaseDialog() {
-  const name = $("case-name").value.trim();
-  if (!name) { say("A name is required", true); return; }
+  const field = $("case-name");
+  const name = field.value.trim();
+  if (!name) {
+    $("case-name-error").textContent = "A name is required";
+    field.setAttribute("aria-invalid", "true");
+    field.focus();
+    return;
+  }
   const target = $("case-modal").dataset.target;
   closeModals();
   try {
@@ -1446,8 +1467,14 @@ async function confirmCaseDialog() {
       if (state.openCase && state.openCase.id === target) await openCase(target);
       say(`Case saved: ${name}`);
     } else {
-      const created = await apiPost("/api/cases", { name, description: $("case-description").value,
-                                                     environment: $("case-environment").value });
+      // A new case belongs to the driver library, outside this case's volume.
+      const endpoint = CASE_PREFIX ? new URL("/api/cases", location.origin).href : "/api/cases";
+      const created = await apiPost(endpoint, { name, description: $("case-description").value,
+                                               environment: $("case-environment").value });
+      if (CASE_PREFIX) {
+        location.assign(`/case/${created.id}/`);
+        return;
+      }
       await loadCases();
       // Like the desktop, a case that has just been created is the one being worked on.
       await openCase(created.id);
@@ -1480,6 +1507,10 @@ async function toggleArchive() {
 /* Archive and free the space: the case is packed outside its folder, the folder is emptied, and
    the catalogue keeps the entry, which Restore brings back as a working case. */
 async function freeCaseSpace() {
+  if (CASE_PREFIX) {
+    say("Archive and free the space is available in standalone Host. Use Archive to change the case status.", true);
+    return;
+  }
   const target = targetCase();
   if (!target) { say("Select or open a case first", true); return; }
   if (!window.confirm(`Pack “${target.name}” into an archive outside its folder and free the folder?\n`
@@ -1495,6 +1526,10 @@ async function freeCaseSpace() {
 }
 
 async function restoreCaseFromArchive() {
+  if (CASE_PREFIX) {
+    say("Restore a case storage archive in standalone Host.", true);
+    return;
+  }
   const target = targetCase();
   if (!target || !target.storage_archive) { say("Select a case kept in an archive first", true); return; }
   try {
@@ -1509,6 +1544,7 @@ async function restoreCaseFromArchive() {
 }
 
 let destructionDraft = null;
+let driverCaseErased = false;
 
 async function openDestroyDialog() {
   const target = targetCase();
@@ -1604,13 +1640,23 @@ async function runDestroy() {
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.detail || response.statusText);
+    const partial = payload.status === "partial";
     if (state.openCase?.id === caseId) closeCase();
-    await loadCases();
+    if (CASE_PREFIX && !partial) {
+      // The driver removed this case and its API route. Update the visible list locally.
+      driverCaseErased = true;
+      state.cases = state.cases.filter(item => item.id !== caseId);
+      const remainingHistory = reviewHistory.filter(place => place.caseId !== caseId);
+      reviewHistory.splice(0, reviewHistory.length, ...remainingHistory);
+      $("workspace-back").disabled = reviewHistory.length === 0;
+      renderCases();
+    } else {
+      await loadCases();
+    }
     showTab("cases");
     const outside = payload.outside ? `, ${payload.outside} outside the folder` : "";
     const word = payload.certificate_word ? ` · Word: ${payload.certificate_word}` : "";
     const error = payload.certificate_word_error ? ` · Word export failed: ${payload.certificate_word_error}` : "";
-    const partial = payload.status === "partial";
     const outcome = partial ? "Erasure incomplete" : "Case erased";
     const files = payload.method === "quick"
       ? `${payload.deleted_files}/${payload.files} file(s) deleted without overwrite`
@@ -1766,12 +1812,20 @@ async function openCase(identifier, analysisIndex = null) {
       || detail.analyses.some((item, index) => item.recorded_path !== previousAnalyses[index]?.recorded_path);
     if (changedCase) rememberReviewPlace();
     state.openCase = detail;
-    if (analysisPathsChanged) resetTimeline();
+    const summary = state.cases.find((item) => item.id === detail.id);
+    if (summary) Object.assign(summary, {
+      analysis_count: detail.analysis_count,
+      collection_count: detail.collection_count,
+      updated: detail.updated,
+    });
+    if (analysisPathsChanged) {
+      resetTimeline();
+      resetFindings();
+      resetGraph();
+    }
     if (changedCase) {
       $("client-redactions").value = "";
       resetClientPreview();
-      resetFindings();
-      resetGraph();
       resetWorkspace();
       resetIoc();
       resetImports();
@@ -2163,6 +2217,7 @@ function applyStoredRowHeight() {
 
 /* Query indexes only have meaning for the analysis that supplied the columns. */
 function resetAnalysisQuery() {
+  groupHeaderPage = 0;
   rowsRequest?.abort();
   clearTimeout(filterTimer);
   showDetails(null);
@@ -2171,6 +2226,7 @@ function resetAnalysisQuery() {
   $("gridbody").scrollLeft = 0;
   state.filters = []; state.search = ""; state.expression = null; state.bookmarksOnly = false;
   state.sort = null; state.descending = false; state.multiSort = []; state.groups = []; state.path = [];
+  state.groupBranches.clear();
   state.expandAll = false;
   state.interval = ""; state.summaries = []; state.totalSummaries = []; state.order = ""; state.filterOps = {};
   state.sortType = "text"; state.footerMode = "hidden"; state.showTotal = true;
@@ -2266,24 +2322,26 @@ function selectedCollectedFile() {
 async function viewCollectedFile() {
   const chosen = selectedCollectedFile();
   if (!chosen) { say("Select a file first", true); return; }
+  const caseId = state.openCase.id;
+  const isCurrent = () => state.openCase?.id === caseId && importState.selected === chosen.file.path;
   try {
-    const payload = await apiPost(`/api/cases/${state.openCase.id}/preview`,
+    const payload = await apiPost(`/api/cases/${caseId}/preview`,
       { source: chosen.file.path });
-    $("preview-body").innerHTML = `<div class="preview-card"><div class="preview-head">
-        <b>${escapeHtml(payload.name)}</b><span class="preview-neutral">${escapeHtml(payload.kind)}</span></div>
-      <div class="note">${escapeHtml(payload.note || "")}</div>
-      <table class="preview-table preview-sample"><thead><tr>${(payload.columns || []).map((column) =>
+    if (!isCurrent()) return;
+    const note = payload.kind === "table" ? payload.note : chosen.file.output_count > 0
+      ? "Open the parsed analysis to view records from this file."
+      : "A content preview is unavailable for this file.";
+    const table = payload.columns?.length
+      ? `<table class="preview-table preview-sample"><thead><tr>${payload.columns.map((column) =>
         `<th>${escapeHtml(column.name)}</th>`).join("")}</tr></thead><tbody>${(payload.rows || []).map((row) =>
         `<tr>${row.map((cell) => `<td>${escapeHtml(cell === null ? "" : String(cell))}</td>`).join("")}</tr>`).join("")}
-      </tbody></table></div>`;
-    previewState.items = [];
-    $("preview-import").disabled = true;
-    // The same window shows a preview: saying "Import a file" over a read-only
-    // view of an already collected file was the wrong title.
-    $("import-title").textContent = "Preview of a collected file";
-    $("import-modal").classList.add("show");
+      </tbody></table>` : "";
+    $("collected-preview-body").innerHTML = `<div class="preview-card"><div class="preview-head">
+        <b>${escapeHtml(payload.name)}</b><span class="preview-neutral">${escapeHtml(payload.kind)}</span></div>
+      <div class="note">${escapeHtml(note || "")}</div>${table}</div>`;
+    $("collected-preview-modal").classList.add("show");
   } catch (error) {
-    say(error.message, true);
+    if (isCurrent()) say(error.message, true);
   }
 }
 
@@ -2304,21 +2362,21 @@ async function copyUnprocessedFiles() {
 }
 
 function exportCollectedList() {
+  const body = $("imports-rows");
+  const group = tableGroups.get(body);
+  const listed = new Set([...body.querySelectorAll("tr[data-import]")]
+    .filter(row => !group || group.path.every((value, depth) =>
+      row.cells[group.levels[depth]].textContent.trim() === value))
+    .map(row => JSON.stringify([row.dataset.collection, row.dataset.import])));
   const lines = [["collection", "status", "path", "readers", "reason", "sha256", "parked"]];
   for (const collection of importState.collections) {
     for (const file of collection.files || []) {
+      if (!listed.has(JSON.stringify([collection.name, file.path]))) continue;
       lines.push([collection.name, file.status, file.path, (file.tools || []).join(" "),
                   file.reason || "", file.sha256 || "", file.ignored ? "yes" : ""]);
     }
   }
-  const csv = lines.map((line) => line.map((cell) =>
-    '"' + String(cell === null || cell === undefined ? "" : cell).replace(/"/g, '""') + '"').join(",")).join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = "imports.csv";
-  link.click();
-  URL.revokeObjectURL(link.href);
+  downloadCsv("imports.csv", lines);
   say(`${lines.length - 1} file(s) exported`);
 }
 
@@ -2532,6 +2590,7 @@ function stepAnalysis(direction) {
 
 function collapseEveryGroup() {
   if (!state.groups.length) { say("This analysis is not grouped", true); return; }
+  state.groupBranches.clear();
   state.expandAll = false;
   state.path = [];
   loadRows(true);
@@ -2539,6 +2598,7 @@ function collapseEveryGroup() {
 
 async function expandEveryGroup() {
   if (!state.groups.length) { say("This analysis is not grouped", true); return; }
+  state.groupBranches.clear();
   state.expandAll = true;
   state.path = [];
   if (await loadRows(true)) say("All group levels expanded in a paginated view");
@@ -2644,13 +2704,13 @@ function showHelp(name) {
       "above the chart names them and their counts, and a click on a chip hides that source.",
     ]],
     workspace: ["Workspace", [
-      "The window holds one case at a time. The artifacts tree on the right lists the",
-      "analyses of that case; the tabs above describe it: Analyses, Imports, Cases,",
-      "Timeline and correlations, IOC hunting, Hayabusa, Actions and tracking, Attack graph,",
-      "EVTX detection.",
-      "View > Preferences sets the theme, the language and the reading comfort;",
-      "View > Columns, Row height and Reset the widths shape the grid, and the layout",
-      "travels as a file through Analysis > Export the layout….",
+      "The window holds one case at a time. The Artifacts panel lists its analyses.",
+      "The workspace tabs are Cases, Imports, Analyses, Timeline & correlations,",
+      "IOC hunting, Hayabusa findings, Attack graph, and Actions & tracking.",
+      "View > Workspace… changes the palette and text size.",
+      "View > Preferences… controls the grid's date display and the position of its panels.",
+      "View > Columns…, Row height…, and Reset the widths shape the grid.",
+      "Analysis > Export the layout… saves the layout to a file.",
     ]],
     licenses: ["Licences", [
       "Kogarasu Host — internal edition. Python, FastAPI, DuckDB, openpyxl and PySide6",
@@ -2669,8 +2729,10 @@ function showHelp(name) {
 const LEVEL_COLOURS = { critical: "#8b1c1c", high: "#c05621", medium: "#b7791f",
                         low: "#2b6cb0", informational: "#4a5568" };
 const findingState = { groups: [], incidents: [], source: "", analysis: null, shown: [], loaded: false };
+let findingReadRevision = 0;
 
 function resetFindings() {
+  findingReadRevision += 1;
   Object.assign(findingState, { groups: [], incidents: [], source: "", analysis: null, shown: [], loaded: false });
   $("finding-search").value = "";
   $("hayabusa-summary").textContent = "No detection run yet.";
@@ -2691,9 +2753,10 @@ async function loadFindings(force) {
   if (!state.openCase) return;
   if (findingState.loaded && !force) { renderFindingView(); return; }
   const { id } = state.openCase;
+  const revision = ++findingReadRevision;
   try {
     const payload = await api(`/api/cases/${encodeURIComponent(id)}/findings`);
-    if (state.openCase?.id !== id) return;
+    if (state.openCase?.id !== id || revision !== findingReadRevision) return;
     findingState.groups = payload.groups || [];
     findingState.incidents = payload.incidents || [];
     findingState.source = payload.source || "";
@@ -2702,7 +2765,7 @@ async function loadFindings(force) {
     if (payload.error) say(payload.error, true);
     renderFindingView();
   } catch (error) {
-    if (state.openCase?.id !== id) return;
+    if (state.openCase?.id !== id || revision !== findingReadRevision) return;
     findingState.groups = [];
     say(error.message, true);
     renderFindingView();
@@ -2720,17 +2783,21 @@ function renderFindingView() {
   $("finding-table").style.display = view === "table" ? "" : "none";
   $("finding-map-box").style.display = view === "table" ? "none" : "";
   const hits = findingState.groups.reduce((sum, group) => sum + (group.count || 0), 0);
-  $("finding-summary").textContent = findingState.groups.length
+  $("finding-summary").textContent = findingState.groups.length || findingState.source || findingState.analysis !== null
     ? `${findingState.groups.length} finding(s), ${hits} alert(s)`
       + (findingState.source ? ` — ${findingState.source}` : "")
     : `${eventLogCount()} event log(s) in the case — no finding yet: run the detection, or open the alert analysis.`;
   // Findings kept in the case from an earlier run are not "no detection yet".
   const ran = $("hayabusa-summary");
-  if (findingState.groups.length && ran.textContent.startsWith("No detection run yet")) {
-    ran.textContent = `${hits} alert(s) kept from the last detection: run it again to refresh them.`;
+  if ((findingState.source || findingState.analysis !== null) && ran.textContent.startsWith("No detection run yet")) {
+    ran.textContent = hits
+      ? `${hits} alert(s) kept from the last detection: run it again to refresh them.`
+      : "The last detection found no alerts.";
   }
-  if (view === "table") { renderFindingSeverity(shownFindings()); renderFindingTable(); return; }
-  drawFindingMap(view);
+  const groups = shownFindings();
+  renderFindingSeverity(groups);
+  if (view === "table") renderFindingTable(groups);
+  else drawFindingMap(view, groups);
 }
 
 /* The findings on screen: the filter reads the rule, the host and the event ids,
@@ -2749,25 +2816,23 @@ function shownFindings() {
      group.techniques, group.level].join(" ").toLowerCase().includes(term));
 }
 
-function renderFindingTable() {
-  const groups = shownFindings();
+function renderFindingTable(groups) {
   findingState.shown = groups;
   $("hayabusa-rows").innerHTML = groups.length
     ? groups.map((group, position) => `<tr>
         <td>${escapeHtml(group.start || "(undated)")}</td>
         <td>${escapeHtml(group.level || "")}</td>
-        <td title="${escapeHtml(group.details || "")}">${escapeHtml(group.title || "")}</td>
+        <td title="${escapeHtml([group.source, group.details].filter(Boolean).join(" · "))}">${escapeHtml(group.title || "")}</td>
         <td>${escapeHtml(group.host || "")}</td>
         <td>${group.count || 0}</td>
         <td>${escapeHtml((group.event_ids || []).join(", "))}</td>
         <td title="${escapeHtml(group.tactics || "")}">${escapeHtml(group.techniques || "")}</td>
-        <td><button class="btn" data-finding="${position}" data-want="show"
+        <td><button class="btn" data-finding="${position}" data-want="show" ${group.analysis === null ? "disabled" : ""}
             title="Open the alerts of this rule on this host in the grid">Show</button>
-          <button class="btn" data-finding="${position}" data-want="mark"
+          <button class="btn" data-finding="${position}" data-want="mark" ${group.analysis === null ? "disabled" : ""}
             title="Mark every alert of this finding">Mark</button></td>
       </tr>`).join("")
     : '<tr><td colspan="8" class="cellnull">No finding matches this filter.</td></tr>';
-  renderFindingSeverity(groups);
 }
 
 /* The severity bar the desktop keeps under its table: one count per level, and how
@@ -2808,17 +2873,23 @@ function findingDates(group) {
   return { start: ok ? start : null, end: end && !Number.isNaN(end.getTime()) ? end : null };
 }
 
-function drawFindingMap(view) {
+function drawFindingMap(view, groups) {
   const { context, width, height } = findingCanvas();
-  findingState.visible = shownFindings();
-  if (!findingState.visible.length) {
+  if (!groups.length) {
+    const message = findingState.groups.length
+      ? "No finding matches this filter."
+      : findingState.source || findingState.analysis !== null
+        ? "The alert analysis has no findings."
+        : "No finding to draw: run the detection first.";
+    context.canvas.setAttribute("aria-label", message);
     context.fillStyle = "#666";
-    context.fillText("No finding to draw: run the detection first.", 16, 24);
+    context.fillText(message, 16, 24);
     return;
   }
-  if (view === "clock") drawClockMap(context, width, height);
-  if (view === "heat") drawHeatMap(context, width, height);
-  if (view === "chain") drawChainMap(context, width, height);
+  context.canvas.removeAttribute("aria-label");
+  if (view === "clock") drawClockMap(context, width, height, groups);
+  if (view === "heat") drawHeatMap(context, width, height, groups);
+  if (view === "chain") drawChainMap(context, width, height, groups);
 }
 
 function drawFindingLegend(context, width, keys) {
@@ -2840,11 +2911,18 @@ function drawFindingLegend(context, width, keys) {
   }
 }
 
-function drawClockMap(context, width, height) {
+function drawClockMap(context, width, height, groups) {
+  const outer = Math.min(width, height) / 2 - 46;
+  if (outer <= 8) {
+    const message = "Enlarge the view to draw the clock.";
+    context.canvas.setAttribute("aria-label", message);
+    context.fillStyle = "#666";
+    context.fillText(message, 16, 24);
+    return;
+  }
   const centreX = width / 2;
   const centreY = height / 2 + 10;
-  const keys = [...new Set((findingState.visible || findingState.groups).map(findingGroupKey))].sort();
-  const outer = Math.min(width, height) / 2 - 46;
+  const keys = [...new Set(groups.map(findingGroupKey))].sort();
   const ringStep = keys.length > 1 ? Math.min(26, (outer - 90) / keys.length) : 0;
   drawFindingLegend(context, width, keys);
   // The dial: hours radiate from midnight at the top, clockwise.
@@ -2867,7 +2945,7 @@ function drawClockMap(context, width, height) {
   context.arc(centreX, centreY, outer - 8, 0, Math.PI * 2);
   context.stroke();
   let undated = 0;
-  for (const group of (findingState.visible || findingState.groups)) {
+  for (const group of groups) {
     const { start } = findingDates(group);
     if (!start) { undated += 1; continue; }
     const key = findingGroupKey(group);
@@ -2885,12 +2963,12 @@ function drawClockMap(context, width, height) {
     context.globalAlpha = 1;
   }
   context.fillStyle = "#333";
-  context.fillText(`${findingState.groups.length} group(s) on the dial`
+  context.fillText(`${groups.length - undated} group(s) on the dial`
     + (undated ? ` · ${undated} without a date` : ""), 16, height - 14);
 }
 
-function drawHeatMap(context, width, height) {
-  const keys = [...new Set((findingState.visible || findingState.groups).map(findingGroupKey))].sort();
+function drawHeatMap(context, width, height, groups) {
+  const keys = [...new Set(groups.map(findingGroupKey))].sort();
   const rows = Math.max(1, keys.length);
   const left = 16;
   const labelWidth = Math.min(220, Math.max(90, width * 0.22));
@@ -2902,7 +2980,7 @@ function drawHeatMap(context, width, height) {
   drawFindingLegend(context, width, keys);
   const cells = new Map();
   let peak = 1;
-  for (const group of (findingState.visible || findingState.groups)) {
+  for (const group of groups) {
     const { start } = findingDates(group);
     if (!start) continue;
     const cell = `${findingGroupKey(group)}|${start.getUTCHours()}`;
@@ -2932,15 +3010,15 @@ function drawHeatMap(context, width, height) {
       }
     }
   });
-  const undated = findingState.groups.filter((group) => !findingDates(group).start).length;
+  const undated = groups.filter((group) => !findingDates(group).start).length;
   context.fillStyle = "#333";
-  context.fillText(`${findingState.groups.length} group(s), hour by hour`
+  context.fillText(`${groups.length - undated} group(s), hour by hour`
     + (undated ? ` · ${undated} without a date (not placed)` : ""), 16, height - 12);
 }
 
-function drawChainMap(context, width, height) {
-  const dated = (findingState.visible || findingState.groups).filter((group) => findingDates(group).start);
-  drawFindingLegend(context, width, [...new Set(findingState.groups.map(findingGroupKey))]);
+function drawChainMap(context, width, height, groups) {
+  const dated = groups.filter((group) => findingDates(group).start);
+  drawFindingLegend(context, width, [...new Set(dated.map(findingGroupKey))]);
   if (!dated.length) {
     context.fillStyle = "#666";
     context.fillText("No dated finding: the chain needs a timestamp.", 16, 60);
@@ -3616,6 +3694,7 @@ function groupFromCell() {
   const column = contextColumnIndex();
   if (column === null) { say("Right-click a cell first", true); return; }
   if (state.groups.includes(column)) { say("This column is already grouped", true); return; }
+  state.groupBranches.clear();
   state.groups.push(column);
   state.interval = "";
   state.path = [];
@@ -3736,6 +3815,7 @@ function graphReset() {
   if (stage) stage.style.transform = graphFit === 1 ? "" : `scale(${graphFit})`;
   const wrap = $("graph-wrap");
   if (wrap) wrap.scrollTo({ left: 0, top: 0 });
+  if ($("graph-nodes").children.length) renderGraphSummary(graphVisible(graphPayload), graphPayload.tags_omitted);
   say("Graph recentred");
 }
 
@@ -3831,7 +3911,7 @@ function resetGraph() {
   $("graph-summary").textContent = "";
 }
 
-const GRAPH_CARD_W = 200;
+const GRAPH_CARD_W = 216;
 const GRAPH_CARD_H = 58;
 const GRAPH_GAP_X = 70;
 const GRAPH_GAP_Y = 14;
@@ -3909,6 +3989,10 @@ function graphLayout(payload) {
   const placedNodes = [...where.values()];
   const edges = [];
   const taken = []; // the badges already placed
+  const rightEdge = (columns.at(-1)?.x ?? GRAPH_LEFT) + GRAPH_CARD_W;
+  const rows = Math.max(1, ...columns.map((column) => column.members.length));
+  let width = rightEdge + GRAPH_LEFT;
+  let height = GRAPH_TOP + rows * (GRAPH_CARD_H + GRAPH_GAP_Y) + 20;
   for (const edge of payload.edges || []) {
     if (edge.label === "tactic") continue; // a technique sits in the column of its tactic
     const a = where.get(edge.source);
@@ -3927,27 +4011,38 @@ function graphLayout(payload) {
     const labelWidth = (edge.alerts ? String(edge.alerts) : (edge.label === "observed on" ? "on" : (edge.label || ""))).length * 6 + 14;
     const sourceGap = (x) => (forward ? x > x1 + labelWidth / 2 && x < x1 + GRAPH_GAP_X - labelWidth / 2 : x < x1 - labelWidth / 2 && x > x1 - GRAPH_GAP_X + labelWidth / 2);
     const targetGap = (x) => (forward ? x < x2 - labelWidth / 2 && x > x2 - GRAPH_GAP_X + labelWidth / 2 : x > x2 + labelWidth / 2 && x < x2 + GRAPH_GAP_X - labelWidth / 2);
+    const overlapsBadge = (x, y) => taken.some(box =>
+      Math.abs(box.x - x) < (box.w + labelWidth) / 2 + 2 && Math.abs(box.y - y) < 20);
     let spot = null;
+    let anchor = null;
     for (let t = 0.01; t < 0.99 && !spot; t += 0.01) {
       const x = mix(t, x1, cx1, cx2, x2);
       const y = mix(t, y1, y1, y2, y2);
       if (!sourceGap(x) && !targetGap(x)) continue;
-      if (taken.some((box) => Math.abs(box.x - x) < (box.w + labelWidth) / 2 + 2 && Math.abs(box.y - y) < 20)) continue;
+      anchor ??= { x, y };
+      if (overlapsBadge(x, y)) continue;
       spot = { x, y };
     }
-    if (!spot) { const t = 0.5; spot = { x: mix(t, x1, cx1, cx2, x2), y: mix(t, y1, y1, y2, y2) }; }
+    let badgeLeader = null;
+    if (!spot) {
+      // When the curve is crowded, keep its badge clickable in the source-side
+      // gap and connect it to the original curve with a short leader.
+      badgeLeader = anchor || { x: mix(0.5, x1, cx1, cx2, x2), y: (y1 + y2) / 2 };
+      const gap = forward || a.x === b.x ? a.x + GRAPH_CARD_W : a.x - GRAPH_GAP_X;
+      const x = labelWidth < GRAPH_GAP_X ? gap + GRAPH_GAP_X / 2 : rightEdge + labelWidth / 2 + 4;
+      let y = badgeLeader.y;
+      while (overlapsBadge(x, y)) y += 20;
+      width = Math.max(width, x + labelWidth / 2 + 4);
+      height = Math.max(height, y + 14);
+      spot = { x, y };
+    }
     taken.push({ x: spot.x, y: spot.y, w: labelWidth });
     edges.push({
-      ...edge, x1, y1, x2, y2, cx1, cx2, bx: spot.x, by: spot.y,
+      ...edge, x1, y1, x2, y2, cx1, cx2, bx: spot.x, by: spot.y, badgeLeader,
       width: 1.2 + Math.min(4, Math.log2(1 + (Number(edge.alerts) || 0))),
     });
   }
-  const rows = Math.max(1, ...columns.map((column) => column.members.length));
-  return {
-    nodes: placedNodes, edges, columns,
-    width: GRAPH_LEFT * 2 + columns.length * (GRAPH_CARD_W + GRAPH_GAP_X) - GRAPH_GAP_X,
-    height: GRAPH_TOP + rows * (GRAPH_CARD_H + GRAPH_GAP_Y) + 20,
-  };
+  return { nodes: placedNodes, edges, columns, width, height };
 }
 
 function renderGraph(whole) {
@@ -3969,7 +4064,7 @@ function renderGraph(whole) {
   $("graph-nodes").style.height = height + "px";
   $("graph-nodes").innerHTML = layout.nodes.map((node) =>
     `<div class="gnode ${escapeHtml(node.kind)}" data-node="${escapeHtml(node.id)}" tabindex="0" role="button"
-       style="left:${node.x}px;top:${node.y}px;--gcolor:${node.colour}"
+       style="left:${node.x}px;top:${node.y}px;width:${GRAPH_CARD_W}px;--gcolor:${node.colour}"
        title="${escapeHtml(node.label)} — click to see what it rests on">
        <span class="gkind">${escapeHtml(graphKindLabel(node))}</span>
        <span class="gtitle">${escapeHtml(node.label)}</span>
@@ -3983,8 +4078,10 @@ function renderGraph(whole) {
   const labelOf = (edge) => (edge.alerts ? String(edge.alerts) : (edge.label === "observed on" ? "on" : (edge.label || "")));
   const lines = layout.edges.map((edge) => {
     const d = `M${edge.x1},${edge.y1} C${edge.cx1},${edge.y1} ${edge.cx2},${edge.y2} ${edge.x2},${edge.y2}`;
+    const leader = edge.badgeLeader;
     return `<g class="gedge" data-edge="${escapeHtml(edge.id)}" data-from="${escapeHtml(edge.source)}" data-to="${escapeHtml(edge.target)}">
       <path class="line" d="${d}" stroke-width="${edge.width}" marker-end="url(#garrow)"/>
+      ${leader ? `<path class="line badge-leader" d="M${leader.x},${leader.y} L${edge.bx},${edge.by}"/>` : ""}
       <path class="hit" d="${d}"><title>${escapeHtml(edge.evidence ? edge.evidence.what : edge.label)} — click for the evidence</title></path></g>`;
   }).join("");
   // The badges are drawn last, above every link, so a link never hides the badge of another.
@@ -3998,11 +4095,7 @@ function renderGraph(whole) {
   svg.innerHTML = `<defs><marker id="garrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
     <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa9ba"/></marker></defs>${heads}${lines}${pills}`;
 
-  const kinds = {};
-  for (const node of payload.nodes) kinds[node.kind] = (kinds[node.kind] || 0) + 1;
-  $("graph-summary").textContent = `${payload.nodes.length} node(s), ${payload.edges.length} edge(s) — ` +
-    Object.entries(kinds).map(([kind, count]) => `${count} ${kind}`).join(", ")
-    + (whole.tags_omitted ? ` · ${whole.tags_omitted} additional tags beyond the graph limit` : "");
+  renderGraphSummary(payload, whole.tags_omitted);
   $("graph-legend").innerHTML = payload.nodes.length
     ? graphLegendItems() + '<span class="gnote">Click a card or a link: its evidence opens, with the exact lines it rests on. The colour bar is the worst alert level; the badge on a link is its alert count.</span>' : "";
   const known = graphSelection && (graphSelection.type === "node"
@@ -4015,6 +4108,14 @@ function renderGraph(whole) {
   stage.style.transform = graphFit === 1 ? "" : `scale(${graphFit})`;
   graphHighlight();
   renderGraphEvidence();
+}
+
+function renderGraphSummary(payload, tagsOmitted) {
+  const kinds = {};
+  for (const node of payload.nodes) kinds[node.kind] = (kinds[node.kind] || 0) + 1;
+  $("graph-summary").textContent = `${payload.nodes.length} node(s), ${payload.edges.length} edge(s) — ` +
+    Object.entries(kinds).map(([kind, count]) => `${count} ${kind}`).join(", ")
+    + (tagsOmitted ? ` · ${tagsOmitted} additional tags beyond the graph limit` : "");
 }
 
 /* The selection lights its own links and dims the rest, so the chain around one claim reads at a glance. */
@@ -4067,6 +4168,7 @@ function graphLegendItems() {
 }
 
 function graphItemHtml(item, analysis) {
+  if (item.analysis !== undefined) analysis = item.analysis;
   const rows = (item.rows || []).map((row) => analysis !== null && analysis !== undefined
     ? `<button class="btn" data-act="graph-line" data-analysis="${analysis}" data-row="${row}"
          title="Show this line exactly as the detection engine wrote it">row ${row}</button>`
@@ -4079,11 +4181,11 @@ function graphItemHtml(item, analysis) {
     <div class="gm">${escapeHtml(item.level || "")} · ${escapeHtml(item.host || "")} · ${escapeHtml(item.channel || "")}
       ${item.event_ids && item.event_ids.length ? "· event " + escapeHtml(item.event_ids.join(", ")) : ""}
       · ${item.count} alert(s)${when ? " · " + escapeHtml(when) : ""}</div>
-    <div class="gm">${item.rule_id ? "rule " + escapeHtml(item.rule_id) : ""}${item.rule_file ? " · " + escapeHtml(item.rule_file) : ""}
+    <div class="gm">${item.source ? escapeHtml(item.source) + " · " : ""}${item.rule_id ? "rule " + escapeHtml(item.rule_id) : ""}${item.rule_file ? " · " + escapeHtml(item.rule_file) : ""}
       ${item.techniques ? " · " + escapeHtml(item.techniques) : ""}</div>
     <div class="grows">${rows}${more}
       ${analysis !== null && analysis !== undefined ? `<button class="btn gshow" data-act="graph-show"
-        data-title="${escapeHtml(item.title)}" data-host="${escapeHtml(item.host || "")}"
+        data-analysis="${analysis}" data-title="${escapeHtml(item.title)}" data-host="${escapeHtml(item.host || "")}"
         title="Open the alerts of this rule on this host in the grid">Show in the grid</button>` : ""}</div>
     <div class="gslot"></div></div>`;
 }
@@ -4146,13 +4248,6 @@ async function graphOpenLine(analysis, row, button) {
   }
 }
 
-async function graphShowAlerts(title, host) {
-  const analysis = graphPayload.source ? graphPayload.source.analysis : null;
-  if (analysis === null || analysis === undefined) { say("The alert analysis is not open in the case", true); return; }
-  findingState.analysis = analysis;
-  await showFindingInGrid({ title, host });
-}
-
 /* ---------- Hayabusa ---------- */
 
 const hayabusaState = { runs: [] };
@@ -4165,11 +4260,23 @@ async function runHayabusa() {
   say("Hayabusa: running…");
   try {
     const payload = await runTask("detect", { min_level: level }, "Hayabusa");
-    if (!payload || state.openCase?.id !== id) return;
+    if (state.openCase?.id !== id) return;
+    const stopped = payload?.runs?.some((run) => run.status === "cancelled")
+      || (!payload && $("status").textContent === "Hayabusa: stopped");
+    if (stopped) {
+      $("hayabusa-summary").textContent = "Detection stopped.";
+      if (payload) say("Hayabusa: stopped");
+      return;
+    }
+    if (!payload) return;
     hayabusaState.runs = payload.runs || [];
-    const runs = hayabusaState.runs.map((run) => `${escapeHtml(run.collection)}: ${run.summary?.detections ?? 0} detection(s)` +
-      (run.analysis === null || run.analysis === undefined ? "" :
-        ` · <a href="#" class="lnk" data-sources="${escapeHtml(run.collection)}">export the sources</a>`)).join(" · ");
+    const failed = hayabusaState.runs.filter((run) => run.status === "error");
+    const runs = hayabusaState.runs.map((run) => {
+      const collection = escapeHtml(run.collection);
+      if (run.status === "error") return `${collection}: ${escapeHtml(run.error || "Detection failed")}`;
+      return `${collection}: ${run.summary?.detections ?? 0} detection(s)` +
+        (run.sources ? ` · <a href="#" class="lnk" data-sources="${collection}">export the sources</a>` : "");
+    }).join(" · ");
     $("hayabusa-summary").innerHTML = `${payload.total} finding(s) — ${runs}`;
     // The run adds its alert analysis to the case: refresh the tree without
     // leaving the findings the analyst just asked for.
@@ -4179,7 +4286,8 @@ async function runHayabusa() {
     renderTree();
     await loadFindings(true);
     if (state.openCase?.id !== id) return;
-    say(`Hayabusa: ${payload.total} finding(s) at level ${level}+`);
+    say(failed.length ? `Hayabusa: ${failed.length} collection(s) failed` :
+      `Hayabusa: ${payload.total} finding(s) at level ${level}+`, failed.length > 0);
   } catch (error) {
     if (state.openCase?.id !== id) return;
     $("hayabusa-summary").textContent = error.message;
@@ -4189,12 +4297,13 @@ async function runHayabusa() {
 
 /* A finding is one rule on one host: its alerts are the rows of the alert analysis that name both. */
 async function showFindingInGrid(group) {
-  if (findingState.analysis === null || findingState.analysis === undefined) {
+  const analysis = group.analysis === undefined ? findingState.analysis : group.analysis;
+  if (analysis === null || analysis === undefined) {
     say("The alert analysis of this detection is not open in the case", true);
     return;
   }
   rememberReviewPlace();
-  state.analysis = findingState.analysis;
+  state.analysis = analysis;
   state.groups = []; state.path = []; state.interval = ""; state.expression = null;
   state.summaries = []; state.order = "";
   state.filters = []; state.search = ""; state.sort = null; state.multiSort = [];
@@ -4214,14 +4323,15 @@ async function showFindingInGrid(group) {
 }
 
 async function markFinding(group) {
-  if (findingState.analysis === null || findingState.analysis === undefined) {
+  const analysis = group.analysis === undefined ? findingState.analysis : group.analysis;
+  if (analysis === null || analysis === undefined) {
     say("The alert analysis of this detection is not open in the case", true);
     return;
   }
   const { id } = state.openCase;
   try {
     const payload = await apiPost(
-      `/api/cases/${id}/analyses/${findingState.analysis}/bookmark-finding`,
+      `/api/cases/${id}/analyses/${analysis}/bookmark-finding`,
       { finding: { RuleTitle: group.title, Computer: group.host } });
     if (state.openCase?.id !== id) return;
     const capped = payload.matched > payload.marked ? ` of ${payload.matched}` : "";
@@ -4470,6 +4580,7 @@ async function saveResourcePrefs() {
 
 async function openPreferences() {
   $("prefs-scale").value = localStorage.getItem("fireblade.scale") || "1";
+  $("prefs-copy-headers").checked = copyPrefs.headers;
   $("prefs-date-format").value = copyPrefs.dateFormat;
   $("prefs-date-pattern").value = copyPrefs.pattern;
   $("prefs-right-copy").checked = copyPrefs.rightCopy;
@@ -4643,6 +4754,7 @@ function applyViewFields(view) {
   $("search").value = state.search;
   state.filters = (view.filters || []).map((item) => ({ column: item.column, operator: item.operator, value: item.value }));
   state.expression = view.expression && view.expression.children && view.expression.children.length ? view.expression : null;
+  state.groupBranches.clear();
   state.groups = view.groups || [];
   state.interval = view.interval || "";
   state.path = [];
@@ -4837,7 +4949,7 @@ async function persistGlobalRules(rules) {
 async function refreshPaint() {
   if (!state.openCase || !state.columns.length || state.grouped) { renderGrid(); return; }
   try {
-    const payload = await api(rowsUrl());
+    const payload = await readGridPage();
     state.styles = payload.styles || {};
     state.ruleSet = payload.rule_set || [];
     renderGrid();
@@ -5313,13 +5425,15 @@ $("global-text").addEventListener("keydown", (event) => {
 
 /* ---------- actions and tracking ---------- */
 
-const actionState = { items: [], shown: [], selected: null, revision: 0 };
+const actionState = { items: [], shown: [], selected: null, columns: [], scope: null,
+  failedCases: 0, revision: 0 };
 
 const workspaceState = { entities: [], indicators: [], selected: null };
 
 function resetWorkspace() {
   resetTracking();
-  Object.assign(actionState, { items: [], shown: [], selected: null, revision: actionState.revision + 1 });
+  Object.assign(actionState, { items: [], shown: [], selected: null, columns: [], scope: null,
+    failedCases: 0, revision: actionState.revision + 1 });
   Object.assign(workspaceState, { entities: [], indicators: [], selected: null });
   stopEditingEntity();
   renderActions();
@@ -5332,29 +5446,31 @@ async function loadActions() {
   const { id, name } = state.openCase;
   const scope = $("action-scope").value;
   const revision = ++actionState.revision;
+  actionState.scope = null;
   try {
     const payload = await api(`/api/cases/${id}/workspace`);
     if (actionState.revision !== revision) return;
-    let items = (payload.actions || []).map((item) => ({ ...item, _caseId: id, _caseName: name }));
-    // "Every case of the library": the actions of each case, each marked with its own case.
+    const withCase = (workspace, caseId, caseName) => (workspace.actions || []).map(action => ({
+      ...action, _caseId: caseId, _caseName: caseName, _clientName: workspace.client?.name || "",
+    }));
+    let items = withCase(payload, id, name);
+    let failedCases = 0;
     const clientName = (payload.client?.name || "").trim().toLowerCase();
     if (scope === "all" || (scope === "client" && clientName)) {
       const others = state.cases.filter((item) => item.id !== id && !item.storage_archive);
-      const lists = await Promise.all(others.map(async (item) => {
-        try {
-          const other = await api(`/api/cases/${item.id}/workspace`);
-          if (scope === "client" && (other.client?.name || "").trim().toLowerCase() !== clientName) {
-            return [];
-          }
-          return (other.actions || []).map((action) => ({ ...action, _caseId: item.id, _caseName: item.name }));
-        } catch (_) {
+      const lists = await Promise.allSettled(others.map(async (item) => {
+        const other = await api(`/api/cases/${item.id}/workspace`);
+        if (scope === "client" && (other.client?.name || "").trim().toLowerCase() !== clientName) {
           return [];
         }
+        return withCase(other, item.id, item.name);
       }));
       if (actionState.revision !== revision) return;
-      items = items.concat(...lists);
+      const loaded = lists.filter(result => result.status === "fulfilled");
+      failedCases = lists.length - loaded.length;
+      items = items.concat(...loaded.map(result => result.value));
     }
-    actionState.items = items;
+    Object.assign(actionState, { items, columns: payload.action_columns, scope, failedCases });
     workspaceState.entities = payload.entities || [];
     workspaceState.indicators = payload.iocs || [];
     renderActions();
@@ -5365,13 +5481,18 @@ async function loadActions() {
   }
 }
 
+function trackingTabs() {
+  return [...$("tracking-tabs").querySelectorAll(".subtab[data-sub]")];
+}
+
 function showWorkspaceSub(name) {
-  if (document.querySelector(".subtab.active")?.dataset.sub !== name) rememberReviewPlace();
-  document.querySelectorAll(".subtab[data-sub]").forEach((tab) =>
-    tab.classList.toggle("active", tab.dataset.sub === name));
-  for (const view of ["actions", "indicators", "entities", "tracking"]) {
-    const box = $(`sub-${view}`);
-    if (box) box.style.display = view === name ? "flex" : "none";
+  if ($("tracking-tabs").querySelector(".subtab.active")?.dataset.sub !== name) rememberReviewPlace();
+  for (const tab of trackingTabs()) {
+    const active = tab.dataset.sub === name;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    $(tab.getAttribute("aria-controls")).style.display = active ? "flex" : "none";
   }
   if (name === "tracking") refreshTracking();
 }
@@ -5553,6 +5674,22 @@ function shownActions() {
   });
 }
 
+function exportActions() {
+  const id = state.openCase?.id;
+  if (!id) { say("Open a case first", true); return; }
+  const scope = $("action-scope").value;
+  const { columns } = actionState;
+  if (actionState.scope !== scope) { say("Wait for the action list to load", true); return; }
+  if (actionState.failedCases) { say("Refresh the action list before exporting", true, "actions"); return; }
+  const combined = scope !== "case";
+  const rows = shownActions().map(item => {
+    const values = columns.map(key => Array.isArray(item[key]) ? item[key].join("; ") : item[key]);
+    return combined ? [item._caseId, item._caseName, item._clientName, ...values] : values;
+  });
+  const headers = combined ? ["case_id", "case", "client", ...columns] : columns;
+  downloadCsv(`fireblade-${id.slice(0, 8)}-actions.csv`, [headers, ...rows]);
+}
+
 // What a code stored in the case reads as on screen; an unknown code is shown as it is.
 const ACTION_TEXT = {
   owner: { us: "Our team", client: "Client", third_party: "Third party", vendor: "Vendor",
@@ -5569,14 +5706,21 @@ function actionText(kind, code) {
   return (ACTION_TEXT[kind] && ACTION_TEXT[kind][code]) || code || "";
 }
 
+function selectedAction() {
+  const selected = actionState.selected;
+  return selected && actionState.items.find(item => item.id === selected.id
+    && item._caseId === selected._caseId);
+}
+
 function renderActions() {
   const items = shownActions();
   actionState.shown = items;
+  const selected = selectedAction();
   const everywhere = $("action-scope").value !== "case";
   const person = (item) => (item.intervenant || actionText("owner", item.owner))
     + (everywhere && item._caseName ? ` · ${item._caseName}` : "");
   $("action-rows").innerHTML = items.length ? items.map((item) => `
-    <tr data-action="${escapeHtml(item.id)}" class="${actionState.selected === item.id ? "sel" : ""}">
+    <tr data-action="${escapeHtml(item.id)}" class="${selected === item ? "sel" : ""}">
       <td>${escapeHtml(item.date || "")}</td>
       <td>${escapeHtml(item.due || "")}</td>
       <td>${escapeHtml(actionText("priority", item.priority))}</td>
@@ -5587,14 +5731,15 @@ function renderActions() {
       <td><button class="btn" data-action-close="${escapeHtml(item.id)}">${
         item.status === "done" ? "Reopen" : "Done"}</button></td>
     </tr>`).join("") : '<tr><td colspan="8" class="cellnull">No action recorded in this scope.</td></tr>';
-  $("action-rows").querySelectorAll("tr[data-action]").forEach((row) => {
+  $("action-rows").querySelectorAll("tr[data-action]").forEach((row, index) => {
+    const item = items[index];
     row.addEventListener("click", (event) => {
       const button = event.target.closest("[data-action-close]");
-      if (button) { toggleAction(button.dataset.actionClose); return; }
-      actionState.selected = row.dataset.action;
+      if (button) { toggleAction(item); return; }
+      actionState.selected = item;
       renderActions();
     });
-    row.addEventListener("dblclick", () => openActionEditor(row.dataset.action));
+    row.addEventListener("dblclick", () => openActionEditor(item));
   });
   const open = actionState.items.filter((item) => item.status !== "done" && item.status !== "cancelled").length;
   const overdue = actionState.items.filter((item) => {
@@ -5602,18 +5747,20 @@ function renderActions() {
     return String(item.due) < new Date().toISOString().slice(0, 10);
   }).length;
   const scope = { all: "every case", client: "the same client", case: "the open case" }[$("action-scope").value];
+  const { failedCases } = actionState;
   $("action-summary").textContent = `${actionState.items.length} action(s) · ${open} open · `
     + `${overdue} overdue · ${scope}`
-    + (items.length ? "" : " · No action recorded in this scope.");
+    + (failedCases ? ` · ${failedCases} ${failedCases === 1 ? "case" : "cases"} could not be read. Refresh to retry.`
+      : items.length ? "" : " · No action recorded in this scope.");
 }
 
-async function removeActionRow(actionId) {
-  const item = actionState.items.find((entry) => entry.id === actionId);
-  const title = item ? item.title : "this action";
+async function removeActionRow(item) {
+  if (!item) return;
+  const { title } = item;
   if (!window.confirm(`Remove "${title}" from the case?`)) return;
   try {
     const response = await fetch(url(
-      `/api/cases/${(item && item._caseId) || state.openCase.id}/actions/${encodeURIComponent(actionId)}`),
+      `/api/cases/${item._caseId}/actions/${encodeURIComponent(item.id)}`),
       { method: "DELETE" });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.detail || response.statusText);
@@ -5625,6 +5772,7 @@ async function removeActionRow(actionId) {
 }
 
 async function addAction() {
+  if (!state.openCase) { say("Open a case first", true); return; }
   const title = $("action-title").value.trim();
   if (!title) { say("An action needs a title", true); return; }
   try {
@@ -5643,8 +5791,7 @@ async function addAction() {
 /* Every field of an action, as the desktop's action window has them. */
 let editingAction = null;
 
-function openActionEditor(actionId) {
-  const item = actionState.items.find((entry) => entry.id === (actionId || actionState.selected));
+function openActionEditor(item) {
   if (!item) { say("Select an action first", true); return; }
   editingAction = item;
   $("action-modal-title").textContent = `Action — ${item.title || ""}`;
@@ -5674,7 +5821,7 @@ async function saveActionEditor() {
   };
   const target = editingAction;
   try {
-    await apiPatch(`/api/cases/${target._caseId || state.openCase.id}/actions/${target.id}`, fields);
+    await apiPatch(`/api/cases/${target._caseId}/actions/${target.id}`, fields);
     closeModals();
     await loadActions();
     say(`Action saved: ${title}`);
@@ -5683,11 +5830,9 @@ async function saveActionEditor() {
   }
 }
 
-async function toggleAction(actionId) {
-  const item = actionState.items.find((entry) => entry.id === actionId);
-  if (!item) return;
+async function toggleAction(item) {
   try {
-    await apiPatch(`/api/cases/${item._caseId || state.openCase.id}/actions/${actionId}`,
+    await apiPatch(`/api/cases/${item._caseId}/actions/${item.id}`,
       { status: item.status === "done" ? "todo" : "done" });
     await loadActions();
   } catch (error) {
@@ -5892,6 +6037,8 @@ function iocKind(value) {
 }
 
 function renderIoc() {
+  $("ioc-prev").disabled = iocState.offset === 0;
+  $("ioc-next").disabled = iocState.offset + iocState.pageSize >= iocState.count;
   // The list above the matches: what was asked, and what each indicator found.
   $("ioc-list-rows").innerHTML = iocState.list.length ? iocState.list.map((item) =>
     `<tr data-ioc="${item.id}" class="${iocState.selected === item.id ? "sel" : ""}" title="Show the details of this indicator">
@@ -6218,8 +6365,20 @@ function renderTimeline(payload) {
   const selected = payload.rows.some((row) =>
     row[0] === timelineState.source && row[1] === timelineState.row);
   if (!selected) { timelineState.row = null; timelineState.source = null; }
+  const rowLabel = (rowId, sourceId) => {
+    const source = payload.sources.find(item => item.id === sourceId);
+    if (!source) return `Row ${rowId}`;
+    const namesakes = payload.sources.filter(item => item.name === source.name);
+    let label = source.name;
+    if (namesakes.length > 1) {
+      const uniquePath = source.original && !namesakes.some(item =>
+        item.id !== source.id && item.original === source.original);
+      label = uniquePath ? source.original : `${source.name} (source ${source.id + 1})`;
+    }
+    return `Row ${rowId} · ${label}`;
+  };
   $("timeline-info-extra").textContent = selected
-    ? `row ${timelineState.row} of ${timelineState.source}` : "";
+    ? rowLabel(timelineState.row, timelineState.source) : "";
   document.querySelector('[data-act="timeline-open-row"]').disabled = !selected;
   $("timeline-rows").innerHTML = payload.rows.map((row) => {
     const [source, rowId, timeNs, sourceTime, summary, note, bookmarked, assumedZone] = row;
@@ -6245,7 +6404,7 @@ function renderTimeline(payload) {
       timelineState.source = Number(node.dataset.tlSource);
       document.querySelector('[data-act="timeline-open-row"]').disabled = false;
       $("timeline-info-extra").textContent =
-        `row ${node.dataset.tlRow} of ${node.dataset.tlSource}`;
+        rowLabel(timelineState.row, timelineState.source);
     });
     node.addEventListener("dblclick", openSelectedTimelineRow);
   });
@@ -6747,7 +6906,7 @@ function query() {
   return params;
 }
 
-function rowsUrl(extra) {
+function readGridPage(signal, locate) {
   const base = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows`;
   const params = query();
   if (state.columns.length > 128 && state.columnContext === `${state.openCase.id}/${state.analysis}`) {
@@ -6755,9 +6914,15 @@ function rowsUrl(extra) {
       if (item.index !== undefined) params.append("column", String(item.index));
     }
   }
-  if (state.expandAll && state.groups.length) params.set("expanded", "true");
-  if (extra) extra(params);
-  return `${base}?${params.toString()}`;
+  let branches;
+  if (state.groups.length && !state.path.length) {
+    if (state.expandAll) params.set("expanded", "true");
+    if (state.groupBranches.size || (!state.expandAll && state.footerMode === "always")) {
+      branches = [...state.groupBranches].map(key => JSON.parse(key));
+    }
+  }
+  for (const [key, value] of Object.entries(locate || {})) params.set(key, String(value));
+  return apiAbortable(`${base}?${params.toString()}`, signal, branches);
 }
 
 /* One request may be in flight on the grid. The menu can stop it: the browser
@@ -6790,9 +6955,7 @@ async function loadRows(reset, preserveSelection = false, viewport = false, loca
   const controller = new AbortController();
   rowsRequest = controller;
   try {
-    const payload = await apiAbortable(rowsUrl(locate && (params => {
-      for (const [key, value] of Object.entries(locate)) params.set(key, String(value));
-    })), controller.signal);
+    const payload = await readGridPage(controller.signal, locate);
     if (controller.signal.aborted) return false;
     if (locate) {
       state.path = payload.path;
@@ -7112,6 +7275,7 @@ function addGroupColumn(groupIndex, position) {
       (!Number.isInteger(groupIndex) || groupIndex < 0 || groupIndex >= state.columns.length - 1)) return;
   if (state.groups.includes(groupIndex)) { say("This column is already grouped", true); return; }
   const at = position === undefined || position === null ? state.groups.length : Math.min(position, state.groups.length);
+  state.groupBranches.clear();
   state.groups.splice(at, 0, groupIndex);
   state.path = [];
   renderGroupBar();
@@ -7120,6 +7284,7 @@ function addGroupColumn(groupIndex, position) {
 
 function removeGroupLevel(level) {
   if (level < 0 || level >= state.groups.length) return;
+  state.groupBranches.clear();
   state.groups.splice(level, 1);
   state.path = [];
   renderGroupBar();
@@ -7128,6 +7293,7 @@ function removeGroupLevel(level) {
 
 function clearGrouping() {
   state.groups = [];
+  state.groupBranches.clear();
   state.expandAll = false;
   state.path = [];
   state.interval = "";
@@ -7165,9 +7331,10 @@ function renderGrid(deferColumns = false) {
   }
   const outline = state.payload?.outline;
   empty.hidden = (outline || state.rows).length > 0;
-  empty.textContent = state.total
-    ? "No row on this page."
-    : (state.search || state.filters.length ? "No row matches these filters." : "This analysis is empty.");
+  if (state.total) empty.textContent = "No row on this page.";
+  else if (state.bookmarksOnly) empty.textContent = "No bookmarked rows match this view.";
+  else if (state.search || state.filters.length || state.expression) empty.textContent = "No row matches these filters.";
+  else empty.textContent = "This analysis is empty.";
 
   // The header follows `shown`, like the body: a hidden column must not leave its
   // title behind. An absolute index keeps the filters, sorts and widths addressed.
@@ -7288,6 +7455,13 @@ function renderGrid(deferColumns = false) {
   }
 }
 
+function groupControls(path, open) {
+  const name = escapeHtml(groupPathValue(path.at(-1)));
+  return `<button type="button" class="group-toggle" data-branch="${escapeHtml(JSON.stringify(path))}" aria-expanded="${open}"
+    aria-label="${open ? "Collapse" : "Expand"} ${name}">${open ? "▾" : "▸"}</button>
+    <button type="button" class="group-focus" title="Show only this group" aria-label="Focus ${name}">↗</button>`;
+}
+
 function outlineRow(record, colspan) {
   const depth = record.path.length;
   const name = groupColumnName(state.groups[depth - 1]);
@@ -7295,10 +7469,11 @@ function outlineRow(record, colspan) {
   const label = `${name}: ${value === null || value === "" ? "(empty)" : value}`;
   const summary = summaries.length ? ` · ${summaries.map((item, index) =>
     summaryText(state.payload.summaries[index], item)).join(" · ")}` : "";
+  const open = state.expandAll !== state.groupBranches.has(JSON.stringify(record.path));
   const path = record.footer ? "" : ` data-outline-path="${escapeHtml(JSON.stringify(record.path))}"`;
   return `<tr class="${record.footer ? "gfooter" : "outline-group"}"${path}>
     <td colspan="${colspan}" style="padding-left:${8 + (depth - 1) * 14}px">
-    ${record.footer ? "Total · " : "▾ "}<b>${escapeHtml(label)}</b> — ${count} row(s)${escapeHtml(summary)}</td></tr>`;
+    ${record.footer ? "Total · " : groupControls(record.path, open)}<b>${escapeHtml(label)}</b> — ${count} row(s)${escapeHtml(summary)}</td></tr>`;
 }
 
 /* The desktop charts the grouped counts; this is the same page of groups as the
@@ -7325,6 +7500,22 @@ function renderGroupChart() {
       <span class="track"></span><span class="count">rows</span></div>${bars}${more}`;
 }
 
+let groupHeaderPage = 0;
+
+function sourceGroupHeaders(colspan) {
+  const fields = visibleColumns().filter(item => item.index > 0);
+  const size = 64;
+  groupHeaderPage = Math.min(groupHeaderPage, Math.max(0, Math.ceil(fields.length / size) - 1));
+  const move = (direction, disabled, label) => fields.length <= size ? "" :
+    `<button type="button" class="btn" data-group-field-page="${direction}" aria-label="${label}" ${disabled ? "disabled" : ""}>${direction < 0 ? "‹" : "›"}</button>`;
+  const start = groupHeaderPage * size;
+  const headers = fields.slice(start, start + size).map(({ index, name }) =>
+    `<span role="columnheader" draggable="true" data-group-field="${index - 1}" title="Drag to group by ${escapeHtml(name)}">${escapeHtml(name)}</span>`).join("");
+  return `<tr><td colspan="${colspan}"><div class="group-field-strip">
+    ${move(-1, !start, "Previous source columns")}<div role="row" class="group-field-list">${headers}</div>
+    ${move(1, start + size >= fields.length, "Next source columns")}</div></td></tr>`;
+}
+
 function renderGroupedGrid() {
   $("grid").style.width = "";
   const column = state.groups[state.path.length];
@@ -7341,6 +7532,7 @@ function renderGroupedGrid() {
       + `${escapeHtml(item.operation)} ${escapeHtml(item.name)}</th>`).join("") + "</tr>";
 
   const colspan = 4 + summaries.length;
+  $("head").insertAdjacentHTML("beforeend", sourceGroupHeaders(colspan));
   $("body").innerHTML = gridVirtualSpacer(colspan, state.offset) + state.rows.map((row, position) => {
     const value = row[0];
     const count = row[1];
@@ -7348,7 +7540,7 @@ function renderGroupedGrid() {
     return `<tr data-group="${escapeHtml(text)}" data-group-depth="${state.path.length}" data-value="${escapeHtml(String(value ?? ""))}"${value === null ? " data-group-null" : ""}>
       <td><span class="cb"></span></td>
       <td class="rowid">${state.offset + position + 1}</td>
-      <td title="${escapeHtml(text)}">▸ ${escapeHtml(text)}</td>
+      <td title="${escapeHtml(text)}">${groupControls([...state.path, value], false)} ${escapeHtml(text)}</td>
       <td>${count}</td>
       ${summaries.map((_item, offset) => {
         const value = row[2 + offset];
@@ -7499,8 +7691,7 @@ function workspaceTabs() {
   return [...$("doctabs").querySelectorAll(".tab[data-tab]")];
 }
 
-function moveWorkspaceTab(event) {
-  const tabs = workspaceTabs();
+function moveWorkspaceTab(event, tabs = workspaceTabs()) {
   const index = tabs.indexOf(event.target);
   if (index < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
   let destination;
@@ -7511,7 +7702,8 @@ function moveWorkspaceTab(event) {
   else return;
   event.preventDefault();
   tabs.forEach((tab, i) => { tab.tabIndex = i === destination ? 0 : -1; });
-  tabs[destination].focus();
+  tabs[destination].focus({ preventScroll: true });
+  tabs[destination].scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function showTab(name) {
@@ -7770,6 +7962,7 @@ function applyPinning() {
 
 function applyGrouping() {
   const checked = [...$("group-levels").querySelectorAll("[data-group-level]:checked")];
+  state.groupBranches.clear();
   state.groups = checked.map((input) => Number(input.dataset.groupLevel));
   state.interval = $("group-interval").value;
   state.path = [];
@@ -7817,7 +8010,7 @@ function answerAsk(value) {
 const PALETTE_KEYS = [["window", "--window"], ["text", "--text"], ["base", "--base"],
                       ["alternate", "--alt"], ["highlight", "--sel"],
                       ["selection_text", "--sel-text"]];
-const paletteState = { theme: "light", custom: {} };
+const paletteState = { theme: "light", customBase: "light", custom: {} };
 
 function currentPalette() {
   const computed = getComputedStyle(document.documentElement);
@@ -7830,7 +8023,8 @@ function currentPalette() {
 
 function applyPalette() {
   const root = document.documentElement;
-  root.dataset.theme = paletteState.theme === "dark" ? "dark" : "";
+  const base = paletteState.theme === "custom" ? paletteState.customBase : paletteState.theme;
+  root.dataset.theme = base === "dark" ? "dark" : "";
   for (const [key, variable] of PALETTE_KEYS) {
     if (paletteState.theme === "custom" && paletteState.custom[key]) {
       root.style.setProperty(variable, paletteState.custom[key]);
@@ -7860,17 +8054,19 @@ function loadPalette() {
   try {
     const saved = JSON.parse(localStorage.getItem("fireblade.palette") || "{}");
     if (["light", "dark", "custom"].includes(saved.theme)) paletteState.theme = saved.theme;
+    if (saved.customBase === "dark") paletteState.customBase = "dark";
     if (saved.custom && typeof saved.custom === "object") paletteState.custom = saved.custom;
   } catch (_) { /* a broken preference falls back to the light theme */ }
   applyPalette();
 }
 
 function choosePalette(theme) {
-  paletteState.theme = theme;
   if (theme === "custom" && !Object.keys(paletteState.custom).length) {
     // Start from what is on screen: the analyst edits colours, not guesses them.
+    paletteState.customBase = paletteState.theme === "dark" ? "dark" : "light";
     paletteState.custom = currentPalette();
   }
+  paletteState.theme = theme;
   applyPalette();
   savePalette();
 }
@@ -8139,6 +8335,7 @@ function wire() {
     const row = event.target.closest("tr[data-case]");
     if (row) openCase(row.dataset.case);
   });
+  $("case-name").addEventListener("input", clearCaseNameError);
   $("case-search").addEventListener("input", renderCases);
   $("case-archived").addEventListener("change", renderCases);
   $("package-input").addEventListener("change", uploadPortableCase);
@@ -8227,7 +8424,20 @@ function wire() {
   });
 
   // Drag a header onto the grouping bar; double-click the grip to fit the column.
+  $("head").addEventListener("click", event => {
+    const move = event.target.closest("[data-group-field-page]");
+    if (move) {
+      groupHeaderPage += Number(move.dataset.groupFieldPage);
+      renderGroupedGrid();
+    }
+  });
   $("head").addEventListener("dragstart", (event) => {
+    const field = event.target.closest("[data-group-field]");
+    if (field) {
+      event.dataTransfer.setData(GROUP_MIME, field.dataset.groupField);
+      event.dataTransfer.effectAllowed = "copy";
+      return;
+    }
     const th = event.target.closest("th[data-column], th[data-bookmark-group]");
     if (!th) return;
     const column = th.hasAttribute("data-bookmark-group")
@@ -8396,17 +8606,30 @@ function wire() {
   });
   document.addEventListener("click", () => { $("row-menu").hidden = true; $("filter-operators").hidden = true; });
 
-  $("body").addEventListener("click", (event) => {
-    const outline = event.target.closest("tr[data-outline-path]");
-    if (outline) {
-      state.expandAll = false;
-      drillGridGroup(JSON.parse(outline.dataset.outlinePath));
-      return;
-    }
-    const group = event.target.closest("tr[data-group]");
+  $("body").addEventListener("click", async (event) => {
+    const group = event.target.closest("tr[data-outline-path], tr[data-group]");
     if (group) {
-      if (Number(group.dataset.groupDepth) !== state.path.length) return;
-      drillGridGroup([...state.path, group.hasAttribute("data-group-null") ? null : group.dataset.value]);
+      const toggle = group.querySelector(".group-toggle");
+      const key = toggle.dataset.branch;
+      const path = JSON.parse(key);
+      if (event.target.closest(".group-focus")) {
+        drillGridGroup(path);
+      } else {
+        if (state.path.length) {
+          for (let depth = 1; depth <= path.length; depth++) {
+            const ancestor = JSON.stringify(path.slice(0, depth));
+            if (state.expandAll) state.groupBranches.delete(ancestor); else state.groupBranches.add(ancestor);
+          }
+          state.path = [];
+          state.offset = 0;
+        } else if (!state.groupBranches.delete(key)) {
+          state.groupBranches.add(key);
+        }
+        const toggleHadFocus = document.activeElement === toggle;
+        if (await loadRows(false) && toggleHadFocus && document.activeElement === document.body) {
+          $("body").querySelector(`.group-toggle[data-branch="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+        }
+      }
       return;
     }
     const tr = event.target.closest("tr[data-row]");
@@ -8708,32 +8931,36 @@ function wire() {
     const line = event.target.closest('[data-act="graph-line"]');
     if (line) { graphOpenLine(Number(line.dataset.analysis), Number(line.dataset.row), line); return; }
     const show = event.target.closest('[data-act="graph-show"]');
-    if (show) graphShowAlerts(show.dataset.title, show.dataset.host);
+    if (show) showFindingInGrid({ title: show.dataset.title, host: show.dataset.host, analysis: Number(show.dataset.analysis) });
   });
   $("imports-refresh").addEventListener("click", loadImports);
   $("imports-status").addEventListener("change", renderImports);
   $("imports-search").addEventListener("input", renderImports);
   $("action-add").addEventListener("click", addAction);
-  document.querySelectorAll(".subtab[data-sub]").forEach((tab) => {
-    tab.addEventListener("click", () => showWorkspaceSub(tab.dataset.sub));
+  const trackingTabList = $("tracking-tabs");
+  trackingTabList.addEventListener("click", (event) => {
+    const tab = event.target.closest(".subtab[data-sub]");
+    if (tab) showWorkspaceSub(tab.dataset.sub);
+  });
+  trackingTabList.addEventListener("keydown", (event) => moveWorkspaceTab(event, trackingTabs()));
+  trackingTabList.addEventListener("focusout", (event) => {
+    if (trackingTabList.contains(event.relatedTarget)) return;
+    trackingTabs().forEach(tab => {
+      tab.tabIndex = tab.getAttribute("aria-selected") === "true" ? 0 : -1;
+    });
   });
   $("entity-add").addEventListener("click", addEntity);
   $("indicator-add").addEventListener("click", addIndicators);
   $("indicator-remove").addEventListener("click", removeIndicator);
   $("client-open").addEventListener("click", openClientDialog);
   $("client-save").addEventListener("click", saveClientDialog);
-  $("action-export").addEventListener("click", () => {
-    if (!state.openCase) { say("Open a case first", true); return; }
-    window.location.href = url(`/api/cases/${state.openCase.id}/actions/export`);
-  });
+  $("action-export").addEventListener("click", exportActions);
   $("action-search").addEventListener("input", renderActions);
   $("action-open-only").addEventListener("change", renderActions);
   $("action-scope").addEventListener("change", loadActions);
-  $("action-edit").addEventListener("click", () => openActionEditor(actionState.selected));
+  $("action-edit").addEventListener("click", () => openActionEditor(selectedAction()));
   $("action-refresh").addEventListener("click", () => loadActions());
-  $("action-delete").addEventListener("click", () => {
-    if (actionState.selected) removeActionRow(actionState.selected);
-  });
+  $("action-delete").addEventListener("click", () => removeActionRow(selectedAction()));
   const zones = ["UTC", ...(Intl.supportedValuesOf?.("timeZone") || ["Europe/Paris", "America/New_York", "Asia/Tokyo"])];
   $("timeline-zones").replaceChildren(...zones.map(zone => new Option(zone)));
   $("timeline-dates").addEventListener("change", applyTimelineDates);
@@ -8839,6 +9066,15 @@ function wire() {
   document.addEventListener("keydown", (event) => {
     const command = event.ctrlKey || event.metaKey;
     if (command) {
+      const key = event.key.toLowerCase();
+      if (!event.shiftKey && !event.altKey && state.groups.length && ["m", "k"].includes(key)
+          && (event.target.closest?.("#gridbody, #groupbar") || (event.target === document.body
+            && $("tab-analyses").getAttribute("aria-selected") === "true" && !document.querySelector(".modal.show")))
+          && !event.target.closest?.("input, textarea, select, [contenteditable]")) {
+        event.preventDefault();
+        if (key === "m") expandEveryGroup(); else collapseEveryGroup();
+        return;
+      }
       const shortcut = SHORTCUTS.find((item) => item.key === event.key.toLowerCase()
         && !!item.shift === event.shiftKey && !!item.alt === event.altKey);
       if (shortcut) {
@@ -9111,6 +9347,10 @@ async function act(name, node) {
   }
   switch (name) {
     case "refresh-cases":
+      if (driverCaseErased) {
+        location.replace("/");
+        break;
+      }
       await loadCases();
       if (state.openCase && $("tab-analyses").getAttribute("aria-selected") === "true") await loadRows(true);
       break;
@@ -9209,7 +9449,10 @@ async function act(name, node) {
     case "detect-run": await runHayabusa(); break;
     case "export-annotations": await exportAnnotations(); break;
     case "export-portable": await exportPortable(node?.closest("#cases-view") ? state.selectedCase : state.openCase?.id); break;
-    case "import-portable": $("package-input").click(); break;
+    case "import-portable":
+      if (CASE_PREFIX) say("Import a portable case from the case library in standalone Host.", true);
+      else $("package-input").click();
+      break;
     case "show-imports": showTab("imports"); break;
     case "stop-query": stopQuery(); break;
     case "ioc-export-matches": exportIocMatches(); break;

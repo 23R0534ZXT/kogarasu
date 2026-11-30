@@ -114,6 +114,10 @@ and notes follow their source records when the layout changes.
   header lists values and counts for checkbox filtering. **Continuous scroll** loads bounded
   row windows as you scroll. Use **Go to…** for a position in the current view or
   an exact event identifier. Wide grids also load columns as they enter view.
+- **Grouping.** Drag column headers to the grouping bar or use **Group…** to set the
+  levels. Open or close individual branches in the grid. The arrow beside a group
+  focuses that branch, and **Parent group** returns to its parent. With a grouped
+  grid focused, **Ctrl+M** expands all groups and **Ctrl+K** collapses them.
 - **RECmd.** Use **RECmd…** next to **Group…** to sort by category, group by category,
   rule and hive, or review results by collected file. Row details distinguish the hive
   read by RECmd from the imported export and show the batch name when identifiable.
@@ -122,9 +126,9 @@ and notes follow their source records when the layout changes.
   source row. Page through an analysis's matches with **Previous** and **Next**.
   **Copy evidence link** opens the original record even after a layout change.
   **Across cases** is available in the single-container deployment.
-  **Back** restores the previous workspace view. Grouped views retain a path back to
-  their parent groups. Press **Ctrl+K** to find a command by name or shortcut, use the
-  arrow keys to select a result and press **Enter** to run it.
+  **Back** restores the previous workspace view. Open **View → Commands…** to find a
+  command by name or shortcut. Use the arrow keys to select a result and press
+  **Enter** to run it. **Ctrl+K** opens Commands outside the focused grouped grid.
 - **Timeline.** The UTC chart legend lets you toggle individual data sources. Shortcut (LNK)
   details distinguish the timestamps of the shortcut file from target metadata embedded in
   it. Choose **Use in timeline** next to the timestamp that fits the question you are investigating.

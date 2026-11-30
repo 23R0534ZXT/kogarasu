@@ -7,6 +7,23 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.15.3] — 2026-11-30
+
+- Expand several branches of a grouped analysis grid side by side, drag headers
+  to add levels, and use Ctrl+M or Ctrl+K to expand or collapse the groups.
+- Preserve calculated columns when switching analysis layouts and select the
+  requested row when **Go to…** displays ISO timestamps.
+- Keep case creation and erasure scoped to one Driver volume. Refuse to open or
+  erase a volume with files from another case and retain the erasure receipt.
+- Preview collected files without changing the case, include disk inventories in
+  evidence coverage, and reopen saved coverage reports with their source references.
+- Distinguish Timeline sources with identical file names, correct IOC pagination,
+  and apply the active scope and filters to cross-case action exports.
+- Use the latest completed Hayabusa results for each collection in findings, the
+  attack graph and reports. Keep those results after an interrupted run.
+- Improve graph badge selection, case-name validation, library counts, dark palettes
+  and clipboard preferences. Add a desktop browser qualification report.
+
 ## [0.15.2] — 2026-11-30
 
 - Jump to a result position or an exact event identifier within the current analysis view.

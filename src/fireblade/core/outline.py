@@ -110,7 +110,7 @@ def build_outline(case, view, progress=lambda _: None):
                 )
                 create(
                     f"_pos{depth}",
-                    f'SELECT g.*,cast({base}+1+{previous} AS BIGINT) AS start FROM "{prefix}_span{depth}" g'
+                    f'SELECT g.*,{base} AS parent,cast({base}+1+{previous} AS BIGINT) AS start FROM "{prefix}_span{depth}" g'
                     + join,
                 )
             stage = "position des enregistrements"
@@ -118,22 +118,23 @@ def build_outline(case, view, progress=lambda _: None):
             join = " AND ".join(
                 f"p.g{i} IS NOT DISTINCT FROM {col}" for i, col in enumerate(groupcols)
             )
-            leaves = f'SELECT cast(p.start+row_number() OVER (PARTITION BY p.start{case.order(view)}) AS BIGINT) AS position,__row_id AS row_id FROM events JOIN "{prefix}_pos{count}" p ON {join}{where}'
+            leaves = f'SELECT cast(p.start+row_number() OVER (PARTITION BY p.start{case.order(view)}) AS BIGINT) AS position,p.start AS parent,__row_id AS row_id FROM events JOIN "{prefix}_pos{count}" p ON {join}{where}'
             create("_leaves", leaves, args)
             unions = []
             for depth in range(1, count + 1):
                 path = ",".join(f"g{i}" for i in range(depth))
                 sums = "".join(f",s{i}" for i in range(len(summaries)))
                 unions.append(
-                    f'SELECT start AS position,{depth} AS depth,NULL::BIGINT AS row_id,to_json([{path}]) AS path,n{sums} FROM "{prefix}_pos{depth}"'
+                    f'SELECT start AS position,{depth} AS depth,NULL::BIGINT AS row_id,to_json([{path}]) AS path,n,span,parent{sums} FROM "{prefix}_pos{depth}"'
                 )
                 if footer_count:
+                    owner = "parent" if view.group_footer_mode == "always" else "start"
                     unions.append(
-                        f'SELECT start+span-1 AS position,{-depth} AS depth,NULL::BIGINT AS row_id,to_json([{path}]) AS path,n{sums} FROM "{prefix}_pos{depth}"'
+                        f'SELECT start+span-1 AS position,{-depth} AS depth,NULL::BIGINT AS row_id,to_json([{path}]) AS path,n,span,{owner} AS parent{sums} FROM "{prefix}_pos{depth}"'
                     )
             sums = ",NULL" * len(summaries)
             unions.append(
-                f'SELECT position,0 AS depth,row_id,NULL AS path,NULL AS n{sums} FROM "{prefix}_leaves"'
+                f'SELECT position,0 AS depth,row_id,NULL AS path,NULL AS n,NULL::BIGINT AS span,parent{sums} FROM "{prefix}_leaves"'
             )
             stage = "assemblage de l’index"
             name = create("_ready", " UNION ALL ".join(unions))
@@ -150,6 +151,7 @@ def build_outline(case, view, progress=lambda _: None):
                     case.db.execute("ROLLBACK")
                 raise
             case._outline_key = key
+            case._visible_outline_key = None
     except Exception as exc:
         from fireblade.core.errors import OperationCancelled
 
@@ -174,17 +176,96 @@ def outline_page(case, view, offset=0, limit=None, progress=lambda _: None):
             f'SELECT depth,path,n{sums},row_id FROM "__fireblade_outline" WHERE position>? AND position<=? ORDER BY position',
             [offset, offset + limit],
         ).fetchall()
-        ids = [row[-1] for row in index if row[0] == 0]
-        # Fetch only the selected IDs. A wide LEFT JOIN can otherwise build a
-        # hash table of evidence payloads before the page limit is applied.
-        values = case.rows_by_ids(ids)
-        result = []
-        for row in index:
-            group = bool(row[0])
-            path = tuple(json.loads(row[1])) if group else ()
-            cells = (path[-1], row[2], *row[3:-1]) if group else values[row[-1]]
-            record = dict(group=group, path=path, values=cells)
-            if row[0] < 0:
-                record["footer"] = True
-            result.append(record)
-        return result
+        return _decode_page(case, index)
+
+
+def _decode_page(case, index):
+    ids = [row[-1] for row in index if row[0] == 0]
+    # Fetch only the selected IDs. A wide LEFT JOIN can otherwise build a
+    # hash table of evidence payloads before the page limit is applied.
+    values = case.rows_by_ids(ids)
+    result = []
+    for row in index:
+        group = bool(row[0])
+        path = tuple(json.loads(row[1])) if group else ()
+        cells = (path[-1], row[2], *row[3:-1]) if group else values[row[-1]]
+        record = dict(group=group, path=path, values=cells)
+        if row[0] < 0:
+            record["footer"] = True
+        result.append(record)
+    return result
+
+
+def partial_outline_page(case, view, offset, limit, expanded, branches):
+    """Page mixed expanded/collapsed branches using the existing on-disk positions."""
+    with case.operation():
+        build_outline(case, view)
+        paths = frozenset(map(tuple, branches))
+        if not expanded:
+            # A previously opened descendant is dormant while any ancestor is closed.
+            paths = {p for p in paths if all(p[:n] in paths for n in range(1, len(p)))}
+        # Serialize group values with the same DuckDB function used to build the index.
+        chosen = "depth>0 AND path IN (SELECT to_json(unnest(?::VARCHAR[][])))"
+        sums = "".join(f",s{i}" for i in range(len(view.summaries)))
+        columns = f"depth,path,n{sums},row_id"
+        if expanded:
+            # A whole collapsed subtree occupies a single physical interval. Skip it
+            # before reading the page, even when millions of other leaves stay open.
+            maximum = case.db.execute("SELECT count(*) FROM __fireblade_outline").fetchone()[0]
+            closed = case.db.execute(
+                f"SELECT position,span FROM __fireblade_outline WHERE {chosen} ORDER BY position",
+                [list(paths)],
+            ).fetchall()
+            first = 1
+            ranges = []
+            for start, span in closed:
+                if start < first:
+                    continue  # already hidden by an ancestor
+                ranges.append((first, start))
+                first = start + span - int(view.group_footer_mode == "always")
+            ranges.append((first, maximum))
+            total = sum(last - first + 1 for first, last in ranges)
+            offset = min(offset, max(0, (total - 1) // limit * limit))
+            skip = offset
+            index = []
+            for first, last in ranges:
+                length = last - first + 1
+                if skip >= length:
+                    skip -= length
+                    continue
+                first += skip
+                skip = 0
+                last = min(last, first + limit - len(index) - 1)
+                index.extend(
+                    case.db.execute(
+                        f"SELECT {columns} FROM __fireblade_outline WHERE position BETWEEN ? AND ? "
+                        "ORDER BY position",
+                        [first, last],
+                    ).fetchall()
+                )
+                if len(index) == limit:
+                    break
+        else:
+            # Root rows belong to parent zero. A header's absolute position is the
+            # parent of its direct children, including evidence rows at the last level.
+            key = frozenset(paths)
+            if case._visible_outline_key != key:
+                case.db.execute(
+                    "CREATE OR REPLACE TEMP TABLE __fireblade_visible_outline AS "
+                    "SELECT position,row_number() OVER (ORDER BY position) AS visible "
+                    "FROM __fireblade_outline WHERE parent=0 OR parent IN "
+                    f"(SELECT position FROM __fireblade_outline WHERE {chosen})",
+                    [list(paths)],
+                )
+                case._visible_outline_key = key
+            total = case.db.execute("SELECT count(*) FROM __fireblade_visible_outline").fetchone()[
+                0
+            ]
+            offset = min(offset, max(0, (total - 1) // limit * limit))
+            index = case.db.execute(
+                f"SELECT {columns} FROM __fireblade_visible_outline v "
+                "JOIN __fireblade_outline USING (position) WHERE v.visible>? AND v.visible<=? "
+                "ORDER BY v.visible",
+                [offset, offset + limit],
+            ).fetchall()
+        return _decode_page(case, index), total, offset

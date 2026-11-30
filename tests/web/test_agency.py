@@ -112,6 +112,37 @@ def test_a_wrong_confirmation_destroys_nothing(driver):
     assert driver.volumes.has(identifier)
 
 
+def test_destroy_refuses_a_second_case_folder_even_without_readable_metadata(driver):
+    identifier = driver.create("Owner")["id"]
+    driver.open(identifier)
+    damaged = driver.volumes.library(identifier) / ("a" * 32)
+    damaged.mkdir()
+    (damaged / "case.json").write_text("{", encoding="utf-8")
+    artifact = damaged / "keep.txt"
+    artifact.write_bytes(b"A previous case's evidence")
+
+    with pytest.raises(ValueError, match="Erasure refused.*" + damaged.name):
+        driver.destroy(identifier, {"confirmation": "Owner", "method": "quick"})
+    assert artifact.read_bytes() == b"A previous case's evidence"
+    assert driver.container(identifier).running()
+    assert not list(driver.certificates.iterdir())
+
+
+def test_the_case_proxy_refuses_to_open_a_volume_containing_a_second_case(driver, tmp_path):
+    from fastapi.testclient import TestClient
+
+    identifier = driver.create("Owner")["id"]
+    sibling = InvestigationLibrary(driver.volumes.library(identifier)).create("Nested", "", "linux")
+    app = agency.create_app(tmp_path / "volumes", tmp_path / "certificates", agency=driver)
+    with TestClient(app) as client:
+        portal = client.get(f"/case/{identifier}/", follow_redirects=False)
+        result = client.get(f"/case/{identifier}/api/cases")
+    assert portal.status_code == 303 and sibling["id"] in portal.headers["location"]
+    assert result.status_code == 409, result.text
+    assert sibling["id"] in result.json()["detail"]
+    assert not driver.container(identifier).exists()
+
+
 def test_reconcile_removes_a_container_whose_case_is_gone(driver):
     identifier = driver.create("Orphan")["id"]
     driver.open(identifier)
@@ -273,3 +304,41 @@ def test_a_legacy_short_name_is_adopted_only_with_its_own_bind_mount(driver, tmp
     driver.volumes.remove(identifier)
     assert driver.reconcile() == [identifier]
     assert other.container(identifier).running()
+
+
+@pytest.mark.parametrize("surface", ["workspace", "library", "api"])
+def test_erasure_preserves_a_volume_that_contains_other_cases(driver, tmp_path, surface):
+    from fastapi.testclient import TestClient
+
+    owner = driver.create("Case that owns the volume")["id"]
+    case = driver.open(owner)
+    volume = driver.volumes.folder(owner)
+    nested = InvestigationLibrary(volume).create("Case from an older scoped workspace")["id"]
+    manifests = {
+        identifier: (volume / identifier / "case.json").read_bytes()
+        for identifier in (owner, nested)
+    }
+    contents = volume / nested / "fixture.txt"
+    contents.write_text("Synthetic data belonging to the nested case.", encoding="utf-8")
+    payload = {"confirmation": "Case that owns the volume", "method": "quick"}
+    app = agency.create_app(tmp_path / "volumes", tmp_path / "certificates", agency=driver)
+    with TestClient(app) as client:
+        if surface == "workspace":
+            response = client.post(f"/case/{owner}/api/cases/{owner}/destroy", json=payload)
+            assert response.status_code == 400, response.text
+            message = response.json()["detail"]
+        elif surface == "api":
+            response = client.post(f"/api/cases/{owner}/destroy", json=payload)
+            assert response.status_code == 400, response.text
+            message = response.json()["detail"]
+        else:
+            response = client.post(f"/destroy/{owner}", data=payload)
+            assert response.url.params.get("error"), response.text
+            message = response.url.params["error"]
+
+    assert nested in message and str(volume) in message
+    assert case.running()
+    assert contents.read_text(encoding="utf-8") == "Synthetic data belonging to the nested case."
+    for identifier, before in manifests.items():
+        assert (volume / identifier / "case.json").read_bytes() == before
+    assert list(driver.certificates.iterdir()) == []

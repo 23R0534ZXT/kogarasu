@@ -46,7 +46,7 @@ class WorkspaceReader:
                 self.current = case
             with case.operation():
                 self.check()
-                if case.info != document.source_info:
+                if not case.matches_source_info(document.source_info):
                     raise ValueError("Analyse remplacée : " + document.path)
                 yield case
                 self.check()

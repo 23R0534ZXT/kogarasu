@@ -83,6 +83,30 @@ def test_changed_missing_source_and_database_are_not_reported_complete(evidence,
     assert "analysis_unreadable" in codes(report) and report["sources"][0]["read"] is None
 
 
+def test_legacy_workbook_snapshot_can_carry_a_display_label(tmp_path):
+    from openpyxl import Workbook
+
+    source = tmp_path / "legacy.xlsx"
+    workbook = Workbook()
+    workbook.active.append(["User"])
+    workbook.active.append(["alice"])
+    workbook.save(source)
+    case = Case(tmp_path / "workbook.timeline")
+    try:
+        case.import_excel(source, "Sheet")
+        doc = AnalysisSnapshot(str(case.path), dict(case.info, label="Display label"), View(), b"")
+        report = run((case, doc, source), verify_hashes=True)
+        assert report["sources"][0]["read"] == 1
+        assert "source_verified" in codes(report)
+
+        doc.source_info["sha256"] = "0" * 64
+        mismatched = run((case, doc, source))
+        assert "analysis_unreadable" in codes(mismatched)
+        assert mismatched["sources"][0]["read"] is None
+    finally:
+        case.close()
+
+
 def test_row_count_and_ids_corruption_are_detected(evidence):
     case, _, _ = evidence
     case.db.execute("UPDATE events SET __row_id=1 WHERE __row_id=2")
@@ -153,6 +177,29 @@ def test_timeline_partial_stale_and_hunt_limits(evidence):
     assert {"stale_timeline", "partial_hunt", "undated_hidden", "analysis_unreadable"} <= codes(
         report
     )
+
+
+def test_inventory_recheck_walks_only_the_explicitly_selected_directories(evidence, tmp_path):
+    from fireblade.core.coverage import load_report, save_report
+
+    one, two, sibling = (tmp_path / name for name in ("one", "two", "sibling"))
+    for folder in (one, two, sibling):
+        folder.mkdir()
+        (folder / "new.log").touch()
+    report = dict(
+        status="complete",
+        source=str(tmp_path),
+        sources=[str(one), str(two)],
+        files=[],
+    )
+    audit = run(evidence, collections=[report])
+    assert {item["path"] for item in audit["findings"] if item["code"] == "uninventoried_file"} == {
+        str(one / "new.log"),
+        str(two / "new.log"),
+    }
+    saved = tmp_path / "coverage-last.json"
+    save_report(saved, audit)
+    assert load_report(saved)["sources"] == run(evidence)["sources"]
 
 
 @pytest.mark.parametrize("suffix", ["csv", "xlsx"])
@@ -274,6 +321,19 @@ def test_expected_families_can_be_narrowed_and_last_report_roundtrips(evidence, 
     path = tmp_path / "coverage-last.json"
     save_report(path, report)
     assert load_report(path) == report
+
+
+def test_coverage_report_keeps_more_than_a_thousand_analyses(evidence, tmp_path):
+    from fireblade.core.coverage import load_report, save_report
+
+    report = run(evidence)
+    original = report["sources"][0]
+    report["sources"] = [
+        dict(original, path=str(tmp_path / f"analysis-{number}.timeline")) for number in range(1478)
+    ]
+    path = tmp_path / "coverage-last.json"
+    save_report(path, report)
+    assert len(load_report(path)["sources"]) == 1478
 
 
 def test_timeline_annotations_are_checked_against_index_snapshot(evidence):
