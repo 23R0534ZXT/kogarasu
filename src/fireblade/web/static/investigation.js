@@ -534,7 +534,6 @@ function wireHypotheses() {
 
 document.addEventListener("DOMContentLoaded", () => {
   wireHypotheses();
-  $("resume-investigation").addEventListener("click", openInvestigationResume);
   for (const id of ["tracking-tags", "tracking-fp", "tracking-minutes"]) $(id).addEventListener("change", refreshTracking);
   $("tracking-graph").addEventListener("click", () => {
     $("graph-scope").value = "tagged";

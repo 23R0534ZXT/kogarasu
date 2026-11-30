@@ -9,6 +9,7 @@ They need Playwright and its Chromium; without them the file is skipped, never f
 
 import httpx
 import pytest
+from _audit import command
 from _browser import browser_page, serving  # noqa: E402
 
 from fireblade.core.investigations import InvestigationLibrary
@@ -105,17 +106,38 @@ def test_narrow_workspaces_keep_their_controls_and_artifact_drawer(page):
     assert drawer.is_hidden()
 
 
+def test_findings_switches_workspaces_and_back_returns_to_the_previous_finding(page):
+    findings = page.locator("#tab-findings")
+    assert findings.get_attribute("aria-expanded") == "false"
+    findings.click()
+    page.get_by_role("button", name="IOC hunting", exact=True).click()
+    assert page.locator("#ioc-view").is_visible()
+    assert findings.get_attribute("aria-controls") == "ioc-view"
+    assert findings.get_attribute("aria-expanded") == "false"
+    findings.focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("End")
+    assert page.get_by_role("button", name="Attack graph", exact=True).evaluate(
+        "(el) => el === document.activeElement"
+    )
+    page.keyboard.press("Enter")
+    assert page.locator("#graph-view").is_visible()
+    assert page.locator("#ioc-view").is_hidden()
+    assert findings.locator("#findings-label").inner_text() == "Attack graph"
+    assert findings.get_attribute("aria-selected") == "true"
+    page.click("#workspace-back")
+    assert page.locator("#ioc-view").is_visible()
+    assert page.locator("#graph-view").is_hidden()
+
+
 def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
     page.set_viewport_size({"width": 560, "height": 580})
     toolbar = page.get_by_role("group", name="Case tools")
-    close_case = toolbar.get_by_role("button", name="Close case")
-    assert close_case.evaluate("(el) => el instanceof HTMLButtonElement")
-    assert toolbar.get_by_role("combobox", name="Analysis layout").count() == 1
+    import_evidence = toolbar.get_by_role("button", name="Import evidence")
     strip = page.get_by_role("tablist", name="Workspace views")
     analyses_tab = strip.get_by_role("tab", name="Analyses")
-    graph_tab = strip.get_by_role("tab", name="Attack graph")
-    assert strip.evaluate("(el) => el.scrollWidth > el.clientWidth")
-    close_case.focus()
+    findings_tab = strip.get_by_role("tab", name="Findings")
+    import_evidence.focus()
     page.keyboard.press("Tab")
     assert analyses_tab.evaluate("(el) => el === document.activeElement")
     assert [tab.get_attribute("data-tab") for tab in strip.get_by_role("tab").all()] == [
@@ -123,9 +145,7 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
         "imports",
         "analyses",
         "timeline",
-        "ioc",
-        "hayabusa",
-        "graph",
+        "findings",
         "actions",
     ]
     page.keyboard.press("ArrowRight")
@@ -137,12 +157,14 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
         "(el) => el === document.activeElement"
     )
     page.keyboard.press("ArrowLeft")
-    assert graph_tab.evaluate("(el) => el === document.activeElement")
-    assert graph_tab.get_attribute("aria-selected") == "false"
+    assert findings_tab.evaluate("(el) => el === document.activeElement")
+    assert findings_tab.get_attribute("aria-selected") == "false"
     assert analyses_tab.get_attribute("aria-selected") == "true"
-    box = graph_tab.bounding_box()
+    box = findings_tab.bounding_box()
     assert 0 <= box["x"] and box["x"] + box["width"] <= 560
     page.keyboard.press("Enter")
+    page.get_by_role("button", name="Attack graph", exact=True).press("Enter")
+    graph_tab = strip.get_by_role("tab", name="Attack graph")
     assert graph_tab.get_attribute("aria-selected") == "true"
     graph = page.get_by_role("tabpanel", name="Attack graph")
     assert graph.is_visible()
@@ -172,7 +194,7 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
 
 def test_workspace_zoom_keeps_the_status_and_uses_the_available_width(page):
     page.set_viewport_size({"width": 850, "height": 700})
-    page.locator('.toolbar [data-act="display-settings"]').click()
+    command(page, "display-settings")
     page.locator("#scale").select_option("1.75")
     page.locator('#settings-modal [data-act="settings-close"]').click()
     status = page.locator(".statusbar").bounding_box()
@@ -271,7 +293,7 @@ def test_actions_group_by_the_displayed_status_and_owner(page):
 
 
 def test_dark_rows_and_errors_keep_readable_contrast(page):
-    page.locator('.toolbar [data-act="display-settings"]').click()
+    command(page, "display-settings")
     page.locator("#palette-theme").select_option("dark")
     page.locator('#settings-modal [data-act="settings-close"]').click()
     layout = page.locator("#import-layout")
@@ -302,18 +324,22 @@ def test_dark_rows_and_errors_keep_readable_contrast(page):
     assert all(ratio >= 4.5 for ratio in ratios), ratios
 
 
-def test_a_narrow_toolbar_keeps_case_controls_and_the_view_menu_keeps_workspace(page):
+def test_a_narrow_toolbar_keeps_case_controls_and_contextual_layout(page):
     toolbar = page.locator(".toolbar")
-    for width in (1100, 800, 680):
+    for width in (1100, 800, 680, 391):
         page.set_viewport_size({"width": width, "height": 580})
         assert toolbar.evaluate("el => el.scrollWidth === el.clientWidth")
-        for control in ("#import-layout", "#casecombo", '[data-act="close-case"]'):
+        for control in ("#workspace-back", "#casecombo", '[data-act="import-evidence"]'):
             button = toolbar.locator(control)
             assert button.is_visible()
             assert button.bounding_box()["x"] + button.bounding_box()["width"] <= width
-    assert toolbar.locator('[data-act="display-settings"]').is_hidden()
-    page.locator('#groupbar [data-act="open-view-menu"]').click()
-    page.locator('.menu.show [data-act="display-settings"]').click()
+        assert page.locator("#analysis-bar #import-layout").is_visible()
+    assert toolbar.get_by_role("button").count() == 3
+    page.click("#tab-imports")
+    assert page.locator("#import-layout").is_hidden()
+    command(page, "analysis-layout")
+    assert page.locator("#import-layout").evaluate("(el) => el === document.activeElement")
+    command(page, "display-settings")
     assert page.locator("#settings-modal").is_visible()
 
 
@@ -530,8 +556,8 @@ def test_no_menu_offers_the_same_command_twice_or_under_two_names(page):
         assert len(labels) == len(set(labels)), (name, labels)
 
 
-def test_analysis_menu_detection_rules_opens_the_detection_rules_not_the_colour_rules(page):
-    box = page.locator('.menubar .m[data-menu="analysis"]').bounding_box()
+def test_detection_menu_opens_the_detection_rules_not_the_colour_rules(page):
+    box = page.locator('.menubar .m[data-menu="detection"]').bounding_box()
     page.mouse.move(box["x"] + 5, box["y"] + 5)
     page.mouse.down()
     page.mouse.up()

@@ -60,7 +60,7 @@ def test_interrupt_stops_a_running_hunt_without_publishing_incomplete_results(se
         "Time,IP,User\n" + "2026-11-01T12:00:00Z,192.0.2.1,alice\n" * 500000,
     )
     with browser_page(server[0], "Interruptible hunt") as page:
-        page.click('[data-tab="ioc"]')
+        command(page, "show-ioc", menu="findings")
         page.fill("#ioc-input", "192.0.2.1\nalice")
         page.fill("#ioc-limit", "1000000")
         page.click("#ioc-scan")

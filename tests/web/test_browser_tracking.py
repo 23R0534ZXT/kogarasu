@@ -8,6 +8,7 @@ Skipped without Playwright and a Chromium; never failed for lack of them.
 import datetime
 
 import pytest
+from _audit import command
 from conftest import make_case
 
 
@@ -318,7 +319,7 @@ def test_ioc_pager_disables_unavailable_pages_for_matches_and_groups(page):
 def test_an_indicator_list_is_read_from_a_text_file(page, tmp_path):
     listing = tmp_path / "iocs.txt"
     listing.write_text("10.0.0.2\n10.0.0.4\nnot an indicator\n10.0.0.2\n")
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     with page.expect_file_chooser() as chooser:
         page.click("#ioc-file-open")
     chooser.value.set_files(str(listing))
@@ -347,7 +348,7 @@ def test_an_indicator_list_is_read_from_a_text_file(page, tmp_path):
 def test_a_csv_or_tsv_list_is_read_by_its_own_format(page, tmp_path, name, content):
     listing = tmp_path / name
     listing.write_text(content)
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.set_input_files("#ioc-file", str(listing))
     page.wait_for_function("document.getElementById('ioc-input').value.includes('10.0.0.1')")
     page.click("#ioc-scan")
@@ -358,7 +359,7 @@ def test_a_csv_or_tsv_list_is_read_by_its_own_format(page, tmp_path, name, conte
 
 
 def test_a_saved_hunt_is_listed_and_replayed(page):
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", "10.0.0.2")
     page.click("#ioc-scan")
     page.wait_for_function(

@@ -3,6 +3,7 @@
 import csv
 
 import httpx
+from _audit import command
 from _browser import browser_page, serving
 from conftest import make_case
 
@@ -115,7 +116,13 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.click("#grid-scroll-mode")
         assert page.locator("#next").is_visible()
         page.click("#first")
-        page.click("#grid-hide-empty")
+        page.click("#grid-tools")
+        assert page.locator("#grid-hide-empty").is_visible()
+        page.keyboard.press("Escape")
+        page.keyboard.press("Control+k")
+        page.fill("#palette-input", "hide empty")
+        assert page.get_by_role("option", name="Hide empty columns", exact=False).count() == 1
+        page.press("#palette-input", "Enter")
         page.wait_for_function("state.hidden.has(4)")
         page.click("#grid-hidden-columns")
         assert page.locator("#columns-hidden-only").is_checked()
@@ -132,7 +139,8 @@ def test_continuous_columns_group_parents_and_marks(server):
             "review: & hold"
         }
 
-        page.locator("#groupbar [data-act='group-column']").click()
+        page.click("#grid-tools")
+        page.click('.menu.show [data-act="group-column"]')
         page.locator("#group-levels [data-group-level='1']").check()
         page.locator("#group-levels [data-group-level='2']").check()
         page.locator("#group-modal [data-act='group-apply']").click()
@@ -153,7 +161,7 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.click("#quick-marks-save")
         mark.click()
         page.get_by_role("button", name="Mark row 1, Verify").wait_for()
-        page.click("#tab-graph")
+        command(page, "show-graph", menu="findings")
         page.locator("#graph-nodes").get_by_text("V · Verify", exact=True).click()
         page.locator("#graph-evidence").get_by_role("button", name="Open source row").click()
         page.wait_for_selector("#source-row-modal.show")
@@ -278,13 +286,13 @@ def test_page_search_matches_and_resume_the_investigation(server):
         json={"analysis": 0, "row": 2, "description": "Already confirmed", "verdict": "confirmed"},
     ).raise_for_status()
     with browser_page(server[0], name) as page:
-        page.get_by_role("button", name="Resume investigation…").click()
+        command(page, "resume-investigation")
         summary = page.locator("#resume-investigation-modal")
         summary.get_by_role("button", name="Open last analysis", exact=False).wait_for()
         summary.get_by_role("button", name="Review this activity", exact=False).click()
         assert page.locator("#track-description").input_value() == "Review this activity"
         page.keyboard.press("Escape")
-        page.get_by_role("button", name="Resume investigation…").click()
+        command(page, "resume-investigation")
         assert summary.get_by_role("button", name="Already confirmed", exact=False).count() == 0
         summary.get_by_role("button", name="Open last analysis", exact=False).click()
         page.select_option("#search-scope", "case")
@@ -328,7 +336,7 @@ def test_timeline_assumes_a_source_zone_only_for_dates_without_offsets(server):
         assert (
             "2026-01-02 07:00:00" in page.locator("#timeline-rows [data-tl-row='3']").inner_text()
         )
-        page.click(".toolbar [data-act='close-case']")
+        command(page, "close-case")
         page.click("#tab-cases")
         page.get_by_text(name, exact=True).dblclick()
         page.click("#tab-timeline")

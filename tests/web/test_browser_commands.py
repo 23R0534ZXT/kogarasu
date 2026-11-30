@@ -50,7 +50,7 @@ def test_a_pending_selection_marks_only_the_original_case(page, server):
     with page.expect_request(f"{source}/bookmark"):
         command(page, "mark-selection")
     page.get_by_role("tab", name="Cases", exact=True).click()
-    page.get_by_role("button", name="Refresh", exact=True).click()
+    command(page, "refresh-cases")
     page.get_by_role("cell", name=name, exact=True).dblclick()
     page.wait_for_function("id => state.openCase.id === id && rowsRequest === null", arg=second)
     with page.expect_response(
@@ -326,7 +326,7 @@ def test_hide_empty_columns_checks_beyond_the_first_page_and_show_all_is_saved(p
 
     csv = "Name,AlwaysEmpty,Later\n" + "".join(f"row {number},   ,\n" for number in range(260))
     make_case(server, "Sparse columns", csv + "last,,present\n")
-    page.locator('.toolbar [data-act="refresh-cases"]').click()
+    command(page, "refresh-cases")
     page.locator('[data-tab="cases"]').click()
     page.locator('#cases-body tr:has(td:text-is("Sparse columns")) td').first.dblclick()
     page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 261')")
@@ -802,7 +802,7 @@ def test_the_portable_case_is_a_package_the_host_can_import_back(page, server, t
 
 
 def _timeline(page):
-    page.click('.tabs .tab:text-is("Timeline & correlations")')
+    page.click("#tab-timeline")
     page.click("#timeline-build")
     page.wait_for_function(
         "document.getElementById('timeline-view').innerText.includes('60 dated / 60 row(s)')",
@@ -878,7 +878,7 @@ def test_a_timeline_row_opens_its_source_line_with_every_column(page):
 
 
 def _hunt(page, text):
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", text)
     page.click("#ioc-scan")
     page.wait_for_function(
@@ -926,7 +926,7 @@ def test_a_hunt_can_be_limited_to_the_filtered_rows(page):
     answer(page, "User")
     answer(page, "alice")
     page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 20')")
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", "10.0.0.0")
     page.check("#ioc-filters")
     page.click("#ioc-scan")
@@ -951,7 +951,7 @@ def test_a_hunt_over_every_analysis_reads_them_all(page, server):
     _import_more(
         page, server, "proxy.csv", "Time,Url\n2026-11-01T10:00:00Z,http://evil.example/a\n"
     )
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", "evil.example\n10.0.0.1")
     page.uncheck("#ioc-all")  # the whole case is the default, as in the desktop
     page.click("#ioc-scan")
@@ -971,7 +971,7 @@ def test_the_subdomain_option_decides_whether_a_parent_domain_matches_its_childr
     page.click('.tabs .tab:text-is("Analyses")')
     page.click('#tree .node:has-text("dns.csv")')
     page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 1')")
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", "evil.example")
     page.check("#ioc-subdomains")
     page.click("#ioc-scan")
@@ -990,7 +990,7 @@ def test_the_timeline_can_respect_the_filter_on_screen(page):
     answer(page, "User")
     answer(page, "alice")
     page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 20')")
-    page.click('.tabs .tab:text-is("Timeline & correlations")')
+    page.click("#tab-timeline")
     page.click("#timeline-build")
     page.wait_for_function(
         "document.getElementById('timeline-view').innerText.includes('60 dated / 60 row(s)')",
@@ -1010,7 +1010,7 @@ def test_the_timeline_export_follows_the_same_filter(page, tmp_path):
     answer(page, "User")
     answer(page, "bob")
     page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 20')")
-    page.click('.tabs .tab:text-is("Timeline & correlations")')
+    page.click("#tab-timeline")
     page.click("#timeline-build")
     page.wait_for_function(
         "document.getElementById('timeline-view').innerText.includes('60 dated / 60 row(s)')",
@@ -1745,7 +1745,7 @@ def test_the_coverage_check_finds_no_error_in_a_readable_analysis_the_grid_has_o
 
 
 def _graph(page):
-    page.click('.tabs .tab:text-is("Attack graph")')
+    command(page, "show-graph", menu="findings")
 
 
 def _graph_nodes(page):
@@ -1769,7 +1769,7 @@ def test_a_free_node_joins_the_graph_and_stays_with_the_case(page):
     page.wait_for_function("document.getElementById('graph-summary').innerText.includes('1 node')")
     assert any("Domain controller" in node for node in _graph_nodes(page))
     page.click('.tabs .tab:text-is("Analyses")')
-    page.click('.tabs .tab:text-is("Attack graph")')
+    command(page, "show-graph", menu="findings")
     page.click("#graph-build")
     page.wait_for_function("document.getElementById('graph-summary').innerText.includes('1 node')")
     assert any("Domain controller" in node for node in _graph_nodes(page))

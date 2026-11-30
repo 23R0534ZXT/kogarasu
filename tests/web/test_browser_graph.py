@@ -10,7 +10,7 @@ import time
 
 import httpx
 import pytest
-from _audit import status  # noqa: F401 - keeps the audit hook of the other browser tests
+from _audit import command
 from conftest import make_case
 from test_browser_findings import ALERTS, HEADER, _alerts_text
 
@@ -50,7 +50,7 @@ def graph(server, request):
         json={"label": "Phishing mail", "tags": "T1566"},
     )
     with browser_page(base, name, wait_rows=False) as page:
-        page.click('.tabs .tab:text-is("Attack graph")')
+        command(page, "show-graph", menu="findings")
         page.wait_for_function(
             "document.querySelectorAll('#graph-nodes > .gnode').length >= 8", timeout=30000
         )
@@ -152,14 +152,14 @@ def test_a_graph_request_for_the_previous_case_cannot_repaint_the_current_case(g
     with page.expect_request(old_url):
         page.locator("#graph-build").click()
 
-    page.locator('.toolbar [data-act="refresh-cases"]').click()
+    command(page, "refresh-cases")
     page.locator('[data-tab="cases"]').click()
     page.locator('#cases-body tr:has(td:text-is("Empty graph case")) td').first.dblclick()
     page.wait_for_function(
         "document.getElementById('casecombo-label').innerText === 'Empty graph case'"
     )
     with page.expect_response(f"**/api/cases/{empty_case}/graph"):
-        page.locator('[data-tab="graph"]').click()
+        command(page, "show-graph", menu="findings")
     page.wait_for_function("document.querySelectorAll('#graph-nodes .gnode').length === 0")
 
     with page.expect_response(old_url) as response:

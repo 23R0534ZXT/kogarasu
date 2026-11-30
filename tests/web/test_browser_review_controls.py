@@ -1,5 +1,6 @@
 """Analyst workflows exercised through the Host's visible controls."""
 
+from _audit import command
 from _browser import browser_page
 from conftest import make_case
 from docx import Document
@@ -67,7 +68,7 @@ def test_tagged_connection_can_be_filtered_reopened_and_reported(page):
     page.fill("#track-description", "Synthetic file creation")
     page.get_by_role("button", name="Save observation").click()
     page.locator("#tracking-modal").wait_for(state="hidden")
-    page.click("#tab-graph")
+    command(page, "show-graph", menu="findings")
     page.select_option("#graph-tag-filter", label="DNS")
     nodes = page.locator("#graph-nodes")
     assert nodes.get_by_text("Workstation", exact=True).count() == 0
@@ -161,20 +162,19 @@ def test_disk_explorer_paginates_and_resets_to_root_when_switching_image(empty_p
     assert sha256(image.read_bytes()).digest() == original
 
 
-def test_case_toolbar_saves_and_exports_the_open_analysis(page):
+def test_menus_save_and_export_the_open_analysis(page):
     import csv
 
-    toolbar = page.get_by_role("group", name="Case tools")
-    toolbar.get_by_role("button", name="Save case").click()
+    command(page, "case-save")
     page.locator("#status").get_by_text("recovery point", exact=False).wait_for()
     with page.expect_download() as download:
-        toolbar.locator('[data-act="export-csv"]').click()
+        command(page, "export-csv")
     with download.value.path().open(encoding="utf-8-sig", newline="") as source:
         rows = list(csv.DictReader(source))
     assert len(rows) == 60
     assert rows[0]["User"] == "alice"
-    toolbar.get_by_role("button", name="Rules", exact=True).click()
+    command(page, "rules")
     page.locator("#rules-modal.show").wait_for()
     page.keyboard.press("Escape")
-    toolbar.get_by_role("button", name="Plugins", exact=True).click()
+    command(page, "profiles-plugins")
     page.locator(".modal.show").get_by_text("Profiles and compatibility", exact=True).wait_for()

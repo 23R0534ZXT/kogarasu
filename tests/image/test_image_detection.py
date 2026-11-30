@@ -8,6 +8,11 @@ from conftest import SERVER_PACK, URL, analyses, create_case, import_path, uniqu
 EVTX = f"{SERVER_PACK}/01-Windows/01-Collecte-principale/EvtxECmd"
 
 
+def _open_finding(page, view):
+    page.click("#tab-findings")
+    page.click(f'[data-finding-view="{view}"]')
+
+
 @pytest.fixture(scope="module")
 def detected():
     """A case with the pack's event logs imported and the detection already run once."""
@@ -18,7 +23,7 @@ def detected():
 
 
 def _run(page, level="informational"):
-    page.click('.tabs .tab:text-is("Hayabusa findings")')
+    _open_finding(page, "hayabusa")
     page.select_option("#hayabusa-level", level)
     page.click("#hayabusa-run")
     page.wait_for_function(
@@ -65,7 +70,7 @@ def test_show_opens_the_alerts_and_mark_bookmarks_them(detected, browse):
         )
         assert title in page.inner_text("#status")
         assert page.locator("#body tr[data-row]").count() >= 1
-        page.click('.tabs .tab:text-is("Hayabusa findings")')
+        _open_finding(page, "hayabusa")
         page.locator("#hayabusa-rows tr").first.locator('button[data-want="mark"]').click()
         page.wait_for_function(
             "document.getElementById('status').innerText.includes('alert(s) marked')"
@@ -78,7 +83,7 @@ def test_show_opens_the_alerts_and_mark_bookmarks_them(detected, browse):
 def test_the_findings_screen_counts_the_findings_and_their_alerts(detected, browse):
     name, _case = detected
     with browse(name) as page:
-        page.click('.tabs .tab:text-is("Hayabusa findings")')
+        _open_finding(page, "hayabusa")
         page.wait_for_function(
             "/\\d+ finding\\(s\\), \\d+ alert\\(s\\)/.test("
             "document.getElementById('finding-summary').innerText)",
@@ -93,7 +98,7 @@ def test_the_attack_graph_builds_and_leaves_as_a_navigator_layer_and_a_png(
 
     name, _case = detected
     with browse(name) as page:
-        page.click('.tabs .tab:text-is("Attack graph")')
+        _open_finding(page, "graph")
         page.click("#graph-build")
         page.wait_for_function(
             "!document.getElementById('graph-summary').innerText.includes('No finding') "
@@ -116,7 +121,7 @@ def test_the_attack_graph_builds_and_leaves_as_a_navigator_layer_and_a_png(
 def test_the_detection_rules_can_be_read_switched_off_edited_and_put_back(detected, browse):
     name, _case = detected
     with browse(name) as page:
-        page.click('.tabs .tab:text-is("Hayabusa findings")')
+        _open_finding(page, "hayabusa")
         page.click("#detrules-open")
         page.wait_for_function(
             "document.querySelectorAll('#detrules-rows tr').length > 50", timeout=60000
@@ -166,7 +171,7 @@ def test_an_alert_gives_its_evtx_context_and_its_source_event(detected, browse):
 def test_an_edited_detection_rule_is_saved_read_back_and_reset(detected, browse):
     name, _case = detected
     with browse(name) as page:
-        page.click('[data-tab="hayabusa"]')
+        _open_finding(page, "hayabusa")
         page.click("#detrules-open")
         page.wait_for_function(
             "document.querySelectorAll('#detrules-rows tr').length > 50", timeout=60000

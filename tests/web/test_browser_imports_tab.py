@@ -8,7 +8,7 @@ import time
 
 import httpx
 import pytest
-from _audit import pick_import_source, rows
+from _audit import command, pick_import_source, rows
 from conftest import make_case
 
 from tests.core.pdf_sample import build_pdf
@@ -86,7 +86,7 @@ def test_a_late_import_report_cannot_fill_a_different_case(page, server):
     with page.expect_request(delayed_url):
         page.locator('[data-tab="imports"]').click()
 
-    page.locator('.toolbar [data-act="refresh-cases"]').click()
+    command(page, "refresh-cases")
     page.locator('[data-tab="cases"]').click()
     page.locator('#cases-body tr:has(td:text-is("Case with no imports")) td').first.dblclick()
     page.wait_for_function("id => state.openCase?.id === id", arg=other)

@@ -24,15 +24,17 @@
       aria-controls="artifacts" aria-expanded="false">Artifacts</button>
 
     <div class="menu" data-for="case">
+      <div class="item" data-act="new-case">New case…</div>
+      <div class="item" data-act="cases-list">Cases…</div>
       <div class="item" data-act="import-evidence">Import evidence…</div>
       <div class="sep"></div>
-      <div class="item" data-act="new-case">New case…</div>
       <div class="item" data-act="case-save">Save case<span class="key">Ctrl+S</span></div>
-      <div class="item" data-act="close-case">Close the case</div>
-      <div class="item" data-act="case-history">History and recovery…</div>
-      <div class="item" data-act="cases-list">Cases…</div>
       <div class="item" data-act="case-autosave">Case autosave</div>
+      <div class="item" data-act="case-history">History and recovery…</div>
+      <div class="item" id="resume-investigation" data-act="resume-investigation" hidden>Resume investigation…</div>
       <div class="sep"></div>
+      <div class="item" data-act="refresh-cases">Refresh cases</div>
+      <div class="item" data-act="close-case">Close the case</div>
       <div class="item" data-act="report">Reports…</div>
       <div class="item" data-act="destroy-case">Erase the case…</div>
     </div>
@@ -42,6 +44,7 @@
       <div class="item" data-act="alert-context">Show the alert's EVTX context</div>
       <div class="sep"></div>
       <div class="item" data-act="show-ioc">Hunt IOCs</div>
+      <div class="item" data-act="detrules-open">Detection rules…</div>
     </div>
 
     <div class="menu" data-for="exporter">
@@ -71,11 +74,9 @@
     </div>
 
     <div class="menu" data-for="view">
-      <div class="item" data-act="group-column">Group by…</div>
       <div class="item" data-act="summaries">Group summaries and order…</div>
       <div class="item" data-act="expand-groups">Expand every group<span class="key">Ctrl+M in grid</span></div>
       <div class="item" data-act="collapse-groups">Collapse every group<span class="key">Ctrl+K in grid</span></div>
-      <div class="item" data-act="columns">Columns…</div>
       <div class="item" data-act="row-height">Row height…</div>
       <div class="item" data-act="reset-widths">Reset the widths</div>
       <div class="item" data-act="reset-view">Reset the view</div>
@@ -108,6 +109,10 @@
     </div>
 
     <div class="menu" data-for="analysis">
+      <div class="item" data-act="analysis-layout">Analysis layout…</div>
+      <div class="item" data-act="group-column">Group by…</div>
+      <div class="item" data-act="columns">Grid preferences…</div>
+      <div class="sep"></div>
       <div class="item" data-act="views">Saved views…</div>
       <div class="item" data-act="layout-export">Export the layout…</div>
       <div class="item" data-act="layout-import">Import a layout…</div>
@@ -123,7 +128,6 @@
       <div class="item" data-act="integrity">Provenance and SHA-256…</div>
       <div class="item" data-act="highlight-text">Highlight text…</div>
       <div class="sep"></div>
-      <div class="item" data-act="detrules-open">Detection rules…</div>
       <div class="item" data-act="coverage-open">Collection coverage…</div>
       <div class="item" data-act="date-filter">Filter a date…</div>
       <div class="item" data-act="reload-analysis">Reload the analysis</div>
@@ -152,55 +156,66 @@
     <button class="btn" id="update-dismiss">Dismiss</button>
   </div>
   <div class="toolbar" role="group" aria-label="Case tools">
+    <button type="button" class="tb" id="workspace-back" title="Return to the previous workspace view (Alt+Left)" disabled>← Back</button>
+    <button type="button" class="casecombo" id="casecombo" data-act="cases-list" aria-label="Open case list"
+      aria-describedby="casecombo-label"><span id="casecombo-label">No case open</span><span class="arrow" aria-hidden="true">›</span></button>
     <button type="button" class="tb" data-act="import-evidence" title="Import a file, folder or disk">
       <svg class="ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
         <path d="M1.5 4.5h5l1.2 1.5h6.8v7.5H1.5z" fill="none" stroke="#3a3a3a" stroke-width="1.2"/>
         <path d="M1.5 4.5V3h4l1.2 1.5" fill="none" stroke="#3a3a3a" stroke-width="1.2"/>
       </svg>Import evidence</button>
-    <button type="button" class="tb" data-act="export-csv">
-      <svg class="ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-        <path d="M3 1.5h7l3 3v10H3z" fill="none" stroke="#3a3a3a" stroke-width="1.2"/>
-        <path d="M8 5v6M5.5 8.5 8 11l2.5-2.5" fill="none" stroke="#3a3a3a" stroke-width="1.2"/>
-      </svg>Export</button>
-    <div class="tbsep"></div>
-    <button type="button" class="tb" data-act="case-save">Save case</button>
-    <button type="button" class="tb" data-act="display-settings">Workspace…</button>
-    <button type="button" class="tb" id="workspace-back" title="Return to the previous workspace view (Alt+Left)" disabled>← Back</button>
-    <button type="button" class="tb" data-act="rules">Rules</button>
-    <button type="button" class="tb" data-act="profiles-plugins">Plugins</button>
-    <div class="tbsep"></div>
-    <select class="select" id="import-layout" aria-label="Analysis layout" title="How the results are laid out">
-      <option value="files">one grid per file</option>
-      <option value="artifacts">one grid per artifact family</option>
-      <option value="combined">combined view</option>
-    </select>
     <input type="file" id="folder-input" webkitdirectory directory multiple hidden>
     <input type="file" id="package-input" accept=".fireblade" hidden>
     <input type="file" id="session-file" accept=".fireblade-session" hidden>
     <input type="file" id="layout-file" accept=".json" hidden>
-    <button type="button" class="casecombo" id="casecombo" data-act="cases-list" aria-label="Open case list"
-      aria-describedby="casecombo-label"><span id="casecombo-label">No case open</span><span class="arrow" aria-hidden="true">›</span></button>
-    <div class="tbsep"></div>
-    <button type="button" class="tb" data-act="refresh-cases">Refresh</button>
-    <button type="button" class="tb" id="resume-investigation" hidden>Resume investigation…</button>
-    <button type="button" class="tb" data-act="close-case">Close case</button>
   </div>
 
   <div class="tabs" id="doctabs" role="tablist" aria-label="Workspace views">
-    <button type="button" class="tab" data-tab="cases" id="tab-cases" role="tab" aria-controls="cases-view" aria-selected="false" tabindex="-1">Cases</button>
-    <button type="button" class="tab" data-tab="imports" id="tab-imports" role="tab" aria-controls="imports-view" aria-selected="false" tabindex="-1">Imports</button>
-    <button type="button" class="tab active" data-tab="analyses" id="tab-analyses" role="tab" aria-controls="analysis-view" aria-selected="true" tabindex="0">Analyses</button>
-    <button type="button" class="tab" data-tab="timeline" id="tab-timeline" role="tab" aria-controls="timeline-view" aria-selected="false" tabindex="-1">Timeline &amp; correlations</button>
-    <button type="button" class="tab" data-tab="ioc" id="tab-ioc" role="tab" aria-controls="ioc-view" aria-selected="false" tabindex="-1">IOC hunting</button>
-    <button type="button" class="tab" data-tab="hayabusa" id="tab-hayabusa" role="tab" aria-controls="hayabusa-view" aria-selected="false" tabindex="-1">Hayabusa findings</button>
-    <button type="button" class="tab" data-tab="graph" id="tab-graph" role="tab" aria-controls="graph-view" aria-selected="false" tabindex="-1">Attack graph</button>
-    <button type="button" class="tab" data-tab="actions" id="tab-actions" role="tab" aria-controls="actions-view" aria-selected="false" tabindex="-1">Actions &amp; tracking</button>
+    <div class="tab-group" role="presentation">
+      <button type="button" class="tab" data-tab="cases" id="tab-cases" role="tab" aria-controls="cases-view" aria-selected="false" tabindex="-1">Cases</button>
+      <button type="button" class="tab" data-tab="imports" id="tab-imports" role="tab" aria-controls="imports-view" aria-selected="false" tabindex="-1">Imports</button>
+    </div>
+    <div class="tab-group" role="presentation">
+      <button type="button" class="tab active" data-tab="analyses" id="tab-analyses" role="tab" aria-controls="analysis-view" aria-selected="true" tabindex="0">Analyses</button>
+      <button type="button" class="tab" data-tab="timeline" id="tab-timeline" role="tab" aria-controls="timeline-view" aria-selected="false" aria-label="Timeline &amp; correlations" tabindex="-1">Timeline</button>
+    </div>
+    <div class="tab-group" role="presentation">
+      <button type="button" class="tab" data-tab="findings" data-menu="findings" id="tab-findings" role="tab" aria-controls="ioc-view" aria-selected="false" aria-expanded="false" tabindex="-1"><span id="findings-label">Findings</span><span aria-hidden="true"> ▾</span></button>
+    </div>
+    <div class="tab-group" role="presentation">
+      <button type="button" class="tab" data-tab="actions" id="tab-actions" role="tab" aria-controls="actions-view" aria-selected="false" tabindex="-1">Actions &amp; tracking</button>
+    </div>
   </div>
   <div class="tabbar-line"></div>
 
+  <div class="menu" data-for="findings" id="findings-menu">
+    <div class="item" data-act="show-ioc" data-finding-view="ioc" aria-controls="ioc-view">IOC hunting</div>
+    <div class="item" data-act="show-hayabusa" data-finding-view="hayabusa" aria-controls="hayabusa-view">Hayabusa findings</div>
+    <div class="item" data-act="show-graph" data-finding-view="graph" aria-controls="graph-view">Attack graph</div>
+  </div>
+  <div class="menu" data-for="grid" id="grid-menu">
+    <div class="item" data-act="group-column">Group by…</div>
+    <div class="item" data-act="columns">Grid preferences…</div>
+    <button type="button" class="item" id="grid-hide-empty" data-act="hide-empty-columns">Hide empty columns</button>
+    <button type="button" class="item" id="grid-go-to" data-act="grid-go">Go to…</button>
+    <div class="sep"></div>
+    <div class="item" data-act="sort-priority">Multi-column sort…</div>
+    <div class="item" data-act="summaries">Group summaries and order…</div>
+  </div>
+
   <div class="work">
     <div class="pane">
-      <div class="pane-tabs" id="pane-tabs"></div>
+      <div class="analysis-bar" id="analysis-bar">
+        <div class="pane-tabs" id="pane-tabs"></div>
+        <div class="analysis-tools">
+          <select class="select" id="import-layout" aria-label="Analysis layout" title="How the results are laid out">
+            <option value="files">one grid per file</option>
+            <option value="artifacts">one grid per artifact family</option>
+            <option value="combined">combined view</option>
+          </select>
+          <button type="button" class="btn" data-menu="grid" id="grid-tools" aria-label="Grid" aria-controls="grid-menu" aria-expanded="false">Grid<span aria-hidden="true"> ▾</span></button>
+        </div>
+      </div>
 
       <div id="analysis-view" role="tabpanel" aria-labelledby="tab-analyses" tabindex="0" style="display:flex;flex-direction:column;flex:1;min-height:0">
         <div class="filterbar">
@@ -212,6 +227,7 @@
           <button class="btn" id="search-submit">Search</button>
           <button class="btn" id="clear">Clear the filters</button>
           <button class="btn" id="bookmarks-only" title="Show bookmarked rows only">Bookmarks</button>
+          <button class="btn" id="details-toggle" aria-controls="details" aria-expanded="true">Row details</button>
         </div>
         <div class="groupbar" id="groupbar">
           <div class="hint" id="group-label">Drag a header here to group the results</div>
@@ -220,12 +236,8 @@
           <button class="btn" id="grid-group-back" hidden>← Parent group</button>
           <div class="grow"></div>
           <button class="btn" id="group-clear" hidden title="Remove every grouping level">Clear</button>
-          <button class="btn" data-act="group-column" title="Grouping options and date interval">Group…</button>
           <button class="btn" id="recmd-review" title="Sort, group or filter RECmd results" hidden>RECmd…</button>
-          <button class="btn" id="grid-hide-empty" data-act="hide-empty-columns" title="Hide columns with no values">Hide empty</button>
           <button class="btn" id="grid-hidden-columns" hidden>Hidden columns</button>
-          <button class="btn" data-act="open-view-menu" title="Columns, rules, views, filters, summaries">More…</button>
-          <button class="btn" id="details-toggle">Row details</button>
         </div>
 
         <div class="gridwrap">
@@ -247,14 +259,13 @@
           <button class="btn" id="first">Root</button>
           <button class="btn" id="prev">Previous</button>
           <button class="btn" id="next">Next</button>
-          <button type="button" class="btn" id="grid-go-to">Go to…</button>
           <button class="btn" id="grid-scroll-mode" aria-pressed="false">Continuous scroll</button>
           <div class="spacer"></div>
           <div class="info" id="pageinfo"></div>
         </div>
       </div>
 
-      <div id="graph-view" role="tabpanel" aria-labelledby="tab-graph" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
+      <div id="graph-view" role="tabpanel" aria-labelledby="tab-findings" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
         <div class="panel-title">
           <h2 id="graph-heading">Attack graph</h2>
           <p id="graph-description">Hosts, observed techniques and tracked indicators, ordered along the attack chain. Click anything to see what it rests on: the exact lines it was read from.</p>
@@ -302,7 +313,7 @@
         </div>
       </div>
 
-      <div id="hayabusa-view" role="tabpanel" aria-labelledby="tab-hayabusa" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
+      <div id="hayabusa-view" role="tabpanel" aria-labelledby="tab-findings" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
         <div class="filterbar">
           <select class="select" id="hayabusa-level" aria-label="Minimum severity">
             <option value="informational">informational</option>
@@ -553,7 +564,7 @@
         </div>
       </div>
 
-      <div id="ioc-view" role="tabpanel" aria-labelledby="tab-ioc" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
+      <div id="ioc-view" role="tabpanel" aria-labelledby="tab-findings" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
         <div class="panel-title">
           <h2>IOC hunting</h2>
           <p>Paste IP addresses, domains, URLs or hashes, or import a list. The search runs locally in the open case.</p>

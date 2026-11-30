@@ -7,7 +7,7 @@ Skipped without Playwright and a Chromium; never failed for lack of them.
 import re
 
 import pytest
-from _audit import status
+from _audit import command, status
 from conftest import make_case
 
 EVENTS = 700
@@ -50,7 +50,7 @@ def timeline(server, request):
                 break
             time.sleep(0.2)
     with browser_page(base, name) as page:
-        page.click('.tabs .tab:text-is("Timeline & correlations")')
+        page.click("#tab-timeline")
         page.click("#timeline-build")
         try:
             page.wait_for_function(
@@ -201,14 +201,14 @@ def test_switching_cases_resets_timeline_filters_and_sources(timeline, server):
     page.fill("#timeline-search", "alice")
     page.press("#timeline-search", "Enter")
     page.wait_for_function("!document.getElementById('timeline-info').innerText.includes('/ 704')")
-    page.click('.toolbar [data-act="refresh-cases"]')
+    command(page, "refresh-cases")
     page.click('.tabs .tab:text-is("Cases")')
     page.locator('#cases-body tr:has(td:text-is("Other timeline")) td').first.dblclick()
     page.wait_for_function(
         "document.getElementById('casecombo-label').innerText === 'Other timeline'"
     )
     with page.expect_response(f"**/api/cases/{other}/tasks") as started:
-        page.click('.tabs .tab:text-is("Timeline & correlations")')
+        page.click("#tab-timeline")
     assert started.value.ok
     assert page.input_value("#timeline-search") == ""
     page.wait_for_function(
@@ -479,7 +479,7 @@ def test_undated_inventory_does_not_offer_a_spurious_1970_range(server):
 
     make_case(server, "Undated inventory", "Name,Owner\nlaptop,alice\n")
     with browser_page(server[0], "Undated inventory") as page:
-        page.click('.tabs .tab:text-is("Timeline & correlations")')
+        page.click("#tab-timeline")
         page.wait_for_function("timelineState.payload !== null")
         page.wait_for_selector("#import-progress-modal.show", state="hidden")
         page.click('[data-act="timeline-duration"]')

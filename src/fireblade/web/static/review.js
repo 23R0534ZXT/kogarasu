@@ -142,7 +142,9 @@ function updateGridPager() {
   $("grid-scroll-mode").setAttribute("aria-pressed", String(continuous));
   $("grid-scroll-mode").textContent = continuous ? "Pages" : "Continuous scroll";
   $("grid-scroll-mode").disabled = !state.openCase;
-  $("grid-go-to").disabled = !state.openCase || !state.columns.length;
+  const gridAvailable = Boolean(state.openCase && state.columns.length);
+  $("grid-tools").disabled = !gridAvailable;
+  $("grid-go-to").disabled = !gridAvailable;
   $("prev").hidden = continuous;
   $("next").hidden = continuous;
   $("first").hidden = continuous && state.path.length === 0;
@@ -947,7 +949,6 @@ document.addEventListener("DOMContentLoaded", () => {
     updateColumnList();
   };
   $("grid-group-back").onclick = () => returnToGridGroup(state.path.length - 1);
-  $("grid-go-to").onclick = openGridGo;
   $("grid-go-mode").onchange = syncGridGoMode;
   $("grid-go-form").onsubmit = goToGridResult;
   $("grid-scroll-mode").onclick = async () => {

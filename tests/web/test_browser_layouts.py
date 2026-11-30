@@ -114,7 +114,8 @@ def test_the_layout_changes_on_the_fly_on_what_is_already_imported(browser_page,
         )
 
     assert len(grids()) == 1, grids()
-    page.locator("#groupbar [data-act='group-column']").click()
+    page.click("#grid-tools")
+    page.click('.menu.show [data-act="group-column"]')
     page.locator("#group-levels [data-group-level]").last.check()
     page.click('[data-act="group-apply"]')
     page.wait_for_selector("#body tr[data-group]")
