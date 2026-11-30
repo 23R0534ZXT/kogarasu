@@ -17,6 +17,8 @@ LEVELS = ("low", "medium", "high", "critical")
 CONFIDENCE = ("low", "medium", "high", "confirmed")
 KINDS = ("observation", "connection", "file_creation", "process", "authentication")
 DIRECTIONS = ("inbound", "outbound", "unknown")
+TAGGED_GRAPH_PAGE_SIZE = 60
+TAGGED_GRAPH_WINDOW = timedelta(minutes=30)
 
 
 def event_fields(payload):
@@ -127,6 +129,127 @@ def selected_events(data, tags=(), include_fp=False):
         )
 
     return sorted(events, key=key)
+
+
+def saved_tags(data):
+    labels = {}
+    for event in data.get("evidence_events", []):
+        for tag in event["tags"]:
+            labels.setdefault(tag.casefold(), tag)
+    return [labels[key] for key in sorted(labels)]
+
+
+def restore_observation_rows(folder, data):
+    """Resolve observation references from cases imported before package rebinding."""
+    if not data.get("evidence_events") or not (folder / "package-provenance.json").is_file():
+        return
+    records = {
+        event["origin"]["record"]
+        for event in data["evidence_events"]
+        if not event["origin"].get("record_resolution")
+    }
+    if not records:
+        return
+    from fireblade.core.case_package import portable_row_relocations, rebind_observation_rows
+
+    relocations = portable_row_relocations(folder)
+    moved, uncertain = {}, set()
+    for record in records & relocations.keys():
+        target = relocations[record]
+        if target == record:
+            continue
+        if (folder / record).is_file():
+            uncertain.add(record)
+        elif (folder / target).is_file():
+            moved[record] = target
+    rebind_observation_rows(data, moved, uncertain)
+
+
+def observation_record(event):
+    origin = event["origin"]
+    if origin.get("record_resolution") != "ambiguous":
+        return origin["record"], origin["line"]
+    return None
+
+
+def tagged_graph(data, tag="", offset=0):
+    events = [
+        event
+        for event in selected_events(data, (tag,) if tag else (), include_fp=True)
+        if event["tags"]
+    ]
+    size = TAGGED_GRAPH_PAGE_SIZE
+    last_page = max(0, len(events) - 1) // size
+    offset = min(offset // size, last_page) * size
+    nodes, edges = [], []
+    previous_by_machine = {}
+    for event in events[offset : offset + size]:
+        origin = event["origin"]
+        record = {
+            "event": event["id"],
+            "record": origin["record"] if observation_record(event) else "",
+            "unresolved": origin.get("record_resolution") == "ambiguous",
+            "line": origin["line"],
+            "file": origin["file"],
+            "machine": event["machine"],
+            "description": event["description"],
+        }
+        nodes.append(
+            {
+                "id": event["id"],
+                "kind": "observation",
+                "label": event["description"] or f"Row {origin['line']}",
+                "tags": event["tags"],
+                "machine": event["machine"],
+                "time": event["time"],
+                "evidence": {
+                    "what": "A source row with a tag assigned in the investigation log.",
+                    "how": "This card opens the saved observation and its original row.",
+                    "declared": {
+                        "Tags": event["tags"],
+                        "Time": event["time"] or "Undated",
+                        "Verdict": event["verdict"].replace("_", " "),
+                    },
+                    "records": [record],
+                    "records_total": 1,
+                },
+            }
+        )
+        machine = event["machine"].casefold()
+        when = event_time(event["time"])
+        if not machine or not when or not when.tzinfo:
+            continue
+        stamp = (when, time_precision(event["time"]))
+        previous = previous_by_machine.get(machine)
+        if previous:
+            earlier, source = previous
+            elapsed = (when - earlier[0], stamp[1] - earlier[1])
+            if earlier < stamp and elapsed <= (TAGGED_GRAPH_WINDOW, 0):
+                edges.append(
+                    {
+                        "id": f"{source['event']}>{event['id']}",
+                        "source": source["event"],
+                        "target": event["id"],
+                        "label": "later",
+                        "evidence": {
+                            "what": "The second tagged row follows the first on the same machine.",
+                            "how": "Matched machine names and timestamps within 30 minutes. The link represents time order.",
+                            "records": [source, record],
+                            "records_total": 2,
+                        },
+                    }
+                )
+        previous_by_machine[machine] = (stamp, record)
+    return {
+        "scope": "tagged",
+        "nodes": nodes,
+        "edges": edges,
+        "tags": saved_tags(data),
+        "offset": offset,
+        "page_size": size,
+        "total": len(events),
+        "message": "No rows match this tag." if tag else "Tag an analysis row to start this graph.",
+    }
 
 
 def relationships(events, minutes):

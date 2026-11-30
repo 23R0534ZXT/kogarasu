@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="static/favicon.svg" type="image/svg+xml">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kogarasu</title>
@@ -59,7 +59,7 @@
     <div class="menu" data-for="edit">
       <div class="item" data-act="copy-row">Copy the rows<span class="key">Ctrl+C</span></div>
       <div class="item" data-act="track-bookmarks">Add this grid’s bookmarks to the investigation log</div>
-  <div class="item" data-act="track-row">Tag this observation…</div>
+  <div class="item" data-act="track-row">Tag this row…</div>
   <div class="item" data-act="track-ip">Declare this IP…</div>
   <div class="item" data-act="hunt-ip">Hunt this IP in the case</div>
   <div class="item" data-act="bookmark-note">Bookmark / note…</div>
@@ -256,10 +256,15 @@
 
       <div id="graph-view" role="tabpanel" aria-labelledby="tab-graph" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
         <div class="panel-title">
-          <h2>Attack graph</h2>
-          <p>Hosts, observed techniques and tracked indicators, ordered along the attack chain. Click anything to see what it rests on: the exact lines it was read from.</p>
+          <h2 id="graph-heading">Attack graph</h2>
+          <p id="graph-description">Hosts, observed techniques and tracked indicators, ordered along the attack chain. Click anything to see what it rests on: the exact lines it was read from.</p>
         </div>
         <div class="filterbar">
+          <label for="graph-scope">Graph scope</label>
+          <select class="select" id="graph-scope">
+            <option value="attack">Attack graph</option>
+            <option value="tagged">Tagged rows</option>
+          </select>
           <button class="btn" id="graph-build">Rebuild</button>
           <button class="btn" data-act="tracking-open">Tagged connections</button>
           <select class="select" id="graph-level" title="Which levels of the chain to show">
@@ -271,6 +276,11 @@
           <select class="select" id="graph-tag-filter" aria-label="Filter the graph by saved tag">
             <option value="">All saved tags</option>
           </select>
+          <select class="select" id="graph-row-tag" aria-label="Filter tagged rows" hidden>
+            <option value="">All tagged rows</option>
+          </select>
+          <button class="btn" id="graph-page-prev" aria-label="Previous page of tagged rows" hidden>Previous</button>
+          <button class="btn" id="graph-page-next" aria-label="Next page of tagged rows" hidden>Next</button>
           <span class="note">Zoom:</span>
           <button class="btn" data-act="graph-zoom-out">−</button>
           <button class="btn" data-act="graph-zoom-in">+</button>
@@ -278,7 +288,7 @@
           <button class="btn" id="graph-node" title="A node the data does not carry: it records your own reading and says so">Add a node…</button>
           <button class="btn" id="graph-navigator" title="Export the techniques as an ATT&amp;CK Navigator layer">ATT&amp;CK layer</button>
           <button class="btn" id="graph-png" title="Export the graph as an image">Export PNG</button>
-          <div class="info" id="graph-summary"></div>
+          <div class="info" id="graph-summary" role="status"></div>
         </div>
         <div class="glegend" id="graph-legend"></div>
         <div class="graph-body">
@@ -413,6 +423,7 @@
             <label>Correlation window <input type="number" id="tracking-minutes" min="1" max="1440" value="30"> min</label>
             <button class="btn" id="hypotheses-open">Hypotheses…</button>
             <button class="btn" id="incident-open">Incident intake…</button>
+            <button class="btn" id="tracking-graph">Graph of tagged rows</button>
             <button class="btn" id="tracking-xlsx">Follow-up XLSX</button>
             <button class="btn" id="tracking-docx">Investigation report (Word)</button>
           </div>
@@ -789,7 +800,7 @@
   <div class="item" data-act="cell-note">Add / edit the note of this cell…</div>
   <div class="item" data-act="copy-row-link">Copy evidence link</div>
   <div class="item" data-act="track-bookmarks">Add this grid’s bookmarks to the investigation log</div>
-  <div class="item" data-act="track-row">Tag this observation…</div>
+  <div class="item" data-act="track-row">Tag this row…</div>
   <div class="item" data-act="track-ip">Declare this IP…</div>
   <div class="item" data-act="hunt-ip">Hunt this IP in the case</div>
   <div class="item" data-act="bookmark-note">Bookmark / note…</div>
@@ -1042,7 +1053,9 @@
         <p class="note" id="tracking-origin"></p>
         <div class="row"><label for="track-time">Event time (ISO 8601)</label><input name="time" id="track-time" placeholder="2026-11-27T15:00:00Z"></div>
         <div class="row"><label for="track-machine">Machine</label><input name="machine" id="track-machine" maxlength="200"></div>
-        <div class="row"><label for="track-tags">Tags (comma separated)</label><input name="tags" id="track-tags"></div>
+        <div class="row"><label for="track-tags">Tags (comma separated)</label><input name="tags" id="track-tags" placeholder="e.g. Initial access, Needs review"></div>
+        <div class="row"><label for="track-existing-tag">Reuse a case tag</label>
+          <select id="track-existing-tag" disabled><option value="">Choose a saved tag…</option></select></div>
         <div class="row"><label for="track-description">Description</label><textarea name="description" id="track-description" rows="3" maxlength="4000"></textarea>
           <button class="btn" type="button" id="track-rewrite" hidden>Suggest rewrite</button></div>
         <div id="track-suggestion-row" hidden>

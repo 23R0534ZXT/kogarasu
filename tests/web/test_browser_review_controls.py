@@ -81,6 +81,13 @@ def test_tagged_connection_can_be_filtered_reopened_and_reported(page):
     editor.get_by_role("button", name="Cancel", exact=True).click()
     page.select_option("#graph-tag-filter", label="All saved tags")
     nodes.get_by_text("Workstation", exact=True).wait_for()
+    page.select_option("#graph-tag-filter", label="DNS")
+    page.get_by_label("Graph scope").select_option("tagged")
+    nodes.get_by_text(description, exact=True).wait_for()
+    page.get_by_label("Graph scope").select_option("attack")
+    nodes.get_by_text("DNS", exact=True).wait_for()
+    assert page.locator("#graph-tag-filter option:checked").inner_text() == "DNS"
+    assert nodes.get_by_text("Workstation", exact=True).count() == 0
     page.click("#tab-actions")
     page.click('[data-sub="tracking"]')
     related_file = page.locator("#tracking-network").get_by_role("button", name="C:/Lab/dns.log")

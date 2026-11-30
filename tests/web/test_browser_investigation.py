@@ -23,6 +23,51 @@ def test_tag_a_grid_row_and_download_the_follow_up(page):
     assert download.value.suggested_filename.endswith(".xlsx")
 
 
+def test_graph_of_tagged_rows_reuses_case_tags_and_opens_the_source(page):
+    rows = page.locator("#grid tr[data-row]")
+    for index, description in enumerate(
+        ("First tagged event", "Second tagged event", "Untagged note")
+    ):
+        rows.nth(index).locator("td[data-cell]").first.click(button="right")
+        page.click('#row-menu [data-act="track-row"]')
+        page.fill("#track-machine", "LAB-01")
+        page.fill("#track-time", f"2026-11-30T09:{index}0:00Z")
+        page.fill("#track-description", description)
+        if index == 0:
+            page.fill("#track-tags", '"Investigation, follow-up", Triage')
+        elif index == 1:
+            page.select_option("#track-existing-tag", label="Investigation, follow-up")
+            assert page.locator("#track-tags").input_value() == '"Investigation, follow-up"'
+        page.get_by_role("button", name="Save observation").click()
+        page.locator("#tracking-modal").wait_for(state="hidden")
+
+    page.get_by_role("tab", name="Attack graph").click()
+    page.get_by_label("Graph scope").select_option("tagged")
+    cards = page.locator("#graph-nodes .gnode")
+    cards.get_by_text("Second tagged event", exact=True).wait_for()
+    assert cards.count() == 2
+    assert page.locator("#graph-edges .gedge").count() == 1
+    assert page.get_by_role("button", name="ATT&CK layer").is_hidden()
+    assert page.get_by_label("Filter tagged rows").locator("option").all_text_contents() == [
+        "All tagged rows",
+        "Investigation, follow-up",
+        "Triage",
+    ]
+
+    with page.expect_download() as download:
+        page.get_by_role("button", name="Export PNG").click()
+    assert download.value.suggested_filename.endswith("-tagged.png")
+
+    page.get_by_label("Filter tagged rows").select_option(label="Triage")
+    first = cards.get_by_text("First tagged event", exact=True)
+    first.wait_for()
+    assert cards.count() == 1
+    first.click()
+    page.get_by_role("button", name="Open source row", exact=True).click()
+    page.locator("#source-row-title").get_by_text("row 1", exact=False).wait_for()
+    assert page.get_by_role("button", name="Copy evidence link", exact=True).is_enabled()
+
+
 @pytest.mark.parametrize(
     ("image_name", "directories", "filename", "preview", "digest"),
     [

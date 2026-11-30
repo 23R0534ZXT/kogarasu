@@ -97,28 +97,66 @@ def relocate(value, mapping, key=None):
     return value
 
 
-def rebind_row_marks(destination, original_id, mapping):
-    """Keep saved row classifications attached to the repacked analysis paths."""
+def portable_row_relocations(folder):
+    """Map a saved relative row reference to its member in the verified package."""
+    path = folder / "package-provenance.json"
+    if not path.is_file():
+        return {}
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    original_id = manifest["case"]["id"]
+    relocated = {}
+    for old, member in manifest["relocation"].items():
+        parts = PurePosixPath(old.replace("\\", "/")).parts
+        if original_id in parts:
+            tail = parts[parts.index(original_id) + 1 :]
+            if tail:
+                relocated[PurePosixPath(*tail).as_posix()] = safe_member(member)
+    return relocated
+
+
+def rebind_observation_rows(data, relocations, uncertain=()):
+    changed = False
+    for event in data.get("evidence_events", []):
+        origin = event["origin"]
+        record = origin["record"]
+        resolution = origin.get("record_resolution")
+        if resolution == "ambiguous":
+            continue
+        if record in uncertain and resolution != "bound":
+            origin["record_resolution"] = "ambiguous"
+            changed = True
+        elif record in relocations:
+            origin.update(record=relocations[record], record_resolution="bound")
+            changed = True
+    return changed
+
+
+def rebind_row_references(destination):
+    """Keep marks and observations attached to the repacked analysis paths."""
     from fireblade.core import case_workspace as workspace
 
     if not workspace.path_of(destination).is_file():
         return
     data = workspace.load(destination)
     marks = data.get("row_marks", {})
-    if not marks:
+    if not marks and not data.get("evidence_events"):
         return
-    destinations = {}
-    for old, new in mapping.items():
-        parts = PurePosixPath(old.replace("\\", "/")).parts
-        if original_id not in parts:
-            continue
-        record = PurePosixPath(*parts[parts.index(original_id) + 1 :]).as_posix()
-        destinations[record] = Path(new).relative_to(destination).as_posix()
-    rebound = {}
-    for record, entries in marks.items():
-        rebound.setdefault(destinations.get(record, record), {}).update(entries)
-    data["row_marks"] = rebound
-    workspace.save(destination, data)
+    destinations = portable_row_relocations(destination)
+    prior = portable_row_relocations(destination / "case-extra")
+    uncertain = {old for old, moved in prior.items() if old in destinations and old != moved}
+    carried = {
+        old: destinations[moved]
+        for old, moved in prior.items()
+        if old not in destinations and moved in destinations
+    }
+    changed = rebind_observation_rows(data, destinations | carried, uncertain)
+    if marks:
+        rebound = {}
+        for record, entries in marks.items():
+            rebound.setdefault(destinations.get(record, record), {}).update(entries)
+        data["row_marks"] = rebound
+    if changed or marks:
+        workspace.save(destination, data)
 
 
 def export_package(
@@ -358,6 +396,11 @@ def export_package(
                 add(archive, state, "timeline-state.json")
             if include_case_files or include_extra_files:
                 folder = library.folder(data["id"])
+                from fireblade.core.case_workspace import FILENAME, path_of
+
+                workspace = path_of(folder)
+                if workspace.is_file():
+                    add(archive, workspace, f"case-extra/{FILENAME}")
                 # Everything already packed above must not be packed twice: an open
                 # analysis database cannot be read a second time on Windows, and a copy
                 # under case-extra would shadow the real one after an import.
@@ -645,7 +688,7 @@ def import_package(library, source, *, max_bytes=None):
             from fireblade.core.layout import write_json
 
             write_json(destination / "package-provenance.json", manifest)
-            rebind_row_marks(destination, original["id"], mapping)
+            rebind_row_references(destination)
             result = library.save(
                 created["id"],
                 snapshots,

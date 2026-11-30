@@ -74,13 +74,16 @@ for the Compose configuration, mounts and release tags.
 2. **Investigate and tag records.** Filter and group the grid, bookmark rows or add notes.
    Click the leftmost row control to cycle through High, Medium, Low and False positive.
    The star in the column header lets you customize the cycle. Shift-click toggles the
-   row bookmark. Right-click a row to record an observation with its date, machine,
-   tags, confidence and verdict.
+   row bookmark. Right-click a row and choose **Tag this row…** to record an
+   observation. Type your own tags separated by commas, or reuse an existing case tag.
    From an IP cell, hunt across the case or declare an indicator with its source record.
    Save a session to reopen its analysis tabs, active grid, filters and column display.
 3. **Reconstruct the sequence.** Use the **Timeline** for cross-analysis chronology,
    **IOC hunting** for indicator matches, and the **Attack graph** for Hayabusa findings,
-   ATT&CK mappings, saved tags and row marks. In **Actions & tracking → Investigation log**,
+   ATT&CK mappings, saved tags and row marks. Select **Tagged rows** in **Graph scope**
+   to show only rows bearing observation tags. Filter by tag, open the original row
+   from a card, or export the displayed page as PNG. Links join successive tagged
+   rows on the same machine within 30 minutes. In **Actions & tracking → Investigation log**,
    filter tags, inspect timed connections, and correlate process creation, file creation and
    network records with an explicit process identity on the same host. The correlation
    view opens the exact source rows and reports its scan cap when reached. Tagged temporal

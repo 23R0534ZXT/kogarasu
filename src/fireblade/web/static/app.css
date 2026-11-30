@@ -473,6 +473,7 @@ th.pinned-left,th.pinned-right{border-right:1px solid var(--border-strong)}
 .gnode.dim{opacity:.3}
 .gnode .gkind{font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted,#6b7a8a)}
 .gnode .gtitle{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gnode.observation .gkind{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gnode .gmeta{font-size:10.5px;color:var(--muted,#6b7a8a);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gnode.stage{background:var(--alt);border-style:dashed}
 .gnode.host,.gnode.account{--gcolor:#4c9a5e}

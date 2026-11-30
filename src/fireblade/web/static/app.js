@@ -3778,9 +3778,22 @@ async function saveGraphNode() {
 async function buildGraph() {
   if (!state.openCase) { say("Open a case first", true); return; }
   const revision = ++graphReadRevision;
+  const tagged = $("graph-scope").value === "tagged";
+  $("graph-heading").textContent = tagged ? "Tagged rows" : "Attack graph";
+  $("graph-description").textContent = tagged
+    ? "Links show successive tagged rows on the same machine within 30 minutes. Select a card to open its source."
+    : "Hosts, observed techniques and tracked indicators, ordered along the attack chain. Click anything to see what it rests on: the exact lines it was read from.";
+  for (const id of ["graph-level", "graph-tag-filter", "graph-node", "graph-navigator"]) $(id).hidden = tagged;
+  for (const id of ["graph-row-tag", "graph-page-prev", "graph-page-next"]) $(id).hidden = !tagged;
+  if (tagged || graphPayload.scope === "tagged") {
+    graphSelection = null;
+    renderGraph({ scope: "loading", nodes: [], edges: [] });
+  }
+  $("graph-page-prev").disabled = true;
+  $("graph-page-next").disabled = true;
   $("graph-summary").textContent = "Building…";
   try {
-    const payload = await api(`/api/cases/${state.openCase.id}/graph`);
+    const payload = await api(graphPath());
     if (graphReadRevision !== revision) return;
     if (payload.empty) {
       // Nothing to draw yet: say what to do, as a hint rather than an error.
@@ -3794,6 +3807,13 @@ async function buildGraph() {
     $("graph-summary").textContent = error.message;
     say(error.message, true);
   }
+}
+
+function graphPath() {
+  const base = `/api/cases/${state.openCase.id}`;
+  if ($("graph-scope").value === "attack") return `${base}/graph`;
+  const params = new URLSearchParams({ tag: $("graph-row-tag").value, offset: graphTaggedOffset });
+  return `${base}/tracking/graph?${params}`;
 }
 
 /* The graph is laid out and drawn in the window (see renderGraph); a zoom scales the whole
@@ -3819,11 +3839,13 @@ function graphReset() {
   say("Graph recentred");
 }
 
-async function exportGraphPng() {
+function exportGraphPng() {
   if (!state.openCase) { say("Open a case first", true); return; }
+  const caseId = state.openCase.id;
   try {
-    const payload = graphVisible(await api(`/api/cases/${state.openCase.id}/graph`));
+    const payload = graphVisible(graphPayload);
     if (!(payload.nodes || []).length) { say("The graph is empty", true); return; }
+    const tagged = payload.scope === "tagged";
     const layout = graphLayout(payload);
     const canvas = document.createElement("canvas");
     const scale = 2;
@@ -3844,6 +3866,22 @@ async function exportGraphPng() {
       context.strokeStyle = "#9aa9ba";
       context.lineWidth = edge.width;
       context.stroke();
+      if (tagged) {
+        const rear = edge.x2 - Math.sign(edge.x2 - edge.cx2) * 7;
+        context.beginPath();
+        context.moveTo(edge.x2, edge.y2);
+        context.lineTo(rear, edge.y2 - 3.5);
+        context.lineTo(rear, edge.y2 + 3.5);
+        context.closePath();
+        context.fillStyle = "#9aa9ba";
+        context.fill();
+        if (edge.badgeLeader) {
+          context.beginPath();
+          context.moveTo(edge.badgeLeader.x, edge.badgeLeader.y);
+          context.lineTo(edge.bx, edge.by);
+          context.stroke();
+        }
+      }
     }
     for (const node of layout.nodes) {
       context.fillStyle = "#ffffff";
@@ -3857,7 +3895,7 @@ async function exportGraphPng() {
       context.fillRect(node.x, node.y + 1, 6, GRAPH_CARD_H - 2);
       context.fillStyle = "#6b7a8a";
       context.font = "9px 'Segoe UI', Arial, sans-serif";
-      context.fillText(graphKindLabel(node).toUpperCase(), node.x + 14, node.y + 15);
+      context.fillText(graphKindLabel(node).toUpperCase(), node.x + 14, node.y + 15, GRAPH_CARD_W - 22);
       context.fillStyle = "#202020";
       context.font = "600 12px 'Segoe UI', Arial, sans-serif";
       context.fillText(String(node.label || "").slice(0, 30), node.x + 14, node.y + 31);
@@ -3865,15 +3903,35 @@ async function exportGraphPng() {
       context.font = "10.5px 'Segoe UI', Arial, sans-serif";
       context.fillText(graphMeta(node).slice(0, 38), node.x + 14, node.y + 46);
     }
+    if (tagged) {
+      context.font = "10px 'Segoe UI', Arial, sans-serif";
+      context.textAlign = "center";
+      for (const edge of layout.edges) {
+        const width = 12 + 6 * edge.label.length;
+        context.beginPath();
+        context.roundRect(edge.bx - width / 2, edge.by - 9, width, 18, 9);
+        context.fillStyle = "#ffffff";
+        context.strokeStyle = "#9aa9ba";
+        context.fill();
+        context.stroke();
+        context.fillStyle = "#435264";
+        context.fillText(edge.label, edge.bx, edge.by + 3.5);
+      }
+      context.textAlign = "start";
+    }
     context.fillStyle = "#6b7a8a";
     context.font = "10px 'Segoe UI', Arial, sans-serif";
-    context.fillText(`Kogarasu — ${state.openCase.name || "case"} — open the graph to inspect the evidence behind each node.`,
+    const caption = tagged
+      ? `Kogarasu · Tagged rows ${payload.offset + 1}–${payload.offset + payload.nodes.length} of ${payload.total}`
+      : `Kogarasu — ${state.openCase.name || "case"} — open the graph to inspect the evidence behind each node.`;
+    context.fillText(caption,
       GRAPH_LEFT, layout.height + 14);
     canvas.toBlob((blob) => {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `fireblade-graph-${state.openCase.id.slice(0, 8)}.png`;
+      const suffix = tagged ? "-tagged" : "";
+      link.download = `fireblade-graph-${caseId.slice(0, 8)}${suffix}.png`;
       link.click();
       URL.revokeObjectURL(url);
       say("Graph exported as PNG");
@@ -3885,6 +3943,7 @@ async function exportGraphPng() {
 
 async function exportNavigator() {
   if (!state.openCase) { say("Open a case first", true); return; }
+  if ($("graph-scope").value === "tagged") return;
   try {
     const payload = await api(`/api/cases/${state.openCase.id}/graph?navigator=true`);
     const blob = new Blob([JSON.stringify(payload.layer, null, 2)], { type: "application/json" });
@@ -3902,11 +3961,15 @@ async function exportNavigator() {
 let graphPayload = { nodes: [], edges: [] };
 let graphSelection = null;
 let graphReadRevision = 0;
+let graphTaggedOffset = 0;
 
 function resetGraph() {
   graphReadRevision += 1;
   graphSelection = null;
+  graphTaggedOffset = 0;
+  $("graph-scope").value = "attack";
   $("graph-tag-filter").value = "";
+  $("graph-row-tag").replaceChildren(new Option("All tagged rows", ""));
   renderGraph({ nodes: [], edges: [] });
   $("graph-summary").textContent = "";
 }
@@ -3917,11 +3980,12 @@ const GRAPH_GAP_X = 70;
 const GRAPH_GAP_Y = 14;
 const GRAPH_TOP = 34;
 const GRAPH_LEFT = 24;
-const GRAPH_KIND = { host: "Host", account: "Account", technique: "Technique", stage: "Tactic", ioc: "Indicator", custom: "Free node", tag: "Saved tag" };
-const GRAPH_COLOUR = { host: "#4c9a5e", account: "#4c9a5e", technique: "#d28a3c", stage: "#7b6cc4", ioc: "#c4506e", custom: "#6f7f90", tag: "#6a49b2" };
+const GRAPH_KIND = { host: "Host", account: "Account", technique: "Technique", stage: "Tactic", ioc: "Indicator", custom: "Free node", tag: "Saved tag", observation: "Tagged row" };
+const GRAPH_COLOUR = { host: "#4c9a5e", account: "#4c9a5e", technique: "#d28a3c", stage: "#7b6cc4", ioc: "#c4506e", custom: "#6f7f90", tag: "#6a49b2", observation: "#6a49b2" };
 
 /* "Which levels of the chain to show": hosts, techniques or indicators; free nodes always stay. */
 function graphVisible(payload) {
+  if (payload.scope === "tagged") return payload;
   const level = $("graph-level").value;
   const tag = $("graph-tag-filter").value;
   if (!level && !tag) return payload;
@@ -3938,11 +4002,13 @@ function graphVisible(payload) {
 
 function graphKindLabel(node) {
   const base = GRAPH_KIND[node.kind] || "Node";
+  if (node.kind === "observation" && node.machine) return `${base} · ${node.machine}`;
   return node.kind === "technique" && node.code ? `${base} ${node.code}` : (node.kind === "ioc" && node.code ? `${base} · ${node.code}` : base);
 }
 
 function graphMeta(node) {
   if (node.kind === "tag") return `${node.records} marked record(s)`;
+  if (node.kind === "observation") return [graphMoment(node.time) || "Undated", ...node.tags].join(" · ");
   const labels = (node.tags || []).join(" · ");
   if (labels) return labels;
   const alerts = Number(node.alerts || 0);
@@ -3968,6 +4034,7 @@ function graphLayout(payload) {
   }
   const columns = [];
   const add = (title, members) => { if (members.length) columns.push({ title, members }); };
+  add("Tagged rows", nodes.filter(node => node.kind === "observation"));
   add("Saved tags and row marks", nodes.filter(node => node.kind === "tag").sort(order));
   add("Indicators", nodes.filter((node) => node.kind === "ioc").sort(order));
   add("Hosts and accounts", nodes.filter((node) => node.kind === "host" || node.kind === "account").sort(order));
@@ -3978,7 +4045,7 @@ function graphLayout(payload) {
   }
   const placed = new Set(columns.flatMap((column) => column.members.map((node) => node.id)));
   add("Technique without tactic", nodes.filter((node) => node.kind === "technique" && !placed.has(node.id)).sort(order));
-  add("Added by hand", nodes.filter((node) => !placed.has(node.id) && !["technique", "ioc", "host", "account", "stage", "tag"].includes(node.kind)).sort(order));
+  add("Added by hand", nodes.filter((node) => !placed.has(node.id) && !["technique", "ioc", "host", "account", "stage", "tag", "observation"].includes(node.kind)).sort(order));
   const where = new Map();
   columns.forEach((column, index) => {
     column.x = GRAPH_LEFT + index * (GRAPH_CARD_W + GRAPH_GAP_X);
@@ -3998,23 +4065,31 @@ function graphLayout(payload) {
     const a = where.get(edge.source);
     const b = where.get(edge.target);
     if (!a || !b || a === b) continue;
+    const sameLane = a.x === b.x && a.kind === "observation" && b.kind === "observation";
     const forward = a.x < b.x;
-    const x1 = forward ? a.x + GRAPH_CARD_W : a.x;
+    const x1 = forward || sameLane ? a.x + GRAPH_CARD_W : a.x;
     const x2 = forward ? b.x : b.x + GRAPH_CARD_W;
     const y1 = a.y + GRAPH_CARD_H / 2;
     const y2 = b.y + GRAPH_CARD_H / 2;
-    const pull = Math.max(40, Math.abs(x2 - x1) / 2);
-    const cx1 = x1 + (forward ? pull : -pull);
+    const pull = sameLane ? GRAPH_GAP_X : Math.max(40, Math.abs(x2 - x1) / 2);
+    const cx1 = x1 + (forward || sameLane ? pull : -pull);
     const cx2 = x2 - (forward ? pull : -pull);
+    if (sameLane) width = Math.max(width, x1 + pull + GRAPH_LEFT);
     const mix = (t, a0, a1, a2, a3) => (1 - t) ** 3 * a0 + 3 * (1 - t) ** 2 * t * a1 + 3 * (1 - t) * t ** 2 * a2 + t ** 3 * a3;
     // The badge sits in the gap beside a card, where no card can hide it, at the first spot no other badge holds.
     const labelWidth = (edge.alerts ? String(edge.alerts) : (edge.label === "observed on" ? "on" : (edge.label || ""))).length * 6 + 14;
-    const sourceGap = (x) => (forward ? x > x1 + labelWidth / 2 && x < x1 + GRAPH_GAP_X - labelWidth / 2 : x < x1 - labelWidth / 2 && x > x1 - GRAPH_GAP_X + labelWidth / 2);
+    const sourceGap = (x) => (forward || sameLane ? x > x1 + labelWidth / 2 && x < x1 + GRAPH_GAP_X - labelWidth / 2 : x < x1 - labelWidth / 2 && x > x1 - GRAPH_GAP_X + labelWidth / 2);
     const targetGap = (x) => (forward ? x < x2 - labelWidth / 2 && x > x2 - GRAPH_GAP_X + labelWidth / 2 : x > x2 + labelWidth / 2 && x < x2 + GRAPH_GAP_X - labelWidth / 2);
     const overlapsBadge = (x, y) => taken.some(box =>
       Math.abs(box.x - x) < (box.w + labelWidth) / 2 + 2 && Math.abs(box.y - y) < 20);
     let spot = null;
     let anchor = null;
+    if (sameLane) {
+      const x = mix(0.5, x1, cx1, cx2, x2);
+      const y = (y1 + y2) / 2;
+      anchor = { x, y };
+      if (!overlapsBadge(x, y)) spot = anchor;
+    }
     for (let t = 0.01; t < 0.99 && !spot; t += 0.01) {
       const x = mix(t, x1, cx1, cx2, x2);
       const y = mix(t, y1, y1, y2, y2);
@@ -4047,12 +4122,24 @@ function graphLayout(payload) {
 
 function renderGraph(whole) {
   graphPayload = whole;
-  const tags = $("graph-tag-filter");
-  const selectedTag = tags.value;
-  const nodesWithTags = whole.nodes.filter(node => node.kind === "tag");
-  tags.replaceChildren(new Option("All saved tags", ""), ...nodesWithTags.map(node => new Option(node.label, node.id)));
-  tags.value = nodesWithTags.some(node => node.id === selectedTag) ? selectedTag : "";
-  tags.disabled = !nodesWithTags.length;
+  if (whole.scope === "tagged") {
+    const selector = $("graph-row-tag");
+    const tag = selector.value;
+    selector.replaceChildren(new Option("All tagged rows", ""), ...whole.tags.map(label => new Option(label, label)));
+    // Keep an active filter if editing the last row removes its tag from the catalogue.
+    if (tag && !whole.tags.includes(tag)) selector.add(new Option(tag, tag));
+    selector.value = tag;
+    graphTaggedOffset = whole.offset;
+    $("graph-page-prev").disabled = whole.offset === 0;
+    $("graph-page-next").disabled = whole.offset + whole.page_size >= whole.total;
+  } else if (!whole.scope) {
+    const tags = $("graph-tag-filter");
+    const selectedTag = tags.value;
+    const nodesWithTags = whole.nodes.filter(node => node.kind === "tag");
+    tags.replaceChildren(new Option("All saved tags", ""), ...nodesWithTags.map(node => new Option(node.label, node.id)));
+    tags.value = nodesWithTags.some(node => node.id === selectedTag) ? selectedTag : "";
+    tags.disabled = !nodesWithTags.length;
+  }
   const payload = graphVisible(whole);
   const layout = graphLayout(payload);
   const width = Math.max(layout.width, 420);
@@ -4096,7 +4183,7 @@ function renderGraph(whole) {
     <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa9ba"/></marker></defs>${heads}${lines}${pills}`;
 
   renderGraphSummary(payload, whole.tags_omitted);
-  $("graph-legend").innerHTML = payload.nodes.length
+  $("graph-legend").innerHTML = payload.nodes.length && payload.scope !== "tagged"
     ? graphLegendItems() + '<span class="gnote">Click a card or a link: its evidence opens, with the exact lines it rests on. The colour bar is the worst alert level; the badge on a link is its alert count.</span>' : "";
   const known = graphSelection && (graphSelection.type === "node"
     ? payload.nodes.some((node) => node.id === graphSelection.id)
@@ -4111,6 +4198,12 @@ function renderGraph(whole) {
 }
 
 function renderGraphSummary(payload, tagsOmitted) {
+  if (payload.scope === "tagged") {
+    $("graph-summary").textContent = payload.nodes.length
+      ? `Rows ${payload.offset + 1}–${payload.offset + payload.nodes.length} of ${payload.total} · ${payload.edges.length} link(s) on this page`
+      : payload.message;
+    return;
+  }
   const kinds = {};
   for (const node of payload.nodes) kinds[node.kind] = (kinds[node.kind] || 0) + 1;
   $("graph-summary").textContent = `${payload.nodes.length} node(s), ${payload.edges.length} edge(s) — ` +
@@ -4212,6 +4305,7 @@ function renderGraphEvidence() {
   const records = (evidence.records || []).map(item => `<div class="graph-record">
     ${item.event ? `<button class="btn" data-graph-observation="${escapeHtml(item.event)}">Open observation</button>` : ""}
     ${item.record ? `<button class="btn" data-graph-record="${escapeHtml(item.record)}" data-graph-record-line="${item.line}">Open source row</button>` : ""}
+    ${item.unresolved ? '<p class="note">The original analysis could not be identified in this imported case.</p>' : ""}
     <b>${escapeHtml(item.description || "")}</b>
     <div class="note">${escapeHtml([item.machine, item.file, `row ${item.line}`].filter(Boolean).join(" · "))}</div>
     </div>`).join("");
@@ -4221,7 +4315,7 @@ function renderGraphEvidence() {
     <h4>What this is</h4><p>${escapeHtml(evidence.what || "")}</p>
     <h4>How Kogarasu got it</h4><p>${escapeHtml(evidence.how || "")}</p>
     ${stats ? `<div class="gstats">${stats}</div>` : ""}${span}${declared}
-    ${records ? `<h4>Marked evidence · ${evidence.records.length} of ${evidence.records_total}</h4>${records}` : ""}
+    ${records ? `<h4>${graphPayload.scope === "tagged" ? "Tagged source rows" : "Marked evidence"} · ${evidence.records.length} of ${evidence.records_total}</h4>${records}` : ""}
     ${items ? `<h4>Evidence — ${evidence.items_total} alert group(s)${evidence.items_total > evidence.items.length ? `, ${evidence.items.length} shown` : ""}</h4>${items}` : ""}`;
 }
 
@@ -8906,6 +9000,17 @@ function wire() {
     window.location = url(`/api/cases/${state.openCase.id}/detection/${encodeURIComponent(link.dataset.sources)}/sources`);
   });
   $("graph-build").addEventListener("click", buildGraph);
+  $("graph-scope").addEventListener("change", buildGraph);
+  $("graph-row-tag").addEventListener("change", () => {
+    graphTaggedOffset = 0;
+    buildGraph();
+  });
+  for (const [id, direction] of [["graph-page-prev", -1], ["graph-page-next", 1]]) {
+    $(id).addEventListener("click", () => {
+      graphTaggedOffset += direction * graphPayload.page_size;
+      buildGraph();
+    });
+  }
   $("graph-level").addEventListener("change", () => renderGraph(graphPayload));
   $("graph-navigator").addEventListener("click", exportNavigator);
   $("graph-png").addEventListener("click", exportGraphPng);

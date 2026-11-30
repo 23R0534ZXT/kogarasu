@@ -15,7 +15,7 @@ from fireblade.core import case_workspace as ws
 from fireblade.core.disk import image_segments
 from fireblade.core.disk_browser import browse, entry_info, image_entry, open_image
 from fireblade.core.timeline import guess_time_columns
-from fireblade.web import incident_documents, scenario, tracking
+from fireblade.web import grid_review, incident_documents, scenario, tracking
 from fireblade.web.service import ServiceError, _case_operation
 
 
@@ -99,6 +99,21 @@ def register(app, library):
             ),
             "connections": tracking.relationships(events, minutes),
         }
+
+    @app.get(base + "/tracking/tags")
+    @operation
+    def get_saved_tags(library, identifier: str):
+        return {"tags": tracking.saved_tags(ws.load(library.library.folder(identifier)))}
+
+    @app.get(base + "/tracking/graph")
+    @operation
+    def get_tagged_graph(
+        library, identifier: str, tag: str = "", offset: Annotated[int, Query(ge=0)] = 0
+    ):
+        folder = library.library.folder(identifier)
+        data = ws.load(folder)
+        tracking.restore_observation_rows(folder, data)
+        return tracking.tagged_graph(data, tag, offset)
 
     @app.get(base + "/hypotheses")
     @operation
@@ -190,6 +205,7 @@ def register(app, library):
         if existing:
 
             def edit(data):
+                tracking.restore_observation_rows(folder, data)
                 entry = next(
                     (e for e in data.get("evidence_events", []) if e["id"] == existing), None
                 )
@@ -216,13 +232,13 @@ def register(app, library):
         fields["description"] = fields["description"] or origin.get("value", "")
 
         def save(data):
+            tracking.restore_observation_rows(folder, data)
             events = data.setdefault("evidence_events", [])
             entry = next(
                 (
                     e
                     for e in events
-                    if e["origin"]["record"] == origin["record"]
-                    and e["origin"]["line"] == origin["line"]
+                    if tracking.observation_record(e) == (origin["record"], origin["line"])
                 ),
                 None,
             )
@@ -261,8 +277,9 @@ def register(app, library):
             new_events.append(dict(fields, id=ws.identifier(), added=ws.stamp(), origin=origin))
 
         def save(data):
+            tracking.restore_observation_rows(folder, data)
             events = data.setdefault("evidence_events", [])
-            keys = {(e["origin"]["record"], e["origin"]["line"]) for e in events}
+            keys = {tracking.observation_record(e) for e in events}
             added = [
                 e for e in new_events if (e["origin"]["record"], e["origin"]["line"]) not in keys
             ]
@@ -288,13 +305,14 @@ def register(app, library):
     @operation
     def get_record(library, identifier: str, analysis: int, row: int, column: int | None = None):
         origin, values, info = source_record(library, identifier, analysis, row, column)
-        data = ws.load(library.library.folder(identifier))
+        folder = library.library.folder(identifier)
+        data = ws.load(folder)
+        tracking.restore_observation_rows(folder, data)
         existing = next(
             (
                 e
                 for e in data.get("evidence_events", [])
-                if (e["origin"]["record"], e["origin"]["line"])
-                == (origin["record"], origin["line"])
+                if tracking.observation_record(e) == (origin["record"], origin["line"])
             ),
             None,
         )
@@ -577,12 +595,9 @@ def source_record(library, identifier, index, row, column=None, *, case=None):
             ),
             None,
         )
-        path = Path(match["path"] if match else case.path)
-        if not path.is_relative_to(folder):
-            repaired = library._resolve_analysis(case.path.parent, str(path))
-            if repaired and Path(repaired).is_relative_to(folder):
-                path = Path(repaired)
-        record = path.relative_to(folder).as_posix() if path.is_relative_to(folder) else path.name
+        path = str(match["path"] if match else case.path)
+        aliases = grid_review.portable_aliases(folder) if match else None
+        record = grid_review.record_path(library, folder, case, path, aliases)
         raw_row = row - match["first_row"] + 1 if match else row
         if references and match is None:
             raise ServiceError("The original row could not be located.")
@@ -607,6 +622,7 @@ def source_record(library, identifier, index, row, column=None, *, case=None):
         )
         origin = {
             "record": record,
+            "record_resolution": "bound",
             "line": raw_row,
             "file": file,
             "machine": machine[:200],
