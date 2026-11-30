@@ -7,6 +7,13 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.15.4] — 2026-11-30
+
+- Enter custom observation tags from an analysis row and reuse tags already saved in the case.
+- Display tagged rows in a dedicated graph scope, filter by tag and export the displayed page as PNG.
+- Open the original row from a tagged observation. Preserve row references and tags through portable case imports.
+- Use a circular Kogarasu-maru blade mark in Host and the Driver portal.
+
 ## [0.15.3] — 2026-11-30
 
 - Expand several branches of a grouped analysis grid side by side, drag headers

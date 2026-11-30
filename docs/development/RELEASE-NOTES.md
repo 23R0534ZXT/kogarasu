@@ -1,3 +1,18 @@
+# Kogarasu 0.15.4 — Tagged evidence graph
+
+Right-click an analysis row and choose **Tag this row…** to enter your own tags or
+reuse a tag from the case. In **Attack graph → Graph scope**, choose **Tagged rows**
+to filter the graph by tag, open original source rows and export the displayed page
+as PNG. Links show the order of successive tagged events on the same machine within
+30 minutes.
+
+Portable cases preserve observation tags and source references across exports and
+imports. When an older import leaves the original analysis ambiguous, the graph
+shows the observation with a source warning.
+
+Host and the Driver portal use a circular slate-blue mark with an ivory
+Kogarasu-maru blade.
+
 # Kogarasu 0.15.3 — Nested groups and investigation workflow fixes
 
 ## Review grouped evidence
