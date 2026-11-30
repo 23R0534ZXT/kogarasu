@@ -5,7 +5,7 @@
 # once, and only its dll files travel to the image below: the SDK stays in this stage. The target
 # is win-x64 because that is what the pinned lock file records; the assemblies are portable and
 # the runtime of the final image runs them as they are.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS shellbags
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS shellbags
 WORKDIR /src
 COPY src/fireblade/shellbags_host ./
 RUN dotnet publish Shellbags.csproj -c Release -r win-x64 --self-contained false \
