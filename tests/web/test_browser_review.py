@@ -242,3 +242,84 @@ def test_scoped_search_and_lnk_timeline(server):
     response = httpx.get(f"{base}/api/cases/{identifier}/timeline", params={"groups": "day"})
     assert response.status_code == 200
     assert response.json()["groups"] == [["2026-11-03", 1]]
+
+
+def test_page_search_matches_and_resume_the_investigation(server):
+    name = "Review to resume"
+    identifier = make_case(
+        server, name, "Host,Activity\n" + "".join(f"LAB{n},Repeated\n" for n in range(19))
+    )
+    base = f"{server[0]}/api/cases/{identifier}"
+    httpx.post(
+        base + "/tracking/events",
+        json={"analysis": 0, "row": 1, "description": "Review this activity", "verdict": "open"},
+    ).raise_for_status()
+    httpx.post(
+        base + "/tracking/events",
+        json={"analysis": 0, "row": 2, "description": "Already confirmed", "verdict": "confirmed"},
+    ).raise_for_status()
+    with browser_page(server[0], name) as page:
+        page.get_by_role("button", name="Resume investigation…").click()
+        summary = page.locator("#resume-investigation-modal")
+        summary.get_by_role("button", name="Open last analysis", exact=False).wait_for()
+        summary.get_by_role("button", name="Review this activity", exact=False).click()
+        assert page.locator("#track-description").input_value() == "Review this activity"
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="Resume investigation…").click()
+        assert summary.get_by_role("button", name="Already confirmed", exact=False).count() == 0
+        summary.get_by_role("button", name="Open last analysis", exact=False).click()
+        page.select_option("#search-scope", "case")
+        page.fill("#search", "Repeated")
+        page.click("#search-submit")
+        results = page.locator("#global-results")
+        results.get_by_text("1–8 of 19").wait_for()
+        results.get_by_role("button", name="Next").click()
+        results.get_by_text("9–16 of 19").wait_for()
+        results.get_by_role("button", name="Next").click()
+        results.get_by_text("17–19 of 19").wait_for()
+        results.get_by_role("button", name="Previous").click()
+        results.get_by_text("9–16 of 19").wait_for()
+        results.get_by_role("button", name="Row 9", exact=False).click()
+        page.locator("#source-row-modal").get_by_text("LAB8", exact=True).wait_for()
+
+
+def test_timeline_assumes_a_source_zone_only_for_dates_without_offsets(server):
+    name = "Source clock"
+    identifier = make_case(
+        server,
+        name,
+        "Timestamp,Host\n"
+        "2026-01-02 09:00:00.123456789,LAB1\n"
+        "2026-07-02 09:00:00,LAB2\n"
+        "2026-01-02T09:00:00+02:00,LAB3\n",
+    )
+    with browser_page(server[0], name) as page:
+        page.click("#tab-timeline")
+        page.get_by_text("2 without a source offset · using UTC", exact=False).wait_for()
+        zone = page.locator("[data-timeline-zone='0']")
+        zone.fill("Europe/Paris")
+        zone.press("Tab")
+        page.get_by_text("2 without a source offset · using Europe/Paris", exact=False).wait_for()
+        assert (
+            "2026-01-02 08:00:00" in page.locator("#timeline-rows [data-tl-row='1']").inner_text()
+        )
+        assert (
+            "2026-07-02 07:00:00" in page.locator("#timeline-rows [data-tl-row='2']").inner_text()
+        )
+        assert (
+            "2026-01-02 07:00:00" in page.locator("#timeline-rows [data-tl-row='3']").inner_text()
+        )
+        page.click(".toolbar [data-act='close-case']")
+        page.click("#tab-cases")
+        page.get_by_text(name, exact=True).dblclick()
+        page.click("#tab-timeline")
+        page.get_by_text("2 without a source offset · using Europe/Paris", exact=False).wait_for()
+    response = httpx.get(
+        f"{server[0]}/api/cases/{identifier}/timeline/export",
+        params={"dates": '{"0":{"column":"auto","timezone":"Europe/Paris"}}'},
+    )
+    response.raise_for_status()
+    rows = list(csv.DictReader(response.content.decode("utf-8-sig").splitlines()))
+    assert rows[0]["Assumed_source_timezone"] == ""
+    assert rows[1]["Date_UTC"] == "2026-01-02 08:00:00.123456789 UTC"
+    assert rows[1]["Assumed_source_timezone"] == "Europe/Paris"

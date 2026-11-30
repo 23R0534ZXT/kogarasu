@@ -143,8 +143,10 @@ def test_the_timeline_offers_the_three_date_readings():
     for value in ('value="auto"', 'value="none"', 'value="split"'):
         assert value in js, value
     assert 'params.set("dates", dates);' in js
-    # The selectors are rebuilt with the timeline, so the choice must survive it.
-    assert 'timelineState.dates[String(source.id)] || "auto"' in js
+    # Index choices by the case analysis, even when the timeline omits missing files.
+    assert "source.analysis_index ?? source.id" in js
+    assert 'timelineState.dates[String(analysis)] || "auto"' in js
+    assert 'list="timeline-zones"' in js
 
 
 def test_the_palette_offers_presets_and_custom_colours():

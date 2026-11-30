@@ -30,9 +30,11 @@ from datetime import UTC, date, datetime, time
 from functools import lru_cache, wraps
 from pathlib import Path
 
-from fireblade.core.collection import Collection, ToolPack, settle_empty_runs
+from pytz import all_timezones_set
+
+from fireblade.core.collection import Collection, ToolPack, atomic_json, settle_empty_runs
 from fireblade.core.engine import Case
-from fireblade.core.errors import OperationCancelled, job_cancelled
+from fireblade.core.errors import OperationCancelled, cancellation_scope, job_cancelled
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.core.models import OPERATORS as CORE_OPERATORS
 from fireblade.core.models import AnalysisSnapshot, Filter, SortKey, View
@@ -113,6 +115,7 @@ class Library:
         self._lock = threading.RLock()
         self._jobs: dict[str, dict] = {}
         self._case_operations: dict[str, threading.RLock] = {}
+        self._client_previews: dict[str, tuple] = {}
 
     # -- preferences -------------------------------------------------------
 
@@ -2142,6 +2145,7 @@ class Library:
         """
         folder = self.library.folder(identifier)
         collections = []
+        running = self._running_imports()
         for entry in (
             sorted((folder / "collections").glob("import-*"))
             if (folder / "collections").is_dir()
@@ -2183,9 +2187,22 @@ class Library:
                     "analyses": len(data.get("documents") or []),
                     "files": files,
                     "counts": counts,
+                    "resumable": (
+                        isinstance(data.get("host_import"), dict)
+                        and str(entry) not in running
+                        and not (entry / ".host-published.json").is_file()
+                    ),
                 }
             )
         return {"collections": collections}
+
+    def _running_imports(self):
+        with self._lock:
+            return {
+                job.get("output")
+                for job in self._jobs.values()
+                if job["status"] in ("running", "cancelling")
+            }
 
     # -- import preview ----------------------------------------------------
 
@@ -2482,7 +2499,15 @@ class Library:
     # -- global search -----------------------------------------------------
 
     @_case_operation
-    def search(self, identifier: str, text: str, limit: int = 50, progress=None) -> dict:
+    def search(
+        self,
+        identifier: str,
+        text: str,
+        limit: int = 50,
+        progress=None,
+        index: int | None = None,
+        offset: int = 0,
+    ) -> dict:
         """Search every analysis of the case, and say where the hits are."""
         needle = (text or "").strip()
         if not needle:
@@ -2491,6 +2516,11 @@ class Library:
         total = 0
         case_record = self.library.read(identifier)
         entries = [item for item in self._analyses(case_record) if item["found"]]
+        offset = max(0, int(offset))
+        if index is not None:
+            entries = [item for item in entries if item["index"] == index]
+            if not entries:
+                raise ServiceError("This analysis is unavailable.")
         previews = 200
         limit = max(0, min(int(limit), 50))
         for position, entry in enumerate(entries, start=1):
@@ -2502,9 +2532,9 @@ class Library:
                 count = int(case.count(view))
                 total += count
                 rows = []
-                if count and limit and previews:
+                if count and limit and min(limit, max(0, count - offset)) <= previews:
                     headers = column_labels(case)
-                    for row in case.page(view, offset=0, limit=min(limit, previews)):
+                    for row in case.page(view, offset=offset, limit=min(limit, previews)):
                         values = [json_value(value) for value in row[1:]]
                         matches = [
                             {"column": name, "value": str(value)[max(0, at - 64) : at + 180]}
@@ -3280,6 +3310,10 @@ class Library:
         include_coverage: bool = False,
         pdf: bool = False,
         progress=None,
+        *,
+        redactions: list | None = None,
+        preview: bool = False,
+        preview_token: str = "",
     ) -> dict:
         """The document the client receives: scope, findings, actions, indicators.
 
@@ -3291,7 +3325,17 @@ class Library:
         """
         from fireblade.core import case_workspace
         from fireblade.core import client_report as client_report_core
-        from fireblade.web.pdf import text_pdf
+        from fireblade.web.report_redaction import redact
+
+        if preview_token:
+            with self._lock:
+                saved = self._client_previews.get(preview_token)
+            if saved is None or saved[0] != identifier or saved[1] < clock.monotonic():
+                raise ServiceError(
+                    "This report preview expired. Generate it again before exporting."
+                )
+            _, _, document = saved
+            return self._write_client_report(identifier, document, pdf)
 
         if progress:
             progress("Client report · findings, actions, indicators")
@@ -3324,26 +3368,53 @@ class Library:
             destruction=workspace.get("destruction") or [],
             analyst=analyst,
         )
-        target = folder / "reports" / (datetime.now(UTC).strftime("client-%Y%m%d-%H%M%S") + ".html")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        client_report_core.write(target, document, pdf=False)
-        _in_english(target)
-        if pdf:
-            pdf_target = target.with_suffix(".pdf")
-            text_pdf(
-                target.read_text(encoding="utf-8", errors="replace"),
-                pdf_target,
-                title=clean,
-                subject="Client report",
-            )
-            target = pdf_target
-        return {
-            "name": target.name,
-            "path": str(target),
+        markup, safe_title, replacements = redact(
+            english.document(document["html"]),
+            clean,
+            [] if redactions is None else redactions,
+        )
+        result = {
+            "html": markup,
+            "title": safe_title,
             "findings": document.get("findings", 0),
             "analyses": len(snapshots),
             "actions": len(workspace.get("actions") or []),
             "indicators": len(workspace.get("iocs") or []),
+            "replacements": replacements,
+        }
+        if preview:
+            token = uuid.uuid4().hex
+            now = clock.monotonic()
+            with self._lock:
+                self._client_previews = {
+                    key: entry for key, entry in self._client_previews.items() if entry[1] > now
+                }
+                if len(self._client_previews) >= 4:
+                    del self._client_previews[next(iter(self._client_previews))]
+                self._client_previews[token] = (identifier, now + 900, result)
+            return {**result, "preview_token": token}
+        return self._write_client_report(identifier, result, pdf)
+
+    def _write_client_report(self, identifier, document, pdf):
+        from fireblade.core import client_report
+        from fireblade.web.pdf import text_pdf
+
+        folder = self.library.folder(identifier) / "reports"
+        target = folder / (
+            datetime.now(UTC).strftime("client-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".html"
+        )
+        folder.mkdir(parents=True, exist_ok=True)
+        client_report.write(target, document, pdf=False)
+        if pdf:
+            target = target.with_suffix(".pdf")
+            text_pdf(document["html"], target, title=document["title"], subject="Client report")
+        return {
+            "name": target.name,
+            "path": str(target),
+            **{
+                key: document[key]
+                for key in ("findings", "analyses", "actions", "indicators", "replacements")
+            },
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
@@ -3962,7 +4033,7 @@ class Library:
             except Exception:
                 pass
 
-    def _timeline_source(self, item: dict, dates) -> dict:
+    def _timeline_source(self, item: dict, dates, analysis_index: int) -> dict:
         """One source of the timeline, with the columns its date can be read from."""
         from fireblade.core.timeline import split_date_time
 
@@ -3977,6 +4048,8 @@ class Library:
                 "rows",
                 "dated",
                 "undated",
+                "naive",
+                "timezone",
                 "column",
                 "column_name",
                 "combined",
@@ -3991,12 +4064,14 @@ class Library:
             name = str(source.get("name") or "")
             stem, dot, extension = name.rpartition(".")
             source["name"] = (english.english_text(stem) + dot + extension) if dot else name
+        choice = (dates or {}).get(str(analysis_index), "auto")
         source.update(
+            analysis_index=analysis_index,
             headers=headers,
             labels=labels,
             column_label=shown.get(item.get("column_name") or "", item.get("column_name")),
             split=bool(headers and split_date_time(headers)),
-            chosen=(dates or {}).get(str(item.get("id")), "auto"),
+            chosen=choice.get("column", "auto") if isinstance(choice, dict) else choice,
             date_help=grid_review.date_help(headers),
         )
         return source
@@ -4007,22 +4082,36 @@ class Library:
         headers = self._headers_of(path)
         return bool(headers and split_date_time(headers))
 
-    def _date_options(self, identifier: str, dates: dict) -> dict[str, object]:
+    def _date_options(
+        self, identifier: str, dates: dict
+    ) -> tuple[dict[str, object], dict[str, str]]:
         """Turn the analyst's choices into the core's per-analysis specification."""
         from fireblade.core.timeline import DATE_TIME
 
         if not isinstance(dates, dict):
             raise ServiceError("The date options must be an object.")
-        analyses = self._analyses(self.library.read(identifier))
+        analyses = {
+            entry["index"]: entry for entry in self._analyses(self.library.read(identifier))
+        }
         options: dict[str, object] = {}
+        zones: dict[str, str] = {}
         for key, value in dates.items():
             try:
                 index = int(key)
             except (TypeError, ValueError) as exc:
                 raise ServiceError("A date option names no analysis.") from exc
-            if not 0 <= index < len(analyses):
+            if index not in analyses:
                 raise ServiceError("A date option names an analysis outside the case.")
             path = analyses[index]["path"]
+            if not path:
+                continue
+            if isinstance(value, dict):
+                zone = value.get("timezone", "UTC")
+                if zone != "UTC":
+                    if not isinstance(zone, str) or zone not in all_timezones_set:
+                        raise ServiceError("Choose a valid IANA time zone, such as Europe/Paris.")
+                    zones[path] = zone
+                value = value.get("column", "auto")
             if value in ("auto", "", None):
                 continue
             if value == "none":
@@ -4044,7 +4133,7 @@ class Library:
                 if match is None:
                     raise ServiceError(f"No column named {value} in that analysis.")
                 options[path] = match
-        return options
+        return options, zones
 
     def timeline(self, *args, **kwargs) -> dict:
         """Counts the case's rows over time (see `_timeline`), one request at a time."""
@@ -4159,12 +4248,13 @@ class Library:
         rebuild: bool = False,
     ):
         """The built index for this case and these date readings, cached (``rebuild`` reads it again)."""
-        options = self._date_options(identifier, dates or {})
+        options, zones = self._date_options(identifier, dates or {})
         shown = self._live_view(identifier, live) if respect_filters else None
         key = (
             identifier,
             self.library.read(identifier).get("revision"),
             tuple(sorted(options.items())),
+            tuple(sorted(zones.items())),
             bool(respect_filters),
             json.dumps(live, sort_keys=True) if respect_filters and live else "",
         )
@@ -4178,11 +4268,20 @@ class Library:
         reader = WorkspaceReader(snapshots, settings=self._settings(), shared_read=True)
         store.build(
             reader,
-            columns={path: spec for path, spec in options.items()},
+            columns=options,
+            timezones=zones,
             respect_filters=bool(respect_filters),
             progress=(lambda text: progress(text)) if progress else (lambda _text: None),
         )
-        store.host_sources = [self._timeline_source(item, dates) for item in store.sources]
+        indices = {
+            entry["path"]: entry["index"]
+            for entry in self._analyses(self.library.read(identifier))
+            if entry["found"]
+        }
+        store.host_sources = [
+            self._timeline_source(item, dates, indices.get(item["path"], item["id"]))
+            for item in store.sources
+        ]
         for old in list(self._timelines):
             if old[0] == identifier or old == key:
                 try:
@@ -4232,6 +4331,7 @@ class Library:
             "columns": headers,
             "values": values,
             "provenance": grid_review.provenance(case, values),
+            "reference": self._evidence_reference(identifier, case, int(row_id)),
             "date_help": grid_review.date_help(headers),
         }
 
@@ -4314,29 +4414,33 @@ class Library:
                 )
             except (OSError, ValueError):
                 earlier, earlier_closed = [], []
-        if drop_under is not None:
-            # the analyses of a collection being laid out again leave before its new ones arrive
-            folder_text = str(Path(drop_under).resolve())
-            earlier = [
-                item
-                for item in earlier
-                if not str(item.path).replace("\\", "/").startswith(folder_text)
-            ]
         incoming, active = ([], -1)
         if Path(session_path).is_file():
             incoming, active = read_session(Path(session_path))
+        removed = False
+        if drop_under is not None and incoming:
+            original_count = len(earlier) + len(earlier_closed)
+            incoming_paths = {Path(item.path).resolve() for item in incoming}
+
+            def keep(item):
+                path = Path(item.path).resolve()
+                return path in incoming_paths or not path.is_relative_to(drop_under.resolve())
+
+            earlier = [item for item in earlier if keep(item)]
+            earlier_closed = [item for item in earlier_closed if keep(item)]
+            removed = len(earlier) + len(earlier_closed) != original_count
         if not incoming:
             return len(earlier), 0
         # A collection's session names every document it ever produced, so a second
         # run of the same collection would add the same analyses again. The path is
         # the identity of an analysis file.
-        known = {str(Path(str(item.path))) for item in earlier}
+        known = {str(Path(str(item.path))) for item in earlier + earlier_closed}
         fresh = [
             (position, item)
             for position, item in enumerate(incoming)
             if str(Path(str(item.path))) not in known
         ]
-        if not fresh:
+        if not fresh and not removed:
             return len(earlier), 0
         combined = list(earlier) + [item for _position, item in fresh]
         new_active = next(
@@ -4453,8 +4557,9 @@ class Library:
         self.close_case(identifier)  # DuckDB refuses a second connection with another configuration
         changed = 0
         notices = []
+        running = self._running_imports()
         for entry in sorted((folder / "collections").glob("import-*")):
-            if not (entry / "collection.json").is_file():
+            if str(entry) in running or not (entry / "collection.json").is_file():
                 continue
             collection = Collection.reopen(entry, pack)
             report = collection.report
@@ -4505,7 +4610,12 @@ class Library:
         return {"sheets": names, "default": names[0]}
 
     def import_table(
-        self, identifier: str, source: str | Path, sheet: str = "", label: str = ""
+        self,
+        identifier: str,
+        source: str | Path,
+        sheet: str = "",
+        label: str = "",
+        before_publish=None,
     ) -> dict:
         """One table opened as an analysis: an Excel sheet, read by the core.
 
@@ -4517,7 +4627,6 @@ class Library:
         from fireblade.core.models import AnalysisSnapshot, View
         from fireblade.core.sessions import write_session
 
-        data = self.library.read(identifier)
         folder = self.library.folder(identifier)
         path = Path(source).resolve()
         if not path.is_file():
@@ -4527,42 +4636,32 @@ class Library:
         chosen = next((name for name in sheets if name == chosen), None)
         if chosen is None:
             raise ServiceError(f"No sheet is named {sheet!r} in {path.name}.")
-        output = folder / "collections" / ("table-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
-        if output.exists():
-            output = folder / "collections" / ("table-" + uuid.uuid4().hex[:8])
+        output = folder / "collections" / ("table-" + uuid.uuid4().hex)
         analysis = output / "analyses" / (uuid.uuid4().hex + ".duckdb")
         analysis.parent.mkdir(parents=True, exist_ok=True)
-        case = Case(analysis)
         try:
-            case.import_excel(path, chosen)
-            info = dict(case.info)
-            headers = list(case.headers)
-            rows = int(case.count(View()))
-        finally:
-            case.close()
-        snapshot = AnalysisSnapshot(
-            path=str(analysis),
-            source_info=dict(
-                info, path=str(path), sheet=chosen, label=label or f"{path.stem} — {chosen}"
-            ),
-            view=View(),
-            header_state=b"",
-        )
-        session = output / "collection.fireblade-session"
-        write_session(session, [snapshot], 0)
-        collections = [
-            entry for entry in (data.get("collections") or []) if isinstance(entry, dict)
-        ]
-        collections.append(
-            {
-                "path": str(output),
-                "name": output.name,
-                "imported": datetime.now(UTC).isoformat(),
-            }
-        )
-        first, added = self._merge_session(
-            identifier, session, collections=collections, active_collection=str(output)
-        )
+            case = Case(analysis)
+            try:
+                case.import_excel(path, chosen)
+                info = dict(case.info)
+                headers = list(case.headers)
+                rows = int(case.count(View()))
+            finally:
+                case.close()
+            snapshot = AnalysisSnapshot(
+                path=str(analysis),
+                source_info=dict(
+                    info, path=str(path), sheet=chosen, label=label or f"{path.stem} — {chosen}"
+                ),
+                view=View(),
+                header_state=b"",
+            )
+            session = output / "collection.fireblade-session"
+            write_session(session, [snapshot], 0)
+            first, added = self._publish_import(identifier, output, before_publish=before_publish)
+        except OperationCancelled:
+            shutil.rmtree(output, ignore_errors=True)
+            raise
         return {
             "status": "complete",
             "analyses": added,
@@ -4775,6 +4874,7 @@ class Library:
         encoding: str | None = None,
         on_collection=None,
         parsing_threads: int | None = None,
+        output: Path | None = None,
     ) -> dict:
         """Read a file or a folder into the case, the way the desktop does it.
 
@@ -4784,7 +4884,6 @@ class Library:
         that file becomes the case session — so an import done here opens in the
         desktop edition unchanged.
         """
-        data = self.library.read(identifier)
         folder = self.library.folder(identifier)
         source = Path(source).resolve()
         if not source.exists():
@@ -4792,9 +4891,9 @@ class Library:
         if parsing_threads is not None and not source.is_dir():
             raise ServiceError("An import thread override is available for folders only.")
         settings = self._import_settings(parsing_threads)
-        output = folder / "collections" / ("import-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S"))
-        if output.exists():
-            output = folder / "collections" / ("import-" + uuid.uuid4().hex[:8])
+        checkpointed = output is not None
+        if output is None:
+            output = folder / "collections" / ("import-" + uuid.uuid4().hex)
         output.parent.mkdir(parents=True, exist_ok=True)
         pack = (
             ToolPack(Path(tools_root or self.tools_root))
@@ -4812,21 +4911,57 @@ class Library:
             settings=settings,
         )
         collection.read_everything = True
+        if checkpointed:
+            collection.report["host_import"] = {
+                "delimiter": collection.delimiter,
+                "encoding": collection.encoding,
+                "parsing_threads": parsing_threads,
+            }
         if callable(on_collection):
             # A running import can be interrupted from outside; the collection is the
             # object that knows how.
             on_collection(collection)
         failure = None
         try:
-            report = collection.parse()
+            collection.parse()
         except OperationCancelled:
             raise
         except Exception as exc:  # noqa: BLE001 — what was written before the failure is kept
-            failure, report = exc, dict(collection.report or {})
+            failure = exc
+        return self._finish_import(identifier, collection, failure, progress)
+
+    @_case_operation
+    def _publish_import(
+        self, identifier, output, *, replace_layout=False, auto_profiles=False, before_publish=None
+    ):
+        if before_publish is not None:
+            before_publish()
+        data = self.library.read(identifier)
+        collections = [entry for entry in data.get("collections") or [] if isinstance(entry, dict)]
+        if not any(entry.get("path") == str(output) for entry in collections):
+            collections.append(
+                {
+                    "path": str(output),
+                    "name": output.name,
+                    "imported": datetime.now(UTC).isoformat(),
+                }
+            )
+        return self._merge_session(
+            identifier,
+            output / "collection.fireblade-session",
+            collections=collections,
+            active_collection=str(output),
+            auto_profiles=auto_profiles,
+            drop_under=output if replace_layout else None,
+        )
+
+    def _finish_import(self, identifier, collection, failure, progress, *, replace_layout=False):
+        output, report = collection.output, collection.report
+        organization = report["organization"]
         session = output / "collection.fireblade-session"
         notice = ""
         if failure is None and report.get("status") == "complete":
-            notice = self._fit_session_limit(output, pack, progress)
+            notice = self._fit_session_limit(output, collection.pack, progress)
         notes = list(report.get("organization_notes") or [])
         if notes:
             notice = (
@@ -4867,26 +5002,13 @@ class Library:
                 "collection": str(output),
                 "message": message,
             }
-        # The session is the workspace: an import adds its analyses to the ones
-        # already loaded, exactly as the desktop does.
-        collections = [
-            entry for entry in (data.get("collections") or []) if isinstance(entry, dict)
-        ]
-        collections.append(
-            {
-                "path": str(output),
-                "name": output.name,
-                "imported": datetime.now(UTC).isoformat(),
-            }
-        )
         if progress is not None:
             progress("Opening the imported analyses…")
         try:
-            first, added = self._merge_session(
+            first, added = self._publish_import(
                 identifier,
-                session,
-                collections=collections,
-                active_collection=str(output),
+                output,
+                replace_layout=replace_layout,
                 auto_profiles=organization == "files" and self.preferences_auto_profiles(),
             )
         except Exception as exc:  # noqa: BLE001
@@ -5369,6 +5491,79 @@ class Library:
                 shutil.copy2(path, target)
         return stage
 
+    def resume_import_job(self, identifier: str, name: str) -> dict:
+        if not re.fullmatch(r"import-[0-9a-f]{32}", name):
+            raise ServiceError("This collection cannot be resumed.")
+        output = self.library.folder(identifier) / "collections" / name
+        settings = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+        options = settings.get("host_import")
+        if not isinstance(options, dict) or (output / ".host-published.json").is_file():
+            raise ServiceError("This collection cannot be resumed.")
+        return self.start_import_job(identifier, settings["source"], resume_output=output)
+
+    def _resume_collection(self, identifier, output, progress, remember):
+        from fireblade.core.collection_annotations import capture, restore
+
+        pack = ToolPack(self.tools_root or Path(tempfile.gettempdir()) / "fireblade-pack")
+        collection = Collection.reopen(output, pack, progress=progress)
+        report = collection.report
+        options = report["host_import"]
+        threads = options.get("parsing_threads")
+        if threads is not None:
+            threads = min(threads, self.import_capacity()["max_threads"])
+        collection.settings = self._import_settings(threads)
+        collection.delimiter = options.get("delimiter")
+        collection.encoding = options.get("encoding", "auto")
+        collection.read_everything = True
+        remember(collection)
+        layout = report["organization"] != "files"
+        if report["status"] == "complete":
+            # A crash between report and case publication must be safe to replay.
+            collection.save()
+        else:
+            self.close_case(identifier)
+            inventoried = report.get("inventory_complete", False)
+            pending = (
+                (
+                    Path(entry["path"])
+                    for entry in report["files"]
+                    if entry["status"] in ("pending", "running", "cancelled")
+                    or collection._analyses_gone(entry)
+                )
+                if inventoried
+                else collection.sources
+            )
+            missing = next((path for path in pending if not path.exists()), None)
+            if missing is not None:
+                raise ServiceError(f"Reconnect the import source before resuming: {missing}")
+            if not inventoried:
+                collection.parse(restart_inventory=True)
+            elif not layout:
+                collection.resume()
+            else:
+                saved = report.get("host_resume_annotations")
+                if saved is None:
+                    annotations = capture(collection)
+                    report["host_resume_annotations"] = [
+                        [source, row, field, note]
+                        for (source, row, field), note in annotations.items()
+                    ]
+                    collection.save()
+                else:
+                    annotations = {
+                        (source, row, tuple(field)): note for source, row, field, note in saved
+                    }
+
+                def carry_annotations():
+                    restore(collection, annotations)
+                    report.pop("host_resume_annotations", None)
+
+                collection.resume(before_complete=carry_annotations)
+        if layout and report["status"] == "cancelled":
+            # Keep the earlier visible layout until its replacement and annotations are ready.
+            return {"status": "cancelled", "analyses": 0, "collection": str(output)}
+        return self._finish_import(identifier, collection, None, progress, replace_layout=True)
+
     def start_import_job(
         self,
         identifier: str,
@@ -5378,6 +5573,8 @@ class Library:
         encoding: str | None = None,
         sheet: str = "",
         parsing_threads: int | None = None,
+        *,
+        resume_output: Path | None = None,
     ) -> dict:
         """Run an import in the background, so the window stays usable and the run
         can be stopped: a collection of a few hundred files takes minutes."""
@@ -5387,8 +5584,13 @@ class Library:
             self._import_settings(parsing_threads)
         if isinstance(source, list):
             source = source[0] if len(source) == 1 else self._stage(identifier, source)
-        room = self.check_room(identifier, source)  # refuses an import that cannot fit
+        room = self.check_room(identifier, source) if resume_output is None else {}
         job_id = uuid.uuid4().hex
+        workbook = resume_output is None and Path(source).suffix.lower() in self.EXCEL_SUFFIXES
+        output = resume_output or self.library.folder(identifier) / "collections" / (
+            "import-" + job_id
+        )
+        cancel = threading.Event()
         job = {
             "id": job_id,
             "status": "running",
@@ -5399,8 +5601,15 @@ class Library:
             "error": None,
             "log": [],
             "collection": None,
+            "output": str(output),
+            "cancel": cancel,
         }
         with self._lock:
+            if resume_output is not None and (
+                str(output) in self._running_imports()
+                or (output / ".host-published.json").is_file()
+            ):
+                raise ServiceError("This collection is already running or complete.")
             self._jobs[job_id] = job
             if room.get("status") == "tight":
                 job["log"].append(
@@ -5423,54 +5632,40 @@ class Library:
             with self._lock:
                 job["collection"] = collection
 
-        def work():
-            if Path(str(source)).suffix.lower() in self.EXCEL_SUFFIXES:
-                # A sheet is read directly, but it can still be a big one: the same
-                # job keeps the window responsive and the stop reachable.
-                try:
-                    job["message"] = "Reading the sheet…"
-                    result = self.import_table(identifier, str(source), sheet=sheet)
-                    with self._lock:
-                        job["status"] = "complete" if result.get("analyses") else "error"
-                        job["result"] = result
-                        job["message"] = (
-                            f"{result.get('rows', 0)} row(s) from sheet {result.get('sheet', '')!r}"
-                        )
-                except (ServiceError, ValueError, OSError, KeyError) as exc:
-                    with self._lock:
-                        job["status"] = "error"
-                        job["error"] = str(exc)
-                        job["message"] = str(exc)
-                finally:
-                    with self._lock:
-                        job["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
-                return
-            # The collection asks `job_cancelled()` between files: the event lives in a
-            # context variable, so it must be set inside this very thread — and the
-            # files themselves are parsed in worker threads that only see the
-            # process-wide request below.
-            import threading as _threading
-
-            from fireblade.core.errors import cancellation_scope
-
-            cancel = _threading.Event()
+        def before_publish():
             with self._lock:
-                job["cancel"] = cancel
-                if job.get("stop_requested"):
-                    cancel.set()  # the stop came before the worker had its event
+                if cancel.is_set():
+                    raise OperationCancelled()
+                job["committing"] = True
+
+        def work():
             try:
                 with cancellation_scope(cancel):
-                    result = self.import_source(
-                        identifier,
-                        source,
-                        tools_root=self.tools_root,
-                        organization=organization,
-                        progress=progress,
-                        delimiter=delimiter,
-                        encoding=encoding,
-                        on_collection=remember,
-                        parsing_threads=parsing_threads,
-                    )
+                    if workbook:
+                        progress("Reading the sheet…")
+                        result = self.import_table(
+                            identifier,
+                            source,
+                            sheet=sheet,
+                            before_publish=before_publish,
+                        )
+                    elif resume_output is not None:
+                        result = self._resume_collection(identifier, output, progress, remember)
+                    else:
+                        result = self.import_source(
+                            identifier,
+                            source,
+                            tools_root=self.tools_root,
+                            organization=organization,
+                            progress=progress,
+                            delimiter=delimiter,
+                            encoding=encoding,
+                            on_collection=remember,
+                            parsing_threads=parsing_threads,
+                            output=output,
+                        )
+                if not workbook and result.get("status") == "complete":
+                    atomic_json(output / ".host-published.json", {"version": 1})
                 with self._lock:
                     job["result"] = result
                     if result.get("status") == "cancelled":
@@ -5645,16 +5840,15 @@ class Library:
             if job is None:
                 raise ServiceError("This import job does not exist.")
             collection = job.get("collection")
-            if job["status"] != "running":
+            if job["status"] != "running" or job.get("committing"):
                 return {"job": job_id, "status": job["status"], "cancelled": False}
             job["status"] = "cancelling"
             job["stop_requested"] = True
             job["message"] = "Stopping…"
-        # The collection copies the context into its worker threads, and the event is
-        # shared by reference: setting it here is what every parser sees.
-        event = job.get("cancel")
-        if event is not None:
-            event.set()
+            # The worker threads share the event via their copied context.
+            event = job.get("cancel")
+            if event is not None:
+                event.set()
         if collection is not None:
             try:
                 collection.interrupt()
@@ -5747,7 +5941,9 @@ class Library:
     def _task_work(self, identifier: str, kind: str, payload: dict):
         """The callable a task runs, bound to the method the window already knows."""
         if kind == "search":
-            return lambda note: self.search(identifier, payload.get("text", ""), progress=note)
+            return lambda note: self.search(
+                identifier, payload.get("text", ""), limit=8, progress=note
+            )
         if kind == "search-library":
             return lambda note: self.search_library(identifier, payload.get("text", ""), note)
         if kind == "scan":
@@ -5801,6 +5997,8 @@ class Library:
                     include_coverage=bool(payload.get("coverage")),
                     pdf=bool(payload.get("pdf")),
                     progress=note,
+                    redactions=payload.get("redactions"),
+                    preview_token=payload.get("preview_token") or "",
                 )
             if payload.get("pdf") and payload.get("name"):
                 return lambda note: self.report_pdf(identifier, payload["name"], progress=note)
@@ -6165,21 +6363,57 @@ class Library:
         folder = self.library.folder(identifier)
         return grid_review.save_mark(self, folder, case, row, code, label, expected)
 
+    def _evidence_reference(self, identifier, case, row):
+        try:
+            key = grid_review.record_keys(self, self.library.folder(identifier), case, [row]).get(
+                row
+            )
+        except (OSError, ValueError, KeyError):
+            return None
+        return {"record": key[0], "line": key[1]} if key else None
+
     @_case_operation
-    def marked_row(self, identifier, record, line):
+    def evidence_row(self, identifier, record, line, *, strict=True):
+        if not record or len(record) > 4096 or not 1 <= line < 2**63:
+            raise ServiceError("Invalid evidence link.")
         folder = self.library.folder(identifier)
         aliases = grid_review.portable_aliases(folder)
         entries = self._analyses(self.library.read(identifier))
+        name = Path(record).name
+        match, original_path = None, None
         for entry in entries:
             if not entry["found"]:
+                continue
+            info = entry["source_info"]
+            if strict and not (
+                info.get("row_sources")
+                or info.get("storage_format")
+                or name
+                in {
+                    Path(entry["path"]).name,
+                    Path(entry["recorded_path"].replace("\\", "/")).name,
+                }
+            ):
                 continue
             case = self._case_for(identifier, entry["index"], entry)
             for item in grid_review.source_ranges(case):
                 if not 1 <= line <= item["rows"]:
                     continue
-                if grid_review.record_path(self, folder, case, item["path"], aliases) == record:
-                    return {"analysis": entry["index"], "row": item["first_row"] + line - 1}
-        raise ServiceError("This marked record is outside the currently open grids.")
+                if grid_review.record_path(self, folder, case, item["path"], aliases) != record:
+                    continue
+                candidate = {"analysis": entry["index"], "row": item["first_row"] + line - 1}
+                if not strict:
+                    return candidate
+                if original_path is None:
+                    match, original_path = candidate, item["path"]
+                elif original_path != item["path"]:
+                    raise ServiceError("Several original files match this evidence link.")
+        if match is not None:
+            return match
+        raise ServiceError("This source record is outside the currently open grids.")
+
+    def marked_row(self, identifier, record, line):
+        return self.evidence_row(identifier, record, line, strict=False)
 
     @_case_operation
     def empty_columns(self, identifier: str, index: int) -> list[int]:
@@ -6360,6 +6594,9 @@ class Library:
         date_format: str = "source",
         date_pattern: str = "",
         columns: list[int] | None = None,
+        position: int | None = None,
+        event_column: int | None = None,
+        event_value: str = "",
     ) -> dict:
         case = self._case_for(identifier, index)
         view = self._view_from(
@@ -6398,8 +6635,30 @@ class Library:
         depth = tuple(path or ())
         outline = None
         outline_total = None
+        located_row = None
         with case.lock:
+            if event_column is not None:
+                if position is not None:
+                    raise ServiceError("Choose a position or an event identifier.")
+                try:
+                    position, located_row, depth = grid_review.locate_event(
+                        case,
+                        view,
+                        depth,
+                        event_column,
+                        event_value,
+                        expanded=expanded and bool(view.groups),
+                    )
+                except ValueError as exc:
+                    raise ServiceError(str(exc)) from exc
+            if position is not None:
+                if not 1 <= position < 2**63:
+                    raise ServiceError("Enter a valid positive position.")
+                limit = min(limit, case.settings.page_size)
+                offset = (position - 1) // limit * limit
             total = case.count(view)
+            if position is not None and not view.groups and position > total:
+                raise ServiceError("That position is beyond the current view.")
             if expanded and view.groups:
                 limit = min(limit, case.settings.page_size)
                 records = case.outline_page(view, offset=offset, limit=limit)
@@ -6423,6 +6682,10 @@ class Library:
                         page_total = case.db.execute(
                             f"SELECT {count} FROM events{where}", args
                         ).fetchone()[0]
+            if position is not None and position > (
+                outline_total if outline is not None else page_total
+            ):
+                raise ServiceError("That position is beyond the current view.")
             rows = [[json_value(value) for value in row] for row in page]
             totals = footer = None
             if view.total_summaries and view.show_total_footer:
@@ -6492,6 +6755,8 @@ class Library:
             "total": int(total),
             "offset": offset,
             "limit": limit,
+            "located_position": position,
+            "located_row": located_row,
             "grouped": grouped,
             "outline": outline,
             "outline_total": outline_total,
@@ -6746,6 +7011,7 @@ TIMELINE_HEADER = {
     "Signet": "Bookmark",
     "Fuseau_UTC_supposé": "Assumed_UTC_zone",
     "SHA256_source_à_l_import": "Source_SHA256_at_import",
+    "Fuseau_source_supposé": "Assumed_source_timezone",
 }
 
 

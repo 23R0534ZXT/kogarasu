@@ -476,9 +476,15 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/search")
-    def search(identifier: str, text: str = "", limit: int = 50):
+    def search(
+        identifier: str,
+        text: str = "",
+        limit: int = 50,
+        index: int | None = None,
+        offset: int = 0,
+    ):
         try:
-            return library.search(identifier, text, limit=limit)
+            return library.search(identifier, text, limit=limit, index=index, offset=offset)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -928,8 +934,11 @@ def create_app(
                 include_findings=payload.get("findings", True) is not False,
                 include_coverage=bool(payload.get("coverage")),
                 pdf=bool(payload.get("pdf")),
+                preview=bool(payload.get("preview")),
+                preview_token=payload.get("preview_token") or "",
+                redactions=payload.get("redactions"),
             )
-        except (ServiceError, ValueError, OSError, KeyError) as exc:
+        except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/reports/{name}")
@@ -1119,6 +1128,13 @@ def create_app(
                 sheet=sheet,
                 parsing_threads=workers,
             )
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/cases/{identifier}/import-jobs/{name}/resume")
+    def resume_import_job(identifier: str, name: str):
+        try:
+            return library.resume_import_job(identifier, name)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1626,6 +1642,13 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/evidence-row")
+    def evidence_row(identifier: str, record: str, line: int):
+        try:
+            return library.evidence_row(identifier, record, line)
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
     @app.get("/api/cases/{identifier}/analyses/{index}/rows")
     def rows(
         identifier: str,
@@ -1655,6 +1678,9 @@ def create_app(
         order_summary: int = 0,
         filter: list[str] = Query(default=[]),
         column: list[int] | None = Query(default=None),
+        position: int | None = None,
+        event_column: int | None = None,
+        event_value: str = "",
     ):
         # sortkey=3:desc — several keys, applied in the order they are sent.
         sorts = _sort_keys(sortkey)
@@ -1696,6 +1722,9 @@ def create_app(
             order_descending=order_descending,
             order_summary=order_summary,
             columns=column,
+            position=position,
+            event_column=event_column,
+            event_value=event_value,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/export")

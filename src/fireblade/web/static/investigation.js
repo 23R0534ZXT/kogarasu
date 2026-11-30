@@ -252,7 +252,268 @@ async function readImageDirectory(path = "/", offset = 0) {
   }
 }
 
+function lastInvestigationAnalysis(caseDetail) {
+  const path = reviewSetting(`fireblade.lastAnalysis.${caseDetail.id}`, "");
+  return caseDetail.analyses.find(item => item.found && item.path === path);
+}
+
+function rememberInvestigationAnalysis(path) {
+  const key = `fireblade.lastAnalysis.${state.openCase.id}`;
+  try {
+    const value = JSON.stringify(path);
+    if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
+  } catch (_) { /* The workspace still works with browser storage disabled. */ }
+}
+
+let resumeInvestigationRevision = 0;
+
+async function openInvestigationResume() {
+  const revision = ++resumeInvestigationRevision;
+  const detail = state.openCase;
+  if (!detail) return;
+  const modal = $("resume-investigation-modal");
+  const analysis = lastInvestigationAnalysis(detail) || detail.analyses.find(item => item.active && item.found);
+  const last = $("resume-last-analysis");
+  last.textContent = analysis ? "" : "No analysis has been opened.";
+  if (analysis) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn";
+    button.textContent = `Open last analysis · ${analysis.label}`;
+    button.onclick = () => {
+      closeModals();
+      showTab("analyses");
+      if (state.analysis !== analysis.index) selectReviewAnalysis(analysis.index);
+    };
+    last.append(button);
+  }
+  const observations = $("resume-observations"), files = $("resume-files");
+  observations.textContent = files.textContent = "Loading…";
+  modal.classList.add("show");
+  const [tracking, imports] = await Promise.allSettled([
+    api(`/api/cases/${detail.id}/tracking`), api(`/api/cases/${detail.id}/imports`),
+  ]);
+  if (revision !== resumeInvestigationRevision || state.openCase !== detail ||
+      !modal.classList.contains("show")) return;
+  if (tracking.status === "fulfilled") {
+    const open = tracking.value.events.filter(event => event.verdict === "open");
+    observations.textContent = open.length ? `${open.length} open` : "No open observations.";
+    for (const event of open.slice(-8).reverse()) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn";
+      button.textContent = [event.description || event.kind, event.machine].filter(Boolean).join(" · ");
+      button.onclick = () => {
+        closeModals();
+        showTab("actions");
+        showWorkspaceSub("tracking");
+        showObservation({ caseId: detail.id }, { event, origin: event.origin });
+      };
+      observations.append(button);
+    }
+    if (open.length > 8) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn";
+      button.textContent = "Open investigation log";
+      button.onclick = () => { closeModals(); showTab("actions"); showWorkspaceSub("tracking"); };
+      observations.append(button);
+    }
+  } else observations.textContent = tracking.reason.message;
+  if (imports.status === "fulfilled") {
+    const collections = imports.value.collections;
+    const unread = collections.flatMap(collection => collection.files)
+      .filter(file => ["partial", "unread"].includes(importReadState(file)));
+    files.textContent = unread.length ? `${unread.length} file(s) need review` : "No files need review.";
+    if (unread.length || collections.some(collection => collection.resumable)) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn";
+      button.textContent = "Open import diagnostics";
+      button.onclick = () => {
+        closeModals();
+        $("imports-status").value = "needs-review";
+        showTab("imports");
+      };
+      files.append(button);
+    }
+  } else files.textContent = imports.reason.message;
+}
+
+const hypothesisVerdicts = {
+  open: "Open", supported: "Supported", refuted: "Refuted", inconclusive: "Inconclusive",
+};
+let hypothesisView = null;
+
+async function openHypotheses() {
+  const id = state.openCase?.id;
+  if (!id) return;
+  const view = { id, items: [], observations: new Map(), draft: null };
+  hypothesisView = view;
+  $("hypotheses-overview").hidden = false;
+  $("hypothesis-form").hidden = true;
+  $("hypothesis-new").disabled = true;
+  $("hypotheses-list").replaceChildren();
+  $("hypotheses-status").textContent = "Loading…";
+  $("hypotheses-modal").classList.add("show");
+  try {
+    const data = await api(`/api/cases/${id}/hypotheses`);
+    if (!currentHypotheses(view)) return;
+    view.items = data.hypotheses;
+    view.observations = new Map(data.observations.map(event => [event.id, event]));
+    $("hypothesis-new").disabled = false;
+    renderHypotheses(view);
+  } catch (error) {
+    if (currentHypotheses(view)) $("hypotheses-status").textContent = error.message;
+  }
+}
+
+function currentHypotheses(view) {
+  return view === hypothesisView && state.openCase?.id === view?.id
+    && $("hypotheses-modal").classList.contains("show");
+}
+
+function renderHypotheses(view) {
+  view.draft = null;
+  $("hypotheses-overview").hidden = false;
+  $("hypothesis-form").hidden = true;
+  $("hypotheses-status").textContent = view.items.length ? "" : "No hypotheses recorded.";
+  $("hypotheses-list").innerHTML = view.items.map(item => {
+    const pending = item.checks.filter(check => !check.done).length;
+    return `<li><button type="button" class="btn" data-hypothesis="${item.id}">${escapeHtml(item.question)}</button>
+      <span>${hypothesisVerdicts[item.verdict]} · ${pending} remaining check(s)</span></li>`;
+  }).join("");
+}
+
+function editHypothesis(item) {
+  if (!currentHypotheses(hypothesisView)) return;
+  const draft = item ? structuredClone(item) : { question: "", verdict: "open", notes: "", checks: [], links: [] };
+  hypothesisView.draft = draft;
+  for (const key of ["question", "verdict", "notes"]) $(`hypothesis-${key}`).value = draft[key];
+  $("hypotheses-overview").hidden = true;
+  $("hypothesis-form").hidden = false;
+  $("hypothesis-delete").hidden = !draft.id;
+  $("hypothesis-check").value = "";
+  $("hypotheses-status").textContent = "";
+  renderHypothesisEvidence();
+  renderHypothesisChecks();
+  $("hypothesis-question").focus();
+}
+
+function renderHypothesisEvidence() {
+  const { observations, draft, id } = hypothesisView;
+  const select = $("hypothesis-observation");
+  const linked = new Set(draft.links.map(link => link.event));
+  select.replaceChildren(...[...observations.values()].filter(event => !linked.has(event.id)).map(event =>
+    new Option([event.description || "Observation", event.machine, event.time].filter(Boolean).join(" · "), event.id)));
+  $("hypothesis-link").disabled = !select.options.length;
+  $("hypothesis-links").innerHTML = draft.links.map((link, index) => {
+    const event = observations.get(link.event);
+    const origin = event?.origin;
+    const href = origin?.record && origin.line
+      ? evidenceHref(id, { record: origin.record, line: origin.line }) : "";
+    return `<div class="row"><span>${escapeHtml(event?.description || "Observation unavailable")}</span>
+      <select data-hypothesis-stance="${index}" aria-label="Stance for linked observation ${index + 1}">
+        <option value="supports" ${link.stance === "supports" ? "selected" : ""}>Supports</option>
+        <option value="contradicts" ${link.stance === "contradicts" ? "selected" : ""}>Contradicts</option>
+      </select>
+      ${href ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener">Open evidence</a>` : ""}
+      <button type="button" class="btn" data-hypothesis-unlink="${index}">Unlink</button></div>`;
+  }).join("");
+}
+
+function renderHypothesisChecks() {
+  $("hypothesis-checks").innerHTML = hypothesisView.draft.checks.map((check, index) =>
+    `<div class="row"><label><input type="checkbox" data-hypothesis-check="${index}" ${check.done ? "checked" : ""}>
+      ${escapeHtml(check.text)}</label><button type="button" class="btn" data-hypothesis-remove-check="${index}">Remove check</button></div>`).join("");
+}
+
+async function saveHypothesis(event) {
+  event.preventDefault();
+  const view = hypothesisView;
+  if (!currentHypotheses(view) || !view.draft) return;
+  const form = $("hypothesis-form");
+  try {
+    const draft = view.draft;
+    const pending = $("hypothesis-check").value.trim();
+    const checks = pending ? [...draft.checks, { text: pending, done: false }] : draft.checks;
+    const fields = Object.fromEntries(["question", "verdict", "notes"].map(key => [key, $(`hypothesis-${key}`).value]));
+    form.querySelector('button[type="submit"]').disabled = true;
+    const result = await apiPost(`/api/cases/${view.id}/hypotheses`, { ...draft, ...fields, checks });
+    if (!currentHypotheses(view) || view.draft !== draft) return;
+    view.items = [...view.items.filter(item => item.id !== result.id), result];
+    renderHypotheses(view);
+    $("hypotheses-status").textContent = "Hypothesis saved.";
+  } catch (error) {
+    if (currentHypotheses(view)) $("hypotheses-status").textContent = error.message;
+  } finally {
+    form.querySelector('button[type="submit"]').disabled = false;
+  }
+}
+
+async function deleteHypothesis() {
+  const view = hypothesisView, draft = view?.draft;
+  if (!currentHypotheses(view) || !draft?.id || !window.confirm("Remove this hypothesis?")) return;
+  try {
+    const params = new URLSearchParams({ revision: draft.revision });
+    await apiDelete(`/api/cases/${view.id}/hypotheses/${draft.id}?${params}`);
+    if (!currentHypotheses(view) || view.draft !== draft) return;
+    view.items = view.items.filter(item => item.id !== draft.id);
+    renderHypotheses(view);
+    $("hypotheses-status").textContent = "Hypothesis removed.";
+  } catch (error) {
+    if (currentHypotheses(view)) $("hypotheses-status").textContent = error.message;
+  }
+}
+
+function wireHypotheses() {
+  $("hypotheses-open").onclick = openHypotheses;
+  $("hypothesis-new").onclick = () => editHypothesis(null);
+  $("hypothesis-back").onclick = () => renderHypotheses(hypothesisView);
+  $("hypothesis-delete").onclick = deleteHypothesis;
+  $("hypothesis-form").onsubmit = saveHypothesis;
+  $("hypotheses-list").onclick = event => {
+    const button = event.target.closest("[data-hypothesis]");
+    if (button) editHypothesis(hypothesisView.items.find(item => item.id === button.dataset.hypothesis));
+  };
+  $("hypothesis-link").onclick = () => {
+    const event = $("hypothesis-observation").value;
+    if (!event) return;
+    hypothesisView.draft.links.push({ event, stance: $("hypothesis-stance").value });
+    renderHypothesisEvidence();
+  };
+  $("hypothesis-links").onchange = event => {
+    const index = event.target.dataset.hypothesisStance;
+    if (index !== undefined) hypothesisView.draft.links[index].stance = event.target.value;
+  };
+  $("hypothesis-links").onclick = event => {
+    const index = event.target.dataset.hypothesisUnlink;
+    if (index === undefined) return;
+    hypothesisView.draft.links.splice(Number(index), 1);
+    renderHypothesisEvidence();
+  };
+  $("hypothesis-add-check").onclick = () => {
+    const field = $("hypothesis-check"), text = field.value.trim();
+    if (!text) return;
+    hypothesisView.draft.checks.push({ text, done: false });
+    field.value = "";
+    renderHypothesisChecks();
+  };
+  $("hypothesis-checks").onchange = event => {
+    const index = event.target.dataset.hypothesisCheck;
+    if (index !== undefined) hypothesisView.draft.checks[index].done = event.target.checked;
+  };
+  $("hypothesis-checks").onclick = event => {
+    const index = event.target.dataset.hypothesisRemoveCheck;
+    if (index === undefined) return;
+    hypothesisView.draft.checks.splice(Number(index), 1);
+    renderHypothesisChecks();
+  };
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+  wireHypotheses();
+  $("resume-investigation").addEventListener("click", openInvestigationResume);
   for (const id of ["tracking-tags", "tracking-fp", "tracking-minutes"]) $(id).addEventListener("change", refreshTracking);
   for (const format of ["xlsx", "docx"]) {
     $(`tracking-${format}`).addEventListener("click", () => {

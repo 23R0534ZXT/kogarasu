@@ -783,8 +783,8 @@ class Collection:
                 provenance["working_path"] = str(csv)
             case.import_csv(
                 csv,
-                delimiter=self.delimiter,
-                encoding=self.encoding,
+                delimiter="," if kind == "organized" else self.delimiter,
+                encoding="utf-8" if kind == "organized" else self.encoding,
                 progress=self.progress,
                 provenance=provenance,
             )
@@ -1577,9 +1577,12 @@ class Collection:
                     memory_mb=max(64, budget.memory_mb // workers),
                 ),
             )
+            # Workers update private entries. A checkpoint may only publish a completed
+            # status together with the documents returned for that entry.
+            work = [(source, copy.deepcopy(entry)) for source, entry in pending]
             futures = [
                 pool.submit(context.copy().run, self._parse_entry, source, entry)
-                for source, entry in pending
+                for source, entry in work
             ]
             merged = 0
             try:
@@ -1590,7 +1593,10 @@ class Collection:
                     if index:
                         check_cancel()
                     self.progress_state.begin(self.label_for(source), self._weight(entry))
-                    self._merge(entry, self._future_documents(future, source, entry))
+                    parsed = work[index][1]
+                    documents = self._future_documents(future, source, parsed)
+                    entry.update(parsed)
+                    self._merge(entry, documents)
                     self.progress_state.finish_current()
                     merged += 1
             except OperationCancelled:
@@ -1598,8 +1604,11 @@ class Collection:
                     future.cancel()
                 # A cancelled collection keeps what it had already finished: the files
                 # that completed are published, in file order, before the stop is reported.
-                for (_source, entry), future in list(zip(pending, futures))[merged:]:
+                for index in range(merged, len(futures)):
+                    future = futures[index]
                     if future.done() and not future.cancelled() and future.exception() is None:
+                        entry = pending[index][1]
+                        entry.update(work[index][1])
                         self._merge(entry, future.result())
                 raise
 
@@ -1615,10 +1624,13 @@ class Collection:
             self.event("file.crashed", path=str(source), reason=message)
             return []
 
-    def parse(self):
-        self.prepare_output()
-        (self.output / "analyses").mkdir()
-        (self.output / "results").mkdir()
+    def parse(self, *, restart_inventory=False):
+        if restart_inventory:
+            self.report["files"] = []
+        else:
+            self.prepare_output()
+        (self.output / "analyses").mkdir(exist_ok=restart_inventory)
+        (self.output / "results").mkdir(exist_ok=restart_inventory)
         self.report["status"] = "running"
         self.event(
             "operation.started",
@@ -1648,6 +1660,8 @@ class Collection:
             self.progress_state.inventory([self._weight(entry) for _source, entry in pending])
             self.report["progress"] = self.progress_state.snapshot()
             self.event("inventory.done", files=len(self.report["files"]), to_read=len(pending))
+            self.report["inventory_complete"] = True
+            self.save()
             self._run_entries(pending)
             from fireblade.core.collection_organization import organize
 
@@ -1705,7 +1719,7 @@ class Collection:
                     return True
         return False
 
-    def resume(self):
+    def resume(self, *, before_complete=None):
         """Continue an interrupted operation: keep what is done, read what is not.
 
         An operation that was stopped, or whose window was closed, left its report
@@ -1723,32 +1737,53 @@ class Collection:
             # because one of the merged tables may be the file that is gone.
             self.report["documents"] = list(self.report["raw_documents"])
             self.report.pop("raw_documents", None)
-        # The digest map is a process-local cache: refill it from the rows this
-        # operation already read, so a file resumed beside a copy of it stays one row.
-        self._seen = {
-            entry["sha256"]: entry
-            for entry in self.report["files"]
-            if entry.get("sha256") and entry.get("status") in ("complete", "attention")
-        }
-        pending, missing = [], 0
+        pending, lost = [], set()
+        missing = 0
         for entry in self.report["files"]:
             status = entry.get("status")
             if status in ("pending", "running", "cancelled"):
                 entry["status"] = "pending"
                 pending.append((Path(entry["path"]), entry))
-                continue
-            if status in ("complete", "attention") and self._analyses_gone(entry):
+            elif status in ("complete", "attention") and self._analyses_gone(entry):
+                lost.update(
+                    output["analysis"]
+                    for run in entry.pop("runs", [])
+                    for output in run.get("outputs", [])
+                    if output.get("analysis")
+                )
                 entry["status"] = "pending"
                 entry.pop("error", None)
                 pending.append((Path(entry["path"]), entry))
                 missing += 1
-        self._drop_missing_documents()
+        # Seed de-duplication from durable outputs. A file being reread must not
+        # be mistaken for a duplicate of its own earlier result.
+        self._seen = {
+            entry["sha256"]: entry
+            for entry in self.report["files"]
+            if entry.get("sha256") and entry.get("status") in ("complete", "attention")
+        }
+        self._drop_missing_documents(lost)
+        self.progress_state.reset()
+        self.progress_state.inventory([self._weight(entry) for _source, entry in pending])
+        self.save()
         try:
             self._run_entries(pending)
             from fireblade.core.collection_organization import organize
 
+            positions = {
+                output["analysis"]: index
+                for index, entry in enumerate(self.report["files"])
+                for run in entry.get("runs", [])
+                for output in run.get("outputs", [])
+                if output.get("analysis")
+            }
+            self.report["documents"].sort(
+                key=lambda document: positions.get(document["path"], len(self.report["files"]))
+            )
             organize(self)
             self.verify_documents()
+            if before_complete is not None:
+                before_complete()
             self.report["status"] = "complete"
         except OperationCancelled:
             self.report["status"] = "cancelled"
@@ -1767,17 +1802,26 @@ class Collection:
                 analyses=len(self.report["documents"]),
                 journal_error=self.journal.error or None,
             )
+            self.progress_state.done_all()
+            self.report["progress"] = self.progress_state.snapshot()
             self.save()
+            pool = getattr(self, "_parse_pool", None)
+            if pool is not None:
+                pool.close()
+                self._parse_pool = None
         return self.report
 
-    def _drop_missing_documents(self):
+    def _drop_missing_documents(self, replaced):
         """A document whose database is gone must not be offered to the workspace."""
         kept = []
         for document in self.report["documents"]:
-            if Path(document.get("path", "")).is_file():
+            path = document.get("path")
+            if path in replaced:
+                self.event("analysis.replaced", path=path)
+            elif path and Path(path).is_file():
                 kept.append(document)
             else:
-                self.event("analysis.missing", path=document.get("path"))
+                self.event("analysis.missing", path=path)
         self.report["documents"] = kept
 
     def analyze(self, min_level="low", rules_base=None):

@@ -1,3 +1,19 @@
+# Kogarasu 0.15.2 — Evidence review and investigation follow-up
+
+- Use **Go to…** in Analyses to jump to a result in the current sort and filters, or
+  find an exact event identifier. Copy a link to a source record from the grid,
+  timeline or search results. The link follows the record through layout changes.
+- Open **Hypotheses…** in the investigation log to link observations that support
+  or contradict a question, track remaining checks and record the verdict.
+- Preview a client report with selected values masked or pseudonymized. Export the
+  reviewed HTML or PDF while retaining original values in the case.
+- Stop an Excel import before it joins the case. Resume a file or folder collection
+  from Imports after restarting Host, with the original source still accessible.
+- Choose a time zone for dates without an explicit offset. The timeline shows the
+  original time and its interpreted UTC value.
+- Use **Resume investigation** to open the last analysis, review open observations
+  and inspect import diagnostics. Page through search matches for each analysis.
+
 # Kogarasu 0.15.1 — Corrected project name
 
 Kogarasu Host is the new spelling throughout the application, documentation and

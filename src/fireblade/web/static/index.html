@@ -182,6 +182,7 @@
       aria-describedby="casecombo-label"><span id="casecombo-label">No case open</span><span class="arrow" aria-hidden="true">›</span></button>
     <div class="tbsep"></div>
     <button type="button" class="tb" data-act="refresh-cases">Refresh</button>
+    <button type="button" class="tb" id="resume-investigation" hidden>Resume investigation…</button>
     <button type="button" class="tb" data-act="close-case">Close case</button>
   </div>
 
@@ -246,6 +247,7 @@
           <button class="btn" id="first">Root</button>
           <button class="btn" id="prev">Previous</button>
           <button class="btn" id="next">Next</button>
+          <button type="button" class="btn" id="grid-go-to">Go to…</button>
           <button class="btn" id="grid-scroll-mode" aria-pressed="false">Continuous scroll</button>
           <div class="spacer"></div>
           <div class="info" id="pageinfo"></div>
@@ -359,9 +361,11 @@
           <div class="grow"></div>
           <span class="info" id="imports-summary"></span>
         </div>
+        <div class="filterbar" id="imports-resumable" hidden></div>
         <div class="filterbar">
           <select class="select" id="imports-status" aria-label="Import status">
             <option value="">All files</option>
+            <option value="needs-review">Needs review</option>
             <option value="complete">Imported</option>
             <option value="attention">With warnings</option>
             <option value="unsupported">Not imported</option>
@@ -407,6 +411,7 @@
             <label>Tags <select id="tracking-tags" multiple size="3" aria-label="Filter by tags"></select></label>
             <label><input type="checkbox" id="tracking-fp"> False positives</label>
             <label>Correlation window <input type="number" id="tracking-minutes" min="1" max="1440" value="30"> min</label>
+            <button class="btn" id="hypotheses-open">Hypotheses…</button>
             <button class="btn" id="incident-open">Incident intake…</button>
             <button class="btn" id="tracking-xlsx">Follow-up XLSX</button>
             <button class="btn" id="tracking-docx">Investigation report (Word)</button>
@@ -613,6 +618,7 @@
           <button class="btn" id="timeline-build">Build / refresh</button>
           <button class="btn" id="timeline-export" title="Verified CSV with a receipt">Export CSV</button>
         </div>
+        <datalist id="timeline-zones"></datalist>
         <div class="timeline-dates" id="timeline-dates"></div>
         <div class="filterbar">
           <label for="timeline-lane">Lanes</label>
@@ -781,6 +787,7 @@
   <div class="item" data-act="hide-column">Hide this column</div>
   <div class="sep"></div>
   <div class="item" data-act="cell-note">Add / edit the note of this cell…</div>
+  <div class="item" data-act="copy-row-link">Copy evidence link</div>
   <div class="item" data-act="track-bookmarks">Add this grid’s bookmarks to the investigation log</div>
   <div class="item" data-act="track-row">Tag this observation…</div>
   <div class="item" data-act="track-ip">Declare this IP…</div>
@@ -797,6 +804,20 @@
   <div class="sep"></div>
   <div class="item" data-act="alert-context" hidden>Show the EVTX context of this alert</div>
   <div class="item" data-act="alert-source" hidden>Open the source EVTX event</div>
+</div>
+
+<div class="modal" id="resume-investigation-modal">
+  <div class="dialog">
+    <h3>Resume investigation</h3>
+    <div class="body">
+      <div class="row" id="resume-last-analysis"></div>
+      <h4>Observations to verify</h4>
+      <div id="resume-observations" class="columns-list" aria-live="polite"></div>
+      <h4>Files to review</h4>
+      <div id="resume-files" class="columns-list" aria-live="polite"></div>
+    </div>
+    <div class="foot"><button type="button" class="btn" data-act="settings-close">Close</button></div>
+  </div>
 </div>
 
 <div class="modal" id="import-source-modal">
@@ -854,15 +875,37 @@
   </div>
 </div>
 
+<div class="modal" id="grid-go-modal">
+  <form class="dialog" id="grid-go-form">
+    <h3>Go to a result</h3>
+    <div class="body">
+      <div class="row"><label for="grid-go-mode">Find by</label>
+        <select id="grid-go-mode"><option value="position">Position in this view</option><option value="event">Exact event identifier</option></select>
+      </div>
+      <div class="row" id="grid-go-column-row" hidden><label for="grid-go-column">Identifier column</label><select id="grid-go-column"></select></div>
+      <div class="row"><label for="grid-go-value" id="grid-go-label">Position</label>
+        <input id="grid-go-value" required autocomplete="off" inputmode="numeric">
+      </div>
+      <p class="note" id="grid-go-status" role="status"></p>
+    </div>
+    <div class="foot">
+      <button type="submit" class="btn" id="grid-go-submit">Go</button>
+      <button type="button" class="btn" data-act="settings-close">Cancel</button>
+    </div>
+  </form>
+</div>
+
 <div class="modal" id="source-row-modal">
   <div class="dialog" style="--dialog-width:760px">
     <h3 id="source-row-title">The source line</h3>
     <div class="body">
-      <div class="note">The row this timeline entry came from, as its own analysis holds it. Nothing is
-        copied: the value shown is the evidence value.</div>
       <div class="columns-list" id="source-row-list" style="max-height:360px"></div>
     </div>
-    <div class="foot"><button class="btn" data-act="settings-close">Close</button></div>
+    <div class="foot">
+      <input id="evidence-link-value" class="search" aria-label="Evidence link" readonly hidden>
+      <button type="button" class="btn" id="copy-evidence-link" disabled>Copy evidence link</button>
+      <button class="btn" data-act="settings-close">Close</button>
+    </div>
   </div>
 </div>
 
@@ -936,6 +979,48 @@
         <button class="btn" type="button" data-act="settings-close">Close</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div class="modal" id="hypotheses-modal">
+  <div class="dialog" style="--dialog-width:760px">
+    <h3>Investigation hypotheses</h3>
+    <div class="body">
+      <div id="hypotheses-overview">
+        <button class="btn" type="button" id="hypothesis-new" disabled>New hypothesis</button>
+        <ul id="hypotheses-list"></ul>
+      </div>
+      <form id="hypothesis-form" hidden>
+        <div class="row"><label for="hypothesis-question">Question</label>
+          <input id="hypothesis-question" maxlength="300" required></div>
+        <div class="row"><label for="hypothesis-verdict">Verdict</label>
+          <select id="hypothesis-verdict"><option value="open">Open</option><option value="supported">Supported</option>
+            <option value="refuted">Refuted</option><option value="inconclusive">Inconclusive</option></select></div>
+        <div class="row"><label for="hypothesis-notes">Reasoning</label>
+          <textarea id="hypothesis-notes" rows="3" maxlength="4000"></textarea></div>
+        <fieldset class="hypothesis-section"><legend>Linked observations</legend>
+          <div id="hypothesis-links"></div>
+          <div class="row">
+            <select id="hypothesis-observation" aria-label="Observation to link"></select>
+            <select id="hypothesis-stance" aria-label="Evidence stance">
+              <option value="supports">Supports</option><option value="contradicts">Contradicts</option></select>
+            <button type="button" class="btn" id="hypothesis-link">Link observation</button>
+          </div>
+        </fieldset>
+        <fieldset class="hypothesis-section"><legend>Checks</legend>
+          <div id="hypothesis-checks"></div>
+          <div class="row"><input id="hypothesis-check" aria-label="New check" maxlength="300">
+            <button type="button" class="btn" id="hypothesis-add-check">Add check</button></div>
+        </fieldset>
+        <div class="row">
+          <button class="btn" type="submit">Save hypothesis</button>
+          <button class="btn" type="button" id="hypothesis-back">Back to hypotheses</button>
+          <button class="btn" type="button" id="hypothesis-delete" hidden>Remove hypothesis</button>
+        </div>
+      </form>
+      <p id="hypotheses-status" class="note" role="status"></p>
+    </div>
+    <div class="foot"><button type="button" class="btn" data-act="settings-close">Close</button></div>
   </div>
 </div>
 
@@ -1819,9 +1904,12 @@
           <label><input type="checkbox" id="client-findings" checked> The grouped findings of the detection</label>
           <label><input type="checkbox" id="client-coverage"> The last coverage check</label>
         </div>
-        <div class="note">The same generator as the desktop's client report: the case workspace (client,
-          machines, actions, indicators, destruction records) and the findings, nothing invented, and a
-          section with no data says so.</div>
+        <div class="row"><label for="client-redactions">Text to mask</label>
+          <textarea id="client-redactions" rows="3" maxlength="24000" spellcheck="false"></textarea></div>
+        <p class="note">Enter one literal value per line. Use <code>value =&gt; alias</code> to replace it with a
+          pseudonym. Matches ignore case and apply throughout the report, including the title.</p>
+        <button type="button" class="btn" id="client-preview-button">Preview client report</button>
+        <iframe id="client-preview-frame" sandbox title="Client report preview" hidden></iframe>
       </div>
       <div class="note" id="report-result" role="status" aria-live="polite"></div>
     </div>

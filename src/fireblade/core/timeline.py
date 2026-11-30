@@ -224,7 +224,12 @@ class TimelineStore:
             self.db.interrupt()
 
     def build(
-        self, reader: WorkspaceReader, columns, respect_filters=False, progress=lambda _: None
+        self,
+        reader: WorkspaceReader,
+        columns,
+        respect_filters=False,
+        progress=lambda _: None,
+        timezones=None,
     ):
         self.reader = reader
         with self.lock:
@@ -247,6 +252,7 @@ class TimelineStore:
                         dated=0,
                         undated=0,
                         naive=0,
+                        timezone=(timezones or {}).get(document.path, "UTC"),
                         error="",
                         column=None,
                     )
@@ -291,7 +297,18 @@ class TimelineStore:
                                     if type(index) is int and 0 <= index < len(case.headers)
                                     else "NULL::VARCHAR"
                                 )
-                            key = timestamp_key(time)
+                            # An explicit offset or zone in the evidence takes precedence.
+                            clock = r"[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
+                            suffix = r"(?:[Zz]|\s*[+-][0-9]{2}(?::?[0-9]{2})?|\s+[A-Za-z][A-Za-z0-9_+/-]*)\s*$"
+                            no_zone = f"NOT regexp_matches(coalesce({time},''), '{clock}{suffix}')"
+                            zone = source["timezone"].replace("'", "''")
+                            instant = (
+                                f"CASE WHEN {no_zone} THEN timezone('{zone}', try_cast({time} AS TIMESTAMP)) "
+                                f"ELSE try_cast({time} AS TIMESTAMPTZ) END"
+                                if zone != "UTC"
+                                else None
+                            )
+                            key = timestamp_key(time, instant)
                             fields = {
                                 kind: [
                                     case.column(i)
@@ -346,7 +363,7 @@ class TimelineStore:
                                 + ",".join("left(" + c + ",200)" for c in summary_columns)
                                 + "),1000)"
                             )
-                            naive = f"({key}) IS NOT NULL AND NOT regexp_matches(coalesce({time},''), '(Z|[+-][0-9]{{2}}:?[0-9]{{2}})\\s*$')"
+                            naive = f"({key}) IS NOT NULL AND {no_zone}"
                             where, args = case.where(document.view if respect_filters else View())
                             query = (
                                 f"SELECT {number} AS source, __row_id AS row_id, ({key}) AS time_ns, {time} AS source_time, "
@@ -616,6 +633,11 @@ class TimelineStore:
                     "Fuseau_UTC_supposé",
                     "SHA256_source_à_l_import",
                 ]
+                custom_zones = any(
+                    source.get("timezone", "UTC") != "UTC" for source in self.sources
+                )
+                if custom_zones:
+                    headers.append("Fuseau_source_supposé")
                 if header_labels:
                     headers = [header_labels.get(name, name) for name in headers]
                 writer.writerow(headers)
@@ -642,9 +664,11 @@ class TimelineStore:
                             row[4],
                             row[5],
                             row[6],
-                            row[7],
+                            row[7] and source.get("timezone", "UTC") == "UTC",
                             source["sha256"],
                         ]
+                        if custom_zones:
+                            values.append(source.get("timezone", "UTC") if row[7] else "")
                         content.update(values)
                         writer.writerow(values)
                     count += len(rows)

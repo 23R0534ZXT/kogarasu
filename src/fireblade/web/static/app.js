@@ -1271,7 +1271,8 @@ async function followImportJob(job) {
     try {
       payload = await api(`/api/import-jobs/${job}`);
     } catch (error) {
-      $("import-progress-message").textContent = error.message;
+      importJobState.job = null;
+      $("import-progress-modal").classList.remove("show");
       return { status: "error", error: error.message };
     }
     // The collection counts files, bytes and records: the bar shows that number.
@@ -1299,8 +1300,10 @@ async function stopImportJob() {
   $("import-progress-stop").disabled = true;
   $("import-progress-message").textContent = "Stopping…";
   try {
-    await apiPost(`/api/import-jobs/${importJobState.job}/cancel`, {});
+    const result = await apiPost(`/api/import-jobs/${importJobState.job}/cancel`, {});
+    if (!result.cancelled) $("import-progress-message").textContent = "Finishing the import…";
   } catch (error) {
+    $("import-progress-stop").disabled = false;
     say(error.message, true);
   }
 }
@@ -1758,10 +1761,15 @@ async function openCase(identifier, analysisIndex = null) {
     detail.closed = closed.closed || [];
     state.selectedCase = identifier;
     const changedCase = state.openCase?.id !== detail.id;
+    const previousAnalyses = state.openCase?.analyses || [];
+    const analysisPathsChanged = changedCase || detail.analyses.length !== previousAnalyses.length
+      || detail.analyses.some((item, index) => item.recorded_path !== previousAnalyses[index]?.recorded_path);
     if (changedCase) rememberReviewPlace();
     state.openCase = detail;
+    if (analysisPathsChanged) resetTimeline();
     if (changedCase) {
-      resetTimeline();
+      $("client-redactions").value = "";
+      resetClientPreview();
       resetFindings();
       resetGraph();
       resetWorkspace();
@@ -1772,6 +1780,7 @@ async function openCase(identifier, analysisIndex = null) {
       resetScenario();
     }
     const analysis = detail.analyses.find(item => item.index === analysisIndex)
+      || (changedCase && lastInvestigationAnalysis(detail))
       || detail.analyses.find(item => item.active && item.session_view) || detail.analyses[0];
     state.analysis = analysis?.index ?? 0;
     resetAnalysisQuery();
@@ -1781,6 +1790,7 @@ async function openCase(identifier, analysisIndex = null) {
       layout.value = detail.layout;
     }
     $("casecombo-label").textContent = detail.name || "Case";
+    $("resume-investigation").hidden = false;
     showTab("analyses");
     renderTree();
     renderCases();
@@ -1812,6 +1822,7 @@ function closeCase() {
   state.rows = [];
   state.total = 0;
   $("casecombo-label").textContent = "No case open";
+  $("resume-investigation").hidden = true;
   $("tree").innerHTML = '<div class="empty">No case open.</div>';
   $("pane-tabs").innerHTML = "";
   showCaseStart();
@@ -5183,6 +5194,21 @@ function importReadState(file) {
 
 function renderImports() {
   const wanted = $("imports-status").value;
+  const recoverable = importState.collections.filter(collection => collection.resumable);
+  const recovery = $("imports-resumable");
+  recovery.hidden = !recoverable.length;
+  recovery.replaceChildren(...recoverable.map(collection => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn";
+    const name = collection.source.split(/[\\/]/).filter(Boolean).pop() || collection.name;
+    const pending = ["pending", "running", "cancelled"]
+      .reduce((total, status) => total + (collection.counts[status] || 0), 0);
+    button.textContent = `Resume import · ${name}${pending ? ` (${pending} pending)` : ""}`;
+    button.title = collection.source;
+    button.onclick = () => resumeCollection(collection.name, button);
+    return button;
+  }));
   const term = ($("imports-search").value || "").trim().toLowerCase();
   // What a file produced, when it produced an analysis: the desktop's "Outputs".
   const outputs = new Map();
@@ -5199,7 +5225,9 @@ function renderImports() {
       else if (readState === "read") imported += 1;
       else if (readState === "partial") partial += 1;
       else failed += 1;
-      if (wanted === "ignored" ? !file.ignored : (wanted && file.status !== wanted)) continue;
+      if (wanted === "needs-review") {
+        if (!["partial", "unread"].includes(readState)) continue;
+      } else if (wanted === "ignored" ? !file.ignored : (wanted && file.status !== wanted)) continue;
       if (!wanted && file.ignored) continue;
       if (term && !`${file.name} ${file.path} ${file.reason} ${(file.tools || []).join(" ")}`
         .toLowerCase().includes(term)) continue;
@@ -5227,6 +5255,25 @@ function renderImports() {
     + (companions ? `, ${companions} companion file(s) read with their hive` : "")
     + (parked ? `, ${parked} parked` : "");
   if ($("imports-view").style.display !== "none") say($("imports-summary").textContent);
+}
+
+async function resumeCollection(name, button) {
+  const id = state.openCase?.id;
+  if (!id || importJobState.job) return;
+  button.disabled = true;
+  try {
+    const { job } = await apiPost(`/api/cases/${id}/import-jobs/${name}/resume`, {});
+    const outcome = await followImportJob(job);
+    if (state.openCase?.id !== id) return;
+    if (outcome.result?.analyses) await openCase(id);
+    if (state.openCase?.id !== id) return;
+    showTab("imports");
+    say(outcome.error || outcome.message || outcome.status, outcome.status !== "complete");
+  } catch (error) {
+    if (state.openCase?.id === id) say(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 /* ---------- global search ---------- */
@@ -5893,6 +5940,15 @@ function resetTimeline() {
     offset: 0, text: "", kind: "text", payload: null, dates: {},
     row: null, source: null, window: null, history: [], start: null, end: null,
   });
+  const detail = state.openCase;
+  if (detail) {
+    const saved = reviewSetting(`fireblade.timelineDates.${detail.id}`, {});
+    for (const item of detail.analyses) {
+      if (item.found && Object.hasOwn(saved, item.recorded_path)) {
+        timelineState.dates[item.index] = saved[item.recorded_path];
+      }
+    }
+  }
   timelineState.seq++;
   timelineState.hidden.clear();
   $("timeline-search").value = "";
@@ -5932,7 +5988,10 @@ function renderTimelineDates(payload) {
   const box = $("timeline-dates");
   const sources = payload.sources || [];
   const items = sources.map((source) => {
-    const chosen = timelineState.dates[String(source.id)] || "auto";
+    const analysis = source.analysis_index ?? source.id;
+    const choice = timelineState.dates[String(analysis)] || "auto";
+    const chosen = typeof choice === "string" ? choice : choice.column;
+    const zone = source.timezone || "UTC";
     const options = [
       `<option value="auto" ${chosen === "auto" ? "selected" : ""}>detected${source.column_name ? ": " + escapeHtml(source.column_label || source.column_name) : ""}</option>`,
       `<option value="none" ${chosen === "none" ? "selected" : ""}>no date (correlation only)</option>`,
@@ -5946,9 +6005,13 @@ function renderTimelineDates(payload) {
     });
     const help = source.date_help?.[chosen === "auto" ? source.column_name : chosen];
     const counts = `${source.dated} dated · ${source.undated} undated`;
+    const assumption = source.naive ? `${source.naive} without a source offset · using ${zone}` : "";
     return `<div class="tsrc"><span class="tname" title="${escapeHtml(source.original || source.name)}">${escapeHtml(source.name)}</span>
-      <select class="select" data-source="${source.id}" aria-label="Date column for ${escapeHtml(source.name)}">${options.join("")}</select>
-      <span class="tdates-description" title="${escapeHtml(counts)}">${escapeHtml(help || counts)}</span></div>`;
+      <select class="select" data-source="${analysis}" aria-label="Date column for ${escapeHtml(source.name)}">${options.join("")}</select>
+      <label>Time zone <input type="text" class="search timeline-source-zone" data-timeline-zone="${analysis}"
+        aria-label="Time zone for ${escapeHtml(source.name)}" list="timeline-zones" value="${escapeHtml(zone)}"
+        title="IANA time zone for dates without a source offset"></label>
+      <span class="tdates-description" title="${escapeHtml(counts)}">${escapeHtml([help || counts, assumption].filter(Boolean).join(" · "))}</span></div>`;
   }).join("");
   // A collection of hundreds of analyses has hundreds of selectors: folded, they would push the
   // chart and the rows off the screen. The choice stays one click away, and still travels.
@@ -5962,20 +6025,44 @@ function renderTimelineDates(payload) {
 function applyTimelineDates() {
   const chosen = {};
   document.querySelectorAll('#timeline-dates select[data-source]').forEach((select) => {
-    if (select.value && select.value !== "auto") chosen[select.dataset.source] = select.value;
+    const zone = document.querySelector(`[data-timeline-zone="${select.dataset.source}"]`).value.trim() || "UTC";
+    if (zone !== "UTC") {
+      chosen[select.dataset.source] = { column: select.value, timezone: zone };
+    } else if (select.value !== "auto") {
+      chosen[select.dataset.source] = select.value;
+    }
   });
+  const previous = timelineState.dates;
   timelineState.dates = chosen;
-  loadTimeline(true);
+  timelineState.window = null;
+  timelineState.start = timelineState.end = null;
+  timelineState.history = [];
+  return loadTimeline(true).then(loaded => {
+    if (loaded && timelineState.dates === chosen && state.openCase) {
+      const saved = Object.fromEntries(state.openCase.analyses.flatMap(item =>
+        Object.hasOwn(chosen, item.index) ? [[item.recorded_path, chosen[item.index]]] : []));
+      const key = `fireblade.timelineDates.${state.openCase.id}`;
+      try { localStorage.setItem(key, JSON.stringify(saved)); }
+      catch (_) { /* An unavailable browser store does not prevent timeline use. */ }
+    } else if (!loaded && timelineState.dates === chosen) {
+      timelineState.dates = previous;
+      if (timelineState.payload) renderTimelineDates(timelineState.payload);
+    }
+  });
 }
 
 /* One timeline entry, opened in its own analysis: the value the evidence holds. */
-async function openSourceRow(index, rowId) {
+async function openSourceRow(index, rowId, copy = false) {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
   const request = ++sourceRowRequest;
   const current = () => request === sourceRowRequest && state.openCase?.id === caseId
     && $("source-row-modal").classList.contains("show");
   $("source-row-title").textContent = "The source line";
+  $("copy-evidence-link").disabled = true;
+  $("copy-evidence-link").onclick = null;
+  $("evidence-link-value").hidden = true;
+  $("source-row-list").reviewDateContext = null;
   $("source-row-list").innerHTML = '<div class="emptygrid">Reading the row…</div>';
   $("source-row-modal").classList.add("show");
   try {
@@ -5984,6 +6071,12 @@ async function openSourceRow(index, rowId) {
     if (!current()) return;
     $("source-row-title").textContent = `${payload.label} — row ${payload.row_id}`;
     $("source-row-list").reviewDateContext = payload;
+    if (payload.reference) {
+      $("copy-evidence-link").disabled = false;
+      $("copy-evidence-link").onclick = () => copyEvidenceLink(caseId, payload.reference);
+      if (copy) await copyEvidenceLink(caseId, payload.reference);
+      if (!current()) return;
+    }
     $("source-row-list").innerHTML = provenanceSummary(payload.provenance)
       + reviewDateRows(payload.columns, payload.values, payload.date_help)
       + payload.columns.map((name, position) => {
@@ -6132,9 +6225,11 @@ function renderTimeline(payload) {
     const [source, rowId, timeNs, sourceTime, summary, note, bookmarked, assumedZone] = row;
     const analysis = payload.sources.find(item => item.id === source);
     const color = TIMELINE_COLORS[Math.max(0, payload.sources.indexOf(analysis)) % TIMELINE_COLORS.length];
-    const dateTitle = [analysis?.column_label, sourceTime, assumedZone && "No source offset; displayed as UTC"].filter(Boolean).join(" · ");
+    const assumption = assumedZone && `No source offset; interpreted in ${analysis?.timezone || "UTC"}`;
+    const dateTitle = [analysis?.column_label, sourceTime, assumption].filter(Boolean).join(" · ");
     return `<tr class="${source === timelineState.source && rowId === timelineState.row ? "sel" : ""}" data-tl-row="${rowId}" data-tl-source="${source}" title="Open the source line">
-      <td title="${escapeHtml(dateTitle)}">${timeNs === null ? "(undated)" : escapeHtml(utcLabel(timeNs))}</td>
+      <td title="${escapeHtml(dateTitle)}">${timeNs === null ? "(undated)" : escapeHtml(utcLabel(timeNs))}
+        ${assumedZone ? `<small title="${escapeHtml(assumption)}">${escapeHtml(sourceTime)} · ${escapeHtml(analysis?.timezone || "UTC")} assumed</small>` : ""}</td>
       <td title="${escapeHtml(analysis?.original || analysis?.name || "")}"><span class="timeline-date-swatch" style="background:${color}"></span>${escapeHtml(analysis?.name || String(source))}</td>
       <td class="rowid">${escapeHtml(String(rowId))}</td>
       <td title="${escapeHtml(summary)}">${bookmarked ? "\u2605 " : ""}${escapeHtml(summary)}</td>
@@ -6152,8 +6247,7 @@ function renderTimeline(payload) {
       $("timeline-info-extra").textContent =
         `row ${node.dataset.tlRow} of ${node.dataset.tlSource}`;
     });
-    node.addEventListener("dblclick", () =>
-      openSourceRow(Number(node.dataset.tlSource), Number(node.dataset.tlRow)));
+    node.addEventListener("dblclick", openSelectedTimelineRow);
   });
 
   const from = payload.count ? timelineState.offset + 1 : 0;
@@ -6218,7 +6312,8 @@ function timelinePage(direction) {
 
 async function openSelectedTimelineRow() {
   if (!timelineState.row) { say("Select a row of the timeline first", true); return; }
-  await openSourceRow(timelineState.source, timelineState.row);
+  const source = timelineState.payload?.sources.find(item => item.id === timelineState.source);
+  await openSourceRow(source?.analysis_index ?? timelineState.source, timelineState.row);
 }
 
 function timelineRange(hist) {
@@ -6676,7 +6771,7 @@ function stopQuery() {
   say("Query stopped — the page stays as it was");
 }
 
-async function loadRows(reset, preserveSelection = false, viewport = false) {
+async function loadRows(reset, preserveSelection = false, viewport = false, locate = null) {
   if (!state.openCase) return;
   if (reset) {
     state.offset = 0;
@@ -6695,8 +6790,16 @@ async function loadRows(reset, preserveSelection = false, viewport = false) {
   const controller = new AbortController();
   rowsRequest = controller;
   try {
-    const payload = await apiAbortable(rowsUrl(), controller.signal);
+    const payload = await apiAbortable(rowsUrl(locate && (params => {
+      for (const [key, value] of Object.entries(locate)) params.set(key, String(value));
+    })), controller.signal);
     if (controller.signal.aborted) return false;
+    if (locate) {
+      state.path = payload.path;
+      state.selection.clear();
+      state.selected = state.anchor = null;
+      showDetails(null);
+    }
     state.columns = payload.columns;
     state.columnContext = `${state.openCase.id}/${state.analysis}`;
     state.rows = payload.projection ? payload.rows.map((values) => {
@@ -6726,9 +6829,14 @@ async function loadRows(reset, preserveSelection = false, viewport = false) {
     await loadLayout(controller.signal);
     if (controller.signal.aborted) return false;
     renderPaneTabs();
+    const analysis = currentAnalysis();
+    if (analysis?.path) rememberInvestigationAnalysis(analysis.path);
     return true;
   } catch (error) {
-    if (!controller.signal.aborted && error.name !== "AbortError") say(error.message, true);
+    if (!controller.signal.aborted && error.name !== "AbortError") {
+      if (locate) throw error;
+      say(error.message, true);
+    }
     return false;
   } finally {
     if (rowsRequest === controller) rowsRequest = null;
@@ -8517,6 +8625,8 @@ function wire() {
     if ($("finding-view").value !== "table") renderFindingView();
   });
   $("report-type").addEventListener("change", showReportType);
+  $("report-client-fields").addEventListener("input", resetClientPreview);
+  $("client-preview-button").onclick = previewClientReport;
   $("date-mode").addEventListener("change", showDateMode);
   $("date-add").addEventListener("click", addDateCondition);
   $("ioc-scan").addEventListener("click", runIocScan);
@@ -8624,6 +8734,8 @@ function wire() {
   $("action-delete").addEventListener("click", () => {
     if (actionState.selected) removeActionRow(actionState.selected);
   });
+  const zones = ["UTC", ...(Intl.supportedValuesOf?.("timeZone") || ["Europe/Paris", "America/New_York", "Asia/Tokyo"])];
+  $("timeline-zones").replaceChildren(...zones.map(zone => new Option(zone)));
   $("timeline-dates").addEventListener("change", applyTimelineDates);
   $("timeline-lane").addEventListener("change", (event) => {
     const selected = event.target.value;
@@ -8873,14 +8985,64 @@ async function saveClientDialog() {
   }
 }
 
+let clientPreview = null;
+let clientPreviewRevision = 0;
+
+function clientReportOptions() {
+  const redactions = $("client-redactions").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+    const separator = line.indexOf("=>");
+    return separator < 0 ? { value: line } : {
+      value: line.slice(0, separator).trim(), replacement: line.slice(separator + 2).trim(),
+    };
+  });
+  return {
+    client: true, title: $("client-title").value, analyst: $("client-analyst").value,
+    findings: $("client-findings").checked, coverage: $("client-coverage").checked, redactions,
+  };
+}
+
+function resetClientPreview() {
+  clientPreviewRevision++;
+  clientPreview = null;
+  const frame = $("client-preview-frame");
+  frame.hidden = true;
+  frame.removeAttribute("srcdoc");
+  $("report-result").replaceChildren();
+}
+
+async function previewClientReport() {
+  const id = state.openCase?.id;
+  if (!id) { say("Open a case first", true); return; }
+  const params = clientReportOptions();
+  resetClientPreview();
+  const revision = clientPreviewRevision;
+  const button = $("client-preview-button");
+  button.disabled = true;
+  reportResult("Generating preview…");
+  const current = () => clientPreviewRevision === revision && state.openCase?.id === id
+    && $("report-modal").classList.contains("show");
+  try {
+    const response = await apiPost(`/api/cases/${id}/client-report`, { ...params, preview: true });
+    if (!current()) return;
+    clientPreview = { id, options: JSON.stringify(params), token: response.preview_token };
+    const frame = $("client-preview-frame");
+    frame.srcdoc = response.html;
+    frame.hidden = false;
+    reportResult(params.redactions.length
+      ? `${response.replacements} replacement(s) in the preview. Review the report, then generate HTML or PDF.`
+      : "Preview ready.");
+  } catch (error) {
+    if (current()) reportResult(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function buildReport(asPdf) {
   if (!state.openCase) { say("Open a case first", true); return; }
   const client = $("report-type").value === "client";
   const params = client
-    ? { client: true, title: $("client-title").value || "",
-        analyst: $("client-analyst").value || "",
-        findings: $("client-findings").checked, coverage: $("client-coverage").checked,
-        pdf: asPdf }
+    ? clientReportOptions()
     : { title: $("report-title").value || "Investigation report",
         description: $("report-description").value || "",
         bookmarks_only: $("report-bookmarks").value === "true",
@@ -8902,7 +9064,14 @@ async function buildReport(asPdf) {
     if (client) {
       // The client report is one task: it reads the workspace, groups the
       // findings and writes the document, and the bar follows each step.
-      const payload = await runTask("report", params, "Client report");
+      const id = state.openCase.id;
+      const reviewed = clientPreview?.id === id && clientPreview.options === JSON.stringify(params);
+      if (params.redactions.length && !reviewed) {
+        await previewClientReport();
+        return;
+      }
+      const options = reviewed ? { client: true, preview_token: clientPreview.token } : params;
+      const payload = await runTask("report", { ...options, pdf: asPdf }, "Client report", id);
       if (!payload) { reportResult(""); return; }
       const message = `Client report: ${payload.findings} finding(s), ${payload.actions} action(s), `
         + `${payload.indicators} indicator(s)`;
@@ -9079,7 +9248,7 @@ async function act(name, node) {
     case "action-save": await saveActionEditor(); break;
     case "destroy-case": openDestroyDialog(); break;
     case "destroy-run": await runDestroy(); break;
-    case "report": $("report-modal").classList.add("show"); break;
+    case "report": resetClientPreview(); $("report-modal").classList.add("show"); break;
     case "report-build": await buildReport(false); break;
     case "report-build-pdf": await buildReport(true); break;
     case "columns": openColumnManager(); break;
@@ -9115,6 +9284,12 @@ async function act(name, node) {
     case "copy-row": await copySelectedRows(); break;
     case "cell-json": showCellJson(); break;
     case "rule-from-cell": await ruleFromCell(); break;
+    case "copy-row-link": {
+      const row = contextRow?.dataset.row;
+      if (row) await openSourceRow(state.analysis, row, true);
+      else say("Choose an evidence row first", true);
+      break;
+    }
     case "cell-copy": await navigator.clipboard.writeText($("cell-full").value).then(() => say("Cell copied")); break;
     case "bookmark-row": await markSelection("bookmarked"); break;
     case "derived": openDerivedDialog(); break;
@@ -9200,6 +9375,8 @@ async function boot() {
   // A first start can be slow (a case container is starting): do not take the analyst
   // back from the tab they already chose while the list was loading.
   const linkedCase = CASE_PREFIX.slice("/case/".length);
+  window.addEventListener("hashchange", openEvidenceFragment);
+  if (location.hash.startsWith("#evidence=")) await openEvidenceFragment();
   if (!tabChosen && state.cases.some((item) => item.id === linkedCase)) {
     await openCase(linkedCase);
   }

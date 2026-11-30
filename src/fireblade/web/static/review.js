@@ -142,6 +142,7 @@ function updateGridPager() {
   $("grid-scroll-mode").setAttribute("aria-pressed", String(continuous));
   $("grid-scroll-mode").textContent = continuous ? "Pages" : "Continuous scroll";
   $("grid-scroll-mode").disabled = !state.openCase;
+  $("grid-go-to").disabled = !state.openCase || !state.columns.length;
   $("prev").hidden = continuous;
   $("next").hidden = continuous;
   $("first").hidden = continuous && state.path.length === 0;
@@ -149,6 +150,95 @@ function updateGridPager() {
   parent.hidden = !state.path.length;
   $("grid-hidden-columns").hidden = !state.hidden.size;
   $("grid-hidden-columns").textContent = `Hidden columns (${state.hidden.size})`;
+}
+
+function syncGridGoMode() {
+  const byEvent = $("grid-go-mode").value === "event";
+  $("grid-go-column-row").hidden = !byEvent;
+  $("grid-go-label").textContent = byEvent ? "Exact value" : "Position";
+  $("grid-go-value").inputMode = byEvent ? "text" : "numeric";
+  $("grid-go-status").textContent = byEvent ? "" : `${gridPageTotal().toLocaleString()} results in this view`;
+}
+
+function openGridGo() {
+  if (!state.openCase || !state.columns.length) return;
+  const select = $("grid-go-column");
+  select.replaceChildren(...state.columns.slice(1).map((name, index) => new Option(name, index)));
+  const preferred = state.columns.findIndex((name, index) => index > 0 &&
+    /^(eventrecordid|recordid|eventidentifier)$/i.test(name.replace(/[^a-z]/gi, "")));
+  if (preferred > 0) select.value = String(preferred - 1);
+  $("grid-go-mode").value = "position";
+  $("grid-go-value").value = "";
+  syncGridGoMode();
+  $("grid-go-modal").classList.add("show");
+  $("grid-go-value").focus();
+}
+
+async function goToGridResult(event) {
+  event.preventDefault();
+  const value = $("grid-go-value").value.trim();
+  const byEvent = $("grid-go-mode").value === "event";
+  const status = $("grid-go-status");
+  if (!byEvent && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1)) {
+    status.textContent = "Enter a positive whole position.";
+    return;
+  }
+  const locate = byEvent ? { event_column: $("grid-go-column").value, event_value: value } : { position: value };
+  $("grid-go-submit").disabled = true;
+  try {
+    if (!await loadRows(false, true, false, locate)) return;
+    const { located_position: position, located_row: row, offset } = state.payload;
+    const rows = $("body").querySelectorAll("tr:not(.grid-spacer)");
+    const target = row === null ? rows[position - offset - 1] : $("body").querySelector(`[data-row="${row}"]`);
+    closeModals();
+    if (target?.dataset.row) selectRow(target, {});
+    target?.scrollIntoView({ block: "center", inline: "nearest" });
+    say(`Result ${position.toLocaleString()} of ${gridPageTotal().toLocaleString()}`);
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    $("grid-go-submit").disabled = false;
+  }
+}
+
+function evidenceHref(caseId, reference) {
+  const link = new URL(url("/"), location.href);
+  link.hash = new URLSearchParams({ evidence: caseId, record: reference.record, line: reference.line });
+  return link.href;
+}
+
+async function copyEvidenceLink(caseId, reference) {
+  const href = evidenceHref(caseId, reference);
+  const field = $("evidence-link-value");
+  try {
+    await navigator.clipboard.writeText(href);
+    say("Evidence link copied");
+  } catch (_) {
+    field.hidden = false;
+    field.value = href;
+    field.focus();
+    field.select();
+  }
+}
+
+async function openEvidenceFragment() {
+  const fragment = location.hash;
+  if (!fragment.startsWith("#evidence=")) return;
+  const params = new URLSearchParams(fragment.slice(1));
+  const id = params.get("evidence"), record = params.get("record"), line = params.get("line");
+  if (!/^[0-9a-f]{32}$/.test(id || "") || !record || !/^[1-9]\d*$/.test(line || "")) {
+    say("Invalid evidence link", true);
+    return;
+  }
+  try {
+    const query = new URLSearchParams({ record, line });
+    const result = await api(`/api/cases/${id}/evidence-row?${query}`);
+    if (location.hash !== fragment) return;
+    if (state.openCase?.id !== id && !await openCase(id, result.analysis)) return;
+    if (location.hash === fragment && state.openCase?.id === id) await openSourceRow(result.analysis, result.row);
+  } catch (error) {
+    if (location.hash === fragment) say(error.message, true);
+  }
 }
 
 function gridVirtualSpacer(colspan, count) {
@@ -283,16 +373,56 @@ function renderReviewSearch(payload, scope) {
     const contents = analyses.map(analysis => {
       const path = `data-review-case="${escapeHtml(item.case)}" data-review-index="${analysis.index}"`;
       return `<div class="analysis-hit"><header><b>${escapeHtml(analysis.label)}</b>
-        <span>${analysis.count} hit(s)</span><button class="btn" ${path} data-review-grid>Open filtered grid</button></header>
-        ${analysis.rows.slice(0, 8).map(row => `<button type="button" class="hit" ${path} data-review-row="${row.row_id}"
-          title="${escapeHtml(row.file || "")}"><strong>Row ${row.row_id}</strong>
-          ${(row.matches || []).map(match => `<span>${escapeHtml(match.column)} · ${markText(match.value, [term])}</span>`).join("")}
-          ${row.file ? `<small>${escapeHtml(row.file)}</small>` : ""}</button>`).join("")}</div>`;
+        <button class="btn" ${path} data-review-grid>Open filtered grid</button></header>
+        ${reviewSearchRows(analysis, term, path)}</div>`;
     }).join("");
     return scope === "library" ? `<section><h4>${escapeHtml(item.case_name)}</h4>${contents}</section>` : contents;
   }).join("") + skipped.map(item => `<p class="note">${escapeHtml(item.case)} · ${escapeHtml(item.error)}</p>`).join("");
   if (!payload.total && !skipped.length) $("global-results").textContent = "No matching row.";
   $("global-results").dataset.term = term;
+}
+
+function reviewSearchRows(analysis, term, path, offset = 0) {
+  const rows = analysis.rows.slice(0, 8);
+  const end = offset + rows.length;
+  return `<div class="review-search-page">
+    <div class="pager">
+      <button type="button" class="btn" ${path} data-review-offset="${Math.max(0, offset - 8)}" ${offset ? "" : "disabled"}>Previous</button>
+      <span role="status">${rows.length ? `${offset + 1}–${end}` : "0"} of ${analysis.count}</span>
+      <button type="button" class="btn" ${path} data-review-offset="${rows.length ? end : offset}" ${end < analysis.count ? "" : "disabled"}>${rows.length ? "Next" : "Show matches"}</button>
+    </div>
+    ${rows.map(row => `<button type="button" class="hit" ${path} data-review-row="${row.row_id}"
+      title="${escapeHtml(row.file || "")}"><strong>Row ${row.row_id}</strong>
+      ${(row.matches || []).map(match => `<span>${escapeHtml(match.column)} · ${markText(match.value, [term])}</span>`).join("")}
+      ${row.file ? `<small>${escapeHtml(row.file)}</small>` : ""}</button>`).join("")}
+  </div>`;
+}
+
+async function pageReviewSearch(button, id, index, term) {
+  const page = button.closest(".review-search-page");
+  const offset = Number(button.dataset.reviewOffset);
+  const previous = button.textContent === "Previous";
+  const params = new URLSearchParams({ text: term, index, limit: 8, offset });
+  page.querySelectorAll("button[data-review-offset]").forEach(control => {
+    control.dataset.wasDisabled = String(control.disabled);
+    control.disabled = true;
+  });
+  try {
+    const result = await api(`/api/cases/${id}/search?${params}`);
+    if (!page.isConnected) return;
+    const section = page.parentElement;
+    const path = `data-review-case="${escapeHtml(id)}" data-review-index="${index}"`;
+    page.outerHTML = reviewSearchRows(result.analyses[0], term, path, offset);
+    const buttons = section.querySelectorAll("button[data-review-offset]:not([disabled])");
+    (previous ? buttons[0] : buttons[buttons.length - 1])?.focus();
+  } catch (error) {
+    if (page.isConnected) {
+      page.querySelectorAll("button[data-review-offset]").forEach(control => {
+        control.disabled = control.dataset.wasDisabled === "true";
+      });
+      say(error.message, true);
+    }
+  }
 }
 
 let facet = null;
@@ -785,6 +915,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!button) return;
     const index = Number(button.dataset.reviewIndex), id = button.dataset.reviewCase;
     const term = $("global-results").dataset.term;
+    if (button.hasAttribute("data-review-offset")) {
+      await pageReviewSearch(button, id, index, term);
+      return;
+    }
     closeModals();
     if (state.openCase?.id !== id && !await openCase(id, index)) return;
     if (button.hasAttribute("data-review-row")) {
@@ -810,6 +944,9 @@ document.addEventListener("DOMContentLoaded", () => {
     updateColumnList();
   };
   $("grid-group-back").onclick = () => returnToGridGroup(state.path.length - 1);
+  $("grid-go-to").onclick = openGridGo;
+  $("grid-go-mode").onchange = syncGridGoMode;
+  $("grid-go-form").onsubmit = goToGridResult;
   $("grid-scroll-mode").onclick = async () => {
     gridContinuous = !gridContinuous;
     storeReviewSetting("fireblade.continuousGrid", gridContinuous);
@@ -968,7 +1105,11 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function selectTimelineClock(index, header) {
-  const selected = { ...timelineState.dates, [index]: header };
+  const choice = timelineState.dates[index];
+  const selected = {
+    ...timelineState.dates,
+    [index]: typeof choice === "object" ? { ...choice, column: header } : header,
+  };
   closeModals();
   rememberReviewPlace();
   timelineState.dates = selected;

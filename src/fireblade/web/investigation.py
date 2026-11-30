@@ -100,6 +100,54 @@ def register(app, library):
             "connections": tracking.relationships(events, minutes),
         }
 
+    @app.get(base + "/hypotheses")
+    @operation
+    def list_hypotheses(library, identifier: str):
+        data = ws.load(library.library.folder(identifier))
+        observations = tracking.selected_events(data, include_fp=True)
+        return {
+            "hypotheses": data.get("hypotheses", []),
+            "observations": [
+                {
+                    key: event[key]
+                    for key in ("id", "description", "time", "machine", "verdict", "origin")
+                }
+                for event in observations
+            ],
+        }
+
+    @app.post(base + "/hypotheses")
+    @operation
+    def save_hypothesis(library, identifier: str, payload: dict):
+        fields = ws.hypothesis_fields(payload)
+        key = payload.get("id")
+        folder = library.library.folder(identifier)
+
+        def change(data):
+            event_ids = {event["id"] for event in data.get("evidence_events", [])}
+            if any(link["event"] not in event_ids for link in fields["links"]):
+                raise ValueError("A linked observation is no longer in this case.")
+            hypotheses = data.setdefault("hypotheses", [])
+            if key is None:
+                item = {"id": ws.identifier()}
+                hypotheses.append(item)
+            else:
+                item = _hypothesis(hypotheses, key, payload.get("revision"))
+            item.update(fields, revision=ws.identifier(), updated=ws.stamp())
+            return item
+
+        return update_workspace(folder, change)
+
+    @app.delete(base + "/hypotheses/{hypothesis_id}")
+    @operation
+    def delete_hypothesis(library, identifier: str, hypothesis_id: str, revision: str):
+        def change(data):
+            hypotheses = data.get("hypotheses", [])
+            hypotheses.remove(_hypothesis(hypotheses, hypothesis_id, revision))
+
+        ws.mutate(library.library.folder(identifier), change)
+        return {"removed": hypothesis_id}
+
     @app.get(base + "/tracking/export/{format}")
     @operation
     def export_tracking(
@@ -276,6 +324,10 @@ def register(app, library):
             data["evidence_events"] = [
                 event for event in data.get("evidence_events", []) if event["id"] != event_id
             ]
+            for item in data.get("hypotheses", []):
+                links = [link for link in item["links"] if link["event"] != event_id]
+                if len(links) != len(item["links"]):
+                    item.update(links=links, revision=ws.identifier(), updated=ws.stamp())
 
         ws.mutate(library.library.folder(identifier), remove)
         return {"removed": event_id}
@@ -473,6 +525,15 @@ def register(app, library):
         except BaseException:
             shutil.rmtree(destination)
             raise
+
+
+def _hypothesis(items, key, revision):
+    item = next((entry for entry in items if entry["id"] == key), None)
+    if item is None:
+        raise ValueError("This hypothesis is no longer in the case.")
+    if revision != item["revision"]:
+        raise ValueError("The hypothesis changed. Reopen it before saving.")
+    return item
 
 
 def update_workspace(folder, change):

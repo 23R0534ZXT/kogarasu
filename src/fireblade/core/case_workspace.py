@@ -49,6 +49,8 @@ ACTION_TYPES = (
     "other",
 )
 IOC_STATUSES = ("new", "confirmed", "benign", "unknown")
+HYPOTHESIS_VERDICTS = ("open", "supported", "refuted", "inconclusive")
+EVIDENCE_STANCES = ("supports", "contradicts")
 NODE_KINDS = ("host", "account", "technique", "stage", "ioc", "custom")
 
 LIMITS = dict(
@@ -111,6 +113,42 @@ def _tags(value):
         if tag.casefold() not in [existing.casefold() for existing in result]:
             result.append(tag)
     return result
+
+
+def hypothesis_fields(payload):
+    question = _text(payload.get("question"), "Hypothesis", 300)
+    notes = _text(payload.get("notes", ""), "Hypothesis notes", 4000, allow_empty=True)
+    verdict = _choice(payload.get("verdict", "open"), "Hypothesis verdict", HYPOTHESIS_VERDICTS)
+    checks, links = payload.get("checks", []), payload.get("links", [])
+    if not isinstance(checks, list) or len(checks) > 50:
+        raise ValueError("A hypothesis can have up to 50 checks.")
+    if not isinstance(links, list) or len(links) > 100:
+        raise ValueError("A hypothesis can link up to 100 observations.")
+    checked, evidence, events = [], [], set()
+    for check in checks:
+        if not isinstance(check, dict) or type(check.get("done")) is not bool:
+            raise ValueError("Invalid hypothesis check.")
+        checked.append({"text": _text(check.get("text"), "Check", 300), "done": check["done"]})
+    for link in links:
+        if not isinstance(link, dict):
+            raise ValueError("Invalid hypothesis evidence.")
+        event = _key({"id": link.get("event")})
+        if event in events:
+            raise ValueError("An observation can only be linked once to a hypothesis.")
+        events.add(event)
+        evidence.append(
+            {
+                "event": event,
+                "stance": _choice(link.get("stance"), "Evidence stance", EVIDENCE_STANCES),
+            }
+        )
+    return {
+        "question": question,
+        "notes": notes,
+        "verdict": verdict,
+        "checks": checked,
+        "links": evidence,
+    }
 
 
 def empty(revision=None):
@@ -189,6 +227,21 @@ def validate(data):
     if not isinstance(data.get("updated"), str) or len(data["updated"]) > 50:
         raise ValueError("Invalid case workspace date")
     datetime.fromisoformat(data["updated"])
+
+    hypotheses = data.get("hypotheses", [])
+    if not isinstance(hypotheses, list) or len(hypotheses) > 200:
+        raise ValueError("A case can have up to 200 hypotheses.")
+    ids = set()
+    for hypothesis in hypotheses:
+        if not isinstance(hypothesis, dict):
+            raise ValueError("Invalid hypothesis.")
+        key = _key(hypothesis)
+        if key in ids:
+            raise ValueError("Duplicate hypothesis identifier.")
+        ids.add(key)
+        _key({"id": hypothesis.get("revision")})
+        _date(hypothesis.get("updated"), "Hypothesis updated")
+        hypothesis_fields(hypothesis)
 
     marks = data.get("row_marks", {})
     if not isinstance(marks, dict):
