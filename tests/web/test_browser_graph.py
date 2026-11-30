@@ -103,7 +103,7 @@ def test_findings_and_graph_open_their_own_collection_rows(server):
     catalog.save(identifier, snapshots, 0, [], None, catalog.read(identifier)["revision"])
 
     with browser_page(base, name) as page:
-        page.get_by_role("tab", name="Hayabusa findings").click()
+        command(page, "show-hayabusa", menu="findings")
         findings = page.locator("#hayabusa-rows tr")
         expect(findings).to_have_count(2)
         findings.filter(has_text="7040").get_by_role("button", name="Mark").click()
@@ -115,7 +115,7 @@ def test_findings_and_graph_open_their_own_collection_rows(server):
         expect(page.locator("#status")).to_contain_text("1 alert(s) of this rule")
         expect(page.locator("#body")).to_contain_text("104")
 
-        page.get_by_role("tab", name="Attack graph").click()
+        command(page, "show-graph", menu="findings")
         _card(page, "PC-1").click()
         evidence = page.locator("#graph-evidence .gitem").filter(has_text="7040")
         evidence.get_by_role("button", name="row 1").click()
@@ -124,12 +124,12 @@ def test_findings_and_graph_open_their_own_collection_rows(server):
         expect(page.locator("#status")).to_contain_text("1 alert(s) of this rule")
         expect(page.locator("#body")).to_contain_text("7040")
 
-        page.get_by_role("tab", name="Hayabusa findings").click()
+        command(page, "show-hayabusa", menu="findings")
         findings.filter(has_text="104").get_by_role("button", name="Show").click()
         expect(page.locator("#body")).to_contain_text("104")
         page.locator("#close-analysis").click()
         expect(page.locator("#body")).to_contain_text("7040")
-        page.get_by_role("tab", name="Hayabusa findings").click()
+        command(page, "show-hayabusa", menu="findings")
         expect(findings.filter(has_text="104").get_by_role("button", name="Show")).to_be_disabled()
         findings.filter(has_text="7040").get_by_role("button", name="Show").click()
         expect(page.locator("#status")).to_contain_text("1 alert(s) of this rule")

@@ -238,7 +238,7 @@ def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certi
         ):
             page.keyboard.press("Alt+ArrowLeft")
     else:
-        page.locator('.toolbar [data-act="refresh-cases"]').click()
+        command(page, "refresh-cases")
         expect(page).to_have_url(base + "/")
         expect(page.get_by_role("heading", name="Case library")).to_be_visible()
     assert not page.failed, page.failed

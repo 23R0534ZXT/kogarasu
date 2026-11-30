@@ -356,7 +356,7 @@ def test_expand_two_group_branches_inline_and_collapse_one(server):
     name = "Independent group branches"
     make_case(server, name, "Channel,Provider,Message\nSecurity,Audit,first\nSystem,Disk,second\n")
     with browser_page(server[0], name) as page:
-        page.click("#groupbar [data-act='group-column']")
+        command(page, "group-column", menu="grid")
         for label in ("Channel", "Provider"):
             page.locator("#group-levels").get_by_role("checkbox", name=label, exact=True).check()
         page.click("#group-modal [data-act='group-apply']")

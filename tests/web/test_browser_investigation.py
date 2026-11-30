@@ -42,7 +42,7 @@ def test_graph_of_tagged_rows_reuses_case_tags_and_opens_the_source(page):
         page.get_by_role("button", name="Save observation").click()
         page.locator("#tracking-modal").wait_for(state="hidden")
 
-    page.get_by_role("tab", name="Attack graph").click()
+    command(page, "show-graph", menu="findings")
     page.get_by_label("Graph scope").select_option("tagged")
     cards = page.locator("#graph-nodes .gnode")
     cards.get_by_text("Second tagged event", exact=True).wait_for()

@@ -298,7 +298,7 @@ def test_indicators_are_recognised_by_kind(page):
 def test_ioc_pager_disables_unavailable_pages_for_matches_and_groups(page):
     from playwright.sync_api import expect
 
-    page.get_by_role("tab", name="IOC hunting").click()
+    command(page, "show-ioc", menu="findings")
     page.locator("#ioc-input").fill("10.0.0.1")
     page.get_by_role("button", name="Hunt", exact=True).click()
     expect(page.locator("#ioc-status")).to_have_text("1–12 / 12 details", timeout=60000)

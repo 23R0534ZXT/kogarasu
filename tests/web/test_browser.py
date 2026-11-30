@@ -246,7 +246,7 @@ def test_actions_subtabs_can_be_selected_by_keyboard(page):
 
 
 def test_new_action_without_an_open_case_shows_a_case_prompt(page):
-    page.get_by_role("button", name="Close case", exact=True).click()
+    command(page, "close-case")
     page.get_by_role("tab", name="Actions & tracking").click()
     page.get_by_placeholder("New action — what has to be done?").fill("Review documentation")
     page.get_by_role("button", name="New action…", exact=True).click()
@@ -255,7 +255,7 @@ def test_new_action_without_an_open_case_shows_a_case_prompt(page):
 
 
 def test_investigation_log_commands_prompt_for_a_case(page):
-    page.get_by_role("button", name="Close case", exact=True).click()
+    command(page, "close-case")
     for name in (
         "Hypotheses…",
         "Incident intake…",
@@ -520,7 +520,7 @@ def test_every_shortcut_a_menu_announces_is_wired(page):
         page.keyboard.press("Escape")
         page.wait_for_selector(".modal.show", state="detached", timeout=5000)
 
-    page.locator('#groupbar [data-act="group-column"]').click()
+    command(page, "group-column", menu="grid")
     page.locator("#group-levels").get_by_role("checkbox", name="Host", exact=True).check()
     page.locator('#group-modal [data-act="group-apply"]').click()
     toggle = page.locator("#body .group-toggle").first
