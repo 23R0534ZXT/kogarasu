@@ -789,6 +789,124 @@ def test_a_free_node_joins_the_graph_and_stays_with_the_case(service):
         library.add_graph_node(identifier, "   ")
 
 
+def test_tagged_graph_pages_and_filters_only_observation_rows(case_with_analysis, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from fireblade.web import tracking
+    from fireblade.web.server import create_app
+
+    monkeypatch.setattr(tracking, "TAGGED_GRAPH_PAGE_SIZE", 2)
+    root, identifier = case_with_analysis
+    with TestClient(create_app(root)) as client:
+        base = f"/api/cases/{identifier}"
+        assert client.post(f"{base}/graph/nodes", json={"label": "Analyst-added"}).is_success
+
+        def tag(row, time, machine, tags):
+            response = client.post(
+                f"{base}/tracking/events",
+                json={
+                    "analysis": 0,
+                    "row": row,
+                    "time": f"2026-11-30T09:{time}Z",
+                    "machine": machine,
+                    "tags": tags,
+                },
+            )
+            assert response.is_success, response.text
+            return response.json()["id"]
+
+        first = tag(1, "00:00", "LAB-01", ["Triage"])
+        second = tag(2, "10:00", "lab-01", ["triage", "Review"])
+        third = tag(3, "40:00.000000001", "LAB-01", ["Review"])
+        url = f"{base}/tracking/graph"
+        response = client.get(url)
+        assert response.is_success, response.text
+        page = response.json()
+        assert page["total"] == 3
+        assert page["tags"] == ["Review", "Triage"]
+        assert [node["id"] for node in page["nodes"]] == [first, second]
+        assert [(edge["source"], edge["target"]) for edge in page["edges"]] == [(first, second)]
+        tail = client.get(url, params={"offset": 2}).json()
+        assert [node["id"] for node in tail["nodes"]] == [third]
+        assert not tail["edges"]
+        filtered = client.get(url, params={"tag": "review"}).json()
+        assert [node["id"] for node in filtered["nodes"]] == [second, third]
+        assert not filtered["edges"]
+
+
+def test_tagged_graph_opens_the_source_after_a_portable_round_trip(case_with_analysis):
+    from fastapi.testclient import TestClient
+
+    from fireblade.core import case_workspace as ws
+    from fireblade.web.server import create_app
+
+    root, identifier = case_with_analysis
+    with TestClient(create_app(root)) as client:
+        base = f"/api/cases/{identifier}"
+        result = client.post(
+            f"{base}/tracking/events", json={"analysis": 0, "row": 2, "tags": ["Review"]}
+        )
+        assert result.is_success, result.text
+        original = result.json()
+        assert client.post(f"{base}/package").is_success
+        archive = client.get(f"{base}/package/download").content
+        imported = client.post(
+            "/api/cases/import-package", files={"file": ("copy.fireblade", archive)}
+        )
+        assert imported.is_success, imported.text
+        copied = imported.json()["id"]
+        copied_base = f"/api/cases/{copied}"
+        folder = InvestigationLibrary(root).folder(copied)
+        assert ws.load(folder)["evidence_events"][0]["origin"]["record"].startswith("analyses/")
+
+        def restore_legacy_record(workspace):
+            origin = workspace["evidence_events"][0]["origin"]
+            origin["record"] = original["origin"]["record"]
+            origin.pop("record_resolution")
+
+        ws.mutate(folder, restore_legacy_record)
+        legacy_path = folder / original["origin"]["record"]
+        legacy_path.touch()
+        graph = client.get(f"{copied_base}/tracking/graph").json()
+        [node] = graph["nodes"]
+        [unresolved] = node["evidence"]["records"]
+        assert unresolved["unresolved"] and unresolved["record"] == ""
+        legacy_path.unlink()
+
+        graph = client.get(f"{copied_base}/tracking/graph").json()
+        [node] = graph["nodes"]
+        [origin] = node["evidence"]["records"]
+        row = client.get(
+            f"{copied_base}/marked-row", params={"record": origin["record"], "line": origin["line"]}
+        )
+        assert row.json() == {"analysis": 0, "row": 2}
+        reopened = client.get(f"{copied_base}/tracking/row", params={"analysis": 0, "row": 2})
+        assert reopened.json()["event"]["id"] == original["id"]
+        retagged = client.post(
+            f"{copied_base}/tracking/events", json={"analysis": 0, "row": 2, "tags": ["Follow-up"]}
+        )
+        assert retagged.json()["id"] == original["id"]
+        [saved] = ws.load(folder)["evidence_events"]
+        assert saved["tags"] == ["Follow-up"]
+        assert saved["origin"]["record"] == origin["record"]
+        assert client.post(f"{copied_base}/package").is_success
+        archive = client.get(f"{copied_base}/package/download").content
+        recopied = client.post(
+            "/api/cases/import-package", files={"file": ("second-copy.fireblade", archive)}
+        )
+        assert recopied.is_success, recopied.text
+        second_copy_base = f"/api/cases/{recopied.json()['id']}"
+        graph = client.get(f"{second_copy_base}/tracking/graph").json()
+        [node] = graph["nodes"]
+        assert node["id"] == original["id"]
+        [record] = node["evidence"]["records"]
+        params = {"record": record["record"], "line": record["line"]}
+        assert client.get(f"{second_copy_base}/marked-row", params=params).json() == {
+            "analysis": 0,
+            "row": 2,
+        }
+
+
 def test_a_machine_is_declared_and_reaches_the_graph(service):
     """The desktop's "Machine ou compte" dialog, and what the graph reads."""
     library, identifier = service

@@ -35,6 +35,19 @@ function observationSource(origin) {
     .filter(Boolean).join(" · ");
 }
 
+function observationTagText(tags) {
+  return tags.map(tag => /[",]/.test(tag) ? `"${tag.replaceAll('"', '""')}"` : tag).join(", ");
+}
+
+function observationTags(text) {
+  const fields = text.match(/\s*"(?:[^"]|"")*"\s*(?=,|$)|[^,]+/g) || [];
+  return fields.map(field => {
+    const tag = field.trim();
+    return tag.startsWith('"') && tag.endsWith('"') && tag.length > 1
+      ? tag.slice(1, -1).replaceAll('""', '"') : tag;
+  }).filter(Boolean);
+}
+
 async function refreshTracking() {
   const id = state.openCase?.id;
   if (!id) return;
@@ -91,7 +104,7 @@ function showObservation(context, record) {
     source_ip: "", destination_ip: "", file: "", comment: "",
   })) {
     const value = event[name] ?? record.suggestions?.[name] ?? fallback;
-    fields[name].value = Array.isArray(value) ? value.join(", ") : value;
+    fields[name].value = name === "tags" ? observationTagText(value) : value;
   }
   $("tracking-origin").textContent = observationSource(record.origin);
   $("tracking-delete").hidden = !event.id;
@@ -101,6 +114,14 @@ function showObservation(context, record) {
   $("track-suggestion-row").hidden = true;
   $("track-suggestion").value = "";
   const current = editedObservation;
+  const savedTags = $("track-existing-tag");
+  savedTags.replaceChildren(new Option("Choose a saved tag…", ""));
+  savedTags.disabled = true;
+  api(`/api/cases/${current.caseId}/tracking/tags`).then(({ tags }) => {
+    if (editedObservation !== current || state.openCase?.id !== current.caseId) return;
+    savedTags.append(...tags.map(tag => new Option(tag, tag)));
+    savedTags.disabled = !tags.length;
+  }).catch(() => {});
   api(`/api/cases/${current.caseId}/tracking/rewrite`).then(settings => {
     if (editedObservation === current) $("track-rewrite").hidden = !settings.enabled;
   }).catch(() => {});
@@ -515,6 +536,10 @@ document.addEventListener("DOMContentLoaded", () => {
   wireHypotheses();
   $("resume-investigation").addEventListener("click", openInvestigationResume);
   for (const id of ["tracking-tags", "tracking-fp", "tracking-minutes"]) $(id).addEventListener("change", refreshTracking);
+  $("tracking-graph").addEventListener("click", () => {
+    $("graph-scope").value = "tagged";
+    showTab("graph");
+  });
   for (const format of ["xlsx", "docx"]) {
     $(`tracking-${format}`).addEventListener("click", () => {
       const id = state.openCase?.id;
@@ -528,6 +553,17 @@ document.addEventListener("DOMContentLoaded", () => {
     if (entry && state.openCase) showObservation({ caseId: state.openCase.id }, { event: entry, origin: entry.origin });
   });
   $("track-kind").addEventListener("change", showObservationFields);
+  $("track-existing-tag").addEventListener("change", (event) => {
+    const select = event.target;
+    const tag = select.value;
+    if (!tag) return;
+    const field = $("track-tags");
+    const tags = observationTags(field.value);
+    if (!tags.some(value => value.toLowerCase() === tag.toLowerCase())) {
+      field.value = observationTagText([...tags, tag]);
+    }
+    select.value = "";
+  });
   $("track-rewrite").addEventListener("click", async () => {
     const current = editedObservation;
     const input = $("track-description");
@@ -558,7 +594,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const context = editedObservation;
     if (!context || state.openCase?.id !== context.caseId) return;
     const fields = Object.fromEntries(new FormData(event.target));
-    fields.tags = fields.tags.split(",").map(tag => tag.trim()).filter(Boolean);
+    fields.tags = observationTags(fields.tags);
     const { caseId, ...record } = context;
     const submit = event.submitter;
     submit.disabled = true;
@@ -568,6 +604,7 @@ document.addEventListener("DOMContentLoaded", () => {
       closeModals();
       say("Observation saved");
       refreshTracking();
+      if ($("tab-graph").classList.contains("active")) buildGraph();
     } catch (error) { say(error.message, true); }
     finally { submit.disabled = false; }
   });
@@ -580,6 +617,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (current !== editedObservation) return;
       closeModals();
       refreshTracking();
+      if ($("tab-graph").classList.contains("active")) buildGraph();
     } catch (error) { say(error.message, true); }
   });
   $("disk-browse").addEventListener("click", openDiskExplorer);
