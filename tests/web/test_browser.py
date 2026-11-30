@@ -186,6 +186,90 @@ def test_workspace_zoom_keeps_the_status_and_uses_the_available_width(page):
     assert 0 <= bounds["y"] and bounds["y"] + bounds["height"] <= 701
 
 
+def test_actions_subtabs_can_be_selected_by_keyboard(page):
+    page.set_viewport_size({"width": 320, "height": 620})
+    workspace_tab = page.get_by_role("tab", name="Actions & tracking")
+    workspace_tab.focus()
+    page.keyboard.press("Enter")
+    workspace_panel = page.get_by_role("tabpanel", name="Actions & tracking")
+    page.keyboard.press("Tab")
+    assert workspace_panel.evaluate("(panel) => panel === document.activeElement")
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.textContent.trim()") == "Actions"
+
+    strip = workspace_panel.get_by_role("tablist", name="Actions & tracking views")
+    assert strip.get_by_role("tab", selected=True).inner_text() == "Actions"
+    page.keyboard.press("ArrowRight")
+    assert strip.get_by_role("tab", name="Indicators").evaluate(
+        "(tab) => tab === document.activeElement"
+    )
+    assert workspace_panel.get_by_role("tabpanel", name="Actions", exact=True).is_visible()
+    page.keyboard.press("Space")
+    assert strip.get_by_role("tab", selected=True).inner_text() == "Indicators"
+    assert workspace_panel.get_by_role("tabpanel", name="Indicators").is_visible()
+    assert workspace_panel.get_by_role("tabpanel", name="Actions", exact=True).is_hidden()
+
+    page.keyboard.press("End")
+    page.keyboard.press("Enter")
+    log_tab = strip.get_by_role("tab", name="Investigation log", selected=True)
+    assert log_tab.is_visible()
+    box = log_tab.bounding_box()
+    assert 0 <= box["x"] and box["x"] + box["width"] <= 321
+    assert workspace_panel.get_by_role("tabpanel", name="Investigation log").is_visible()
+    page.keyboard.press("Home")
+    page.keyboard.press("ArrowLeft")
+    assert strip.get_by_role("tab", name="Investigation log").evaluate(
+        "(tab) => tab === document.activeElement"
+    )
+
+
+def test_new_action_without_an_open_case_shows_a_case_prompt(page):
+    page.get_by_role("button", name="Close case", exact=True).click()
+    page.get_by_role("tab", name="Actions & tracking").click()
+    page.get_by_placeholder("New action — what has to be done?").fill("Review documentation")
+    page.get_by_role("button", name="New action…", exact=True).click()
+
+    assert page.locator("#status").inner_text() == "Open a case first"
+
+
+def test_investigation_log_commands_prompt_for_a_case(page):
+    page.get_by_role("button", name="Close case", exact=True).click()
+    for name in (
+        "Hypotheses…",
+        "Incident intake…",
+        "Follow-up XLSX",
+        "Investigation report (Word)",
+    ):
+        page.get_by_role("tab", name="Cases", exact=True).click()
+        page.get_by_role("tab", name="Actions & tracking").click()
+        page.get_by_role("tab", name="Investigation log", exact=True).click()
+        assert page.locator("#status").inner_text() != "Open a case first"
+        page.get_by_role("button", name=name, exact=True).click()
+        assert page.locator("#status").inner_text() == "Open a case first", name
+
+
+def test_actions_group_by_the_displayed_status_and_owner(page):
+    page.get_by_role("tab", name="Actions & tracking").click()
+    actions = page.get_by_role("tabpanel", name="Actions", exact=True)
+    actions.get_by_placeholder("New action — what has to be done?").fill("Review documentation")
+    actions.get_by_label("Action owner").select_option("client")
+    actions.get_by_role("button", name="New action…", exact=True).click()
+    actions.get_by_role("cell", name="Review documentation").wait_for()
+    group = actions.get_by_role("button", name="Group…", exact=True)
+
+    group.click()
+    dialog = page.locator("#table-group-modal")
+    dialog.get_by_label("Status", exact=True).check()
+    dialog.get_by_role("button", name="Apply grouping", exact=True).click()
+    assert actions.get_by_role("button", name="▸ Status · To do (1)", exact=True).is_visible()
+
+    group.click()
+    dialog.get_by_label("Status", exact=True).uncheck()
+    dialog.get_by_label("Owner", exact=True).check()
+    dialog.get_by_role("button", name="Apply grouping", exact=True).click()
+    assert actions.get_by_role("button", name="▸ Owner · Client (1)", exact=True).is_visible()
+
+
 def test_dark_rows_and_errors_keep_readable_contrast(page):
     page.locator('.toolbar [data-act="display-settings"]').click()
     page.locator("#palette-theme").select_option("dark")
@@ -193,12 +277,16 @@ def test_dark_rows_and_errors_keep_readable_contrast(page):
     layout = page.locator("#import-layout")
     assert layout.evaluate("node => getComputedStyle(node).colorScheme") == "dark"
     page.evaluate("say('Analysis file missing', true)")
+    _press(page, '.menubar .m[data-menu="view"]')
+    _press(page, '.menu.show [data-act="messages"]')
+    page.locator("#messages-modal.show").wait_for()
     ratios = page.evaluate(r"""() => {
       const luminance = (color) => color.match(/\d+/g).slice(0, 3).map(Number)
         .map(value => value / 255).map(value => value <= .04045
           ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
         .reduce((total, value, index) => total + value * [.2126, .7152, .0722][index], 0);
-      return ['#status', '#body .rowid'].map(selector => {
+      return ['#status', '#body .rowid', '#messages-list .message.bad .when',
+              '#messages-list .message.bad span:last-child'].map(selector => {
         const element = document.querySelector(selector);
         const foreground = luminance(getComputedStyle(element).color);
         let surface = element;
@@ -405,12 +493,28 @@ def test_every_shortcut_a_menu_announces_is_wired(page):
         page.wait_for_selector(result, timeout=5000)
         page.keyboard.press("Escape")
         page.wait_for_selector(".modal.show", state="detached", timeout=5000)
+
+    page.locator('#groupbar [data-act="group-column"]').click()
+    page.locator("#group-levels").get_by_role("checkbox", name="Host", exact=True).check()
+    page.locator('#group-modal [data-act="group-apply"]').click()
+    toggle = page.locator("#body .group-toggle").first
+    toggle.focus()
+    for act, combination, expanded in (
+        ("expand-groups", "Ctrl+M", "true"),
+        ("collapse-groups", "Ctrl+K", "false"),
+    ):
+        assert announced[act] == f"{combination} in grid"
+        page.keyboard.press(combination.replace("Ctrl", "Control"))
+        page.wait_for_selector(f'#body .group-toggle[aria-expanded="{expanded}"]')
+
     # Nothing is announced that no handler owns.
     assert set(announced) <= set(expected) | {
         "export-csv",
         "copy-row",
         "mark-selection",
         "case-save",
+        "expand-groups",
+        "collapse-groups",
     }, announced
 
 

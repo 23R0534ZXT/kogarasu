@@ -7,6 +7,8 @@ left, the marks, the notes, the order, the columns, the groups.
 Skipped without Playwright and a Chromium; never failed for lack of them.
 """
 
+import csv
+
 import httpx
 import pytest
 from _audit import (
@@ -23,6 +25,7 @@ from _audit import column_values as _column_values
 from _audit import context as _context
 from _audit import headers as _headers
 from _audit import import_more as _import_more
+from _browser import browser_page
 from conftest import make_case
 
 # -- Edit ------------------------------------------------------------------------------------
@@ -213,11 +216,11 @@ def test_grouping_orders_multiple_levels_and_shows_each_branch(page):
     levels.get_by_role("button", name="Move User up", exact=True).click()
     page.click('[data-act="group-apply"]')
     assert page.locator("#group-chips .gname").all_text_contents() == ["User", "Host"]
-    page.locator('#body tr[data-group="bob"]').click()
+    page.locator('#body tr[data-group="bob"]').locator(".group-focus").click()
     page.wait_for_function("document.querySelector('#head th:nth-child(3)').textContent === 'Host'")
     child = page.locator("#body tr[data-group]").first
     host = child.get_attribute("data-value")
-    child.click()
+    child.locator(".group-focus").click()
     page.wait_for_selector("#body tr[data-row]")
     assert set(_column_values(page, "User")) == {"bob"}
     assert set(_column_values(page, "Host")) == {host}
@@ -264,7 +267,7 @@ def test_dragging_the_bookmark_header_groups_rows_and_updates_when_a_mark_change
     assert marked.locator("td").last.inner_text() == "2"
     assert unmarked.locator("td").last.inner_text() == str(ROWS - 2)
 
-    marked.click()
+    marked.locator(".group-focus").click()
     page.locator("#body tr[data-row] .cb.marked").first.click()
     page.wait_for_function("document.querySelectorAll('#body tr[data-row]').length === 1")
     assert page.locator("#group-path").inner_text() == "Bookmark status: Marked"
@@ -1085,6 +1088,182 @@ def test_the_actions_leave_as_a_csv_in_english(page, tmp_path):
         assert french not in text, text[:300]
 
 
+def test_actions_csv_matches_the_scope_search_and_open_filters(server, tmp_path):
+    base = server[0]
+    current = make_case(server, "Current action case")
+    related = make_case(server, "Related action case")
+    other = make_case(server, "Separate action case")
+    for case_id, client_name, titles in (
+        (
+            current,
+            "Sample Client",
+            ["Scope audit: Review current file", "Scope audit: Collect note"],
+        ),
+        (
+            related,
+            "sample client",
+            ["Scope audit: Review related file", "Scope audit: Review completed file"],
+        ),
+        (other, "Separate Client", ["Scope audit: Review separate file"]),
+    ):
+        endpoint = f"{base}/api/cases/{case_id}"
+        httpx.put(f"{endpoint}/client", json={"client": {"name": client_name}}).raise_for_status()
+        for title in titles:
+            action = httpx.post(f"{endpoint}/actions", json={"title": title})
+            action.raise_for_status()
+            if title == "Scope audit: Review completed file":
+                action_id = action.json()["id"]
+                httpx.patch(
+                    f"{endpoint}/actions/{action_id}", json={"status": "done"}
+                ).raise_for_status()
+
+    with browser_page(base, "Current action case", wait_rows=False) as page:
+        page.get_by_role("tab", name="Actions & tracking").click()
+        action_rows = page.locator("#action-rows")
+        export = page.get_by_role("button", name="Export CSV", exact=True)
+        page.locator("#action-search").fill("scope audit:")
+        page.locator("#action-scope").select_option("all")
+        action_rows.get_by_text("Scope audit: Review separate file", exact=True).wait_for()
+        with page.expect_download() as download:
+            export.click()
+        saved = tmp_path / "library-actions.csv"
+        download.value.save_as(saved)
+        with saved.open(encoding="utf-8-sig", newline="") as stream:
+            library_rows = list(csv.DictReader(stream))
+        assert {row["case_id"] for row in library_rows} == {current, related, other}
+        assert {row["title"] for row in library_rows} == {
+            "Scope audit: Review current file",
+            "Scope audit: Collect note",
+            "Scope audit: Review related file",
+            "Scope audit: Review completed file",
+            "Scope audit: Review separate file",
+        }
+
+        page.locator("#action-scope").select_option("client")
+        action_rows.get_by_text("Scope audit: Review separate file", exact=True).wait_for(
+            state="hidden"
+        )
+        page.locator("#action-search").fill("scope audit: review")
+        page.locator("#action-open-only").check()
+        assert action_rows.locator("td[title]").all_text_contents() == [
+            "Scope audit: Review current file",
+            "Scope audit: Review related file",
+        ]
+
+        with page.expect_download() as download:
+            export.click()
+        saved = tmp_path / "client-actions.csv"
+        download.value.save_as(saved)
+        with saved.open(encoding="utf-8-sig", newline="") as stream:
+            client_rows = list(csv.DictReader(stream))
+        assert [row["title"] for row in client_rows] == [
+            "Scope audit: Review current file",
+            "Scope audit: Review related file",
+        ]
+        assert [(row["case_id"], row["case"], row["client"]) for row in client_rows] == [
+            (current, "Current action case", "Sample Client"),
+            (related, "Related action case", "sample client"),
+        ]
+
+
+@pytest.mark.parametrize("scope", ["all", "client"])
+def test_action_export_blocks_incomplete_aggregate_scope(server, scope):
+    base = server[0]
+    name = f"Release check {scope} open case"
+    current = make_case(server, name)
+    missing = make_case(server, f"Release check {scope} unavailable case")
+    for case_id in (current, missing):
+        endpoint = f"{base}/api/cases/{case_id}"
+        httpx.put(
+            f"{endpoint}/client", json={"client": {"name": "Release Client"}}
+        ).raise_for_status()
+        httpx.post(f"{endpoint}/actions", json={"title": "Review release notes"}).raise_for_status()
+
+    with browser_page(base, name, wait_rows=False) as page:
+        workspace_url = f"{base}/api/cases/{missing}/workspace"
+        page.route(workspace_url, lambda route: route.fulfill(status=503, body="Unavailable"))
+        page.get_by_role("tab", name="Actions & tracking").click()
+        page.locator("#action-rows").get_by_text("Review release notes", exact=True).wait_for()
+        page.locator("#action-scope").select_option(scope)
+        summary = page.locator("#action-summary")
+        summary.filter(has_text="1 case could not be read").wait_for(timeout=5000)
+
+        downloads = []
+        page.on("download", lambda item: downloads.append(item))
+        export = page.get_by_role("button", name="Export CSV", exact=True)
+        export.click()
+        assert "Refresh the action list before exporting" in page.locator("#status").inner_text()
+
+        page.locator("#action-scope").select_option("case")
+        summary.filter(has_text="the open case").wait_for()
+        assert "could not be read" not in summary.inner_text()
+        with page.expect_download() as download:
+            export.click()
+        assert download.value.failure() is None
+        assert len(downloads) == 1
+
+
+def test_cross_case_actions_modify_the_selected_portable_copy(server):
+    base = server[0]
+    original_name = "Action identity source case"
+    original = make_case(server, original_name)
+    endpoint = f"{base}/api/cases/{original}"
+    action = httpx.post(f"{endpoint}/actions", json={"title": "Review copied action"})
+    action_id = action.raise_for_status().json()["id"]
+    httpx.post(f"{endpoint}/package", json={}, timeout=30).raise_for_status()
+    archive = httpx.get(f"{endpoint}/package/download", timeout=30).raise_for_status().content
+    imported = (
+        httpx.post(
+            f"{base}/api/cases/import-package",
+            files={"file": ("action-copy.fireblade", archive, "application/octet-stream")},
+            timeout=30,
+        )
+        .raise_for_status()
+        .json()
+    )
+    copy_endpoint = f"{base}/api/cases/{imported['id']}"
+
+    def actions(case_url):
+        return httpx.get(f"{case_url}/workspace").raise_for_status().json()["actions"]
+
+    assert actions(copy_endpoint)[0]["id"] == action_id
+    with browser_page(base, original_name, wait_rows=False) as page:
+        page.get_by_role("tab", name="Actions & tracking").click()
+        page.locator("#action-scope").select_option("all")
+        rows = page.locator("#action-rows tr")
+        copy_row = rows.filter(has_text=imported["name"])
+        copy_row.get_by_role("cell", name="Review copied action", exact=True).wait_for()
+
+        with page.expect_response(
+            lambda response: response.request.method == "PATCH"
+            and response.url.endswith(f"/actions/{action_id}")
+        ):
+            copy_row.get_by_role("button", name="Done", exact=True).click()
+        assert actions(endpoint)[0]["status"] == "todo"
+        assert actions(copy_endpoint)[0]["status"] == "done"
+        copy_row.get_by_role("button", name="Reopen", exact=True).wait_for()
+
+        copy_row.get_by_role("cell", name="Review copied action", exact=True).click()
+        assert page.locator("#action-rows tr.sel").count() == 1
+        page.locator("#action-edit").click()
+        page.locator("#ae-title").fill("Review only the imported action")
+        page.locator("#ae-save").click()
+        edited = copy_row.get_by_role("cell", name="Review only the imported action", exact=True)
+        edited.wait_for()
+        assert actions(endpoint)[0]["title"] == "Review copied action"
+        assert actions(copy_endpoint)[0]["title"] == "Review only the imported action"
+
+        edited.dblclick()
+        assert page.locator("#ae-title").input_value() == "Review only the imported action"
+        page.locator("#action-modal").get_by_role("button", name="Cancel", exact=True).click()
+        edited.click()
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#action-delete").click()
+        edited.wait_for(state="hidden")
+        assert actions(copy_endpoint) == []
+        assert actions(endpoint)[0]["id"] == action_id
+
+
 def test_indicators_are_tracked_and_removed(page):
     page.click('.tabs .tab:text-is("Actions & tracking")')
     page.click('[data-sub="indicators"]')
@@ -1193,6 +1372,25 @@ def test_the_list_of_imports_is_exported(page, server, tmp_path):
     text = saved.read_text(encoding="utf-8-sig")
     assert "good.csv" in text and "junk.bin" in text and "notes.txt" in text
     assert "Aucun lecteur" not in text, "the reasons are in English"
+
+
+def test_the_imports_list_export_follows_the_active_filter(page, server, tmp_path):
+    _mixed_folder(page, server)
+    page.locator("#imports-rows tr", has_text="notes.txt").click()
+    page.click('[data-act="import-park"]')
+    page.select_option("#imports-status", "ignored")
+    page.locator("#imports-rows tr", has_text="notes.txt").wait_for()
+    page.fill("#imports-search", "notes.txt")
+
+    with page.expect_download() as downloaded:
+        page.click('[data-act="import-export-list"]')
+    target = tmp_path / "filtered-imports.csv"
+    downloaded.value.save_as(str(target))
+    with target.open(encoding="utf-8-sig", newline="") as stream:
+        exported = list(csv.DictReader(stream))
+    assert [(entry["path"].rsplit("/", 1)[-1], entry["parked"]) for entry in exported] == [
+        ("notes.txt", "yes")
+    ]
 
 
 def test_a_file_parked_from_the_report_leaves_the_list_and_is_found_under_parked(page, server):
@@ -1486,6 +1684,14 @@ def test_the_coverage_report_leaves_as_json_and_as_csv(page, tmp_path):
     import json
 
     command(page, "coverage-open")
+    dialog = page.get_by_role("dialog", name="Import verification and diagnostics")
+    dialog.wait_for()
+    dialog_box = dialog.bounding_box()
+    right = dialog_box["x"] + dialog_box["width"]
+    for label in ("Export JSON", "Export CSV"):
+        button = dialog.get_by_role("button", name=label).bounding_box()
+        assert button["x"] + button["width"] <= right, f"{label} is clipped by the dialog"
+
     page.click("#coverage-run")
     page.wait_for_function(
         "document.querySelector('.modal.show .dialog').innerText.length > 400", timeout=120000

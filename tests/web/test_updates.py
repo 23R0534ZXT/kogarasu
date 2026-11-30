@@ -26,7 +26,8 @@ def test_the_release_payload_is_reduced_to_what_a_banner_needs():
     assert release["name"].startswith("Kagarasu 0.9.0")
 
 
-def test_the_answer_is_cached_and_a_failure_keeps_the_last_good_one():
+def test_the_answer_is_cached_and_a_failure_keeps_the_last_good_one(monkeypatch):
+    monkeypatch.delenv("FIREBLADE_UPDATE_CHECK", raising=False)
     calls = []
 
     def fetch():
@@ -52,9 +53,12 @@ def test_the_answer_is_cached_and_a_failure_keeps_the_last_good_one():
     assert answer["error"] == "no network", "and says why, so nobody reads it as up to date"
 
 
-def test_same_version_is_not_an_update():
+def test_same_version_is_not_an_update(monkeypatch):
+    monkeypatch.delenv("FIREBLADE_UPDATE_CHECK", raising=False)
     checker = updates.Checker("0.9.0", "host", fetch=lambda: {"tag_name": "v0.9.0"})
-    assert checker.info()["available"] is False
+    info = checker.info()
+    assert info["latest"] == "0.9.0"
+    assert info["available"] is False
 
 
 def test_the_command_names_the_editions_own_image():

@@ -30,6 +30,37 @@ def _preview_card(page):
     return page.inner_text("#preview-body")
 
 
+def test_a_partial_disk_import_reports_the_affected_partition(empty_page, server):
+    from _audit import command
+
+    from tests.core.test_disk import fat_image, two_partition_image
+
+    folder = server[2]
+    volume = fat_image(folder / "disk-volume.img").read_bytes()
+    image = two_partition_image(folder / "partial-disk.raw", (volume, volume))
+    # Keep both FAT directories readable, but cut the second volume's log data.
+    with image.open("r+b") as stream:
+        stream.truncate(2048 * 512 + len(volume) + 35 * 512 + 40)
+
+    page = empty_page
+    pick_import_source(page, "disk-open")
+    page.fill("#disk-source", str(image))
+    page.select_option("#disk-kind", "image")
+    with page.expect_response(lambda response: response.url.endswith("/disk-jobs")) as started:
+        page.click("#disk-start")
+    assert started.value.ok, started.value.text()
+    page.wait_for_function(
+        "document.getElementById('status').innerText.startsWith('Disk analysed:')",
+        timeout=30000,
+    )
+    assert "1 analysis(es) added" in page.locator("#status").inner_text()
+    command(page, "messages")
+    error = page.locator("#messages-list .message.bad").filter(has_text="/VAR/LOG/AUTH.LOG")
+    assert error.count() == 1, "Messages must name the failed file"
+    assert "partition-2" in error.inner_text()
+    assert "Truncated copy: its size differs from the source" in error.inner_text()
+
+
 def test_a_path_on_the_server_is_previewed_then_imported(empty_page, server):
     page = empty_page
     source = _case_folder(page, server) / "served.csv"

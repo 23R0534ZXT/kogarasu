@@ -57,15 +57,23 @@ def test_a_case_is_created_saved_imported_renamed_and_erased(page, host):
     assert library.get_by_role("heading", name="Your case library is empty").is_visible()
     assert library.get_by_role("button", name="Import a portable case…").is_visible()
     assert library.get_by_role("button", name="Erase the case…").count() == 0
+    assert library.get_by_role("button", name="Group…", exact=True).count() == 0
     library.get_by_role("button", name="New case…").click()
     page.wait_for_selector("#case-modal.show")
+    dialog = page.get_by_role("dialog", name="New case")
+    dialog.get_by_role("textbox", name="Name").fill("   ")
+    dialog.get_by_role("button", name="Create").click()
+    assert dialog.get_by_role("alert").inner_text(timeout=1000) == "A name is required"
+    assert dialog.get_by_role("textbox", name="Name").evaluate("field => field.matches(':focus')")
     page.fill("#case-name", "Lifecycle")
+    assert not dialog.get_by_role("alert").is_visible()
     page.select_option("#case-environment", "linux")
     page.click("#case-confirm")
     # The new case opens at once, as in the desktop; the library still lists it.
     page.wait_for_function("document.getElementById('casecombo-label').innerText === 'Lifecycle'")
     page.click('.tabs .tab:text-is("Cases")')
     page.wait_for_selector('tr:has(td:text-is("Lifecycle"))')
+    assert library.get_by_role("button", name="Group…", exact=True).is_visible()
     assert len([p for p in root.iterdir() if p.is_dir() and len(p.name) == 32]) == 1
 
     # Saving is its own command: the menu entry keeps its name after the dialog was used.
@@ -105,6 +113,8 @@ def test_a_case_is_created_saved_imported_renamed_and_erased(page, host):
 
     # Rename --------------------------------------------------------------------------
     page.click('.tabs .tab:text-is("Cases")')
+    imported = library.get_by_role("row", name="Lifecycle", exact=False)
+    assert imported.get_by_role("cell").all_text_contents()[1:4] == ["1", "In progress", "1"]
     page.click('button[data-act="rename-case"]')
     page.wait_for_selector("#case-modal.show")
     assert "Save" in page.inner_text("#case-confirm")

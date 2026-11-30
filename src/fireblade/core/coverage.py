@@ -554,6 +554,11 @@ def audit(
                 or len(report.get("files", [])) > 200000
             ):
                 raise ValueError("Inventaire invalide ou supérieur à 200 000 entrées")
+            selected_sources = report.get("sources", [])
+            if not isinstance(selected_sources, list) or any(
+                not isinstance(path, str) for path in selected_sources
+            ):
+                raise ValueError("Chemins source de l’inventaire invalides")
             for entry in report.get("files", []):
                 if (
                     not isinstance(entry, dict)
@@ -600,17 +605,14 @@ def audit(
                 "Le périmètre collecté ou parsé peut être incomplet.",
             )
         inventory = {str(Path(e["path"]).absolute()) for e in entries if e.get("path")}
-        source_root = Path(report.get("source", ""))
-        if deep_checks and str(report.get("source", "")):
-            if not source_root.is_dir():
-                add(
-                    "Collecte",
-                    "warning",
-                    "source_missing",
-                    source_root,
-                    "Dossier de collecte source indisponible ; inventaire actuel non vérifiable.",
-                )
-            elif source_root.is_symlink():
+        # The common source path is only a display root for multi-source collections.
+        source_roots = selected_sources or [report.get("source", "")]
+        walked = 0
+        for source in dict.fromkeys(source_roots) if deep_checks else ():
+            source_root = Path(source)
+            if not source or str(source_root.absolute()) in inventory or source_root.is_file():
+                continue  # A selected file is checked through its own inventory entry.
+            if source_root.is_symlink():
                 add(
                     "Collecte",
                     "warning",
@@ -618,8 +620,15 @@ def audit(
                     source_root,
                     "Dossier source symbolique : inventaire non suivi.",
                 )
+            elif not source_root.is_dir():
+                add(
+                    "Collecte",
+                    "warning",
+                    "source_missing",
+                    source_root,
+                    "Dossier de collecte source indisponible ; inventaire actuel non vérifiable.",
+                )
             else:
-                walked = 0
                 stop_walk = False
 
                 def walk_error(exc):
@@ -673,6 +682,8 @@ def audit(
                             )
                     if stop_walk:
                         break
+                if stop_walk:
+                    break
         if not entries:
             add(
                 "Collecte",
@@ -1036,7 +1047,6 @@ def load_report(path):
         raise ValueError("Format de bilan invalide")
     if (
         not isinstance(report.get("sources"), list)
-        or len(report["sources"]) > 1000
         or not isinstance(report.get("findings"), list)
         or len(report["findings"]) > 22002
     ):

@@ -179,6 +179,131 @@ def test_each_map_draws_and_the_table_comes_back(findings):
     assert not page.errors, page.errors
 
 
+@pytest.mark.parametrize("view", ("clock", "heat", "chain"))
+def test_map_severity_counts_update_with_filters(findings, view):
+    page = findings
+    counts = page.locator("#finding-counts")
+    page.select_option("#finding-view", view)
+    assert "showing 5 of 5" in counts.inner_text()
+    page.locator("#finding-map").evaluate("""canvas => {
+        const context = canvas.getContext('2d');
+        const fillText = context.fillText.bind(context);
+        window.auditMapLabels = [];
+        context.fillText = (label, ...position) => {
+            window.auditMapLabels.push(label);
+            fillText(label, ...position);
+        };
+    }""")
+
+    page.select_option("#finding-level", "critical")
+    assert "showing 1 of 5" in counts.inner_text()
+    assert "high 0" in counts.inner_text()
+    labels = page.evaluate("window.auditMapLabels")
+    assert "grouped by level · 1 value(s)" in labels
+    if view == "clock":
+        assert "1 group(s) on the dial" in labels
+    if view == "heat":
+        assert "1 group(s), hour by hour" in labels
+
+    page.fill("#finding-search", "no fixture matches this")
+    assert "showing 0 of 5" in counts.inner_text()
+    assert "critical 0" in counts.inner_text()
+    assert (
+        page.locator("#finding-map").get_attribute("aria-label")
+        == "No finding matches this filter."
+    )
+
+
+def test_switching_map_groups_keeps_the_severity_footer_inside_the_panel(findings):
+    page = findings
+    footer = page.locator("#finding-severity")
+    panel = page.get_by_role("tabpanel", name="Hayabusa findings")
+    for view in ("clock", "heat", "chain"):
+        page.select_option("#finding-view", view)
+        for group in ("host", "title", "channel", "level"):
+            page.select_option("#finding-group", group)
+        footer_box = footer.bounding_box()
+        panel_box = panel.bounding_box()
+        assert footer_box["y"] + footer_box["height"] <= panel_box["y"] + panel_box["height"]
+
+
+def test_clock_view_handles_a_compact_desktop_pane(findings):
+    page = findings
+    page.set_viewport_size({"width": 800, "height": 400})
+    page.select_option("#finding-view", "clock")
+    assert page.locator("#finding-map").is_visible()
+    assert not page.errors, page.errors
+
+
+@pytest.mark.parametrize("task_status", ("done", "cancelled"))
+def test_stopping_detection_preserves_the_previous_findings(findings, task_status):
+    from playwright.sync_api import expect
+
+    page = findings
+    stopped = False
+    task = "**/api/tasks/detection-fixture"
+
+    def stop(route):
+        nonlocal stopped
+        stopped = True
+        route.fulfill(json={"stop_requested": True})
+
+    def progress(route):
+        route.fulfill(
+            json={
+                "status": task_status if stopped else "running",
+                "result": {
+                    "total": 0,
+                    "runs": [{"status": "cancelled", "summary": {"detections": 2}}],
+                },
+            }
+        )
+
+    page.route(
+        "**/api/cases/*/tasks", lambda route: route.fulfill(json={"job": "detection-fixture"})
+    )
+    page.route(task, progress)
+    page.route(task + "/cancel", stop)
+    with page.expect_response("**/api/cases/*/tasks"):
+        page.get_by_role("button", name="Run the detection").click()
+    page.get_by_role("dialog", name="Hayabusa").get_by_role("button", name="Stop").click()
+
+    expect(page.locator("#hayabusa-summary")).to_have_text("Detection stopped.")
+    expect(page.locator("#status")).to_have_text("Hayabusa: stopped")
+    assert _rows(page).count() == GROUPS
+
+
+def test_parser_error_remains_visible_with_the_previous_findings(findings):
+    from playwright.sync_api import expect
+
+    page = findings
+    page.route(
+        "**/api/cases/*/tasks", lambda route: route.fulfill(json={"job": "detection-fixture"})
+    )
+    page.route(
+        "**/api/tasks/detection-fixture",
+        lambda route: route.fulfill(
+            json={
+                "status": "done",
+                "result": {
+                    "total": 0,
+                    "runs": [
+                        {
+                            "collection": "import-reference",
+                            "status": "error",
+                            "error": "Hayabusa did not write a CSV",
+                        }
+                    ],
+                },
+            }
+        ),
+    )
+    page.get_by_role("button", name="Run the detection").click()
+    expect(page.locator("#hayabusa-summary")).to_contain_text("Hayabusa did not write a CSV")
+    expect(page.locator("#status")).to_have_text("Hayabusa: 1 collection(s) failed")
+    assert _rows(page).count() == GROUPS
+
+
 def _row_of(page, rule, host):
     return page.locator("#hayabusa-rows tr").filter(has_text=rule).filter(has_text=host)
 
@@ -233,6 +358,10 @@ def test_findings_are_reloaded_for_the_new_case(findings, server):
         "document.getElementById('finding-summary').innerText.includes('no finding yet')"
     )
     assert _rows(page).inner_text() == "No finding matches this filter."
+    page.select_option("#finding-view", "clock")
+    assert page.locator("#finding-map").get_attribute("aria-label") == (
+        "No finding to draw: run the detection first."
+    )
 
 
 def test_the_findings_table_retains_its_parent_group(findings):

@@ -21,6 +21,7 @@ import pytest
 from _browser import serving  # noqa: E402
 
 pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # noqa: E402
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 from fireblade.web import agency  # noqa: E402
@@ -196,8 +197,9 @@ def test_a_report_link_and_an_export_carry_the_case_prefix(page, driver):
     assert not page.failed, page.failed
 
 
+@pytest.mark.parametrize("follow_up", ["back", "refresh"])
 def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certificate(
-    page, driver
+    page, driver, follow_up
 ):
     base, live, identifier, tmp = driver
     page.click('.tabs .tab:text-is("Cases")')
@@ -211,6 +213,8 @@ def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certi
     page.wait_for_function(
         "document.getElementById('status').innerText.startsWith('Case erased')", timeout=60000
     )
+    expect(page.locator(f'#cases-body tr[data-case="{identifier}"]')).to_have_count(0)
+    assert not page.failed, page.failed
     assert not live.volumes.has(identifier), "the volume goes with the case"
     assert not (live.volumes.root / identifier).exists()
     certificates = list((tmp / "certificates").glob("*.html"))
@@ -223,6 +227,20 @@ def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certi
         else []
     )
     assert isinstance(calls, list)
+    if follow_up == "back":
+        page.locator("#workspace-back").click()
+        expect(page.get_by_role("tab", name="Analyses")).to_have_attribute("aria-selected", "true")
+        case_api = f"{base}/case/{identifier}/api/cases/{identifier}"
+        with (
+            pytest.raises(PlaywrightTimeoutError),
+            page.expect_request(lambda request: request.url.startswith(case_api), timeout=1000),
+        ):
+            page.keyboard.press("Alt+ArrowLeft")
+    else:
+        page.locator('.toolbar [data-act="refresh-cases"]').click()
+        expect(page).to_have_url(base + "/")
+        expect(page.get_by_role("heading", name="Case library")).to_be_visible()
+    assert not page.failed, page.failed
 
 
 def test_driver_library_discloses_erasure_controls_on_demand_at_compact_width(page, driver):
@@ -244,3 +262,52 @@ def test_driver_library_discloses_erasure_controls_on_demand_at_compact_width(pa
     assert page.get_by_label("Erasure method").bounding_box()["width"] >= 220
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert page.locator(".caseswrap").evaluate("el => el.scrollWidth <= el.clientWidth")
+
+
+def test_new_case_from_the_workspace_opens_in_its_own_driver_volume(page, driver):
+    base, live, original, _tmp = driver
+    expect(page.locator("#casecombo-label")).to_have_text("Container case")
+    page.locator('.menubar [data-menu="case"]').click()
+    page.locator('.menu.show [data-act="new-case"]').click()
+    expect(page.locator("#case-modal")).to_be_visible()
+    page.locator("#case-name").fill("Draft from case workspace")
+    page.locator("#case-description").fill("A separate forensic draft")
+    page.locator("#case-environment").select_option("linux")
+    page.locator("#case-confirm").click()
+    expect(page.locator("#casecombo-label")).to_have_text("Draft from case workspace")
+
+    catalogue = httpx.get(f"{base}/api/cases").json()["cases"]
+    assert {item["name"] for item in catalogue} == {"Container case", "Draft from case workspace"}
+    draft = next(item["id"] for item in catalogue if item["name"] == "Draft from case workspace")
+    assert draft != original
+    assert live.volumes.has(draft)
+    expect(page).to_have_url(f"{base}/case/{draft}/")
+    assert page.request.get(f"{base}/case/{draft}/api/cases/{draft}").json()["description"] == (
+        "A separate forensic draft"
+    )
+    for case_id in (original, draft):
+        scoped = httpx.get(f"{base}/case/{case_id}/api/cases").json()["cases"]
+        assert [item["id"] for item in scoped] == [case_id]
+
+
+def test_the_driver_explains_where_to_import_a_portable_case(page):
+    page.get_by_role("tab", name="Cases").click()
+    page.locator('.case-library-actions [data-act="import-portable"]').click()
+    expect(page.locator("#status")).to_contain_text("standalone Host")
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "body"),
+    [
+        ("", {"json": {"name": "Unexpected local case"}}),
+        ("/import-package", {"files": {"file": ("sample.fireblade", b"fixture")}}),
+        ("/{identifier}/archive", {"json": {}}),
+        ("/{identifier}/restore", {"json": {}}),
+    ],
+)
+def test_driver_rejects_case_lifecycle_requests_that_belong_in_a_library(driver, endpoint, body):
+    base, live, identifier, _tmp = driver
+    path = f"/api/cases{endpoint.format(identifier=identifier)}"
+    response = httpx.post(f"{base}/case/{identifier}{path}", **body)
+    assert response.status_code == 409, response.text
+    assert [item["id"] for item in live.cases()["cases"]] == [identifier]

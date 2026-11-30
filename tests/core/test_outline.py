@@ -160,3 +160,41 @@ def test_source_id_index_follows_derived_storage_and_can_be_disabled(tmp_path, b
         ).fetchall()
     finally:
         case.close()
+
+
+@pytest.mark.parametrize("footer_mode", ["hidden", "expanded", "always"])
+def test_mixed_outline_pages_match_visible_branches_with_nulls_and_footers(tmp_path, footer_mode):
+    from fireblade.core.outline import partial_outline_page
+
+    source = tmp_path / "source.csv"
+    source.write_text("First,Second\n,α\x1f\n,β\nxx,α\x1f\nxx,α\x1f\n")
+    case = Case(tmp_path / "case.timeline", threads=1)
+    try:
+        case.import_csv(source)
+        view = View(groups=[0, 1], group_footer_mode=footer_mode)
+        fully_open = case.outline_page(view)
+        for expanded, exceptions in [
+            (False, [(None,), (None, "α\x1f"), ("xx", "α\x1f")]),
+            (True, [("xx",), (None, "β")]),
+        ]:
+            expected = []
+            active = []
+            for record in fully_open:
+                if record["group"]:
+                    path = record["path"]
+                    active = [expanded != (path[:i] in exceptions) for i in range(1, len(path) + 1)]
+                    visible = all(active[:-1]) and (
+                        not record.get("footer") or active[-1] or footer_mode == "always"
+                    )
+                else:
+                    visible = all(active)
+                if visible:
+                    expected.append(record)
+            for offset in range(0, len(expected), 2):
+                records, total, returned = partial_outline_page(
+                    case, view, offset, 2, expanded, exceptions
+                )
+                assert records == expected[offset : offset + 2]
+                assert (returned, total) == (offset, len(expected))
+    finally:
+        case.close()

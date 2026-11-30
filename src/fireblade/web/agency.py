@@ -64,6 +64,10 @@ class DockerError(RuntimeError):
     """The docker command refused: its message is the answer, not a traceback."""
 
 
+class VolumeIsolationError(ValueError):
+    """A case volume cannot be safely opened or erased by the driver."""
+
+
 class Docker:
     """The docker CLI, run as a subprocess.
 
@@ -461,6 +465,25 @@ class Agency:
             name, description, environment, uid=self.case_uid, gid=self.case_gid
         )
 
+    def _require_single_case(self, identifier: str, action: str) -> None:
+        # A damaged or missing manifest does not make another case's files disposable.
+        host_path = self.host_volumes / identifier
+        try:
+            others = sorted(
+                entry.name
+                for entry in self.volumes.library(identifier).iterdir()
+                if entry.name != identifier and CASE_ID.fullmatch(entry.name)
+            )
+        except OSError as exc:
+            raise VolumeIsolationError(
+                f"{action} refused: could not verify case ownership at {host_path}."
+            ) from exc
+        if others:
+            raise VolumeIsolationError(
+                f"{action} refused: this volume also contains case(s) {', '.join(others)}. "
+                f"Preserve the volume at {host_path} and recover those cases before retrying."
+            )
+
     def open(self, identifier: str) -> CaseContainer:
         """The case's container, running and answering; created the first time it is needed."""
         if not self.volumes.has(identifier):
@@ -468,6 +491,7 @@ class Agency:
         with self.lock:
             gate = self.waiting.setdefault(identifier, threading.Lock())
         with gate:
+            self._require_single_case(identifier, "Opening")
             case = self.container(identifier)
             instance = case.inspect_owned(case.name)
             if instance and not case.follows(instance.image):
@@ -533,9 +557,11 @@ class Agency:
         if not CASE_ID.match(identifier or "") or not self.volumes.has(identifier):
             raise KeyError(identifier)
         library_root = self.volumes.library(identifier)
-        data = InvestigationLibrary(library_root).read(identifier)
+        library = InvestigationLibrary(library_root)
+        data = library.read(identifier)
         if (payload.get("confirmation") or "").strip() != (data.get("name") or ""):
             raise ValueError("The case name does not match; nothing was destroyed.")
+        self._require_single_case(identifier, "Erasure")
         from fireblade.web.incident_documents import destruction_writer
 
         certificate = self.certificates / (
@@ -793,7 +819,12 @@ def create_app(
     @app.post("/api/cases/{identifier}/destroy")
     async def destroy(identifier: str, payload: dict | None = None):
         # The case client posts JSON; the driver's own page posts a form (see /destroy/).
-        return await asyncio.to_thread(agency.destroy, identifier, payload or {})
+        try:
+            return await asyncio.to_thread(agency.destroy, identifier, payload or {})
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Unknown case.") from exc
+        except (ValueError, OSError, DockerError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/new")
     async def create_form(request: Request):
@@ -832,7 +863,16 @@ def create_app(
         """The case container serves its own application; the driver only prefixes it."""
         if not agency.volumes.has(identifier):
             raise HTTPException(status_code=404, detail="Unknown case.")
-        if request.method == "POST" and path.strip("/") == f"api/cases/{identifier}/destroy":
+        case_path = path.strip("/")
+        if request.method == "POST" and (
+            case_path in {"api/cases", "api/cases/import-package"}
+            or re.fullmatch(r"api/cases/[^/]+/(archive|restore)", case_path)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Create cases in the driver library. Portable import and case storage archives are available in standalone Host.",
+            )
+        if request.method == "POST" and case_path == f"api/cases/{identifier}/destroy":
             # The client's Erase button reaches the case through the prefix: the case
             # cannot destroy its own container, so the driver does it, and the
             # certificate is written outside the volume.
@@ -842,16 +882,15 @@ def create_app(
                     payload = await request.json() or {}
                 except ValueError:
                     payload = {}
-            try:
-                return JSONResponse(await asyncio.to_thread(agency.destroy, identifier, payload))
-            except KeyError as exc:
-                raise HTTPException(status_code=404, detail="Unknown case.") from exc
-            except (ValueError, OSError, DockerError) as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            return JSONResponse(await destroy(identifier, payload))
         try:
             case = await asyncio.to_thread(agency.open, identifier)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Unknown case.") from exc
+        except VolumeIsolationError as exc:
+            if not case_path and request.method == "GET":
+                return RedirectResponse("/?error=" + quote(str(exc)), status_code=303)
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except DockerError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         headers = [

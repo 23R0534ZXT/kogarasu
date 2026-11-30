@@ -5,13 +5,14 @@ graph is checked against the rows it names: the row an evidence item points at m
 alert the claim is about.
 """
 
+import json
 import time
 
 import httpx
 import pytest
 from _audit import status  # noqa: F401 - keeps the audit hook of the other browser tests
 from conftest import make_case
-from test_browser_findings import ALERTS, _alerts_text
+from test_browser_findings import ALERTS, HEADER, _alerts_text
 
 
 @pytest.fixture()
@@ -25,7 +26,15 @@ def graph(server, request):
     name = "Graph " + request.node.name[:40]
     identifier = make_case(server, name)
     source = evidence / identifier / "Alertes Hayabusa.csv"
-    source.write_text(_alerts_text(), encoding="utf-8-sig")
+    alerts = _alerts_text()
+    if getattr(request, "param", None) == "dense":
+        alerts = HEADER + "".join(
+            f"2026-11-02T10:00:00Z,Rule {technique},high,PC-{host},Security,4624,"
+            f"Credential Access,T{1000 + technique},Evidence\n"
+            for host in range(5)
+            for technique in range(5)
+        )
+    source.write_text(alerts, encoding="utf-8-sig")
     job = httpx.post(
         f"{base}/api/cases/{identifier}/import-jobs",
         data={"source": str(source), "organization": "files"},
@@ -52,6 +61,79 @@ def graph(server, request):
 
 def _card(page, text):
     return page.locator("#graph-nodes > .gnode", has_text=text).first
+
+
+def test_findings_and_graph_open_their_own_collection_rows(server):
+    from _browser import browser_page
+    from playwright.sync_api import expect
+
+    from fireblade.core.engine import Case
+    from fireblade.core.investigations import InvestigationLibrary
+    from fireblade.core.models import AnalysisSnapshot, View
+
+    base, root, _evidence = server
+    name = "Findings with separate collection sources"
+    identifier = make_case(server, name)
+    catalog = InvestigationLibrary(root)
+    folder = catalog.folder(identifier)
+    snapshots = []
+    for key, event in (("import-a", "104"), ("import-b", "7040")):
+        collection = folder / "collections" / key
+        run = collection / "results" / "hayabusa-run"
+        run.mkdir(parents=True)
+        csv = run / "Alertes Hayabusa.csv"
+        csv.write_text(
+            HEADER
+            + f"2026-11-02T10:00:00Z,Same Rule,high,PC-1,System,{event},Stealth,T1070.001,fixture\n",
+            encoding="utf-8",
+        )
+        case = Case(collection / "analyses" / f"{key}.timeline")
+        try:
+            case.import_csv(csv)
+            snapshots.append(AnalysisSnapshot(str(case.path), dict(case.info), View(), b""))
+        finally:
+            case.close()
+        receipt = {
+            "detection": {
+                "status": "complete",
+                "outputs": [{"csv": str(csv), "analysis": str(case.path)}],
+            }
+        }
+        (collection / "collection.json").write_text(json.dumps(receipt), encoding="utf-8")
+    catalog.save(identifier, snapshots, 0, [], None, catalog.read(identifier)["revision"])
+
+    with browser_page(base, name) as page:
+        page.get_by_role("tab", name="Hayabusa findings").click()
+        findings = page.locator("#hayabusa-rows tr")
+        expect(findings).to_have_count(2)
+        findings.filter(has_text="7040").get_by_role("button", name="Mark").click()
+        expect(page.locator("#status")).to_contain_text("1 alert(s) marked")
+        path = f"{base}/api/cases/{identifier}/analyses"
+        assert not httpx.get(f"{path}/0/bookmarks", timeout=30).json()["bookmarks"]
+        assert httpx.get(f"{path}/1/bookmarks", timeout=30).json()["bookmarks"][0]["row_id"] == 1
+        findings.filter(has_text="104").get_by_role("button", name="Show").click()
+        expect(page.locator("#status")).to_contain_text("1 alert(s) of this rule")
+        expect(page.locator("#body")).to_contain_text("104")
+
+        page.get_by_role("tab", name="Attack graph").click()
+        _card(page, "PC-1").click()
+        evidence = page.locator("#graph-evidence .gitem").filter(has_text="7040")
+        evidence.get_by_role("button", name="row 1").click()
+        expect(evidence.locator(".gline")).to_contain_text("7040")
+        evidence.get_by_role("button", name="Show in the grid").click()
+        expect(page.locator("#status")).to_contain_text("1 alert(s) of this rule")
+        expect(page.locator("#body")).to_contain_text("7040")
+
+        page.get_by_role("tab", name="Hayabusa findings").click()
+        findings.filter(has_text="104").get_by_role("button", name="Show").click()
+        expect(page.locator("#body")).to_contain_text("104")
+        page.locator("#close-analysis").click()
+        expect(page.locator("#body")).to_contain_text("7040")
+        page.get_by_role("tab", name="Hayabusa findings").click()
+        expect(findings.filter(has_text="104").get_by_role("button", name="Show")).to_be_disabled()
+        findings.filter(has_text="7040").get_by_role("button", name="Show").click()
+        expect(page.locator("#status")).to_contain_text("1 alert(s) of this rule")
+        expect(page.locator("#body")).to_contain_text("7040")
 
 
 def test_nothing_is_open_until_a_card_or_a_link_is_asked_about(graph):
@@ -120,6 +202,28 @@ def test_a_link_opens_the_alerts_it_rests_on(graph):
     assert "→" in panel.locator("h3").inner_text()
     assert "link" in panel.inner_text().lower()
     assert page.locator('#graph-evidence [data-act="graph-line"]').count() >= 1
+
+
+@pytest.mark.parametrize("graph", ["ordinary", "dense"], indirect=True)
+def test_each_link_badge_center_opens_its_own_evidence(graph):
+    page = graph
+    for badge in page.locator("#graph-edges .gpill").all():
+        badge.scroll_into_view_if_needed()
+        box = badge.locator("rect").bounding_box()
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        assert "selected" in badge.get_attribute("class"), badge.get_attribute("data-edge")
+        page.locator('#graph-evidence [data-act="graph-close"]').click()
+
+
+def test_recentre_restores_the_graph_summary_after_zooming(graph):
+    page = graph
+    summary = page.locator("#graph-summary")
+    original = summary.inner_text()
+    assert "node(s)" in original
+    page.get_by_role("button", name="−", exact=True).click()
+    assert "Zoom" in summary.inner_text()
+    page.get_by_role("button", name="Recentre").click()
+    assert summary.inner_text() == original
 
 
 def test_the_selection_lights_its_links_and_dims_the_rest(graph):

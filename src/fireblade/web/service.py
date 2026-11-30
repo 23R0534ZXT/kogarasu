@@ -30,6 +30,7 @@ from datetime import UTC, date, datetime, time
 from functools import lru_cache, wraps
 from pathlib import Path
 
+import duckdb
 from pytz import all_timezones_set
 
 from fireblade.core.collection import Collection, ToolPack, atomic_json, settle_empty_runs
@@ -597,24 +598,25 @@ class Library:
         from fireblade.core.findings import Group
 
         try:
-            found, _incidents = self.findings(identifier)
+            found, _incidents, source = self._read_findings(identifier)
+            if source["label"] or source["receipts"]:
+                return found, {
+                    "analysis": source["index"],
+                    "label": source["label"],
+                    "rows": source["count"],
+                    "file": "",
+                }
         except (ServiceError, ValueError, OSError, KeyError):
-            found = []
-        debug = dict(getattr(self, "_findings_debug", {}) or {})
-        if found and debug.get("index") is not None:
-            return list(found), {
-                "analysis": debug.get("index"),
-                "label": debug.get("label") or "Hayabusa alerts",
-                "rows": debug.get("count") or 0,
-                "file": "",
-            }
+            pass
         groups = {}
         shown = ""
-        for csv_path in sorted(
-            (folder / "collections").glob("import-*/results/hayabusa-*/hayabusa.csv")
-        ):
+        for collection in sorted((folder / "collections").glob("import-*")):
+            try:
+                csv_path = self.detection_sources(identifier, collection.name)
+            except (ServiceError, OSError, ValueError):
+                continue
             shown = csv_path.name
-            with csv_path.open(encoding="utf-8", errors="replace", newline="") as stream:
+            with csv_path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
                 reader = csv.DictReader(stream)
                 for line, record in enumerate(reader, start=1):
                     host = (record.get("Computer") or "").strip()
@@ -739,26 +741,17 @@ class Library:
             analysis_index = None
             try:
                 self._merge_session(identifier, entry / "collection.fireblade-session")
+                recorded = (detection.get("outputs") or [None])[0]
                 alerts = detection.get("analysis") or (
-                    (detection.get("outputs") or [{}])[0].get("analysis")
+                    recorded.get("analysis") if isinstance(recorded, dict) else None
                 )
                 analysis_index = self._analysis_index_of(identifier, alerts or "")
             except (OSError, ValueError, ServiceError):
                 analysis_index = None
             rows = []
-            outputs = [
-                Path(str(item))
-                for item in (detection.get("outputs") or [])
-                if Path(str(item)).is_file()
-            ]
-            if not outputs:
-                # The run writes its CSV beside its inputs; the detection record
-                # only names it when the caller asked for per-file outputs.
-                outputs = sorted((entry / "results").glob("hayabusa-*/hayabusa.csv"))
+            outputs = self._detection_csvs(entry, detection)
             for path in outputs:
-                if not path.is_file():
-                    continue
-                with path.open(encoding="utf-8", errors="replace", newline="") as stream:
+                with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
                     for record in csv.DictReader(stream):
                         rows.append(
                             {
@@ -792,19 +785,17 @@ class Library:
                 seen.add(key)
                 unique.append(row)
             rows = unique
-            outputs = [
-                dict(item) for item in (detection.get("outputs") or []) if isinstance(item, dict)
-            ]
             results.append(
                 {
                     "collection": entry.name,
                     "status": detection.get("status"),
                     "summary": detection.get("summary") or {},
+                    "error": _english(detection.get("error")) if detection.get("error") else "",
                     "warnings": (detection.get("warnings") or [])[:20],
                     "findings": rows[:2000],
                     "total": len(rows),
                     "analysis": analysis_index,
-                    "sources": str(outputs[0].get("csv") or "") if outputs else "",
+                    "sources": str(outputs[0]) if outputs else "",
                 }
             )
         if not results:
@@ -1003,18 +994,61 @@ class Library:
                     }
         raise ServiceError("The source event of this alert is not in any open analysis.")
 
+    @staticmethod
+    def _detection_csvs(folder: Path, detection: dict) -> list[Path]:
+        """Resolve the recorded run's outputs within its possibly relocated collection."""
+        outputs = []
+        for item in detection.get("outputs") or []:
+            reference = item.get("csv") if isinstance(item, dict) else item
+            if not reference:
+                continue
+            source = Path(str(reference).replace("\\", "/"))
+            path = folder / "results" / source.parent.name / source.name
+            if path.is_file() and path.resolve().is_relative_to(folder.resolve()):
+                outputs.append(path)
+        return outputs
+
+    @staticmethod
+    def _completed_detection(report: dict) -> dict | None:
+        """An interrupted attempt does not supersede a completed alert document."""
+        detection = report.get("detection")
+        if detection is None or detection.get("status") not in ("running", "error", "cancelled"):
+            return detection
+        for document in reversed(report.get("documents") or []):
+            source = (document.get("source") or {}).get("path") or ""
+            csv_path = Path(str(source).replace("\\", "/"))
+            if (
+                csv_path.parent.name.startswith("hayabusa-")
+                and csv_path.name == "Alertes Hayabusa.csv"
+            ):
+                return {"outputs": [{"csv": source, "analysis": document.get("path")}]}
+        return {}
+
     def detection_sources(self, identifier: str, collection: str) -> Path:
         """The alert CSV a detection run wrote, for the analyst to take away."""
         folder = self.library.folder(identifier) / "collections" / Path(str(collection)).name
         if not folder.is_dir():
             raise ServiceError("This collection does not exist in the case.")
-        for pattern in (
-            "results/hayabusa-*/Alertes Hayabusa.csv",
-            "results/hayabusa-*/hayabusa.csv",
-        ):
-            for path in sorted(folder.glob(pattern)):
-                if path.is_file():
-                    return path
+        report = folder / "collection.json"
+        detection = (
+            self._completed_detection(json.loads(report.read_text(encoding="utf-8")))
+            if report.is_file()
+            else None
+        )
+        if detection is not None:
+            outputs = self._detection_csvs(folder, detection)
+            if outputs:
+                return outputs[0]
+        else:
+            legacy = []
+            for run in (folder / "results").glob("hayabusa-*"):
+                for name in ("Alertes Hayabusa.csv", "hayabusa.csv"):
+                    path = run / name
+                    if path.is_file():
+                        legacy.append(path)
+                        break
+            if legacy:
+                return max(legacy, key=lambda path: path.stat().st_mtime_ns)
         raise ServiceError("This collection carries no Hayabusa output.")
 
     # -- archive and release -----------------------------------------------
@@ -2645,26 +2679,9 @@ class Library:
         return {
             "revision": data.get("revision"),
             "client": {"name": data["client"].get("name") or ""},
+            "action_columns": list(self.ACTION_COLUMNS),
             "actions": [
-                {
-                    key: item.get(key)
-                    for key in (
-                        "id",
-                        "title",
-                        "detail",
-                        "owner",
-                        "status",
-                        "priority",
-                        "type",
-                        "intervenant",
-                        "date",
-                        "due",
-                        "machine",
-                        "reference",
-                        "tags",
-                        "closed",
-                    )
-                }
+                {key: item.get(key) for key in self.ACTION_COLUMNS}
                 for item in data.get("actions", [])
             ],
             "entities": [
@@ -3418,97 +3435,156 @@ class Library:
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
-    @_case_operation
-    def findings(self, identifier: str) -> tuple[list, list]:
-        """The grouped findings of the case's latest detection run, as the desktop groups them."""
+    def _finding_sources(self, folder: Path) -> tuple[bool, list]:
+        """Resolve the current alert outputs of each collection against this case's files."""
+        sources = []
+        recorded = False
+        for receipt in sorted((folder / "collections").glob("import-*/collection.json")):
+            try:
+                detection = self._completed_detection(
+                    json.loads(receipt.read_text(encoding="utf-8"))
+                )
+            except (OSError, ValueError):
+                continue
+            if detection is None:
+                continue
+            recorded = True
+            collection = receipt.parent
+            outputs = detection.get("outputs") or ([{}] if detection.get("analysis") else [])
+            for position, item in enumerate(outputs):
+                analysis = item.get("analysis") if isinstance(item, dict) else None
+                if position == 0 and not analysis:
+                    analysis = detection.get("analysis")
+                db = None
+                if analysis:
+                    name = Path(str(analysis).replace("\\", "/")).name
+                    candidate = (collection / "analyses" / name).resolve()
+                    if candidate.is_relative_to(collection.resolve()) and candidate.is_file():
+                        db = candidate
+                csv_paths = self._detection_csvs(collection, {"outputs": [item]})
+                csv_path = csv_paths[0] if csv_paths else None
+                if db or csv_path:
+                    sources.append((db, csv_path, collection.name))
+        return recorded, sources
+
+    def _legacy_finding_entry(self, identifier: str, entries: list[dict]) -> dict | None:
+        # Standalone or older imported alerts have no collection receipt.
+        for entry in reversed(entries):
+            if "hayabusa" in str(entry.get("source") or "").casefold():
+                return entry
+        with self._lock:
+            for key in [item for item in self._open if item[0] == identifier]:
+                with suppress(KeyError, OSError, ValueError):
+                    self._open.pop(key).close()
+        for entry in reversed(entries):
+            if any(name.casefold() == "ruletitle" for name in self._headers_of(entry["path"])):
+                return entry
+        return None
+
+    @staticmethod
+    def _group_finding_analysis(case: Case) -> tuple[list, int, str]:
         from fireblade.core.findings import group_alerts, group_alerts_sql
 
-        self._findings_debug = {}
-        self._findings_error = ""
-        # The candidate is any analysis that carries the Hayabusa columns: the name of
-        # the file says nothing once it has been imported under another one.
-        entries = [item for item in self._analyses(self.library.read(identifier)) if item["found"]]
-        alerts = [
-            entry
-            for entry in reversed(entries)
-            if "hayabusa" in str(entry.get("source") or "").casefold()
-        ]
-        # A detection run that found nothing writes an empty alert file: the newest
-        # one is not necessarily the one that carries findings.
-        chosen = next(
-            (entry for entry in alerts if self._rows_of(identifier, entry["index"]) > 0), None
-        )
-        if chosen is None:
-            chosen = alerts[0] if alerts else None
-        if chosen is None:
-            # No name says it: the columns do — but they can only be read once the
-            # grid's own handles on these files are closed (DuckDB refuses a second
-            # connection with another configuration).
-            with self._lock:
-                for open_key in [item for item in self._open if item[0] == identifier]:
-                    try:
-                        self._open.pop(open_key).close()
-                    except (KeyError, OSError, ValueError):
-                        pass
-            for entry in reversed(entries):
-                headers = self._headers_of(entry["path"])
-                if any(name.casefold() == "ruletitle" for name in headers):
-                    chosen = entry
-                    break
-        if chosen is None:
-            return [], []
-        entry = chosen
-        case = self._case_for(identifier, entry["index"])
-        self._findings_error = ""
-        self._findings_debug = {"index": entry["index"], "label": entry.get("label")}
         with case.lock, case.operation():
+            count = int(case.count(View()))
             try:
-                self._findings_debug["headers"] = len(case.headers)
-                self._findings_debug["count"] = int(case.count(View()))
-                return group_alerts_sql(case)
+                groups, _ = group_alerts_sql(case)
+                return groups, count, ""
             except (ValueError, KeyError, OSError) as exc:
-                self._findings_error = f"{type(exc).__name__}: {exc}"[:200]
+                error = f"{type(exc).__name__}: {exc}"[:200]
                 rows = []
-                offset = 0
-                while True:
-                    page = case.page(View(), offset=offset, limit=2000)
-                    if not page:
-                        break
-                    headers = list(case.headers)
-                    for row in page:
-                        rows.append(
-                            {
-                                "__row_id": row[0],
-                                **{
-                                    name: row[position + 1] for position, name in enumerate(headers)
-                                },
-                            }
-                        )
-                    offset += len(page)
-                return group_alerts(rows)
+                for offset in range(0, count, 2000):
+                    for row in case.page(View(), offset=offset, limit=2000):
+                        rows.append(dict(zip(("__row_id", *case.headers), row)))
+                groups, _ = group_alerts(rows)
+                for group in groups:
+                    group.samples = [rows[index]["__row_id"] for index in group.samples]
+                return groups, count, error
 
     @_case_operation
-    def _rows_of(self, identifier: str, index: int) -> int:
-        try:
-            case = self._case_for(identifier, index)
-            with case.lock:
-                return int(case.count(View()))
-        except (ServiceError, ValueError, OSError, KeyError):
-            return 0
+    def _read_findings(self, identifier: str) -> tuple[list, list, dict]:
+        from fireblade.core.findings import INCIDENT_WINDOW_SECONDS, _incidents, group_alerts
+
+        folder = self.library.folder(identifier)
+        entries = [
+            entry for entry in self._analyses(self.library.read(identifier)) if entry["found"]
+        ]
+        opened = {Path(entry["path"]).resolve(): entry for entry in entries}
+        recorded, sources = self._finding_sources(folder)
+        if not recorded:
+            legacy = self._legacy_finding_entry(identifier, entries)
+            if legacy:
+                sources = [(Path(legacy["path"]).resolve(), None, "")]
+
+        groups, origins, errors = [], [], []
+        for db, csv_path, collection in sources:
+            entry = opened.get(db)
+            if entry is None and csv_path is not None:
+                entry = next(
+                    (entry for entry in entries if Path(entry["source"]).resolve() == csv_path),
+                    None,
+                )
+            index = entry["index"] if entry else None
+            label = entry["label"] if entry else f"Hayabusa alerts ({collection})"
+            if entry:
+                found, count, error = self._group_finding_analysis(
+                    self._case_for(identifier, index, entry)
+                )
+            elif db is not None:
+                with closing(Case(db, settings=self._settings(), read_only=True)) as case:
+                    found, count, error = self._group_finding_analysis(case)
+            else:
+                with csv_path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
+                    rows = list(csv.DictReader(stream))
+                found, _ = group_alerts(rows)
+                for group in found:
+                    group.samples = [sample + 1 for sample in group.samples]
+                count, error = len(rows), ""
+            if error:
+                errors.append(error)
+            for group in found:
+                group.analysis, group.source = index, label
+            groups.extend(found)
+            origins.append((index, label, count))
+
+        groups.sort(key=lambda group: (group.span(), -group.severity, group.title.casefold()))
+        index, label, count = (
+            origins[0]
+            if len(origins) == 1
+            else (
+                None,
+                f"Hayabusa alerts from {len(origins)} sources" if origins else "",
+                sum(origin[2] for origin in origins),
+            )
+        )
+        source = {
+            "index": index,
+            "label": label,
+            "count": count,
+            "receipts": recorded,
+            "error": "; ".join(errors),
+        }
+        return groups, _incidents(groups, INCIDENT_WINDOW_SECONDS), source
+
+    def findings(self, identifier: str) -> tuple[list, list]:
+        """The grouped findings from the latest completed run of each collection."""
+        groups, incidents, _source = self._read_findings(identifier)
+        return groups, incidents
 
     def findings_view(self, identifier: str) -> dict:
-        """The grouped findings, shaped for the window, with what they were read from."""
-        groups, incidents = self.findings(identifier)
-        debug = dict(getattr(self, "_findings_debug", {}))
+        """The grouped findings with the analysis that owns each finding's rows."""
+        groups, incidents, source = self._read_findings(identifier)
         return {
-            "groups": [group.as_dict() for group in groups],
+            "groups": [
+                dict(group.as_dict(), analysis=group.analysis, source=group.source)
+                for group in groups
+            ],
             "incidents": [item.as_dict() for item in incidents],
             "count": len(groups),
-            "source": debug.get("label") or "",
-            # where the alerts of these findings sit in the case: Show and Mark act there
-            "analysis": debug.get("index"),
-            "debug": debug,
-            "error": getattr(self, "_findings_error", ""),
+            "source": source["label"],
+            "analysis": source["index"],
+            "debug": {key: source[key] for key in ("index", "label", "count")},
+            "error": source["error"],
         }
 
     def report_file(self, identifier: str, name: str) -> Path:
@@ -3880,6 +3956,17 @@ class Library:
         snapshots = self._snapshots(identifier)
         if not snapshots:
             raise ServiceError("This case has no analysis to check yet.")
+        collections = []
+        folder = self.library.folder(identifier)
+        inventories = [
+            *folder.glob("collections/*/collection.json"),
+            *folder.glob("Disks/*/collection/collection.json"),
+        ]
+        for inventory in sorted(inventories):
+            try:
+                collections.append(json.loads(inventory.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                collections.append(None)  # The coverage audit reports an invalid inventory.
         # DuckDB refuses a second connection with another configuration: the grid keeps the
         # analyses it shows open, and the timeline keeps its index open, so both are closed
         # first (they reopen on the next request). Without it the audit reports an error on an
@@ -3898,6 +3985,7 @@ class Library:
         reader = WorkspaceReader(snapshots)
         report = coverage_core.audit(
             reader,
+            collections=collections,
             verify_hashes=bool(verify_hashes),
             expected=expected,
             expected_tools=list(expected_tools) if expected_tools else None,
@@ -4636,13 +4724,14 @@ class Library:
         chosen = next((name for name in sheets if name == chosen), None)
         if chosen is None:
             raise ServiceError(f"No sheet is named {sheet!r} in {path.name}.")
+        display_label = label or f"{path.stem} — {chosen}"
         output = folder / "collections" / ("table-" + uuid.uuid4().hex)
         analysis = output / "analyses" / (uuid.uuid4().hex + ".duckdb")
         analysis.parent.mkdir(parents=True, exist_ok=True)
         try:
             case = Case(analysis)
             try:
-                case.import_excel(path, chosen)
+                case.import_excel(path, chosen, label=display_label)
                 info = dict(case.info)
                 headers = list(case.headers)
                 rows = int(case.count(View()))
@@ -4650,9 +4739,7 @@ class Library:
                 case.close()
             snapshot = AnalysisSnapshot(
                 path=str(analysis),
-                source_info=dict(
-                    info, path=str(path), sheet=chosen, label=label or f"{path.stem} — {chosen}"
-                ),
+                source_info=info,
                 view=View(),
                 header_state=b"",
             )
@@ -4671,7 +4758,7 @@ class Library:
             "sheet": chosen,
             "headers": len(headers),
             "rows": rows,
-            "label": label or f"{path.stem} — {chosen}",
+            "label": display_label,
         }
 
     # What an import needs on disk, against the size of what is read: the analyses are DuckDB
@@ -5779,9 +5866,16 @@ class Library:
                     _first, merged = self._merge_session(
                         identifier, workspace / "collection" / "collection.fireblade-session"
                     )
+                disk = collection.report.get("disk") or {}
+                errors = []
+                for item in disk.get("errors", []):
+                    location = item["partition"]
+                    if item["path"]:
+                        location += " " + item["path"]
+                    errors.append(f"{location}: {_english_disk_message(item['reason'])}")
                 with self._lock:
                     job["result"] = {
-                        "disk": collection.report.get("disk") or {},
+                        "disk": {**disk, "errors": errors},
                         "analyses_added": merged,
                         "workspace": str(workspace),
                     }
@@ -5794,8 +5888,8 @@ class Library:
             except Exception as exc:  # noqa: BLE001 — the job reports its own failure
                 with self._lock:
                     job["status"] = "error"
-                    job["error"] = str(exc)
-                    job["message"] = str(exc)
+                    job["error"] = _english_disk_message(str(exc))
+                    job["message"] = job["error"]
             finally:
                 with self._lock:
                     job["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
@@ -6597,6 +6691,7 @@ class Library:
         position: int | None = None,
         event_column: int | None = None,
         event_value: str = "",
+        branches: list[list[str | None]] | None = None,
     ) -> dict:
         case = self._case_for(identifier, index)
         view = self._view_from(
@@ -6633,11 +6728,19 @@ class Library:
         limit = max(1, min(int(limit), 1000))
         offset = max(0, int(offset))
         depth = tuple(path or ())
+        if branches is not None and any(
+            not 1 <= len(branch) <= len(view.groups) for branch in branches
+        ):
+            raise ServiceError("Invalid grouping branch.")
         outline = None
         outline_total = None
         located_row = None
         with case.lock:
             if event_column is not None:
+                # An exact event jump from a partial tree focuses its branch, even
+                # when that branch is collapsed or beyond the current page.
+                if branches:
+                    expanded = False
                 if position is not None:
                     raise ServiceError("Choose a position or an event identifier.")
                 try:
@@ -6659,16 +6762,26 @@ class Library:
             total = case.count(view)
             if position is not None and not view.groups and position > total:
                 raise ServiceError("That position is beyond the current view.")
-            if expanded and view.groups:
+            if branches is not None and view.groups and not depth and event_column is None:
+                from fireblade.core.outline import partial_outline_page
+
+                limit = min(limit, case.settings.page_size)
+                try:
+                    records, outline_total, offset = partial_outline_page(
+                        case, view, offset, limit, expanded, branches
+                    )
+                except (RuntimeError, ValueError, duckdb.Error) as exc:
+                    raise ServiceError(str(exc)) from exc
+            elif expanded and view.groups:
                 limit = min(limit, case.settings.page_size)
                 records = case.outline_page(view, offset=offset, limit=limit)
-                page = [record["values"] for record in records if not record["group"]]
-                outline = [json_value(record) if record["group"] else None for record in records]
                 outline_total = case.db.execute(
                     'SELECT count(*) FROM "__fireblade_outline"'
                 ).fetchone()[0]
+            if outline_total is not None:
+                page = [record["values"] for record in records if not record["group"]]
+                outline = [json_value(record) if record["group"] else None for record in records]
             else:
-                page = case.page(view, path=depth, offset=offset, limit=limit)
                 from fireblade.core.summaries import group_expression
 
                 page_total = total
@@ -6682,6 +6795,8 @@ class Library:
                         page_total = case.db.execute(
                             f"SELECT {count} FROM events{where}", args
                         ).fetchone()[0]
+                    offset = min(offset, max(0, (page_total - 1) // limit * limit))
+                page = case.page(view, path=depth, offset=offset, limit=limit)
             if position is not None and position > (
                 outline_total if outline is not None else page_total
             ):
@@ -6712,12 +6827,16 @@ class Library:
 
             for row in rows:
                 for column in timestamps:
-                    position = int(column) + 1
-                    if position < len(row) and isinstance(row[position], str) and row[position]:
-                        row[position] = (
-                            format_timestamp(row[position], date_pattern)
+                    cell_index = int(column) + 1
+                    if (
+                        cell_index < len(row)
+                        and isinstance(row[cell_index], str)
+                        and row[cell_index]
+                    ):
+                        row[cell_index] = (
+                            format_timestamp(row[cell_index], date_pattern)
                             if date_format == "custom"
-                            else display_timestamp(row[position], date_format)
+                            else display_timestamp(row[cell_index], date_format)
                         )
         labels = META_COLUMNS + column_labels(case)
         if not grouped and "/results/organisation-" in str(entry.get("source") or "").replace(

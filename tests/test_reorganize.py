@@ -41,6 +41,49 @@ def test_a_case_is_laid_out_per_file_per_artifact_and_as_one_grid_and_back(tmp_p
     library.close()
 
 
+@pytest.mark.parametrize(
+    ("layout", "column_threshold"), [("artifacts", 3000), ("combined", 3000), ("combined", 1)]
+)
+def test_derived_columns_do_not_block_rebuilding_from_source_fields(
+    tmp_path, monkeypatch, layout, column_threshold
+):
+    from fireblade.core import collection_organization
+
+    monkeypatch.setattr(collection_organization, "MAX_COLUMNS", column_threshold)
+    source = tmp_path / "sources"
+    source.mkdir()
+    (source / "first.csv").write_text("User,ID\nalice,001\n")
+    (source / "second.csv").write_text("User,ID\nbob,002\n")
+    root = tmp_path / "cases"
+    root.mkdir()
+    identifier = InvestigationLibrary(root).create("Computed fields", "", "windows")["id"]
+    library = Library(root)
+    try:
+        library.import_source(identifier, source, organization="files")
+        library.add_derived(
+            identifier,
+            0,
+            {"name": "Display User", "operation": "expression", "expression": "upper([User])"},
+        )
+        original = library.rows(identifier, 0)
+        derived = original["columns"].index("Display User")
+        value = original["rows"][0][derived]
+
+        assert library.reorganize(identifier, layout)["collections"] == 1
+        merged = library.rows(identifier, 0)
+        assert "Display User" not in merged["columns"]
+        assert sorted(row[merged["columns"].index("ID")] for row in merged["rows"]) == [
+            "001",
+            "002",
+        ]
+
+        assert library.reorganize(identifier, "files")["collections"] == 1
+        restored = library.rows(identifier, 0)
+        assert restored["rows"][0][restored["columns"].index("Display User")] == value
+    finally:
+        library.close()
+
+
 @pytest.mark.parametrize("column_threshold", [3000, 1])
 def test_annotations_follow_the_source_record_across_all_layouts(
     tmp_path, monkeypatch, column_threshold

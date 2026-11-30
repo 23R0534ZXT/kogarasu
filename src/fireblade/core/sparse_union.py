@@ -172,7 +172,7 @@ def organize_sparse(collection, sources):
                         raise ValueError("A source analysis has inconsistent row identifiers")
                     projection = sorted(
                         (positions[key], source.column(i))
-                        for i, key in enumerate(column_keys(source.headers))
+                        for i, key in enumerate(column_keys(source.info["headers"]))
                     )
                     keys = ",".join(str(i) for i, _column in projection)
                     values = ",".join(column for _i, column in projection)

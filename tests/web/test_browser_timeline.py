@@ -106,6 +106,56 @@ def test_switching_views_clears_the_timeline_count(timeline):
     assert not page.locator("#status").inner_text().startswith("Timeline:")
 
 
+def test_the_selected_timeline_row_status_identifies_its_source(timeline):
+    page = timeline
+    row = page.locator('#timeline-rows [data-tl-source="0"][data-tl-row="1"]')
+    row.click()
+    assert page.locator("#timeline-info-extra").inner_text() == "Row 1 · events.csv"
+
+    before_refresh = row.element_handle()
+    page.uncheck("#timeline-undated")
+    page.wait_for_function("row => !row.isConnected", arg=before_refresh)
+    assert "sel" in row.get_attribute("class").split()
+    assert page.locator("#timeline-info-extra").inner_text() == "Row 1 · events.csv"
+
+
+def test_timeline_selection_disambiguates_sources_with_the_same_basename(server):
+    import time
+
+    import httpx
+    from _browser import browser_page
+
+    base, _root, evidence = server
+    name = "Timeline duplicate source names"
+    identifier = make_case(server, name)
+    paths = []
+    for number, host in enumerate(("host-a", "host-b"), 1):
+        source = evidence / identifier / host / "events.csv"
+        source.parent.mkdir()
+        source.write_text(f"Time,Host\n2026-11-0{number}T10:00:00Z,{host}\n", encoding="utf-8")
+        paths.append(source)
+        started = httpx.post(
+            f"{base}/api/cases/{identifier}/import-jobs",
+            data={"source": str(source), "organization": "files"},
+        ).raise_for_status()
+        job = started.json()["job"]
+        for _ in range(150):
+            result = httpx.get(f"{base}/api/import-jobs/{job}").raise_for_status().json()
+            if result["status"] == "complete":
+                break
+            time.sleep(0.2)
+        else:
+            pytest.fail("The test source did not complete import")
+    with browser_page(base, name) as page:
+        page.get_by_role("tab", name="Timeline & correlations").click()
+        page.locator("#timeline-build").click()
+        rows = page.locator("#timeline-rows tr[data-tl-row]")
+        rows.nth(1).wait_for()
+        for index, source in enumerate(paths):
+            rows.nth(index).click()
+            assert page.locator("#timeline-info-extra").inner_text() == f"Row 1 · {source}"
+
+
 def test_a_duration_narrows_the_window_and_back_returns_to_the_one_before(timeline):
     page = timeline
     page.uncheck("#timeline-undated")  # the desktop starts with the undated rows included

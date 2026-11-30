@@ -208,7 +208,7 @@ def organize(collection):
                 if not known:
                     case = Case(document["path"], settings=collection.settings, read_only=True)
                     try:
-                        known = list(case.headers)
+                        known = case.info["headers"]
                     finally:
                         case.close()
                 for key in column_keys(known):
@@ -245,11 +245,14 @@ def organize(collection):
                     with collection._case_lock:
                         collection._active_case = case
                     try:
-                        projection = [positions[key] for key in column_keys(case.headers)]
+                        # The union schema comes from the source fields. Profile and
+                        # user-derived columns remain available in the original analysis.
+                        source_headers = case.info["headers"]
+                        projection = [positions[key] for key in column_keys(source_headers)]
                         with case.operation():
                             cursor = case.db.execute(
                                 "SELECT "
-                                + ",".join(case.column(i) for i in range(len(case.headers)))
+                                + ",".join(case.column(i) for i in range(len(source_headers)))
                                 + " FROM events ORDER BY __row_id"
                             )
                             while rows := cursor.fetchmany(

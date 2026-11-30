@@ -203,7 +203,7 @@ def export_package(
                     # checkpointed database directly, without a second disk copy.
                     case = Case(document.path, settings=settings)
                     try:
-                        if case.info != document.source_info:
+                        if not case.matches_source_info(document.source_info):
                             raise ValueError("Analyse remplacée : " + document.path)
                         case.db.execute("CHECKPOINT")
                         info = copy.deepcopy(case.info)
@@ -223,7 +223,7 @@ def export_package(
                     case = Case(document.path, settings=settings) if own else active_case
                     try:
                         with case.operation():
-                            if case.info != document.source_info:
+                            if not case.matches_source_info(document.source_info):
                                 raise ValueError("Analyse remplacée : " + document.path)
                             # Copy through DuckDB: Windows locks prevent reading the
                             # live database with Python's file API, even after CHECKPOINT.

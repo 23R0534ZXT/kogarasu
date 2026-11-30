@@ -21,7 +21,8 @@ def test_rejected_session_save_reports_error_and_keeps_previous_file(qt_applicat
     document.view.search = "a" * MAX_SESSION_BYTES
     try:
         window.save_session(target)
-        assert len(errors) == 1 and "4 Mo" in str(errors[0])
+        assert len(errors) == 1 and isinstance(errors[0], ValueError)
+        assert "memory budget" in str(errors[0])
         assert target.read_bytes() == before
         assert read_session(target)[0][0].view.search == ""
         assert window.statusBar().currentMessage() == "Avant la sauvegarde"

@@ -146,7 +146,7 @@ def test_grouping_by_a_column_lists_its_values_and_drills_down(page):
     page.click('#group-modal [data-act="group-apply"]')
     page.wait_for_selector("#body tr[data-group]")
     assert page.locator("#body tr[data-group]").count() >= 5
-    page.locator("#body tr[data-group]").first.click()
+    page.locator("#body tr[data-group] .group-focus").first.click()
     page.wait_for_selector("#body tr[data-row]")
 
 

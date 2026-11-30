@@ -112,6 +112,17 @@ class Case:
             self.info = {}
             self.derived = []
 
+    def matches_source_info(self, source_info):
+        """A legacy Host workbook could store its display label only in the session."""
+        if (
+            self.info.get("format") in ("xlsx", "xlsm", "xls")
+            and "label" not in self.info
+            and isinstance(source_info, dict)
+            and "label" in source_info
+        ):
+            source_info = {key: value for key, value in source_info.items() if key != "label"}
+        return self.info == source_info
+
     @property
     def expression_functions(self):
         return self._saved_function_types | {
@@ -270,8 +281,11 @@ class Case:
     ):
         return self._import_table(source, delimiter, encoding, progress, provenance=provenance)
 
-    def import_excel(self, source, sheet, progress=lambda _: None):
-        return self._import_table(source, ",", "utf-8", progress, sheet=sheet)
+    def import_excel(self, source, sheet, progress=lambda _: None, *, label=None):
+        provenance = {"label": label} if label is not None else None
+        return self._import_table(
+            source, ",", "utf-8", progress, sheet=sheet, provenance=provenance
+        )
 
     def _import_table(self, source, delimiter, encoding, progress, sheet=None, provenance=None):
         source = Path(source).resolve()
