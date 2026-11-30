@@ -7,6 +7,23 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.15.2] — 2026-11-30
+
+- Jump to a result position or an exact event identifier within the current analysis view.
+- Copy links to original records from Analyses, Timeline and search results. Links follow
+  the source record when the collection layout changes.
+- Track investigative hypotheses with supporting and contradictory observations, checks
+  and a verdict in the case workspace.
+- Preview a client report with selected values masked or pseudonymized, then export the
+  reviewed HTML or PDF.
+
+- Honour Stop on Excel imports until the worksheet is ready to join the case.
+- Resume an interrupted file or folder collection from Imports after restarting Host.
+- Choose an IANA time zone for timestamps without an explicit offset, and see the
+  original value beside its converted time in the timeline.
+- Use Resume investigation to return to the last analysis and see open observations
+  and import diagnostics. Page through search matches within each analysis.
+
 ## [0.15.1] — 2026-11-28
 
 - Corrected the spelling to Kogarasu in the Host interface, repository and deployment guides.

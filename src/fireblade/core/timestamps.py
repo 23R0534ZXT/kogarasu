@@ -27,10 +27,11 @@ def display_timestamp(value, mode="source"):
     return date + " " + clock + ("." + fraction if fraction else "") + zone
 
 
-def timestamp_key(column):
+def timestamp_key(column, instant=None):
     """UTC nanosecond order key, including dates outside TIMESTAMP_NS's range."""
+    instant = instant or f"try_cast({column} AS TIMESTAMPTZ)"
     return (
-        f"cast(epoch_us(try_cast({column} AS TIMESTAMPTZ)) AS HUGEINT)*1000 + "
+        f"cast(epoch_us({instant}) AS HUGEINT)*1000 + "
         f"try_cast(right(rpad(regexp_extract({column}, '\\.([0-9]+)',1),9,'0'),3) AS HUGEINT)"
     )
 

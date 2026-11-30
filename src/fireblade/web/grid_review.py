@@ -164,6 +164,47 @@ def record_keys(library, folder, case, row_ids):
     return result
 
 
+def locate_event(case, view, path, column, value, *, expanded=False):
+    """Resolve an exact identifier and its position in the grid's current ordering."""
+    from fireblade.core.outline import build_outline
+    from fireblade.core.summaries import group_expression
+
+    if not 0 <= column < len(case.headers) or not value or len(value) > 1024:
+        raise ValueError("Choose an identifier column and enter its exact value.")
+    where, args = case.where(view, () if expanded else path)
+    grouping = [group_expression(case, view, field) for field in view.groups]
+    columns = ", ".join(["__row_id", *grouping])
+    predicate = f"CAST({case.column(column)} AS VARCHAR) = ?"
+    with case.operation():
+        matches = case.db.execute(
+            f"SELECT {columns} FROM events{where}"
+            + (" AND " if where else " WHERE ")
+            + predicate
+            + " LIMIT 2",
+            [*args, value],
+        ).fetchall()
+        if not matches:
+            raise ValueError("No matching event in the current view.")
+        if len(matches) > 1:
+            raise ValueError(
+                "Several events match. Narrow the filters or choose a unique identifier."
+            )
+        row, *branch = matches[0]
+        if expanded:
+            build_outline(case, view)
+            position = case.db.execute(
+                'SELECT position FROM "__fireblade_outline" WHERE row_id = ?', [row]
+            ).fetchone()[0]
+            return position, row, ()
+        where, args = case.where(view, branch)
+        position = case.db.execute(
+            f"SELECT position FROM (SELECT __row_id, row_number() OVER ({case.order(view)}) "
+            f"AS position FROM events{where}) WHERE __row_id = ?",
+            [*args, row],
+        ).fetchone()[0]
+    return position, row, tuple(branch)
+
+
 def marks(library, folder, case, row_ids):
     if not ws.path_of(folder).is_file():
         return {}

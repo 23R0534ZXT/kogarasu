@@ -772,3 +772,19 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #pane-tabs .ptab.active { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .column-values { width: 15px; height: 16px; }
 .column-values::after { content: ""; display: block; width: 5px; height: 5px; transform: rotate(45deg); border-right: 1px solid; border-bottom: 1px solid; }
+
+.timeline-source-zone { width: 11rem; }
+#timeline-rows td:first-child small { display: block; color: inherit; opacity: .78; }
+#resume-investigation[hidden], #imports-resumable[hidden] { display: none; }
+#resume-observations, #resume-files { display: grid; gap: .3rem; justify-items: start; }
+
+#grid-go-column-row[hidden], #evidence-link-value[hidden] { display: none; }
+#evidence-link-value { flex: 1; min-width: 12rem; }
+
+.hypothesis-section { margin: .6rem 0; }
+#hypotheses-list { padding-inline-start: 1.5rem; }
+#hypotheses-list li { margin-block: .35rem; }
+#hypothesis-observation { max-width: 100%; }
+
+#client-preview-frame { width: 100%; height: min(50vh, 35rem); border: 1px solid var(--border); background: white; margin-top: .5rem; }
+#client-preview-frame[hidden] { display: none; }

@@ -89,7 +89,9 @@ for the Compose configuration, mounts and release tags.
    the current case, across the same client or across the library. Export the incident
    intake form (DOCX), six-sheet follow-up workbook (XLSX), or editable investigation
    report (DOCX). For a read-only deliverable, generate an investigation or client
-   report as HTML or PDF.
+   report as HTML or PDF. In **Investigation log → Hypotheses…**, link observations
+   for and against a question and track pending checks. For client reports, preview
+   selected values masked or pseudonymized before exporting.
 5. **Close or hand off the case.** **Close case** leaves the case available in the library.
    For handoff, export a portable case with verified hashes. To remove a case,
    **Quick erase** deletes its files. The DoD modes overwrite
@@ -110,22 +112,31 @@ and notes follow their source records when the layout changes.
   save the layout for the artifact family. Use **Hide empty** for columns that contain no
   values or **Hidden columns** to restore individual fields. The button in each column
   header lists values and counts for checkbox filtering. **Continuous scroll** loads bounded
-  row windows as you scroll. Wide grids also load columns as they enter view.
+  row windows as you scroll. Use **Go to…** for a position in the current view or
+  an exact event identifier. Wide grids also load columns as they enter view.
 - **RECmd.** Use **RECmd…** next to **Group…** to sort by category, group by category,
   rule and hive, or review results by collected file. Row details distinguish the hive
   read by RECmd from the imported export and show the batch name when identifiable.
 - **Search and navigation.** In **Analyses**, choose **This grid**, **In this case** or
   **Across cases** before searching. Case results show matching fields and link to the
-  source row. **Across cases** is available in the single-container deployment.
+  source row. Page through an analysis's matches with **Previous** and **Next**.
+  **Copy evidence link** opens the original record even after a layout change.
+  **Across cases** is available in the single-container deployment.
   **Back** restores the previous workspace view. Grouped views retain a path back to
   their parent groups. Press **Ctrl+K** to find a command by name or shortcut, use the
   arrow keys to select a result and press **Enter** to run it.
 - **Timeline.** The UTC chart legend lets you toggle individual data sources. Shortcut (LNK)
   details distinguish the timestamps of the shortcut file from target metadata embedded in
   it. Choose **Use in timeline** next to the timestamp that fits the question you are investigating.
+  For timestamps without an offset, choose the source's time zone, such as `Europe/Paris`.
+  The timeline shows the original timestamp and the assumed zone beside its UTC value.
+  The browser remembers the time zone for that analysis in the open case.
 
 Background jobs expose progress, parser messages and a Stop control where cancellation is
-supported. See [Host status and verified coverage](docs/host/STATUS.md).
+supported. After a restart, open **Imports** and select **Resume import** to continue an
+interrupted file or folder collection. Keep its original source accessible to Host. For an
+open case, **Resume investigation** brings together the last analysis opened in this browser,
+open observations and import diagnostics. See [Host status and verified coverage](docs/host/STATUS.md).
 
 ## Import source and resources
 

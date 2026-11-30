@@ -875,6 +875,7 @@ EN = {
     "Français": "French",
     "Fuseau des dates sans décalage": "Time zone for dates without an offset",
     "Fuseau_UTC_supposé": "Assumed_UTC_time_zone",
+    "Fuseau_source_supposé": "Assumed_source_timezone",
     "Galerie de thèmes": "Theme gallery",
     "Garde les lignes qui ne correspondent pas à ce groupe.": "Keeps the rows that do not match this group.",
     "Glissez les en-têtes pour réordonner ; clic droit pour les options. Ordre et largeurs mémorisés par artefact.": "Drag the headers to reorder; right-click for options. Order and widths remembered per artifact.",
