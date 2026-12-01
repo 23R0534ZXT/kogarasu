@@ -1,6 +1,8 @@
-# [![Kogarasu Host · 小烏丸 — Watch the 11:45 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
+# [![Kogarasu Host · 小烏丸 — Watch the 11:45 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-[Watch the demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4) · [Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
+[Watch the full demo (11:45)](https://23r0534zxt.github.io/kogarasu/demo/) · [Download MP4](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4) · [Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
+
+[![30-second Kogarasu preview showing an evidence import, row tagging and Timeline](https://23r0534zxt.github.io/kogarasu/demo/preview.gif)](https://23r0534zxt.github.io/kogarasu/demo/)
 
 [![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
 [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
