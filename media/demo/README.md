@@ -1,11 +1,11 @@
 # Kogarasu Host product demo
 
-The Remotion project renders a 2-minute, 25-second video at 1920 × 1080 and 30 fps. The
+The Remotion project renders an 11-minute, 45-second walkthrough at 1920 × 1080 and 30 fps. The
 screen captures in `public/` show a synthetic Northwind investigation in Kogarasu
 Host 0.16.1. The Hayabusa scene uses the public DeepBlueCLI training log pinned in
 the repository's [forensic toolchain manifest](../../config/forensic-toolchain.json).
 The soundtrack is an original instrumental synthesized by
-`score.py`. The Japanese title uses a three-character subset of Noto Serif JP.
+`score.py` and `guide_score.py`. The Japanese title uses a three-character subset of Noto Serif JP.
 Its SIL Open Font License is included alongside the font.
 
 With Node.js 22 or later, install dependencies and open Remotion Studio.

@@ -91,7 +91,7 @@ function Texture({accent = '#60322d'}: {accent?: string}) {
   );
 }
 
-function Emblem({size, style}: {size: number; style?: CSSProperties}) {
+export function Emblem({size, style}: {size: number; style?: CSSProperties}) {
   return (
     <div aria-hidden="true" style={{
       position: 'absolute', width: size, height: size, borderRadius: '50%',
@@ -113,7 +113,7 @@ function Emblem({size, style}: {size: number; style?: CSSProperties}) {
   );
 }
 
-function Label({children, style}: {children: ReactNode; style?: CSSProperties}) {
+export function Label({children, style}: {children: ReactNode; style?: CSSProperties}) {
   return <div style={{font: '500 22px/1.2 var(--mono)', letterSpacing: '.12em', textTransform: 'uppercase', ...style}}>{children}</div>;
 }
 
@@ -140,14 +140,14 @@ export function Poster() {
         <div style={{color: color.ivory, font: '600 33px/1.2 var(--body)', maxWidth: 705, marginBottom: 52}}>
           Follow the evidence from first import to final report.
         </div>
-        <Action>Watch the 2:25 walkthrough</Action>
+        <Action>Watch the 11:45 walkthrough</Action>
         <Label style={{marginTop: 40, fontSize: 18, color: color.paper}}>Host v0.16.1</Label>
       </div>
     </AbsoluteFill>
   );
 }
 
-function Stage({children, accent}: {children: ReactNode; accent?: string}) {
+export function Stage({children, accent}: {children: ReactNode; accent?: string}) {
   return (
     <AbsoluteFill style={{color: color.ivory, fontFamily: 'var(--body)'}}>
       <Texture accent={accent} />
@@ -236,7 +236,7 @@ function Walkthrough({shot, seconds, chapter}: {shot: Shot; seconds: number; cha
   );
 }
 
-function Outro() {
+export function Outro() {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const enter = interpolate(frame, [0, .68 * fps], [0, 1], blend);
@@ -264,11 +264,11 @@ function Outro() {
   );
 }
 
-export function Demo() {
+export function Demo({soundtrack = true}: {soundtrack?: boolean}) {
   const {fps} = useVideoConfig();
   return (
     <AbsoluteFill style={{background: color.ink}}>
-      <Audio src={staticFile('score.mp3')} />
+      {soundtrack && <Audio src={staticFile('score.mp3')} />}
       <Sequence durationInFrames={7 * fps} premountFor={fps}><Intro /></Sequence>
       <Sequence from={7 * fps} durationInFrames={11 * fps} premountFor={fps}><Walkthrough shot={intake} seconds={11} chapter={1} /></Sequence>
       <Sequence from={18 * fps} durationInFrames={12 * fps} premountFor={fps}><Walkthrough shot={tags} seconds={12} chapter={2} /></Sequence>

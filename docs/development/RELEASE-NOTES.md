@@ -1,6 +1,6 @@
 # Kogarasu 0.16.1 — Evidence review and client reporting
 
-The 2:25 walkthrough uses synthetic case evidence and templates, with English
+The 11:45 walkthrough uses synthetic case evidence and templates, with English
 on-screen captions. [Download the Kogarasu Host demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
 
 ## Arrange the workspace
@@ -20,12 +20,23 @@ and supported epoch formats. Choose the source time zone for timestamps that
 lack an offset. Click a chart bar to inspect the events in that interval, then
 open an event to select its source row in Analyses.
 
+The Timeline separates source and clock settings from the chart and the event grid.
+Scroll continuously through events, search their columns, sort the list, or group
+records and inspect the underlying rows. IOC hunting matches open directly in Analyses.
+
+In **Attack graph → Evidence correlations**, pivot by host, account, address, hash or
+observation. Inspect the records behind observed relationships and use the time
+window to review explicitly marked candidates on the same host.
+
 Use the quick-mark column or **Tag this row…** to record observations. Customize
 mark colours and row highlighting, group by **Row tags** to see counts, and open
 tagged observations in the attack graph. Use **Source** beside a suggested field
 to inspect the supporting record. Original record references and source SHA-256
 fingerprints follow the evidence through grid layout changes and portable case
 transfers and appear in reports where available.
+
+Bookmarks save rows for review. Row and cell notes record commentary. Adding a
+bookmark preserves an existing note.
 
 ## Import and organize collections
 

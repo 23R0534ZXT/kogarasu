@@ -9,6 +9,10 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.1] — 2026-12-01
 
+- Use **Open in Analyses** on an IOC match to inspect the exact evidence row.
+- Explore observed evidence and timeline candidates in **Attack graph → Evidence correlations**.
+- Filter and sort Timeline events by column, group them and scroll through the results.
+- Use tags to classify observations, bookmarks to save rows and notes to record commentary.
 - Start a prefilled client report draft from the case. Edit sections and tables in
   Kogarasu, save your work, reopen it later, and export in HTML, Word or PDF.
 

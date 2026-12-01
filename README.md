@@ -1,4 +1,4 @@
-# [![Kogarasu Host · 小烏丸 — Watch the 2:25 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
+# [![Kogarasu Host · 小烏丸 — Watch the 11:45 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
 
 [Watch the demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4) · [Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
 
@@ -141,7 +141,8 @@ returns them to one grid. Row marks and notes follow their source records across
 - **Workspace.** Open **View → Workspace…** to move or hide the artifact tree and row
   details, display the timeline beside Analyses, or choose a theme.
 - **Timeline.** Click a bar to see its time range and events. Open an event to select its
-  source row in Analyses. The UTC chart legend lets you toggle sources. Shortcut (LNK)
+  source row in Analyses. The event grid scrolls continuously and supports column searches,
+  sorting and grouping. The UTC chart legend lets you toggle sources. Shortcut (LNK)
   details distinguish the timestamps of the shortcut file from target metadata embedded in
   it. Choose **Use in timeline** next to the timestamp that fits the question you are investigating.
   For timestamps without an offset, choose the source's time zone, such as `Europe/Paris`.
