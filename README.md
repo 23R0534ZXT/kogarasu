@@ -334,7 +334,9 @@ bug, or contribute a reader improvement, test or documentation change.
 
 ## Discord community
 
-Get help with Kogarasu, report bugs, share your DFIR workflows, and meet other contributors.
+**Build Kogarasu together.** Bring a bug you’ve hit, a DFIR workflow you want to improve, or a change you’d like to build. Team up with other contributors to reproduce issues, test fixes on sample data, and review pull requests. Early feedback helps us turn ideas into improvements faster.
+
+New to the project? You can start by trying a sample case and sharing what worked or where you got stuck.
 
 **[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)**
 
