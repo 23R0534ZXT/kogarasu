@@ -19,6 +19,14 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 ![Import a collection, tag and group evidence, and follow the Timeline in Kogarasu Host](https://23r0534zxt.github.io/kogarasu/demo/workflow-preview-full-frame.gif)
 
+## Discord community
+
+**Build Kogarasu together.** Bring a bug you’ve hit, a DFIR workflow you want to improve, or a change you’d like to build. Team up with other contributors to reproduce issues, test fixes on sample data, and review pull requests. Early feedback helps us turn ideas into improvements faster.
+
+New to the project? You can start by trying a sample case and sharing what worked or where you got stuck.
+
+**[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)**
+
 ## Quick start
 
 Kogarasu Host runs in Docker on **Windows, Linux and macOS**, with the interface in your browser.
@@ -332,13 +340,6 @@ the download against the SHA-256 in the release notes. See the [Desktop document
 bug, or contribute a reader improvement, test or documentation change.
 [Contributing guide](CONTRIBUTING.md) · [Open issues](https://github.com/23R0534ZXT/kogarasu/issues)
 
-## Discord community
-
-**Build Kogarasu together.** Bring a bug you’ve hit, a DFIR workflow you want to improve, or a change you’d like to build. Team up with other contributors to reproduce issues, test fixes on sample data, and review pull requests. Early feedback helps us turn ideas into improvements faster.
-
-New to the project? You can start by trying a sample case and sharing what worked or where you got stuck.
-
-**[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)**
 
 ## Repository
 
