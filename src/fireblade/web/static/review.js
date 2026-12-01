@@ -720,11 +720,13 @@ const defaultQuickMarks = [
   { code: "L", label: "Low" }, { code: "FP", label: "False positive" },
 ];
 const markRequests = new Set();
-const ROW_MARK_HELP = "Click to cycle row tags. Shift-click to toggle a bookmark.";
+const ROW_MARK_HELP = "Click to cycle quick observation tags. Shift-click to toggle the bookmark.";
+const BOOKMARK_HELP = "Click to toggle the bookmark for this row.";
 const defaultTagColours = { row: "#ffeb8a", letter: "#252011" };
 
-function rowMarkLabel(id, quick, bookmark) {
-  return [`Mark row ${id}`, quick?.label, bookmark && "bookmarked"].filter(Boolean).join(", ");
+function rowMarkLabel(id, quick, bookmark, quickTagCount) {
+  const action = quickTagCount ? "Quick tag for" : "Toggle bookmark for";
+  return [`${action} row ${id}`, quick?.label, bookmark && "bookmarked"].filter(Boolean).join(", ");
 }
 
 function quickMarks() {
@@ -787,9 +789,8 @@ function openQuickMarks() {
 
 async function cycleRowMark(id, bookmark) {
   const marks = quickMarks(), quick = state.payload?.row_marks?.[id];
-  if (bookmark || (!quick && (!marks.length || state.bookmarks.has(String(id))))) {
-    const current = state.bookmarks.get(String(id)) || "";
-    await toggleBookmark(id, current ? "" : "bookmarked");
+  if (bookmark || !marks.length) {
+    await markSelection(!state.bookmarks.has(String(id)), [id]);
     return;
   }
   const caseId = state.openCase?.id, analysis = state.analysis;
@@ -849,37 +850,73 @@ function timelineGroupLabel(field, value, payload) {
   return groupPathValue(value);
 }
 
+function renderTimelineGroupBar() {
+  const { levels } = timelineGrouping;
+  $("timeline-group").classList.toggle("active", levels.length > 0);
+  $("timeline-group-clear").hidden = !levels.length;
+  $("timeline-group-chips").innerHTML = levels.map(field => {
+    const label = TIMELINE_GROUP_LABELS[field];
+    return `<span class="gchip"><span class="gname">${label}</span>
+      <button type="button" class="gx" data-timeline-remove-group="${field}" aria-label="Remove ${label} grouping">×</button></span>`;
+  }).join('<span class="gsep" aria-hidden="true">›</span>');
+}
+
+function applyTimelineGroups(levels) {
+  timelineState.rangeRecords = false;
+  Object.assign(timelineGrouping, { levels, path: [], parents: new Map() });
+  renderTimelineGroupBar();
+  loadTimeline(true);
+}
+
+function returnToTimelineGroup(depth) {
+  timelineGrouping.path = timelineGrouping.path.slice(0, depth);
+  const saved = timelineGrouping.parents.get(JSON.stringify(timelineGrouping.path));
+  loadTimeline(true, false, false, saved || null);
+}
+
+function renderTimelineTableHeader(grouped) {
+  $("timeline-table-cols").hidden = grouped;
+  $("timeline-group-cols").hidden = !grouped;
+  $("timeline-group-head").hidden = !grouped;
+  $("timeline-sort-head").hidden = grouped;
+  $("timeline-column-filters").hidden = grouped;
+  $("timeline-column-clear").hidden = !Object.keys(timelineState.columnFilters).length;
+  const { sort, descending } = timelineState;
+  $("timeline-sort-head").querySelectorAll("[data-timeline-sort]").forEach(button => {
+    const sorted = button.dataset.timelineSort === sort;
+    const header = button.closest("th");
+    if (sorted) header.setAttribute("aria-sort", descending ? "descending" : "ascending");
+    else header.removeAttribute("aria-sort");
+    header.classList.toggle("sorted", sorted);
+    button.querySelector(".sort").textContent = sorted ? (descending ? "▾" : "▴") : "";
+  });
+}
+
 function renderTimelineGrouped(payload) {
   const trail = $("timeline-group-path");
   renderGroupTrail(trail, timelineGrouping.path, (value, depth) =>
-    timelineGroupLabel(timelineGrouping.levels[depth], value, payload), depth => {
-    timelineGrouping.path = timelineGrouping.path.slice(0, depth);
-    timelineState.offset = timelineGrouping.parents.get(JSON.stringify(timelineGrouping.path)) || 0;
-    loadTimeline(false);
-  });
+    timelineGroupLabel(timelineGrouping.levels[depth], value, payload), returnToTimelineGroup);
   if (timelineGrouping.path.length) {
     const root = document.createElement("button");
     root.type = "button";
     root.textContent = "All groups";
-    root.onclick = () => {
-      timelineGrouping.path = [];
-      timelineState.offset = timelineGrouping.parents.get("[]") || 0;
-      loadTimeline(false);
-    };
+    root.onclick = () => returnToTimelineGroup(0);
     trail.prepend(root, " › ");
   }
   const hasGroups = Array.isArray(payload.groups);
-  $("timeline-table-cols").hidden = hasGroups;
-  $("timeline-table-head").innerHTML = hasGroups
-    ? `<tr><th>${TIMELINE_GROUP_LABELS[timelineGrouping.levels[timelineGrouping.path.length]]}</th><th>Events</th></tr>`
-    : "<tr><th>Date UTC</th><th>Analysis</th><th>Source row</th><th>Summary</th><th>Note</th></tr>";
+  renderTimelineTableHeader(hasGroups);
   if (!hasGroups) return false;
   const field = timelineGrouping.levels[timelineGrouping.path.length];
-  $("timeline-rows").innerHTML = payload.groups.map(([value, count], index) =>
-    `<tr><td><button class="btn" data-timeline-group="${index}" data-group-depth="${timelineGrouping.path.length}">▸ ${escapeHtml(timelineGroupLabel(field, value, payload))}</button></td><td>${count.toLocaleString()}</td></tr>`).join("");
-  $("timeline-info").textContent = `${payload.count} group(s) · ${payload.extent.rows} event(s)`;
+  $("timeline-group-heading").textContent = TIMELINE_GROUP_LABELS[field];
+  const markup = payload.groups.map(([value, count], index) =>
+    `<tr class="outline-group"><td><button type="button" class="group-focus" data-timeline-group="${index}" data-group-depth="${timelineGrouping.path.length}">▸ ${escapeHtml(timelineGroupLabel(field, value, payload))}</button></td>
+      <td class="group-count">${count.toLocaleString()}</td></tr>`).join("");
+  renderTimelineWindow(payload, markup, payload.groups.length, 2);
+  const first = payload.count ? timelineState.offset + 1 : 0;
+  const last = timelineState.offset + payload.groups.length;
+  $("timeline-info").textContent = `${first}–${last} / ${payload.count} group(s) · ${payload.extent.rows} event(s)`;
   $("timeline-info-extra").textContent = "";
-  document.querySelector('[data-act="timeline-open-row"]').disabled = true;
+  setTimelineRowActions(false);
   return true;
 }
 
@@ -1121,16 +1158,24 @@ document.addEventListener("DOMContentLoaded", () => {
     closeModals();
     callback?.(levels);
   };
-  $("timeline-group").onclick = () => chooseTableGrouping(TIMELINE_GROUP_LABELS, timelineGrouping.levels, levels => {
-    timelineState.rangeRecords = false;
-    Object.assign(timelineGrouping, { levels, path: [], parents: new Map() });
-    $("timeline-group").classList.toggle("active", levels.length > 0);
-    loadTimeline(true);
-  });
+  $("timeline-group").onclick = () =>
+    chooseTableGrouping(TIMELINE_GROUP_LABELS, timelineGrouping.levels, applyTimelineGroups);
+  $("timeline-group-clear").onclick = () => {
+    applyTimelineGroups([]);
+    $("timeline-group").focus();
+  };
+  $("timeline-group-chips").onclick = event => {
+    const field = event.target.closest("[data-timeline-remove-group]")?.dataset.timelineRemoveGroup;
+    if (!field) return;
+    applyTimelineGroups(timelineGrouping.levels.filter(level => level !== field));
+    $("timeline-group").focus();
+  };
   $("timeline-rows").addEventListener("click", event => {
     const group = event.target.closest("[data-timeline-group]");
     if (!group || Number(group.dataset.groupDepth) !== timelineGrouping.path.length) return;
-    timelineGrouping.parents.set(JSON.stringify(timelineGrouping.path), timelineState.offset);
+    timelineGrouping.parents.set(JSON.stringify(timelineGrouping.path), {
+      offset: timelineState.offset, scrollTop: $("timeline-body").scrollTop,
+    });
     timelineGrouping.path.push(timelineState.payload.groups[Number(group.dataset.timelineGroup)][0]);
     loadTimeline(true);
   });
@@ -1225,7 +1270,7 @@ function renderIocGrouped() {
   const field = iocGrouping.levels[iocGrouping.path.length];
   $("ioc-match-head").innerHTML = hasGroups
     ? `<tr><th>${IOC_GROUP_LABELS[field]}</th><th>Matches</th></tr>`
-    : "<tr><th>Source date</th><th>IOC</th><th>Analysis</th><th>Source row</th><th>Column</th><th>Observed value</th><th>Excerpt</th><th>Rule</th></tr>";
+    : '<tr><th>Source date</th><th>IOC</th><th>Analysis</th><th>Source row</th><th>Column</th><th>Observed value</th><th>Excerpt</th><th>Rule</th><th class="pinned-right">Source</th></tr>';
   if (!hasGroups) return false;
   $("ioc-rows").innerHTML = iocState.groups.map(([value, count], index) =>
     `<tr><td><button class="btn" data-ioc-group="${index}" data-group-depth="${iocGrouping.path.length}">▸ ${escapeHtml(label(field, value))}</button></td><td>${count.toLocaleString()}</td></tr>`).join("");

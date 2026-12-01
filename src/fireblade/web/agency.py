@@ -696,11 +696,12 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         "<title>Case library · Kogarasu Host</title>"
-        '<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">'
+        '<link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">'
+        '<link rel="icon" href="/static/favicon-64.png" type="image/png" sizes="64x64">'
         '<link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/driver.css">'
         '</head><body><main class="driver-library">'
         '<header class="topline"><span class="brand">'
-        '<img src="/static/favicon.svg" width="22" height="22" alt="">'
+        '<img src="/static/kogarasu-mark.png" width="22" height="22" alt="">'
         "Kogarasu <small>Host</small></span>"
         '<form class="rowform" method="post" action="/new">'
         '<input class="search" name="name" aria-label="New case name" placeholder="New case name" required>'

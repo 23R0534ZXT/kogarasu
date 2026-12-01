@@ -228,6 +228,23 @@ class HuntStore:
             ).fetchall()
         return dict(count=count, rows=rows)
 
+    def hit_source(self, hit_id):
+        """The saved row and source metadata for one result."""
+        if not 1 <= hit_id < 2**63:
+            return None
+        with self.lock:
+            found = self.db.execute(
+                "SELECT h.row_id,s.path,s.info FROM hits h JOIN sources s ON s.id=h.source "
+                "WHERE h.id=?",
+                (hit_id,),
+            ).fetchone()
+        if found is None:
+            return None
+        row, path, metadata = found
+        if len(metadata.encode("utf-8")) > MAX_SESSION_BYTES:
+            raise ValueError("Hunt source metadata exceeds its memory budget.")
+        return row, path, json.loads(metadata)
+
     def rebind(self, mapping):
         """Rebind only source references after package verification, never hits."""
         with self.lock:

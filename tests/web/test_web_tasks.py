@@ -92,6 +92,17 @@ def test_a_timeline_task_publishes_the_build_phase(service):
     assert payload["progress"]["percent"] == 100.0
 
 
+def test_a_timeline_task_applies_column_filters(service):
+    library, identifier = service
+    started = library.start_task(
+        identifier, "timeline", {"column_filters": {"row": "2"}, "sort": "row", "descending": True}
+    )
+    payload = _wait(library, started["job"])
+    assert payload["status"] == "done", payload
+    assert payload["result"]["count"] == 1
+    assert [row[1] for row in payload["result"]["rows"]] == [2]
+
+
 def test_a_failed_task_keeps_a_sentence_and_no_result(service):
     library, identifier = service
     started = library.start_task(identifier, "report", {"pdf": True, "name": "absent.html"})

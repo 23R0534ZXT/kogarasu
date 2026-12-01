@@ -42,7 +42,7 @@ from fireblade.core.models import OPERATORS as CORE_OPERATORS
 from fireblade.core.models import AnalysisSnapshot, Filter, SortKey, View
 from fireblade.core.sessions import MAX_SESSION_BYTES, read_session
 from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN, TAG_GROUP_COLUMN
-from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore
+from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore, timeline_column_options
 from fireblade.core.workspace_reader import WorkspaceReader
 from fireblade.web import english, family_layout, grid_review
 
@@ -977,49 +977,29 @@ class Library:
         return summary
 
     @_case_operation
-    def alert_source_event(self, identifier: str, index: int, row_id: int) -> dict:
-        """Where the event an alert came from lives, and how to filter on it."""
-        case = self._case_for(identifier, index)
-        alert = {
-            key: ("" if value is None else str(value))
-            for key, value in self._row_values(case, row_id).items()
-        }
-        raw = alert.get("Fireblade_EVTX_Source") or ""
+    def alert_evidence(self, identifier: str, index: int, row_id: int) -> dict:
+        from fireblade.web.alert_evidence import lookup
+
         try:
-            paths = json.loads(raw) if raw.startswith("[") else [raw]
+            return lookup(self, identifier, index, row_id)
         except ValueError as exc:
-            raise ServiceError("The EVTX reference of this alert is invalid.") from exc
-        wanted = {str(Path(str(item))) for item in paths if item}
-        if not wanted:
-            raise ServiceError("This row is not an alert: it carries no source EVTX reference.")
-        record = alert.get("RecordID") or alert.get("EventRecordId") or ""
-        analyses = self._analyses(self.library.read(identifier))
-        for position, entry in enumerate(analyses):
-            if position == index:
-                continue
-            source = str((entry.get("source_info") or {}).get("path") or "")
-            if not source or str(Path(source)) not in wanted:
-                continue
-            target = self._case_for(identifier, position)
-            headers = [str(name) for name in target.headers]
-            for name in ("EventRecordId", "RecordNumber", "RecordID"):
-                column = next(
-                    (item for item in headers if item.casefold() == name.casefold()), None
-                )
-                if column is None or not record:
-                    continue
-                view = View(filters=[Filter(headers.index(column), "eq", record)])
-                with target.lock:
-                    total = int(target.count(view))
-                if total:
-                    return {
-                        "analysis": position,
-                        "column": column,
-                        "value": record,
-                        "matches": total,
-                        "source": source,
-                    }
-        raise ServiceError("The source event of this alert is not in any open analysis.")
+            raise ServiceError(str(exc)) from exc
+
+    def alert_source_event(self, identifier: str, index: int, row_id: int) -> dict:
+        """Locate the original event, retaining the existing source endpoint fields."""
+        result = self.alert_evidence(identifier, index, row_id)
+        source = result["source"]
+        if source is None:
+            raise ServiceError(result["message"])
+        record = next(field for field in result["fields"] if field["key"] == "record")
+        return {
+            "analysis": source["analysis"],
+            "row_id": source["row_id"],
+            "column": record["source_column"],
+            "value": record["alert"],
+            "matches": 1,
+            "source": source["file"],
+        }
 
     @staticmethod
     def _detection_csvs(folder: Path, detection: dict) -> list[Path]:
@@ -2049,6 +2029,12 @@ class Library:
         return {"rules": rules, "saved": len(cleaned)}
 
     # -- process pivot -----------------------------------------------------
+
+    @_case_operation
+    def process_lineage(self, identifier: str, *, progress, **options) -> dict:
+        from fireblade.web import process_lineage
+
+        return process_lineage.build(self, identifier, progress=progress, **options)
 
     @_case_operation
     def pivot(self, identifier: str, index: int, row_id: int) -> dict:
@@ -3997,6 +3983,55 @@ class Library:
         finally:
             store.close()
 
+    @_case_operation
+    def hunt_hit_source(self, identifier: str, name: str, hit_id: int) -> dict:
+        """Locate a saved match in the current layout from its original evidence position."""
+        with closing(self._hunt_store(identifier, name)) as store:
+            hit = store.hit_source(hit_id)
+        if hit is None:
+            raise ServiceError("This match is no longer in the saved hunt.")
+        row, recorded, info = hit
+        folder = self.library.folder(identifier)
+        path = (folder / recorded.replace("\\", "/")).resolve()
+        source_hash = info.get("sha256")
+        for entry in self._analyses(self.library.read(identifier)):
+            if entry["found"] and Path(entry["path"]).resolve() == path:
+                if source_hash and entry["source_info"].get("sha256") != source_hash:
+                    raise ServiceError("The scanned analysis has changed. Run the hunt again.")
+                return {"analysis": entry["index"], "row": row}
+
+        ranges = info.get("row_sources") or []
+        if info.get("storage_format"):
+            manifest = (folder / info["path"].replace("\\", "/")).resolve()
+            if (
+                not manifest.is_relative_to(folder)
+                or not manifest.is_file()
+                or manifest.stat().st_size > MAX_SESSION_BYTES
+            ):
+                raise ServiceError("The saved match's combined source references are unavailable.")
+            ranges = json.loads(manifest.read_text(encoding="utf-8"))["sources"]
+        if ranges:
+            original = next(
+                (
+                    item
+                    for item in ranges
+                    if item["first_row"] <= row < item["first_row"] + item["rows"]
+                ),
+                None,
+            )
+            if original is None:
+                raise ServiceError("The original record for this match could not be located.")
+            recorded = original["path"]
+            row -= original["first_row"] - 1
+            path = (folder / recorded.replace("\\", "/")).resolve()
+        member = grid_review.portable_aliases(folder).get(recorded)
+        if member:
+            candidate = (folder / member).resolve()
+            if candidate.is_relative_to(folder) and candidate.is_file():
+                path = candidate
+        record = path.relative_to(folder).as_posix() if path.is_relative_to(folder) else path.name
+        return self.evidence_row(identifier, record, row)
+
     def hunt_export(self, identifier: str, name: str, summary: bool = False) -> tuple[Path, dict]:
         """The hunt as the desktop exports it: the details or the summary, with a verified receipt."""
         store = self._hunt_store(identifier, name)
@@ -4353,6 +4388,10 @@ class Library:
         groups: list[str] | None = None,
         group_path: list[str | None] | None = None,
         bins: int = 120,
+        column_filters: dict | None = None,
+        sort: str = "date",
+        descending: bool = False,
+        rows_only: bool = False,
     ) -> dict:
         """Counts the case's rows over time with the desktop's own TimelineStore.
 
@@ -4360,6 +4399,7 @@ class Library:
         "<column name>"}`. An analysis it does not name keeps the detection, which
         is what the desktop does when the analyst has not chosen a column.
         """
+        column_filters = timeline_column_options(column_filters, sort)
         store = self._timeline_store(
             identifier,
             dates,
@@ -4372,6 +4412,7 @@ class Library:
         filters = {
             "include_undated": bool(include_undated),
             "grouping": self._timeline_grouping(groups, group_path),
+            "column_filters": column_filters,
         }
         if sources is not None:
             filters["sources"] = [int(item) for item in sources]
@@ -4386,20 +4427,13 @@ class Library:
             filters["start"] = int(start)
         if end is not None:
             filters["end"] = int(end)
-        low, high, total, dated = store.extent(**filters)
         page = (
             store.grouped(groups[len(group_path)], offset, **filters)
             if len(group_path) < len(groups)
-            else store.page(offset, **filters)
+            else store.page(offset, sort=sort, descending=descending, **filters)
         )
         payload = {
             "sources": store.host_sources,
-            "extent": {
-                "start": low,
-                "end": high,
-                "rows": int(total or 0),
-                "dated": int(dated or 0),
-            },
             "count": int(page["count"]),
             "groups": page.get("groups"),
             "page_size": store.PAGE_SIZE,
@@ -4420,6 +4454,10 @@ class Library:
                 for row in page["rows"]
             ],
         }
+        if rows_only:
+            return payload
+        low, high, total, dated = store.extent(**filters)
+        payload["extent"] = {"start": low, "end": high, "rows": int(total), "dated": int(dated)}
         if low is not None and high is not None:
             window_start = int(start if start is not None else low)
             window_end = int(end if end is not None else high)
@@ -4478,6 +4516,9 @@ class Library:
         store.host_sources = [
             self._timeline_source(item, dates, indices.get(item["path"], item["id"]))
             for item in store.sources
+        ]
+        store.display_labels = [
+            source["name"] or str(source["id"]) for source in store.host_sources
         ]
         for old in list(self._timelines):
             if old[0] == identifier or old == key:
@@ -4563,16 +4604,21 @@ class Library:
         sources: list[int] | None = None,
         groups: list[str] | None = None,
         group_path: list[str | None] | None = None,
+        column_filters: dict | None = None,
+        sort: str = "date",
+        descending: bool = False,
     ) -> tuple[bytes, dict]:
         """The timeline as the desktop exports it: verified rows, and a receipt.
 
         `TimelineStore.export_csv` writes the file, counts what it wrote and returns
         the SHA-256 of the content; a short write raises instead of returning.
         """
+        column_filters = timeline_column_options(column_filters, sort)
         store = self._timeline_store(identifier, dates, respect_filters=respect_filters, live=live)
         filters = {
             "include_undated": bool(include_undated),
             "grouping": self._timeline_grouping(groups or [], group_path or []),
+            "column_filters": column_filters,
         }
         if sources is not None:
             filters["sources"] = [int(item) for item in sources]
@@ -4587,7 +4633,12 @@ class Library:
         with tempfile.TemporaryDirectory(prefix="fbtimeline-") as folder:
             target = Path(folder) / "timeline.csv"
             receipt = store.export_csv(
-                target, receipt=True, header_labels=TIMELINE_HEADER, **filters
+                target,
+                receipt=True,
+                header_labels=TIMELINE_HEADER,
+                sort=sort,
+                descending=descending,
+                **filters,
             )
             return target.read_bytes(), english.data(receipt)
 
@@ -6456,6 +6507,11 @@ class Library:
 
     def _task_work(self, identifier: str, kind: str, payload: dict):
         """The callable a task runs, bound to the method the window already knows."""
+        if kind == "process-lineage":
+            from fireblade.web.process_lineage import request_options
+
+            options = request_options(payload)
+            return lambda note: self.process_lineage(identifier, progress=note, **options)
         if kind == "reorganize":
             return lambda note: self.reorganize(identifier, payload.get("mode"), progress=note)
         if kind == "family-layout":
@@ -6504,6 +6560,10 @@ class Library:
                 rebuild=bool(payload.get("rebuild")),
                 groups=payload.get("groups"),
                 group_path=payload.get("group_path"),
+                column_filters=payload.get("column_filters"),
+                sort=payload.get("sort", "date"),
+                descending=bool(payload.get("descending")),
+                rows_only=bool(payload.get("rows_only")),
             )
         if kind == "detect":
             return lambda note: self.detect(
@@ -7433,15 +7493,37 @@ class Library:
 
     @_case_operation
     def bookmark(
-        self, identifier: str, index: int, row_id: int, note: str = "", column: int | None = None
+        self,
+        identifier: str,
+        index: int,
+        row_id: int,
+        note: str = "",
+        column: int | None = None,
+        *,
+        mode: str | None = None,
     ) -> dict:
-        """Mark a row, or one cell, with a note. An empty note removes the mark."""
+        """Mark a row, clear its bookmark note, or write a row or cell note.
+
+        In the note path an empty string removes the existing bookmark or cell note.
+        """
         case = self._case_for(identifier, index)
-        clean = (note or "").strip()
+        row_id = int(row_id)
         with case.lock:
-            # An empty note removes the mark; the core speaks None for removal.
-            case.bookmark(int(row_id), clean or None, None if column is None else int(column))
-        return {"row_id": int(row_id), "column": column, "note": clean}
+            if mode is None:
+                clean = (note or "").strip()
+                case.bookmark(row_id, clean or None, None if column is None else int(column))
+                return {"row_id": row_id, "column": column, "note": clean}
+            if mode == "mark":
+                case.bookmark_many([row_id], mode="mark")
+            bookmarks = case.bookmarks([row_id])
+            if mode == "clear_note" and row_id in bookmarks:
+                case.bookmark_many([row_id], "", "replace")
+                bookmarks[row_id] = ""
+        return {
+            "row_id": row_id,
+            "note": bookmarks.get(row_id, ""),
+            "bookmarked": row_id in bookmarks,
+        }
 
     def export_name(self, identifier: str, index: int, extension: str) -> str:
         """The file an export is saved as: the case and the analysis it holds, not ids."""

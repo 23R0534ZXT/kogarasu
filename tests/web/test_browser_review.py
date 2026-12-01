@@ -158,15 +158,15 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.locator("#body tr[data-group]").first.locator(".group-focus").click()
         mark = page.locator("#body .markcell button").first
         mark.click()
-        page.get_by_role("button", name="Mark row 1, High").wait_for()
+        page.get_by_role("button", name="Quick tag for row 1, High").wait_for()
         mark.click(modifiers=["Shift"])
-        page.get_by_role("button", name="Mark row 1, High, bookmarked").wait_for()
+        page.get_by_role("button", name="Quick tag for row 1, High, bookmarked").wait_for()
         assert mark.inner_text() == "H"
-        page.get_by_role("button", name="Configure row marks").click()
+        page.get_by_role("button", name="Configure quick tags").click()
         page.fill("#quick-marks-text", "H = High\nV = Verify")
         page.click("#quick-marks-save")
         mark.click()
-        page.get_by_role("button", name="Mark row 1, Verify").wait_for()
+        page.get_by_role("button", name="Quick tag for row 1, Verify").wait_for()
         command(page, "show-graph", menu="findings")
         page.locator("#graph-nodes").get_by_text("V · Verify", exact=True).click()
         page.locator("#graph-evidence").get_by_role("button", name="Open source row").click()
@@ -328,6 +328,7 @@ def test_timeline_assumes_a_source_zone_only_for_dates_without_offsets(server):
     )
     with browser_page(server[0], name) as page:
         page.click("#tab-timeline")
+        page.get_by_text("Source clocks", exact=True).click()
         page.get_by_text("2 without a source offset · using UTC", exact=False).wait_for()
         zone = page.locator("[data-timeline-zone='0']")
         zone.fill("Europe/Paris")
@@ -346,6 +347,7 @@ def test_timeline_assumes_a_source_zone_only_for_dates_without_offsets(server):
         page.click("#tab-cases")
         page.get_by_text(name, exact=True).dblclick()
         page.click("#tab-timeline")
+        page.get_by_text("Source clocks", exact=True).click()
         page.get_by_text("2 without a source offset · using Europe/Paris", exact=False).wait_for()
     response = httpx.get(
         f"{server[0]}/api/cases/{identifier}/timeline/export",

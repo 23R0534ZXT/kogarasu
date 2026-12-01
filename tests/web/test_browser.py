@@ -358,7 +358,7 @@ def test_row_details_scroll_without_covering_cell_note_buttons(page):
     fields = page.locator(".detail-fields")
     editor = page.get_by_role("textbox", name="Bookmark note")
     assert editor.is_visible()
-    last_note = fields.get_by_role("button", name="Add note for Event")
+    last_note = fields.get_by_role("button", name="Add cell note for Event")
     last_note.click()
     assert page.locator("#ask-modal").is_visible()
     assert editor.is_visible()
@@ -513,7 +513,6 @@ def test_every_shortcut_a_menu_announces_is_wired(page):
         ),
         "global-search": ("Control+f", "#search-modal.show"),
         "palette": ("Control+k", "#palette-modal.show"),
-        "help-guide": ("F1", "#help-modal.show"),
     }
     for act, (combination, result) in expected.items():
         assert act in announced, f"{act} no longer announces its shortcut"

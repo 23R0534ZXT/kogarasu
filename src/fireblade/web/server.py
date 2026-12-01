@@ -128,16 +128,16 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
     return target
 
 
-def _json_object(text: str) -> dict | None:
+def _json_object(text: str, field: str = "live") -> dict | None:
     """A JSON object sent in a query or a form field; anything else is refused."""
     if not text:
         return None
     try:
         value = json.loads(text)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="'live' must be a JSON object.") from exc
+        raise HTTPException(status_code=400, detail=f"'{field}' must be a JSON object.") from exc
     if not isinstance(value, dict):
-        raise HTTPException(status_code=400, detail="'live' must be a JSON object.")
+        raise HTTPException(status_code=400, detail=f"'{field}' must be a JSON object.")
     return value
 
 
@@ -544,6 +544,13 @@ def create_app(
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
         headers = {f"X-Fireblade-{key}": str(value) for key, value in receipt.items()}
         return FileResponse(target, media_type="text/csv", filename=target.name, headers=headers)
+
+    @app.get("/api/cases/{identifier}/hunts/{name}/hits/{hit_id}/source")
+    def hunt_hit_source(identifier: str, name: str, hit_id: int):
+        try:
+            return library.hunt_hit_source(identifier, name, hit_id)
+        except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=404, detail=_english(exc)) from exc
 
     @app.post("/api/cases/{identifier}/ioc-stop")
     def ioc_stop(identifier: str):
@@ -1002,6 +1009,13 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/analyses/{index}/rows/{row_id}/alert-evidence")
+    def alert_evidence(identifier: str, index: int, row_id: int):
+        try:
+            return library.alert_evidence(identifier, index, row_id)
+        except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
     @app.post("/api/cases/{identifier}/analyses/{index}/bookmark-finding")
     def bookmark_finding(identifier: str, index: int, payload: dict):
         """Mark every alert of a finding in one gesture."""
@@ -1039,6 +1053,9 @@ def create_app(
         sources: str | None = None,
         groups: list[str] = Query(default=[]),
         group_path: str = "",
+        column_filters: str = "",
+        sort: str = "date",
+        descending: bool = False,
     ):
         """The timeline as a verified CSV: the receipt rides in the headers."""
         options = None
@@ -1065,6 +1082,9 @@ def create_app(
                 sources=_id_list(sources),
                 groups=groups,
                 group_path=json.loads(group_path) if group_path else [],
+                column_filters=_json_object(column_filters, "column_filters"),
+                sort=sort,
+                descending=descending,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1606,6 +1626,10 @@ def create_app(
         sources: str | None = None,
         groups: list[str] = Query(default=[]),
         group_path: str = "",
+        column_filters: str = "",
+        sort: str = "date",
+        descending: bool = False,
+        rows_only: bool = False,
     ):
         options = None
         if dates:
@@ -1633,6 +1657,10 @@ def create_app(
                 sources=_id_list(sources),
                 groups=groups,
                 group_path=json.loads(group_path) if group_path else [],
+                column_filters=_json_object(column_filters, "column_filters"),
+                sort=sort,
+                descending=descending,
+                rows_only=rows_only,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1648,12 +1676,16 @@ def create_app(
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="row_id is required.") from exc
         column = (payload or {}).get("column")
+        mode = (payload or {}).get("mode")
+        if mode not in (None, "mark", "clear_note") or (mode and column not in (None, "")):
+            raise HTTPException(status_code=400, detail="Invalid row bookmark action.")
         return library.bookmark(
             identifier,
             index,
             row_id,
             (payload or {}).get("note", ""),
             None if column in (None, "") else int(column),
+            mode=mode,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/columns")

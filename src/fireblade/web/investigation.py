@@ -85,6 +85,18 @@ def register(app, library):
     def get_scenario(library, identifier: str):
         return scenario.correlate(library, identifier)
 
+    @app.get(base + "/graph/correlations")
+    @operation
+    def get_correlations(
+        library,
+        identifier: str,
+        minutes: Annotated[int, Query(ge=5, le=1440)] = 30,
+        include_false_positives: bool = False,
+    ):
+        from fireblade.web import graph_correlations
+
+        return graph_correlations.correlate(library, identifier, minutes, include_false_positives)
+
     @app.get(base + "/tracking")
     @operation
     def get_tracking(

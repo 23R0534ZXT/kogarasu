@@ -2500,7 +2500,7 @@ async function deleteCollectedFile() {
 async function exportAnnotations() {
   if (!state.openCase) { say("Open a case first", true); return; }
   // The desktop's own export: the bookmarked rows of the filtered view, with their notes in columns.
-  if (await exportRows({ annotations: true })) say("Bookmarks and notes exported");
+  if (await exportRows({ annotations: true })) say("Bookmarks and their notes exported");
 }
 
 /* The desktop's export: the view as the grid shows it (filters, sorts and their types, groups),
@@ -2639,8 +2639,12 @@ async function exportPortable(caseId = state.openCase?.id) {
   }
 }
 
-/* A note on the first cell of each selected row: added to what is there, or
-   replacing it — the desktop offers both, and they are not the same promise. */
+const PLAIN_BOOKMARK = "bookmarked";
+
+function bookmarkNoteText(note) {
+  return note === PLAIN_BOOKMARK ? "" : note || "";
+}
+
 async function noteSelection(mode) {
   const ids = selectedIds();
   if (!ids.length) { say("Select a row first", true); return; }
@@ -2648,32 +2652,15 @@ async function noteSelection(mode) {
   const path = activeAnalysisPath();
   const bookmarks = state.bookmarks;
   const text = await ask({
-    title: mode === "replace" ? "Replace the selection's notes" : "Add a note to the selection",
-    label: mode === "replace"
-      ? "Note that replaces the one on the selected rows"
-      : "Note to add to the selected rows",
-    note: `${limited.length} row(s)` });
+    title: mode === "replace" ? "Replace bookmark notes" : "Add to bookmark notes",
+    label: mode === "replace" ? "Replacement note" : "Bookmark note",
+    note: `This applies to ${limited.length} selected row(s). It also bookmarks any of those rows that are unbookmarked.` });
   if (text === null || !text.trim()) return;
-  // As in the desktop, the note of a selection is the note of its bookmarks: the rows are
-  // marked, a note is added after the existing one or replaces it, and the export of the
-  // bookmarks and notes carries it. A plain mark's own text is not a note.
-  const plain = (note) => (note === "bookmarked" ? "" : note || "");
   const edits = limited.map(id => {
-    const before = plain(bookmarks.get(String(id)));
+    const before = bookmarkNoteText(bookmarks.get(String(id)));
     return [id, mode === "append" && before ? `${before}\n${text.trim()}` : text.trim()];
   });
-  await saveBookmarkEdits(path, edits, "noted");
-}
-
-async function bookmarkNote() {
-  const ids = selectedIds();
-  if (!ids.length) { say("Select a row first", true); return; }
-  const path = activeAnalysisPath();
-  const text = await ask({ title: "Bookmark / note",
-                           label: "Note for this bookmark",
-                           note: "Empty keeps a plain mark." });
-  if (text === null) return;
-  await markSelection(text.trim() || "bookmarked", ids, path);
+  await saveBookmarkEdits(path, edits, "saved with a bookmark note");
 }
 
 /* Next and previous analysis, the way the desktop walks its tabs. */
@@ -2781,16 +2768,6 @@ async function openIntegrity() {
 
 function showHelp(name) {
   const pages = {
-    guide: ["Kogarasu Host — user guide", [
-      "A case holds the evidence of one investigation: imported files, the analyses the",
-      "readers produced, the indicators, the machines and the actions taken.",
-      "Case > Import evidence… reads a file or a folder; the same dialog shows the columns",
-      "and the recognised profile before anything is written.",
-      "The grid filters, sorts, groups and colours rows; the rules live with the analysis,",
-      "the colour book is shared by every analysis.",
-      "The timeline correlates every dated row of the case; Reports produces the technical",
-      "report and the document the client receives.",
-    ]],
     coverage: ["Collection coverage and diagnostics", [
       "Analysis > Collection coverage reopens every analysis and checks what can be attested:",
       "hashes, empty columns, dates without a timezone, rows declared against rows read.",
@@ -2812,26 +2789,6 @@ function showHelp(name) {
       "There is no autosave toggle here, because there is nothing to toggle: every change",
       "to a case — an import, a bookmark, a rule, a note, a tab closed — is written at once,",
       "and History and recovery keeps the state it replaced.",
-    ]],
-    tutorial: ["Kogarasu Host — full tutorial", [
-      "1. A case. Case > New case… creates one; History and recovery keeps a state of it",
-      "each time it changes. Case > Import evidence… reads a file or a folder.",
-      "2. The grid. Click a header to sort, type in the filter row to filter, right-click a",
-      "cell to copy, filter, group, pin or colour. View > Columns…, Row height…, Reset the",
-      "widths, Group by… and Group summaries… shape what you read.",
-      "3. Colour rules. Analysis > Colour rules… writes rules with this analysis; the second",
-      "tab of the same dialog edits the book shared by every analysis of the instance.",
-      "Visual formats (bar, two- and three-colour scale, icons) are set in the same rule.",
-      "4. Detection. Hayabusa findings runs the local detection, its rules are edited beside the",
-      "pack, and its findings open as a table, a clock, a heat map or a chain.",
-      "5. Timeline. Every dated row of the case, by source: drag to select a duration,",
-      "shift-drag to pan, wheel to zoom, export a verified CSV with its receipt.",
-      "6. Investigation. Actions and tracking holds the machines, the accounts, the",
-      "indicators and the actions; the attack graph draws them.",
-      "7. Reports. Reports… writes the technical report and the document the client",
-      "receives, as HTML or as PDF.",
-      "8. Verification. Imports > Import report lists every collected file with its reason;",
-      "Analysis > Collection coverage reopens every analysis and says what it cannot attest.",
     ]],
     legend: ["Supertimeline legend", [
       "These rules apply with recognised timeline profiles. A colour alone does not prove",
@@ -2860,7 +2817,7 @@ function showHelp(name) {
       "never leaves the machine that serves it.",
     ]],
   };
-  const page = pages[name] || pages.guide;
+  const page = pages[name];
   $("help-title").textContent = page[0];
   $("help-body").innerHTML = page[1].map((line) => `<p>${escapeHtml(line)}</p>`).join("");
   $("help-modal").classList.add("show");
@@ -2969,10 +2926,12 @@ function renderFindingTable(groups) {
         <td>${group.count || 0}</td>
         <td>${escapeHtml((group.event_ids || []).join(", "))}</td>
         <td title="${escapeHtml(group.tactics || "")}">${escapeHtml(group.techniques || "")}</td>
-        <td><button class="btn" data-finding="${position}" data-want="show" ${group.analysis === null ? "disabled" : ""}
+        <td><div class="finding-actions"><button class="btn" data-finding="${position}" data-want="show" ${group.analysis === null ? "disabled" : ""}
             title="Open the alerts of this rule on this host in the grid">Show</button>
           <button class="btn" data-finding="${position}" data-want="mark" ${group.analysis === null ? "disabled" : ""}
-            title="Mark every alert of this finding">Mark</button></td>
+            title="Mark every alert of this finding">Mark</button>
+          <button type="button" class="btn" data-finding="${position}" data-want="evidence"
+            ${group.analysis === null || !group.samples?.length ? "disabled" : ""}>Compare evidence</button></div></td>
       </tr>`).join("")
     : '<tr><td colspan="8" class="cellnull">No finding matches this filter.</td></tr>';
 }
@@ -3655,21 +3614,23 @@ function activeAnalysisPath() {
   return state.openCase && `/api/cases/${state.openCase.id}/analyses/${state.analysis}`;
 }
 
-async function postBookmark(path, rowId, note) {
-  await apiPost(`${path}/bookmark`, { row_id: Number(rowId), note });
+async function postBookmark(path, rowId, note, mode) {
+  const saved = await apiPost(`${path}/bookmark`, {
+    row_id: Number(rowId), note, mode,
+  });
   if (path !== activeAnalysisPath()) return;
-  if (note.trim()) state.bookmarks.set(String(rowId), note);
+  if (saved.bookmarked || saved.note) state.bookmarks.set(String(rowId), saved.note);
   else state.bookmarks.delete(String(rowId));
 }
 
 /* A selection belongs to the analysis in which the analyst made it, even if
    they open another grid while the writes are in flight. */
-async function saveBookmarkEdits(path, edits, action) {
+async function saveBookmarkEdits(path, edits, action, mode) {
   let written = 0;
   let failure = "";
   try {
     for (const [id, note] of edits) {
-      await postBookmark(path, id, note);
+      await postBookmark(path, id, note, mode);
       written++;
     }
   } catch (error) {
@@ -3682,23 +3643,43 @@ async function saveBookmarkEdits(path, edits, action) {
   else rememberMessage(message, Boolean(failure));
 }
 
-async function markSelection(note, ids = selectedIds(), path = activeAnalysisPath()) {
+async function markSelection(bookmark, ids = selectedIds()) {
   if (!ids.length) { say("Select a row first", true); return; }
-  const edits = ids.slice(0, 200).map(id => [id, note]);
-  await saveBookmarkEdits(path, edits, note.trim() ? "marked" : "unmarked");
+  const path = activeAnalysisPath();
+  const wanted = ids.slice(0, 200).filter(id => state.bookmarks.has(String(id)) !== bookmark);
+  if (!wanted.length) {
+    say(bookmark ? "Selected rows are already bookmarked" : "No selected rows are bookmarked");
+    return;
+  }
+  if (!bookmark && wanted.some(id => bookmarkNoteText(state.bookmarks.get(String(id))))
+      && !window.confirm("Remove the selected bookmarks and their attached notes?")) return;
+  const edits = wanted.map(id => [id, ""]);
+  await saveBookmarkEdits(path, edits, bookmark ? "bookmarked" : "removed from bookmarks",
+    bookmark ? "mark" : undefined);
 }
 
 /* An alert analysis carries the EVTX reference of the event it came from: only
    there do the two EVTX actions mean anything. */
-function isAlertAnalysis() {
-  return state.columns.some((name) => name === "Fireblade_EVTX_Source");
+function isAlertAnalysis(row) {
+  const source = state.columns.indexOf("Fireblade_EVTX_Source");
+  if (source < 0 || !row) return false;
+  const values = state.rows.find(item => String(item[0]) === String(row));
+  const context = state.columns.indexOf("Fireblade_AlertRule");
+  return !values?.[context] && values?.[source] !== null && values?.[source] !== "";
 }
 
-async function showAlertContext() {
-  if (!state.openCase || contextRow === null) { say("Right-click an alert first", true); return; }
+function selectedAlertRow(node) {
+  return node?.closest("#row-menu") && contextRow?.isConnected
+    ? Number(contextRow.dataset.row) : state.selected;
+}
+
+async function showAlertContext(index = state.analysis, row = selectedAlertRow()) {
+  const caseId = state.openCase?.id;
+  if (!caseId || !row) { say("Choose a Hayabusa alert first", true); return; }
   try {
     const payload = await apiPost(
-      `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows/${contextRow.dataset.row}/context`);
+      `/api/cases/${caseId}/analyses/${index}/rows/${row}/context`);
+    if (state.openCase?.id !== caseId) return;
     rememberReviewPlace();
     state.analysis = payload.analysis;
     state.groups = []; state.path = []; state.interval = ""; state.expression = null;
@@ -3706,37 +3687,21 @@ async function showAlertContext() {
     state.filters = []; state.search = ""; state.sort = null; state.multiSort = [];
     showTab("analyses");
     // The context is a new analysis of the case: refresh the tree before naming it.
-    state.openCase = await api(`/api/cases/${state.openCase.id}`);
+    const detail = await api(`/api/cases/${caseId}`);
+    if (state.openCase?.id !== caseId) return;
+    state.openCase = detail;
     renderTree();
     await loadRows(true);
     const notes = (payload.notes || []).length ? ` — ${payload.notes.join(" · ")}` : "";
     say(`Context of "${payload.rule}" ±${payload.minutes} min: ${payload.events} event(s), `
       + `${payload.references} reference(s), association ${payload.association}${notes}`);
   } catch (error) {
-    say(error.message, true);
+    if (state.openCase?.id === caseId) say(error.message, true);
   }
 }
 
-async function openSourceEvent() {
-  if (!state.openCase || contextRow === null) { say("Right-click an alert first", true); return; }
-  try {
-    const payload = await apiPost(
-      `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows/${contextRow.dataset.row}/source`);
-    rememberReviewPlace();
-    state.analysis = payload.analysis;
-    state.groups = []; state.path = []; state.interval = "";
-    state.filters = []; state.search = ""; state.sort = null; state.multiSort = [];
-    showTab("analyses");
-    await loadRows(true);
-    const column = state.columns.findIndex((name) => name === payload.column);
-    if (column > 0) {
-      state.filters = [{ column: column - 1, operator: "eq", value: payload.value }];
-      await loadRows(true);
-    }
-    say(`Source event ${payload.column} = ${payload.value} — ${state.total} row(s) in ${payload.source.split("/").pop()}`);
-  } catch (error) {
-    say(error.message, true);
-  }
+function openSourceEvent(row) {
+  alertEvidence.open(state.analysis, [row]);
 }
 
 function contextColumnIndex() {
@@ -3757,19 +3722,23 @@ async function copyCellValue() {
 }
 
 /* The right-click commands that act on the cell under the pointer, as the desktop's cell menu does. */
-async function editCellNote() {
-  const column = contextColumnIndex();
-  const row = contextRow ? contextRow.dataset.row : null;
-  if (column === null || row === null) { say("Right-click a cell first", true); return; }
+async function editCellNote(row = contextRow?.dataset.row, column = contextColumnIndex()) {
+  const path = activeAnalysisPath();
+  if (!path || !row || !Number.isInteger(column) || column < 0) { say("Choose a cell first", true); return; }
   const current = notesForRow(row)[String(column)] || "";
-  const note = await ask({ title: "Cell note", label: `Note for ${state.columns[column + 1] || "this cell"}`, value: current });
+  const note = await ask({ title: "Cell note", label: `Note for ${state.columns[column + 1] || "this cell"}`,
+    value: current, note: "This note belongs to one cell. Clear the text to remove it." });
   if (note === null) return;
   try {
-    await apiPost(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/cellnote`,
-      { row_id: Number(row), column, note });
+    await apiPost(`${path}/cellnote`, { row_id: Number(row), column, note });
+    if (path !== activeAnalysisPath()) return;
     await loadCellNotes();
+    if (path !== activeAnalysisPath()) return;
     renderGrid();
-    say(note ? "Cell note saved" : "Cell note removed");
+    if (String(state.selected) === String(row)) {
+      await showDetails(state.rows.find(item => String(item[0]) === String(row)) || null);
+    }
+    say(note.trim() ? "Cell note saved" : "Cell note removed");
   } catch (error) {
     say(error.message, true);
   }
@@ -3921,7 +3890,17 @@ async function saveGraphNode() {
 async function buildGraph() {
   if (!state.openCase) { say("Open a case first", true); return; }
   const revision = ++graphReadRevision;
-  const tagged = $("graph-scope").value === "tagged";
+  const scope = $("graph-scope").value;
+  const correlations = scope === "correlations";
+  $("graph-view").dataset.graphScope = scope;
+  $("correlation-workspace").hidden = !correlations;
+  if (correlations) {
+    $("graph-heading").textContent = "Evidence correlations";
+    $("graph-description").textContent = "Explore links across recorded evidence and open the source rows behind each relationship.";
+    await correlationGraph.load();
+    return;
+  }
+  const tagged = scope === "tagged";
   $("graph-heading").textContent = tagged ? "Tagged rows" : "Attack graph";
   $("graph-description").textContent = tagged
     ? "Links show successive tagged rows on the same machine within 30 minutes. Select a card to open its source."
@@ -4110,6 +4089,9 @@ function resetGraph() {
   graphReadRevision += 1;
   graphSelection = null;
   graphTaggedOffset = 0;
+  correlationGraph.reset();
+  $("graph-view").dataset.graphScope = "attack";
+  $("correlation-workspace").hidden = true;
   $("graph-scope").value = "attack";
   $("graph-tag-filter").value = "";
   $("graph-row-tag").replaceChildren(new Option("All tagged rows", ""));
@@ -5415,26 +5397,8 @@ let contextRow = null;
 
 async function runPivot() {
   if (!contextRow) return;
-  const rowId = contextRow.dataset.row;
   $("row-menu").hidden = true;
-  try {
-    const response = await fetch(url(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/pivot`),
-      { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ row_id: Number(rowId) }) });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.detail || response.statusText);
-    const anchor = payload.anchor;
-    $("pivot-anchor").textContent =
-      `Searched “${anchor.token}”${anchor.host ? " on " + anchor.host : ""}${anchor.moment ? " around " + anchor.moment : ""}` +
-      `${anchor.parent ? " · parent process: " + anchor.parent : ""} — ${payload.total} row(s) across the case.`;
-    $("pivot-results").innerHTML = payload.matches.map((match) =>
-      `<div class="analysis-hit"><b>${escapeHtml(match.analysis)}</b> · row ${escapeHtml(String(match.row_id))}
-        <div class="hit">${escapeHtml(match.cells.filter((c) => c !== null && c !== "").slice(0, 5).join(" · ")).slice(0, 200)}</div></div>`).join("")
-      || '<div class="emptygrid">No other event mentions this process.</div>';
-    $("pivot-modal").classList.add("show");
-  } catch (error) {
-    say(error.message, true);
-  }
+  await processLineage.open({ analysis: state.analysis, row_id: Number(contextRow.dataset.row) }, contextRow);
 }
 
 /* ---------- derived columns ---------- */
@@ -6113,6 +6077,7 @@ async function toggleAction(item) {
 /* ---------- IOC hunting ---------- */
 
 const iocState = { hits: [], summary: "", rejected: [], hunt: null, list: [], count: 0, offset: 0, pageSize: 250, selected: null, payload: null, revision: 0 };
+let iocSourceRequest = 0;
 
 function resetIoc() {
   resetIocGrouping();
@@ -6333,11 +6298,34 @@ function renderIoc() {
      <td>${escapeHtml(hit.column_name || String(hit.column))}</td>
      <td title="${escapeHtml(hit.observed)}">${escapeHtml(hit.observed)}</td>
      <td title="${escapeHtml(hit.excerpt || "")}">${escapeHtml((hit.excerpt || "").slice(0, 160))}</td>
-     <td>${escapeHtml(hit.rule)}</td></tr>`).join("")
-    || '<tr><td colspan="8" class="cellnull">No hit.</td></tr>';
+     <td>${escapeHtml(hit.rule)}</td>
+     <td class="pinned-right"><button type="button" class="btn" data-ioc-open title="Open the matched record in Analyses">Open in Analyses</button></td></tr>`).join("")
+    || '<tr><td colspan="9" class="cellnull">No hit.</td></tr>';
   const first = iocState.count ? iocState.offset + 1 : 0;
   $("ioc-status").textContent = `${first}–${iocState.offset + iocState.hits.length} / ${iocState.count} details`
     + (iocState.selected ? " (one indicator)" : "");
+}
+
+async function openIocMatch(row, button = null) {
+  const caseId = state.openCase?.id;
+  const { hunt, revision } = iocState;
+  const hit = iocState.hits[Number(row.dataset.hit)];
+  if (!caseId || !hunt || !hit) return;
+  const request = ++iocSourceRequest;
+  const current = () => state.openCase?.id === caseId && iocState.revision === revision &&
+    iocSourceRequest === request && $("tab-findings").classList.contains("active") &&
+    $("tab-findings").dataset.tab === "ioc";
+  if (button) button.disabled = true;
+  try {
+    const source = await api(`/api/cases/${caseId}/hunts/${encodeURIComponent(hunt)}/hits/${hit.id}/source`);
+    if (!current()) return;
+    if (button) await openGridRecord(source.analysis, source.row, "IOC hunting");
+    else await openSourceRow(source.analysis, source.row, false, [hit.column_name]);
+  } catch (error) {
+    if (current()) say(error.message, true, "ioc");
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 /* ---------- timeline ---------- */
@@ -6345,17 +6333,24 @@ function renderIoc() {
 const TIMELINE_COLORS = ["#2d9cdb", "#e6a23c", "#27ae82", "#bb6bd9", "#eb6577", "#56bfc4", "#9fa8da", "#b4a34a"];
 const timelineState = { offset: 0, text: "", kind: "text", payload: null, dates: {},
                        row: null, source: null, rangeRecords: false,
-                       window: null, history: [], hidden: new Set(), start: null, end: null, seq: 0 };
+                       window: null, history: [], hidden: new Set(), start: null, end: null, seq: 0,
+                       columnFilters: {}, sort: "date", descending: false, request: null, loading: false };
 /* The window is a pair of bucket indices, the selection a pair of times: the chart
    can be zoomed without touching the rows, and a duration is the analyst's filter. */
 
 let sourceRowRequest = 0;
+let timelineScrollFrame = 0;
+let timelineFilterTimer = 0;
 
 function resetTimeline() {
   sourceRowRequest++;
+  timelineState.request?.abort();
+  clearTimeout(timelineFilterTimer);
+  timelineFilterTimer = 0;
   Object.assign(timelineState, {
     offset: 0, text: "", kind: "text", payload: null, dates: {},
     row: null, source: null, window: null, history: [], start: null, end: null, rangeRecords: false,
+    columnFilters: {}, sort: "date", descending: false, request: null, loading: false,
   });
   const detail = state.openCase;
   if (detail) {
@@ -6378,9 +6373,14 @@ function resetTimeline() {
     $(id).textContent = "";
   }
   document.querySelector('[data-act="tl-clear-range"]').disabled = true;
-  document.querySelector('[data-act="timeline-open-row"]').disabled = true;
+  setTimelineRowActions(false);
   Object.assign(timelineGrouping, { levels: [], path: [], parents: new Map() });
-  $("timeline-group").classList.remove("active");
+  renderTimelineGroupBar();
+  renderTimelineTableHeader(false);
+  $("timeline-column-filters").querySelectorAll("input").forEach(input => { input.value = ""; });
+  renderTimelineColumnFilterChips();
+  document.querySelector(".timeline-clock-options").open = false;
+  $("timeline-body").scrollTop = 0;
   $("timeline-group-path").hidden = true;
   $("timeline-key").textContent = "";
   $("timeline-axis").hidden = true;
@@ -6432,13 +6432,7 @@ function renderTimelineDates(payload) {
         title="IANA time zone for dates without a source offset"></label>
       <span class="tdates-description" title="${escapeHtml(alternatives || counts)}">${escapeHtml([help || counts, alternatives && `${fields.length} clock fields`, assumption].filter(Boolean).join(" · "))}</span></div>`;
   }).join("");
-  // A collection of hundreds of analyses has hundreds of selectors: folded, they would push the
-  // chart and the rows off the screen. The choice stays one click away, and still travels.
-  const wasOpen = !!box.querySelector("details[open]");
-  box.innerHTML = sources.length > 6
-    ? `<details class="tdates-all"${wasOpen ? " open" : ""}><summary>How the dates of ${sources.length} analyses are read
-         — detected automatically; open to change one</summary><div class="tdates-grid">${items}</div></details>`
-    : items;
+  box.innerHTML = items || '<p class="note">Build the timeline to see its source clocks.</p>';
 }
 
 function applyTimelineDates() {
@@ -6495,7 +6489,7 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
     $("source-row-grid").onclick = () => {
       if (!current()) return;
       closeModals();
-      openTimelineGridRecord(index, rowId);
+      openGridRecord(index, rowId);
     };
     $("source-row-list").reviewDateContext = payload;
     if (payload.reference) {
@@ -6544,64 +6538,97 @@ function timelineVisibleSources() {
   return sources.filter((item) => !timelineState.hidden.has(item.id)).map((item) => item.id);
 }
 
-async function loadTimeline(reset, force, background = false) {
-  if (!state.openCase) return;
-  if (reset) timelineState.offset = 0;
-  // The index is built once per revision: the first read, and a forced rebuild,
-  // are the long ones and go through the job with its bar.
-  const heavy = Boolean(force) || (!timelineState.payload && !background);
-  const bins = Math.max(1, Math.min(120, Math.floor((($("timeline-hist").clientWidth || 800) - 6) / 25)));
-  const params = new URLSearchParams({ offset: String(timelineState.offset), bins: String(bins) });
+function timelineQuery() {
+  const { text, kind, start, end, columnFilters, sort, descending } = timelineState;
+  const dates = timelineDatesParam();
   const groups = timelineState.rangeRecords && timelineState.start !== null
     ? timelineGrouping.levels.slice(0, timelineGrouping.path.length) : timelineGrouping.levels;
-  if (timelineState.text) { params.set("text", timelineState.text); params.set("kind", timelineState.kind); }
-  if ($("timeline-exact").checked) params.set("exact", "true");
-  if ($("timeline-bookmarks").checked) params.set("bookmarks", "true");
-  const dates = timelineDatesParam();
-  if (dates) params.set("dates", dates);
-  if (timelineState.start !== null) params.set("start", String(timelineState.start));
-  if (timelineState.end !== null) params.set("end", String(timelineState.end));
-  if ($("timeline-undated").checked) params.set("include_undated", "true");
-  if ($("timeline-filters").checked) {
-    params.set("respect_filters", "true");
-    params.set("live", JSON.stringify(liveView()));
+  const respect = $("timeline-filters").checked;
+  return {
+    text, kind, start, end, sort, descending, column_filters: columnFilters,
+    exact: $("timeline-exact").checked,
+    bookmarks: $("timeline-bookmarks").checked,
+    include_undated: $("timeline-undated").checked,
+    respect_filters: respect,
+    live: respect ? liveView() : null,
+    dates: dates ? JSON.parse(dates) : null,
+    sources: timelineVisibleSources(),
+    groups,
+    group_path: timelineGrouping.path,
+  };
+}
+
+function timelineParams(options) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(options)) {
+    if (value === null || value === undefined || value === "") continue;
+    if (key === "groups") value.forEach(field => params.append(key, field));
+    else if (key === "sources") params.set(key, value.join(","));
+    else params.set(key, typeof value === "object" ? JSON.stringify(value) : String(value));
   }
-  const visible = timelineVisibleSources();
-  if (visible) params.set("sources", visible.join(","));
-  for (const field of groups) params.append("groups", field);
-  if (timelineGrouping.path.length) params.set("group_path", JSON.stringify(timelineGrouping.path));
+  return params;
+}
+
+async function loadTimeline(reset, force, background = false, viewport = null) {
+  const caseId = state.openCase?.id;
+  if (!caseId) return;
+  const sliding = viewport && viewport.scrollTop === undefined;
+  if (!sliding) {
+    clearTimeout(timelineFilterTimer);
+    timelineFilterTimer = 0;
+  }
+  // The first read and a rebuild use the service task with progress reporting.
+  const heavy = Boolean(force) || (!timelineState.payload && !background);
+  const bins = Math.max(1, Math.min(120, Math.floor((($("timeline-hist").clientWidth || 800) - 6) / 25)));
+  const offset = viewport?.offset ?? (reset ? 0 : timelineState.offset);
+  const options = { ...timelineQuery(), offset, bins };
   // Reads overlap (a search typed while a window loads): only the latest one may paint, or a slower
   // earlier answer would put an older state back on the screen.
   const mine = ++timelineState.seq;
+  timelineState.request?.abort();
+  const controller = new AbortController();
+  timelineState.request = controller;
+  timelineState.loading = true;
+  let rendered = false;
   try {
-    let payload;
-    if (heavy) {
-      const wanted = { offset: timelineState.offset, bins };
-      if (timelineState.text) Object.assign(wanted, { text: timelineState.text, kind: timelineState.kind });
-      if (force) wanted.rebuild = true; // Build / refresh reads the analyses again, as the desktop's Refresh does
-      wanted.exact = $("timeline-exact").checked;
-      wanted.bookmarks = $("timeline-bookmarks").checked;
-      if (dates) wanted.dates = JSON.parse(dates);
-      if (timelineState.start !== null) wanted.start = timelineState.start;
-      if (timelineState.end !== null) wanted.end = timelineState.end;
-      wanted.include_undated = $("timeline-undated").checked;
-      wanted.respect_filters = $("timeline-filters").checked;
-      if (wanted.respect_filters) wanted.live = liveView();
-      if (visible) wanted.sources = visible;
-      wanted.groups = groups;
-      wanted.group_path = timelineGrouping.path;
-      payload = await runTask("timeline", wanted, "Timeline");
-      if (!payload) return;
-    } else {
-      payload = await api(`/api/cases/${state.openCase.id}/timeline?${params}`);
+    const payload = heavy
+      ? await runTask("timeline", { ...options, rebuild: Boolean(force) }, "Timeline")
+      : await apiAbortable(`/api/cases/${caseId}/timeline?${timelineParams(
+        sliding ? { ...options, rows_only: true } : options)}`, controller.signal);
+    if (!payload || mine !== timelineState.seq) return;
+    if (offset > 0 && !(payload.groups ?? payload.rows).length) {
+      return await loadTimeline(true, false, background);
     }
-    if (mine !== timelineState.seq) return;
-    timelineState.payload = payload;
-    renderTimelineLanes(payload.sources);
-    renderTimeline(payload);
+    const previousWindow = sliding ? timelineScrollGeometry() : null;
+    const anchorTop = previousWindow?.rowTop(previousWindow.first);
+    const box = $("timeline-body");
+    const atTop = box.scrollTop <= 1;
+    const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+    timelineState.offset = payload.offset ?? offset;
+    timelineState.payload = sliding ? { ...timelineState.payload, ...payload } : payload;
+    if (sliding) {
+      renderTimelineRows(timelineState.payload, true);
+      const nextWindow = timelineScrollGeometry();
+      if (atTop) box.scrollTop = 0;
+      else if (atBottom) box.scrollTop = box.scrollHeight;
+      else if (previousWindow && nextWindow) {
+        box.scrollTop += (nextWindow.rowTop(previousWindow.first) - anchorTop) / nextWindow.scale;
+      }
+    } else {
+      renderTimelineLanes(payload.sources);
+      renderTimeline(payload, !reset && !force && !viewport);
+      if (viewport || reset) box.scrollTop = viewport?.scrollTop ?? 0;
+    }
+    rendered = true;
     return true;
   } catch (error) {
-    if (mine === timelineState.seq) say(error.message, true);
+    if (mine === timelineState.seq && error.name !== "AbortError") say(error.message, true);
+  } finally {
+    if (mine === timelineState.seq) {
+      timelineState.request = null;
+      timelineState.loading = false;
+      if (rendered && !sliding) scrollTimelineRows();
+    }
   }
 }
 
@@ -6613,7 +6640,7 @@ function renderTimelineLanes(sources) {
   if (sources.some((source) => String(source.id) === previous)) lane.value = previous;
 }
 
-function renderTimeline(payload) {
+function renderTimeline(payload, preserveSelection = true) {
   const hasRange = timelineState.start !== null;
   document.querySelector('[data-act="tl-clear-range"]').disabled = !hasRange;
   $("timeline-selection").textContent = hasRange
@@ -6663,8 +6690,13 @@ function renderTimeline(payload) {
     ? correlation + (hasRange ? `${payload.extent.dated.toLocaleString()} dated records · ${scope}`
         : "Select a bar to see its records. Colors identify analyses. Drag across bars for a range.")
     : correlation + "No dated records in this view.";
+  renderTimelineRows(payload, preserveSelection);
+  say(`Timeline: ${payload.extent.rows} row(s), ${payload.extent.dated} dated`, false, "timeline");
+}
+
+function renderTimelineRows(payload, preserveSelection) {
   if (renderTimelineGrouped(payload)) return;
-  const selected = payload.rows.some((row) =>
+  const selected = (preserveSelection && timelineState.row !== null) || payload.rows.some((row) =>
     row[0] === timelineState.source && row[1] === timelineState.row);
   if (!selected) { timelineState.row = null; timelineState.source = null; }
   const rowLabel = (rowId, sourceId) => {
@@ -6681,8 +6713,8 @@ function renderTimeline(payload) {
   };
   $("timeline-info-extra").textContent = selected
     ? rowLabel(timelineState.row, timelineState.source) : "";
-  document.querySelector('[data-act="timeline-open-row"]').disabled = !selected;
-  $("timeline-rows").innerHTML = payload.rows.map((row) => {
+  setTimelineRowActions(selected);
+  const markup = payload.rows.map((row) => {
     const [source, rowId, timeNs, sourceTime, summary, note, bookmarked, assumedZone, field, exactNs] = row;
     const analysis = payload.sources.find(item => item.id === source);
     const color = TIMELINE_COLORS[Math.max(0, payload.sources.indexOf(analysis)) % TIMELINE_COLORS.length];
@@ -6697,6 +6729,7 @@ function renderTimeline(payload) {
       <td title="${escapeHtml(summary)}">${bookmarked ? "\u2605 " : ""}${escapeHtml(summary)}</td>
       <td>${escapeHtml(note)}</td></tr>`;
   }).join("");
+  renderTimelineWindow(payload, markup, payload.rows.length, 5);
   $("timeline-rows").querySelectorAll("tr[data-tl-row]").forEach((node) => {
     node.addEventListener("click", () => {
       // One click selects the row, a double click opens it: the desktop's own
@@ -6705,13 +6738,13 @@ function renderTimeline(payload) {
       node.classList.add("sel");
       timelineState.row = Number(node.dataset.tlRow);
       timelineState.source = Number(node.dataset.tlSource);
-      document.querySelector('[data-act="timeline-open-row"]').disabled = false;
+      setTimelineRowActions(true);
       $("timeline-info-extra").textContent =
         rowLabel(timelineState.row, timelineState.source);
     });
     node.querySelector("[data-grid-record]").onclick = () => {
       const analysis = payload.sources.find(item => item.id === Number(node.dataset.tlSource));
-      openTimelineGridRecord(analysis.analysis_index, Number(node.dataset.tlRow));
+      openGridRecord(analysis.analysis_index, Number(node.dataset.tlRow));
     };
     node.addEventListener("dblclick", event => {
       if (!event.target.closest("button")) openSelectedTimelineRow();
@@ -6721,7 +6754,123 @@ function renderTimeline(payload) {
   const from = payload.count ? timelineState.offset + 1 : 0;
   const to = Math.min(timelineState.offset + payload.rows.length, payload.count);
   $("timeline-info").textContent = `${from}\u2013${to} / ${payload.count} event(s) — ${payload.extent.dated} dated`;
-  say(`Timeline: ${payload.extent.rows} row(s), ${payload.extent.dated} dated`, false, "timeline");
+}
+
+function timelineVirtualRowHeight(payload) {
+  // Browsers cap scrollable height, even though the query can hold many more events.
+  return Math.min(payload.groups ? 26 : 30, 12000000 / Math.max(1, payload.count));
+}
+
+function renderTimelineWindow(payload, markup, size, columns) {
+  const spacer = (count) => count > 0
+    ? `<tr class="grid-spacer" aria-hidden="true"><td colspan="${columns}" style="height:${Math.floor(count * timelineVirtualRowHeight(payload))}px"></td></tr>`
+    : "";
+  const offset = timelineState.offset;
+  $("timeline-rows").innerHTML =
+    spacer(offset) + markup + spacer(payload.count - offset - size);
+}
+
+function updateTimelineColumnFilters() {
+  const entries = [...$("timeline-column-filters").querySelectorAll("[data-timeline-column]")]
+    .map(input => [input.dataset.timelineColumn, input.value.trim()]).filter(([, value]) => value);
+  timelineState.columnFilters = Object.fromEntries(entries);
+  timelineGrouping.parents.clear();
+  renderTimelineColumnFilterChips();
+}
+
+function renderTimelineColumnFilterChips() {
+  const entries = Object.entries(timelineState.columnFilters);
+  $("timeline-column-clear").hidden = !entries.length;
+  $("timeline-filter-chips").innerHTML = entries.map(([field, value]) => {
+    const input = $("timeline-column-filters").querySelector(`[data-timeline-column="${field}"]`);
+    const label = input.getAttribute("aria-label").replace(/^Filter /, "");
+    const description = `${label}: ${value}`;
+    return `<span class="gchip" title="${escapeHtml(description)}"><span class="gname">${escapeHtml(description)}</span>
+      <button type="button" class="gx" data-timeline-remove-filter="${field}" aria-label="Remove ${label} filter">×</button></span>`;
+  }).join("");
+}
+
+function installTimelineColumns() {
+  const fields = $("timeline-column-filters");
+  fields.addEventListener("input", () => {
+    updateTimelineColumnFilters();
+    clearTimeout(timelineFilterTimer);
+    timelineFilterTimer = setTimeout(() => loadTimeline(true), 260);
+  });
+  fields.addEventListener("keydown", event => {
+    if (event.key === "Enter") loadTimeline(true);
+  });
+  $("timeline-column-clear").addEventListener("click", () => {
+    fields.querySelectorAll("input").forEach(input => { input.value = ""; });
+    updateTimelineColumnFilters();
+    loadTimeline(true);
+  });
+  $("timeline-filter-chips").addEventListener("click", event => {
+    const field = event.target.closest("[data-timeline-remove-filter]")?.dataset.timelineRemoveFilter;
+    if (!field) return;
+    fields.querySelector(`[data-timeline-column="${field}"]`).value = "";
+    updateTimelineColumnFilters();
+    loadTimeline(true);
+  });
+  $("timeline-sort-head").addEventListener("click", event => {
+    const sort = event.target.closest("[data-timeline-sort]")?.dataset.timelineSort;
+    if (!sort) return;
+    timelineState.descending = sort === timelineState.sort && !timelineState.descending;
+    timelineState.sort = sort;
+    timelineGrouping.parents.clear();
+    loadTimeline(true);
+  });
+}
+
+function timelineScrollGeometry() {
+  const payload = timelineState.payload;
+  const size = (payload.groups ?? payload.rows).length;
+  const box = $("timeline-body");
+  if (!size || !box.clientHeight) return null;
+  const start = timelineState.offset;
+  const end = start + size;
+  const firstIndex = start ? 1 : 0; // the top spacer is outside the result window
+  const rows = $("timeline-rows").rows;
+  const bounds = box.getBoundingClientRect();
+  const scale = bounds.height / box.offsetHeight;
+  const top = rows[firstIndex].getBoundingClientRect().top;
+  const bottom = rows[firstIndex + size - 1].getBoundingClientRect().bottom;
+  const estimate = timelineVirtualRowHeight(payload) * scale;
+  function rowTop(position) {
+    if (position < start) return top + (position - start) * estimate;
+    if (position >= end) return bottom + (position - end) * estimate;
+    return rows[firstIndex + position - start].getBoundingClientRect().top;
+  }
+  function at(y) {
+    if (y < top) return Math.max(0, start + Math.floor((y - top) / estimate));
+    if (y >= bottom) return Math.min(payload.count - 1, end + Math.floor((y - bottom) / estimate));
+    let low = 0, high = size - 1;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (rows[firstIndex + mid].getBoundingClientRect().bottom <= y) low = mid + 1;
+      else high = mid;
+    }
+    return start + low;
+  }
+  const viewTop = bounds.top + box.clientTop * scale;
+  return { first: at(viewTop + $("timeline-table-head").getBoundingClientRect().height),
+    last: at(viewTop + box.clientHeight * scale - 1), end, rowTop, scale };
+}
+
+function scrollTimelineRows() {
+  if (timelineScrollFrame || timelineState.loading || timelineFilterTimer) return;
+  timelineScrollFrame = requestAnimationFrame(async () => {
+    timelineScrollFrame = 0;
+    const payload = timelineState.payload;
+    if (!payload || timelineState.loading || timelineFilterTimer || payload.count <= payload.page_size) return;
+    const window = timelineScrollGeometry();
+    if (!window) return;
+    const start = timelineState.offset;
+    if ((!start || window.first >= start + 16)
+      && (window.end >= payload.count || window.last < window.end - 16)) return;
+    const offset = Math.min(payload.count - payload.page_size, Math.max(0, window.first - 60));
+    if (offset !== start && await loadTimeline(false, false, false, { offset })) scrollTimelineRows();
+  });
 }
 
 /* ---------- the timeline chart, by hand ----------
@@ -6768,24 +6917,44 @@ async function timelineDuration() {
   }
 }
 
-function timelinePage(direction) {
-  const payload = timelineState.payload;
-  if (!payload) { say("Build the timeline first", true); return; }
-  const step = payload.page_size || 250;
-  const next = timelineState.offset + direction * step;
-  if (next < 0) { say("Already on the first page", true); return; }
-  if (next >= payload.count) { say("Already on the last page", true); return; }
-  timelineState.offset = next;
-  loadTimeline(false);
+function setTimelineRowActions(enabled) {
+  for (const action of ["timeline-open-row", "timeline-tag-row"]) {
+    document.querySelector(`[data-act="${action}"]`).disabled = !enabled;
+  }
+}
+
+function selectedTimelineRecord() {
+  const { row } = timelineState;
+  const caseId = state.openCase?.id;
+  if (!caseId || !row) return null;
+  const source = timelineState.payload?.sources.find(item => item.id === timelineState.source);
+  return { caseId, row, analysis: source?.analysis_index ?? timelineState.source };
 }
 
 async function openSelectedTimelineRow() {
-  if (!timelineState.row) { say("Select a row of the timeline first", true); return; }
-  const source = timelineState.payload?.sources.find(item => item.id === timelineState.source);
-  await openSourceRow(source?.analysis_index ?? timelineState.source, timelineState.row);
+  const record = selectedTimelineRecord();
+  if (!record) { say("Select a row of the timeline first", true); return; }
+  await openSourceRow(record.analysis, record.row);
 }
 
-async function openTimelineGridRecord(index, rowId) {
+async function tagSelectedTimelineRow() {
+  const record = selectedTimelineRecord();
+  if (!record) return;
+  const { caseId, analysis, row } = record;
+  const query = new URLSearchParams({ analysis, row });
+  try {
+    const source = await api(`/api/cases/${caseId}/tracking/row?${query}`);
+    const current = selectedTimelineRecord();
+    if ($("timeline-body").offsetHeight && current?.caseId === caseId &&
+        current.analysis === analysis && current.row === row) {
+      showObservation(record, source);
+    }
+  } catch (error) {
+    if (state.openCase?.id === caseId) say(error.message, true, "timeline");
+  }
+}
+
+async function openGridRecord(index, rowId, origin = "Timeline") {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
   const current = () => state.openCase?.id === caseId && state.analysis === index;
@@ -6814,7 +6983,7 @@ async function openTimelineGridRecord(index, rowId) {
     target.scrollIntoView({ block: "center", inline: "nearest" });
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
-    say(`Timeline → ${currentAnalysis()?.label} · row ${rowId}${cleared ? " · filters cleared to reveal this record" : ""}`);
+    say(`${origin} → ${currentAnalysis()?.label} · row ${rowId}${cleared ? " · filters cleared to reveal this record" : ""}`);
   } catch (error) {
     if (current()) say(error.message, true);
   }
@@ -7463,18 +7632,14 @@ function notesForRow(rowId) {
   return state.cellNotes.get(String(rowId)) || {};
 }
 
-async function toggleBookmark(rowId, note) {
-  const path = activeAnalysisPath();
-  await postBookmark(path, rowId, note);
-  if (path === activeAnalysisPath()) await refreshBookmarksView();
-}
-
 async function refreshBookmarksView() {
   if (state.bookmarksOnly || state.groups.includes(BOOKMARK_GROUP_COLUMN)) {
     await loadRows(true);
   } else {
     renderGrid();
   }
+  const selected = state.rows.find(row => String(row[0]) === String(state.selected));
+  if (selected) await showDetails(selected);
 }
 
 function showCaseStart() {
@@ -7653,8 +7818,8 @@ function markGroupColumn() {
 function markGroupHeader() {
   const name = groupColumnName(markGroupColumn());
   return `<th draggable="true" data-bookmark-group aria-label="${name}" title="Drag to group by ${name.toLowerCase()}">
-  <button type="button" class="mark-settings" data-row-mark-settings aria-label="Configure row marks"
-    title="Configure row tags and colours. Shift-click a row tag to toggle its bookmark.">☆</button></th>`;
+  <button type="button" class="mark-settings" data-row-mark-settings aria-label="Configure quick tags"
+    title="Configure quick observation tags and their grid colours.">#</button></th>`;
 }
 
 function groupColumnName(column) {
@@ -7829,6 +7994,7 @@ function renderGrid(deferColumns = false, announce = true) {
   const tagPalette = new Map(quickMarks().map(mark => [mark.code, markColours(mark)]));
   const dataRows = state.rows.map((row) => {
     const id = row[0];
+    const evidence = alertEvidence.columnsForRow(id);
     // Column 0 is the row identifier: it gets its own cell, after the checkbox one.
     const rowNotes = notesForRow(id);
     // The rule is found once, before the cells: a visual needs it per cell.
@@ -7846,7 +8012,7 @@ function renderGrid(deferColumns = false, announce = true) {
         : String(value); // the server has already written the date columns the way Preferences asked
       const noted = rowNotes[String(index - 1)];
       const cls = [value === null || value === "" ? "cellnull" : (index === 0 ? "rowid" : ""),
-                   noted ? "noted" : ""].filter(Boolean).join(" ");
+                   noted ? "noted" : "", evidence?.has(index - 1) ? "alert-evidence-match" : ""].filter(Boolean).join(" ");
       const title = noted ? ` title="${escapeHtml(noted)}"` : "";
       const visual = rule ? visualCell(rule, index - 1, row[index]) : null;
       // A rule aimed at one cell colours that cell and leaves the row alone.
@@ -7861,8 +8027,10 @@ function renderGrid(deferColumns = false, announce = true) {
         + `${(state.highlight || state.search) ? markText(text, [state.highlight, state.search]) : renderBoolean(index - 1, text)}`
         + `${noted ? '<span class="notemark"></span>' : ""}${close}</td>`;
     }).join("");
-    const bookmark = state.bookmarks.get(String(id));
+    const bookmark = state.bookmarks.has(String(id));
+    const note = bookmarkNoteText(state.bookmarks.get(String(id)));
     const quick = state.payload?.row_marks?.[id];
+    const markHelp = tagPalette.size ? ROW_MARK_HELP : BOOKMARK_HELP;
     // "none" is a string, and a string is true: a rule without a visual format must
     // still paint its row. (This cost a silent regression: every plain colour rule
     // stopped painting the day the server started sending visual: "none".)
@@ -7872,8 +8040,8 @@ function renderGrid(deferColumns = false, announce = true) {
     const style = paint ? ` style="${paint}"` : "";
     return `<tr data-row="${escapeHtml(String(id))}" class="${rowSelected(id) ? "sel" : ""}${quick ? " tagged-row" : ""}"${style}>
       <td class="markcell"><button class="cb${quick ? " quick-mark" : ""}${bookmark ? " marked" : ""}" type="button"
-        title="${escapeHtml(bookmark || quick?.label || ROW_MARK_HELP)}"
-        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark))}" aria-description="${ROW_MARK_HELP}">${quick ? escapeHtml(quick.code || "●") : ""}</button></td>${cells}</tr>`;
+        title="${escapeHtml(note || [quick?.label, bookmark && "Bookmarked", markHelp].filter(Boolean).join(" · "))}"
+        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark, tagPalette.size))}" aria-description="${markHelp}">${quick ? escapeHtml(quick.code || "●") : ""}</button></td>${cells}</tr>`;
   });
   let nextRow = 0;
   const rendered = outline
@@ -8067,47 +8235,35 @@ async function showDetails(row) {
     const note = rowNotes[String(index - 1)];
     return `<tr><td class="k">${escapeHtml(name)}</td>
       <td>${escapeHtml(String(value))}</td>
-      <td class="k"><button class="btn" data-cellnote="${index - 1}" aria-label="${note ? "Edit" : "Add"} note for ${escapeHtml(name)}">${note ? "edit note" : "note"}</button>
+      <td class="k"><button class="btn" data-cellnote="${index - 1}" aria-label="${note ? "Edit" : "Add"} cell note for ${escapeHtml(name)}">${note ? "Edit cell note" : "Cell note"}</button>
       ${note ? `<span class="cellnote">${escapeHtml(note)}</span>` : ""}</td></tr>`;
   }).join("");
   const id = String(row[0]);
-  const note = state.bookmarks.get(id) || "";
+  const note = bookmarkNoteText(state.bookmarks.get(id));
   box.innerHTML = `<div class="detail-fields">${source}${dates}<table>${pairs}</table></div>
     <div class="note-editor">
       <label for="note-input">Bookmark note</label>
-      <input id="note-input" value="${escapeHtml(note)}" placeholder="What to remember about this row…">
-      <button class="btn" id="note-save">Save</button>
-      <button class="btn" id="note-clear">Remove</button>
+      <textarea id="note-input" rows="1" placeholder="${state.bookmarks.has(id) ? "Optional note for this bookmark…" : "Save a note to bookmark this row…"}"></textarea>
+      <button class="btn" id="note-save">Save note</button>
+      <button class="btn" id="note-clear" ${note ? "" : "disabled"}>Clear note</button>
     </div>`;
+  $("note-input").value = note;
   box.querySelectorAll("[data-cellnote]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const column = Number(button.dataset.cellnote);
-      const current = notesForRow(id)[String(column)] || "";
-      const note = await ask({ title: "Cell note",
-                               label: `Note for ${state.columns[column + 1] || "this cell"}`,
-                               value: current });
-      if (note === null) return;
-      try {
-        await apiPost(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/cellnote`,
-          { row_id: Number(id), column, note });
-        await loadCellNotes();
-        await loadRules();
-        // the panel the note was written from shows it now, not after the next selection
-        showDetails(state.rows.find((item) => String(item[0]) === id) || null);
-        say(note ? "Cell note saved" : "Cell note removed");
-      } catch (error) {
-        say(error.message, true);
-      }
-    });
+    button.addEventListener("click", () => editCellNote(id, Number(button.dataset.cellnote)));
   });
   const saveNote = (value) => {
-    const promise = selectedIds().length > 1 ? markSelection(value) : toggleBookmark(id, value);
-    promise.catch((error) => say(error.message, true));
+    const text = value.trim();
+    if (!text && !state.bookmarks.has(id)) return;
+    saveBookmarkEdits(activeAnalysisPath(), [[id, text]],
+      text ? "saved with a bookmark note" : "kept as a bookmark without a note",
+      text ? undefined : "clear_note");
   };
   $("note-save").addEventListener("click", () => saveNote($("note-input").value));
   $("note-clear").addEventListener("click", () => saveNote(""));
   $("note-input").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") saveNote($("note-input").value);
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    saveNote($("note-input").value);
   });
 }
 
@@ -8605,11 +8761,29 @@ function closeMenus() {
   });
 }
 
+function updateBookmarkActions(menu) {
+  const ids = selectedIds();
+  const bookmarked = ids.filter(id => state.bookmarks.has(String(id)));
+  const hasNotes = bookmarked.some(id => bookmarkNoteText(state.bookmarks.get(String(id))));
+  for (const [action, enabled] of [
+    ["track-row", ids.length > 0],
+    ["mark-selection", bookmarked.length < ids.length],
+    ["unmark-selection", bookmarked.length > 0],
+    ["note-selection", ids.length > 0],
+    ["note-replace", hasNotes],
+    ["track-bookmarks", state.bookmarks.size > 0],
+  ]) {
+    const item = menu.querySelector(`[data-act="${action}"]`);
+    if (item) item.hidden = !enabled;
+  }
+}
+
 function openMenu(name) {
   const cell = document.querySelector(`[data-menu="${name}"]`);
   const menu = document.querySelector(`.menu[data-for="${name}"]`);
   if (!cell || !menu) return;
   closeMenus();
+  if (name === "edit") updateBookmarkActions(menu);
   menu.classList.add("show");
   cell.classList.add("open");
   cell.setAttribute("aria-expanded", "true");
@@ -8697,6 +8871,7 @@ function wireDialogAccessibility() {
 function wire() {
   wireExportTemplates();
   wireReportDrafts();
+  alertEvidence.wire();
   wireDialogAccessibility();
   window.addEventListener("resize", syncArtifacts);
   document.querySelectorAll("[data-menu]").forEach((node) => {
@@ -9120,20 +9295,12 @@ function wire() {
     for (const action of ["track-ip", "hunt-ip"]) {
       menu.querySelector(`[data-act="${action}"]`).hidden = !cell || !looksLikeIP(cell.textContent);
     }
-    const alerts = isAlertAnalysis();
+    const alerts = isAlertAnalysis(tr?.dataset.row);
     for (const action of ["alert-context", "alert-source"]) {
       const item = menu.querySelector(`[data-act="${action}"]`);
       if (item) item.hidden = !alerts;
     }
-    // As the desktop's menu: a selection that already has a note offers to edit it, else to add one.
-    const noted = selectedIds().some((id) => {
-      const note = state.bookmarks.get(String(id));
-      return note && note !== "bookmarked";
-    });
-    const add = menu.querySelector('[data-act="note-selection"]');
-    const edit = menu.querySelector('[data-act="note-replace"]');
-    if (add) add.hidden = noted;
-    if (edit) edit.hidden = !noted;
+    updateBookmarkActions(menu);
     menu.hidden = false;
     placePopup(menu, event.clientX, event.clientY);
     menu.querySelector("section:not([hidden]) button:not([hidden])")?.focus({ preventScroll: true });
@@ -9411,15 +9578,14 @@ function wire() {
     const row = event.target.closest("tr[data-ioc]");
     if (row) iocPage(0, Number(row.dataset.ioc));
   });
-  $("ioc-rows").addEventListener("dblclick", async (event) => {
+  $("ioc-rows").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-ioc-open]");
+    if (button) openIocMatch(button.closest("tr[data-hit]"), button);
+  });
+  $("ioc-rows").addEventListener("dblclick", (event) => {
+    if (event.target.closest("[data-ioc-open]")) return;
     const row = event.target.closest("tr[data-hit]");
-    if (!row) return;
-    const hit = iocState.hits[Number(row.dataset.hit)];
-    if (!hit || hit.analysis === null || hit.analysis === undefined) {
-      say("This analysis is closed or has changed: reopen the original analysis to read this row", true);
-      return;
-    }
-    await openSourceRow(hit.analysis, hit.row_id);
+    if (row) openIocMatch(row);
   });
   $("ioc-history").addEventListener("focus", loadHuntHistory);
   $("derived-operation").addEventListener("change", derivedOperationChanged);
@@ -9440,6 +9606,7 @@ function wire() {
     const group = findingState.shown[Number(button.dataset.finding)];
     if (!group) return;
     if (button.dataset.want === "mark") markFinding(group);
+    else if (button.dataset.want === "evidence") alertEvidence.open(group.analysis, group.samples || []);
     else showFindingInGrid(group);
   });
   $("hayabusa-summary").addEventListener("click", (event) => {
@@ -9545,23 +9712,7 @@ function wire() {
   $("timeline-filters").addEventListener("change", () => loadTimeline(true));
   $("timeline-export").addEventListener("click", () => {
     if (!state.openCase) { say("Open a case first", true); return; }
-    const params = new URLSearchParams();
-    if (timelineState.start !== null) params.set("start", String(timelineState.start));
-    if (timelineState.end !== null) params.set("end", String(timelineState.end));
-    if (timelineState.text) { params.set("text", timelineState.text); params.set("kind", timelineState.kind); }
-    if ($("timeline-exact").checked) params.set("exact", "true");
-    if ($("timeline-bookmarks").checked) params.set("bookmarks", "true");
-    const dates = timelineDatesParam();
-    if (dates) params.set("dates", dates);
-    if ($("timeline-undated").checked) params.set("include_undated", "true");
-    if ($("timeline-filters").checked) {
-      params.set("respect_filters", "true");
-      params.set("live", JSON.stringify(liveView()));
-    }
-    const visible = timelineVisibleSources();
-    if (visible) params.set("sources", visible.join(","));
-    for (const field of timelineGrouping.levels) params.append("groups", field);
-    if (timelineGrouping.path.length) params.set("group_path", JSON.stringify(timelineGrouping.path));
+    const params = timelineParams(timelineQuery());
     // The run is verified server-side; the receipt comes back in the response headers.
     window.location.href = url(`/api/cases/${state.openCase.id}/timeline/export?${params}`);
     say("Timeline exported: the file carries only rows that were written and counted");
@@ -9572,8 +9723,8 @@ function wire() {
     timelineState.kind = $("timeline-kind").value;
     loadTimeline(true);
   });
-  $("timeline-prev").addEventListener("click", () => timelinePage(-1));
-  $("timeline-next").addEventListener("click", () => timelinePage(1));
+  $("timeline-body").addEventListener("scroll", scrollTimelineRows, { passive: true });
+  installTimelineColumns();
 
   $("prefs-date-pattern").addEventListener("change", (event) => {
     copyPrefs.pattern = event.target.value.slice(0, 120);
@@ -9657,7 +9808,6 @@ function wire() {
         return;
       }
     }
-    if (event.key === "F1") { event.preventDefault(); act("help-guide").catch(() => {}); return; }
     if (event.key === "F5") { event.preventDefault(); loadCases(); }
     if (event.key === "Escape") {
       const trigger = document.querySelector("[data-menu].open");
@@ -9968,6 +10118,7 @@ async function act(name, node) {
     case "layout-import": $("layout-file").click(); break;
     case "timeline-duration": await timelineDuration(); break;
     case "timeline-open-row": await openSelectedTimelineRow(); break;
+    case "timeline-tag-row": await tagSelectedTimelineRow(); break;
     case "tl-zoom-in": timelineZoom(0.6); break;
     case "tl-zoom-out": timelineZoom(1.8); break;
     case "tl-fit": timelineFit(); break;
@@ -9998,11 +10149,11 @@ async function act(name, node) {
     case "group-by-column": groupFromCell(); break;
     case "pin-column": pinFromCell("left"); break;
     case "graph-node-save": await saveGraphNode(); break;
-    case "alert-context": await showAlertContext(); break;
-    case "alert-source": await openSourceEvent(); break;
+    case "alert-context": await showAlertContext(state.analysis, selectedAlertRow(node)); break;
+    case "alert-source": openSourceEvent(selectedAlertRow(node)); break;
     case "pin-column-right": pinFromCell("right"); break;
     case "hide-column": hideFromCell(); break;
-    case "unmark-selection": await markSelection(""); break;
+    case "unmark-selection": await markSelection(false); break;
     case "group-column": openCurrentGrouping(); break;
     case "row-height": openRowHeight(); break;
     case "coverage-open": await openCoverage(); break;
@@ -10049,15 +10200,12 @@ async function act(name, node) {
     case "profiles-plugins": await openCompatibility(); break;
     case "legend": showHelp("legend"); break;
     case "workspace-guide": showHelp("workspace"); break;
-    case "help-tutorial": showHelp("tutorial"); break;
-    case "bookmark-note": await bookmarkNote(); break;
-    case "mark-selection": await markSelection("bookmarked"); break;
+    case "mark-selection": await markSelection(true); break;
     case "integrity": await openIntegrity(); break;
     case "next-tab": stepAnalysis(1); break;
     case "previous-tab": stepAnalysis(-1); break;
     case "expand-groups": expandEveryGroup(); break;
     case "collapse-groups": collapseEveryGroup(); break;
-    case "help-guide": showHelp("guide"); break;
     case "help-coverage": showHelp("coverage"); break;
     case "help-ioc": showHelp("ioc"); break;
     case "help-timeline": showHelp("timeline"); break;
@@ -10127,7 +10275,6 @@ async function act(name, node) {
       break;
     }
     case "cell-copy": await navigator.clipboard.writeText($("cell-full").value).then(() => say("Cell copied")); break;
-    case "bookmark-row": await markSelection("bookmarked"); break;
     case "derived": openDerivedDialog(); break;
     case "derived-add": await addDerived(); break;
     case "hide-empty-columns": await hideEmptyColumns(); break;

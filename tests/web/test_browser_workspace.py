@@ -83,17 +83,21 @@ def test_the_details_list_the_columns_of_the_selected_row(page):
     assert "PC04" in text and "C:\\Users\\alice\\f3.exe" in text
 
 
-def test_the_bookmark_note_is_saved_from_the_details_and_removed(page):
+def test_the_bookmark_note_is_saved_and_can_be_cleared_without_removing_the_bookmark(page):
     select(page, 1)
     page.fill("#note-input", "suspicious logon")
     page.click("#note-save")
     page.wait_for_function("document.querySelectorAll('#body .cb.marked').length === 1")
     assert page.get_attribute("#body .cb.marked", "title") == "suspicious logon"
     page.click("#note-clear")
-    page.wait_for_function("document.querySelectorAll('#body .cb.marked').length === 0")
+    page.wait_for_function("document.getElementById('note-clear').disabled")
+    assert page.input_value("#note-input") == ""
+    assert page.locator("#body .cb.marked").count() == 1
     page.fill("#note-input", "saved with Enter")
     page.press("#note-input", "Enter")
-    page.wait_for_function("document.querySelectorAll('#body .cb.marked').length === 1")
+    page.wait_for_function(
+        "document.querySelector('#body .cb.marked').title === 'saved with Enter'"
+    )
 
 
 def test_a_note_on_one_cell_is_added_edited_and_removed(page):

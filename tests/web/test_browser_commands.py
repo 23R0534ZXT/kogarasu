@@ -269,7 +269,7 @@ def test_dragging_the_bookmark_header_groups_rows_and_updates_when_a_mark_change
     assert unmarked.locator(".group-count").inner_text() == str(ROWS - 2)
 
     marked.locator(".group-focus").click()
-    page.locator("#body tr[data-row] .cb.marked").first.click()
+    page.locator("#body tr[data-row] .cb.marked").first.click(modifiers=["Shift"])
     page.wait_for_function("document.querySelectorAll('#body tr[data-row]').length === 1")
     assert page.locator("#group-path").inner_text() == "Bookmark status: Marked"
     command(page, "expand-groups")
@@ -481,7 +481,7 @@ def test_the_context_menu_hides_a_column_and_pins_another(page):
 
 def test_the_context_menu_marks_a_row_and_a_colour_rule_paints_what_it_matches(page):
     _cell(page, 2, 0).click()
-    _context(page, 2, 0, "bookmark-row")
+    _context(page, 2, 0, "mark-selection")
     page.wait_for_function("document.querySelectorAll('#body .cb.marked').length === 1")
     _context(page, 2, 0, "unmark-selection")
     page.wait_for_function("document.querySelectorAll('#body .cb.marked').length === 0")
@@ -726,9 +726,10 @@ def test_export_annotations_lists_the_bookmarks_and_the_notes(page, tmp_path):
     answer(page, "check this one")
     page.wait_for_function("document.querySelectorAll('#body .cb.marked').length === 3")
     saved = _download(page, "export-annotations", tmp_path, "annotations.out")
-    text = saved.read_text(encoding="utf-8-sig")
-    assert "check this one" in text
-    assert text.count("check this one") == 1 and text.count("bookmarked") == 2, text[:600]
+    with saved.open(encoding="utf-8-sig", newline="") as stream:
+        annotations = list(csv.DictReader(stream))
+    assert [row["Fireblade_Bookmarked"].lower() for row in annotations].count("true") == 3
+    assert [row["Fireblade_Note"] for row in annotations] == ["", "", "check this one"]
 
 
 def test_an_empty_bookmark_export_never_reports_success(page):
@@ -1486,9 +1487,9 @@ def test_a_report_is_built_in_html_with_the_title_the_analyst_gave(page, tmp_pat
 
 
 def test_the_help_windows_open_with_their_text(page):
+    assert page.locator('[data-for="help"] [data-act="help-guide"]').count() == 0
+    assert page.locator('[data-for="help"] [data-act="help-tutorial"]').count() == 0
     for act, marker in (
-        ("help-guide", "user guide"),
-        ("help-tutorial", ""),
         ("help-ioc", ""),
         ("help-timeline", ""),
         ("help-coverage", ""),
@@ -1860,7 +1861,7 @@ def test_the_graph_leaves_as_a_png(page, tmp_path):
 # -- What launched this process? --------------------------------------------------------------
 
 
-def test_the_pivot_finds_every_row_that_names_the_same_executable(page, server):
+def test_the_pivot_does_not_promote_a_same_name_row_to_parent(page, server):
     _import_more(
         page,
         server,
@@ -1872,9 +1873,9 @@ def test_the_pivot_finds_every_row_that_names_the_same_executable(page, server):
     page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 60')")
     _context(page, 0, 4, "pivot")
     page.wait_for_selector("#pivot-modal.show")
-    page.wait_for_function(
-        "document.getElementById('pivot-modal').innerText.includes('across the case')"
-    )
-    text = page.inner_text("#pivot-modal")
-    assert "f0.exe" in text and "2 row(s)" in text, text
-    assert "events.csv" in text and "edr.csv" in text, text
+    ancestors = page.get_by_role("region", name="Ancestors")
+    assert ancestors.get_by_text("Parent not established", exact=True).is_visible()
+    assert not ancestors.get_by_role("button", name="Recorded launch", exact=False).count()
+    evidence = page.get_by_role("complementary", name="Lineage evidence")
+    assert "events.csv" in evidence.inner_text()
+    assert "edr.csv" not in evidence.inner_text()

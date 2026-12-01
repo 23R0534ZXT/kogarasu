@@ -1,0 +1,587 @@
+"""An exact process pivot returns original evidence for each established relationship."""
+
+import csv
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from fireblade.web.server import create_app
+
+ROOT = "00000000-0000-4000-8000-000000000001"
+PARENT = "00000000-0000-4000-8000-000000000002"
+CHILD = "00000000-0000-4000-8000-000000000003"
+GRANDCHILD = "00000000-0000-4000-8000-000000000004"
+ELSEWHERE = "00000000-0000-4000-8000-000000000005"
+SYSMON = "Microsoft-Windows-Sysmon"
+CREATION = (
+    "UtcTime,Computer,Provider,EventID,ProcessGuid,ParentProcessGuid,Image,CommandLine,ProcessId"
+)
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    app = create_app(tmp_path / "cases")
+    with TestClient(app) as client:
+        library = app.state.library
+        case = library.create_case("Lineage evidence", "", "windows")["id"]
+
+        def add(name, fields, rows):
+            path = tmp_path / name
+            with path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(fields.split(","))
+                writer.writerows(rows)
+            library.import_source(case, path, organization="files")
+            return next(
+                item["index"] for item in library.case(case)["analyses"] if item["label"] == name
+            )
+
+        yield client, library, case, add
+
+
+def create(guid, parent, image, minute, *, host="NODE-01", provider=SYSMON, event="1"):
+    return (
+        f"2026-10-12T10:{minute:02d}:00Z",
+        host,
+        provider,
+        event,
+        guid,
+        parent,
+        image,
+        f"{image} /sample",
+        "42",
+    )
+
+
+def task(client, case, **params):
+    response = client.post(
+        f"/api/cases/{case}/tasks", json={"kind": "process-lineage", "params": params}
+    )
+    assert response.is_success, response.text
+    job_url = f"/api/tasks/{response.json()['job']}"
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        status = client.get(job_url).json()
+        if status["status"] in {"done", "failed", "cancelled"}:
+            assert status["status"] == "done", status
+            return status
+        time.sleep(0.03)
+    pytest.fail(f"Lineage job did not finish: {status}")
+
+
+def test_traces_exact_parent_ancestors_child_and_recorded_activity(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "launches.csv",
+        CREATION,
+        [
+            create(ROOT, "", "root.exe", 0),
+            create(PARENT, ROOT, "parent.exe", 1),
+            create(CHILD, PARENT, "child.exe", 2),
+            create(GRANDCHILD, CHILD, "grandchild.exe", 3),
+            create(ELSEWHERE, ROOT, "sibling.exe", 4),
+            create(PARENT, "", "unrelated.exe", 1, host="NODE-02"),
+            create(PARENT, "", "untrusted.exe", 1, provider="other-provider"),
+        ],
+    )
+    add(
+        "network.csv",
+        "Timestamp,DeviceName,ActionType,ProcessGuid,RemoteIP",
+        [
+            ("2026-10-12T10:02:30Z", "NODE-01", "ConnectionSuccess", CHILD, "192.0.2.10"),
+            ("2026-10-12T09:00:00Z", "NODE-01", "ConnectionSuccess", CHILD, "192.0.2.11"),
+            ("2026-10-12T10:02:30Z", "NODE-02", "ConnectionSuccess", CHILD, "192.0.2.12"),
+        ],
+    )
+    run = task(client, case, analysis=index, row_id=3)
+    result = run["result"]
+    nodes = {node["id"]: node for node in result["nodes"]}
+    assert result["anchor"]["label"] == "child.exe"
+    assert result["node_id"] == result["anchor"]["id"] == result["summary"]["process_node_id"]
+    assert result["summary"]["parent_status"] == "observed"
+    assert {
+        (nodes[e["source"]]["label"], nodes[e["target"]]["label"])
+        for e in result["edges"]
+        if e["relation"] == "parent_of"
+    } == {
+        ("root.exe", "parent.exe"),
+        ("parent.exe", "child.exe"),
+        ("child.exe", "grandchild.exe"),
+    }
+    [network] = [e for e in result["edges"] if e["relation"] == "same_process"]
+    assert nodes[network["target"]]["detail"] == "192.0.2.10"
+    assert all(
+        edge["confidence"] == "observed" and len(edge["records"]) == 2 for edge in result["edges"]
+    )
+    assert result["candidates"] == []
+    assert run["progress"]["phase"] == "done"
+    assert run["progress"]["done"] == run["progress"]["total"] > 1
+    assert run["progress"]["percent"] == 100
+    assert any("1/2" in entry for entry in run["log"])
+
+
+def test_distinct_creation_records_for_a_creator_identity_remain_ambiguous(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "launches.csv",
+        CREATION,
+        [
+            create(PARENT, "", "first.exe", 0),
+            create(CHILD, PARENT, "child.exe", 2),
+        ],
+    )
+    add("second-collection.csv", CREATION, [create(PARENT, "", "different.exe", 1)])
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "ambiguous"
+    assert result["anchor"]["parent_guid"] == PARENT
+    assert result["anchor"]["reference"]
+    assert not any(edge["relation"] == "parent_of" for edge in result["edges"])
+    assert result["candidates"] == []
+
+
+def test_conflicting_creation_records_for_selected_process_do_not_select_a_lifetime(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "launches.csv",
+        CREATION,
+        [
+            create(PARENT, "", "parent.exe", 0),
+            create(CHILD, PARENT, "child.exe", 2),
+            create(CHILD, ROOT, "different-child.exe", 3),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "ambiguous"
+    assert result["anchor"]["parent_guid"] == PARENT
+    assert not any(edge["relation"] == "parent_of" for edge in result["edges"])
+
+
+def test_pid_reuse_keeps_security_creator_fields_without_inventing_a_parent(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "windows-security.csv",
+        "TimeCreated,Computer,Provider,EventId,NewProcessId,NewProcessName,CreatorProcessId,CreatorProcessName",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "NODE-01",
+                "Microsoft-Windows-Security-Auditing",
+                4688,
+                "0x2a",
+                "original.exe",
+                "0x1",
+                "system.exe",
+            ),
+            (
+                "2026-10-12T10:01:00Z",
+                "NODE-01",
+                "Microsoft-Windows-Security-Auditing",
+                4688,
+                "0x2a",
+                "reused.exe",
+                "0x1",
+                "system.exe",
+            ),
+            (
+                "2026-10-12T10:02:00Z",
+                "NODE-01",
+                "Microsoft-Windows-Security-Auditing",
+                4688,
+                "0x33",
+                "child.exe",
+                "0x2a",
+                "reused.exe",
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=3)["result"]
+    assert result["anchor"]["parent_pid"] == "0x2a"
+    assert result["anchor"]["parent_image"] == "reused.exe"
+    assert result["summary"]["parent_status"] == "no_identity"
+    assert result["edges"] == result["candidates"] == []
+
+
+def test_later_creator_does_not_establish_a_parent(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "late-parent.csv",
+        CREATION,
+        [
+            create(CHILD, PARENT, "child.exe", 1),
+            create(PARENT, "", "late.exe", 2),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["summary"]["parent_status"] == "unresolved_time"
+    assert result["anchor"]["parent_guid"] == PARENT
+    assert result["edges"] == []
+
+
+def test_activity_before_creation_does_not_inherit_the_later_process_tree(workspace):
+    client, _, case, add = workspace
+    add(
+        "launches.csv",
+        CREATION,
+        [create(PARENT, "", "parent.exe", 0), create(CHILD, PARENT, "child.exe", 2)],
+    )
+    index = add(
+        "older-activity.csv",
+        "Timestamp,Host,ActionType,ProcessGuid,FileName",
+        [
+            ("2026-10-12T10:01:00Z", "NODE-01", "FileCreated", CHILD, "sample.txt"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["summary"]["parent_status"] == "unresolved_time"
+    assert result["summary"]["process_node_id"] is None
+    assert result["edges"] == []
+
+
+def test_verified_copies_of_one_creation_do_not_make_its_identity_ambiguous(workspace):
+    client, _, case, add = workspace
+    parent = [create(PARENT, "", "parent.exe", 0)]
+    add("source.csv", CREATION, parent)
+    add("verified-copy.csv", CREATION, parent)
+    index = add("child.csv", CREATION, [create(CHILD, PARENT, "child.exe", 1)])
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["summary"]["parent_status"] == "observed"
+    [edge] = result["edges"]
+    assert len(edge["records"]) == 2
+    assert "ParentProcessGuid" in edge["explanation"]
+    assert edge["records"][0]["guid"] == PARENT
+
+
+def test_malformed_event_data_does_not_hide_independent_structured_fields(workspace):
+    client, _, case, add = workspace
+    malformed = json.dumps({"EventData": {"Data": "not a named entry"}})
+    index = add(
+        "events.csv",
+        CREATION + ",Payload",
+        [
+            (*create(PARENT, "", "parent.exe", 0), malformed),
+            (*create(CHILD, PARENT, "child.exe", 1), malformed),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "observed"
+    assert result["anchor"]["parent_guid"] == PARENT
+
+
+def test_recorded_termination_before_child_prevents_the_parent_link(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "launches.csv",
+        CREATION,
+        [
+            create(PARENT, "", "parent.exe", 0),
+            create(PARENT, "", "parent.exe", 1, event="5"),
+            create(CHILD, PARENT, "child.exe", 2),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=3)["result"]
+    assert result["summary"]["parent_status"] == "unresolved_time"
+    assert result["anchor"]["parent_guid"] == PARENT
+    assert result["edges"] == []
+
+
+def test_bounded_scan_does_not_certify_an_incompletely_checked_creator(workspace, monkeypatch):
+    from fireblade.web import process_lineage
+
+    client, _, case, add = workspace
+    index = add(
+        "launches.csv",
+        CREATION,
+        [
+            create(PARENT, "", "parent.exe", 0),
+            create(CHILD, PARENT, "child.exe", 2),
+        ],
+    )
+    add("another-lifetime.csv", CREATION, [create(PARENT, "", "different.exe", 1)])
+    monkeypatch.setattr(process_lineage, "MAX_CREATION_ROWS", 1)
+    run = task(client, case, analysis=index, row_id=2)
+    result = run["result"]
+    assert result["summary"]["limited"]
+    assert result["summary"]["scanned"] == 1
+    assert result["edges"] == []
+    assert run["progress"]["done"] == run["progress"]["total"] == 3
+
+
+def test_uncitable_creation_cannot_make_an_otherwise_duplicate_identity_unique(
+    workspace, monkeypatch
+):
+    from fireblade.web import grid_review
+
+    client, _, case, add = workspace
+    index = add(
+        "launches.csv",
+        CREATION,
+        [create(PARENT, "", "parent.exe", 0), create(CHILD, PARENT, "child.exe", 2)],
+    )
+    add("uncitable.csv", CREATION, [create(PARENT, "", "different.exe", 1)])
+    record_keys = grid_review.record_keys
+
+    def refuse_missing_provenance(library, folder, analysis, rows):
+        if analysis.info.get("path", "").endswith("uncitable.csv"):
+            raise OSError("Source metadata missing")
+        return record_keys(library, folder, analysis, rows)
+
+    monkeypatch.setattr(grid_review, "record_keys", refuse_missing_provenance)
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["limited"]
+    assert result["summary"]["parent_status"] != "observed"
+    assert result["edges"] == []
+
+
+def test_incompatible_provider_and_event_aliases_cannot_establish_creation(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "contradictory.csv",
+        CREATION + ",Channel,EventCode",
+        [
+            (*create(PARENT, "", "parent.exe", 0), "Security", 3),
+            (*create(CHILD, PARENT, "child.exe", 1), "Security", 3),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] != "observed"
+    assert result["edges"] == []
+
+
+def test_recorded_parent_pid_and_image_can_veto_an_exact_identity_match(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "contradictory-creator.csv",
+        CREATION + ",ParentProcessId,ParentImage",
+        [
+            (*create(PARENT, "", r"C:\Windows\parent.exe", 0), "", ""),
+            (*create(CHILD, PARENT, "child.exe", 1), "0x2b", r"C:\Temp\different.exe"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "ambiguous"
+    assert result["anchor"]["parent_pid"] == "0x2b"
+    assert result["edges"] == []
+
+
+def test_lineage_uses_event_time_instead_of_the_analysis_display_clock(workspace):
+    client, library, case, add = workspace
+    index = add(
+        "device-events.csv",
+        "Timestamp,FileModifiedUtc,DeviceName,DeviceId,ActionType,ProcessUniqueId,InitiatingProcessUniqueId,FileName",
+        [
+            (
+                "2026-10-12T10:02:00Z",
+                "2026-10-12T10:00:00Z",
+                "NODE-01",
+                "device-a",
+                "ProcessCreated",
+                "uid-100",
+                "",
+                "parent.exe",
+            ),
+            (
+                "2026-10-12T10:01:00Z",
+                "2026-10-12T10:01:00Z",
+                "NODE-01",
+                "device-a",
+                "ProcessCreated",
+                "uid-200",
+                "uid-100",
+                "child.exe",
+            ),
+        ],
+    )
+    library._case_for(case, index).review_timestamps = [1]
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "unresolved_time"
+    assert result["edges"] == []
+
+
+@pytest.mark.parametrize(
+    "substitute", ("unrecognized_heading", "outside_event_data", "duplicate_json")
+)
+def test_unsupported_creator_fields_do_not_establish_a_parent(workspace, substitute):
+    client, _, case, add = workspace
+    parent = create(PARENT, "", "parent.exe", 0)
+    child = create(CHILD, "", "child.exe", 2)
+    if substitute == "unrecognized_heading":
+        fields = CREATION.replace("ParentProcessGuid", "!Parent[Process]Guid?")
+        child = create(CHILD, PARENT, "child.exe", 2)
+    else:
+        fields = CREATION + ",Payload"
+        payload = (
+            f'<Event><UserData><Data Name="ParentProcessGuid">{PARENT}</Data></UserData></Event>'
+            if substitute == "outside_event_data"
+            else f'{{"EventData":{{"Data":{{"ParentProcessGuid":"{ROOT}","ParentProcessGuid":"{PARENT}"}}}}}}'
+        )
+        parent = (*parent, "")
+        child = (*child, payload)
+    index = add("unsupported-fields.csv", fields, [parent, child])
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] != "observed"
+    assert result["edges"] == []
+
+
+def test_replaced_analysis_cannot_supply_a_verified_parent(workspace, tmp_path):
+    from fireblade.core.engine import Case
+
+    client, library, case, add = workspace
+    index = add("child.csv", CREATION, [create(CHILD, PARENT, "child.exe", 2)])
+    parent = add("parent.csv", CREATION, [create(PARENT, "", "parent.exe", 0)])
+    details = next(item for item in library.case(case)["analyses"] if item["index"] == parent)
+    handle = library._open.pop((case, parent), None)
+    if handle:
+        handle.close()
+    replacement = tmp_path / "replacement.csv"
+    replacement.write_text(CREATION + "\n" + ",".join(create(PARENT, "", "another.exe", 0)) + "\n")
+    database = tmp_path / "replacement.timeline"
+    changed = Case(database)
+    try:
+        changed.import_csv(replacement)
+    finally:
+        changed.close()
+    database.replace(details["path"])
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["summary"]["limited"]
+    assert result["summary"]["parent_status"] != "observed"
+    assert result["edges"] == []
+
+
+def test_conflicting_pid_cannot_attach_same_process_activity(workspace):
+    client, _, case, add = workspace
+    process = add(
+        "launches.csv",
+        CREATION,
+        [
+            create(PARENT, "", "parent.exe", 0),
+            create(CHILD, PARENT, "child.exe", 1),
+        ],
+    )
+    activity = add(
+        "file.csv",
+        "Timestamp,Host,ActionType,ProcessGuid,ProcessId,FileName",
+        [
+            ("2026-10-12T10:02:00Z", "NODE-01", "FileCreated", CHILD, "0x2b", "sample.txt"),
+        ],
+    )
+    graph = task(client, case, analysis=process, row_id=2)["result"]
+    assert [edge["relation"] for edge in graph["edges"]] == ["parent_of"]
+    pivot = task(client, case, analysis=activity, row_id=1)["result"]
+    assert pivot["summary"]["parent_status"] == "ambiguous"
+    assert pivot["edges"] == []
+
+
+def test_structured_evtx_payload_and_source_reference_survive_relayout(workspace):
+    client, library, case, add = workspace
+
+    def payload(guid, parent, image, minute):
+        fields = {
+            "ProcessGuid": guid,
+            "ParentProcessGuid": parent,
+            "Image": image,
+            "UtcTime": f"2026-10-12 10:{minute:02d}:00",
+        }
+        return json.dumps(
+            {"EventData": {"Data": [{"@Name": k, "#text": v} for k, v in fields.items()]}}
+        )
+
+    index = add(
+        "exported-event-log.csv",
+        "TimeCreated,Computer,Provider,EventId,Payload",
+        [
+            ("2026-10-12 10:00:00", "NODE-01", SYSMON, 1, payload(PARENT, "", "parent.exe", 0)),
+            ("2026-10-12 10:01:00", "NODE-01", SYSMON, 1, payload(CHILD, PARENT, "child.exe", 1)),
+        ],
+    )
+    add(
+        "different-log.csv",
+        "Timestamp,Host,ActionType,ProcessGuid,FileName",
+        [
+            ("2026-10-12T10:02:00Z", "NODE-01", "FileCreated", CHILD, "sample.txt"),
+        ],
+    )
+    first = task(client, case, analysis=index, row_id=2)["result"]
+    assert first["summary"]["parent_status"] == "observed"
+    library.reorganize(case, "combined")
+    second = task(client, case, reference=first["anchor"]["reference"])["result"]
+    assert second["summary"]["parent_status"] == "observed"
+    assert first["anchor"]["reference"] == second["anchor"]["reference"]
+    for node in second["nodes"]:
+        response = client.get(f"/api/cases/{case}/tracking/source", params=node["reference"])
+        assert response.is_success, response.text
+        assert response.json()["reference"] == node["reference"]
+
+
+def test_device_unique_ids_resolve_activity_to_the_correct_creation(workspace):
+    client, _, case, add = workspace
+    add(
+        "device-process.csv",
+        "Timestamp,DeviceName,DeviceId,ActionType,ProcessUniqueId,InitiatingProcessUniqueId,FileName",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "NODE-01",
+                "device-a",
+                "ProcessCreated",
+                "uid-100",
+                "",
+                "parent.exe",
+            ),
+            (
+                "2026-10-12T10:01:00Z",
+                "NODE-01",
+                "device-a",
+                "ProcessCreated",
+                "uid-200",
+                "uid-100",
+                "child.exe",
+            ),
+            (
+                "2026-10-12T10:00:00Z",
+                "NODE-01",
+                "device-b",
+                "ProcessCreated",
+                "uid-100",
+                "",
+                "unrelated.exe",
+            ),
+        ],
+    )
+    index = add(
+        "device-network.csv",
+        "Timestamp,DeviceName,DeviceId,ActionType,InitiatingProcessUniqueId,RemoteIP",
+        [
+            (
+                "2026-10-12T10:02:00Z",
+                "NODE-01",
+                "device-a",
+                "ConnectionSuccess",
+                "uid-200",
+                "192.0.2.10",
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["summary"]["parent_status"] == "observed"
+    nodes = {node["id"]: node for node in result["nodes"]}
+    assert nodes[result["summary"]["process_node_id"]]["label"] == "child.exe"
+    assert result["anchor"]["kind"] == "activity"
+    assert {node["label"] for node in nodes.values() if node["kind"] == "process"} == {
+        "parent.exe",
+        "child.exe",
+    }
+
+
+def test_measured_ids_and_numeric_positions_are_required(workspace):
+    client, _, case, _ = workspace
+    for params in (
+        {"analysis": -1, "row_id": 1},
+        {"analysis": 0, "row_id": True},
+        {"analysis": 0, "row_id": 1.5},
+    ):
+        response = client.post(
+            f"/api/cases/{case}/tasks", json={"kind": "process-lineage", "params": params}
+        )
+        assert response.status_code == 400

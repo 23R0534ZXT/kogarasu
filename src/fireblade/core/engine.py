@@ -867,7 +867,8 @@ class Case:
             clauses.append(f"{group_expression(self, view, view.groups[i])} IS NOT DISTINCT FROM ?")
             args.append(val)
         if view.bookmarks_only:
-            clauses.append("__row_id IN (SELECT row_id FROM bookmarks)")
+            clauses.append("__row_id IN (SELECT row_id FROM bookmarks WHERE column_id=?)")
+            args.append(self.ROW_NOTE)
         return (" WHERE " + " AND ".join(clauses) if clauses else ""), args
 
     def expression_column(self, index):
@@ -875,7 +876,8 @@ class Case:
             return "cast(events.__row_id AS VARCHAR)"
         if index == -2:
             return (
-                "cast(EXISTS(SELECT 1 FROM bookmarks b WHERE b.row_id=events.__row_id) AS VARCHAR)"
+                "cast(EXISTS(SELECT 1 FROM bookmarks b WHERE b.row_id=events.__row_id "
+                f"AND b.column_id={self.ROW_NOTE}) AS VARCHAR)"
             )
         if index == -3:
             return (
@@ -1477,7 +1479,9 @@ class Case:
                     "SELECT count(*) FROM (" + sql + ") AS export_coverage", args
                 ).fetchone()[0]
                 if view.bookmarks_only and not expected:
-                    held = self.db.execute("SELECT count(*) FROM bookmarks").fetchone()[0]
+                    held = self.db.execute(
+                        "SELECT count(*) FROM bookmarks WHERE column_id=?", [self.ROW_NOTE]
+                    ).fetchone()[0]
                     if held:
                         raise ValueError(
                             f"Nothing to export: no annotated row matches the current view, while this analysis holds {held} annotation(s). Clear the filters to export them."

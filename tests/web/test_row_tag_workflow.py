@@ -102,10 +102,10 @@ def test_tag_colour_count_and_source_are_visible_in_browser(evidence):
         page.set_default_timeout(5000)
         mark = page.locator('#body tr[data-row="1"] .markcell button')
         mark.click()
-        page.get_by_role("button", name="Mark row 1, High").wait_for()
+        page.get_by_role("button", name="Quick tag for row 1, High").wait_for()
         cell = page.locator('#body tr[data-row="1"] td[data-cell="0"]')
         assert cell.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(255, 235, 138)"
-        page.get_by_role("button", name="Configure row marks").click()
+        page.get_by_role("button", name="Configure quick tags").click()
         page.get_by_label("H row colour", exact=True).fill("#aabbcc")
         page.get_by_label("H letter colour", exact=True).fill("#123456")
         page.click("#quick-marks-save")

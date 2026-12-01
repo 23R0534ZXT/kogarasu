@@ -34,12 +34,11 @@ def test_the_row_menu_offers_every_cell_action():
         "group-by-column",
         "pin-column",
         "hide-column",
-        "bookmark-row",
+        "mark-selection",
         "unmark-selection",
         "rule-from-cell",
         "pivot",
         "cell-note",
-        "bookmark-note",
         "note-selection",
         "search-value",
         "correlate-value",
@@ -101,10 +100,12 @@ def test_a_hayabusa_finding_opens_and_marks_its_alerts():
     assert "function showFindingInGrid(" in js
     assert "function markFinding(" in js
     assert 'data-want="show"' in js and 'data-want="mark"' in js
+    assert 'data-want="evidence"' in js
     assert "/bookmark-finding" in js
     assert "/detection/" in js and "/sources" in js
     # The run adds its alert analysis to the case: the client must not leave the tab.
-    assert "state.openCase = await api(`/api/cases/${state.openCase.id}`);" in js
+    assert "const detail = await api(`/api/cases/${id}`);" in js
+    assert "await loadFindings(true);" in js
 
 
 def test_the_compatibility_dialog_lists_and_installs_profiles():
@@ -131,8 +132,9 @@ def test_the_evtx_actions_only_appear_for_an_alert_analysis():
     assert "Fireblade_EVTX_Source" in js
     # A menu entry hidden for every analysis would be a dead control.
     assert "item.hidden = !alerts;" in js
-    assert "/rows/${contextRow.dataset.row}/context" in js
-    assert "/rows/${contextRow.dataset.row}/source" in js
+    assert "/rows/${row}/context" in js
+    assert 'id="alert-evidence-modal"' in html and 'id="alert-evidence-open"' in html
+    assert "/rows/${row}/alert-evidence" in _read(APP.with_name("alert-evidence.js"))
 
 
 def test_the_timeline_offers_the_three_date_readings():
@@ -142,7 +144,7 @@ def test_the_timeline_offers_the_three_date_readings():
     assert "function applyTimelineDates(" in js
     for value in ('value="auto"', 'value="none"', 'value="split"'):
         assert value in js, value
-    assert 'params.set("dates", dates);' in js
+    assert "dates: dates ? JSON.parse(dates) : null" in js
     # Index choices by the case analysis, even when the timeline omits missing files.
     assert "source.analysis_index ?? source.id" in js
     assert 'timelineState.dates[String(analysis)] || "auto"' in js
@@ -323,7 +325,7 @@ def test_the_report_can_be_generated_as_a_pdf():
     assert 'data-act="report-build-pdf"' in html
     assert "buildReport(true)" in js
     # The PDF is a second task on the same route the API exposes.
-    assert 'runTask("report", { pdf: true' in js
+    assert "pdf: true, name: payload.name" in js
     assert "report_pdf(" in _read(SERVICE) and "/pdf" in _read(SERVER)
 
 
@@ -605,11 +607,11 @@ def test_the_ioc_panel_lists_indicators_and_matches():
 def test_the_timeline_table_reads_like_the_desktop():
     js, html = _read(APP), _read(INDEX)
     for column in ("Date UTC", "Analysis", "Source row", "Summary"):
-        assert f"<th>{column}</th>" in html, column
+        assert f'aria-label="Sort by {column}"' in html, column
     assert 'data-act="timeline-open-row"' in html
     for button in ("timeline-prev", "timeline-next"):
-        assert f'id="{button}"' in html, button
-    for name in ("timelinePage", "openSelectedTimelineRow"):
+        assert f'id="{button}"' not in html, button
+    for name in ("scrollTimelineRows", "openSelectedTimelineRow"):
         assert f"function {name}(" in js, name
 
 
@@ -619,7 +621,7 @@ def test_the_timeline_is_worked_by_hand():
         assert f'data-act="{action}"' in html, action
     for name in ("timelineZoom", "timelineFit", "timelineBack", "timelineDrag", "timelineBars"):
         assert f"function {name}(" in js, name
-    assert "timelineState.start" in js and 'params.set("start"' in js
+    assert "timelineState.start" in js and "function timelineQuery()" in js
 
 
 def test_a_workbook_asks_which_sheet():

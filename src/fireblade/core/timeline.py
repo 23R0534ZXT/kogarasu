@@ -88,6 +88,39 @@ TIMELINE_GROUPS = {
     "date_status": "CASE WHEN time_ns IS NULL THEN 'Undated' ELSE 'Dated' END",
     "bookmark": "CASE WHEN bookmarked THEN 'Bookmarked' ELSE 'Unmarked' END",
 }
+TIMELINE_COLUMN_TEXT = {
+    "date": (
+        "CASE WHEN time_ns IS NULL THEN '(undated)' ELSE "
+        "strftime(make_timestamp(CAST((time_ns - ((time_ns % 1000000000 + 1000000000) % 1000000000)) "
+        "// 1000 AS BIGINT)), '%Y-%m-%d %H:%M:%S') || "
+        "CASE WHEN time_ns % 1000000000 = 0 THEN '' ELSE '.' || "
+        "lpad(CAST((time_ns % 1000000000 + 1000000000) % 1000000000 AS VARCHAR),9,'0') END || 'Z' END"
+    ),
+    "row": "CAST(row_id AS VARCHAR)",
+    "summary": "summary",
+    "note": "note",
+}
+TIMELINE_COLUMN_SORT = {
+    "date": "time_ns",
+    "analysis": "list_extract(?::INTEGER[], source + 1)",
+    "row": "row_id",
+    "summary": "lower(summary)",
+    "note": "lower(note)",
+}
+
+
+def timeline_column_options(column_filters, sort):
+    """Normalize the five visible timeline columns before any index work."""
+    if column_filters is None:
+        column_filters = {}
+    if not isinstance(column_filters, dict) or any(
+        key not in TIMELINE_COLUMN_SORT or not isinstance(text, str)
+        for key, text in column_filters.items()
+    ):
+        raise ValueError("Invalid timeline column filters.")
+    if not isinstance(sort, str) or sort not in TIMELINE_COLUMN_SORT:
+        raise ValueError("Invalid timeline sort column.")
+    return {key: value.strip() for key, value in column_filters.items() if value.strip()}
 
 
 def normalized_headers(headers):
@@ -309,6 +342,7 @@ class TimelineStore:
         self.lock = threading.RLock()
         self.reader = None
         self.sources = []
+        self.display_labels = None
         self.closed = False
         self.memory_mb = max(64, int(memory_mb))
         self.db.execute(
@@ -451,10 +485,11 @@ class TimelineStore:
                             )
                             naive = f"({key}) IS NOT NULL AND {no_zone}"
                             where, args = case.where(document.view if respect_filters else View())
+                            bookmark = f"b.row_id=events.__row_id AND b.column_id={case.ROW_NOTE}"
                             query = (
                                 f"SELECT {number} AS source, __row_id AS row_id, ({key}) AS time_ns, {time} AS source_time, "
-                                f"{summary} AS summary, (SELECT note FROM bookmarks b WHERE b.row_id=events.__row_id AND b.column_id=-1) AS note, "
-                                "EXISTS(SELECT 1 FROM bookmarks b WHERE b.row_id=events.__row_id) AS bookmarked, "
+                                f"{summary} AS summary, (SELECT note FROM bookmarks b WHERE {bookmark}) AS note, "
+                                f"EXISTS(SELECT 1 FROM bookmarks b WHERE {bookmark}) AS bookmarked, "
                                 f"{naive} AS naive, {text} AS text, "
                                 + ",".join(
                                     f"{value} AS {name}"
@@ -559,6 +594,7 @@ class TimelineStore:
                 reader.check()
                 self.db.execute("COMMIT")
                 self.sources = sources
+                self.display_labels = None
                 return sources
             except BaseException:
                 self.db.execute("ROLLBACK")
@@ -578,6 +614,7 @@ class TimelineStore:
         bookmarks=False,
         include_undated=False,
         grouping=(),
+        column_filters=None,
     ):
         clauses, args = [], []
         if sources is not None:
@@ -618,7 +655,36 @@ class TimelineStore:
                 )
                 clauses.append(f"EXISTS(SELECT 1 FROM json_each({column}) j WHERE {comparison})")
             args.append(text)
+        for field, query in timeline_column_options(column_filters, "date").items():
+            if field == "analysis":
+                query = query.casefold()
+                clauses.append("source IN (SELECT unnest(?::INTEGER[]))")
+                args.append(
+                    [index for index, label in enumerate(self._analysis_labels()) if query in label]
+                )
+            else:
+                value = TIMELINE_COLUMN_TEXT[field]
+                clauses.append(f"contains(lower(coalesce({value},'')),lower(?))")
+                args.append(query)
         return (" WHERE " + " AND ".join(clauses) if clauses else ""), args
+
+    def _analysis_labels(self):
+        labels = (
+            self.display_labels
+            if self.display_labels is not None
+            else [source["name"] for source in self.sources]
+        )
+        return [label.casefold() for label in labels]
+
+    def _order(self, sort, descending):
+        timeline_column_options(None, sort)
+        direction = "DESC" if descending else "ASC"
+        args = []
+        if sort == "analysis":
+            labels = self._analysis_labels()
+            positions = {label: rank for rank, label in enumerate(sorted(set(labels)))}
+            args.append([positions[label] for label in labels])
+        return f" ORDER BY {TIMELINE_COLUMN_SORT[sort]} {direction} NULLS LAST,source,row_id", args
 
     def extent(self, **filters):
         where, args = self.where(**filters)
@@ -627,15 +693,17 @@ class TimelineStore:
                 "SELECT min(time_ns),max(time_ns),count(*),count(time_ns) FROM events" + where, args
             ).fetchone()
 
-    def page(self, offset=0, **filters):
+    def page(self, offset=0, *, sort="date", descending=False, **filters):
         where, args = self.where(**filters)
+        order, order_args = self._order(sort, descending)
         with self.lock:
             count = self.db.execute("SELECT count(*) FROM events" + where, args).fetchone()[0]
             rows = self.db.execute(
                 "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field FROM events"
                 + where
-                + " ORDER BY time_ns ASC NULLS LAST,source,row_id LIMIT ? OFFSET ?",
-                args + [self.PAGE_SIZE, max(0, int(offset))],
+                + order
+                + " LIMIT ? OFFSET ?",
+                [*args, *order_args, self.PAGE_SIZE, max(0, int(offset))],
             ).fetchall()
             return dict(count=count, rows=rows)
 
@@ -679,7 +747,9 @@ class TimelineStore:
             raise ValueError("Date ISO invalide ; indiquez le fuseau (ex. 2026-01-01T12:00:00Z)")
         return int(result)
 
-    def export_csv(self, target, *, receipt=False, header_labels=None, **filters):
+    def export_csv(
+        self, target, *, receipt=False, header_labels=None, sort="date", descending=False, **filters
+    ):
         from fireblade.core.case_package import check_cancelled
         from fireblade.core.paths import protected_destination
 
@@ -689,6 +759,7 @@ class TimelineStore:
         ):
             raise ValueError("L’export ne peut pas remplacer une analyse ou sa source")
         where, args = self.where(**filters)
+        order, order_args = self._order(sort, descending)
         temporary = None
         try:
             with (
@@ -734,8 +805,8 @@ class TimelineStore:
                 cursor = self.db.execute(
                     "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field FROM events"
                     + where
-                    + " ORDER BY time_ns ASC NULLS LAST,source,row_id",
-                    args,
+                    + order,
+                    [*args, *order_args],
                 )
                 count = 0
                 while rows := cursor.fetchmany(2048):

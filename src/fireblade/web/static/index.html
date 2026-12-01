@@ -1,17 +1,20 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="static/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="static/favicon-64.png" type="image/png" sizes="64x64">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kogarasu</title>
 <link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/graph-correlations.css">
+<link rel="stylesheet" href="static/process-lineage.css">
 </head>
 <body>
 <div class="app">
 
   <div class="menubar" id="menubar">
-    <span class="product-name"><img src="static/favicon.svg" width="20" height="20" alt=""><span>Kogarasu</span></span>
+    <span class="product-name"><img src="static/kogarasu-mark.png" width="20" height="20" alt="Kogarasu"><span aria-hidden="true">Kogarasu</span></span>
     <div class="m" data-menu="case"><span class="mnemonic">C</span>ase</div>
     <div class="m" data-menu="analysis">A<span class="mnemonic">n</span>alysis</div>
     <div class="m" data-menu="detection"><span class="mnemonic">D</span>etection</div>
@@ -43,6 +46,7 @@
     <div class="menu" data-for="detection">
       <div class="item" data-act="detect-run">Analyze the collection with Hayabusa</div>
       <div class="item" data-act="alert-context">Show the alert's EVTX context</div>
+      <div class="item" data-act="alert-source">Compare the alert with its original EVTX record</div>
       <div class="sep"></div>
       <div class="item" data-act="show-ioc">Hunt IOCs</div>
       <div class="item" data-act="detrules-open">Detection rules…</div>
@@ -52,7 +56,7 @@
       <div class="item" data-act="export-csv">Export…<span class="key">Ctrl+Shift+E</span></div>
       <div class="item" data-act="export-xlsx">Export as Excel (.xlsx)…</div>
       <div class="item" data-act="export-groups">Export the group counts…</div>
-      <div class="item" data-act="export-annotations">Export the bookmarks and notes…</div>
+      <div class="item" data-act="export-annotations">Export bookmarks and their notes…</div>
       <div class="item" data-act="session-save">Save the session…</div>
       <div class="item" data-act="session-open">Open a session…</div>
       <div class="item" data-act="export-portable">Export the portable case…</div>
@@ -62,16 +66,15 @@
 
     <div class="menu" data-for="edit">
       <div class="item" data-act="copy-row">Copy the rows<span class="key">Ctrl+C</span></div>
-      <div class="item" data-act="track-bookmarks">Add this grid’s bookmarks to the investigation log</div>
-  <div class="item" data-act="track-row">Tag this row…</div>
+      <div class="item" data-act="track-bookmarks">Add bookmarked rows to the investigation log</div>
+      <div class="item" data-act="track-row">Edit observation tags…</div>
   <div class="item" data-act="track-ip">Declare this IP…</div>
   <div class="item" data-act="hunt-ip">Hunt this IP in the case</div>
-  <div class="item" data-act="bookmark-note">Bookmark / note…</div>
       <div class="sep"></div>
-      <div class="item" data-act="mark-selection">Mark the selection<span class="key">Ctrl+Alt+B</span></div>
-      <div class="item" data-act="unmark-selection">Remove the marks of the selection</div>
-      <div class="item" data-act="note-selection">Add a note to the selection…</div>
-      <div class="item" data-act="note-replace">Replace the selection's notes…</div>
+      <div class="item" data-act="mark-selection">Bookmark selected rows<span class="key">Ctrl+Alt+B</span></div>
+      <div class="item" data-act="unmark-selection">Remove selected bookmarks</div>
+      <div class="item" data-act="note-selection">Add to bookmark notes…</div>
+      <div class="item" data-act="note-replace">Replace bookmark notes…</div>
     </div>
 
     <div class="menu" data-for="view">
@@ -136,8 +139,6 @@
     </div>
 
     <div class="menu" data-for="help">
-      <div class="item" data-act="help-tutorial">Full tutorial — all features</div>
-      <div class="item" data-act="help-guide">User guide<span class="key">F1</span></div>
       <div class="item" data-act="help-coverage">Collection coverage and diagnostics</div>
       <div class="item" data-act="help-ioc">IOC hunting</div>
       <div class="item" data-act="help-timeline">Timeline, backups and reports</div>
@@ -273,6 +274,7 @@
           <select class="select" id="graph-scope">
             <option value="attack">Attack graph</option>
             <option value="tagged">Tagged rows</option>
+            <option value="correlations">Evidence correlations</option>
           </select>
           <button class="btn" id="graph-build">Rebuild</button>
           <button class="btn" data-act="tracking-open">Tagged connections</button>
@@ -308,6 +310,50 @@
             </div>
           </div>
           <aside class="graph-evidence" id="graph-evidence" aria-live="polite" hidden></aside>
+        </div>
+        <div id="correlation-workspace" hidden>
+          <div class="correlation-toolbar">
+            <label for="correlation-confidence">Confidence</label>
+            <select class="select" id="correlation-confidence">
+              <option value="">All relationships</option>
+              <option value="observed">Observed relationships</option>
+              <option value="candidate">Timeline candidates</option>
+            </select>
+            <label for="correlation-minutes">Time window</label>
+            <select class="select" id="correlation-minutes">
+              <option value="5">5 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="30" selected>30 minutes</option>
+              <option value="60">1 hour</option>
+              <option value="120">2 hours</option>
+            </select>
+            <label class="correlation-check"><input id="correlation-false-positives" type="checkbox"> Include false positives</label>
+            <button type="button" class="btn" id="correlation-export" disabled>Export JSON</button>
+          </div>
+          <div id="correlation-summary" class="correlation-summary" role="status"></div>
+          <div id="correlation-content" class="correlation-content">
+            <section class="correlation-column correlation-index" aria-labelledby="correlation-index-title">
+              <header>
+                <h3 id="correlation-index-title">Entities</h3>
+                <input type="search" class="search" id="correlation-search" aria-label="Find an entity" placeholder="Find an entity…">
+              </header>
+              <div id="correlation-entities" class="correlation-scroll"></div>
+            </section>
+            <section class="correlation-column correlation-map" aria-labelledby="correlation-map-title">
+              <header>
+                <div>
+                  <h3 id="correlation-map-title">Relationships</h3>
+                  <p id="correlation-focus-label">All entities</p>
+                </div>
+                <button type="button" class="btn" id="correlation-clear" hidden>Clear focus</button>
+              </header>
+              <div id="correlation-lanes" class="correlation-scroll"></div>
+            </section>
+            <aside class="correlation-column correlation-proof" aria-labelledby="correlation-proof-title">
+              <header><h3 id="correlation-proof-title">Correlation evidence</h3></header>
+              <div id="correlation-evidence" class="correlation-scroll" aria-live="polite"></div>
+            </aside>
+          </div>
         </div>
       </div>
 
@@ -354,7 +400,7 @@
         <div class="gridwrap" style="flex:1" id="finding-table">
           <div class="gridbody">
             <table>
-              <colgroup><col style="width:170px"><col style="width:80px"><col style="width:30%"><col style="width:120px"><col style="width:60px"><col style="width:100px"><col><col style="width:120px"></colgroup>
+              <colgroup><col style="width:170px"><col style="width:80px"><col style="width:26%"><col style="width:120px"><col style="width:60px"><col style="width:100px"><col><col style="width:236px"></colgroup>
               <thead><tr><th>Time</th><th>Level</th><th>Rule</th><th>Host</th><th>Count</th><th>Event IDs</th><th>MITRE</th><th></th></tr></thead>
               <tbody id="hayabusa-rows"></tbody>
             </table>
@@ -682,8 +728,8 @@
         <div class="gridwrap" style="flex:1">
           <div class="gridbody">
             <table>
-              <colgroup id="ioc-match-cols"><col style="width:150px"><col style="width:150px"><col style="width:140px"><col style="width:80px"><col style="width:110px"><col style="width:20%"><col><col style="width:150px"></colgroup>
-              <thead id="ioc-match-head"><tr><th>Source date</th><th>IOC</th><th>Analysis</th><th>Source row</th><th>Column</th><th>Observed value</th><th>Excerpt</th><th>Rule</th></tr></thead>
+              <colgroup id="ioc-match-cols"><col style="width:150px"><col style="width:150px"><col style="width:140px"><col style="width:80px"><col style="width:110px"><col style="width:20%"><col><col style="width:150px"><col style="width:126px"></colgroup>
+              <thead id="ioc-match-head"><tr><th>Source date</th><th>IOC</th><th>Analysis</th><th>Source row</th><th>Column</th><th>Observed value</th><th>Excerpt</th><th>Rule</th><th class="pinned-right">Source</th></tr></thead>
               <tbody id="ioc-rows"></tbody>
             </table>
           </div>
@@ -700,7 +746,56 @@
       </div>
 
       <div id="timeline-view" role="tabpanel" aria-labelledby="tab-timeline" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <section class="timeline-chart" aria-labelledby="timeline-chart-title">
+          <div class="timeline-chart-title">
+            <h2 id="timeline-chart-title">Events over time <small>UTC</small></h2>
+            <div class="grow"></div>
+            <details class="timeline-clock-options">
+              <summary class="btn">Source clocks</summary>
+              <div id="timeline-dates" class="timeline-dates"></div>
+            </details>
+            <button type="button" class="btn" id="timeline-build">Build / refresh</button>
+            <datalist id="timeline-zones"></datalist>
+          </div>
+          <div class="timeline-chart-toolbar">
+            <div class="timeline-range-tools" role="group" aria-label="Time range">
+              <button class="btn" data-act="timeline-duration" title="Filter events between two UTC dates">Time range…</button>
+              <select class="select" id="timeline-preset" aria-label="Centred time range" title="Filter a duration centred on the selected event, or the middle of the extent">
+                <option value="0">Centred range…</option><option value="900">15 minutes</option><option value="3600">1 hour</option>
+                <option value="86400">24 hours</option><option value="604800">7 days</option>
+              </select>
+              <button class="btn" data-act="tl-clear-range" title="Remove the time filter and show events at all dates" disabled>Clear time range</button>
+              <span class="info" id="timeline-selection"></span>
+            </div>
+            <div id="timeline-controls" role="group" aria-label="Chart navigation">
+              <button class="btn" data-act="tl-zoom-in" title="Zoom in">Zoom +</button>
+              <button class="btn" data-act="tl-zoom-out" title="Zoom out">Zoom −</button>
+              <button class="btn" data-act="tl-pan-left" aria-label="Pan chart left" title="Slide the window back by half its width">←</button>
+              <button class="btn" data-act="tl-pan-right" aria-label="Pan chart right" title="Slide the window forward by half its width">→</button>
+              <button class="btn" data-act="tl-fit" title="Fit the chart to the whole extent; the time filter is kept">Fit chart</button>
+              <button class="btn" data-act="tl-back" title="Back to the previous chart window; the time filter is kept">Back</button>
+            </div>
+          </div>
+          <div class="timeline-overview" id="timeline-overview" title="Overview of the whole extent — click to move the window">
+            <canvas id="timeline-overview-canvas" height="34"></canvas>
+          </div>
+          <div class="timeline-hist" id="timeline-hist" role="group" aria-label="Events over time. Use the arrow keys to explore bars."></div>
+          <div class="timeline-axis" id="timeline-axis" aria-label="UTC time axis" hidden></div>
+          <div class="timeline-chart-caption">
+            <div class="timeline-key note" id="timeline-key"></div>
+            <span class="info" id="timeline-window"></span>
+          </div>
+          <div class="timeline-source-bar">
+            <label for="timeline-lane">Lanes</label>
+            <select class="select" id="timeline-lane" title="Show one source alone, or all of them">
+              <option value="">All lanes</option>
+            </select>
+            <div class="timeline-legend" id="timeline-legend"></div>
+            <button class="btn" data-act="tl-isolate" title="Show every source again">Show all sources</button>
+          </div>
+        </section>
         <div class="filterbar timeline-search-bar">
+          <h2>Event records</h2>
           <select class="select" id="timeline-kind" aria-label="Correlation field">
             <option value="text">Any text</option>
             <option value="user">User</option>
@@ -711,63 +806,55 @@
           <input class="search" id="timeline-search" placeholder="Correlate an entity across the case…  Enter to search">
           <button class="btn" id="timeline-correlate" title="Look for the entity in every analysis">Correlate</button>
           <label title="Compare the whole value of the field, case-insensitive; nothing is deduced"><input type="checkbox" id="timeline-exact"> Exact value</label>
+          <button type="button" class="btn" id="timeline-export" title="Verified CSV with a receipt">Export CSV</button>
         </div>
         <div class="filterbar timeline-options">
           <label><input type="checkbox" id="timeline-bookmarks"> Bookmarks</label>
           <label><input type="checkbox" id="timeline-undated" checked> Include rows without a date</label>
           <label><input type="checkbox" id="timeline-filters"
             title="Read each analysis through its own filters, as the desktop does">Respect the analyses' filters</label>
+          <div class="grow"></div>
           <button class="btn" data-act="tracking-open">Tagged observations</button>
-          <button class="btn" id="timeline-build">Build / refresh</button>
-          <button class="btn" id="timeline-export" title="Verified CSV with a receipt">Export CSV</button>
         </div>
-        <datalist id="timeline-zones"></datalist>
-        <div class="timeline-dates" id="timeline-dates"></div>
-        <div class="filterbar">
-          <label for="timeline-lane">Lanes</label>
-          <select class="select" id="timeline-lane" title="Show one source alone, or all of them">
-            <option value="">All lanes</option>
-          </select>
-          <button class="btn" data-act="timeline-duration" title="Filter events between two UTC dates">Time range…</button>
-          <select class="select" id="timeline-preset" aria-label="Centred time range" title="Filter a duration centred on the selected event, or the middle of the extent">
-            <option value="0">Centred range…</option><option value="900">15 minutes</option><option value="3600">1 hour</option>
-            <option value="86400">24 hours</option><option value="604800">7 days</option></select>
-          <button class="btn" data-act="tl-clear-range" title="Remove the time filter and show events at all dates" disabled>Clear time range</button>
-          <button class="btn" id="timeline-group">Group events…</button>
-          <span class="info" id="timeline-selection"></span>
+        <div class="groupbar" id="timeline-groupbar">
+          <button class="btn" id="timeline-group" type="button">Group by…</button>
+          <div class="chips" id="timeline-group-chips" aria-label="Timeline grouping levels"></div>
+          <nav class="group-trail" id="timeline-group-path" aria-label="Timeline grouping path" hidden></nav>
+          <button class="btn" id="timeline-group-clear" type="button" aria-label="Clear grouping" hidden>Clear</button>
+          <div class="grow"></div>
+          <div class="chips" id="timeline-filter-chips" aria-label="Timeline column filters"></div>
+          <button class="btn" id="timeline-column-clear" type="button" hidden>Clear column filters</button>
         </div>
-        <div class="filterbar" id="timeline-controls">
-          <button class="btn" data-act="tl-zoom-in" title="Zoom in">Zoom +</button>
-          <button class="btn" data-act="tl-zoom-out" title="Zoom out">Zoom −</button>
-          <button class="btn" data-act="tl-pan-left" title="Slide the window back by half its width">←</button>
-          <button class="btn" data-act="tl-pan-right" title="Slide the window forward by half its width">→</button>
-          <button class="btn" data-act="tl-fit" title="Fit the chart to the whole extent; the time filter is kept">Fit chart</button>
-          <button class="btn" data-act="tl-back" title="Back to the previous chart window; the time filter is kept">Back</button>
-          <button class="btn" data-act="tl-isolate" title="Show every source again">Show all sources</button>
-          <span class="info" id="timeline-window"></span>
-        </div>
-        <div class="timeline-overview" id="timeline-overview" title="Overview of the whole extent — click to move the window">
-          <canvas id="timeline-overview-canvas" height="34"></canvas>
-        </div>
-        <div class="timeline-legend" id="timeline-legend"></div>
-        <div class="timeline-hist" id="timeline-hist" role="group" aria-label="Events over time. Use the arrow keys to explore bars."></div>
-        <div class="timeline-axis" id="timeline-axis" aria-label="UTC time axis" hidden></div>
-        <div class="timeline-key note" id="timeline-key"></div>
-        <nav class="group-trail" id="timeline-group-path" aria-label="Timeline grouping path" hidden></nav>
         <div class="gridwrap" style="flex:1">
-          <div class="gridbody" id="timeline-body">
+          <div class="gridbody" id="timeline-body" tabindex="0" aria-label="Timeline event and group results">
             <table>
               <colgroup id="timeline-table-cols"><col style="width:170px"><col style="width:150px"><col style="width:100px"><col><col style="width:200px"></colgroup>
-              <thead id="timeline-table-head"><tr><th>Date UTC</th><th>Analysis</th><th>Source row</th><th>Summary</th><th>Note</th></tr></thead>
+              <colgroup id="timeline-group-cols" hidden><col><col style="width:20%"></colgroup>
+              <thead id="timeline-table-head">
+                <tr id="timeline-group-head" hidden><th scope="col" id="timeline-group-heading"></th><th scope="col">Events</th></tr>
+                <tr id="timeline-sort-head">
+                  <th scope="col" aria-sort="ascending"><button type="button" class="column-sort" data-timeline-sort="date" aria-label="Sort by Date UTC">Date UTC <span class="sort" aria-hidden="true">▴</span></button></th>
+                  <th scope="col"><button type="button" class="column-sort" data-timeline-sort="analysis" aria-label="Sort by Analysis">Analysis <span class="sort" aria-hidden="true"></span></button></th>
+                  <th scope="col"><button type="button" class="column-sort" data-timeline-sort="row" aria-label="Sort by Source row">Source row <span class="sort" aria-hidden="true"></span></button></th>
+                  <th scope="col"><button type="button" class="column-sort" data-timeline-sort="summary" aria-label="Sort by Summary">Summary <span class="sort" aria-hidden="true"></span></button></th>
+                  <th scope="col"><button type="button" class="column-sort" data-timeline-sort="note" aria-label="Sort by Note">Note <span class="sort" aria-hidden="true"></span></button></th>
+                </tr>
+                <tr class="colfilter" id="timeline-column-filters">
+                  <th><input type="text" data-timeline-column="date" aria-label="Filter Date UTC" placeholder="Filter…"></th>
+                  <th><input type="text" data-timeline-column="analysis" aria-label="Filter Analysis" placeholder="Filter…"></th>
+                  <th><input type="text" data-timeline-column="row" aria-label="Filter Source row" placeholder="Filter…"></th>
+                  <th><input type="text" data-timeline-column="summary" aria-label="Filter Summary" placeholder="Filter…"></th>
+                  <th><input type="text" data-timeline-column="note" aria-label="Filter Note" placeholder="Filter…"></th>
+                </tr>
+              </thead>
               <tbody id="timeline-rows"></tbody>
             </table>
           </div>
         </div>
         <div class="pager" id="timeline-pager">
           <button class="btn" data-act="timeline-open-row" disabled>Open the source row</button>
+          <button class="btn" data-act="timeline-tag-row" disabled>Edit observation tags…</button>
           <span class="info" id="timeline-info-extra"></span>
-          <button class="btn" id="timeline-prev">Previous</button>
-          <button class="btn" id="timeline-next">Next</button>
           <div class="spacer"></div>
           <div class="info" id="timeline-info" tabindex="-1" aria-live="polite"></div>
         </div>
@@ -906,15 +993,14 @@
     </section>
     <section data-context="row" aria-label="Row and selection">
       <h4>Row and selection</h4>
-      <button type="button" class="item" data-act="track-row">Tag this row…</button>
+      <button type="button" class="item" data-act="track-row">Edit observation tags…</button>
       <button type="button" class="item" data-act="copy-row-link">Copy evidence link</button>
       <button type="button" class="item" data-act="copy-row">Copy selected rows</button>
-      <button type="button" class="item" data-act="bookmark-note">Bookmark / note…</button>
-      <button type="button" class="item" data-act="note-selection">Add note to selected rows…</button>
-      <button type="button" class="item" data-act="note-replace">Edit selected notes…</button>
-      <button type="button" class="item" data-act="bookmark-row">Bookmark selected rows</button>
+      <button type="button" class="item" data-act="mark-selection">Bookmark selected rows</button>
       <button type="button" class="item" data-act="unmark-selection">Remove selected bookmarks</button>
-      <button type="button" class="item" data-act="track-bookmarks">Send grid bookmarks to log</button>
+      <button type="button" class="item" data-act="note-selection">Add to bookmark notes…</button>
+      <button type="button" class="item" data-act="note-replace">Replace bookmark notes…</button>
+      <button type="button" class="item" data-act="track-bookmarks">Add bookmarked rows to the investigation log</button>
     </section>
     <section data-context="related" aria-label="Investigate">
       <h4>Investigate</h4>
@@ -924,8 +1010,38 @@
       <button type="button" class="item" data-act="track-ip">Declare this IP…</button>
       <button type="button" class="item" data-act="hunt-ip">Hunt this IP in the case</button>
       <button type="button" class="item" data-act="alert-context">Show the EVTX context of this alert</button>
-      <button type="button" class="item" data-act="alert-source">Open the source EVTX event</button>
+      <button type="button" class="item" data-act="alert-source">Compare with original EVTX record</button>
     </section>
+  </div>
+</div>
+
+<div class="modal" id="alert-evidence-modal">
+  <div class="dialog alert-evidence-dialog">
+    <h3>Hayabusa event evidence</h3>
+    <div class="body">
+      <div class="alert-evidence-top">
+        <p id="alert-evidence-status" role="status" aria-live="polite"></p>
+        <label id="alert-evidence-choice" hidden>Alert <select id="alert-evidence-row"></select></label>
+      </div>
+      <div class="alert-evidence-compare" id="alert-evidence-compare" hidden>
+        <section class="alert-evidence-card" aria-labelledby="alert-evidence-rule-label">
+          <header><span id="alert-evidence-rule-label">Hayabusa detection</span><strong id="alert-evidence-rule"></strong>
+            <p id="alert-evidence-rule-meta"></p></header>
+          <dl id="alert-evidence-left"></dl>
+          <p class="alert-evidence-detail" id="alert-evidence-detail"></p>
+        </section>
+        <section class="alert-evidence-card" aria-labelledby="alert-evidence-original-label">
+          <header><span id="alert-evidence-original-label">Original EVTX record</span><strong id="alert-evidence-original"></strong>
+            <p id="alert-evidence-file"></p></header>
+          <dl id="alert-evidence-right"></dl>
+        </section>
+      </div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="alert-evidence-context" disabled>Open surrounding context…</button>
+      <button type="button" class="btn" id="alert-evidence-open" disabled>Open in Analyses</button>
+      <button type="button" class="btn" data-act="settings-close">Close</button>
+    </div>
   </div>
 </div>
 
@@ -1145,7 +1261,7 @@
         <p class="note" id="tracking-origin"></p>
         <div class="row"><label for="track-time">Event time (ISO 8601)</label><input name="time" id="track-time" placeholder="2026-11-27T15:00:00Z"></div>
         <div class="row"><label for="track-machine">Machine</label><input name="machine" id="track-machine" maxlength="200"></div>
-        <div class="row"><label for="track-tags">Tags (comma separated)</label><input name="tags" id="track-tags" placeholder="e.g. Initial access, Needs review"></div>
+        <div class="row"><label for="track-tags">Tags (comma separated)</label><input name="tags" id="track-tags" aria-description="Observation tags are used in groups and the investigation graph." placeholder="e.g. Initial access, Needs review"></div>
         <div class="row"><label for="track-existing-tag">Reuse a case tag</label>
           <select id="track-existing-tag" disabled><option value="">Choose a saved tag…</option></select></div>
         <div class="row"><label for="track-description">Description</label><textarea name="description" id="track-description" rows="3" maxlength="4000"></textarea>
@@ -1795,13 +1911,48 @@
 </div>
 
 <div class="modal" id="pivot-modal">
-  <div class="dialog" style="--dialog-width:820px">
-    <h3>What launched this process?</h3>
-    <div class="body">
-      <div class="note" id="pivot-anchor"></div>
-      <div class="columns-list" id="pivot-results" style="max-height:340px"></div>
+  <div class="dialog lineage-dialog" role="dialog" aria-modal="true" aria-labelledby="lineage-title">
+    <header class="lineage-header">
+      <div>
+        <h3 id="lineage-title" tabindex="-1">What launched this process?</h3>
+        <p id="lineage-context"></p>
+      </div>
+      <button type="button" class="btn" id="lineage-close">Close</button>
+    </header>
+    <div class="lineage-tools">
+      <nav id="lineage-path" aria-label="Process focus"></nav>
+      <button type="button" class="btn" id="lineage-recentre" hidden>Return to selected record</button>
     </div>
-    <div class="foot"><button class="btn" data-act="settings-close">Close</button></div>
+    <div class="lineage-workspace">
+      <section class="lineage-overview" id="lineage-overview" aria-label="Lineage map">
+        <div class="lineage-map-key"><span class="lineage-stroke" aria-hidden="true"></span> Observed link <span id="lineage-scan"></span></div>
+        <div class="lineage-map" id="lineage-map">
+          <div id="lineage-wires" aria-hidden="true"></div>
+          <section aria-labelledby="lineage-ancestors-title" class="lineage-lane">
+            <h4 id="lineage-ancestors-title">Ancestors</h4>
+            <div id="lineage-ancestors"></div>
+          </section>
+          <section aria-labelledby="lineage-anchor-title" class="lineage-lane lineage-anchor-lane">
+            <h4 id="lineage-anchor-title">Selected process</h4>
+            <div id="lineage-anchor"></div>
+          </section>
+          <div class="lineage-lane lineage-branches">
+            <section aria-labelledby="lineage-children-title">
+              <h4 id="lineage-children-title">Child processes</h4>
+              <div id="lineage-children"></div>
+            </section>
+            <section aria-labelledby="lineage-activity-title">
+              <h4 id="lineage-activity-title">Recorded activity</h4>
+              <div id="lineage-activity"></div>
+            </section>
+          </div>
+        </div>
+      </section>
+      <aside class="lineage-inspector" aria-labelledby="lineage-evidence-title">
+        <h4 id="lineage-evidence-title">Lineage evidence</h4>
+        <div id="lineage-evidence" aria-live="polite"></div>
+      </aside>
+    </div>
   </div>
 </div>
 
@@ -2253,9 +2404,9 @@
 
 <div class="modal" id="quick-marks-modal">
   <div class="dialog" style="--dialog-width:460px">
-    <h3>Row mark cycle</h3>
+    <h3>Quick observation tags</h3>
     <div class="body">
-      <label for="quick-marks-text">One code and label per line. An empty list uses bookmarks.</label>
+      <label for="quick-marks-text">One code and label per line. With no quick tags, the row button toggles its bookmark.</label>
       <textarea id="quick-marks-text" rows="6" placeholder="H = High"></textarea>
       <div id="quick-mark-colours" aria-label="Tag colours"></div>
       <div class="note" id="quick-marks-error" role="alert"></div>
@@ -2329,6 +2480,9 @@
 <script src="static/erasure.js"></script>
 <script src="static/export-templates.js"></script>
 <script src="static/app.js"></script>
+<script src="static/graph-correlations.js"></script>
+<script src="static/process-lineage.js"></script>
+<script src="static/alert-evidence.js"></script>
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>
 <script src="static/report-drafts.js"></script>

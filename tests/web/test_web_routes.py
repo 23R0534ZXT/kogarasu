@@ -132,6 +132,44 @@ def test_bookmarks_and_cell_notes_round_trip(service):
     # An empty note removes the mark, as the desktop does.
     library.bookmark(identifier, 0, row_id, "")
     assert library.bookmarks(identifier, 0)["bookmarks"] == []
+    assert library.rows(identifier, 0, bookmarks_only=True)["total"] == 0
+
+
+def test_adding_a_plain_bookmark_preserves_a_concurrent_note(case_with_analysis):
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+
+    root, identifier = case_with_analysis
+    path = f"/api/cases/{identifier}/analyses/0"
+    with TestClient(create_app(root)) as client:
+        client.post(
+            path + "/bookmark", json={"row_id": 1, "note": "An existing note"}
+        ).raise_for_status()
+        for row in (1, 2):
+            client.post(path + "/bookmark", json={"row_id": row, "mode": "mark"}).raise_for_status()
+        expected = {1: "An existing note", 2: ""}
+        marks = client.get(path + "/bookmarks").raise_for_status().json()["bookmarks"]
+        assert {mark["row_id"]: mark["note"] for mark in marks} == expected
+
+
+def test_clearing_bookmark_text_keeps_only_an_existing_bookmark(case_with_analysis):
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+
+    root, identifier = case_with_analysis
+    path = f"/api/cases/{identifier}/analyses/0"
+    with TestClient(create_app(root)) as client:
+        client.post(
+            path + "/bookmark", json={"row_id": 1, "note": "An existing note"}
+        ).raise_for_status()
+        for row in (1, 2):
+            client.post(
+                path + "/bookmark", json={"row_id": row, "mode": "clear_note"}
+            ).raise_for_status()
+        marks = client.get(path + "/bookmarks").raise_for_status().json()["bookmarks"]
+        assert marks == [{"row_id": 1, "note": ""}]
 
 
 def test_views_are_named_and_replayed(service):

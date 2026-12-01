@@ -1,7 +1,9 @@
 """The IOC hunt, as the desktop's panel runs it: the core's hunt, its counters, its pages, its export."""
 
+import httpx
 import pytest
 from _audit import command
+from _browser import browser_page
 from conftest import make_case
 
 
@@ -84,6 +86,57 @@ def test_a_double_click_opens_the_source_row(hunted):
         "document.getElementById('source-row-title').innerText.toLowerCase().includes('row')",
         timeout=30000,
     )
+
+
+def test_open_in_analyses_selects_the_exact_match_and_keeps_the_hunt(hunted):
+    page = hunted
+    result = page.locator("#ioc-rows tr[data-hit]").first
+    hit = page.evaluate("iocState.hits[0]")
+    result.get_by_role("button", name="Open in Analyses").click(timeout=3000)
+    page.locator('#tab-analyses[aria-selected="true"]').wait_for()
+    row = page.locator(f'#body tr.sel[data-row="{hit["row_id"]}"]')
+    row.wait_for()
+    assert hit["indicator"] in row.inner_text()
+    assert page.evaluate("state.analysis") == hit["analysis"]
+    assert page.locator("#source-row-modal.show").count() == 0
+
+    page.click("#workspace-back")
+    result.wait_for()
+    assert page.evaluate("iocState.hits[0].id") == hit["id"]
+
+
+def test_a_saved_match_opens_its_original_record_in_a_combined_grid(server):
+    base, _, evidence = server
+    name = "IOC after merging sources"
+    case = make_case(server, name)
+    source = evidence / case
+    (source / "first.csv").write_text("Host,Address,Record\nLAB,192.0.2.1,First source\n")
+    (source / "second.csv").write_text(
+        "Host,Address,Record\nLAB,192.0.2.58,Exact original record\n"
+    )
+    case_url = f"{base}/api/cases/{case}"
+    httpx.post(
+        case_url + "/import", json={"source": str(source), "organization": "files"}, timeout=30
+    ).raise_for_status()
+    hunt = (
+        httpx.post(case_url + "/ioc-scan", json={"text": "192.0.2.58", "all": True}, timeout=30)
+        .raise_for_status()
+        .json()
+    )
+    assert len(hunt["hits"]) == 1 and hunt["hits"][0]["row_id"] == 1
+    httpx.post(case_url + "/reorganize", json={"mode": "combined"}, timeout=30).raise_for_status()
+
+    with browser_page(base, name, wait_rows=False) as page:
+        command(page, "show-ioc", menu="findings")
+        history = page.locator("#ioc-history")
+        history.focus()
+        history.select_option(hunt["hunt"])
+        match = page.locator("#ioc-rows tr[data-hit]")
+        match.get_by_role("button", name="Open in Analyses").click(timeout=5000)
+        row = page.locator("#body tr.sel[data-row]")
+        row.get_by_text("Exact original record", exact=True).wait_for(timeout=5000)
+        assert row.get_attribute("data-row") == "2"
+        assert page.locator("#source-row-modal.show").count() == 0
 
 
 def test_the_hunt_exports_in_english_with_the_desktops_columns(hunted, tmp_path):
