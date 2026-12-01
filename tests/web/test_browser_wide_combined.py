@@ -112,8 +112,7 @@ def test_wide_grid_scroll_search_details_and_switch_to_narrow(wide_case):
         page.fill("#note-input", "Follow this source record")
         with page.expect_response(lambda response: response.url.endswith("/bookmark")):
             page.click("#note-save")
-        with page.expect_response(lambda response: response.url.endswith("/reorganize")):
-            page.select_option("#import-layout", "files")
+        page.select_option("#import-layout", "files")
         page.wait_for_function("state.openCase.analyses.length === 4 && rowsRequest === null")
         assert len(page.evaluate("state.columns")) == 802
         assert page.evaluate("state.total") == 1
@@ -131,6 +130,11 @@ def test_wide_headers_follow_a_continuous_scroll_without_a_blank_viewport(wide_c
     root, _identifier = wide_case
     with serving(root) as base, browser_page(base, "Wide combined") as page:
         page.wait_for_function("rowsRequest === null")
+        grid = page.locator("#gridbody")
+        grid.hover()
+        page.mouse.wheel(540, 0)
+        page.wait_for_function("document.getElementById('gridbody').scrollLeft > 400")
+        assert grid.evaluate("box => getComputedStyle(box).overscrollBehaviorX") == "contain"
         visible = page.evaluate("""async () => {
           const wrap = document.getElementById('gridbody');
           for (let step = 0; step < 8; step++) {

@@ -1,21 +1,27 @@
-# Kogarasu Host
+# [![Kogarasu Host · 小烏丸 — Watch the 11:45 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
+
+[Watch the demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4) · [Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
 
 [![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
 [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
 [![Container build](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml)
 
-Kogarasu Host is a local forensic investigation workspace for incident responders.
-Read Windows artifacts, Linux logs, disk images and tabular exports in one case.
-A finding can take you back to its source row, file and reader. Bookmarks, notes and
-row marks stay attached to those records when you regroup a collection or export the case.
+Kogarasu Host is an open-source digital forensics workspace for incident responders.
+It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
+
+- **Work locally.** Open Windows artifacts, Linux logs, disk images and tabular exports in one case.
+- **Trace findings to their source.** Jump from a timeline event or tagged observation to the exact record. Keep tags, notes and bookmarks through layout changes and case handoffs.
+- **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
 
-![An analyst reviews a High-marked service installation (Windows Event ID 7045) in the synthetic Northwind case](docs/assets/host/host-workspace.png)
-
 ## Quick start
 
-On a workstation running Docker with Linux containers, start the stable release with one command.
+Kogarasu Host runs in Docker on **Windows, Linux and macOS**, with the interface in your browser.
+Use Docker Engine on Linux or Docker Desktop with Linux containers on Windows and macOS.
+The published image is `linux/amd64`. On Apple Silicon, add `--platform linux/amd64` to
+`docker run` to run it under emulation.
+
 Host serves one local analyst. The loopback binding keeps the interface on that workstation.
 
 ```bash
@@ -73,9 +79,12 @@ for the Compose configuration, mounts and release tags.
    layouts retains the source records and their annotations.
 2. **Investigate and tag records.** Filter and group the grid, bookmark rows or add notes.
    Click the leftmost row control to cycle through High, Medium, Low and False positive.
-   The star in the column header lets you customize the cycle. Shift-click toggles the
+   Group by **Row tags** to see counts, or open **Tagged rows** in the graph. The star in
+   the column header lets you customize the cycle, letter colours and row highlights. Shift-click toggles the
    row bookmark. Right-click a row and choose **Tag this row…** to record an
-   observation. Type your own tags separated by commas, or reuse an existing case tag.
+   observation. Quick and custom tags automatically add observations to **Actions & tracking →
+   Investigation log**. Enable **False positives** there to review FP tags. Open **Source** beside
+   a suggested field to inspect the supporting record. Enter tags separated by commas or reuse a case tag.
    From an IP cell, hunt across the case or declare an indicator with its source record.
    Save a session to reopen its analysis tabs, active grid, filters and column display.
 3. **Reconstruct the sequence.** Use the **Timeline** for cross-analysis chronology,
@@ -88,13 +97,16 @@ for the Compose configuration, mounts and release tags.
    network records with an explicit process identity on the same host. The correlation
    view opens the exact source rows and reports its scan cap when reached. Tagged temporal
    associations are leads for review.
+   In Hayabusa, compare an alert with the original EVTX record before citing it.
+   From a process row, use **What launched this process?** to follow recorded lineage
+   and open the rows supporting each established relationship.
 4. **Track and report.** Record actions, owners, machines and accounts. View actions in
    the current case, across the same client or across the library. Export the incident
    intake form (DOCX), six-sheet follow-up workbook (XLSX), or editable investigation
-   report (DOCX). For a read-only deliverable, generate an investigation or client
-   report as HTML or PDF. In **Investigation log → Hypotheses…**, link observations
-   for and against a question and track pending checks. For client reports, preview
-   selected values masked or pseudonymized before exporting.
+   report (DOCX). Open **Case → Reports → Client report drafts** to start with a report
+   filled from the case, edit it and resume later. Preview the saved draft and export
+   it as HTML, Word or PDF. In **Investigation log → Hypotheses…**, link observations
+   for and against a question and track pending checks.
 5. **Close or hand off the case.** **Close case** leaves the case available in the library.
    For handoff, export a portable case with verified hashes. To remove a case,
    **Quick erase** deletes its files. The DoD modes overwrite
@@ -108,17 +120,19 @@ for the Compose configuration, mounts and release tags.
 Choose **one grid per file**, **one grid per artifact family**, or **one combined grid**
 from the collection settings. A combined grid retains the original fields, source provenance
 and a common event clock. **Row details** shows the source file and reader. Right-click a merged
-analysis in **Artifacts** to list its source files and select one to narrow the grid. Row marks
-and notes follow their source records when the layout changes.
+analysis in **Artifacts** to list its source files and select one to narrow the grid.
+In a family layout, **Split** opens the contributing grids for that family. **Reassemble**
+returns them to one grid. Row marks and notes follow their source records across layouts.
 
 - **Columns and scrolling.** Open **Grid preferences** to reorder, pin or hide columns and
-  save the layout for the artifact family. Use **Hide empty** for columns that contain no
-  values or **Hidden columns** to restore individual fields. The button in each column
-  header lists values and counts for checkbox filtering. **Continuous scroll** loads bounded
-  row windows as you scroll. Use **Go to…** for a position in the current view or
-  an exact event identifier. Wide grids also load columns as they enter view.
+  save the layout for the artifact family. **Grid → Hide empty columns** checks every row.
+  **Show empty columns** restores the columns hidden by that scan. Use **Hidden columns**
+  to restore individual fields. Scroll vertically through results or horizontally with a
+  trackpad to see more columns. **Go to…** locates a result by position or event identifier.
+  Double-click a cell to read its full value. Right-click a column header for sort, group
+  and pin commands, or a cell for its evidence and investigation commands.
 - **Grouping.** Drag column headers to the grouping bar or use **Group…** to set the
-  levels. Open or close individual branches in the grid. The arrow beside a group
+  levels. Each collapsed group displays its row count. The arrow beside a group
   focuses that branch, and **Parent group** returns to its parent. With a grouped
   grid focused, **Ctrl+M** expands all groups and **Ctrl+K** collapses them.
 - **RECmd.** Use **RECmd…** next to **Group…** to sort by category, group by category,
@@ -132,7 +146,12 @@ and notes follow their source records when the layout changes.
   **Back** restores the previous workspace view. Open **View → Commands…** to find a
   command by name or shortcut. Use the arrow keys to select a result and press
   **Enter** to run it. **Ctrl+K** opens Commands outside the focused grouped grid.
-- **Timeline.** The UTC chart legend lets you toggle individual data sources. Shortcut (LNK)
+- **Workspace.** Open **View → Workspace…** to move or hide the artifact tree and row
+  details, display the timeline beside Analyses, or choose a theme.
+- **Timeline.** Click a bar to see its time range and events. Open an event to select its
+  source row in Analyses. The event grid scrolls continuously and supports column searches,
+  sorting and grouping. **Record actions** lets you tag a source row, toggle its bookmark,
+  write a row note or copy the selected cell. The UTC chart legend lets you toggle sources. Shortcut (LNK)
   details distinguish the timestamps of the shortcut file from target metadata embedded in
   it. Choose **Use in timeline** next to the timestamp that fits the question you are investigating.
   For timestamps without an offset, choose the source's time zone, such as `Europe/Paris`.
@@ -147,11 +166,15 @@ open observations and import diagnostics. See [Host status and verified coverage
 
 ## Import source and resources
 
-**Import evidence** opens a source chooser for files, folders and disks. **Parse a folder**
+**Import evidence** opens a source chooser for files, folders and disks. Choose a ZIP
+file directly to parse its contents. When Host encounters a password-protected archive,
+including one inside another archive, it asks for the password. Open **Imports → Unlock archive**
+to return to an import waiting for a password. **Parse a folder**
 and **Analyse a disk or image** offer a slider for the number of workers. The recommendation
 and upper limit use the resources available to Host, including Docker CPU and memory limits.
 Green shows lighter resource use and red shows the upper range. The choice applies to
-that job. Preferences set the default for other imports.
+that job. Preferences set the default for other imports. Workbook imports show how many
+rows have been read, then show indexing and publication progress.
 
 <details>
 <summary>Import workflow screenshots</summary>
@@ -196,19 +219,32 @@ can browse accessible `$Extend` entries and preview or collect `$UsnJrnl:$J`.
 
 ## Document templates and local inference
 
-The Office exports include layouts based on the French reference documents. Mount your
-organization's templates privately and set the matching path inside the container.
+Client report drafts include the case scope, findings, timeline, tagged observations,
+actions and evidence references. Use the report outline to move among sections and
+edit the text and tables. Drafts are stored with the case and reopened from the same
+menu. Choose the export format and a template when the document is ready to share.
 
-| Export | Environment variable |
+Kogarasu has built-in generic layouts for reports, incident intake, tracking and
+destruction certificates. Use **Import a template** in the export screen to apply
+a local Office template to that export.
+
+| Export | Template |
 | --- | --- |
-| Follow-up workbook with the six expected sheets | `FIREBLADE_TRACKING_TEMPLATE` |
-| Investigation report | `FIREBLADE_REPORT_TEMPLATE` |
-| Incident intake form | `FIREBLADE_IR_TEMPLATE` |
-| Destruction certificate | `FIREBLADE_DESTRUCTION_TEMPLATE` |
+| Client or investigation report in Word or PDF | DOCX |
+| Incident intake form | DOCX |
+| Follow-up workbook | XLSX |
+| Destruction certificate | DOCX |
 
-Use a blank workbook for the tracking template. Word exports reuse the template's styles
-and page setup with case-generated content. With one container per case, the driver writes
-the erasure certificate, so configure its destruction template on the driver.
+The scanner reads layout and recognizable fields from blank or previously filled
+templates. Kogarasu writes the current case data and leaves unknown case facts
+marked for verification. HTML reports use a browser layout. The selected Word
+layout applies to the Word export and its LibreOffice-rendered PDF.
+
+Imported templates are stored inside the local case and excluded from portable
+case archives. Choose **Use generic** to export with the built-in layout. Masked
+reports protect the reviewed values and use neutral headers and footers.
+Install LibreOffice Writer when running Host directly on Linux. The Host Docker
+image includes it.
 
 The optional **Suggest rewrite** command sends the selected draft to an explicitly
 configured private OpenAI-compatible inference service. Set `FIREBLADE_REWRITE_URL`
@@ -259,7 +295,7 @@ layout, hardware and available resources. See the [0.10.1 qualification](docs/va
 
 | | **Host** | **Desktop** | **Server** |
 | --- | --- | --- | --- |
-| Status | **maintained** | frozen at 0.7.9 | planned |
+| Status | **maintained** | maintenance ended at 0.7.9, source available to fork | planned |
 | Runs on | a Linux container, in a browser | Windows x64 | planned Linux Docker deployment |
 | Users | one analyst, on their own machine | one analyst | several analysts at once, on the same case or on different ones |
 | Cases | persistent case folders; optional container per case | files on disk | one container per case |
@@ -272,7 +308,9 @@ Host release. The Server edition is a planned collaboration deployment. See the
 
 ## Desktop
 
-Fireblade 0.7.9 is the final Windows Desktop release.
+Maintenance of the Windows Desktop edition ended with Fireblade 0.7.9. Its source
+remains in this repository for anyone who wants to fork it and continue developing
+a Desktop edition under the project license.
 
 **[Download Fireblade 0.7.9 — Windows x64](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.7.9/Fireblade-0.7.9-win64.zip)** · [Release notes and SHA-256](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.7.9)
 
@@ -284,10 +322,11 @@ the download against the SHA-256 in the release notes. See the [Desktop document
 
 ## Roadmap
 
-The planned **Server** edition would add shared case work, per-case containers, role-based
-access, an audit log and HTTPS. Its design attributes marks, notes and views to the analyst
-working in each case. A separate Host design proposes per-case encrypted volumes with
-erasure by key destruction. See the [Docker architecture handoff](docs/host/HANDOFF-DOCKER.md).
+[![Kogarasu roadmap. Stabilize Kogarasu Host, deploy collaborative Kogarasu Server, then add the AI analyst assistant.](docs/assets/host/kogarasu-roadmap.webp)](CONTRIBUTING.md)
+
+**Help build Kogarasu.** Test the Host on a sample collection, report a reproducible
+bug, or contribute a reader improvement, test or documentation change.
+[Contributing guide](CONTRIBUTING.md) · [Open issues](https://github.com/23R0534ZXT/kogarasu/issues)
 
 ## Repository
 

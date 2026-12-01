@@ -41,10 +41,10 @@ from fireblade.core.investigations import InvestigationLibrary
 from fireblade.core.models import OPERATORS as CORE_OPERATORS
 from fireblade.core.models import AnalysisSnapshot, Filter, SortKey, View
 from fireblade.core.sessions import MAX_SESSION_BYTES, read_session
-from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN
-from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore
+from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN, TAG_GROUP_COLUMN
+from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore, timeline_column_options
 from fireblade.core.workspace_reader import WorkspaceReader
-from fireblade.web import english, grid_review
+from fireblade.web import english, family_layout, grid_review
 
 # Columns the grid always shows before the analysis own columns, in display order.
 META_COLUMNS = ["__row_id"]
@@ -253,12 +253,35 @@ class Library:
         ]
         # What the Artifacts tree groups by: the collection an analysis came from and its family.
         folder = self.library.folder(identifier)
-        collection_cache: dict = {}
+        collection_cache = {}
+        owners = {}
+        for entry in summary["collections"]:
+            directory = Path(entry["path"])
+            if directory.parent == folder / "collections":
+                metadata = self._collection_tree_info(directory)
+                collection_cache[directory.name] = metadata
+                owners.update(dict.fromkeys(metadata["documents"], directory.name))
         for item in summary["analyses"]:
             if (item.get("web_display") or {}).get("session_view"):
                 item["session_view"] = self._view_fields(View.from_json(json.dumps(item["view"])))
-            item["collection"] = self._tree_collection(folder, item, collection_cache)
+            path = Path(item["path"])
+            key = owners.get(item["recorded_path"])
+            if not key and path.is_relative_to(folder / "collections"):
+                key = path.relative_to(folder / "collections").parts[0]
+                if key not in collection_cache:
+                    collection_cache[key] = self._collection_tree_info(folder / "collections" / key)
+            owner = collection_cache.get(key, {})
+            item["collection"] = (
+                {field: owner[field] for field in ("key", "name", "layout")}
+                if owner
+                else {"key": "", "name": "Analyses outside a collection"}
+            )
             item["family"] = self._family_of(item)
+            action = owner.get("family_controls", {}).get(item["recorded_path"])
+            if action:
+                item["family_layout"] = action
+                label = english.english_text(action["label"]).split(" · ", 1)[0]
+                item["family"] = "Supporting files" if label == "Files" else label
             if item["family"] == "Supporting files":
                 self._supporting_tree_name(item, collection_cache)
         layouts = {info["layout"] for info in collection_cache.values()}
@@ -266,22 +289,18 @@ class Library:
         return summary
 
     @staticmethod
-    def _tree_collection(folder: Path, item: dict, cache: dict) -> dict:
+    def _collection_tree_info(directory: Path) -> dict:
         """The collection folder an analysis lives under, named after its evidence."""
-        path = Path(str(item.get("path") or ""))
-        base = folder / "collections"
-        try:
-            key = path.relative_to(base).parts[0]
-        except (ValueError, IndexError):
-            return {"key": "", "name": "Analyses outside a collection"}
-        if key in cache:
-            return {field: cache[key][field] for field in ("key", "name", "layout")}
+        key = directory.name
         name = key
-        report = base / key / "collection.json"
+        report = directory / "collection.json"
         layout = None
         supporting = {}
+        family_controls = {}
+        documents = []
         try:
             metadata = json.loads(report.read_text(encoding="utf-8"))
+            documents = [doc["path"] for doc in metadata.get("documents") or []]
             for document in metadata.get("raw_documents") or metadata.get("documents") or []:
                 info = document.get("source") or {}
                 if info.get("parser") == "Files":
@@ -290,14 +309,21 @@ class Library:
                     supporting.setdefault(shape, set()).add(source_name)
             source = metadata.get("source")
             layout = metadata.get("organization")
+            family_controls = family_layout.controls(metadata, key)
             if layout not in ("files", "artifacts", "combined", "schemas"):
                 layout = None
             if source:
                 name = Path(str(source).replace("\\", "/")).name or key
         except (OSError, ValueError, AttributeError):
             pass
-        cache[key] = {"key": key, "name": name, "layout": layout, "supporting": supporting}
-        return {"key": key, "name": name, "layout": layout}
+        return {
+            "key": key,
+            "name": name,
+            "layout": layout,
+            "supporting": supporting,
+            "family_controls": family_controls,
+            "documents": documents,
+        }
 
     @staticmethod
     def _supporting_tree_name(item: dict, cache: dict) -> None:
@@ -362,7 +388,7 @@ class Library:
                 return family
         return name or "Other artifacts"
 
-    def _analyses(self, data: dict) -> list[dict]:
+    def _analyses(self, data: dict, *, closed=False) -> list[dict]:
         """The session's analyses, with the recorded path repaired when the case moved.
 
         A session written on Windows stores absolute paths such as
@@ -379,7 +405,7 @@ class Library:
         payload = json.loads(Path(session).read_text(encoding="utf-8"))
         if payload.get("format") != "fireblade-session" or payload.get("version") != 1:
             raise ServiceError("Unknown Kogarasu session format.")
-        documents = payload.get("documents") or []
+        documents = payload.get("closed" if closed else "documents") or []
         if not isinstance(documents, list):
             raise ServiceError("Invalid Kogarasu session.")
         active = payload.get("active", 0)
@@ -872,6 +898,8 @@ class Library:
             page = case.page(view, offset=0, limit=min(total, 2000)) if total else []
             for row in page:
                 case.bookmark(int(row[0]), text)
+        if page:
+            self._update_timeline_bookmarks(identifier, index, case, [int(row[0]) for row in page])
         return {"matched": total, "marked": min(total, 2000), "note": text}
 
     def _row_values(self, case, row_id: int) -> dict:
@@ -951,49 +979,29 @@ class Library:
         return summary
 
     @_case_operation
-    def alert_source_event(self, identifier: str, index: int, row_id: int) -> dict:
-        """Where the event an alert came from lives, and how to filter on it."""
-        case = self._case_for(identifier, index)
-        alert = {
-            key: ("" if value is None else str(value))
-            for key, value in self._row_values(case, row_id).items()
-        }
-        raw = alert.get("Fireblade_EVTX_Source") or ""
+    def alert_evidence(self, identifier: str, index: int, row_id: int) -> dict:
+        from fireblade.web.alert_evidence import lookup
+
         try:
-            paths = json.loads(raw) if raw.startswith("[") else [raw]
+            return lookup(self, identifier, index, row_id)
         except ValueError as exc:
-            raise ServiceError("The EVTX reference of this alert is invalid.") from exc
-        wanted = {str(Path(str(item))) for item in paths if item}
-        if not wanted:
-            raise ServiceError("This row is not an alert: it carries no source EVTX reference.")
-        record = alert.get("RecordID") or alert.get("EventRecordId") or ""
-        analyses = self._analyses(self.library.read(identifier))
-        for position, entry in enumerate(analyses):
-            if position == index:
-                continue
-            source = str((entry.get("source_info") or {}).get("path") or "")
-            if not source or str(Path(source)) not in wanted:
-                continue
-            target = self._case_for(identifier, position)
-            headers = [str(name) for name in target.headers]
-            for name in ("EventRecordId", "RecordNumber", "RecordID"):
-                column = next(
-                    (item for item in headers if item.casefold() == name.casefold()), None
-                )
-                if column is None or not record:
-                    continue
-                view = View(filters=[Filter(headers.index(column), "eq", record)])
-                with target.lock:
-                    total = int(target.count(view))
-                if total:
-                    return {
-                        "analysis": position,
-                        "column": column,
-                        "value": record,
-                        "matches": total,
-                        "source": source,
-                    }
-        raise ServiceError("The source event of this alert is not in any open analysis.")
+            raise ServiceError(str(exc)) from exc
+
+    def alert_source_event(self, identifier: str, index: int, row_id: int) -> dict:
+        """Locate the original event, retaining the existing source endpoint fields."""
+        result = self.alert_evidence(identifier, index, row_id)
+        source = result["source"]
+        if source is None:
+            raise ServiceError(result["message"])
+        record = next(field for field in result["fields"] if field["key"] == "record")
+        return {
+            "analysis": source["analysis"],
+            "row_id": source["row_id"],
+            "column": record["source_column"],
+            "value": record["alert"],
+            "matches": 1,
+            "source": source["file"],
+        }
 
     @staticmethod
     def _detection_csvs(folder: Path, detection: dict) -> list[Path]:
@@ -1093,6 +1101,7 @@ class Library:
 
         from fireblade.core.case_workspace import ACTION_TYPES
         from fireblade.core.collection import ADDITIONAL_PARSERS, PARSERS
+        from fireblade.core.themes import THEMES
 
         pack = ToolPack(self.tools_root) if self.tools_root else None
         readers = {}
@@ -1127,6 +1136,10 @@ class Library:
             # written twice is a list that drifts (the window offered
             # "containment", which the core refuses).
             "action_types": list(ACTION_TYPES),
+            "themes": {
+                key: {"mode": preset.mode, "colors": preset.palette()}
+                for key, preset in THEMES.items()
+            },
             "readers": readers,
             "readers_ready": sum(1 for value in readers.values() if value),
             "hayabusa": hayabusa,
@@ -1476,13 +1489,16 @@ class Library:
 
     @staticmethod
     def _display_fields(layout: dict) -> dict:
+        hidden = [int(value) for value in layout.get("hidden") or [] if int(value) >= 0]
+        empty = {int(value) for value in layout.get("hidden_empty") or [] if int(value) > 0}
         return {
             "widths": {
                 str(key): int(value)
                 for key, value in (layout.get("widths") or {}).items()
                 if str(key).isdigit() and int(value) > 0
             },
-            "hidden": [int(value) for value in layout.get("hidden") or [] if int(value) >= 0],
+            "hidden": hidden,
+            "hidden_empty": [column for column in hidden if column in empty],
             "pinned": [int(value) for value in layout.get("pinned") or [] if int(value) >= 0],
             "pinned_right": [
                 int(value) for value in layout.get("pinned_right") or [] if int(value) >= 0
@@ -2017,6 +2033,12 @@ class Library:
     # -- process pivot -----------------------------------------------------
 
     @_case_operation
+    def process_lineage(self, identifier: str, *, progress, **options) -> dict:
+        from fireblade.web import process_lineage
+
+        return process_lineage.build(self, identifier, progress=progress, **options)
+
+    @_case_operation
     def pivot(self, identifier: str, index: int, row_id: int) -> dict:
         """What launched this process: the anchor the desktop derives from one row,
         then the events around it across the case.
@@ -2213,6 +2235,7 @@ class Library:
             counts = {}
             for item in files:
                 counts[item["status"]] = counts.get(item["status"], 0) + 1
+            active_job, question = running.get(str(entry), (None, None))
             collections.append(
                 {
                     "name": entry.name,
@@ -2222,6 +2245,8 @@ class Library:
                     "analyses": len(data.get("documents") or []),
                     "files": files,
                     "counts": counts,
+                    "waiting_job": active_job if question else None,
+                    "waiting_archive": question["archive"] if question else None,
                     "resumable": (
                         isinstance(data.get("host_import"), dict)
                         and str(entry) not in running
@@ -2234,9 +2259,12 @@ class Library:
     def _running_imports(self):
         with self._lock:
             return {
-                job.get("output")
+                job["output"]: (
+                    job["id"],
+                    job["archive_prompt"].pending() if job.get("archive_prompt") else None,
+                )
                 for job in self._jobs.values()
-                if job["status"] in ("running", "cancelling")
+                if job.get("output") and job["status"] in ("running", "cancelling")
             }
 
     # -- import preview ----------------------------------------------------
@@ -2422,6 +2450,14 @@ class Library:
             "columns": [],
             "rows": [],
         }
+        from fireblade.core.archives import SUFFIXES
+
+        if path.name.casefold().endswith(SUFFIXES):
+            preview.update(
+                kind="archive",
+                note="The import reads files inside this archive and asks for a password when needed.",
+            )
+            return preview
         if not tools:
             preview["note"] = (
                 "No reader recognises this file: it would be recorded as not imported, with its reason."
@@ -2927,6 +2963,8 @@ class Library:
         confirmation: str = "",
         attachments: list | None = None,
         certificate_folder: str = "",
+        on_progress=None,
+        template_token: str = "",
     ) -> dict:
         """Destroy the case the way the desktop does, and keep the certificate outside.
 
@@ -2961,9 +2999,11 @@ class Library:
         certificate = certificates / (
             datetime.now(UTC).strftime("pv-%Y%m%d-%H%M%S-") + identifier[:8] + ".html"
         )
+        from fireblade.web.export_templates import selected
         from fireblade.web.incident_documents import destruction_writer
 
-        write_word = destruction_writer(certificate, certificate, folder)
+        template = selected(folder, "destruction", template_token)
+        write_word = destruction_writer(certificate, certificate, folder, template=template)
         self.close_case(identifier)
         # A portable package or an archive of this case is the case: it goes too.
         extras = [str(path) for path in outside_entries(self.root, identifier)]
@@ -2979,6 +3019,7 @@ class Library:
             attachments=list(attachments or []),
             extras=extras,
             on_certificate=write_word,
+            on_progress=on_progress,
         )
         _in_english(certificate)
         return {
@@ -3209,6 +3250,16 @@ class Library:
     # -- reports -----------------------------------------------------------
 
     @_case_operation
+    def store_export_template(self, identifier, kind, filename, stream):
+        from fireblade.web.export_templates import store
+
+        folder = self.library.folder(identifier)
+        data = self.library.read(identifier)
+        if data.get("status") == "archived":
+            raise ServiceError("Open an active case to import an Office template.")
+        return store(folder, kind, filename, stream)
+
+    @_case_operation
     def report(
         self,
         identifier: str,
@@ -3275,6 +3326,11 @@ class Library:
         if saved_coverage is not None:
             saved_coverage["stale"] = False
             options["coverage"] = saved_coverage
+        options["collection_directories"] = [
+            entry["path"]
+            for entry in self.library.read(identifier).get("collections") or []
+            if entry.get("path")
+        ]
         self._release(identifier)
         reader = WorkspaceReader(snapshots)
         report = build_report(reader, title, description, **options)
@@ -3290,12 +3346,14 @@ class Library:
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
-    def report_pdf(self, identifier: str, name: str, progress=None) -> dict:
+    @_case_operation
+    def report_pdf(self, identifier: str, name: str, progress=None, *, template_token="") -> dict:
         """The same report as a PDF: the container has no Qt, so it is written here.
 
         The HTML the desktop generated is the source: nothing is recomputed, so the
         two files can never disagree about what the report says.
         """
+        from fireblade.web.export_templates import selected
         from fireblade.web.pdf import text_pdf
 
         source = self.report_file(identifier, name)
@@ -3303,13 +3361,21 @@ class Library:
             raise ServiceError("Only a report written by this instance can be turned into a PDF.")
         target = source.with_suffix(".pdf")
         try:
-            text_pdf(
-                source.read_text(encoding="utf-8", errors="replace"),
-                target,
-                subject="Client report"
-                if source.name.startswith("client-")
-                else "Investigation report",
-            )
+            markup = source.read_text(encoding="utf-8", errors="replace")
+            client = source.name.startswith("client-")
+            subject = "Client report" if client else "Investigation report"
+            template = selected(self.library.folder(identifier), "report", template_token)
+            if template is not None or (
+                client and ('data-section="' in markup or 'data-report-draft="true"' in markup)
+            ):
+                from lxml import html
+
+                from fireblade.web import client_documents
+
+                title = html.fromstring(markup).findtext("head/title") or subject
+                client_documents.pdf(markup, title, target, template=template, subject=subject)
+            else:
+                text_pdf(markup, target, subject=subject)
         except (OSError, ValueError) as exc:
             raise ServiceError(f"The PDF could not be written: {exc}") from exc
         return {
@@ -3318,6 +3384,7 @@ class Library:
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
+    @_case_operation
     def client_report(
         self,
         identifier: str,
@@ -3332,19 +3399,19 @@ class Library:
         redactions: list | None = None,
         preview: bool = False,
         preview_token: str = "",
+        language: str = "en",
+        format: str = "",
+        template_token: str = "",
     ) -> dict:
-        """The document the client receives: scope, findings, actions, indicators.
-
-        `core.client_report` is the desktop's own generator — the same one its
-        "Rapport client…" command calls. It reads the case's workspace (client,
-        engagement, actions, indicators, machines, destruction records), the grouped
-        findings of the latest detection and, on request, the last coverage report.
-        Nothing is recomputed: a section with no data says so rather than vanishing.
-        """
+        """Build or export a reviewed client report from the case's recorded evidence."""
         from fireblade.core import case_workspace
-        from fireblade.core import client_report as client_report_core
+        from fireblade.web import client_documents, tracking
+        from fireblade.web.export_templates import selected
         from fireblade.web.report_redaction import redact
 
+        output_format = format or ("pdf" if pdf else "html")
+        if output_format not in ("html", "pdf", "docx"):
+            raise ValueError("Choose HTML, PDF or Word for the report.")
         if preview_token:
             with self._lock:
                 saved = self._client_previews.get(preview_token)
@@ -3353,14 +3420,19 @@ class Library:
                     "This report preview expired. Generate it again before exporting."
                 )
             _, _, document = saved
-            return self._write_client_report(identifier, document, pdf)
+            if template_token and template_token != document["template_token"]:
+                raise ServiceError("The template selection changed. Generate the preview again.")
+            return self._write_client_report(identifier, document, output_format)
 
         if progress:
             progress("Client report · findings, actions, indicators")
 
         folder = self.library.folder(identifier)
+        if preview:
+            selected(folder, "report", template_token)
         data = self.library.read(identifier)
-        clean = (title or "").strip() or f"Client report — {data.get('name') or identifier[:8]}"
+        prefix = "Rapport d’investigation" if language == "fr" else "Investigation report"
+        clean = (title or "").strip() or f"{prefix} — {data.get('name') or identifier[:8]}"
         workspace = case_workspace.load(folder)
         snapshots = self._snapshots(identifier)
         findings, incidents = ([], [])
@@ -3371,34 +3443,40 @@ class Library:
             try:
                 from fireblade.core import coverage as coverage_core
 
-                coverage = english.data(coverage_core.load_report(self._coverage_path(identifier)))
+                coverage = coverage_core.load_report(self._coverage_path(identifier))
+                if language == "en":
+                    coverage = english.data(coverage)
             except (OSError, ValueError, ServiceError):
                 coverage = None
-        document = client_report_core.build(
+        markup = client_documents.report(
+            data.get("name") or identifier[:8],
+            workspace,
+            tracking.selected_events(workspace),
+            [*tracking.inventory(folder), *workspace.get("disk_files", [])],
+            language=language,
             title=clean,
-            case_name=data.get("name") or "",
-            case_id=identifier,
-            workspace=workspace,
+            description=description,
             documents=snapshots,
             findings=findings,
             incidents=incidents,
             coverage=coverage,
-            destruction=workspace.get("destruction") or [],
             analyst=analyst,
+            anonymous=bool(redactions),
         )
         markup, safe_title, replacements = redact(
-            english.document(document["html"]),
+            markup,
             clean,
             [] if redactions is None else redactions,
         )
         result = {
             "html": markup,
             "title": safe_title,
-            "findings": document.get("findings", 0),
+            "findings": len(findings),
             "analyses": len(snapshots),
             "actions": len(workspace.get("actions") or []),
             "indicators": len(workspace.get("iocs") or []),
             "replacements": replacements,
+            "template_token": template_token,
         }
         if preview:
             token = uuid.uuid4().hex
@@ -3411,21 +3489,29 @@ class Library:
                     del self._client_previews[next(iter(self._client_previews))]
                 self._client_previews[token] = (identifier, now + 900, result)
             return {**result, "preview_token": token}
-        return self._write_client_report(identifier, result, pdf)
+        return self._write_client_report(identifier, result, output_format)
 
-    def _write_client_report(self, identifier, document, pdf):
+    def _write_client_report(self, identifier, document, output_format):
         from fireblade.core import client_report
-        from fireblade.web.pdf import text_pdf
+        from fireblade.web import client_documents
+        from fireblade.web.export_templates import selected
 
-        folder = self.library.folder(identifier) / "reports"
+        case_folder = self.library.folder(identifier)
+        template = selected(case_folder, "report", document["template_token"])
+        folder = case_folder / "reports"
         target = folder / (
             datetime.now(UTC).strftime("client-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".html"
         )
         folder.mkdir(parents=True, exist_ok=True)
         client_report.write(target, document, pdf=False)
-        if pdf:
+        if output_format == "docx":
+            target = target.with_suffix(".docx")
+            target.write_bytes(
+                client_documents.word(document["html"], document["title"], template=template)
+            )
+        elif output_format == "pdf":
             target = target.with_suffix(".pdf")
-            text_pdf(document["html"], target, title=document["title"], subject="Client report")
+            client_documents.pdf(document["html"], document["title"], target, template=template)
         return {
             "name": target.name,
             "path": str(target),
@@ -3899,6 +3985,55 @@ class Library:
         finally:
             store.close()
 
+    @_case_operation
+    def hunt_hit_source(self, identifier: str, name: str, hit_id: int) -> dict:
+        """Locate a saved match in the current layout from its original evidence position."""
+        with closing(self._hunt_store(identifier, name)) as store:
+            hit = store.hit_source(hit_id)
+        if hit is None:
+            raise ServiceError("This match is no longer in the saved hunt.")
+        row, recorded, info = hit
+        folder = self.library.folder(identifier)
+        path = (folder / recorded.replace("\\", "/")).resolve()
+        source_hash = info.get("sha256")
+        for entry in self._analyses(self.library.read(identifier)):
+            if entry["found"] and Path(entry["path"]).resolve() == path:
+                if source_hash and entry["source_info"].get("sha256") != source_hash:
+                    raise ServiceError("The scanned analysis has changed. Run the hunt again.")
+                return {"analysis": entry["index"], "row": row}
+
+        ranges = info.get("row_sources") or []
+        if info.get("storage_format"):
+            manifest = (folder / info["path"].replace("\\", "/")).resolve()
+            if (
+                not manifest.is_relative_to(folder)
+                or not manifest.is_file()
+                or manifest.stat().st_size > MAX_SESSION_BYTES
+            ):
+                raise ServiceError("The saved match's combined source references are unavailable.")
+            ranges = json.loads(manifest.read_text(encoding="utf-8"))["sources"]
+        if ranges:
+            original = next(
+                (
+                    item
+                    for item in ranges
+                    if item["first_row"] <= row < item["first_row"] + item["rows"]
+                ),
+                None,
+            )
+            if original is None:
+                raise ServiceError("The original record for this match could not be located.")
+            recorded = original["path"]
+            row -= original["first_row"] - 1
+            path = (folder / recorded.replace("\\", "/")).resolve()
+        member = grid_review.portable_aliases(folder).get(recorded)
+        if member:
+            candidate = (folder / member).resolve()
+            if candidate.is_relative_to(folder) and candidate.is_file():
+                path = candidate
+        record = path.relative_to(folder).as_posix() if path.is_relative_to(folder) else path.name
+        return self.evidence_row(identifier, record, row)
+
     def hunt_export(self, identifier: str, name: str, summary: bool = False) -> tuple[Path, dict]:
         """The hunt as the desktop exports it: the details or the summary, with a verified receipt."""
         store = self._hunt_store(identifier, name)
@@ -4094,6 +4229,11 @@ class Library:
             if not entry["found"]:
                 continue
             view = shown if shown is not None and entry["index"] == shown_index else View()
+            if not view.timestamp_columns:
+                # A profile declares which fields carry time independently of its grid filters.
+                view.timestamp_columns = list(
+                    (entry.get("view") or {}).get("timestamp_columns") or []
+                )
             snapshots.append(
                 AnalysisSnapshot(entry["path"], entry.get("source_info") or {}, view, b"")
             )
@@ -4142,6 +4282,7 @@ class Library:
                 "column",
                 "column_name",
                 "combined",
+                "clock_fields",
                 "error",
             )
         }
@@ -4248,6 +4389,11 @@ class Library:
         rebuild: bool = False,
         groups: list[str] | None = None,
         group_path: list[str | None] | None = None,
+        bins: int = 120,
+        column_filters: dict | None = None,
+        sort: str = "date",
+        descending: bool = False,
+        rows_only: bool = False,
     ) -> dict:
         """Counts the case's rows over time with the desktop's own TimelineStore.
 
@@ -4255,6 +4401,7 @@ class Library:
         "<column name>"}`. An analysis it does not name keeps the detection, which
         is what the desktop does when the analyst has not chosen a column.
         """
+        column_filters = timeline_column_options(column_filters, sort)
         store = self._timeline_store(
             identifier,
             dates,
@@ -4267,6 +4414,7 @@ class Library:
         filters = {
             "include_undated": bool(include_undated),
             "grouping": self._timeline_grouping(groups, group_path),
+            "column_filters": column_filters,
         }
         if sources is not None:
             filters["sources"] = [int(item) for item in sources]
@@ -4281,20 +4429,13 @@ class Library:
             filters["start"] = int(start)
         if end is not None:
             filters["end"] = int(end)
-        low, high, total, dated = store.extent(**filters)
         page = (
             store.grouped(groups[len(group_path)], offset, **filters)
             if len(group_path) < len(groups)
-            else store.page(offset, **filters)
+            else store.page(offset, sort=sort, descending=descending, **filters)
         )
         payload = {
             "sources": store.host_sources,
-            "extent": {
-                "start": low,
-                "end": high,
-                "rows": int(total or 0),
-                "dated": int(dated or 0),
-            },
             "count": int(page["count"]),
             "groups": page.get("groups"),
             "page_size": store.PAGE_SIZE,
@@ -4309,18 +4450,25 @@ class Library:
                     row[5] or "",
                     bool(row[6]),
                     bool(row[7]),
+                    row[8],
+                    str(row[2]) if row[2] is not None else None,
                 ]
                 for row in page["rows"]
             ],
         }
+        if rows_only:
+            return payload
+        low, high, total, dated = store.extent(**filters)
+        payload["extent"] = {"start": low, "end": high, "rows": int(total), "dated": int(dated)}
         if low is not None and high is not None:
             window_start = int(start if start is not None else low)
             window_end = int(end if end is not None else high)
-            histogram = store.histogram(window_start, window_end, 120, **windowed)
+            histogram = store.histogram(window_start, window_end, bins, **windowed)
             payload["histogram"] = {
                 "start": histogram["start"],
                 "end": histogram["end"],
                 "width": histogram["width"],
+                "ns": [str(histogram[key]) for key in ("start", "end", "width")],
                 "bins": histogram["bins"],
                 "rows": [[int(a), int(b), int(c), int(d)] for a, b, c, d in histogram["rows"]],
             }
@@ -4362,14 +4510,19 @@ class Library:
             respect_filters=bool(respect_filters),
             progress=(lambda text: progress(text)) if progress else (lambda _text: None),
         )
-        indices = {
-            entry["path"]: entry["index"]
+        entries = {
+            entry["path"]: entry
             for entry in self._analyses(self.library.read(identifier))
             if entry["found"]
         }
-        store.host_sources = [
-            self._timeline_source(item, dates, indices.get(item["path"], item["id"]))
-            for item in store.sources
+        store.host_sources = []
+        for item in store.sources:
+            entry = entries.get(item["path"], {})
+            source = self._timeline_source(item, dates, entry.get("index", item["id"]))
+            source["recorded_path"] = entry.get("recorded_path")
+            store.host_sources.append(source)
+        store.display_labels = [
+            source["name"] or str(source["id"]) for source in store.host_sources
         ]
         for old in list(self._timelines):
             if old[0] == identifier or old == key:
@@ -4397,14 +4550,6 @@ class Library:
     def timeline_source_row(self, identifier: str, index: int, row_id: int) -> dict:
         """The row a timeline entry came from, read in its own analysis."""
         case = self._case_for(identifier, index)
-        with case.lock:
-            rows = case.rows_by_ids([int(row_id)])
-            headers = list(case.headers)
-        # rows_by_ids answers with a mapping when it is given ids, a list otherwise.
-        row = rows.get(int(row_id)) if isinstance(rows, dict) else (rows[0] if rows else None)
-        if row is None:
-            raise ServiceError("This row is no longer in the analysis.")
-        values = [json_value(value) for value in row[1:]]
         entry = next(
             (
                 item
@@ -4413,15 +4558,33 @@ class Library:
             ),
             {},
         )
+        return self._source_row_payload(identifier, index, row_id, case, entry.get("label"))
+
+    def _source_row_payload(self, identifier, index, row_id, case, label):
+        with case.lock, case.operation():
+            row = case.rows_by_ids([int(row_id)]).get(int(row_id))
+            headers = list(case.headers)
+        if row is None:
+            raise ServiceError("This row is no longer in the analysis.")
+        values = [json_value(value) for value in row[1:]]
         return {
             "analysis": index,
-            "label": entry.get("label") or f"analysis {index}",
+            "label": label or f"analysis {index}",
             "row_id": json_value(row[0]),
             "columns": headers,
             "values": values,
             "provenance": grid_review.provenance(case, values),
             "reference": self._evidence_reference(identifier, case, int(row_id)),
             "date_help": grid_review.date_help(headers),
+            "date_conversions": [
+                {
+                    key: definition[key]
+                    for key in ("name", "columns", "format", "timezone", "timezone_column")
+                    if key in definition
+                }
+                for definition in case.derived
+                if definition["operation"] == "timestamp"
+            ],
         }
 
     def timeline_export(self, *args, **kwargs) -> tuple[bytes, dict]:
@@ -4445,16 +4608,21 @@ class Library:
         sources: list[int] | None = None,
         groups: list[str] | None = None,
         group_path: list[str | None] | None = None,
+        column_filters: dict | None = None,
+        sort: str = "date",
+        descending: bool = False,
     ) -> tuple[bytes, dict]:
         """The timeline as the desktop exports it: verified rows, and a receipt.
 
         `TimelineStore.export_csv` writes the file, counts what it wrote and returns
         the SHA-256 of the content; a short write raises instead of returning.
         """
+        column_filters = timeline_column_options(column_filters, sort)
         store = self._timeline_store(identifier, dates, respect_filters=respect_filters, live=live)
         filters = {
             "include_undated": bool(include_undated),
             "grouping": self._timeline_grouping(groups or [], group_path or []),
+            "column_filters": column_filters,
         }
         if sources is not None:
             filters["sources"] = [int(item) for item in sources]
@@ -4469,7 +4637,12 @@ class Library:
         with tempfile.TemporaryDirectory(prefix="fbtimeline-") as folder:
             target = Path(folder) / "timeline.csv"
             receipt = store.export_csv(
-                target, receipt=True, header_labels=TIMELINE_HEADER, **filters
+                target,
+                receipt=True,
+                header_labels=TIMELINE_HEADER,
+                sort=sort,
+                descending=descending,
+                **filters,
             )
             return target.read_bytes(), english.data(receipt)
 
@@ -4483,7 +4656,9 @@ class Library:
         collections=None,
         active_collection=None,
         drop_under: Path | None = None,
+        drop_paths=(),
         auto_profiles: bool = False,
+        publishing=None,
     ) -> tuple[int, int]:
         """Add a collection's documents to the case session; return (first index, count).
 
@@ -4502,18 +4677,23 @@ class Library:
                     folder / previous, with_closed=True
                 )
             except (OSError, ValueError):
+                if drop_paths or drop_under is not None:
+                    raise
                 earlier, earlier_closed = [], []
         incoming, active = ([], -1)
         if Path(session_path).is_file():
             incoming, active = read_session(Path(session_path))
         removed = False
-        if drop_under is not None and incoming:
+        if (drop_under is not None or drop_paths) and incoming:
             original_count = len(earlier) + len(earlier_closed)
             incoming_paths = {Path(item.path).resolve() for item in incoming}
 
             def keep(item):
                 path = Path(item.path).resolve()
-                return path in incoming_paths or not path.is_relative_to(drop_under.resolve())
+                return path in incoming_paths or (
+                    str(path) not in drop_paths
+                    and (drop_under is None or not path.is_relative_to(drop_under.resolve()))
+                )
 
             earlier = [item for item in earlier if keep(item)]
             earlier_closed = [item for item in earlier_closed if keep(item)]
@@ -4549,7 +4729,9 @@ class Library:
         # Indexes shift: no cached handle may survive the rewrite.
         self.close_case(identifier)
         if auto_profiles:
-            combined[len(earlier) :] = self._profile_imports(combined[len(earlier) :])
+            combined[len(earlier) :] = self._profile_imports(combined[len(earlier) :], publishing)
+        if publishing:
+            publishing(0.85)
         # The closed analyses belong to the case too: an import must not drop them.
         self.library.save(
             identifier,
@@ -4562,7 +4744,7 @@ class Library:
         )
         return len(earlier), len(fresh)
 
-    def _profile_imports(self, snapshots):
+    def _profile_imports(self, snapshots, publishing=None):
         """Use verified import headers and publish all presentation changes in one save."""
         from duckdb import Error as DuckDBError
 
@@ -4570,6 +4752,8 @@ class Library:
 
         profiles = {}
         for index, snapshot in enumerate(snapshots):
+            if publishing:
+                publishing(0.2 + 0.6 * index / len(snapshots))
             if job_cancelled():
                 break
             headers = tuple(snapshot.source_info.get("headers") or ())
@@ -4618,8 +4802,36 @@ class Library:
             "The session metadata exceeds its memory budget even after grouping. Import smaller parts."
         )
 
+    def _publish_layout(self, identifier, collection, previous=None, replaced=()):
+        """Publish both sessions. A saved intent can be replayed after process interruption."""
+        report = collection.report
+        if previous is not None:
+            # A package relocates recorded "path" fields, including these former grid IDs.
+            report["pending_layout"] = [{"path": path} for path in sorted(replaced)]
+        if "pending_layout" not in report:
+            return False
+        try:
+            # Also rewrite the collection session on replay: the process may have stopped
+            # between saving collection.json and writing collection.fireblade-session.
+            collection.save()
+            self._merge_session(
+                identifier,
+                collection.output / "collection.fireblade-session",
+                drop_paths={item["path"] for item in report["pending_layout"]},
+            )
+        except Exception:
+            if previous is not None:
+                collection.report = previous
+                collection.save()
+            raise
+        # If clearing the intent fails, the case session already holds these paths.
+        # _merge_session recognises them on retry and preserves their saved views.
+        del report["pending_layout"]
+        atomic_json(collection.output / "collection.json", report)
+        return True
+
     @_case_operation
-    def reorganize(self, identifier: str, mode: str) -> dict:
+    def reorganize(self, identifier: str, mode: str, progress=None) -> dict:
         """Lay the analyses of every import of the case out again: one grid per file, one per
         artifact family, or one for everything. The files are not read again: each collection
         keeps the grids it first made, and the new layout is built from them."""
@@ -4631,9 +4843,16 @@ class Library:
             raise ServiceError(f"Unknown layout: {mode}")
         folder = self.library.folder(identifier)
         pack = ToolPack(Path(self.tools_root or tempfile.gettempdir()))
+        base = folder / "collections"
+        registered = {Path(entry["path"]) for entry in self.library.read(identifier)["collections"]}
+        entries = sorted(
+            entry
+            for entry in registered | set(base.glob("import-*"))
+            if entry.parent == base and (entry / "collection.json").is_file()
+        )
         if mode == "files":
             documents = []
-            for entry in (folder / "collections").glob("import-*"):
+            for entry in entries:
                 try:
                     report = json.loads((entry / "collection.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
@@ -4647,33 +4866,164 @@ class Library:
         changed = 0
         notices = []
         running = self._running_imports()
-        for entry in sorted((folder / "collections").glob("import-*")):
-            if str(entry) in running or not (entry / "collection.json").is_file():
-                continue
+        entries = [entry for entry in entries if str(entry) not in running]
+        grids = rows = 0
+        for position, entry in enumerate(entries):
             collection = Collection.reopen(entry, pack)
             report = collection.report
-            if report.get("organization") == mode or not report.get("documents"):
+            recovered = self._publish_layout(identifier, collection)
+            raw = report.get("raw_documents") or report["documents"]
+            rows += sum(int(doc["source"].get("rows") or 0) for doc in raw)
+
+            def update(text, fraction, position=position, rows=rows):
+                if progress:
+                    progress(
+                        text,
+                        percent=round(100 * (position + fraction) / len(entries), 1),
+                        total=len(entries),
+                        done=position,
+                        rows=rows,
+                        unit="collections",
+                    )
+
+            update(f"Reading {len(raw)} source grids · {entry.name}", 0)
+            if (report.get("organization") == mode and not report.get("split_grids")) or not raw:
+                grids += len(report["documents"])
+                changed += int(recovered)
                 continue
             annotations = capture(collection)
-            raw = report.get("raw_documents") or report["documents"]
+            previous = report.copy()
+            previous_paths = {doc["path"] for doc in report["documents"]}
             report["raw_documents"] = raw
             report["documents"] = list(raw)
             report["organization"] = mode
+            report.pop("split_grids", None)
             report.pop("organization_notes", None)
             if mode != "files":
+
+                def layout_update(text, collection=collection, update=update):
+                    fraction = collection.progress_state.snapshot()["organization_fraction"]
+                    update(english.english_text(str(text)), 0.1 + 0.75 * fraction)
+
+                collection.emit_text = layout_update
                 organize(collection)
+            update(f"Restoring annotations · {len(report['documents'])} grids", 0.88)
             restore(collection, annotations)
-            collection.save()
+            update("Saving the case session", 0.95)
+            self._publish_layout(identifier, collection, previous, previous_paths)
             notices.extend(report.get("organization_notes") or [])
-            self._merge_session(
-                identifier,
-                entry / "collection.fireblade-session",
-                drop_under=entry,
-            )
             changed += 1
-        return {"layout": mode, "collections": changed, "notices": list(dict.fromkeys(notices))}
+            grids += len(report["documents"])
+        return {
+            "layout": mode,
+            "collections": changed,
+            "grids": grids,
+            "rows": rows,
+            "notices": list(dict.fromkeys(notices)),
+        }
+
+    @_case_operation
+    def merged_sources(self, identifier, index):
+        item = next(
+            (item for item in self.case(identifier)["analyses"] if item["index"] == index), None
+        )
+        if not item:
+            raise ServiceError("The analysis is no longer open.")
+        collection = item["collection"]["key"]
+        if not collection:
+            raise ServiceError("The collection manifest is unavailable.")
+        folder = self.library.folder(identifier) / "collections" / collection
+        report = json.loads((folder / "collection.json").read_text(encoding="utf-8"))
+        document = next(
+            (doc for doc in report["documents"] if doc["path"] == item["recorded_path"]), None
+        )
+        if not document:
+            raise ServiceError("The grid does not appear in its collection manifest.")
+        return {"sources": family_layout.sources(report, document), "label": item["label"]}
+
+    @_case_operation
+    def set_family_split(self, identifier, target, split, progress=None):
+        from fireblade.core.collection_annotations import capture, restore, source_ranges
+
+        if not isinstance(target, dict) or type(split) is not bool:
+            raise ServiceError("Choose a family and its layout.")
+        case = self.library.read(identifier)
+        entry = next(
+            (
+                Path(rec["path"])
+                for rec in case.get("collections") or []
+                if Path(rec["path"]).name == target.get("collection")
+            ),
+            None,
+        )
+        if entry is None or str(entry) in self._running_imports():
+            raise ServiceError("The collection is unavailable.")
+        collection = Collection.reopen(
+            entry, ToolPack(Path(self.tools_root or tempfile.gettempdir()))
+        )
+        report = collection.report
+        self._publish_layout(identifier, collection)
+        current = report["documents"]
+        separated = {doc["path"]: doc for doc in report.get("split_grids", [])}
+        key = target.get("grid")
+        merged = separated.get(key) or next((doc for doc in current if doc["path"] == key), None)
+        raw = family_layout.raw_documents(report)
+        if report["organization"] != "artifacts" or not merged or key in raw:
+            raise ServiceError("This family grid is no longer available.")
+        refs = source_ranges(report, merged, raw)
+        if len(refs) < 2:
+            raise ServiceError("This grid has a single source.")
+        members = [raw[ref["path"]] for ref in refs]
+        before, after = ([merged], members) if split else (members, [merged])
+        rows = sum(ref["rows"] for ref in refs)
+        if split != (key in separated):
+            removed = {doc["path"] for doc in before}
+            new = []
+            for doc in current:
+                if doc["path"] in removed:
+                    if doc["path"] == before[0]["path"]:
+                        new.extend(after)
+                else:
+                    new.append(doc)
+            if self._session_metadata_bytes(new) > MAX_SESSION_BYTES:
+                raise ServiceError("The per-file layout exceeds the metadata memory budget.")
+            if progress:
+                progress(
+                    "Reading family annotations",
+                    percent=10,
+                    done=0,
+                    total=len(members),
+                    rows=rows,
+                    unit="source grids",
+                )
+            self.close_case(identifier)
+            annotations = capture(collection, before)
+            if split:
+                separated[key] = merged
+            else:
+                del separated[key]
+            previous = report.copy()
+            report.update(documents=new, split_grids=list(separated.values()))
+            restore(collection, annotations, after)
+            if progress:
+                progress(
+                    "Saving the family layout",
+                    percent=85,
+                    done=len(members),
+                    total=len(members),
+                    rows=rows,
+                    unit="source grids",
+                )
+            self._publish_layout(identifier, collection, previous, removed)
+        return {"collections": 1, "grids": len(after), "rows": rows, "first_path": after[0]["path"]}
 
     EXCEL_SUFFIXES = (".xlsx", ".xlsm", ".xls")
+    WORKBOOK_PHASES = {
+        "opening": "Opening the workbook…",
+        "reading": "Reading the worksheet…",
+        "indexing": "Indexing the worksheet…",
+        "publishing": "Publishing the analysis…",
+    }
 
     def excel_sheets(self, source: str | Path) -> dict:
         """The sheets of a workbook, named as the file names them.
@@ -4705,6 +5055,8 @@ class Library:
         sheet: str = "",
         label: str = "",
         before_publish=None,
+        *,
+        on_progress=None,
     ) -> dict:
         """One table opened as an analysis: an Excel sheet, read by the core.
 
@@ -4716,6 +5068,8 @@ class Library:
         from fireblade.core.models import AnalysisSnapshot, View
         from fireblade.core.sessions import write_session
 
+        if on_progress:
+            on_progress("opening")
         folder = self.library.folder(identifier)
         path = Path(source).resolve()
         if not path.is_file():
@@ -4732,7 +5086,7 @@ class Library:
         try:
             case = Case(analysis)
             try:
-                case.import_excel(path, chosen, label=display_label)
+                case.import_excel(path, chosen, label=display_label, on_progress=on_progress)
                 info = dict(case.info)
                 headers = list(case.headers)
                 rows = int(case.count(View()))
@@ -4745,6 +5099,8 @@ class Library:
                 header_state=b"",
             )
             session = output / "collection.fireblade-session"
+            if on_progress:
+                on_progress("publishing", rows=rows, total=rows)
             write_session(session, [snapshot], 0)
             first, added = self._publish_import(identifier, output, before_publish=before_publish)
         except OperationCancelled:
@@ -5020,7 +5376,14 @@ class Library:
 
     @_case_operation
     def _publish_import(
-        self, identifier, output, *, replace_layout=False, auto_profiles=False, before_publish=None
+        self,
+        identifier,
+        output,
+        *,
+        replace_layout=False,
+        auto_profiles=False,
+        before_publish=None,
+        publishing=None,
     ):
         if before_publish is not None:
             before_publish()
@@ -5040,6 +5403,7 @@ class Library:
             collections=collections,
             active_collection=str(output),
             auto_profiles=auto_profiles,
+            publishing=publishing,
             drop_under=output if replace_layout else None,
         )
 
@@ -5119,11 +5483,13 @@ class Library:
             }
         if progress is not None:
             progress("Opening the imported analyses…")
+        collection.progress_state.publishing(0.15)
         try:
             first, added = self._publish_import(
                 identifier,
                 output,
                 replace_layout=replace_layout,
+                publishing=collection.progress_state.publishing,
                 auto_profiles=organization == "files" and self.preferences_auto_profiles(),
             )
         except Exception as exc:  # noqa: BLE001
@@ -5712,6 +6078,9 @@ class Library:
             "import-" + job_id
         )
         cancel = threading.Event()
+        from fireblade.web.archive_password import ArchivePasswordPrompt
+
+        password_prompt = ArchivePasswordPrompt(cancel)
         job = {
             "id": job_id,
             "status": "running",
@@ -5723,8 +6092,23 @@ class Library:
             "log": [],
             "collection": None,
             "output": str(output),
+            "archive_prompt": password_prompt,
             "cancel": cancel,
         }
+        if workbook:
+            job["message"] = self.WORKBOOK_PHASES["opening"]
+            job["log"].append(job["message"])
+            job["workbook_started"] = clock.monotonic()
+            job["workbook_progress"] = dict(
+                phase="opening",
+                rows=0,
+                done=0,
+                total=None,
+                unit="worksheet rows",
+                estimated=False,
+                percent=None,
+                finished=False,
+            )
         with self._lock:
             if resume_output is not None and (
                 str(output) in self._running_imports()
@@ -5749,9 +6133,39 @@ class Library:
                 if len(job["log"]) > 200:
                     del job["log"][:-200]
 
+        def workbook_progress(phase, *, rows=None, total=None, estimated=False):
+            with self._lock:
+                if job["status"] != "running":
+                    return
+                snapshot = job["workbook_progress"]
+                if rows is None:
+                    rows, total, estimated = (
+                        snapshot["rows"],
+                        snapshot["total"],
+                        snapshot["estimated"],
+                    )
+                percent = None
+                # Worksheet rows measure the reading stage. Publication completes the job.
+                if phase == "reading" and total:
+                    percent = round(min(95.0, 100.0 * rows / total), 1)
+                elif phase in ("indexing", "publishing"):
+                    percent = 95.0
+                if snapshot["phase"] != phase:
+                    progress(self.WORKBOOK_PHASES[phase])
+                snapshot.update(
+                    phase=phase,
+                    rows=rows,
+                    done=rows,
+                    total=total,
+                    unit="worksheet rows (estimated total)" if estimated else "worksheet rows",
+                    estimated=estimated,
+                    percent=percent,
+                )
+
         def remember(collection):
             with self._lock:
                 job["collection"] = collection
+                collection.request_archive_password = password_prompt.request
 
         def before_publish():
             with self._lock:
@@ -5763,12 +6177,12 @@ class Library:
             try:
                 with cancellation_scope(cancel):
                     if workbook:
-                        progress("Reading the sheet…")
                         result = self.import_table(
                             identifier,
                             source,
                             sheet=sheet,
                             before_publish=before_publish,
+                            on_progress=workbook_progress,
                         )
                     elif resume_output is not None:
                         result = self._resume_collection(identifier, output, progress, remember)
@@ -5812,9 +6226,14 @@ class Library:
                     job["message"] = str(exc)
             finally:
                 with self._lock:
+                    if workbook:
+                        job["workbook_progress"]["elapsed"] = round(
+                            clock.monotonic() - job["workbook_started"], 1
+                        )
                     job["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
                     job["collection"] = None
                     job["cancel"] = None
+                    job.pop("archive_prompt", None)
 
         threading.Thread(target=work, name=f"import-{job_id[:8]}", daemon=True).start()
         return {"job": job_id, "status": "running"}
@@ -5996,12 +6415,38 @@ class Library:
             if state is not None:
                 try:
                     snapshot = state.snapshot()
-                    if snapshot["finished"] and job["status"] in ("running", "cancelling"):
-                        snapshot.update(percent=99.0, phase="finalize", finished=False)
+                    if job["status"] in ("running", "cancelling"):
+                        merged = getattr(collection, "report", {}).get("organization") != "files"
+                        parse_share = 65 if merged else 90
+                        if snapshot["finished"]:
+                            percent = 90 + 10 * snapshot["published_fraction"]
+                            snapshot.update(phase="finalize", remaining=0, finished=False)
+                        elif snapshot["phase"] == "organize":
+                            percent = (
+                                parse_share + (90 - parse_share) * snapshot["organization_fraction"]
+                            )
+                            snapshot["remaining"] = 0
+                        else:
+                            percent = parse_share * snapshot["percent"] / 100
+                        snapshot["percent"] = round(percent, 1)
                 except (ValueError, AttributeError):
                     snapshot = None
+            elif "workbook_progress" in job:
+                snapshot = dict(job["workbook_progress"])
+                if not job["finished"]:
+                    snapshot["elapsed"] = round(clock.monotonic() - job["workbook_started"], 1)
+                if job["status"] == "complete":
+                    rows = job["result"]["rows"]
+                    snapshot.update(
+                        rows=rows, done=rows, total=rows, percent=100.0, phase="done", finished=True
+                    )
+            elif job["status"] in ("complete", "complete_with_warnings"):
+                snapshot = {"percent": 100.0, "phase": "done", "finished": True}
             return {
                 "job": job_id,
+                "password_request": (
+                    job["archive_prompt"].pending() if job.get("archive_prompt") else None
+                ),
                 "status": job["status"],
                 "message": _english_progress(job.get("message", "")),
                 "started": job.get("started"),
@@ -6012,11 +6457,21 @@ class Library:
                 "result": job.get("result"),
             }
 
-    def cancel_import_job(self, job_id: str) -> dict:
+    def submit_archive_password(self, job_id, token, password):
+        with self._lock:
+            prompt = (self._jobs.get(job_id) or {}).get("archive_prompt")
+            return bool(prompt and prompt.submit(token, password))
+
+    def cancel_import_job(self, job_id: str, *, password_request=None) -> dict:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
                 raise ServiceError("This import job does not exist.")
+            if password_request is not None:
+                prompt = job.get("archive_prompt")
+                pending = prompt.pending() if prompt else None
+                if not pending or pending["id"] != password_request:
+                    return {"job": job_id, "status": job["status"], "cancelled": False}
             collection = job.get("collection")
             if job["status"] != "running" or job.get("committing"):
                 return {"job": job_id, "status": job["status"], "cancelled": False}
@@ -6027,6 +6482,8 @@ class Library:
             event = job.get("cancel")
             if event is not None:
                 event.set()
+            if job.get("archive_prompt"):
+                job["archive_prompt"].stop()
         if collection is not None:
             try:
                 collection.interrupt()
@@ -6066,7 +6523,7 @@ class Library:
         with self._lock:
             self._jobs[job_id] = job
 
-        def note(text):
+        def note(text, **stats):
             text = english.english_text(str(text or "").strip())
             with self._lock:
                 if text:
@@ -6076,7 +6533,9 @@ class Library:
                     if len(job["log"]) > 200:
                         del job["log"][:-200]
                 match = self.STEP.search(text)
-                if match:
+                if stats:
+                    job["progress"].update(stats)
+                elif match:
                     done, total = int(match.group(1)), int(match.group(2))
                     if total > 0:
                         job["progress"]["done"] = done
@@ -6093,6 +6552,8 @@ class Library:
                 with self._lock:
                     job["status"] = "done"
                     job["progress"]["percent"] = 100.0
+                    if kind in ("reorganize", "family-layout"):
+                        job["progress"]["done"] = job["progress"]["total"]
                     job["progress"]["message"] = job["progress"].get("message") or "Done"
             except (OperationCancelled, KeyboardInterrupt):
                 with self._lock:
@@ -6118,6 +6579,17 @@ class Library:
 
     def _task_work(self, identifier: str, kind: str, payload: dict):
         """The callable a task runs, bound to the method the window already knows."""
+        if kind == "process-lineage":
+            from fireblade.web.process_lineage import request_options
+
+            options = request_options(payload)
+            return lambda note: self.process_lineage(identifier, progress=note, **options)
+        if kind == "reorganize":
+            return lambda note: self.reorganize(identifier, payload.get("mode"), progress=note)
+        if kind == "family-layout":
+            return lambda note: self.set_family_split(
+                identifier, payload.get("family"), payload.get("split"), progress=note
+            )
         if kind == "search":
             return lambda note: self.search(
                 identifier, payload.get("text", ""), limit=8, progress=note
@@ -6145,6 +6617,7 @@ class Library:
                 identifier,
                 start=payload.get("start"),
                 end=payload.get("end"),
+                bins=int(payload.get("bins", 120)),
                 offset=int(payload.get("offset") or 0),
                 text=payload.get("text") or "",
                 kind=payload.get("kind") or "text",
@@ -6159,6 +6632,10 @@ class Library:
                 rebuild=bool(payload.get("rebuild")),
                 groups=payload.get("groups"),
                 group_path=payload.get("group_path"),
+                column_filters=payload.get("column_filters"),
+                sort=payload.get("sort", "date"),
+                descending=bool(payload.get("descending")),
+                rows_only=bool(payload.get("rows_only")),
             )
         if kind == "detect":
             return lambda note: self.detect(
@@ -6177,9 +6654,17 @@ class Library:
                     progress=note,
                     redactions=payload.get("redactions"),
                     preview_token=payload.get("preview_token") or "",
+                    language=payload.get("language", "en"),
+                    format=payload.get("format", ""),
+                    template_token=payload.get("template_token") or "",
                 )
             if payload.get("pdf") and payload.get("name"):
-                return lambda note: self.report_pdf(identifier, payload["name"], progress=note)
+                return lambda note: self.report_pdf(
+                    identifier,
+                    payload["name"],
+                    progress=note,
+                    template_token=payload.get("template_token") or "",
+                )
             return lambda note: self.report(
                 identifier,
                 payload.get("title") or "Investigation report",
@@ -6485,11 +6970,16 @@ class Library:
             # DuckDB refuses two connections with different configurations on the
             # same file, so one handle serves reads and writes.
             case = Case(path, settings=self._settings(), read_only=False)
+            case.review_folder = self.library.folder(identifier)
+            case.review_timestamps = (entry.get("view") or {}).get("timestamp_columns") or []
             self._open[key] = case
             return case
 
     def close(self):
         with self._lock:
+            for job in self._jobs.values():
+                if job.get("archive_prompt"):
+                    job["archive_prompt"].stop()
             for case in self._open.values():
                 try:
                     case.close()
@@ -6539,7 +7029,9 @@ class Library:
     def row_mark(self, identifier, index, row, code, label, expected):
         case = self._case_for(identifier, index)
         folder = self.library.folder(identifier)
-        return grid_review.save_mark(self, folder, case, row, code, label, expected)
+        return grid_review.save_mark(
+            self, identifier, index, folder, case, row, code, label, expected
+        )
 
     def _evidence_reference(self, identifier, case, row):
         try:
@@ -6682,11 +7174,16 @@ class Library:
             view.sorts = [SortKey(int(column), kind, bool(flag)) for column, flag, kind in keys]
         if groups:
             for column in groups:
-                if int(column) != BOOKMARK_GROUP_COLUMN and not 0 <= int(column) < len(
+                field = int(column)
+                if field not in (TAG_GROUP_COLUMN, BOOKMARK_GROUP_COLUMN) and not 0 <= field < len(
                     case.headers
                 ):
                     raise ServiceError("Grouping column outside the analysis.")
             view.groups = [int(column) for column in groups]
+            if TAG_GROUP_COLUMN in view.groups:
+                from fireblade.web.row_tags import prepare_groups
+
+                prepare_groups(self, case)
             if interval:
                 if interval not in (
                     "value",
@@ -6703,7 +7200,7 @@ class Library:
                 view.group_intervals = {
                     str(column): interval
                     for column in view.groups
-                    if column != BOOKMARK_GROUP_COLUMN
+                    if column not in (TAG_GROUP_COLUMN, BOOKMARK_GROUP_COLUMN)
                 }
         # Group summaries and their order, exactly the view fields the desktop sets.
         from fireblade.core.models import Summary
@@ -6773,6 +7270,7 @@ class Library:
         date_pattern: str = "",
         columns: list[int] | None = None,
         position: int | None = None,
+        source_row: int | None = None,
         event_column: int | None = None,
         event_value: str = "",
         branches: list[list[str | None]] | None = None,
@@ -6820,7 +7318,11 @@ class Library:
         outline_total = None
         located_row = None
         with case.lock:
-            if event_column is not None:
+            if event_column is not None or source_row is not None:
+                if source_row is not None and (
+                    event_column is not None or not 1 <= source_row < 2**63
+                ):
+                    raise ServiceError("Choose one valid source row.")
                 # An exact event jump from a partial tree focuses its branch, even
                 # when that branch is collapsed or beyond the current page.
                 if branches:
@@ -6831,9 +7333,9 @@ class Library:
                     position, located_row, depth = grid_review.locate_event(
                         case,
                         view,
-                        depth,
+                        () if source_row is not None else depth,
                         event_column,
-                        event_value,
+                        str(source_row) if source_row is not None else event_value,
                         expanded=expanded and bool(view.groups),
                     )
                 except ValueError as exc:
@@ -6846,7 +7348,13 @@ class Library:
             total = case.count(view)
             if position is not None and not view.groups and position > total:
                 raise ServiceError("That position is beyond the current view.")
-            if branches is not None and view.groups and not depth and event_column is None:
+            if (
+                branches is not None
+                and view.groups
+                and not depth
+                and event_column is None
+                and source_row is None
+            ):
                 from fireblade.core.outline import partial_outline_page
 
                 limit = min(limit, case.settings.page_size)
@@ -6945,6 +7453,9 @@ class Library:
             projection = list(dict.fromkeys([0, *requested]))
             rows = [[row[i] for i in projection] for row in rows]
         recmd = grid_review.recmd_columns(case.headers)
+        row_marks, has_row_tags = grid_review.marks(
+            self, self.library.folder(identifier), case, [] if grouped else [row[0] for row in page]
+        )
         if recmd and grid_review.organized(case):
             recmd["file"] = 1  # the collection's source-file column
         return {
@@ -6964,11 +7475,8 @@ class Library:
             "outline": outline,
             "outline_total": outline_total,
             "page_total": outline_total if outline is not None else int(page_total),
-            "row_marks": {}
-            if grouped
-            else grid_review.marks(
-                self, self.library.folder(identifier), case, [row[0] for row in page]
-            ),
+            "row_marks": row_marks,
+            "has_row_tags": has_row_tags,
             "path": list(depth),
             "timestamps": timestamps,
             "summaries": [
@@ -7057,15 +7565,72 @@ class Library:
 
     @_case_operation
     def bookmark(
-        self, identifier: str, index: int, row_id: int, note: str = "", column: int | None = None
+        self,
+        identifier: str,
+        index: int,
+        row_id: int,
+        note: str = "",
+        column: int | None = None,
+        *,
+        mode: str | None = None,
+        recorded_path: str | None = None,
     ) -> dict:
-        """Mark a row, or one cell, with a note. An empty note removes the mark."""
-        case = self._case_for(identifier, index)
-        clean = (note or "").strip()
+        """Mark a row, clear its bookmark note, or write a row or cell note.
+
+        In the note path an empty string removes the existing bookmark or cell note.
+        """
+        entry = None
+        if recorded_path is not None:
+            data = self.library.read(identifier)
+            entry = next((item for item in self._analyses(data) if item["index"] == index), None)
+            if not entry or not entry["found"] or entry["recorded_path"] != recorded_path:
+                raise ServiceError(
+                    "The source analysis changed. Refresh Timeline before editing this record."
+                )
+        case = self._case_for(identifier, index, entry)
+        row_id = int(row_id)
         with case.lock:
-            # An empty note removes the mark; the core speaks None for removal.
-            case.bookmark(int(row_id), clean or None, None if column is None else int(column))
-        return {"row_id": int(row_id), "column": column, "note": clean}
+            if mode is None:
+                clean = (note or "").strip()
+                case.bookmark(row_id, clean or None, None if column is None else int(column))
+                result = {"row_id": row_id, "column": column, "note": clean}
+            else:
+                if mode == "mark":
+                    case.bookmark_many([row_id], mode="mark")
+                bookmarks = case.bookmarks([row_id])
+                if mode == "clear_note" and row_id in bookmarks:
+                    case.bookmark_many([row_id], "", "replace")
+                    bookmarks[row_id] = ""
+                result = {
+                    "row_id": row_id,
+                    "note": bookmarks.get(row_id, ""),
+                    "bookmarked": row_id in bookmarks,
+                }
+        if column is None:
+            self._update_timeline_bookmarks(identifier, index, case, [row_id])
+        return result
+
+    def _update_timeline_bookmarks(self, identifier, index, case, row_ids):
+        with self._timeline_lock:
+            stores = [
+                (key, store) for key, store in self._timelines.items() if key[0] == identifier
+            ]
+            if not stores:
+                return
+            # Read the committed state here so overlapping edits cannot refresh the cache out of order.
+            bookmarks = case.bookmarks(row_ids)
+            notes = {row_id: bookmarks.get(row_id) for row_id in row_ids}
+            for key, store in stores:
+                live = json.loads(key[-1]) if key[-1] else {}
+                # This view excluded unbookmarked rows at index time, so a mark can add a row.
+                if not (live.get("bookmarks_only") and str(live.get("index")) == str(index)):
+                    try:
+                        store.update_bookmarks(str(case.path), notes)
+                        continue
+                    except duckdb.Error:
+                        pass  # Rebuild an unavailable derived index on the next read.
+                self._timelines.pop(key, None)
+                store.close()
 
     def export_name(self, identifier: str, index: int, extension: str) -> str:
         """The file an export is saved as: the case and the analysis it holds, not ids."""
@@ -7209,6 +7774,7 @@ TIMELINE_HEADER = {
     "Source": "Source",
     "Ligne_source": "Source_row",
     "Date_source": "Source_date",
+    "Champ_de_date": "Source_date_field",
     "Résumé_d’événement": "Event_summary",
     "Note": "Note",
     "Signet": "Bookmark",

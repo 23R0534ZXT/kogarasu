@@ -92,6 +92,17 @@ def test_a_timeline_task_publishes_the_build_phase(service):
     assert payload["progress"]["percent"] == 100.0
 
 
+def test_a_timeline_task_applies_column_filters(service):
+    library, identifier = service
+    started = library.start_task(
+        identifier, "timeline", {"column_filters": {"row": "2"}, "sort": "row", "descending": True}
+    )
+    payload = _wait(library, started["job"])
+    assert payload["status"] == "done", payload
+    assert payload["result"]["count"] == 1
+    assert [row[1] for row in payload["result"]["rows"]] == [2]
+
+
 def test_a_failed_task_keeps_a_sentence_and_no_result(service):
     library, identifier = service
     started = library.start_task(identifier, "report", {"pdf": True, "name": "absent.html"})
@@ -119,3 +130,21 @@ def test_a_cancelled_task_is_reported_as_cancelled(service):
     assert payload["status"] in ("cancelled", "done")
     if payload["status"] == "cancelled":
         assert payload["result"] is None
+
+
+def test_layout_task_reports_counts_and_finishes(service, tmp_path):
+    library, identifier = service
+    folder = tmp_path / "sources"
+    folder.mkdir()
+    _write_csv(folder / "hosts.csv")
+    library.import_source(identifier, folder, organization="files")
+    try:
+        job = library.start_task(identifier, "reorganize", {"mode": "artifacts"})
+    except ServiceError as error:
+        pytest.fail(str(error))
+    task = _wait(library, job["job"])
+    assert task["status"] == "done", task
+    assert task["result"]["grids"] == 1
+    assert task["result"]["rows"] == 2
+    assert task["progress"]["percent"] == 100
+    assert len(task["log"]) >= 2

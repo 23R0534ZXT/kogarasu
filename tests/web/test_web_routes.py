@@ -102,10 +102,19 @@ def test_the_profile_catalogue_is_readable(service):
 def test_display_layout_is_saved_in_the_analysis(service):
     library, identifier = service
     library.save_display(
-        identifier, 0, {"widths": {"1": 120}, "hidden": [3], "pinned": [2], "pinned_right": [4]}
+        identifier,
+        0,
+        {
+            "widths": {"1": 120},
+            "hidden": [1, 3],
+            "hidden_empty": [3, 5],
+            "pinned": [2],
+            "pinned_right": [4],
+        },
     )
     restored = library.display(identifier, 0)
-    assert restored["hidden"] == [3]
+    assert restored["hidden"] == [1, 3]
+    assert restored["hidden_empty"] == [3]
     assert restored["pinned"] == [2]
     assert restored["pinned_right"] == [4]
     assert restored["widths"].get("1") == 120
@@ -123,6 +132,44 @@ def test_bookmarks_and_cell_notes_round_trip(service):
     # An empty note removes the mark, as the desktop does.
     library.bookmark(identifier, 0, row_id, "")
     assert library.bookmarks(identifier, 0)["bookmarks"] == []
+    assert library.rows(identifier, 0, bookmarks_only=True)["total"] == 0
+
+
+def test_adding_a_plain_bookmark_preserves_a_concurrent_note(case_with_analysis):
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+
+    root, identifier = case_with_analysis
+    path = f"/api/cases/{identifier}/analyses/0"
+    with TestClient(create_app(root)) as client:
+        client.post(
+            path + "/bookmark", json={"row_id": 1, "note": "An existing note"}
+        ).raise_for_status()
+        for row in (1, 2):
+            client.post(path + "/bookmark", json={"row_id": row, "mode": "mark"}).raise_for_status()
+        expected = {1: "An existing note", 2: ""}
+        marks = client.get(path + "/bookmarks").raise_for_status().json()["bookmarks"]
+        assert {mark["row_id"]: mark["note"] for mark in marks} == expected
+
+
+def test_clearing_bookmark_text_keeps_only_an_existing_bookmark(case_with_analysis):
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+
+    root, identifier = case_with_analysis
+    path = f"/api/cases/{identifier}/analyses/0"
+    with TestClient(create_app(root)) as client:
+        client.post(
+            path + "/bookmark", json={"row_id": 1, "note": "An existing note"}
+        ).raise_for_status()
+        for row in (1, 2):
+            client.post(
+                path + "/bookmark", json={"row_id": row, "mode": "clear_note"}
+            ).raise_for_status()
+        marks = client.get(path + "/bookmarks").raise_for_status().json()["bookmarks"]
+        assert marks == [{"row_id": 1, "note": ""}]
 
 
 def test_views_are_named_and_replayed(service):
@@ -2461,3 +2508,19 @@ def test_case_edition_rejects_writes_that_create_cases_in_its_volume(
         response = client.post(path, **body)
         assert response.status_code == 409, response.text
         assert [item["id"] for item in client.get("/api/cases").json()["cases"]] == [identifier]
+
+
+def test_saved_profile_clock_dates_custom_exports_without_applying_grid_filters(service, tmp_path):
+    from fireblade.core.sessions import read_session
+
+    library, identifier = service
+    source = tmp_path / "custom.csv"
+    source.write_text("ParserClock,Message\n2026-04-04T10:00:00Z,first\n")
+    library.import_source(identifier, source)
+    data = library.library.read(identifier)
+    docs, active = read_session(library.library.session_path(data))
+    docs[-1].view.timestamp_columns = [0]
+    docs[-1].view.search = "excluded by saved grid filter"
+    library.library.save(identifier, docs, active, [], None, data["revision"])
+    indexed = library.timeline(identifier)["sources"][-1]
+    assert (indexed["dated"], indexed["column_name"]) == (1, "ParserClock")

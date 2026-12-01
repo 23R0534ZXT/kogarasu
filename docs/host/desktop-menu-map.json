@@ -118,7 +118,7 @@
       "act": "copy-row"
     },
     "Edit > Bookmark / note…": {
-      "act": "bookmark-note"
+      "act": "note-replace"
     },
     "Edit > Mark the selection": {
       "act": "mark-selection"
@@ -355,7 +355,7 @@
       "act": "report"
     },
     "Help > Full tutorial — all features": {
-      "act": "help-tutorial"
+      "na": "The complete walkthrough lives in the project documentation and release video."
     },
     "Help > Collection coverage and diagnostics": {
       "act": "help-coverage"
@@ -367,7 +367,7 @@
       "act": "help-timeline"
     },
     "Help > User guide": {
-      "act": "help-guide"
+      "na": "The user guide remains in the project documentation outside the Host menu."
     },
     "Help > Licences": {
       "act": "help-licenses"

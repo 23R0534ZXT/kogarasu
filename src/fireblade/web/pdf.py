@@ -179,6 +179,9 @@ class _Blocks(HTMLParser):
             self._skip += 1
         elif self._skip:
             return
+        elif tag == "div" and dict(attrs).get("class") == "page-break":
+            self._flush()
+            self.blocks.append(("page-break", ""))
         elif tag == "table" and self._table is None:
             self._flush()
             self._table = []
@@ -285,7 +288,10 @@ def _layout(blocks):
 
     for block in blocks:
         kind = block[0]
-        if kind in HEADING_STYLE:
+        if kind == "page-break":
+            if page().ops:
+                pages.append(_Page())
+        elif kind in HEADING_STYLE:
             size, leading, after = HEADING_STYLE[kind]
             lines = wrap_width(block[1], TEXT_WIDTH, size)
             need(leading * len(lines) + after + 2 * LEADING)

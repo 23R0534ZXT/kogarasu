@@ -38,13 +38,22 @@ def test_every_mapped_command_exists_on_the_page_and_is_wired():
     assert not missing, missing
 
 
-def test_what_the_host_cannot_do_is_only_what_a_browser_or_the_image_cannot():
+def test_unmapped_commands_explain_the_host_limitation_or_documentation_location():
     reasons = [where["na"] for where in MAP.values() if "na" in where]
     assert len(reasons) <= 30
     for reason in reasons:
         assert any(
             word in reason
-            for word in ("browser", ".NET", "queue", "rule book", "panel", "layout", "splash")
+            for word in (
+                "browser",
+                ".NET",
+                "queue",
+                "rule book",
+                "panel",
+                "layout",
+                "splash",
+                "documentation",
+            )
         ), reason
 
 

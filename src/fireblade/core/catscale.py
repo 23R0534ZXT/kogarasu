@@ -24,6 +24,7 @@ from tempfile import SpooledTemporaryFile
 
 from fireblade.core import archives
 from fireblade.core.errors import OperationCancelled, job_cancelled
+from fireblade.core.protected_zip import ZipMembers
 
 COLLECTION_ROOTS = frozenset(("catscale_out", "fsecure-out", "fsecure_out"))
 INVENTORY_FAMILY = "Inventaire des fichiers CatScale"
@@ -605,7 +606,7 @@ class CheckedTarInfo(tarfile.TarInfo):
             raise tarfile.ReadError(str(exc)) from exc
 
 
-def parse(source, output, *, label=None, link_target=None):
+def parse(source, output, *, label=None, link_target=None, request_password=None):
     """Write one CSV per family, return outputs and a complete input disposition list.
 
     Archive paths are evidence labels. TAR members are streamed and nested ZIP
@@ -739,8 +740,8 @@ def parse(source, output, *, label=None, link_target=None):
                     seekable.write(block)
                 seekable.seek(0)
             validate_zip(seekable, MAX_MEMBERS, 64 * 1024 * 1024)
-            with zipfile.ZipFile(seekable) as archive:
-                for ordinal, item in enumerate(archive.infolist(), 1):
+            with ZipMembers(seekable, path, request_password) as archive:
+                for ordinal, item in enumerate(archive.archive.infolist(), 1):
                     budget.count_member()
                     member_path = path + f"[entry {ordinal}]!/" + item.filename
                     mode = stat.S_IFMT(item.external_attr >> 16) if item.create_system == 3 else 0

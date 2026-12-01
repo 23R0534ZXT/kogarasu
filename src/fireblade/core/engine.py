@@ -26,6 +26,7 @@ from fireblade.core.models import Filter, FilterGroup, SortKey, View
 from fireblade.core.settings import Settings
 from fireblade.core.summaries import (
     BOOKMARK_GROUP_COLUMN,
+    TAG_GROUP_COLUMN,
     group_expression,
     group_order,
     summary_expressions,
@@ -281,13 +282,30 @@ class Case:
     ):
         return self._import_table(source, delimiter, encoding, progress, provenance=provenance)
 
-    def import_excel(self, source, sheet, progress=lambda _: None, *, label=None):
+    def import_excel(self, source, sheet, progress=lambda _: None, *, label=None, on_progress=None):
+        """Import one worksheet with optional structured row and indexing progress."""
         provenance = {"label": label} if label is not None else None
         return self._import_table(
-            source, ",", "utf-8", progress, sheet=sheet, provenance=provenance
+            source,
+            ",",
+            "utf-8",
+            progress,
+            sheet=sheet,
+            provenance=provenance,
+            on_sheet_progress=on_progress,
         )
 
-    def _import_table(self, source, delimiter, encoding, progress, sheet=None, provenance=None):
+    def _import_table(
+        self,
+        source,
+        delimiter,
+        encoding,
+        progress,
+        sheet=None,
+        provenance=None,
+        *,
+        on_sheet_progress=None,
+    ):
         source = Path(source).resolve()
         if self.headers:
             raise ValueError("Ce dossier contient déjà un import")
@@ -338,11 +356,23 @@ class Case:
 
                     if source.suffix.lower() == ".xls":
                         from fireblade.core.legacy_excel import csv_from_sheet
-                    incoming = csv_from_sheet(source, sheet, self.path.parent, self.check_cancelled)
+
+                    def report_rows(rows, total, estimated):
+                        on_sheet_progress("reading", rows=rows, total=total, estimated=estimated)
+
+                    incoming = csv_from_sheet(
+                        source,
+                        sheet,
+                        self.path.parent,
+                        self.check_cancelled,
+                        on_rows=report_rows if on_sheet_progress else None,
+                    )
                 else:
                     incoming = self.utf8_input(source, encoding)
                 with incoming as input_path:
                     self.check_cancelled()
+                    if on_sheet_progress:
+                        on_sheet_progress("indexing")
                     if has_quotes:
                         # The native reader can silently drop an unterminated final
                         # quoted record beyond its sample. Validate quoting before
@@ -866,7 +896,8 @@ class Case:
             clauses.append(f"{group_expression(self, view, view.groups[i])} IS NOT DISTINCT FROM ?")
             args.append(val)
         if view.bookmarks_only:
-            clauses.append("__row_id IN (SELECT row_id FROM bookmarks)")
+            clauses.append("__row_id IN (SELECT row_id FROM bookmarks WHERE column_id=?)")
+            args.append(self.ROW_NOTE)
         return (" WHERE " + " AND ".join(clauses) if clauses else ""), args
 
     def expression_column(self, index):
@@ -874,7 +905,8 @@ class Case:
             return "cast(events.__row_id AS VARCHAR)"
         if index == -2:
             return (
-                "cast(EXISTS(SELECT 1 FROM bookmarks b WHERE b.row_id=events.__row_id) AS VARCHAR)"
+                "cast(EXISTS(SELECT 1 FROM bookmarks b WHERE b.row_id=events.__row_id "
+                f"AND b.column_id={self.ROW_NOTE}) AS VARCHAR)"
             )
         if index == -3:
             return (
@@ -1434,7 +1466,11 @@ class Case:
                     sql, args = grouped_export_query(self, view, where, args)
                 headers = (
                     [
-                        "Bookmark status" if i == BOOKMARK_GROUP_COLUMN else self.headers[i]
+                        "Row tags"
+                        if i == TAG_GROUP_COLUMN
+                        else "Bookmark status"
+                        if i == BOOKMARK_GROUP_COLUMN
+                        else self.headers[i]
                         for i in view.groups
                     ]
                     + ["Count"]
@@ -1472,7 +1508,9 @@ class Case:
                     "SELECT count(*) FROM (" + sql + ") AS export_coverage", args
                 ).fetchone()[0]
                 if view.bookmarks_only and not expected:
-                    held = self.db.execute("SELECT count(*) FROM bookmarks").fetchone()[0]
+                    held = self.db.execute(
+                        "SELECT count(*) FROM bookmarks WHERE column_id=?", [self.ROW_NOTE]
+                    ).fetchone()[0]
                     if held:
                         raise ValueError(
                             f"Nothing to export: no annotated row matches the current view, while this analysis holds {held} annotation(s). Clear the filters to export them."

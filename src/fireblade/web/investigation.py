@@ -14,8 +14,8 @@ from fastapi.responses import FileResponse
 from fireblade.core import case_workspace as ws
 from fireblade.core.disk import image_segments
 from fireblade.core.disk_browser import browse, entry_info, image_entry, open_image
-from fireblade.core.timeline import guess_time_columns
-from fireblade.web import grid_review, incident_documents, scenario, tracking
+from fireblade.web import grid_review, incident_documents, row_tags, scenario, tracking
+from fireblade.web.export_templates import selected
 from fireblade.web.service import ServiceError, _case_operation
 
 
@@ -64,9 +64,14 @@ def register(app, library):
 
     @app.get(base + "/incident-context.docx")
     @operation
-    def export_incident_context(library, identifier: str):
-        data = ws.load(library.library.folder(identifier))
-        content = incident_documents.intake(library.library.read(identifier)["name"], data)
+    def export_incident_context(library, identifier: str, template_token: str = ""):
+        folder = library.library.folder(identifier)
+        data = ws.load(folder)
+        content = incident_documents.intake(
+            library.library.read(identifier)["name"],
+            data,
+            template=selected(folder, "intake", template_token),
+        )
         return Response(
             content,
             media_type=incident_documents.DOCX,
@@ -80,6 +85,18 @@ def register(app, library):
     def get_scenario(library, identifier: str):
         return scenario.correlate(library, identifier)
 
+    @app.get(base + "/graph/correlations")
+    @operation
+    def get_correlations(
+        library,
+        identifier: str,
+        minutes: Annotated[int, Query(ge=5, le=1440)] = 30,
+        include_false_positives: bool = False,
+    ):
+        from fireblade.web import graph_correlations
+
+        return graph_correlations.correlate(library, identifier, minutes, include_false_positives)
+
     @app.get(base + "/tracking")
     @operation
     def get_tracking(
@@ -89,7 +106,7 @@ def register(app, library):
         fp: bool = False,
         minutes: int = 30,
     ):
-        data = ws.load(library.library.folder(identifier))
+        data = row_tags.load_tracking(library, identifier)
         events = tracking.selected_events(data, tag or (), fp)
         return {
             "events": events,
@@ -103,7 +120,7 @@ def register(app, library):
     @app.get(base + "/tracking/tags")
     @operation
     def get_saved_tags(library, identifier: str):
-        return {"tags": tracking.saved_tags(ws.load(library.library.folder(identifier)))}
+        return {"tags": tracking.saved_tags(row_tags.load_tracking(library, identifier))}
 
     @app.get(base + "/tracking/graph")
     @operation
@@ -111,14 +128,14 @@ def register(app, library):
         library, identifier: str, tag: str = "", offset: Annotated[int, Query(ge=0)] = 0
     ):
         folder = library.library.folder(identifier)
-        data = ws.load(folder)
+        data = row_tags.load_tracking(library, identifier)
         tracking.restore_observation_rows(folder, data)
         return tracking.tagged_graph(data, tag, offset)
 
     @app.get(base + "/hypotheses")
     @operation
     def list_hypotheses(library, identifier: str):
-        data = ws.load(library.library.folder(identifier))
+        data = row_tags.load_tracking(library, identifier)
         observations = tracking.selected_events(data, include_fp=True)
         return {
             "hypotheses": data.get("hypotheses", []),
@@ -171,21 +188,35 @@ def register(app, library):
         format: str,
         tag: Annotated[list[str] | None, Query()] = None,
         fp: bool = False,
+        language: str = "fr",
+        template_token: str = "",
     ):
         folder = library.library.folder(identifier)
-        data = ws.load(folder)
+        data = row_tags.load_tracking(library, identifier)
         events = tracking.selected_events(data, tag or (), fp)
         evidence = [*tracking.inventory(folder), *data.get("disk_files", [])]
-        sections = tracking.tables(data, events, evidence)
         if format == "xlsx":
-            body = tracking.workbook(sections)
+            body = tracking.workbook(
+                tracking.tables(data, events, evidence),
+                template=selected(folder, "tracking", template_token),
+            )
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        elif format == "docx":
-            body = tracking.word_report(library.library.read(identifier)["name"], data, sections)
-            media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        elif format == "html":
-            body = tracking.report(library.library.read(identifier)["name"], data, sections)
-            media = "text/html; charset=utf-8"
+        elif format in ("html", "docx"):
+            from fireblade.web import client_documents
+
+            name = library.library.read(identifier)["name"]
+            markup = client_documents.report(name, data, events, evidence, language=language)
+            body = (
+                client_documents.word(
+                    markup,
+                    name,
+                    subject="Investigation report",
+                    template=selected(folder, "report", template_token),
+                )
+                if format == "docx"
+                else markup
+            )
+            media = incident_documents.DOCX if format == "docx" else "text/html; charset=utf-8"
         else:
             raise ValueError("Unknown tracking export format.")
         return Response(
@@ -211,8 +242,7 @@ def register(app, library):
                 )
                 if entry is None:
                     raise ValueError("This observation no longer exists.")
-                entry.update(fields)
-                entry["origin"]["machine"] = fields["machine"]
+                row_tags.edit_event(data, entry, fields)
                 return entry
 
             return update_workspace(folder, edit)
@@ -224,10 +254,8 @@ def register(app, library):
             int(payload["row"]),
             payload.get("column"),
         )
-        if "time" not in payload:
-            fields["time"] = row_time(values, info)
-        if "machine" not in payload:
-            fields["machine"] = origin["machine"]
+        suggested, sources = row_tags.evidence_fields(library, identifier, origin, values, info)
+        fields.update({key: value for key, value in suggested.items() if key not in payload})
         origin["machine"] = fields["machine"]
         fields["description"] = fields["description"] or origin.get("value", "")
 
@@ -245,7 +273,8 @@ def register(app, library):
             if entry is None:
                 entry = {"id": ws.identifier(), "added": ws.stamp()}
                 events.append(entry)
-            entry.update(fields, origin=origin)
+            entry.update(origin=origin, field_sources=sources)
+            row_tags.edit_event(data, entry, fields)
             return entry
 
         return update_workspace(folder, save)
@@ -270,7 +299,7 @@ def register(app, library):
                 {
                     "description": (note or "")[:4000] if note != "bookmarked" else "",
                     "machine": origin["machine"],
-                    "time": row_time(values, info),
+                    "time": info["observation_clock"][0],
                     "tags": ["Bookmark"],
                 }
             )
@@ -306,7 +335,7 @@ def register(app, library):
     def get_record(library, identifier: str, analysis: int, row: int, column: int | None = None):
         origin, values, info = source_record(library, identifier, analysis, row, column)
         folder = library.library.folder(identifier)
-        data = ws.load(folder)
+        data = row_tags.load_tracking(library, identifier)
         tracking.restore_observation_rows(folder, data)
         existing = next(
             (
@@ -316,13 +345,20 @@ def register(app, library):
             ),
             None,
         )
+        suggestions, sources = row_tags.evidence_fields(library, identifier, origin, values, info)
         return {
             "origin": origin,
-            "time": row_time(values, info),
+            "time": suggestions.get("time"),
             "event": existing,
             "selection": origin.get("value") or "",
-            "suggestions": tracking.suggest_fields(values),
+            "suggestions": suggestions,
+            "field_sources": sources,
         }
+
+    @app.get(base + "/tracking/source")
+    @operation
+    def get_field_source(library, identifier: str, record: str, line: int):
+        return row_tags.field_proof(library, identifier, record, line)
 
     @app.get(base + "/tracking/events/{event_id}")
     @operation
@@ -339,6 +375,10 @@ def register(app, library):
     @operation
     def delete_event(library, identifier: str, event_id: str):
         def remove(data):
+            for record, entries in list(data.get("row_marks", {}).items()):
+                for line, mark in list(entries.items()):
+                    if mark.get("event") == event_id:
+                        row_tags.discard_mark(data["row_marks"], record, line)
             data["evidence_events"] = [
                 event for event in data.get("evidence_events", []) if event["id"] != event_id
             ]
@@ -627,26 +667,15 @@ def source_record(library, identifier, index, row, column=None, *, case=None):
             )
         if case.sparse:
             info = dict(info, event_clock=columns[3])
-        return origin, values, info
-
-
-def row_time(values, info):
-    column = info.get("event_clock")
-    if column is not None:
-        raw = values.get(column)
-    else:
-        headers = list(values)
-        guess = guess_time_columns(headers)
-        if isinstance(guess, tuple):
-            raw = "T".join(str(values.get(headers[index]) or "") for index in guess)
-        else:
-            raw = values.get(headers[guess]) if guess is not None else None
-    if raw is None:
-        return None
-    text = str(raw).strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    return text if len(text) <= 40 and tracking.event_time(text) else None
+        return (
+            origin,
+            values,
+            dict(
+                info,
+                observation_clock=row_tags.observation_clock(case, row, info),
+                derived=case.derived,
+            ),
+        )
 
 
 IMAGE_EXTENSIONS = {".e01", ".raw", ".dd", ".img"}

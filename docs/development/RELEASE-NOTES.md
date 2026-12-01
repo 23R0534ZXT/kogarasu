@@ -1,3 +1,92 @@
+# Kogarasu 0.16.1 — Evidence review and client reporting
+
+The 11:45 walkthrough uses synthetic case evidence and templates, with English
+on-screen captions. [Download the Kogarasu Host demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
+
+## Arrange the workspace
+
+Open **View → Workspace…** to move or hide the artifact tree and row details, dock
+Timeline beside Analyses, and choose from 24 named light and dark themes. Resize
+the panels to give the grid or timeline more space. Scroll large grids vertically
+and horizontally, double-click a cell to read its full value, or right-click a
+header for sorting, grouping and pinning. Scan the analysis for empty columns
+and restore those columns from the Grid menu.
+
+## Follow events to the source
+
+Timeline picks an applicable timestamp for each record and shows the original time
+and the field it used. It handles split date and time fields, explicit UTC times
+and supported epoch formats. Choose the source time zone for timestamps that
+lack an offset. Click a chart bar to inspect the events in that interval, then
+open an event to select its source row in Analyses.
+
+The Timeline separates source and clock settings from the chart and the event grid.
+Scroll continuously through events, search their columns, sort the list, or group
+records and inspect the underlying rows. Use **Record actions** to tag, bookmark,
+take a note or copy a cell from Timeline. IOC hunting matches open directly in Analyses.
+
+Hayabusa's linked evidence view puts a detection and the original parsed EVTX event
+side by side. Matching fields are called out and the verified source row opens in
+Analyses. The separate EVTX context view shows neighboring events.
+
+**What launched this process?** follows recorded process identifiers across the case.
+It shows the established parent when the data identifies one, and exposes the
+source data when the parent could not be established. Browse ancestors, children
+and linked activity while retaining the source for every established relationship.
+
+In **Attack graph → Evidence correlations**, pivot by host, account, address, hash or
+observation. Inspect the records behind observed relationships and use the time
+window to review explicitly marked candidates on the same host.
+
+Use the quick-mark column or **Tag this row…** to add observations automatically
+to **Actions & tracking → Investigation log**. Enable **False positives** to review
+FP tags. Customize mark colours and row highlighting, group by **Row tags** to see counts, and open
+tagged observations in the attack graph. Use **Source** beside a suggested field
+to inspect the supporting record. Original record references and source SHA-256
+fingerprints follow the evidence through grid layout changes and portable case
+transfers and appear in reports where available.
+
+Bookmarks save rows for review. Row and cell notes record commentary. Adding a
+bookmark preserves an existing note.
+
+## Import and organize collections
+
+In a family layout, use **Split** to open one family's contributing grids and
+**Reassemble** to bring them back together. The other artifact families keep
+their layout. Merged grids show original sources and record ranges.
+
+Import ZIP files directly, including nested archives protected with traditional
+ZIP encryption or AES. **Imports → Unlock archive** reopens the password prompt
+for a waiting job. The Imports view shows progress through collection, parsing
+and artifact-family merging. Workbook imports show how many worksheet rows have
+been read before indexing and publication.
+
+## Review reports and erasure certificates
+
+**Case → Reports → Client report drafts** opens an editor inside Kogarasu. Create a
+draft from the case findings, timeline, actions and evidence references. Edit the report
+text and tables, save it to the case, and reopen it later to continue. Export a saved
+draft in HTML, Word or PDF when it is ready to share.
+
+In **Case → Reports → Client report**, choose English or French, preview the
+report, and export HTML, Word or PDF. The report draws on the case intake,
+findings, tagged observations and their sources, declared scope and recorded
+actions. The Word export in **Investigation log** follows the active tag and
+false-positive filters.
+
+Exports use a built-in generic layout when no local template is selected. Upload
+a DOCX template for the investigation report, incident intake form or destruction
+certificate, or an XLSX template for the follow-up workbook. Host reads the
+template's styling, layout and field anchors, then fills the supported fields
+with evidence and recorded details from the open case. Sample case data from the
+template is excluded from the generated export.
+
+Word and PDF share the reviewed report content, and the Host image includes
+LibreOffice Writer for PDF rendering. Masked Word and PDF exports keep neutral
+headers and footers. Case erasure shows
+progress through file removal and certificate generation, with the file journal,
+available hashes and supplied photos in the certificate annexes.
+
 # Kogarasu 0.15.6 — Disk explorer and CatScale imports
 
 ## Explore disk images

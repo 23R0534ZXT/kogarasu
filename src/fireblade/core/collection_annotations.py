@@ -29,27 +29,46 @@ def _ranges(sources):
     return result
 
 
-def _layout(collection, document, raw):
+def source_ranges(report, document, raw):
     info = document["source"]
     if document["path"] in raw:
-        return _ranges([document]), [("field", *key) for key in column_keys(info["headers"])]
+        return _ranges([document])
     if info.get("storage_format") == FORMAT:
         manifest = json.loads(Path(info["path"]).read_text(encoding="utf-8"))
         if manifest.get("format") != FORMAT:
             raise ValueError("Invalid combined record references")
-        references, prefix = manifest["sources"], PREFIX
+        # A portable import keeps the hashed source manifest byte-for-byte.
+        # Its collection records the current path for each original database.
+        relocation = report.get("portable_relocation", {})
+        references = []
+        for reference in manifest["sources"]:
+            path = reference["path"]
+            if path not in raw:
+                path = relocation.get(path)
+            if path not in raw:
+                raise ValueError("The combined grid references an unknown source analysis")
+            references.append(dict(reference, path=path))
+        return references
     elif info.get("row_sources"):
-        references, prefix = info["row_sources"], 3
+        return info["row_sources"]
     else:
         # Legacy materialized CSV layouts use the same deterministic grouping
         # and source order. Refuse an unverifiable mapping rather than move a note
         # to a different record that happens to have the same displayed row ID.
-        groups = source_groups(collection.report, list(raw.values()))
-        groups = _split_too_wide(groups, collection.report.get("organization"), [])
+        groups = source_groups(report, list(raw.values()))
+        groups = _split_too_wide(groups, report.get("organization"), [])
         sources = groups.get(Path(info["path"]).stem)
         if sources is None:
             raise ValueError("Cannot resolve the original records of this older grid")
-        references, prefix = _ranges([source for source, _origin in sources]), 3
+        return _ranges([source for source, _origin in sources])
+
+
+def _layout(collection, document, raw):
+    info = document["source"]
+    references = source_ranges(collection.report, document, raw)
+    if document["path"] in raw:
+        return references, [("field", *key) for key in column_keys(info["headers"])]
+    prefix = PREFIX if info.get("storage_format") == FORMAT else 3
     first, keys, known = 1, [("metadata", i) for i in range(prefix)], set()
     for reference in references:
         source = raw.get(reference.get("path"))
@@ -69,7 +88,7 @@ def _layout(collection, document, raw):
     return references, keys
 
 
-def capture(collection):
+def capture(collection, documents=None):
     """Read the current views before reorganization; never edit their notes."""
     saved = {
         (item["source"], item["row"], tuple(item["field"])): item["note"]
@@ -79,7 +98,7 @@ def capture(collection):
         item["path"]: item
         for item in collection.report.get("raw_documents") or collection.report["documents"]
     }
-    for document in collection.report["documents"]:
+    for document in collection.report["documents"] if documents is None else documents:
         case = Case(document["path"], settings=collection.settings, read_only=True)
         try:
             columns = {
@@ -125,7 +144,7 @@ def capture(collection):
     return saved
 
 
-def restore(collection, annotations):
+def restore(collection, annotations, documents=None):
     """Apply canonical references to the new layout, including deleted notes."""
     raw = {
         item["path"]: item
@@ -137,7 +156,7 @@ def restore(collection, annotations):
     indexed = {}
     for (source, row, field), note in annotations.items():
         indexed.setdefault(source, []).append((row, field, note))
-    for document in collection.report["documents"]:
+    for document in collection.report["documents"] if documents is None else documents:
         if (
             document["path"] in raw
             and document["path"] not in indexed
@@ -146,7 +165,8 @@ def restore(collection, annotations):
             continue
         references, keys = _layout(collection, document, raw)
         if document["path"] not in raw and not any(
-            reference["path"] in indexed for reference in references
+            reference["path"] in indexed or reference["path"] in previous
+            for reference in references
         ):
             continue
         case = Case(document["path"], settings=collection.settings)

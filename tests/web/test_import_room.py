@@ -205,3 +205,226 @@ def test_the_progress_counts_families_while_the_layout_step_runs():
     progress.organize_step()
     shown = progress.snapshot()
     assert (shown["done"], shown["total"], shown["phase"]) == (1, 5, "organize")
+
+
+def _family_case(lib):
+    library, identifier, tmp_path = lib
+    folder = tmp_path / "source"
+    folder.mkdir()
+    for number, name in enumerate(("amcache-a.csv", "amcache-b.csv", "prefetch-a.csv")):
+        (folder / name).write_text(f"Host,User\nPC{number},Alice{number}\n")
+    library.import_source(identifier, folder, organization="artifacts")
+    return library, identifier, library.case(identifier)["analyses"]
+
+
+def test_split_and_reassemble_only_one_family(lib):
+    library, identifier, grids = _family_case(lib)
+    merged = next(item for item in grids if item["source_info"]["rows"] == 2)
+    other = next(item for item in grids if item["source_info"]["rows"] == 1)
+    assert merged.get("family_layout"), "the tree needs a stable family layout action"
+    library.set_family_split(identifier, merged["family_layout"], True)
+    split = library.case(identifier)
+    assert split["layout"] == "artifacts"
+    assert len(split["analyses"]) == 3
+    for item in split["analyses"]:
+        if item["path"] == other["path"]:
+            continue
+        assert item["family"] == merged["family"]
+        assert item["family_layout"]["split"]
+    assert other["path"] in [item["path"] for item in split["analyses"]]
+    library.set_family_split(identifier, merged["family_layout"], False)
+    assert {item["path"] for item in library.case(identifier)["analyses"]} == {
+        merged["path"],
+        other["path"],
+    }
+
+
+def test_merged_sources_show_original_hashes_and_row_ranges(lib):
+    library, identifier, grids = _family_case(lib)
+    import hashlib
+    from pathlib import Path
+
+    merged = next(item for item in grids if item["source_info"]["rows"] == 2)
+    assert hasattr(library, "merged_sources"), "merged source manifest is unavailable"
+    sources = library.merged_sources(identifier, merged["index"])["sources"]
+    assert sorted(Path(item["path"]).name for item in sources) == ["amcache-a.csv", "amcache-b.csv"]
+    assert [item["first_row"] for item in sources] == [1, 2]
+    for item in sources:
+        assert item["rows"] == 1
+        assert item["sha256"] == hashlib.sha256(Path(item["path"]).read_bytes()).hexdigest()
+
+
+def test_import_percentage_advances_during_merging(lib):
+    from fireblade.core.collection import CollectionProgress
+
+    library, _identifier, _tmp = lib
+    state = CollectionProgress()
+    state.inventory([1])
+    state.begin("one.csv")
+    state.finish_current()
+    library._jobs["import"] = {
+        "status": "running",
+        "collection": SimpleNamespace(progress_state=state),
+    }
+    parsed = library.import_job("import")["progress"]["percent"]
+    state.organize_start(4)
+    state.organize_step()
+    merged = library.import_job("import")["progress"]["percent"]
+    assert 0 < parsed < merged < 99
+    state.done_all()
+    assert library.import_job("import")["progress"]["percent"] < 99
+
+
+def test_erasure_progress_includes_work_outside_case_and_certificate(lib):
+    library, identifier, _tmp = lib
+    updates = []
+    folder = library.root / "exports"
+    folder.mkdir(exist_ok=True)
+    (folder / (identifier[:8] + ".zip")).write_bytes(b"fixture")
+    try:
+        result = library.destroy(
+            identifier,
+            "quick",
+            confirmation="Room",
+            on_progress=lambda text, **stats: updates.append((text, stats)),
+        )
+    except TypeError as exc:
+        pytest.fail(str(exc))
+    assert result["outside"] == 1
+    assert any("outside" in text.lower() for text, _stats in updates)
+    assert any("certificate" in text.lower() for text, _stats in updates)
+    percentages = [stats["percent"] for _text, stats in updates]
+    assert percentages == sorted(percentages)
+    assert any(0 < percent < 100 for percent in percentages)
+    assert all(stats.get("total", 0) >= stats.get("done", 0) for _text, stats in updates)
+
+
+def test_split_family_can_be_reassembled_in_imported_portable_case(lib):
+    library, identifier, grids = _family_case(lib)
+    merged = next(item for item in grids if item["source_info"]["rows"] == 2)
+    library.set_family_split(identifier, merged["family_layout"], True)
+    library.export_package(identifier)
+    copied = library.import_package(library.package_file(identifier))["id"]
+    copies = library.case(copied)["analyses"]
+    actions = [item["family_layout"] for item in copies if item.get("family_layout")]
+    assert len(actions) == 2 and all(action["split"] for action in actions)
+    library.set_family_split(copied, actions[0], False)
+    assert len(library.case(copied)["analyses"]) == 2
+    assert library.reorganize(copied, "files")["collections"] == 1
+    assert len(library.case(copied)["analyses"]) == 3
+
+
+def test_sparse_source_ranges_and_bookmark_survive_two_portable_copies(lib, monkeypatch):
+    from fireblade.core import collection_organization
+
+    library, identifier, tmp_path = lib
+    folder = tmp_path / "source"
+    folder.mkdir()
+    (folder / "a.csv").write_text("First,Host\na,PC1\nb,PC2\n")
+    (folder / "b.csv").write_text("Second,Host\nc,PC3\n")
+    monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 2)
+    library.import_source(identifier, folder, organization="combined")
+    original = library.merged_sources(identifier, 0)["sources"]
+    library.bookmark(identifier, 0, 3, "third record")
+    for _ in range(2):
+        library.export_package(identifier)
+        identifier = library.import_package(library.package_file(identifier))["id"]
+        ranges = library.merged_sources(identifier, 0)["sources"]
+        assert [(r["first_row"], r["rows"], r["sha256"]) for r in ranges] == [
+            (r["first_row"], r["rows"], r["sha256"]) for r in original
+        ]
+    library.reorganize(identifier, "files")
+    marked = [
+        mark
+        for grid in library.case(identifier)["analyses"]
+        for mark in library.bookmarks(identifier, grid["index"])["bookmarks"]
+    ]
+    assert [(mark["row_id"], mark["note"]) for mark in marked] == [(1, "third record")]
+
+
+@pytest.mark.parametrize("failure", [OSError, SystemExit], ids=["write-failure", "restart"])
+def test_layout_retry_finishes_each_portable_collection_and_keeps_notes(lib, monkeypatch, failure):
+    library, identifier, tmp = lib
+    for name in ("alpha", "beta"):
+        folder = tmp / name
+        folder.mkdir()
+        (folder / f"{name}-1.csv").write_text(f"File,Host\nfirst-{name},A\n")
+        (folder / f"{name}-2.csv").write_text(f"File,Host\nsecond-{name},B\n")
+        library.import_source(identifier, folder, organization="artifacts")
+    library.export_package(identifier)
+    identifier = library.import_package(library.package_file(identifier))["id"]
+    for grid in library.case(identifier)["analyses"]:
+        library.bookmark(identifier, grid["index"], 2, grid["collection"]["key"])
+
+    publish = library._merge_session
+    publications = []
+
+    def interrupted(*args, **kwargs):
+        publications.append(args[1])
+        if len(publications) == 2:
+            raise failure("publication interrupted")
+        return publish(*args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(library, "_merge_session", interrupted)
+        with pytest.raises(failure, match="publication interrupted"):
+            library.reorganize(identifier, "files")
+    library.close()
+    reopened = Library(library.root)
+    try:
+        reopened.reorganize(identifier, "files")
+        grids = reopened.case(identifier)["analyses"]
+        assert sorted(grid["source_info"]["rows"] for grid in grids) == [1, 1, 1, 1]
+        marks = [
+            (grid["collection"]["key"], mark["note"], mark["row_id"])
+            for grid in grids
+            for mark in reopened.bookmarks(identifier, grid["index"])["bookmarks"]
+        ]
+        assert sorted(marks) == [("0000", "0000", 1), ("0001", "0001", 1)]
+        assert reopened.reorganize(identifier, "files")["collections"] == 0
+    finally:
+        reopened.close()
+
+
+def test_layout_publication_keeps_other_collections_if_current_session_cannot_be_read(
+    lib, monkeypatch
+):
+    from fireblade.web import service
+
+    library, identifier, grids = _family_case(lib)
+    session = library.library.session_path(library.library.read(identifier))
+    read = service.read_session
+
+    def inaccessible(path, *args, **kwargs):
+        if str(path) == str(session):
+            raise OSError("Temporary session read failure")
+        return read(path, *args, **kwargs)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(service, "read_session", inaccessible)
+        with pytest.raises(OSError, match="Temporary session read failure"):
+            library.reorganize(identifier, "files")
+    case = library.case(identifier)
+    assert case["layout"] == "artifacts"
+    assert [item["path"] for item in case["analyses"]] == [item["path"] for item in grids]
+
+
+def test_merged_sources_identify_container_and_member_name(lib):
+    from zipfile import ZipFile
+
+    library, identifier, tmp_path = lib
+    archive = tmp_path / "collection.zip"
+    with ZipFile(archive, "w") as bundle:
+        bundle.writestr("a/amcache-output.csv", "Host\nA\n")
+        bundle.writestr("b/amcache-output.csv", "Host\nB\n")
+    library.import_source(identifier, archive, organization="artifacts")
+    merged = next(
+        item for item in library.case(identifier)["analyses"] if item.get("family_layout")
+    )
+    paths = [
+        source["path"] for source in library.merged_sources(identifier, merged["index"])["sources"]
+    ]
+    assert {path.split("collection.zip!", 1)[-1].lstrip("/") for path in paths} == {
+        "a/amcache-output.csv",
+        "b/amcache-output.csv",
+    }

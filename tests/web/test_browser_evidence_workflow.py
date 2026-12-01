@@ -26,8 +26,28 @@ def test_jump_to_sorted_rows_and_open_a_copied_link_after_relayout(server):
         page.click("#grid-go-to")
         page.fill("#grid-go-value", "205")
         page.click("#grid-go-submit")
-        page.wait_for_function("state.offset === 200 && state.selected === 66")
-        page.click("#grid-scroll-mode")
+        page.wait_for_function("state.selected === 66")
+        # A located record near a window edge starts a second request for the
+        # neighbouring rows. The new window contains the same selected record.
+        page.wait_for_function("state.offset === 70 && rowsRequest === null")
+        assert "sel" in page.locator('#body tr[data-row="66"]').get_attribute("class").split()
+        assert page.evaluate("state.selected") == 66
+        # A second Go to supersedes the pending scroll to the start. Release
+        # that older response after locating the event to exercise the race.
+        page.evaluate("""() => {
+            const fetchPage = window.fetch;
+            window.fetch = async (path, options) => {
+                const url = new URL(path, location.href);
+                if (!window.releaseScroll && url.pathname.endsWith("/rows")
+                    && url.searchParams.get("offset") === "0") {
+                    window.scrollSignal = options.signal;
+                    await new Promise(resolve => { window.releaseScroll = resolve; });
+                }
+                return fetchPage(path, options);
+            };
+            document.getElementById("gridbody").scrollTop = 0;
+        }""")
+        page.wait_for_function("Boolean(window.releaseScroll)")
         page.click("#grid-tools")
         page.click("#grid-go-to")
         page.select_option("#grid-go-mode", "event")
@@ -36,6 +56,8 @@ def test_jump_to_sorted_rows_and_open_a_copied_link_after_relayout(server):
         page.click("#grid-go-submit")
         row = page.locator('#body [data-row="230"]')
         row.wait_for()
+        assert page.evaluate("window.scrollSignal.aborted")
+        page.evaluate("window.releaseScroll()")
         row.locator("td[data-cell]").first.click(button="right")
         page.locator('#row-menu [data-act="copy-row-link"]').click()
         page.wait_for_function(
@@ -119,15 +141,28 @@ def test_report_exports_the_exact_masked_preview(server):
         page.fill("#client-title", "Report for LAB-PRIVATE")
         page.fill("#client-analyst", "Alice & Bob")
         page.fill("#client-redactions", "lab-private => Workstation A\nAlice & Bob")
+        page.select_option("#client-language", "fr")
         page.click("#client-preview-button")
         page.locator("#report-result").get_by_text("3 replacement(s)", exact=False).wait_for()
         markup = page.locator("#client-preview-frame").get_attribute("srcdoc")
+        assert 'lang="fr"' in markup and "Résumé exécutif" in markup
         assert "Workstation A" in markup and "***" in markup
         assert "LAB-PRIVATE" not in markup and "Alice &amp; Bob" not in markup
         page.locator('[data-act="report-build"]').click()
         link = page.locator("#report-result a")
         link.wait_for()
         assert httpx.get(base + link.get_attribute("href")).raise_for_status().text == markup
+        page.locator('[data-act="report-build-word"]').click()
+        word = page.locator('#report-result a[href$=".docx"]')
+        word.wait_for()
+        from io import BytesIO
+
+        from docx import Document
+
+        doc = Document(
+            BytesIO(httpx.get(base + word.get_attribute("href")).raise_for_status().content)
+        )
+        assert "Résumé exécutif" in doc.element.xml and "LAB-PRIVATE" not in doc.element.xml
 
     params = {
         "title": "LAB-PRIVATE",
@@ -156,3 +191,43 @@ def test_report_exports_the_exact_masked_preview(server):
     assert report.metadata.title == "Workstation A"
     contents = " ".join(item.extract_text() for item in report.pages)
     assert "Alice" not in contents and "LAB-PRIVATE" not in contents
+
+
+def test_client_word_report_uses_the_uploaded_template_until_reset(server, tmp_path):
+    from io import BytesIO
+
+    from docx import Document
+    from docx.shared import Mm
+
+    base = server[0]
+    name = "Report template review"
+    make_case(server, name, "Host,Record\nLAB,One\n")
+    template = tmp_path / "sample-layout.docx"
+    master = Document()
+    master.sections[0].left_margin = Mm(17)
+    master.add_paragraph("Old sample incident")
+    master.save(template)
+
+    with browser_page(base, name) as page:
+        page.click('[data-menu="case"]')
+        page.locator('[data-for="case"] [data-act="report"]').click()
+        page.select_option("#report-type", "client")
+        panel = page.locator("#report-template")
+        panel.get_by_role("button", name="Import a template…").wait_for(timeout=3000)
+        panel.locator('input[type="file"]').set_input_files(template)
+        panel.get_by_text(template.name, exact=True).wait_for(timeout=5000)
+
+        def generate_word():
+            page.locator('[data-act="report-build-word"]').click()
+            link = page.locator('#report-result a[href$=".docx"]')
+            link.wait_for(timeout=10000)
+            response = httpx.get(base + link.get_attribute("href")).raise_for_status()
+            return Document(BytesIO(response.content))
+
+        themed = generate_word()
+        assert round(themed.sections[0].left_margin.mm) == 17
+        assert "Old sample incident" not in themed.element.xml
+
+        panel.get_by_role("button", name="Use generic").click()
+        generic = generate_word()
+        assert round(generic.sections[0].left_margin.mm) == 25

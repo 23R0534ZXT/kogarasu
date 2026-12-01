@@ -486,6 +486,9 @@ class InvestigationToolsMixin:
                 if "row_ids" not in options or doc.path in options["row_ids"]
             ]
             reader = WorkspaceReader(documents, self.settings, self.case)
+            options["collection_directories"] = [
+                entry["path"] for entry in self.investigation_collections if entry.get("path")
+            ]
             self.investigation_task = reader
 
             def work():

@@ -17,11 +17,14 @@ def sheet_names(source):
 
 
 @contextmanager
-def csv_from_sheet(source, sheet, directory, check_cancelled):
+def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
     book, temporary = None, None
     try:
         book = xlrd.open_workbook(str(source), on_demand=True)
         page = book.sheet_by_name(sheet)
+        total = max(0, page.nrows - 1)
+        if on_rows:
+            on_rows(0, total, False)
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", newline="", dir=directory, suffix=".csv", delete=False
         ) as out:
@@ -47,6 +50,10 @@ def csv_from_sheet(source, sheet, directory, check_cancelled):
                 if number == 0 and (not values or not any(values)):
                     raise ValueError("La première ligne doit contenir des noms de colonnes")
                 writer.writerow(values)
+                if on_rows and number and number % 128 == 0:
+                    on_rows(number, total, False)
+        if on_rows:
+            on_rows(total, total, False)
         yield temporary
     finally:
         if book:

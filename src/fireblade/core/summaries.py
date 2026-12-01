@@ -1,6 +1,7 @@
 """Validated grouping expressions. Only generated identifiers enter SQL."""
 
 BOOKMARK_GROUP_COLUMN = -2
+TAG_GROUP_COLUMN = -3
 OPERATIONS = ("rows", "count", "distinct", "sum", "avg", "min", "max")
 INTERVALS = {
     "year": "%Y",
@@ -14,6 +15,10 @@ INTERVALS = {
 
 
 def group_expression(case, view, column):
+    if column == TAG_GROUP_COLUMN:
+        if not hasattr(case, "_tag_group_revision"):
+            return "'Untagged'"
+        return "coalesce((SELECT tag FROM __row_tags WHERE row_id = events.__row_id), 'Untagged')"
     if column == BOOKMARK_GROUP_COLUMN:
         return (
             "CASE WHEN events.__row_id IN (SELECT row_id FROM bookmarks "

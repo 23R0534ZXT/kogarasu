@@ -386,3 +386,47 @@ def test_received_analysis_cannot_claim_an_incompatible_storage_format(tmp_path,
     case.close()
     with pytest.raises(ValueError, match="stockage|Schéma"):
         Case(document["path"])
+
+
+def test_sparse_common_clock_keeps_its_original_field_and_zone(tmp_path, monkeypatch):
+    from fireblade.core import collection_organization
+    from fireblade.core.models import AnalysisSnapshot
+    from fireblade.core.timeline import TimelineStore, utc_label
+    from fireblade.core.workspace_reader import WorkspaceReader
+
+    doc = analysis(
+        tmp_path,
+        "visits",
+        ["LastModifiedTimeUTC", "LastVisitTime", "User"],
+        [["2026-04-04 12:00:00", "", "a"], ["", "2026-04-05 13:00:00", "b"]],
+    )
+    files = [
+        dict(
+            path="visits.csv",
+            runs=[dict(tool="native", outputs=[dict(csv="visits.csv", analysis=doc["path"])])],
+        )
+    ]
+    collection = FakeCollection(tmp_path, [doc], files, "combined")
+    collection._cases = set()
+    (collection.output / "analyses").mkdir()
+    monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+    organize(collection)
+    item = collection.report["documents"][0]
+    document = AnalysisSnapshot(item["path"], item["source"], View(), b"")
+    store = TimelineStore(memory_mb=64)
+    try:
+        combined = Case(item["path"])
+        try:
+            assert combined.db.execute("SELECT c3 FROM events ORDER BY __row_id").fetchall() == [
+                ("2026-04-04 12:00:00",),
+                ("2026-04-05 13:00:00",),
+            ]
+        finally:
+            combined.close()
+        store.build(WorkspaceReader([document]), {}, timezones={document.path: "Europe/Paris"})
+        assert [(utc_label(r[2]), r[8], r[7]) for r in store.page()["rows"]] == [
+            ("2026-04-04 12:00:00 UTC", "LastModifiedTimeUTC", False),
+            ("2026-04-05 11:00:00 UTC", "LastVisitTime", True),
+        ]
+    finally:
+        store.close()

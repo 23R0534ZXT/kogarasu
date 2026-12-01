@@ -10,8 +10,8 @@ MASK = "***"
 _TAG = re.compile(r"(<[^>]*>)")
 
 
-def redact(markup, title, rules):
-    """Replace case-insensitive literals once, without touching markup or source data."""
+def compile_rules(rules):
+    """Validate literal masks and map each regex alternative to its replacement."""
     if not isinstance(rules, list) or len(rules) > 100:
         raise ValueError("A client report can use up to 100 redaction rules.")
     replacements = {}
@@ -27,7 +27,7 @@ def redact(markup, title, rules):
         seen.add(key)
         replacements[original] = replacement or MASK
     if not replacements:
-        return markup, title, 0
+        return None, []
 
     # Prefer longer literals when selected values overlap.
     ordered = sorted(replacements, key=len, reverse=True)
@@ -38,6 +38,14 @@ def redact(markup, title, rules):
     aliases = [replacements[key] for key in ordered]
     if any(pattern.search(alias) for alias in aliases):
         raise ValueError("A replacement contains a value selected for masking.")
+    return pattern, aliases
+
+
+def redact(markup, title, rules):
+    """Replace case-insensitive literals once, without touching markup or source data."""
+    pattern, aliases = compile_rules(rules)
+    if pattern is None:
+        return markup, title, 0
 
     count, size = 0, len(markup)
     escaped_sizes = [len(html.escape(alias, quote=False)) for alias in aliases]

@@ -54,7 +54,7 @@ def timeline(server, request):
         page.click("#timeline-build")
         try:
             page.wait_for_function(
-                "document.getElementById('timeline-info').innerText.includes('/ 704')",
+                "!timelineState.loading && document.getElementById('timeline-info').innerText.includes('/ 704')",
                 timeout=60000,
             )
         except Exception as exc:  # noqa: BLE001 - say what the page showed instead
@@ -76,27 +76,88 @@ def _count(page):
     return int(re.search(r"/\s*(\d+)\s*event", _info(page)).group(1))
 
 
-def test_the_pages_of_the_timeline_follow_one_another_and_say_when_there_are_no_more(timeline):
+def test_timeline_scroll_mounts_a_bounded_window_in_both_directions(timeline):
     page = timeline
-    first = _first_row(page)
-    assert "1–250" in _info(page)
-    page.click("#timeline-next")
-    page.wait_for_function("document.getElementById('timeline-info').innerText.includes('251–500')")
-    assert _first_row(page) != first
-    page.click("#timeline-prev")
+    rows = page.locator("#timeline-rows tr[data-tl-row]")
+    body = page.locator("#timeline-body")
+    assert page.get_by_role("button", name="Previous", exact=True).count() == 0
+    assert page.get_by_role("button", name="Next", exact=True).count() == 0
+    first = rows.first.inner_text()
+    assert rows.count() == 250
+    boundary = rows.last
+    boundary_key = boundary.get_attribute("data-tl-row")
+    boundary.scroll_into_view_if_needed()
+    page.wait_for_function(
+        "document.getElementById('timeline-info').innerText.match(/^([2-9]|[1-9]\\d+)–/)"
+    )
+    assert rows.count() <= 250
+    assert page.locator(f'#timeline-rows [data-tl-row="{boundary_key}"]').count() >= 1
+    body.evaluate("box => { box.scrollTop = box.scrollHeight; }")
+    rows.last.get_by_text("laptop-2", exact=False).wait_for()
+    assert _count(page) == 704
+    assert rows.count() <= 250
+    body.evaluate("box => { box.scrollTop = 0; }")
     page.wait_for_function("document.getElementById('timeline-info').innerText.startsWith('1–250')")
-    assert _first_row(page) == first
-    page.click("#timeline-prev")  # already on the first page: nothing moves, and it says so
-    page.wait_for_function("document.getElementById('status').innerText.includes('first page')")
-    assert page.inner_text("#timeline-info").startswith("1–250")
-    for marker in ("251–500", "501–704"):
-        page.click("#timeline-next")
-        page.wait_for_function(
-            "marker => document.getElementById('timeline-info').innerText.startsWith(marker)",
-            arg=marker,
-        )
-    page.click("#timeline-next")
-    page.wait_for_function("document.getElementById('status').innerText.includes('last page')")
+    assert rows.first.inner_text() == first
+
+
+def test_timeline_grouping_shows_levels_counts_and_a_path_to_exact_events(timeline):
+    page = timeline
+    page.get_by_role("button", name="Group by…", exact=True).click()
+    page.locator("#table-group-levels input[value='analysis']").check()
+    page.locator("#table-group-levels input[value='day']").check()
+    page.click("#table-group-apply")
+    chips = page.locator("#timeline-group-chips")
+    assert chips.get_by_text("Analysis", exact=True).is_visible()
+    assert chips.get_by_text("UTC day", exact=True).is_visible()
+    source = page.locator("#timeline-rows tr", has_text="events.csv")
+    source.get_by_text("700", exact=True).wait_for()
+    source.get_by_role("button").click()
+    day = page.locator("#timeline-rows tr", has_text="2026-11-01")
+    day.get_by_text("140", exact=True).wait_for()
+    day.get_by_role("button").click()
+    page.locator("#timeline-rows [data-grid-record]").first.wait_for()
+    assert _count(page) == 140
+    page.get_by_role("button", name="All groups", exact=True).click()
+    source.get_by_text("700", exact=True).wait_for()
+    chips.get_by_role("button", name="Remove UTC day grouping").click()
+    assert not chips.get_by_text("UTC day", exact=True).count()
+    page.get_by_role("button", name="Clear grouping", exact=True).click()
+    page.locator("#timeline-rows [data-grid-record]").first.wait_for()
+    assert _count(page) == 704
+
+
+def test_timeline_column_filters_and_sort_use_all_events_and_export_the_same_selection(timeline):
+    page = timeline
+    page.get_by_role("textbox", name="Filter Analysis", exact=True).fill("proxy.csv")
+    page.get_by_role("textbox", name="Filter Analysis", exact=True).press("Enter")
+    page.wait_for_function(
+        "document.getElementById('timeline-info').innerText.includes('/ 2 event')"
+    )
+    rows = page.locator("#timeline-rows tr[data-tl-row]")
+    assert "2026-11-02" in rows.first.inner_text()
+    page.get_by_role("button", name="Sort by Date UTC", exact=True).click()
+    rows.first.get_by_text("2026-11-03 09:00:00Z", exact=False).wait_for()
+    page.get_by_role("textbox", name="Filter Summary", exact=True).fill("a.example")
+    page.get_by_role("textbox", name="Filter Summary", exact=True).press("Enter")
+    page.wait_for_function(
+        "document.getElementById('timeline-info').innerText.includes('/ 1 event')"
+    )
+    assert page.get_by_text("Analysis: proxy.csv", exact=True).is_visible()
+    assert page.get_by_text("Summary: a.example", exact=True).is_visible()
+    with page.expect_response("**/timeline/export?*") as export:
+        page.click("#timeline-export")
+    assert export.value.ok
+    assert export.value.headers["x-fireblade-written"] == "1"
+    page.get_by_role("button", name="Remove Summary filter", exact=True).click()
+    page.wait_for_function(
+        "document.getElementById('timeline-info').innerText.includes('/ 2 event')"
+    )
+    assert page.get_by_role("textbox", name="Filter Summary", exact=True).input_value() == ""
+    page.get_by_role("button", name="Clear column filters", exact=True).click()
+    page.wait_for_function(
+        "document.getElementById('timeline-info').innerText.includes('/ 704 event')"
+    )
 
 
 def test_switching_views_clears_the_timeline_count(timeline):
@@ -361,6 +422,7 @@ def test_the_search_kinds_read_the_same_text_as_a_user_an_address_or_a_path(time
 
 def test_each_analysis_can_be_read_with_another_date_column_or_none_at_all(timeline):
     page = timeline
+    page.get_by_text("Source clocks", exact=True).click()
     first = page.locator("#timeline-dates select[data-source]").first
     options = first.locator("option").evaluate_all("els => els.map(e => e.value)")
     assert options[:2] == ["auto", "none"] and "Time" in options, options
@@ -540,3 +602,159 @@ def test_a_late_source_row_cannot_replace_the_row_opened_after_it(timeline):
     page.wait_for_timeout(100)
     assert page.inner_text("#source-row-list") == wanted
     assert page.inner_text("#source-row-title").endswith("row " + second_id)
+
+
+def test_a_chart_bin_opens_just_its_events_and_links_to_the_exact_grid_record(server):
+    from _browser import browser_page
+
+    make_case(
+        server,
+        "Nanosecond drilldown",
+        "Time,User\n2026-01-01T00:00:00.000000002Z,Bob\n"
+        "2026-01-01T00:00:00.000000001Z,Alice\n,Inventory\n",
+    )
+    with browser_page(server[0], "Nanosecond drilldown") as page:
+        page.get_by_role("tab", name="Timeline & correlations").click()
+        page.wait_for_function("timelineState.payload !== null")
+        bars = page.locator("#timeline-hist button[data-bucket]")
+        assert bars.count() == 2
+        bars.first.focus()
+        bars.first.press("Enter")
+        page.wait_for_function("timelineState.payload.count === 1")
+        record = page.locator("#timeline-rows tr")
+        assert "Alice" in record.inner_text() and ".000000001" in record.inner_text()
+        record.get_by_role("button", name=re.compile("Analyses")).click()
+        page.wait_for_function("state.selected === 2 || state.selected === '2'")
+        assert "Alice" in page.locator('#body tr[data-row="2"]').inner_text()
+
+
+def test_clicking_a_bar_in_a_grouped_timeline_shows_underlying_records(timeline):
+    page = timeline
+    page.click("#timeline-group")
+    page.locator("#table-group-levels input[value='day']").check()
+    page.click("#table-group-apply")
+    page.wait_for_selector("[data-timeline-group]")
+    first = page.locator("#timeline-hist button").first
+    assert first.bounding_box()["width"] >= 20
+    first.click()
+    page.wait_for_selector("#timeline-rows [data-grid-record]", timeout=5000)
+    assert page.locator("#timeline-rows [data-timeline-group]").count() == 0
+    assert "events.csv" in page.locator("#timeline-key").inner_text()
+    page.click('[data-act="tl-clear-range"]')
+    page.wait_for_selector("[data-timeline-group]")
+
+
+def test_source_preview_navigates_to_the_same_analysis_and_row(timeline):
+    page = timeline
+    page.select_option("#timeline-lane", label="proxy.csv")
+    page.wait_for_function("timelineState.payload.count === 2")
+    page.locator("#timeline-rows tr").last.dblclick()
+    page.wait_for_function(
+        "document.getElementById('source-row-title').innerText.endsWith('row 2')"
+    )
+    jump = page.locator("#source-row-modal").get_by_role("button", name="Show in Analyses")
+    assert jump.count() == 1
+    jump.click()
+    page.wait_for_function("state.selected === 2 || state.selected === '2'")
+    assert "http://b.example/" in page.locator('#body tr[data-row="2"]').inner_text()
+
+
+def test_timeline_tags_the_exact_source_row_without_leaving_the_timeline(timeline):
+    page = timeline
+    page.select_option("#timeline-lane", label="proxy.csv")
+    page.wait_for_function("timelineState.payload.count === 2")
+    page.locator("#timeline-rows tr[data-tl-row]").last.click()
+    page.get_by_role("button", name="Edit observation tags…", exact=True).click(timeout=5000)
+    page.wait_for_function(
+        "/proxy.csv.*row 2/.test(document.getElementById('tracking-origin').textContent)"
+    )
+    page.fill("#track-tags", "Timeline review")
+    page.get_by_role("button", name="Save observation").click()
+    page.locator("#tracking-modal").wait_for(state="hidden")
+    assert (
+        page.get_by_role("tab", name="Timeline & correlations").get_attribute("aria-selected")
+        == "true"
+    )
+    page.click("#tab-actions")
+    page.click('[data-sub="tracking"]')
+    page.locator("#tracking-rows").get_by_text("Timeline review", exact=True).wait_for()
+
+
+def _timeline_record_action(page, name):
+    trigger = page.get_by_role("button", name="Record actions", exact=True)
+    trigger.click(timeout=5000)
+    menu = page.locator("#timeline-record-menu").bounding_box()
+    assert menu["y"] + menu["height"] <= trigger.bounding_box()["y"] + 1
+    page.get_by_role("button", name=name, exact=True).click()
+
+
+def test_timeline_bookmarks_and_notes_follow_an_offscreen_selected_source(timeline):
+    page = timeline
+    row = page.locator('#timeline-rows tr[data-tl-source="0"][data-tl-row="1"]')
+    row.locator("td").last.click()
+    page.locator("#timeline-body").evaluate("box => { box.scrollTop = box.scrollHeight; }")
+    page.wait_for_function(
+        "document.getElementById('timeline-info').innerText.startsWith('455–704')"
+    )
+    assert row.count() == 0
+    _timeline_record_action(page, "Bookmark row")
+    page.wait_for_function(
+        "document.getElementById('status').innerText.includes('Row 1 bookmarked')"
+    )
+    page.check("#timeline-bookmarks")
+    row.wait_for()
+    assert _count(page) == 1
+
+    _timeline_record_action(page, "Add bookmark note…")
+    note = page.get_by_role("textbox", name="Bookmark note", exact=True)
+    note.fill("Checked the original.\nConfirmed event.")
+    page.get_by_role("button", name="Save note", exact=True).click()
+    row.get_by_text("Confirmed event.", exact=False).wait_for()
+    _timeline_record_action(page, "Edit bookmark note…")
+    assert note.input_value() == "Checked the original.\nConfirmed event."
+    note.fill("Discard this change")
+    page.keyboard.press("Escape")
+    assert "Confirmed event." in row.inner_text()
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    _timeline_record_action(page, "Remove bookmark")
+    assert "Confirmed event." in row.inner_text()
+    assert _count(page) == 1
+    _timeline_record_action(page, "Clear bookmark note")
+    page.wait_for_function("document.getElementById('status').innerText.includes('note cleared')")
+    assert "Confirmed event." not in row.inner_text()
+    assert _count(page) == 1
+    _timeline_record_action(page, "Remove bookmark")
+    page.wait_for_function("document.getElementById('timeline-info').innerText.includes('/ 0 ')")
+    assert page.get_by_role("button", name="Record actions", exact=True).is_disabled()
+
+
+def test_timeline_can_open_and_copy_the_selected_cell_and_row(timeline):
+    page = timeline
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.select_option("#timeline-lane", label="proxy.csv")
+    page.wait_for_function("timelineState.payload.count === 2")
+    page.locator("#timeline-rows tr[data-tl-row]").last.locator("td").nth(3).click()
+    _timeline_record_action(page, "Show whole cell…")
+    summary = "2026-11-03T09:00:00Z · http://b.example/"
+    assert page.locator("#cell-full").input_value() == summary
+    page.keyboard.press("Escape")
+    _timeline_record_action(page, "Copy this cell")
+    assert page.evaluate("navigator.clipboard.readText()") == summary
+    _timeline_record_action(page, "Copy Timeline row")
+    assert "2026-11-03 09:00:00Z\tproxy.csv\t2\t" + summary in page.evaluate(
+        "navigator.clipboard.readText()"
+    )
+
+    page.evaluate("navigator.clipboard.writeText('Clipboard before shortcut')")
+    page.locator("#timeline-body").focus()
+    page.keyboard.press("Control+c")
+    assert "proxy.csv\t2\t" + summary in page.evaluate("navigator.clipboard.readText()")
+
+
+@pytest.mark.parametrize(("column", "group"), [("Analysis", "Analysis"), ("Date UTC", "UTC day")])
+def test_timeline_accepts_the_analysis_or_utc_header_in_its_group_bar(timeline, column, group):
+    page = timeline
+    header = page.get_by_role("button", name=f"Sort by {column}", exact=True)
+    header.drag_to(page.locator("#timeline-groupbar"))
+    page.locator("#timeline-group-chips").get_by_text(group, exact=True).wait_for(timeout=5000)
+    page.locator("#timeline-rows [data-timeline-group]").first.wait_for()

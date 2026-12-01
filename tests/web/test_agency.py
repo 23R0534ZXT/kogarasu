@@ -342,3 +342,28 @@ def test_erasure_preserves_a_volume_that_contains_other_cases(driver, tmp_path, 
     for identifier, before in manifests.items():
         assert (volume / identifier / "case.json").read_bytes() == before
     assert list(driver.certificates.iterdir()) == []
+
+
+def test_prefixed_erasure_progress_outlives_the_volume(driver, tmp_path):
+    from time import monotonic, sleep
+
+    from fastapi.testclient import TestClient
+
+    app = agency.create_app(tmp_path / "volumes", tmp_path / "certificates", agency=driver)
+    identifier = driver.create("Progress case")["id"]
+    route = f"/case/{identifier}/api/cases/{identifier}/destruction/jobs"
+    with TestClient(app) as client:
+        response = client.post(route, json={"confirmation": "Progress case", "method": "quick"})
+        assert response.status_code == 200, response.text
+        job = response.json()["job"]
+        deadline = monotonic() + 15
+        while monotonic() < deadline:
+            status = client.get(f"{route}/{job}").json()
+            if status["status"] != "running":
+                break
+            sleep(0.02)
+        assert status["status"] == "done", status
+        assert status["progress"]["percent"] == 100
+        assert any("certificate" in step.lower() for step in status["log"])
+        assert Path(status["result"]["certificate"]).is_file()
+        assert not driver.volumes.has(identifier)

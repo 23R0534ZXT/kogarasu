@@ -204,9 +204,23 @@ def test_an_alert_context_menu_opens_its_exact_source_event(detected, browse):
         page.locator('#hayabusa-rows tr button[data-want="show"]').first.click()
         page.wait_for_function("state.columns.includes('Fireblade_EVTX_Source')", timeout=60000)
         page.locator("#body tr[data-row] td[data-cell]").nth(1).click(button="right")
-        page.click('#row-menu [data-act="alert-source"]')
-        page.wait_for_function(
-            "document.getElementById('status').innerText.startsWith('Source event ')", timeout=60000
+        with page.expect_response(
+            lambda response: response.url.endswith("/alert-evidence")
+        ) as link:
+            page.click('#row-menu [data-act="alert-source"]')
+        response = link.value
+        assert response.ok, response.text()
+        comparison = response.json()
+        source = comparison["source"]
+        assert source, comparison["message"]
+        modal = page.locator("#alert-evidence-modal")
+        record = modal.locator("#alert-evidence-right [data-proof-key=record].verified dd")
+        record.wait_for()
+        assert record.inner_text() == str(source["record_id"])
+
+        modal.get_by_role("button", name="Open in Analyses").click()
+        selected = page.locator(
+            f'#body tr.sel[data-row="{source["row_id"]}"]:has(td.alert-evidence-match)'
         )
-        assert page.locator("#body tr[data-row]").count() == 1
-        assert page.evaluate("state.total") == 1
+        selected.wait_for(timeout=60000)
+        assert page.evaluate("state.analysis") == source["analysis"]

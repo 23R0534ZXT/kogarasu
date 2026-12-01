@@ -178,7 +178,8 @@ def test_a_date_is_grouped_by_the_interval_chosen(page, interval, groups, first)
     )
     assert first in labels, labels
     counts = page.eval_on_selector_all(
-        "#body tr[data-group]", "els => els.map(e => Number(e.lastElementChild.innerText))"
+        "#body tr[data-group]",
+        "els => els.map(e => Number(e.querySelector('.group-count').innerText))",
     )
     assert sum(counts) == 60
 
@@ -191,7 +192,7 @@ def test_the_weeks_of_the_standard_case_hold_the_rows_of_their_days(page):
     page.wait_for_selector("#body tr[data-group]")
     held = page.eval_on_selector_all(
         "#body tr[data-group]",
-        "els => Object.fromEntries(els.map(e => [e.dataset.value, Number(e.lastElementChild.innerText)]))",
+        "els => Object.fromEntries(els.map(e => [e.dataset.value, Number(e.querySelector('.group-count').innerText)]))",
     )
     assert held == {"2026-W44": 12, "2026-W45": 48}, held
 
@@ -245,8 +246,8 @@ def _group_table(page):
     page.wait_for_selector("#body tr[data-group]")
     table = {}
     for row in page.locator("#body tr[data-group]").all():
-        cells = [cell.inner_text() for cell in row.locator("td").all()]
-        table[row.get_attribute("data-value")] = [float(value) for value in cells[3:]]
+        values = row.locator(".group-count, .group-summary").all_text_contents()
+        table[row.get_attribute("data-value")] = [float(value) for value in values]
     return table
 
 

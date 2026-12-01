@@ -8,3 +8,4 @@ fastapi>=0.115,<1
 httpx>=0.27,<1
 # The upload routes read multipart forms: the tests that post a file need it.
 python-multipart>=0.0.9,<1
+pyzipper==0.4.0

@@ -369,3 +369,18 @@ def test_pretty_printed_journal_size_is_checked_before_replacement(tmp_path, mon
     with pytest.raises(ValueError):
         save_state(path, state)
     assert path.read_text() == "previous"
+
+
+def test_coverage_counts_each_evidence_clock_in_a_merged_analysis(tmp_path):
+    source = tmp_path / "family.csv"
+    source.write_text(
+        "FileKeyLastWriteTimestamp,LastVisitTime\n2026-04-04T00:00:00Z,\n,2026-04-05 13:00:00\n"
+    )
+    case = Case(tmp_path / "family.timeline")
+    case.import_csv(source)
+    doc = AnalysisSnapshot(str(case.path), case.info, View(), b"")
+    try:
+        stats = audit(WorkspaceReader([doc], active=case))["sources"][0]
+        assert (stats["dated"], stats["naive"], stats["undated"]) == (2, 1, 0)
+    finally:
+        case.close()

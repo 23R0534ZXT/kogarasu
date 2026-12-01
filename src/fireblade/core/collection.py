@@ -520,6 +520,8 @@ class CollectionProgress:
             self.finished = False
             self.organize_total = 0
             self.organize_done = 0
+            self.group_fraction = 0.0
+            self.published_fraction = 0.0
 
     def inventory(self, weights):
         """The plan is known: weights are bytes, or one each when a size is missing."""
@@ -573,6 +575,15 @@ class CollectionProgress:
     def organize_step(self):
         with self._lock:
             self.organize_done += 1
+            self.group_fraction = 0.0
+
+    def organizing(self, fraction):
+        with self._lock:
+            self.group_fraction = min(1.0, max(0.0, fraction))
+
+    def publishing(self, fraction):
+        with self._lock:
+            self.published_fraction = fraction
 
     def done_all(self):
         with self._lock:
@@ -607,6 +618,9 @@ class CollectionProgress:
                 remaining=round(remaining, 1),
                 phase=self.stage,
                 finished=self.finished,
+                organization_fraction=(self.organize_done + self.group_fraction)
+                / max(1, self.organize_total),
+                published_fraction=self.published_fraction,
             )
 
 
@@ -655,6 +669,7 @@ class Collection:
         # keep the reader's own detection). They only reach the native CSV path.
         self.delimiter, self.encoding = delimiter, encoding
         self.emit_text = progress
+        self.request_archive_password = None
         self.progress_state = CollectionProgress()
         self.ready = lambda documents: None
         self._last_checkpoint = 0
@@ -712,6 +727,11 @@ class Collection:
             index_folder=index_folder,
         )
         instance.report = data
+        instance._extracted = {
+            entry["path"]: entry["label"]
+            for entry in data.get("files", [])
+            if entry.get("container") and entry.get("label") and entry.get("path")
+        }
         instance.report.setdefault("sources", [str(item) for item in instance.sources])
         return instance
 
@@ -1043,6 +1063,7 @@ class Collection:
         from fireblade.core import archives
 
         queue, kept, number = deque(pending), [], 0
+        budget = archives.ExtractionBudget()
         extracted = getattr(self, "_extracted", None)
         if extracted is None:
             extracted = self._extracted = {}
@@ -1073,8 +1094,19 @@ class Collection:
             where = self.output / "extracted" / f"{number:04d}"
             self.progress("Opening the archive: " + label)
             try:
-                entry.update(evidence_times(source), sha256=sha256(source))
-                files, problems = archives.extract(source, where, check_cancel)
+                if not entry.get("container"):
+                    entry.update(evidence_times(source))
+                entry["sha256"] = sha256(source)
+                member_times = {}
+                files, problems = archives.extract(
+                    source,
+                    where,
+                    check_cancel,
+                    budget=budget,
+                    label=label,
+                    request_password=self.request_archive_password,
+                    member_times=member_times,
+                )
             except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile) as exc:
                 entry.update(
                     status="attention",
@@ -1106,6 +1138,8 @@ class Collection:
                     container=str(source),
                     label=f"{label}!/{inner}",
                     archive_depth=depth + 1,
+                    collected=datetime.now(UTC).isoformat(),
+                    **member_times[member],
                 )
                 self.report["files"].append(child)
                 queue.append((member, child))
@@ -1135,7 +1169,11 @@ class Collection:
         target = folder / "Files inventory.csv"
         self.progress(f"Listing {len(listed)} binary file(s)")
         generic_files.write_inventory(
-            [source for source, _entry in listed], target, label=self.label_for, check=check_cancel
+            [source for source, _entry in listed],
+            target,
+            label=self.label_for,
+            check=check_cancel,
+            archive_entries={source: entry for source, entry in listed if entry.get("container")},
         )
         for _source, entry in listed:
             entry.update(
@@ -1163,6 +1201,19 @@ class Collection:
         of processes) must cost speed, not the collection: the first failure falls
         back on this process for the rest of the run and says so once.
         """
+        from fireblade.core import archives, linux_logs
+
+        if self.request_archive_password and source.name.casefold().endswith(
+            archives.SUFFIXES + linux_logs.COMPRESSIONS
+        ):
+            # A member may need the analyst mid-stream. The process pool has no UI channel.
+            return linux_logs.parse(
+                source,
+                output,
+                self.progress,
+                request_password=self.request_archive_password,
+                label=self.label_for(source),
+            )
         try:
             pool = self.parser_pool()
         except OSError as exc:
@@ -1259,7 +1310,8 @@ class Collection:
                     status="skipped", error="Fichier spécial non lu (socket, FIFO ou périphérique)"
                 )
                 return documents
-            entry.update(evidence_times(source, follow_symlinks=not is_link))
+            if not entry.get("container"):
+                entry.update(evidence_times(source, follow_symlinks=not is_link))
             link_target = os.readlink(source) if is_link else None
             if is_link:
                 entry.update(kind="symlink", target=link_target)
@@ -1332,7 +1384,11 @@ class Collection:
                             result = self.parse_linux(source, output)
                         else:
                             result = catscale.parse(
-                                source, output, label=entry.get("label"), link_target=link_target
+                                source,
+                                output,
+                                label=entry.get("label"),
+                                link_target=link_target,
+                                request_password=self.request_archive_password,
                             )
                         run["linux_logs" if tool == "LinuxLogs" else "catscale"] = result
                         run["warnings"] = result["warnings"]
@@ -1674,6 +1730,11 @@ class Collection:
     def parse(self, *, restart_inventory=False):
         if restart_inventory:
             self.report["files"] = []
+            # Interrupted inventory has no published members. Rebuild that staging area
+            # before using exclusive creates, including any interrupted member copies.
+            extracted = self.output / "extracted"
+            if extracted.is_dir():
+                shutil.rmtree(extracted)
         else:
             self.prepare_output()
         (self.output / "analyses").mkdir(exist_ok=restart_inventory)

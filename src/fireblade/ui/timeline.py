@@ -1142,7 +1142,7 @@ class TimelinePanel(QWidget):
         self.details.setPlainText(
             f"{utc_label(row[2])}\n\n"
             + translate("Date source ({}) : {}").format(
-                source.get("column_name") or translate("aucune colonne"),
+                row[8] or source.get("column_name") or translate("aucune colonne"),
                 row[3] or translate("Absente"),
             )
             + "\n"

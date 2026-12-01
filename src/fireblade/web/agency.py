@@ -37,7 +37,7 @@ from starlette.background import BackgroundTask
 
 from fireblade.core.case_destruction import destroy_case, outside_entries
 from fireblade.core.investigations import InvestigationLibrary
-from fireblade.web import english
+from fireblade.web import english, erasure_jobs
 from fireblade.web.updates import HOST_IMAGE, Checker
 
 STATIC = Path(__file__).with_name("static")
@@ -544,7 +544,7 @@ class Agency:
                 self.opened.pop(identifier, None)
         return removed
 
-    def destroy(self, identifier: str, payload: dict | None = None) -> dict:
+    def destroy(self, identifier: str, payload: dict | None = None, *, on_progress=None) -> dict:
         """Stop the container, wipe the volume, keep the certificate.
 
         The client's own destroy button lands here through the prefix: one destruction
@@ -562,6 +562,7 @@ class Agency:
         if (payload.get("confirmation") or "").strip() != (data.get("name") or ""):
             raise ValueError("The case name does not match; nothing was destroyed.")
         self._require_single_case(identifier, "Erasure")
+        from fireblade.web.export_templates import selected
         from fireblade.web.incident_documents import destruction_writer
 
         certificate = self.certificates / (
@@ -569,9 +570,12 @@ class Agency:
         )
         reported = self.host_certificates / certificate.name
         folder = self.volumes.case_folder(identifier)
-        write_word = destruction_writer(certificate, reported, folder)
+        template = selected(folder, "destruction", payload.get("template_token"))
+        write_word = destruction_writer(certificate, reported, folder, template=template)
         case = self.container(identifier)
         if case.exists():
+            if on_progress:
+                on_progress("Stopping the case container", percent=1.0)
             case.stop()
             case.remove()
         with self.lock:
@@ -589,12 +593,15 @@ class Agency:
             extras=extras,
             attachments=payload.get("attachments") or [],
             on_certificate=write_word,
+            on_progress=on_progress,
         )
         try:
             english.rewrite(certificate)
         except FileNotFoundError:
             pass
         if record.get("folder_removed"):
+            if on_progress:
+                on_progress("Removing the case volume", percent=98.0)
             self.volumes.remove(identifier)
         return {
             "id": record.get("id"),
@@ -689,11 +696,12 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         "<title>Case library · Kogarasu Host</title>"
-        '<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">'
+        '<link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">'
+        '<link rel="icon" href="/static/favicon-64.png" type="image/png" sizes="64x64">'
         '<link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/driver.css">'
         '</head><body><main class="driver-library">'
         '<header class="topline"><span class="brand">'
-        '<img src="/static/favicon.svg" width="22" height="22" alt="">'
+        '<img src="/static/kogarasu-mark.png" width="22" height="22" alt="">'
         "Kogarasu <small>Host</small></span>"
         '<form class="rowform" method="post" action="/new">'
         '<input class="search" name="name" aria-label="New case name" placeholder="New case name" required>'
@@ -719,7 +727,10 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
         + '<span class="right"><span>version '
         + escape(version or "0")
         + "</span></span></footer>"
-        "</main></body></html>"
+        '</main><dialog id="driver-erasure" aria-labelledby="erase-title" oncancel="if(this.querySelector(\'button\').disabled)event.preventDefault()">'
+        '<h2 id="erase-title">Erasing case</h2><progress max="100" value="0"></progress>'
+        '<output aria-live="polite"></output><button type="button" class="btn">Close</button>'
+        '</dialog><script src="/static/erasure.js"></script></body></html>'
     )
 
 
@@ -769,6 +780,7 @@ def create_app(
 
     app = FastAPI(title="Kogarasu Host driver", version=version or "0", lifespan=lifespan)
     app.state.agency = agency
+    erasure_jobs.register(app, agency.destroy, driver=True)
     if STATIC.is_dir():
         # The driver ships the client's stylesheet: one palette, carried from the desktop.
         app.mount("/static", StaticFiles(directory=STATIC), name="static")

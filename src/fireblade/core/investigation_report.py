@@ -5,11 +5,15 @@ import html
 import json
 import os
 import tempfile
+from bisect import bisect_right
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 
+from fireblade.core.collection_annotations import source_ranges
 from fireblade.core.models import OPERATORS, FilterGroup, View
 from fireblade.core.paths import evidence_name, protected_destination
+from fireblade.core.sparse_union import FORMAT, fields_from_record
 from fireblade.core.workspace_reader import WorkspaceReader
 
 
@@ -54,6 +58,97 @@ def describe_view(view, headers):
     return "\n".join(parts) or "Aucun filtre"
 
 
+def _read_receipt(path):
+    try:
+        if path.stat().st_size <= 32 * 1024**2:
+            return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def _original_ranges(case, directories, receipts):
+    """Return original ranges, None for a raw grid, or [] for unresolved provenance."""
+    info = case.info
+    filename = str(info["path"]).replace("\\", "/")
+    directories = tuple(dict.fromkeys((case.path.parent.parent, *directories)))
+    if case.sparse:
+        return _sparse_ranges(info, Path(filename), directories)
+    if not (
+        info.get("row_sources")
+        or info.get("parser") == "organized"
+        or "/results/organisation-" in filename
+    ):
+        return None
+
+    for directory in directories:
+        if directory not in receipts:
+            receipts[directory] = _read_receipt(directory / "collection.json")
+        report = receipts[directory]
+        try:
+            documents = report.get("documents") or []
+            document = next(
+                (
+                    doc
+                    for doc in documents
+                    if doc["source"].get("sha256") == info.get("sha256")
+                    and (doc["path"] == str(case.path) or doc["source"]["path"] == info["path"])
+                ),
+                None,
+            )
+            raw = {doc["path"]: doc for doc in report.get("raw_documents") or []}
+            if document is None or not raw or document["path"] in raw:
+                continue
+            ranges = source_ranges(report, document, raw)
+            if any(raw[span["path"]]["source"]["rows"] != span["rows"] for span in ranges):
+                continue
+            return _validate_ranges(ranges, info["rows"], raw)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            continue
+
+    try:
+        return _validate_ranges(info.get("row_sources") or [], info["rows"], {})
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return []
+
+
+def _sparse_ranges(info, recorded, directories):
+    candidates = (
+        recorded,
+        *(folder / "results" / recorded.parent.name / recorded.name for folder in directories),
+    )
+    for path in dict.fromkeys(candidates):
+        try:
+            if path.stat().st_size > 32 * 1024**2:
+                continue
+            data = path.read_bytes()
+            if sha256(data).hexdigest() != info.get("sha256"):
+                continue
+            manifest = json.loads(data)
+            if manifest.get("format") == FORMAT:
+                return _validate_ranges(manifest["sources"], info["rows"], {})
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            continue
+    return []
+
+
+def _validate_ranges(ranges, rows, raw):
+    first, result = 1, []
+    for span in ranges:
+        count = span["rows"]
+        if span["first_row"] != first or type(count) is not int or count < 0:
+            raise ValueError("Invalid report record ranges")
+        if count:
+            source = raw.get(span["path"], {}).get("source", {})
+            result.append(
+                (first, source.get("path"), span.get("source_sha256") or source.get("sha256"))
+            )
+        first += count
+    if first != rows + 1:
+        raise ValueError("Report record ranges do not cover the analysis")
+    return result
+
+
 def build_report(
     reader: WorkspaceReader,
     title,
@@ -65,6 +160,7 @@ def build_report(
     limit=2000,
     timeline=None,
     coverage=None,
+    collection_directories=(),
 ):
     if not isinstance(title, str) or not title.strip() or len(title) > 500:
         raise ValueError("Titre de rapport requis (500 caractères maximum)")
@@ -149,6 +245,8 @@ def build_report(
         )
     records, errors, remaining = 0, [], limit
     omitted = abbreviated = 0
+    directories = tuple(Path(directory) for directory in collection_directories)
+    receipts = {}
     for document in reader.documents:
         reader.check()
         result.append("<h2>" + escape(evidence_name(document.source_info["path"])) + "</h2>")
@@ -175,6 +273,8 @@ def build_report(
         )
         try:
             with reader.open(document) as case:
+                ranges = _original_ranges(case, directories, receipts)
+                starts = [span[0] for span in ranges] if ranges else []
                 view = document.view if respect_filters else View()
                 where, args = case.where(view)
                 clauses = []
@@ -199,12 +299,27 @@ def build_report(
                 while row := cursor.fetchone():
                     reader.check()
                     included += 1
-                    result.append("<h3>Enregistrement source nº " + str(row[0]) + "</h3>")
+                    row_id = row[0]
+                    source_path = source_hash = None
+                    if starts:
+                        start, path, source_hash = ranges[bisect_right(starts, row_id) - 1]
+                        row_id -= start - 1
+                        source_path = row[2] or path
+                    label = "Enregistrement source nº " if ranges != [] else "Ligne d’analyse nº "
+                    result.append(f"<h3>{label}{row_id}</h3>")
                     if row[-1] is not None:
                         result.append('<pre class="note">Note : ' + escape(row[-1]) + "</pre>")
                     result.append("<table>")
-                    from fireblade.core.sparse_union import fields_from_record
-
+                    if source_path:
+                        result.append(
+                            f"<tr><th>Source</th><td><pre>{escape(source_path)}</pre></td></tr>"
+                        )
+                    if starts:
+                        result.append(
+                            "<tr><th>SHA-256 à l’import</th><td><pre>"
+                            + escape(source_hash or "Indisponible")
+                            + "</pre></td></tr>"
+                        )
                     for column, value in fields_from_record(case, row[:-1]):
                         name = case.headers[column]
                         value = "∅" if value is None else str(value)

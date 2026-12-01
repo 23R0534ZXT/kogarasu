@@ -61,7 +61,7 @@ def test_all_client_fields_are_saved_and_reopened(page):
 
 
 def test_an_ask_can_be_cancelled_without_changing_the_note(page):
-    page.locator("#body tr[data-row] td[data-cell]").first.click(button="right")
+    page.locator("#body tr[data-row] td[data-cell='0']").first.click(button="right")
     page.locator('#row-menu [data-act="cell-note"]').click()
     page.wait_for_selector("#ask-modal.show")
     page.fill("#ask-input", "must not be saved")

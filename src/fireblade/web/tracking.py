@@ -1,15 +1,29 @@
 """Case tracking projections shared by the browser, spreadsheet and report."""
 
 import re
+from copy import copy
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from html import escape
 from io import BytesIO
 from itertools import islice
 from os import environ
 from pathlib import Path
+from unicodedata import normalize
+from xml.etree.ElementTree import ParseError, iterparse
+from zipfile import BadZipFile, ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles.numbers import BUILTIN_FORMATS
+from openpyxl.utils.cell import (
+    column_index_from_string,
+    coordinate_to_tuple,
+    get_column_letter,
+    range_boundaries,
+)
+from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.worksheet.table import Table
+from openpyxl.worksheet.worksheet import Worksheet
 
 from fireblade.core import case_workspace as ws
 
@@ -53,47 +67,65 @@ def event_fields(payload):
     return fields
 
 
-def suggest_fields(values):
-    """Recognize common tabular firewall, Sysmon and EDR export fields."""
+def suggest_fields(values, *, with_sources=False):
+    """Recognize network and file evidence, preserving its actual source columns."""
     from ipaddress import ip_address
 
-    fields = {
-        re.sub(r"[^a-z0-9]", "", key.casefold()): value
+    names = {
+        re.sub(r"[^a-z0-9]", "", key.casefold()): key
         for key, value in values.items()
-        if value is not None and value != ""
+        if value is not None and str(value).strip()
     }
+    fields, sources = {}, {}
 
-    def first(*keys):
-        return str(next((fields[key] for key in keys if key in fields), ""))
+    def first(*aliases):
+        return next((names[key] for key in aliases if key in names), None)
 
-    src = first("sourceip", "srcip", "sourceaddress", "srcaddr", "localip")
-    dst = first("destinationip", "destip", "dstip", "destinationaddress", "dstaddr", "remoteip")
-    direction = first("direction", "connectiondirection").casefold()
-    if direction in ("in", "ingress", "receive", "inbound"):
-        direction = "inbound"
-    elif direction in ("out", "egress", "send", "outbound"):
-        direction = "outbound"
+    def add(key, value, *columns):
+        fields[key] = value
+        sources[key] = list(columns)
+
+    direction = first("direction", "connectiondirection")
+    observed = str(values.get(direction, "")).strip().casefold()
+    if observed in ("in", "ingress", "receive", "inbound"):
+        add("direction", "inbound", direction)
+    elif observed in ("out", "egress", "send", "outbound"):
+        add("direction", "outbound", direction)
+
+    src = first("sourceip", "srcip", "sourceaddress", "srcaddr")
+    dst = first("destinationip", "destip", "dstip", "destinationaddress", "dstaddr")
+    local, remote = first("localip"), first("remoteip")
+    endpoints = [("source_ip", src), ("destination_ip", dst)]
+    if "direction" in fields:
+        incoming = fields["direction"] == "inbound"
+        endpoints = [
+            ("source_ip", src or (remote if incoming else local)),
+            ("destination_ip", dst or (local if incoming else remote)),
+        ]
+    for key, column in endpoints:
+        if column:
+            try:
+                address = str(ip_address(str(values[column]).strip()))
+            except ValueError:
+                continue
+            add(key, address, column)
+            if column in (local, remote):
+                sources[key].append(direction)
+    if "source_ip" in fields and "destination_ip" in fields:
+        columns = dict.fromkeys(sources["source_ip"] + sources["destination_ip"])
+        add("kind", "connection", *columns)
     else:
-        direction = "unknown"
-    if not first("sourceip", "srcip", "sourceaddress", "srcaddr") and direction == "inbound":
-        src, dst = dst, src
-    if src and dst:
-        try:
-            return {
-                "kind": "connection",
-                "source_ip": str(ip_address(src)),
-                "destination_ip": str(ip_address(dst)),
-                "direction": direction,
-            }
-        except ValueError:
-            pass
-    action = first("actiontype", "action", "eventtype").casefold().replace(" ", "")
-    if action in ("filecreated", "filecreation", "createfile"):
-        return {
-            "kind": "file_creation",
-            "file": first("targetfilename", "filepath", "filename")[:1024],
-        }
-    return {}
+        action = first("actiontype", "action", "eventtype")
+        if str(values.get(action, "")).casefold().replace(" ", "") in (
+            "filecreated",
+            "filecreation",
+            "createfile",
+        ):
+            add("kind", "file_creation", action)
+            path = first("targetfilename", "filepath", "filename")
+            if path:
+                add("file", str(values[path])[:1024], path)
+    return (fields, sources) if with_sources else fields
 
 
 def event_time(value):
@@ -433,162 +465,369 @@ def tables(data, events, evidence):
     ]
 
 
-def workbook(sections):
-    template = environ.get("FIREBLADE_TRACKING_TEMPLATE")
-    book = load_workbook(template, keep_links=False) if template else Workbook()
-    if not template:
-        book.remove(book.active)
-    for name, headings, rows in sections:
-        if template:
-            if name not in book.sheetnames:
-                raise ValueError(f"The tracking template is missing the {name} sheet.")
-            sheet = book[name]
+_SHEET_ALIASES = {
+    "Actions": ("Action log", "Action tracker", "Response actions", "Suivi des actions"),
+    "Chronologie": ("Timeline", "Chronology", "Event log", "Journal des événements"),
+    "Eléments récoltés": ("Collected evidence", "Evidence inventory", "Evidence", "Collectes"),
+    "IoCs": ("Indicators", "Indicators of compromise", "IoC", "Indicateurs de compromission"),
+    "Postes compromis": ("Compromised hosts", "Compromised machines", "Hôtes compromis"),
+    "Comptes compromis": ("Compromised accounts", "Compromised users"),
+}
+# Keep these titles only after the sheet's headings establish its purpose.
+_SHEET_DISPLAY_ALIASES = {"IoCs": ("Evidence review",)}
+_HEADING_ALIASES = {
+    "Date": ("Collection date", "Date de collecte", "Action date"),
+    "Priorité": ("Priority",),
+    "Etat de l'action": ("État", "Statut", "Status", "Action status"),
+    "Type d'action": ("Type", "Action type", "Category", "Catégorie"),
+    "Intervenant": ("Owner", "Assignee", "Responsable", "Assigned to"),
+    "Détails": ("Details", "Description", "Action details", "Action"),
+    "Date/Heure": ("Time", "Date time", "Timestamp", "Date et heure", "Event time"),
+    "Niveau d’intérêt": (
+        "Niveau \nd'intérêt",
+        "Level",
+        "Severity",
+        "Interest level",
+        "Niveau",
+        "Gravité",
+    ),
+    "Niveau de confiance": ("Niveau de \nconfiance", "Confidence", "Confidence level", "Confiance"),
+    "Description": ("Event", "Observation", "Event description"),
+    "Source de l’information": (
+        "Source de l'information",
+        "Source",
+        "Information source",
+        "Evidence source",
+    ),
+    "Machine impactée": ("Host", "Hostname", "Machine", "Affected host", "Affected machine"),
+    "Commentaires": ("Commentaire", "Comment", "Comments", "Notes"),
+    "Disque": ("Disk", "Drive", "Source disk"),
+    "Nom": ("Name", "Élément", "Artifact", "Artifact name"),
+    "Contenu": ("Content", "File", "Path", "Chemin", "Fichier"),
+    "Hash": ("SHA-256", "Checksum", "Empreinte"),
+    "Type": ("Kind", "Indicator type", "Evidence type", "Artifact type"),
+    "Valeur": ("Value", "Indicator", "Indicator value", "Indicateur"),
+    "Commentaire": ("Commentaires", "Comment", "Comments", "Notes"),
+    "Date de compromission": ("Compromise date", "Date compromised", "Date"),
+    "Nom d’hôte": ("Nom d'hôte", "Hostname", "Host", "Machine", "Nom de machine"),
+    "Adresse IP": ("IP", "IP address"),
+    "Preuve": ("Evidence", "Proof", "Notes"),
+    "Acquisition ?": ("Collected", "Acquired", "Collecte"),
+    "Nom d’utilisateur": (
+        "Nom d'utilisateur",
+        "Username",
+        "User",
+        "Account",
+        "Compte",
+        "Utilisateur",
+    ),
+    "Droits": ("Rights", "Privileges", "Permissions"),
+    "SID": ("Security identifier",),
+    "Date/Heure de compromission": ("Compromise time", "Compromise date", "Date compromised"),
+    "Source": ("Evidence source", "Notes"),
+}
+_LAYOUT_ROWS = 128
+_LAYOUT_COLUMNS = 128
+_STYLED_ROWS = 256
+_BUILTIN_NUMBER_FORMATS = frozenset(BUILTIN_FORMATS.values())
+_STANDARD_FONT_NAMES = frozenset(
+    {"Aptos", "Arial", "Calibri", "Cambria", "Courier New", "Tahoma", "Times New Roman", "Verdana"}
+)
+
+
+def _label_key(text):
+    return "".join(
+        character for character in normalize("NFKD", text.casefold()) if character.isalnum()
+    )
+
+
+def _known_label(value, labels):
+    if value in labels:
+        return value
+    key = _label_key(value)
+    return next((label for label in labels if _label_key(label) == key), None)
+
+
+@dataclass
+class _TrackingLayout:
+    sheet: Worksheet
+    header: int
+    columns: dict[int, int]
+    titles: tuple[str, ...]
+    table: Table | None
+
+
+def _check_sheet_size(template):
+    # A compact worksheet can describe large ranges of merged cells. Check their
+    # area before openpyxl materializes the cells for layout inspection.
+    with ZipFile(BytesIO(template)) as archive:
+        cell_count = 0
+        for entry in archive.infolist():
+            if not entry.filename.startswith("xl/worksheets/") or not entry.filename.endswith(
+                ".xml"
+            ):
+                continue
+            with archive.open(entry) as sheet:
+                for _, element in iterparse(sheet):
+                    tag = element.tag.rsplit("}", 1)[-1]
+                    if tag == "c":
+                        cell_count += 1
+                    elif tag == "mergeCell":
+                        left, top, right, bottom = range_boundaries(element.attrib["ref"])
+                        cell_count += (right - left + 1) * (bottom - top + 1)
+                    if cell_count > 200_000:
+                        raise ValueError("Tracking template layout is too large.")
+                    element.clear()
+
+
+def _template_layouts(sections, template):
+    from fireblade.web.export_templates import MAX_BYTES, validate
+
+    if not template or len(template) > MAX_BYTES:
+        return {}
+    try:
+        validate(template, "xl/workbook.xml")
+        _check_sheet_size(template)
+        book = load_workbook(BytesIO(template), keep_links=False)
+    except (
+        AttributeError,
+        BadZipFile,
+        EOFError,
+        IndexError,
+        InvalidFileException,
+        KeyError,
+        OSError,
+        ParseError,
+        RuntimeError,
+        SyntaxError,
+        TypeError,
+        ValueError,
+    ):
+        return {}
+
+    titles = {name: (name, *_SHEET_ALIASES.get(name, ())) for name, _, _ in sections}
+    title_keys = {name: {_label_key(label) for label in labels} for name, labels in titles.items()}
+    fields = {
+        name: {
+            _label_key(label): index
+            for index, heading in enumerate(headings)
+            for label in (heading, *_HEADING_ALIASES.get(heading, ()))
+        }
+        for name, headings, _ in sections
+    }
+    candidates = []
+    for sheet in book.worksheets:
+        if sheet.sheet_state != "visible" or len(sheet.title) > 31:
+            continue
+        sheet_title = _label_key(sheet.title)
+        named_section = next(
+            (name for name, keys in title_keys.items() if sheet_title in keys), None
+        )
+        row_labels = {}
+        # Inspect actual cells so wide empty or purely formatted ranges do not expand.
+        for (row, column), cell in sheet._cells.items():
+            if (
+                row <= _LAYOUT_ROWS
+                and column <= _LAYOUT_COLUMNS
+                and cell.data_type == "s"
+                and cell.value
+                and len(cell.value) < 256
+            ):
+                row_labels.setdefault(row, []).append((column, _label_key(cell.value)))
+        tables = [
+            (range_boundaries(table.ref), table)
+            for table in sheet.tables.values()
+            if table.headerRowCount == 1
+        ]
+        for name, headings, _ in sections:
+            if named_section and named_section != name:
+                continue
+            minimum = 2 if named_section else max(3, (len(headings) + 1) // 2)
+            for row, labels in row_labels.items():
+                columns = {}
+                for column, key in sorted(labels):
+                    if key in fields[name]:
+                        columns.setdefault(fields[name][key], column)
+                if len(columns) < minimum:
+                    continue
+                first, last = min(columns.values()), max(columns.values())
+                table = next(
+                    (
+                        table
+                        for (left, top, right, _), table in tables
+                        if top == row and left <= first <= last <= right <= _LAYOUT_COLUMNS
+                    ),
+                    None,
+                )
+                score = (
+                    bool(named_section),
+                    len(columns) / len(headings),
+                    len(columns),
+                    bool(table),
+                    -row,
+                )
+                candidates.append(
+                    (score, name, _TrackingLayout(sheet, row, columns, titles[name], table))
+                )
+
+    layouts, used = {}, set()
+    for _, name, layout in sorted(candidates, key=lambda candidate: candidate[0], reverse=True):
+        if name not in layouts and layout.sheet.title not in used:
+            layouts[name] = layout
+            used.add(layout.sheet.title)
+    return {
+        name: layouts[name]
+        for sheet in book.worksheets
+        for name in layouts
+        if layouts[name].sheet is sheet
+    }
+
+
+def _copy_cell_style(source, target, styles):
+    if source is None or not source.has_style:
+        return
+    if source.style_id not in styles:
+        font = copy(source.font)
+        if font.name not in _STANDARD_FONT_NAMES:
+            font.name = None
+        target.font = font
+        target.fill = copy(source.fill)
+        target.border = copy(source.border)
+        target.alignment = copy(source.alignment)
+        if source.number_format in _BUILTIN_NUMBER_FORMATS:
+            target.number_format = source.number_format
+        styles[source.style_id] = target._style
+    else:
+        target._style = styles[source.style_id]
+
+
+def _set_text(cell, value):
+    cell.value = value
+    if isinstance(value, str):
+        # Evidence starting with '=' must remain literal in Office.
+        cell.data_type = "s"
+
+
+def _write_tracking_sheet(sheet, headings, rows, layout, styles, table_id):
+    header = layout.header if layout else 1
+    columns = dict(layout.columns) if layout else {}
+    last_column = max(columns.values(), default=0)
+    if layout and layout.table:
+        _, _, last_column, template_bottom = range_boundaries(layout.table.ref)
+    else:
+        template_bottom = header + 1
+    for index in range(len(headings)):
+        if index not in columns:
+            last_column += 1
+            columns[index] = last_column
+
+    first_column = min(columns.values())
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
+    sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_title_rows = f"{header}:{header}"
+    freeze_at = f"{get_column_letter(first_column)}{header + 1}"
+
+    if layout:
+        _copy_tracking_layout(sheet, layout, styles, last_column)
+        source_freeze = layout.sheet.freeze_panes
+        if source_freeze and re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}", source_freeze):
+            row, column = coordinate_to_tuple(source_freeze)
+            if row <= header + 1 and column <= last_column:
+                freeze_at = source_freeze
+    sheet.freeze_panes = freeze_at
+    for index, heading in enumerate(headings):
+        column = columns[index]
+        cell = sheet.cell(header, column)
+        if layout and index in layout.columns:
+            source = layout.sheet.cell(header, column)
+            labels = (heading, *_HEADING_ALIASES.get(heading, ()))
+            _set_text(cell, _known_label(source.value, labels) or heading)
+            _copy_cell_style(source, cell, styles)
         else:
-            sheet = book.create_sheet(name)
-            sheet.append(headings)
-            sheet.sheet_properties.pageSetUpPr.fitToPage = True
-            sheet.page_setup.orientation = sheet.ORIENTATION_LANDSCAPE
-            sheet.page_setup.paperSize = sheet.PAPERSIZE_A4
-            sheet.page_setup.fitToWidth = 1
-            sheet.page_setup.fitToHeight = 0
-            sheet.print_title_rows = "1:1"
-            for cell in sheet[1]:
-                cell.font = Font(color="FFFFFF", bold=True)
-                cell.fill = PatternFill("solid", fgColor="31364C")
-                sheet.column_dimensions[cell.column_letter].width = 25 if cell.column <= 3 else 32
-        for index, values in enumerate(rows, 2):
-            for column, value in enumerate(values, 1):
-                cell = sheet.cell(index, column)
-                cell.value = value
-                if isinstance(value, str):
-                    # Evidence starting with '=' must remain literal in Office.
-                    cell.data_type = "s"
-                if not template:
-                    cell.alignment = Alignment(wrap_text=True, vertical="top")
-        sheet.freeze_panes = "A2"
-        sheet.auto_filter.ref = f"A1:{sheet.cell(1, len(headings)).column_letter}{len(rows) + 1}"
+            cell.value = heading
+            cell.font = Font(color="FFFFFF", bold=True)
+            cell.fill = PatternFill("solid", fgColor="31364C")
+            sheet.column_dimensions[cell.column_letter].width = 25 if column <= 3 else 32
+    for row, values in enumerate(rows, header + 1):
+        for index, value in enumerate(values):
+            column = columns[index]
+            cell = sheet.cell(row, column)
+            _set_text(cell, value)
+            if layout and not cell.has_style:
+                _copy_cell_style(layout.sheet._cells.get((header + 1, column)), cell, styles)
+            if not cell.has_style:
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
+
+    first, last = get_column_letter(first_column), get_column_letter(last_column)
+    bottom = header + len(rows)
+    if layout and layout.table and len(headings) == last_column - first_column + 1:
+        bottom = max(bottom, min(template_bottom, header + _STYLED_ROWS), header + 1)
+        table = Table(displayName=f"CaseTracking{table_id}", ref=f"{first}{header}:{last}{bottom}")
+        style = layout.table.tableStyleInfo
+        if (
+            style
+            and style.name
+            and re.fullmatch(r"TableStyle(?:Light|Medium|Dark)[0-9]{1,2}", style.name)
+        ):
+            table.tableStyleInfo = copy(style)
+        sheet.add_table(table)
+    else:
+        sheet.auto_filter.ref = f"{first}{header}:{last}{bottom}"
+
+
+def _copy_tracking_layout(sheet, layout, styles, last_column):
+    source = layout.sheet
+    for label, dimension in source.column_dimensions.items():
+        if column_index_from_string(label) <= _LAYOUT_COLUMNS:
+            target = sheet.column_dimensions[label]
+            target.width = dimension.width
+            target.min, target.max = (
+                dimension.min,
+                min(dimension.max or _LAYOUT_COLUMNS, _LAYOUT_COLUMNS),
+            )
+    for index, dimension in source.row_dimensions.items():
+        if index <= layout.header + _STYLED_ROWS:
+            sheet.row_dimensions[index].height = dimension.height
+    sheet.sheet_view.showGridLines = source.sheet_view.showGridLines
+    sheet.sheet_view.zoomScale = source.sheet_view.zoomScale
+    sheet.page_margins = copy(source.page_margins)
+    if source.page_setup.orientation:
+        sheet.page_setup.orientation = source.page_setup.orientation
+    if source.page_setup.paperSize:
+        sheet.page_setup.paperSize = source.page_setup.paperSize
+    for (row, column), cell in source._cells.items():
+        if row > layout.header + _STYLED_ROWS or column > last_column or row == layout.header:
+            continue
+        if cell.has_style or (row < layout.header and cell.data_type == "s" and cell.value):
+            target = sheet.cell(row, column)
+            _copy_cell_style(cell, target, styles)
+            if row < layout.header and cell.data_type == "s" and cell.value:
+                _set_text(target, _known_label(cell.value, layout.titles))
+    for merged in source.merged_cells.ranges:
+        if merged.max_row < layout.header and merged.max_col <= _LAYOUT_COLUMNS:
+            sheet.merge_cells(str(merged))
+
+
+def workbook(sections, template: bytes | None = None):
+    """Export current case values, taking only recognized layout from a supplied model."""
+    sections = {name: (headings, rows) for name, headings, rows in sections}
+    layouts = _template_layouts([(name, *section) for name, section in sections.items()], template)
+    book = Workbook()
+    book.remove(book.active)
+    styles = {}
+    for index, name in enumerate(dict.fromkeys((*layouts, *sections)), 1):
+        layout = layouts.get(name)
+        title = name
+        if layout:
+            labels = (*layout.titles, *_SHEET_DISPLAY_ALIASES.get(name, ()))
+            title = _known_label(layout.sheet.title, labels) or name
+        sheet = book.create_sheet(title)
+        _write_tracking_sheet(sheet, *sections[name], layout, styles, index)
     stream = BytesIO()
     book.save(stream)
-    return stream.getvalue()
-
-
-def report_sections(data, sections):
-    actions, timeline, evidence, iocs, hosts, accounts = sections
-    mission = data["engagement"].get("notes") or "À renseigner par l’analyste."
-    by_host = {}
-    for row in timeline[2]:
-        if row[5]:
-            by_host.setdefault(row[5], []).append(row)
-    return [
-        ("Résumé exécutif", [mission]),
-        ("Informations générales", [timeline, evidence]),
-        ("Analyses", [actions]),
-        (
-            "Limites",
-            [
-                "La chronologie repose sur les observations sélectionnées. Les dates sans fuseau "
-                "sont reprises telles que saisies. Une succession temporelle ne démontre pas de causalité."
-            ],
-        ),
-        ("Recommandations", ["À renseigner par l’analyste."]),
-        ("Annexe A · Indicateurs de compromission", [iocs]),
-        ("Annexe B · Éléments compromis", [hosts, accounts]),
-        (
-            "Annexe C · Analyses détaillées par machine",
-            [("Machine " + host, timeline[1], by_host[host]) for host in sorted(by_host)],
-        ),
-    ]
-
-
-def report(case_name, data, sections):
-    def table(section):
-        name, columns, rows = section
-        if not rows:
-            return f"<h3>{escape(name)}</h3><p>Non renseigné.</p>"
-        header = "".join(f"<th>{escape(col)}</th>" for col in columns)
-        body = "".join(
-            "<tr>" + "".join(f"<td>{escape(str(v or ''))}</td>" for v in row) + "</tr>"
-            for row in rows
-        )
-        return f"<h3>{escape(name)}</h3><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>"
-
-    name = escape(case_name)
-    client = escape(data["client"].get("name") or "")
-    parts = []
-    for heading, blocks in report_sections(data, sections):
-        parts.append(f"<h2>{escape(heading)}</h2>")
-        parts.extend(
-            f"<p>{escape(block)}</p>" if isinstance(block, str) else table(block)
-            for block in blocks
-        )
-    return f"""<!doctype html><html lang="fr"><meta charset="utf-8"><title>{name}</title>
-<style>body{{font:15px system-ui;margin:3rem;color:#25283b}}h1,h2{{color:#31364c}}
-table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #c7c9d0;padding:7px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}}th{{background:#ebedf5}}</style>
-<h1>Rapport d’investigation</h1><p>{name} · {client}</p>
-{"".join(parts)}</html>"""
-
-
-def word_report(case_name, data, sections):
-    from docx import Document
-    from docx.enum.section import WD_ORIENT
-    from docx.oxml import OxmlElement
-    from docx.shared import Mm
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-
-    def clean(value):
-        return ILLEGAL_CHARACTERS_RE.sub("", str(value or ""))
-
-    template = environ.get("FIREBLADE_REPORT_TEMPLATE")
-    doc = Document(template) if template else Document()
-    if template:
-        # Retain the template's page setup, styles and headers/footers.
-        # Its example report body must never be repeated in a new case.
-        doc.element.body.clear_content()
-    else:
-        # Source paths, timestamps and hashes share a row in the evidence tables.
-        section = doc.sections[0]
-        section.orientation = WD_ORIENT.LANDSCAPE
-        section.page_width, section.page_height = Mm(297), Mm(210)
-        section.left_margin = section.right_margin = Mm(16)
-        section.top_margin = section.bottom_margin = Mm(16)
-    doc.core_properties.title = "Rapport d’investigation"
-    doc.core_properties.subject = clean(case_name)
-
-    def heading(value, level):
-        style = "Title" if level == 0 else f"Heading {level}"
-        paragraph = doc.add_paragraph(value, style if style in doc.styles else None)
-        if style not in doc.styles:
-            paragraph.runs[0].bold = True
-
-    heading("Rapport d’investigation", 0)
-    doc.add_paragraph(clean(case_name), "Subtitle" if "Subtitle" in doc.styles else None)
-    if data["client"].get("name"):
-        doc.add_paragraph(clean(data["client"]["name"]))
-    reference = data["client"].get("reference")
-    if reference:
-        doc.add_paragraph(clean(reference))
-    for label, blocks in report_sections(data, sections):
-        heading(label, 1)
-        for block in blocks:
-            if isinstance(block, str):
-                doc.add_paragraph(clean(block))
-                continue
-            name, headers, rows = block
-            heading(clean(name), 2)
-            if not rows:
-                doc.add_paragraph("Non renseigné.")
-                continue
-            table = doc.add_table(rows=1, cols=len(headers))
-            if "Light Shading Accent 1" in doc.styles:
-                table.style = "Light Shading Accent 1"
-            table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
-            for cell, value in zip(table.rows[0].cells, headers, strict=True):
-                cell.text = clean(value)
-            for values in rows:
-                for cell, value in zip(table.add_row().cells, values, strict=True):
-                    cell.text = clean(value)
-    stream = BytesIO()
-    doc.save(stream)
     return stream.getvalue()
 
 

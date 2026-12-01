@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fireblade.web import english
+from fireblade.web import english, erasure_jobs, report_drafts
 from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
 
@@ -128,16 +128,16 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
     return target
 
 
-def _json_object(text: str) -> dict | None:
+def _json_object(text: str, field: str = "live") -> dict | None:
     """A JSON object sent in a query or a form field; anything else is refused."""
     if not text:
         return None
     try:
         value = json.loads(text)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="'live' must be a JSON object.") from exc
+        raise HTTPException(status_code=400, detail=f"'{field}' must be a JSON object.") from exc
     if not isinstance(value, dict):
-        raise HTTPException(status_code=400, detail="'live' must be a JSON object.")
+        raise HTTPException(status_code=400, detail=f"'{field}' must be a JSON object.")
     return value
 
 
@@ -280,8 +280,7 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/cases/{identifier}/destroy")
-    def destroy(identifier: str, payload: dict):
+    def erase_case(identifier: str, payload: dict, *, on_progress=None):
         payload = payload or {}
         try:
             return library.destroy(
@@ -293,8 +292,24 @@ def create_app(
                 payload.get("confirmation", ""),
                 payload.get("attachments") or [],
                 certificate_folder=payload.get("certificate_folder") or "",
+                template_token=payload.get("template_token") or "",
+                on_progress=on_progress,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    erasure_jobs.register(app, erase_case)
+    report_drafts.register(app, library)
+
+    @app.post("/api/cases/{identifier}/destroy")
+    def destroy(identifier: str, payload: dict):
+        return erase_case(identifier, payload)
+
+    @app.post("/api/cases/{identifier}/export-templates/{kind}")
+    def upload_export_template(identifier: str, kind: str, file: UploadFile = File(...)):
+        try:
+            return library.store_export_template(identifier, kind, file.filename, file.file)
+        except (ServiceError, ValueError, KeyError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/residue")
@@ -530,6 +545,13 @@ def create_app(
         headers = {f"X-Fireblade-{key}": str(value) for key, value in receipt.items()}
         return FileResponse(target, media_type="text/csv", filename=target.name, headers=headers)
 
+    @app.get("/api/cases/{identifier}/hunts/{name}/hits/{hit_id}/source")
+    def hunt_hit_source(identifier: str, name: str, hit_id: int):
+        try:
+            return library.hunt_hit_source(identifier, name, hit_id)
+        except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=404, detail=_english(exc)) from exc
+
     @app.post("/api/cases/{identifier}/ioc-stop")
     def ioc_stop(identifier: str):
         return library.ioc_stop(identifier)
@@ -669,6 +691,13 @@ def create_app(
     def reorganize(identifier: str, payload: dict):
         try:
             return library.reorganize(identifier, str((payload or {}).get("mode") or ""))
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
+    @app.get("/api/cases/{identifier}/analyses/{index}/merged-sources")
+    def merged_sources(identifier: str, index: int):
+        try:
+            return library.merged_sources(identifier, index)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
@@ -935,7 +964,7 @@ def create_app(
 
     @app.post("/api/cases/{identifier}/client-report")
     def client_report(identifier: str, payload: dict):
-        """The document the client receives, from the desktop's own generator."""
+        """Generate the client's investigation report or export its reviewed preview."""
         payload = payload or {}
         try:
             return library.client_report(
@@ -948,7 +977,10 @@ def create_app(
                 pdf=bool(payload.get("pdf")),
                 preview=bool(payload.get("preview")),
                 preview_token=payload.get("preview_token") or "",
+                language=payload.get("language", "en"),
+                format=payload.get("format", ""),
                 redactions=payload.get("redactions"),
+                template_token=payload.get("template_token") or "",
             )
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -976,6 +1008,13 @@ def create_app(
             return library.alert_source_event(identifier, index, row_id)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cases/{identifier}/analyses/{index}/rows/{row_id}/alert-evidence")
+    def alert_evidence(identifier: str, index: int, row_id: int):
+        try:
+            return library.alert_evidence(identifier, index, row_id)
+        except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
     @app.post("/api/cases/{identifier}/analyses/{index}/bookmark-finding")
     def bookmark_finding(identifier: str, index: int, payload: dict):
@@ -1014,6 +1053,9 @@ def create_app(
         sources: str | None = None,
         groups: list[str] = Query(default=[]),
         group_path: str = "",
+        column_filters: str = "",
+        sort: str = "date",
+        descending: bool = False,
     ):
         """The timeline as a verified CSV: the receipt rides in the headers."""
         options = None
@@ -1040,6 +1082,9 @@ def create_app(
                 sources=_id_list(sources),
                 groups=groups,
                 group_path=json.loads(group_path) if group_path else [],
+                column_filters=_json_object(column_filters, "column_filters"),
+                sort=sort,
+                descending=descending,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1206,10 +1251,29 @@ def create_app(
         except (ServiceError, ValueError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.post("/api/import-jobs/{job}/password")
+    def unlock_import_archive(job: str, payload: dict):
+        if payload.get("cancel") is True:
+            try:
+                result = library.cancel_import_job(job, password_request=payload.get("id") or "")
+            except ServiceError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            if not result["cancelled"]:
+                raise HTTPException(status_code=409, detail="This password request has ended.")
+            return result
+        password = payload.get("password")
+        if not isinstance(password, str) or not password:
+            raise HTTPException(status_code=400, detail="Enter an archive password.")
+        if not library.submit_archive_password(job, payload.get("id"), password):
+            raise HTTPException(status_code=409, detail="This password request has ended.")
+        return {"accepted": True}
+
     @app.post("/api/cases/{identifier}/reports/{name}/pdf")
-    def report_pdf(identifier: str, name: str):
+    def report_pdf(identifier: str, name: str, payload: dict | None = Body(default=None)):
         try:
-            return library.report_pdf(identifier, name)
+            return library.report_pdf(
+                identifier, name, template_token=(payload or {}).get("template_token") or ""
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1549,6 +1613,7 @@ def create_app(
         identifier: str,
         start: int | None = None,
         end: int | None = None,
+        bins: int = 120,
         offset: int = 0,
         text: str = "",
         kind: str = "text",
@@ -1561,6 +1626,10 @@ def create_app(
         sources: str | None = None,
         groups: list[str] = Query(default=[]),
         group_path: str = "",
+        column_filters: str = "",
+        sort: str = "date",
+        descending: bool = False,
+        rows_only: bool = False,
     ):
         options = None
         if dates:
@@ -1575,6 +1644,7 @@ def create_app(
                 identifier,
                 start=start,
                 end=end,
+                bins=bins,
                 offset=offset,
                 text=text,
                 kind=kind,
@@ -1587,6 +1657,10 @@ def create_app(
                 sources=_id_list(sources),
                 groups=groups,
                 group_path=json.loads(group_path) if group_path else [],
+                column_filters=_json_object(column_filters, "column_filters"),
+                sort=sort,
+                descending=descending,
+                rows_only=rows_only,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1602,12 +1676,20 @@ def create_app(
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="row_id is required.") from exc
         column = (payload or {}).get("column")
+        mode = (payload or {}).get("mode")
+        if mode not in (None, "mark", "clear_note") or (mode and column not in (None, "")):
+            raise HTTPException(status_code=400, detail="Invalid row bookmark action.")
+        recorded_path = (payload or {}).get("recorded_path")
+        if recorded_path is not None and not isinstance(recorded_path, str):
+            raise HTTPException(status_code=400, detail="The recorded analysis path must be text.")
         return library.bookmark(
             identifier,
             index,
             row_id,
             (payload or {}).get("note", ""),
             None if column in (None, "") else int(column),
+            mode=mode,
+            recorded_path=recorded_path,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/columns")
@@ -1695,6 +1777,7 @@ def create_app(
         filter: list[str] = Query(default=[]),
         column: list[int] | None = Query(default=None),
         position: int | None = None,
+        source_row: int | None = None,
         event_column: int | None = None,
         event_value: str = "",
     ):
@@ -1740,6 +1823,7 @@ def create_app(
             order_summary=order_summary,
             columns=column,
             position=position,
+            source_row=source_row,
             event_column=event_column,
             event_value=event_value,
         )

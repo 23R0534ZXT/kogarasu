@@ -1,0 +1,261 @@
+;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=7000
+title=Kogarasu Host
+[CHAPTER]
+TIMEBASE=1/1000
+START=7000
+END=18000
+title=Import a protected collection
+[CHAPTER]
+TIMEBASE=1/1000
+START=18000
+END=30000
+title=Tag and group evidence
+[CHAPTER]
+TIMEBASE=1/1000
+START=30000
+END=44000
+title=Follow the timeline
+[CHAPTER]
+TIMEBASE=1/1000
+START=44000
+END=57000
+title=Review Hayabusa findings
+[CHAPTER]
+TIMEBASE=1/1000
+START=57000
+END=71000
+title=Connect tagged records
+[CHAPTER]
+TIMEBASE=1/1000
+START=71000
+END=84000
+title=Split and regroup artifact families
+[CHAPTER]
+TIMEBASE=1/1000
+START=84000
+END=96000
+title=Customize the workspace
+[CHAPTER]
+TIMEBASE=1/1000
+START=96000
+END=112000
+title=Generate and style reports
+[CHAPTER]
+TIMEBASE=1/1000
+START=112000
+END=129000
+title=Edit and resume a client report draft
+[CHAPTER]
+TIMEBASE=1/1000
+START=129000
+END=139000
+title=Hand off a portable case
+[CHAPTER]
+TIMEBASE=1/1000
+START=139000
+END=153000
+title=Run on your machine
+[CHAPTER]
+TIMEBASE=1/1000
+START=153000
+END=167000
+title=Host releases and legacy Desktop
+[CHAPTER]
+TIMEBASE=1/1000
+START=167000
+END=181000
+title=Choose how cases are stored
+[CHAPTER]
+TIMEBASE=1/1000
+START=181000
+END=195000
+title=Open a case
+[CHAPTER]
+TIMEBASE=1/1000
+START=195000
+END=209000
+title=Resume and recover
+[CHAPTER]
+TIMEBASE=1/1000
+START=209000
+END=223000
+title=Preview a file before import
+[CHAPTER]
+TIMEBASE=1/1000
+START=223000
+END=237000
+title=Open folders and protected ZIPs
+[CHAPTER]
+TIMEBASE=1/1000
+START=237000
+END=251000
+title=Budget and track the job
+[CHAPTER]
+TIMEBASE=1/1000
+START=251000
+END=265000
+title=Read native Windows artifacts
+[CHAPTER]
+TIMEBASE=1/1000
+START=265000
+END=279000
+title=Parse Linux and CatScale logs
+[CHAPTER]
+TIMEBASE=1/1000
+START=279000
+END=293000
+title=Verify coverage and fingerprints
+[CHAPTER]
+TIMEBASE=1/1000
+START=293000
+END=307000
+title=Browse a disk read-only
+[CHAPTER]
+TIMEBASE=1/1000
+START=307000
+END=321000
+title=Inspect and collect a file
+[CHAPTER]
+TIMEBASE=1/1000
+START=321000
+END=335000
+title=Analyze the whole image
+[CHAPTER]
+TIMEBASE=1/1000
+START=335000
+END=349000
+title=Choose a grid layout
+[CHAPTER]
+TIMEBASE=1/1000
+START=349000
+END=363000
+title=Navigate large grids
+[CHAPTER]
+TIMEBASE=1/1000
+START=363000
+END=377000
+title=Filter the actual fields
+[CHAPTER]
+TIMEBASE=1/1000
+START=377000
+END=391000
+title=Group and compare
+[CHAPTER]
+TIMEBASE=1/1000
+START=391000
+END=405000
+title=Shape and save your view
+[CHAPTER]
+TIMEBASE=1/1000
+START=405000
+END=419000
+title=Explain a derived value
+[CHAPTER]
+TIMEBASE=1/1000
+START=419000
+END=433000
+title=Search beyond one grid
+[CHAPTER]
+TIMEBASE=1/1000
+START=433000
+END=447000
+title=Bookmark and take notes
+[CHAPTER]
+TIMEBASE=1/1000
+START=447000
+END=461000
+title=Tag what needs attention
+[CHAPTER]
+TIMEBASE=1/1000
+START=461000
+END=475000
+title=Bring a finding back to proof
+[CHAPTER]
+TIMEBASE=1/1000
+START=475000
+END=489000
+title=Set up the analyst desk
+[CHAPTER]
+TIMEBASE=1/1000
+START=489000
+END=503000
+title=Understand the clock
+[CHAPTER]
+TIMEBASE=1/1000
+START=503000
+END=517000
+title=Filter, group and scroll the events
+[CHAPTER]
+TIMEBASE=1/1000
+START=517000
+END=531000
+title=Correlate and export the timeline
+[CHAPTER]
+TIMEBASE=1/1000
+START=531000
+END=545000
+title=Hunt indicators across the case
+[CHAPTER]
+TIMEBASE=1/1000
+START=545000
+END=559000
+title=Run Hayabusa
+[CHAPTER]
+TIMEBASE=1/1000
+START=559000
+END=573000
+title=Check the alert context
+[CHAPTER]
+TIMEBASE=1/1000
+START=573000
+END=587000
+title=Trace the attack graph
+[CHAPTER]
+TIMEBASE=1/1000
+START=587000
+END=601000
+title=Investigate evidence correlations
+[CHAPTER]
+TIMEBASE=1/1000
+START=601000
+END=615000
+title=Track decisions and owners
+[CHAPTER]
+TIMEBASE=1/1000
+START=615000
+END=629000
+title=Test a hypothesis
+[CHAPTER]
+TIMEBASE=1/1000
+START=629000
+END=643000
+title=Generate the right report
+[CHAPTER]
+TIMEBASE=1/1000
+START=643000
+END=657000
+title=Edit and save the draft in Host
+[CHAPTER]
+TIMEBASE=1/1000
+START=657000
+END=671000
+title=Choose an Office template
+[CHAPTER]
+TIMEBASE=1/1000
+START=671000
+END=685000
+title=Pack and restore the case
+[CHAPTER]
+TIMEBASE=1/1000
+START=685000
+END=699000
+title=Finish and retain an audit record
+[CHAPTER]
+TIMEBASE=1/1000
+START=699000
+END=705000
+title=Try Kogarasu Host

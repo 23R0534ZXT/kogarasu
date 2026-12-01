@@ -177,12 +177,18 @@ def inventory_row(path):
     return row
 
 
-def write_inventory(paths, target, label=lambda path: str(path), check=lambda: None):
+def write_inventory(
+    paths, target, label=lambda path: str(path), check=lambda: None, *, archive_entries=None
+):
     """One CSV for every file given: the inventory of what has no richer reader."""
     rows = 0
+    archive_entries = archive_entries or {}
+    headers = INVENTORY_HEADER
+    if any(entry.get("archive_modified_local") for entry in archive_entries.values()):
+        headers = [*headers, "Archive modified (local)"]
     with Path(target).open("x", encoding="utf-8", newline="") as outgoing:
         writer = csv.writer(outgoing)
-        writer.writerow(INVENTORY_HEADER)
+        writer.writerow(headers)
         for path in paths:
             check()
             try:
@@ -190,7 +196,11 @@ def write_inventory(paths, target, label=lambda path: str(path), check=lambda: N
             except OSError as exc:
                 row = {"Path": str(path), "Name": Path(path).name, "Note": f"unreadable: {exc}"}
             row["Path"] = label(path)
-            writer.writerow([row.get(name, "") for name in INVENTORY_HEADER])
+            if path in archive_entries:
+                entry = archive_entries[path]
+                row["Modified (UTC)"] = entry.get("modified") or ""
+                row["Archive modified (local)"] = entry.get("archive_modified_local") or ""
+            writer.writerow([row.get(name, "") for name in headers])
             rows += 1
     return rows
 

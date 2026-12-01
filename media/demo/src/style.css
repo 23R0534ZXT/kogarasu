@@ -1,0 +1,16 @@
+@font-face {
+  font-family: "Kogarasu Kanji";
+  src: url("../public/noto-serif-jp-kogarasu.woff2") format("woff2");
+  font-display: block;
+  font-weight: 700;
+}
+:root {
+  --ink: #0c0c10;
+  --ivory: #f7f0e5;
+  --paper: #d7cebe;
+  --red: #fb795f;
+  --mono: "IBM Plex Mono", monospace;
+  --body: "Instrument Sans", sans-serif;
+  --display: "Barlow Condensed", sans-serif;
+}
+* { box-sizing: border-box }

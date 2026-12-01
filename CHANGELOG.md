@@ -7,6 +7,37 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.16.1] — 2026-12-01
+
+- Use **Open in Analyses** on an IOC match to inspect the exact evidence row.
+- Compare a Hayabusa alert with its original EVTX record and verify the link in Analyses.
+- Follow a recorded process parent, descendants and activity with source-backed lineage.
+- Explore observed evidence and timeline candidates in **Attack graph → Evidence correlations**.
+- Filter and sort Timeline events by column, group them and scroll through the results.
+  Use the selected record's actions to tag, bookmark, take notes or copy a cell.
+- Tags automatically add observations to the Investigation log. Use bookmarks to
+  save rows for review and notes to record commentary.
+- Start a prefilled client report draft from the case. Edit sections and tables in
+  Kogarasu, save your work, reopen it later, and export in HTML, Word or PDF.
+
+- Arrange the artifact tree, row details and timeline around the analysis grid.
+  Choose from 24 named themes and scroll large grids vertically and horizontally.
+- Date each timeline event from its applicable source field. Open a chart bar to
+  inspect its records and jump to their original rows in Analyses.
+- Group and count row tags, customize quick-mark colours and review the evidence
+  behind suggested observation fields. Carry source references through grid layout
+  changes and portable case transfers.
+- Split one artifact family into its contributing grids and reassemble it from the
+  same case. Inspect original source names, fingerprints and record ranges.
+- Import password-protected ZIPs, including nested archives with traditional ZIP
+  encryption or AES. Follow import progress through collection and merge stages.
+- Follow workbook imports through worksheet reading, indexing and publication.
+- Preview English or French client reports and export HTML, Word or PDF. Use
+  generic export layouts or upload local DOCX templates for investigation reports,
+  incident intake forms and destruction certificates, and XLSX templates for
+  follow-up workbooks. Use the template layout and fields with current case data.
+- Follow erasure progress through certificate generation.
+
 ## [0.15.6] — 2026-12-01
 
 - Browse E01 and other supported disk images from the **Disk explorer** workspace.
@@ -448,7 +479,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.6...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.6...v0.16.1
 [0.15.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.5...v0.15.6
 [0.15.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.4...v0.15.5
 [0.15.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.0...v0.15.1

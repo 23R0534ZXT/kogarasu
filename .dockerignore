@@ -5,6 +5,7 @@ dist
 tests
 harness
 docs
+media/demo
 *.pyc
 __pycache__
 cases

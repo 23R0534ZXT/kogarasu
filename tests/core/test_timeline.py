@@ -275,3 +275,117 @@ def test_an_event_summary_leaves_out_where_the_evidence_file_sits(tmp_path):
     finally:
         store.close()
         case.close()
+
+
+def test_mixed_artifact_clocks_report_the_field_used_for_each_record(tmp_path):
+    source = tmp_path / "family.csv"
+    source.write_text(
+        "KeyLastWriteTimestamp,LastVisitTime,DeletedOn,Status,SerialNumber\n"
+        "2026-04-04T15:00:00+02:00,,,,\n"
+        ",2026-04-05 13:00:00,,,\n"
+        ",,2026-04-06T13:00:00.123456789Z,,\n"
+        ",,03/04/2026,2026-04-07,1774862011\n"
+    )
+    case = Case(tmp_path / "family.timeline")
+    case.import_csv(source)
+    document = AnalysisSnapshot(str(case.path), case.info, View(), b"")
+    store = TimelineStore(memory_mb=64)
+    try:
+        stats = store.build(
+            WorkspaceReader([document], active=case), {}, timezones={document.path: "Europe/Paris"}
+        )
+        assert (stats[0]["dated"], stats[0]["naive"]) == (3, 1)
+        rows = store.page()["rows"]
+        assert [utc_label(r[2]) for r in rows[:3]] == [
+            "2026-04-04 13:00:00 UTC",
+            "2026-04-05 11:00:00 UTC",
+            "2026-04-06 13:00:00.123456789 UTC",
+        ]
+        assert [r[8] for r in rows[:3]] == ["KeyLastWriteTimestamp", "LastVisitTime", "DeletedOn"]
+        assert rows[0][3] == "2026-04-04T15:00:00+02:00"
+        assert rows[-1][2] is None
+        stats = store.build(WorkspaceReader([document], active=case), {document.path: 1})
+        assert stats[0]["dated"] == 1
+    finally:
+        store.close()
+        case.close()
+
+
+def test_explicit_utc_clock_beats_local_timezone_and_split_date_needs_a_clock(tmp_path):
+    source = tmp_path / "dates.csv"
+    source.write_text(
+        "LastModifiedTimeUTC,date,time\n2026-04-04 12:00:00,,\n,2026-04-05,\n,2026-04-06,13:00:00\n"
+    )
+    case = Case(tmp_path / "dates.timeline")
+    case.import_csv(source)
+    document = AnalysisSnapshot(str(case.path), case.info, View(), b"")
+    store = TimelineStore(memory_mb=64)
+    try:
+        store.build(
+            WorkspaceReader([document], active=case), {}, timezones={document.path: "Europe/Paris"}
+        )
+        rows = store.page()["rows"]
+        assert [(r[1], utc_label(r[2]), r[7]) for r in rows] == [
+            (1, "2026-04-04 12:00:00 UTC", False),
+            (3, "2026-04-06 11:00:00 UTC", True),
+            (2, "Sans date", False),
+        ]
+    finally:
+        store.close()
+        case.close()
+
+
+def test_explicit_numeric_units_preserve_source_and_reject_sentinel_dates(tmp_path):
+    source = tmp_path / "epochs.csv"
+    source.write_text(
+        "UnixTimestampMs,FileTime,Identifier\n"
+        "1704067200123,,123\n,133485408001234567,456\n,0,1704067200123\n"
+    )
+    case = Case(tmp_path / "epochs.timeline")
+    case.import_csv(source)
+    doc = AnalysisSnapshot(str(case.path), case.info, View(), b"")
+    store = TimelineStore(memory_mb=64)
+    try:
+        stats = store.build(
+            WorkspaceReader([doc], active=case), {}, timezones={doc.path: "America/New_York"}
+        )
+        assert (stats[0]["dated"], stats[0]["naive"]) == (2, 0)
+        first, second, undated = store.page()["rows"]
+        assert (utc_label(first[2]), first[3], first[8]) == (
+            "2024-01-01 00:00:00.123000000 UTC",
+            "1704067200123",
+            "UnixTimestampMs",
+        )
+        assert (utc_label(second[2]), second[3], second[8]) == (
+            "2024-01-01 00:00:00.123456700 UTC",
+            "133485408001234567",
+            "FileTime",
+        )
+        assert undated[2] is None
+    finally:
+        store.close()
+        case.close()
+
+
+def test_split_clock_with_an_explicit_offset_uses_the_evidence_zone(tmp_path):
+    source = tmp_path / "access.csv"
+    source.write_text("date,time,timezone\n2026-04-04,15:30:00,+03:00\n")
+    case = Case(tmp_path / "access.timeline")
+    case.import_csv(source)
+    doc = AnalysisSnapshot(str(case.path), case.info, View(), b"")
+    store = TimelineStore(memory_mb=64)
+    try:
+        store.build(WorkspaceReader([doc], active=case), {}, timezones={doc.path: "Europe/Paris"})
+        row = store.page()["rows"][0]
+        assert (utc_label(row[2]), row[7], row[8]) == (
+            "2026-04-04 12:30:00 UTC",
+            False,
+            "date + time + timezone",
+        )
+    finally:
+        store.close()
+        case.close()
+
+
+def test_tool_specific_utc_header_remains_a_clock():
+    assert guess_time_columns(["PluginRecordUTC", "User"]) == 0
