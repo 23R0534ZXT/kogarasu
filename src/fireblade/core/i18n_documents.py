@@ -15,6 +15,7 @@ Two tables, for the two shapes a sentence takes in a document:
 
 DOCUMENTS = {
     "Fin (UTC)": "End (UTC)",
+    "Ligne d’analyse nº": "Analysis row no.",
     "Complet": "Complete",
     # Client report
     "1. Synthèse": "1. Summary",
@@ -248,6 +249,7 @@ PHRASES = {
     " · à actualiser": " · to be refreshed",
     " · dernier contrôle réalisé": " · last check performed",
     "Enregistrement source nº ": "Source record no. ",
+    "Ligne d’analyse nº ": "Analysis row no. ",
     "Analyse non incluse : ": "Analysis not included: ",
     " constat(s) inclus · ": " finding(s) included · ",
     " analyse(s) en erreur.": " analysis(es) with an error.",

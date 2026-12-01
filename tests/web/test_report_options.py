@@ -1,8 +1,11 @@
 """The investigation report takes the desktop dialog's options: selection, limit, chart, coverage."""
 
 import base64
+import json
 import struct
 import zlib
+from hashlib import sha256
+from pathlib import Path
 
 import pytest
 from _audit import standard_csv
@@ -48,6 +51,83 @@ def test_only_the_rows_selected_in_the_active_grid_are_in_the_report(library):
         identifier, "Selection", selected={"index": 0, "row_ids": [2, 3, 5]}, bookmarks_only=True
     )
     assert result["records"] == 3
+
+
+@pytest.mark.parametrize(
+    ("organization", "portable_copies"),
+    [("files", 0), ("artifacts", 0), ("artifacts", 1), ("sparse", 2)],
+)
+def test_report_identifies_the_original_record_and_hash(
+    tmp_path, monkeypatch, organization, portable_copies
+):
+    from fireblade.core import collection_organization
+
+    folder = tmp_path / "evidence"
+    folder.mkdir()
+    first = folder / "amcache-a.csv"
+    first.write_text("RecordID,Host\nA-FIRST,LAB-A\nA-SECOND,LAB-A\n", encoding="utf-8")
+    source = folder / "amcache-b.csv"
+    source.write_text("RecordID,Host\nB-FIRST,LAB-B\nB-SECOND,LAB-B\n", encoding="utf-8")
+    digest = sha256(source.read_bytes()).hexdigest()
+    layout = organization
+    if organization == "sparse":
+        monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+        layout = "combined"
+
+    lib = Library(tmp_path / "cases")
+    try:
+        identifier = lib.create_case("Report source identity", "", "windows")["id"]
+        lib.import_source(identifier, folder, organization=layout)
+        for _ in range(portable_copies):
+            lib.export_package(identifier)
+            identifier = lib.import_package(lib.package_file(identifier))["id"]
+
+        grids = lib.case(identifier)["analyses"]
+        if organization == "files":
+            index = next(grid["index"] for grid in grids if grid["label"] == source.name)
+            row = 2
+        else:
+            [grid] = grids
+            index, row = grid["index"], 4
+            assert bool(grid["source_info"].get("storage_format")) == (organization == "sparse")
+        result = lib.report(
+            identifier, "Selected source record", selected={"index": index, "row_ids": [row]}
+        )
+        assert result["records"] == 1 and not result["errors"]
+        markup = _html(lib, identifier, result)
+        assert "<h3>Source record no. 2</h3>" in markup
+        assert source.name in markup and digest in markup
+        assert "B-SECOND" in markup and "A-SECOND" not in markup and "B-FIRST" not in markup
+    finally:
+        lib.close()
+
+
+def test_report_does_not_use_a_changed_sparse_source_manifest(library, tmp_path, monkeypatch):
+    from fireblade.core import collection_organization
+
+    lib, identifier = library
+    folder = tmp_path / "sparse-source"
+    folder.mkdir()
+    for name in ("a", "b"):
+        (folder / f"{name}.csv").write_text(f"Host,RecordID\nLAB,{name.upper()}-ONLY\n")
+    monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+    lib.import_source(identifier, folder, organization="combined")
+    grid = next(
+        item
+        for item in lib.case(identifier)["analyses"]
+        if item["source_info"].get("storage_format")
+    )
+    manifest_path = Path(grid["source_info"]["path"])
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    false_digest = "f" * 64
+    manifest["sources"][1]["source_sha256"] = false_digest
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    selected = {"index": grid["index"], "row_ids": [2]}
+    result = lib.report(identifier, "Source manifest changed", selected=selected)
+    markup = _html(lib, identifier, result)
+    assert result["records"] == 1 and "B-ONLY" in markup
+    assert "<h3>Analysis row no. 2</h3>" in markup and false_digest not in markup
 
 
 def test_an_empty_selection_is_refused(library):

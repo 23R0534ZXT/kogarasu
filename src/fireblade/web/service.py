@@ -3275,6 +3275,11 @@ class Library:
         if saved_coverage is not None:
             saved_coverage["stale"] = False
             options["coverage"] = saved_coverage
+        options["collection_directories"] = [
+            entry["path"]
+            for entry in self.library.read(identifier).get("collections") or []
+            if entry.get("path")
+        ]
         self._release(identifier)
         reader = WorkspaceReader(snapshots)
         report = build_report(reader, title, description, **options)
