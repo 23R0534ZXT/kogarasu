@@ -1,6 +1,7 @@
-# Kogarasu 0.16.0 — Evidence review and client reporting
+# Kogarasu 0.16.1 — Evidence review and client reporting
 
-[Download the Kogarasu Host demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.0/kogarasu-demo.mp4)
+The 2:25 walkthrough uses synthetic case evidence and templates, with English
+on-screen captions. [Download the Kogarasu Host demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
 
 ## Arrange the workspace
 
@@ -39,18 +40,29 @@ and artifact-family merging.
 
 ## Review reports and erasure certificates
 
+**Case → Reports → Client report drafts** opens an editor inside Kogarasu. Create a
+draft from the case findings, timeline, actions and evidence references. Edit the report
+text and tables, save it to the case, and reopen it later to continue. Export a saved
+draft in HTML, Word or PDF when it is ready to share.
+
 In **Case → Reports → Client report**, choose English or French, preview the
 report, and export HTML, Word or PDF. The report draws on the case intake,
 findings, tagged observations and their sources, declared scope and recorded
 actions. The Word export in **Investigation log** follows the active tag and
 false-positive filters.
 
-Mount private editable Word masters for investigation reports and destruction
-certificates. Word and PDF share the reviewed report content, and the Host image
-includes LibreOffice Writer for PDF rendering. Masked Word and PDF exports use a
-neutral layout to keep private template content out of the report. Case erasure
-shows progress through file removal and certificate generation, with the file
-journal, available hashes and supplied photos in the certificate annexes.
+Exports use a built-in generic layout when no local template is selected. Upload
+a DOCX template for the investigation report, incident intake form or destruction
+certificate, or an XLSX template for the follow-up workbook. Host reads the
+template's styling, layout and field anchors, then fills the supported fields
+with evidence and recorded details from the open case. Sample case data from the
+template is excluded from the generated export.
+
+Word and PDF share the reviewed report content, and the Host image includes
+LibreOffice Writer for PDF rendering. Masked Word and PDF exports keep neutral
+headers and footers. Case erasure shows
+progress through file removal and certificate generation, with the file journal,
+available hashes and supplied photos in the certificate annexes.
 
 # Kogarasu 0.15.6 — Disk explorer and CatScale imports
 

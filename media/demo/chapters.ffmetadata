@@ -1,0 +1,61 @@
+;FFMETADATA1
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=7000
+title=Kogarasu Host
+[CHAPTER]
+TIMEBASE=1/1000
+START=7000
+END=18000
+title=Import a protected collection
+[CHAPTER]
+TIMEBASE=1/1000
+START=18000
+END=30000
+title=Tag and group evidence
+[CHAPTER]
+TIMEBASE=1/1000
+START=30000
+END=44000
+title=Follow the timeline
+[CHAPTER]
+TIMEBASE=1/1000
+START=44000
+END=57000
+title=Review Hayabusa findings
+[CHAPTER]
+TIMEBASE=1/1000
+START=57000
+END=71000
+title=Connect tagged records
+[CHAPTER]
+TIMEBASE=1/1000
+START=71000
+END=84000
+title=Split and regroup artifact families
+[CHAPTER]
+TIMEBASE=1/1000
+START=84000
+END=96000
+title=Customize the workspace
+[CHAPTER]
+TIMEBASE=1/1000
+START=96000
+END=112000
+title=Generate and style reports
+[CHAPTER]
+TIMEBASE=1/1000
+START=112000
+END=129000
+title=Edit and resume a client report draft
+[CHAPTER]
+TIMEBASE=1/1000
+START=129000
+END=139000
+title=Hand off a portable case
+[CHAPTER]
+TIMEBASE=1/1000
+START=139000
+END=145000
+title=Try Kogarasu Host

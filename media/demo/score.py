@@ -8,6 +8,8 @@ import argparse
 import json
 import subprocess
 import tempfile
+from dataclasses import dataclass
+from math import ceil
 from pathlib import Path
 
 import numpy as np
@@ -15,20 +17,46 @@ from scipy import ndimage, signal
 from scipy.io import wavfile
 
 SAMPLE_RATE = 48_000
-DURATION = 62
+DURATION = 145
 PULSE = 0.565
-CUE_TIMES = (0, 5.5, 14, 23, 32, 40, 48, 56, DURATION)
+CUE_TIMES = (0, 7, 18, 30, 44, 57, 71, 84, 96, 112, 129, 139, DURATION)
 
-# (bass, atmosphere voicing, signature melody). Pitch values are MIDI notes.
-VOICINGS = (
-    (38, (50, 57, 60, 65, 76), (74, 77, 81, 76, 72)),
-    (38, (50, 57, 64, 65, 72), (74, 77, 81, 76, 72)),
-    (34, (53, 57, 60, 62, 69), (72, 74, 77, 69, 65)),
-    (38, (50, 57, 60, 64, 77), (74, 77, 81, 76, 72)),
-    (31, (50, 57, 58, 65, 69), (74, 77, 81, 82, 77)),
-    (34, (53, 57, 60, 62, 69), (72, 74, 77, 81, 77)),
-    (36, (55, 62, 64, 67, 74), (74, 76, 79, 81, 72)),
-    (38, (50, 57, 64, 65, 69), (74, 77, 81, 76, 74)),
+# The bass and pad voicings use MIDI notes.
+CHORDS = {
+    "Dm9": (38, (50, 57, 60, 65, 76)),
+    "Dm9/A": (33, (50, 57, 60, 65, 76)),
+    "Fmaj9/A": (33, (53, 60, 64, 65, 67)),
+    "Fmaj9": (41, (53, 57, 60, 64, 67)),
+    "Bbmaj9": (34, (53, 57, 60, 62, 69)),
+    "Gm9": (31, (50, 57, 58, 65, 69)),
+    "Cadd9": (36, (55, 60, 62, 64, 67)),
+    "Cadd9/G": (31, (55, 60, 62, 64, 67)),
+    "A7sus4": (33, (52, 55, 57, 62, 76)),
+}
+THEME = (74, 77, 81, 76, 72)
+RESOLUTION = (74, 77, 81, 76, 74)
+
+
+@dataclass(frozen=True)
+class Section:
+    harmony: tuple[tuple[int, str], ...]  # Each entry starts on a beat within the act.
+    motif: tuple[int, ...]
+    energy: float
+
+
+SECTIONS = (
+    Section(((0, "Dm9"),), THEME, 0.31),
+    Section(((0, "Dm9"), (10, "Fmaj9/A")), THEME, 0.43),
+    Section(((0, "Fmaj9"), (10, "Bbmaj9")), (72, 76, 79, 77, 72), 0.52),
+    Section(((0, "Bbmaj9"), (12, "Cadd9")), (72, 74, 77, 81, 77), 0.65),
+    Section(((0, "Dm9"), (12, "A7sus4")), (74, 77, 81, 84, 79), 0.76),
+    Section(((0, "Gm9"), (12, "Bbmaj9")), (74, 77, 81, 82, 77), 0.39),
+    Section(((0, "Fmaj9/A"), (12, "Cadd9")), (76, 79, 81, 84, 79), 0.71),
+    Section(((0, "Gm9"), (10, "Dm9/A")), (77, 74, 81, 82, 77), 0.57),
+    Section(((0, "Bbmaj9"), (10, "Cadd9"), (20, "A7sus4")), (77, 81, 84, 86, 81), 0.89),
+    Section(((0, "Dm9/A"), (10, "Gm9"), (20, "Cadd9")), (74, 77, 81, 79, 76), 0.52),
+    Section(((0, "Fmaj9"), (8, "Cadd9/G")), (72, 76, 81, 79, 74), 0.33),
+    Section(((0, "Dm9"),), RESOLUTION, 0.36),
 )
 
 
@@ -138,35 +166,29 @@ class Score:
         self.add(end - 0.407, swell, level, -0.12)
 
     def render(self):
-        for index, (at, stop) in enumerate(zip(CUE_TIMES, CUE_TIMES[1:])):
-            root, chord, motif = VOICINGS[index]
+        closing_index = len(SECTIONS) - 1
+        for index, (at, stop, section) in enumerate(zip(CUE_TIMES, CUE_TIMES[1:], SECTIONS)):
             length = stop - at
-            atmosphere_level = (0.038, 0.049, 0.052, 0.050, 0.055, 0.054, 0.056, 0.068)[index]
-            atmosphere_length = length + 0.36 if index < 7 else length
-            self.atmosphere(at, chord, atmosphere_length, atmosphere_level)
-            self.kick(at, (0.23, 0.21, 0.21, 0.24, 0.20, 0.23, 0.24, 0.19)[index])
-            self.accent(at, chord[2] + 12, 0.073 if index in (0, 7) else 0.057)
-
-            if 0 < index < 7:
-                self.rise(at, 0.012 if index in (3, 5, 6) else 0.008)
-
-            signature_start = (0.38, 0.50, 0.23, 0.23, 0.50, 0.23, 0.23, 0.47)[index]
-            phrase_times = (0, 0.5, 1, 1.75, 2.5) if index in (0, 7) else (0, 0.5, 1.25, 2, 2.5)
-            for offset, note, level, pan in zip(
-                phrase_times,
-                motif,
-                (0.16, 0.115, 0.139, 0.110, 0.126),
-                (-0.08, 0.22, -0.22, 0.16, -0.04),
-            ):
-                self.pluck(at + signature_start + offset * PULSE, note, level, pan)
+            root, chord = CHORDS[section.harmony[0][1]]
+            self.kick(at, 0.196 + 0.062 * section.energy)
+            self.accent(at, chord[2] + 12, 0.073 if index in (0, closing_index) else 0.057)
+            if index:
+                self.rise(at, 0.006 + 0.007 * section.energy)
 
             if index == 0:
+                self.atmosphere(at, chord, length + 0.36, 0.041)
+                self.signature(at + 0.38, section.motif, spacious=True)
                 self.bass(at + 0.10, root, 1.30, 0.13)
                 self.bass(at + 2.27, root, 1.22, 0.115)
                 self.pluck(at + 2.87, chord[-2], 0.089, -0.19)
                 self.pluck(at + 3.44, chord[-1], 0.116, 0.16)
                 self.kick(at + 4.52, 0.14)
-            elif index == 7:
+                self.bass(at + 4.67, root, 1.70, 0.095)
+                self.pluck(at + 5.09, 69, 0.104, -0.10, decay=0.64)
+                self.pluck(at + 5.65, 72, 0.084, 0.20, decay=0.57)
+            elif index == closing_index:
+                self.atmosphere(at, chord, length, 0.068)
+                self.signature(at + 0.47, section.motif, spacious=True)
                 self.bass(at + 0.09, root, 2.16, 0.17)
                 self.bass(at + 2.27, root, 3.30, 0.12)
                 self.pluck(at + 2.27, 62, 0.14, 0, decay=0.94)
@@ -174,58 +196,105 @@ class Score:
                 self.pluck(at + 2.82, 77, 0.079, 0.19, decay=0.81)
                 self.accent(at + 3.33, 74, 0.057)
             else:
-                self.rhythm(at, length, index, root, chord, motif)
+                self.develop(at, length, section, index)
 
         fade_time = time_axis(2)
-        self.mix[60 * SAMPLE_RATE :] *= (0.5 + 0.5 * np.cos(np.pi * fade_time / fade_time[-1]))[
+        self.mix[-len(fade_time) :] *= (0.5 + 0.5 * np.cos(np.pi * fade_time / fade_time[-1]))[
             :, None
         ]
         return self.mix
 
-    def rhythm(self, at, length, index, root, chord, motif):
-        kick_beats = (2.5, 4, 6.5, 8, 10.5, 12, 14)
-        for beat in kick_beats:
-            offset = beat * PULSE
-            if offset < length - 0.34:
-                self.kick(at + offset, (0.141 if beat % 4 == 0 else 0.107) + 0.006 * index)
-        for beat, duration, level in (
-            (0.1, 1.45, 0.16),
-            (3, 0.72, 0.135),
-            (4.1, 1.17, 0.15),
-            (7, 0.54, 0.12),
-            (8.05, 1.35, 0.154),
-            (11.5, 0.58, 0.122),
-            (12.6, 0.83, 0.132),
+    def signature(self, at, motif, spacious=False, level=1):
+        beats = (0, 0.5, 1, 1.75, 2.5) if spacious else (0, 0.5, 1.25, 2, 2.5)
+        for beat, note, volume, pan in zip(
+            beats,
+            motif,
+            (0.16, 0.115, 0.139, 0.110, 0.126),
+            (-0.08, 0.22, -0.22, 0.16, -0.04),
         ):
-            offset = beat * PULSE
-            remaining = length - offset - 0.07
-            if remaining > 0.35:
-                note = root + 7 if beat == 7 and index != 2 else root
-                self.bass(at + offset, note, min(remaining, duration), level)
-        for beat in (1, 2.03, 3.52, 5.02, 6.03, 7.59, 9.02, 10.04, 11.55, 13.04, 14.51):
-            offset = beat * PULSE
-            if offset < length - 0.21:
-                pan = -0.42 if int(beat) % 2 == 0 else 0.37
-                level = (0.022 if int(beat) % 2 == 0 else 0.014) + 0.0015 * index
-                self.tap(at + offset, level, pan)
+            self.pluck(at + beat * PULSE, note, level * volume, pan)
 
-        response = (
-            (4.00, chord[2], 0.106, -0.08),
-            (4.78, motif[1], 0.076, 0.22),
-            (5.50, chord[-2], 0.087, -0.20),
-            (6.28, motif[3], 0.092, 0.11),
-            (8.00, motif[0] - 12, 0.122, -0.14),
-            (8.50, motif[1], 0.080, 0.23),
-            (9.25, motif[2], 0.105, -0.12),
-            (10.02, motif[3], 0.086, 0.16),
-            (10.75, motif[4], 0.106, -0.06),
-            (12.25, chord[2], 0.091, 0.08),
-            (13.01, chord[-2], 0.081, -0.12),
-        )
-        for beat, note, level, pan in response:
+    def develop(self, at, length, section, index):
+        stops = [beat * PULSE for beat, _ in section.harmony[1:]] + [length]
+        for part, ((beat, chord_name), stop) in enumerate(zip(section.harmony, stops)):
             offset = beat * PULSE
-            if offset < length - 0.39:
-                self.pluck(at + offset, note, level, pan, decay=0.38 if index % 2 else 0.34)
+            start = at + offset
+            root, chord = CHORDS[chord_name]
+            energy = section.energy
+            if index == 5 and part:
+                energy += 0.17
+            if index == len(SECTIONS) - 2 and part:
+                energy -= 0.09
+            self.atmosphere(start, chord, stop - offset + 0.36, 0.045 + 0.016 * energy)
+            self.rhythm(start, stop - offset, root, energy, (index + part) % 3)
+
+            if part == 0:
+                self.signature(start + (0.50 if energy < 0.5 else 0.23), section.motif)
+            else:
+                answer = (
+                    chord[1] + 12,
+                    chord[2] + 12,
+                    chord[-1] + 12,
+                    chord[-2] + 12,
+                    chord[2] + 12,
+                )
+                self.signature(
+                    start + 0.19, answer, spacious=energy < 0.5, level=0.79 + 0.17 * energy
+                )
+
+            response = (
+                (4.00, chord[2], 0.106, -0.08),
+                (4.78, chord[-2] + 12, 0.076, 0.22),
+                (5.50, chord[-1], 0.087, -0.20),
+                (6.28, chord[2] + 12, 0.092, 0.11),
+                (8.00, chord[1], 0.122, -0.14),
+                (8.50, chord[-2], 0.080, 0.23),
+                (9.25, chord[-1] + 12, 0.105, -0.12),
+                (10.02, chord[2] + 12, 0.086, 0.16),
+                (10.75, chord[0] + 12, 0.106, -0.06),
+            )
+            for response_beat, note, volume, pan in response:
+                response_offset = response_beat * PULSE
+                if offset + response_offset < stop - 0.30:
+                    self.pluck(start + response_offset, note, volume * (0.65 + 0.4 * energy), pan)
+            if energy > 0.65:
+                self.accent(start + 3.45 * PULSE, chord[-1] + 12, 0.028)
+                self.accent(start + 7.25 * PULSE, chord[-2] + 12, 0.023)
+
+    def rhythm(self, at, length, root, energy, variation):
+        for bar in range(0, ceil(length / (4 * PULSE))):
+            downbeat = 4 * bar
+            syncopation = (2.5, 2.75, 3.0)[(bar + variation) % 3]
+            if bar and downbeat * PULSE < length - 0.19:
+                self.kick(at + downbeat * PULSE, 0.104 + 0.067 * energy)
+            if energy > 0.5 or bar % 2 == 0:
+                offset = (downbeat + syncopation) * PULSE
+                if offset < length - 0.32:
+                    self.kick(at + offset, 0.075 + 0.068 * energy)
+
+            for beat, note, duration, volume in (
+                (0.11, root, 1.43, 0.108 + 0.082 * energy),
+                (3.13, root + 7 if bar % 2 else root, 0.42, 0.079 + 0.050 * energy),
+            ):
+                offset = (downbeat + beat) * PULSE
+                available = length - offset - 0.13
+                if available > 0.21:
+                    self.bass(at + offset, note, min(duration, available), volume)
+
+            for beat, volume, pan in (
+                (1.03, 0.025, -0.41),
+                (2.55, 0.014, 0.42),
+                (3.53, 0.021, 0.29),
+            ):
+                offset = (downbeat + beat) * PULSE
+                if offset < length - 0.21 and (energy > 0.47 or beat == 1.03):
+                    self.tap(at + offset, volume * (0.45 + energy), pan)
+
+            if energy > 0.7:
+                for beat, pan in ((0.53, 0.47), (1.78, -0.44), (3.03, 0.36)):
+                    offset = (downbeat + beat) * PULSE
+                    if offset < length - 0.20:
+                        self.tap(at + offset, 0.011 + 0.005 * energy, pan)
 
 
 def run_ffmpeg(*args, capture_output=False):

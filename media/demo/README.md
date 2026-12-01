@@ -1,8 +1,10 @@
 # Kogarasu Host product demo
 
-The Remotion project renders a 62-second video at 1920 × 1080 and 30 fps. The
+The Remotion project renders a 2-minute, 25-second video at 1920 × 1080 and 30 fps. The
 screen captures in `public/` show a synthetic Northwind investigation in Kogarasu
-Host 0.16.0. The soundtrack is an original instrumental synthesized by
+Host 0.16.1. The Hayabusa scene uses the public DeepBlueCLI training log pinned in
+the repository's [forensic toolchain manifest](../../config/forensic-toolchain.json).
+The soundtrack is an original instrumental synthesized by
 `score.py`. The Japanese title uses a three-character subset of Noto Serif JP.
 Its SIL Open Font License is included alongside the font.
 
@@ -19,6 +21,13 @@ Render the MP4 and the README cover from this directory.
 npm run render
 npx remotion still src/index.tsx KogarasuPoster out/cover.png
 ffmpeg -i out/cover.png -vf scale=1200:-1 -c:v libwebp -quality 89 ../../docs/assets/host/kogarasu-video-cover.webp
+```
+
+The published MP4 includes chapter markers. Copy them into a render without
+re-encoding the video or audio.
+
+```bash
+ffmpeg -i out/kogarasu-demo.mp4 -i chapters.ffmetadata -map 0 -map_chapters 1 -c copy -movflags +faststart out/kogarasu-demo-with-chapters.mp4
 ```
 
 To regenerate the audio, run `python score.py` with NumPy, SciPy and FFmpeg

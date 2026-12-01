@@ -1,6 +1,6 @@
-# [![Kogarasu Host · 小烏丸 — Watch the 62-second product demo](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.0/kogarasu-demo.mp4)
+# [![Kogarasu Host · 小烏丸 — Watch the 2:25 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4)
 
-[Watch the demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.0/kogarasu-demo.mp4) · [Run Kogarasu](#quick-start) · [What's new in 0.16.0](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.0)
+[Watch the demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4) · [Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
 
 [![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
 [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
@@ -95,10 +95,10 @@ for the Compose configuration, mounts and release tags.
 4. **Track and report.** Record actions, owners, machines and accounts. View actions in
    the current case, across the same client or across the library. Export the incident
    intake form (DOCX), six-sheet follow-up workbook (XLSX), or editable investigation
-   report (DOCX). For a read-only deliverable, generate an investigation or client
-   report as HTML or PDF. In **Investigation log → Hypotheses…**, link observations
-   for and against a question and track pending checks. For client reports, preview
-   selected values masked or pseudonymized before exporting.
+   report (DOCX). Open **Case → Reports → Client report drafts** to start with a report
+   filled from the case, edit it and resume later. Preview the saved draft and export
+   it as HTML, Word or PDF. In **Investigation log → Hypotheses…**, link observations
+   for and against a question and track pending checks.
 5. **Close or hand off the case.** **Close case** leaves the case available in the library.
    For handoff, export a portable case with verified hashes. To remove a case,
    **Quick erase** deletes its files. The DoD modes overwrite
@@ -208,38 +208,32 @@ can browse accessible `$Extend` entries and preview or collect `$UsnJrnl:$J`.
 
 ## Document templates and local inference
 
-The Office exports include layouts based on the French reference documents. Mount your
-organization's templates privately and set the matching path inside the container.
+Client report drafts include the case scope, findings, timeline, tagged observations,
+actions and evidence references. Use the report outline to move among sections and
+edit the text and tables. Drafts are stored with the case and reopened from the same
+menu. Choose the export format and a template when the document is ready to share.
 
-| Export | Environment variable |
+Kogarasu has built-in generic layouts for reports, incident intake, tracking and
+destruction certificates. Use **Import a template** in the export screen to apply
+a local Office template to that export.
+
+| Export | Template |
 | --- | --- |
-| Follow-up workbook with the six expected sheets | `FIREBLADE_TRACKING_TEMPLATE` |
-| Investigation report | `FIREBLADE_REPORT_TEMPLATE` |
-| Incident intake form | `FIREBLADE_IR_TEMPLATE` |
-| Destruction certificate | `FIREBLADE_DESTRUCTION_TEMPLATE` |
+| Client or investigation report in Word or PDF | DOCX |
+| Incident intake form | DOCX |
+| Follow-up workbook | XLSX |
+| Destruction certificate | DOCX |
 
-In **Case → Reports → Client report**, choose English or French, preview the report,
-then generate HTML, Word or PDF. The report follows the investigation model's cover,
-contents, nine chapters and annexes. The incident intake, tagged observations and their
-source rows, fingerprints, findings, declared scope and recorded actions supply the facts.
-Fields awaiting evidence or an analyst's assessment are marked in the chosen language.
-The Word report in **Investigation log** also respects its tag and false-positive filters.
+The scanner reads layout and recognizable fields from blank or previously filled
+templates. Kogarasu writes the current case data and leaves unknown case facts
+marked for verification. HTML reports use a browser layout. The selected Word
+layout applies to the Word export and its LibreOffice-rendered PDF.
 
-Use the blank six-sheet workbook and the editable Word masters for template mounts.
-For example, mount your private template folder read-only at `/templates` in the
-Host container and set `FIREBLADE_REPORT_TEMPLATE=/templates/investigation.docx`.
-The reference investigation master supplies its cover artwork, Word styles, table layouts
-and section headers and footers. Host renders PDF with LibreOffice Writer from the same
-reviewed Word content. Install Writer when running Host directly on Linux. HTML uses
-the same case content in a browser layout. The destruction master supplies its five
-form tables. The file journal, hashes where recorded, and photos follow as annexes.
-When masking is enabled, Word and PDF use a neutral layout so private letterhead,
-images, links and metadata from an organization’s template cannot reappear in the export.
-
-With one container per case, configure the report, intake and workbook inside each case
-container, for example in a private case image based on the Host image. Configure
-`FIREBLADE_DESTRUCTION_TEMPLATE` and its read-only mount on the driver, which writes
-the certificate outside the erased volume. Use organization-approved letterhead.
+Imported templates are stored inside the local case and excluded from portable
+case archives. Choose **Use generic** to export with the built-in layout. Masked
+reports protect the reviewed values and use neutral headers and footers.
+Install LibreOffice Writer when running Host directly on Linux. The Host Docker
+image includes it.
 
 The optional **Suggest rewrite** command sends the selected draft to an explicitly
 configured private OpenAI-compatible inference service. Set `FIREBLADE_REWRITE_URL`

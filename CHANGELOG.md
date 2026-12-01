@@ -7,7 +7,10 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
-## [0.16.0] — 2026-12-01
+## [0.16.1] — 2026-12-01
+
+- Start a prefilled client report draft from the case. Edit sections and tables in
+  Kogarasu, save your work, reopen it later, and export in HTML, Word or PDF.
 
 - Arrange the artifact tree, row details and timeline around the analysis grid.
   Choose from 24 named themes and scroll large grids vertically and horizontally.
@@ -21,8 +24,10 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Import password-protected ZIPs, including nested archives with traditional ZIP
   encryption or AES. Follow import progress through collection and merge stages.
 - Preview English or French client reports and export HTML, Word or PDF. Use
-  private Word masters for investigation reports and destruction certificates.
-  Follow erasure progress through certificate generation.
+  generic export layouts or upload local DOCX templates for investigation reports,
+  incident intake forms and destruction certificates, and XLSX templates for
+  follow-up workbooks. Use the template layout and fields with current case data.
+- Follow erasure progress through certificate generation.
 
 ## [0.15.6] — 2026-12-01
 
@@ -465,8 +470,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.0...HEAD
-[0.16.0]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.6...v0.16.0
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.6...v0.16.1
 [0.15.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.5...v0.15.6
 [0.15.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.4...v0.15.5
 [0.15.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.0...v0.15.1

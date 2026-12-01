@@ -3,7 +3,7 @@ import type {CSSProperties, ReactNode} from 'react';
 import {AbsoluteFill, Easing, Img, interpolate, Sequence, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 
 export const fps = 30;
-export const duration = 62;
+export const duration = 145;
 
 type Shot = {
   source: string;
@@ -15,12 +15,14 @@ type Shot = {
   target: [number, number];
   zoom?: number;
   after?: string;
+  afterDetail?: string;
+  caseLabel?: string;
 };
 
 const intake: Shot = {
   source: 'import-preview.png', after: 'import.png', section: 'Evidence intake', title: ['Open the', 'collection.'],
   description: 'Bring Windows artifacts, Linux logs, disk images and tabular exports into a local case.',
-  detail: 'Nested and password-protected ZIPs', focus: [54, 51], target: [72.5, 67], zoom: 1.20,
+  detail: 'Preview before importing', afterDetail: 'Unlock nested, password-protected ZIPs', focus: [54, 51], target: [72.5, 67], zoom: 1.20,
 };
 const tags: Shot = {
   source: 'grid.png', section: 'Analyses', title: ['Mark what', 'matters.'],
@@ -30,7 +32,13 @@ const tags: Shot = {
 const timeline: Shot = {
   source: 'timeline.png', after: 'timeline-source.png', section: 'Timeline', title: ['Find the', 'sequence.'],
   description: 'Click a bar to explore its events. Open an event to return to the exact source record.',
-  detail: 'Raw timestamp, timezone and UTC', focus: [44, 37], target: [33, 38],
+  detail: 'Compare raw timestamps, source timezones and UTC', afterDetail: 'Open the record and inspect its original values', focus: [44, 37], target: [33, 38],
+};
+const detections: Shot = {
+  source: 'hayabusa.png', after: 'hayabusa-detail.png', section: 'Hayabusa', title: ['Triage', 'detections.'],
+  description: 'Scan Windows event logs with Hayabusa. Review severity, affected hosts and the records behind a detection.',
+  detail: 'Review grouped findings', afterDetail: 'Check the evidence before escalating', focus: [38, 29], target: [21, 22],
+  caseLabel: 'Public training EVTX · DeepBlueCLI',
 };
 const graph: Shot = {
   source: 'graph.png', section: 'Tagged evidence', title: ['Connect', 'the records.'],
@@ -40,12 +48,27 @@ const graph: Shot = {
 const layout: Shot = {
   source: 'layout.png', after: 'layout-split.png', section: 'Workspace', title: ['Follow the', 'same evidence.'],
   description: 'Split or reassemble one artifact family. Bookmarks, tags and source references follow the records.',
-  detail: 'Dock the timeline beside Analyses', focus: [77, 42], target: [65, 56],
+  detail: 'Inspect the contributing source files', afterDetail: 'Return to one grid when the review is done', focus: [77, 42], target: [65, 56],
+};
+const themes: Shot = {
+  source: 'themes.png', after: 'timeline-docked.png', section: 'Workspace settings', title: ['Make the', 'view yours.'],
+  description: 'Move the tree and row details, choose from 24 themes, and dock the timeline beside your grid.',
+  detail: 'Choose a theme and adjust the panels', afterDetail: 'Compare events and source rows side by side', focus: [50, 49], target: [49, 51],
 };
 const reports: Shot = {
-  source: 'report.png', section: 'Reporting', title: ['Share what', 'you can prove.'],
-  description: 'Review a client report, mask sensitive values and export it as Word, PDF or HTML.',
-  detail: 'English and French report exports', focus: [50, 44], target: [50, 53],
+  source: 'report.png', after: 'template-import.png', section: 'Reporting', title: ['Share what', 'you can prove.'],
+  description: 'Preview a client report, mask sensitive values and export it as Word, PDF or HTML.',
+  detail: 'Generic layouts are ready to use', afterDetail: 'Import your own Office template from the export screen', focus: [50, 44], target: [50, 53],
+};
+const draft: Shot = {
+  source: 'report-draft.png', after: 'report-draft-saved.png', section: 'Client report drafts', title: ['Write here.', 'Finish later.'],
+  description: 'Start with the case evidence already on the page. Edit sections, format text, and work directly in the tables.',
+  detail: 'Start from a prefilled document', afterDetail: 'Save, reopen or export the same draft', focus: [51, 17], target: [81, 8],
+};
+const handoff: Shot = {
+  source: 'handoff-actions.png', after: 'handoff.png', section: 'Case handoff', title: ['Carry the', 'case forward.'],
+  description: 'Track decisions and follow-up actions. Create a portable case with analysis context and verified source hashes.',
+  detail: 'Keep owners, status and evidence together', afterDetail: 'Hand off a portable case archive', focus: [51, 40], target: [29, 34],
 };
 
 const clamp = {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'} as const;
@@ -117,8 +140,8 @@ export function Poster() {
         <div style={{color: color.ivory, font: '600 33px/1.2 var(--body)', maxWidth: 705, marginBottom: 52}}>
           Follow the evidence from first import to final report.
         </div>
-        <Action>Watch the 62-second demo</Action>
-        <Label style={{marginTop: 40, fontSize: 18, color: color.paper}}>Host v0.16.0</Label>
+        <Action>Watch the 2:25 walkthrough</Action>
+        <Label style={{marginTop: 40, fontSize: 18, color: color.paper}}>Host v0.16.1</Label>
       </div>
     </AbsoluteFill>
   );
@@ -173,13 +196,13 @@ function Walkthrough({shot, seconds, chapter}: {shot: Shot; seconds: number; cha
         <div style={{width: 14, height: 14, background: color.red, borderRadius: '50%'}} />
         <Label style={{fontSize: 18}}>Kogarasu Host</Label>
       </div>
-      <Label style={{position: 'absolute', right: 104, top: 91, color: color.paper, fontSize: 17}}>Synthetic investigation · Northwind</Label>
+      <Label style={{position: 'absolute', right: 104, top: 91, color: color.paper, fontSize: 17}}>{shot.caseLabel ?? 'Synthetic investigation · Northwind'}</Label>
       <div style={{position: 'absolute', left: 103, top: 297, width: 429, opacity: enter, translate: `0 ${(1 - enter) * 28}px`}}>
         <Label style={{color: color.red, fontSize: 21}}>{shot.section}</Label>
         <div style={{font: '800 84px/.88 var(--display)', letterSpacing: '-.019em', margin: '23px 0 30px'}}>{shot.title[0]}<br />{shot.title[1]}</div>
         <div style={{color: color.paper, fontSize: 29, lineHeight: 1.29}}>{shot.description}</div>
         <div style={{background: '#fb795f72', width: 51, height: 2, margin: '32px 0 21px'}} />
-        <div style={{color: color.ivory, font: '500 18px/1.45 var(--mono)'}}>{shot.detail}</div>
+        <div style={{color: color.ivory, font: '500 18px/1.45 var(--mono)'}}>{after >= .5 ? shot.afterDetail ?? shot.detail : shot.detail}</div>
       </div>
       <div style={{
         position: 'absolute', left: 565, top: 149, width: 1252, height: 750, overflow: 'hidden',
@@ -207,7 +230,7 @@ function Walkthrough({shot, seconds, chapter}: {shot: Shot; seconds: number; cha
         </div>
       </div>
       <div style={{position: 'absolute', left: 105, right: 105, bottom: 87, display: 'flex', gap: 7}}>
-        {Array.from({length: 6}, (_, i) => <span key={i} style={{width: 41, height: 3, background: i < chapter ? color.red : '#aaa2b344'}} />)}
+        {Array.from({length: 10}, (_, i) => <span key={i} style={{width: 41, height: 3, background: i < chapter ? color.red : '#aaa2b344'}} />)}
       </div>
     </Stage>
   );
@@ -224,7 +247,7 @@ function Outro() {
         <Stage accent="#4b272b">
           <Emblem size={676} style={{right: 167, top: 195, opacity: enter, scale: .95 + enter * .05}} />
           <div style={{position: 'absolute', left: 133, top: 218, opacity: enter}}>
-            <Label style={{color: color.red}}>Kogarasu Host 0.16.0</Label>
+            <Label style={{color: color.red}}>Kogarasu Host 0.16.1</Label>
             <div style={{font: '800 116px/.9 var(--display)', margin: '25px 0 36px'}}>
               Local by design.<br />Traceable by default.
             </div>
@@ -246,14 +269,18 @@ export function Demo() {
   return (
     <AbsoluteFill style={{background: color.ink}}>
       <Audio src={staticFile('score.mp3')} />
-      <Sequence durationInFrames={5.5 * fps} premountFor={fps}><Intro /></Sequence>
-      <Sequence from={5.5 * fps} durationInFrames={8.5 * fps} premountFor={fps}><Walkthrough shot={intake} seconds={8.5} chapter={1} /></Sequence>
-      <Sequence from={14 * fps} durationInFrames={9 * fps} premountFor={fps}><Walkthrough shot={tags} seconds={9} chapter={2} /></Sequence>
-      <Sequence from={23 * fps} durationInFrames={9 * fps} premountFor={fps}><Walkthrough shot={timeline} seconds={9} chapter={3} /></Sequence>
-      <Sequence from={32 * fps} durationInFrames={8 * fps} premountFor={fps}><Walkthrough shot={graph} seconds={8} chapter={4} /></Sequence>
-      <Sequence from={40 * fps} durationInFrames={8 * fps} premountFor={fps}><Walkthrough shot={layout} seconds={8} chapter={5} /></Sequence>
-      <Sequence from={48 * fps} durationInFrames={8 * fps} premountFor={fps}><Walkthrough shot={reports} seconds={8} chapter={6} /></Sequence>
-      <Sequence from={56 * fps} durationInFrames={6 * fps} premountFor={fps}><Outro /></Sequence>
+      <Sequence durationInFrames={7 * fps} premountFor={fps}><Intro /></Sequence>
+      <Sequence from={7 * fps} durationInFrames={11 * fps} premountFor={fps}><Walkthrough shot={intake} seconds={11} chapter={1} /></Sequence>
+      <Sequence from={18 * fps} durationInFrames={12 * fps} premountFor={fps}><Walkthrough shot={tags} seconds={12} chapter={2} /></Sequence>
+      <Sequence from={30 * fps} durationInFrames={14 * fps} premountFor={fps}><Walkthrough shot={timeline} seconds={14} chapter={3} /></Sequence>
+      <Sequence from={44 * fps} durationInFrames={13 * fps} premountFor={fps}><Walkthrough shot={detections} seconds={13} chapter={4} /></Sequence>
+      <Sequence from={57 * fps} durationInFrames={14 * fps} premountFor={fps}><Walkthrough shot={graph} seconds={14} chapter={5} /></Sequence>
+      <Sequence from={71 * fps} durationInFrames={13 * fps} premountFor={fps}><Walkthrough shot={layout} seconds={13} chapter={6} /></Sequence>
+      <Sequence from={84 * fps} durationInFrames={12 * fps} premountFor={fps}><Walkthrough shot={themes} seconds={12} chapter={7} /></Sequence>
+      <Sequence from={96 * fps} durationInFrames={16 * fps} premountFor={fps}><Walkthrough shot={reports} seconds={16} chapter={8} /></Sequence>
+      <Sequence from={112 * fps} durationInFrames={17 * fps} premountFor={fps}><Walkthrough shot={draft} seconds={17} chapter={9} /></Sequence>
+      <Sequence from={129 * fps} durationInFrames={10 * fps} premountFor={fps}><Walkthrough shot={handoff} seconds={10} chapter={10} /></Sequence>
+      <Sequence from={139 * fps} durationInFrames={6 * fps} premountFor={fps}><Outro /></Sequence>
     </AbsoluteFill>
   );
 }
