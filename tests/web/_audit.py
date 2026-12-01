@@ -26,12 +26,13 @@ def standard_csv():
     return "\n".join(lines) + "\n"
 
 
-def command(page, act):
+def command(page, act, *, menu=None):
     """Press a command in its menu, with the mouse."""
-    menu = page.evaluate(
-        f"document.querySelector('.menu [data-act=\"{act}\"]').closest('.menu').dataset.for"
-    )
-    page.click(f'.menubar .m[data-menu="{menu}"]')
+    if menu is None:
+        menu = page.evaluate(
+            f"document.querySelector('.menu [data-act=\"{act}\"]').closest('.menu').dataset.for"
+        )
+    page.click(f'[data-menu="{menu}"]')
     page.click(f'.menu.show [data-act="{act}"]')
 
 

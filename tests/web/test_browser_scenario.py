@@ -12,6 +12,7 @@ import re
 
 import httpx
 import pytest
+from _audit import command
 from _browser import browser_page, serving  # noqa: E402
 
 from fireblade.core.investigations import InvestigationLibrary
@@ -140,7 +141,8 @@ def test_bookmarking_a_row_makes_it_the_only_row_of_the_bookmark_view(page):
 
 def test_grouping_by_a_column_lists_its_values_and_drills_down(page):
     _open(page, "access.log")
-    page.click('.groupbar [data-act="group-column"]')
+    page.click("#grid-tools")
+    page.click('.menu.show [data-act="group-column"]')
     page.wait_for_selector("#group-modal.show")
     page.locator("#group-levels").get_by_role("checkbox", name="Status", exact=True).check()
     page.click('#group-modal [data-act="group-apply"]')
@@ -151,7 +153,7 @@ def test_grouping_by_a_column_lists_its_values_and_drills_down(page):
 
 
 def test_an_indicator_hunt_reports_its_matches(page):
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", "203.0.113.7\nnot-in-the-logs.example")
     page.check("#ioc-all")
     page.click("#ioc-scan")
@@ -162,7 +164,7 @@ def test_an_indicator_hunt_reports_its_matches(page):
 
 
 def test_the_timeline_dates_the_access_log_and_leaves_the_year_less_log_undated(page):
-    page.click('.tabs .tab:text-is("Timeline & correlations")')
+    page.click("#tab-timeline")
     page.click("#timeline-build")
     page.wait_for_function(
         "document.getElementById('timeline-info').innerText.includes('dated')", timeout=30000

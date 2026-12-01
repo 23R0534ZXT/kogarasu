@@ -7,6 +7,16 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.15.5] — 2026-12-01
+
+- Use the **Case** menu to save, resume, refresh or close a case. The compact
+  toolbar keeps **Back**, the case picker and **Import evidence** within reach.
+- Open **Cases** and **Imports** together, move between **Analyses** and **Timeline**,
+  and use **Findings** to switch between IOC hunting, Hayabusa and the attack graph.
+- Set the analysis layout, group records, hide empty columns or jump to a
+  result from the controls beside the open analysis. The command palette can
+  still find the grid commands.
+
 ## [0.15.4] — 2026-11-30
 
 - Enter custom observation tags from an analysis row and reuse tags already saved in the case.

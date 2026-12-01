@@ -155,7 +155,7 @@ def test_ioc_details_page_and_limit_are_observable(server):
         "Time,IP\n" + "".join("2026-11-01T12:00:00Z,192.0.2.1\n" for i in range(950)),
     )
     with browser_page(server[0], "IOC pagination contract") as opened:
-        opened.click('[data-tab="ioc"]')
+        command(opened, "show-ioc", menu="findings")
         opened.fill("#ioc-input", "192.0.2.1")
         opened.fill("#ioc-limit", "950")
         opened.click("#ioc-scan")

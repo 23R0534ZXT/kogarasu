@@ -22,11 +22,13 @@ def test_jump_to_sorted_rows_and_open_a_copied_link_after_relayout(server):
         sort.click()
         sort.click()
         page.wait_for_function("state.descending && rowsRequest === null")
+        page.click("#grid-tools")
         page.click("#grid-go-to")
         page.fill("#grid-go-value", "205")
         page.click("#grid-go-submit")
         page.wait_for_function("state.offset === 200 && state.selected === 66")
         page.click("#grid-scroll-mode")
+        page.click("#grid-tools")
         page.click("#grid-go-to")
         page.select_option("#grid-go-mode", "event")
         assert page.locator("#grid-go-column").input_value() == "0"

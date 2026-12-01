@@ -1,3 +1,13 @@
+# Kogarasu 0.15.5 — Workspace and command menus
+
+- Use the **Case** menu to save, resume, refresh or close a case. The compact
+  toolbar keeps **Back**, the case picker and **Import evidence** within reach.
+- Open **Cases** and **Imports** together, move between **Analyses** and **Timeline**,
+  and use **Findings** to switch between IOC hunting, Hayabusa and the attack graph.
+- Set the analysis layout, group records, hide empty columns or jump to a
+  result from the controls beside the open analysis. The command palette can
+  still find the grid commands.
+
 # Kogarasu 0.15.4 — Tagged evidence graph
 
 Right-click an analysis row and choose **Tag this row…** to enter your own tags or

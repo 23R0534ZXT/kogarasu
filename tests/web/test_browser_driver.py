@@ -18,6 +18,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from _audit import command
 from _browser import serving  # noqa: E402
 
 pytest.importorskip("playwright.sync_api")
@@ -166,7 +167,7 @@ def test_the_page_under_the_prefix_opens_its_case_and_reads_its_evidence(page, d
     page.wait_for_selector("#casecombo-label:has-text('Container case')", timeout=20000)
     # An import by server path, the way the Host reads a case's own evidence folder.
     _import_evidence(base, _live, identifier)
-    page.click('button[data-act="refresh-cases"], .tb[data-act="refresh-cases"]')
+    command(page, "refresh-cases")
     page.click('.tabs .tab:text-is("Analyses")')
     page.wait_for_selector("#body tr[data-row]", timeout=20000)
     assert not page.failed, page.failed
@@ -237,7 +238,7 @@ def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certi
         ):
             page.keyboard.press("Alt+ArrowLeft")
     else:
-        page.locator('.toolbar [data-act="refresh-cases"]').click()
+        command(page, "refresh-cases")
         expect(page).to_have_url(base + "/")
         expect(page.get_by_role("heading", name="Case library")).to_be_visible()
     assert not page.failed, page.failed

@@ -1,13 +1,13 @@
 """The IOC hunt, as the desktop's panel runs it: the core's hunt, its counters, its pages, its export."""
 
 import pytest
-from _audit import command  # noqa: F401 - the audit's menu helper keeps the hook of the other tests
+from _audit import command
 from conftest import make_case
 
 
 @pytest.fixture()
 def hunted(page):
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", "10.0.0.1\n10[.]0[.]0[.]2\nhxxp://nowhere[.]example/x\nalice")
     page.click("#ioc-scan")
     page.wait_for_function("iocState.list.length > 0", timeout=60000)
@@ -32,13 +32,13 @@ def test_opening_a_different_case_clears_ioc_results_and_history(hunted, server)
     page = hunted
     other = make_case(server, "Case without IOC hunts")
     assert page.locator("#ioc-rows tr[data-hit]").count() > 0
-    page.locator('.toolbar [data-act="refresh-cases"]').click()
+    command(page, "refresh-cases")
     page.locator('[data-tab="cases"]').click()
     page.locator('#cases-body tr:has(td:text-is("Case without IOC hunts")) td').first.dblclick()
     page.wait_for_function(
         "document.getElementById('casecombo-label').textContent === 'Case without IOC hunts'"
     )
-    page.locator('[data-tab="ioc"]').click()
+    command(page, "show-ioc", menu="findings")
     assert page.locator("#ioc-input").input_value() == ""
     assert page.locator("#ioc-rows tr[data-hit]").count() == 0
     with page.expect_response(f"**/api/cases/{other}/hunts") as history:
@@ -67,7 +67,7 @@ def test_choosing_an_indicator_shows_only_its_details_and_all_iocs_shows_them_ag
 
 
 def test_details_come_in_pages_of_250(page):
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     page.fill("#ioc-input", "10.0.0.1\n10.0.0.2\n10.0.0.3")
     page.click("#ioc-scan")
     page.wait_for_function("iocState.list.length > 0", timeout=60000)
@@ -104,7 +104,7 @@ def test_the_hunt_exports_in_english_with_the_desktops_columns(hunted, tmp_path)
 
 
 def test_importing_a_list_fills_the_box_and_hunts_nothing(page, tmp_path):
-    page.click('.tabs .tab:text-is("IOC hunting")')
+    command(page, "show-ioc", menu="findings")
     source = tmp_path / "list.csv"
     source.write_text("type,value,label\nip,10.0.0.3,jump host\nip,not-an-address,bad\n")
     page.set_input_files("#ioc-file", str(source))

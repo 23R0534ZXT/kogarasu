@@ -1,6 +1,7 @@
 """The new investigation commands are reachable through the regular Host UI."""
 
 import pytest
+from _audit import command
 
 
 def test_tag_a_grid_row_and_download_the_follow_up(page):
@@ -41,7 +42,7 @@ def test_graph_of_tagged_rows_reuses_case_tags_and_opens_the_source(page):
         page.get_by_role("button", name="Save observation").click()
         page.locator("#tracking-modal").wait_for(state="hidden")
 
-    page.get_by_role("tab", name="Attack graph").click()
+    command(page, "show-graph", menu="findings")
     page.get_by_label("Graph scope").select_option("tagged")
     cards = page.locator("#graph-nodes .gnode")
     cards.get_by_text("Second tagged event", exact=True).wait_for()
@@ -162,6 +163,7 @@ def test_process_links_open_source_records(server):
         page.get_by_text("Correlate process, network and file records").click()
         page.get_by_role("button", name="Network connection", exact=False).click()
         page.locator("#scenario-edges .gline").get_by_text("192.0.2.4", exact=True).wait_for()
+        page.click("#tab-analyses")
         page.select_option("#import-layout", "combined")
         page.wait_for_function(
             "document.getElementById('status').innerText.match(/Layout changed|Already laid out/)",
@@ -202,7 +204,7 @@ def test_rewrite_suggestion_is_reviewed_before_replacing_the_description(page):
     assert original.input_value() == "The revised note"
     page.get_by_role("button", name="Save observation").click()
     page.locator("#tracking-modal").wait_for(state="hidden")
-    page.get_by_role("tab", name="Attack graph").click()
+    command(page, "show-graph", menu="findings")
     page.get_by_role("button", name="Tagged connections").click()
     page.locator("#tracking-rows").get_by_role("button", name="The revised note").click()
     assert original.input_value() == "The revised note"

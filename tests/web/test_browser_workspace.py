@@ -118,7 +118,7 @@ def test_a_note_on_one_cell_is_added_edited_and_removed(page):
     assert page.locator("#body td.noted").count() == 0
 
 
-def test_the_details_button_of_the_pager_hides_and_shows_the_panel(page):
+def test_the_details_button_hides_and_shows_the_panel(page):
     assert page.is_visible("#details")
     page.click("#details-toggle")
     page.wait_for_function("document.querySelector('#details').offsetParent === null")
@@ -126,10 +126,11 @@ def test_the_details_button_of_the_pager_hides_and_shows_the_panel(page):
     page.wait_for_function("document.querySelector('#details').offsetParent !== null")
 
 
-def test_more_opens_the_view_menu(page):
-    page.click('[data-act="open-view-menu"]')
-    page.wait_for_selector('.menu.show[data-for="view"]')
-    assert page.locator('.menu.show[data-for="view"] [data-act]').count() > 10
+def test_grid_menu_opens_grid_preferences(page):
+    page.click("#grid-tools")
+    menu = page.locator('.menu.show[data-for="grid"]')
+    menu.get_by_role("button", name="Grid preferences…").click()
+    assert page.locator("#columns-modal.show").is_visible()
 
 
 # -- the tree and the analyses ------------------------------------------------------------------
@@ -214,6 +215,33 @@ def test_a_closed_analysis_is_kept_in_the_case_and_opens_again(page, server):
     assert name in _nodes(page)
 
 
+def test_a_long_analysis_name_does_not_cover_its_close_button(server):
+    base = server[0]
+    name = "Close analysis in a narrow workspace"
+    identifier = make_case(server, name, "Id,Host\n1,PC01\n")
+    filename = "moderately-long-source-events.csv"
+    uploaded = httpx.post(
+        f"{base}/api/cases/{identifier}/upload",
+        params={"organization": "files"},
+        files={"file": (filename, b"Id,Host\n2,PC02\n", "text/csv")},
+    )
+    uploaded.raise_for_status()
+    with browser_page(base, name) as page:
+        page.locator("#tree .node").get_by_text(filename, exact=True).click()
+        page.locator("#pane-tabs .ptab.active").get_by_text(filename, exact=True).wait_for()
+        page.set_viewport_size({"width": 500, "height": 700})
+        button = page.get_by_role("button", name="Close analysis", exact=True)
+        assert button.count() == 1
+        assert button.evaluate("""el => {
+            const box = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        }""")
+        with page.expect_response(lambda response: response.request.method == "DELETE") as closed:
+            button.click()
+        assert closed.value.ok
+        page.locator("#pane-tabs .ptab.active").get_by_text("events.csv", exact=True).wait_for()
+
+
 def test_closing_the_case_leaves_no_case_open(page):
     command(page, "close-case")
     page.wait_for_function(
@@ -225,8 +253,8 @@ def test_closing_the_case_leaves_no_case_open(page):
     assert page.get_by_role("tabpanel", name="Cases").is_visible()
 
 
-def test_the_toolbar_closes_the_case_too(page):
-    page.click('.toolbar .tb:text-is("Close case")')
+def test_the_case_menu_closes_the_case(page):
+    command(page, "close-case")
     page.wait_for_function(
         "document.getElementById('casecombo-label').innerText === 'No case open'"
     )
@@ -236,7 +264,7 @@ def test_the_toolbar_closes_the_case_too(page):
 
 
 def test_the_display_settings_change_the_density_and_the_palette(page):
-    page.click('.toolbar .tb[data-act="display-settings"]')
+    command(page, "display-settings")
     page.wait_for_selector("#settings-modal.show")
     assert page.locator("#row-height").count() == 0, (
         "the row height has one window: View > Row height"

@@ -29,7 +29,7 @@ def test_preferences_keeps_runtime_and_profiles_readable(page):
 
 
 def test_workspace_exposes_colour_editing_only_for_custom_palette(page):
-    page.get_by_role("button", name="Workspace…", exact=True).first.click()
+    command(page, "display-settings")
     dialog = page.get_by_role("dialog", name="Display settings", exact=True)
     palette = dialog.get_by_label("Palette", exact=True)
     colours = dialog.locator("#palette-colours")
@@ -46,26 +46,25 @@ def test_workspace_exposes_colour_editing_only_for_custom_palette(page):
 
 
 def test_custom_palette_keeps_dark_surfaces_after_reload(page):
-    workspace = page.get_by_role("button", name="Workspace…", exact=True).first
     dialog = page.get_by_role("dialog", name="Display settings", exact=True)
     palette = dialog.get_by_label("Palette", exact=True)
 
     def surfaces():
-        return page.locator("#tab-hayabusa, #settings-modal h3, #palette-theme").evaluate_all(
+        return page.locator("#tab-findings, #settings-modal h3, #palette-theme").evaluate_all(
             """elements => elements.map(element => {
                 const style = getComputedStyle(element);
                 return [style.color, style.backgroundColor];
             })"""
         )
 
-    workspace.click()
+    command(page, "display-settings")
     palette.select_option("dark")
     dark_surfaces = surfaces()
     palette.select_option("custom")
     assert surfaces() == dark_surfaces
 
     page.reload()
-    workspace.click()
+    command(page, "display-settings")
     assert palette.input_value() == "custom"
     assert surfaces() == dark_surfaces
 

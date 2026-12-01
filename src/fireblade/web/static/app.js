@@ -369,16 +369,25 @@ function paletteEntries() {
     }
   }
   for (const tab of workspaceTabs()) {
-    add("view-" + tab.dataset.tab, tab, "Show " + tab.textContent, "Workspace");
+    if (tab.id === "tab-findings") continue;
+    add("view-" + tab.dataset.tab, tab, "Show " + (tab.getAttribute("aria-label") || tab.textContent), "Workspace");
   }
-  for (const item of document.querySelectorAll(".menubar .menu [data-act]")) {
-    if (item.hidden || item.matches(".disabled, [aria-disabled=true]") || item.dataset.act === "palette") continue;
-    const key = item.dataset.act;
-    const shortcut = item.querySelector(".key")?.textContent || "";
-    const label = shortcut ? item.textContent.slice(0, -shortcut.length) : item.textContent;
-    const menu = item.closest("[data-for]").dataset.for;
-    const menuLabel = document.querySelector(`.menubar [data-menu="${menu}"]`).textContent.trim();
-    add(views[key] ? "view-" + views[key] : key, item, label, menuLabel, shortcut);
+  for (const item of document.querySelectorAll("[data-finding-view]")) {
+    add("view-" + item.dataset.findingView, item, "Show " + item.textContent, "Workspace");
+  }
+  const menus = [...document.querySelectorAll(".menubar .menu")];
+  const grid = $("grid-tools");
+  if (!grid.disabled && grid.getClientRects().length) menus.push($("grid-menu"));
+  for (const menu of menus) {
+    const trigger = document.querySelector(`[data-menu="${menu.dataset.for}"]`);
+    const context = (trigger.getAttribute("aria-label") || trigger.textContent).trim();
+    for (const item of menuItems(menu)) {
+      if (!item.hasAttribute("data-act") || item.matches("[aria-disabled=true]") || item.dataset.act === "palette") continue;
+      const key = item.dataset.act;
+      const shortcut = item.querySelector(".key")?.textContent || "";
+      const label = shortcut ? item.textContent.slice(0, -shortcut.length) : item.textContent;
+      add(views[key] ? "view-" + views[key] : key, item, label, context, shortcut);
+    }
   }
   for (const node of document.querySelectorAll(".app button[data-act], .app button[id]")) {
     if (node.disabled || node.closest(".modal, .menu, #doctabs") || !node.getClientRects().length) continue;
@@ -2163,7 +2172,9 @@ function applyExpression() {
 /* A row height is a reading comfort, not case data: it lives in the browser. */
 function toggleDetails() {
   const box = $("details");
-  box.style.display = box.style.display === "none" ? "" : "none";
+  const show = box.style.display === "none";
+  box.style.display = show ? "" : "none";
+  $("details-toggle").setAttribute("aria-expanded", String(show));
 }
 
 /* The desktop's RowHeightDialog: two behaviours and three heights, each one kept as
@@ -6953,8 +6964,10 @@ function renderPaneTabs() {
   if (!state.openCase) { $("pane-tabs").innerHTML = ""; return; }
   const current = currentAnalysis();
   $("pane-tabs").innerHTML = current
-    ? `<div class="ptab active" title="${escapeHtml(current.label)}">${escapeHtml(current.label)}
-         <span class="ptab-close" id="close-analysis" title="Close this analysis — the file stays in the case">✕</span></div>`
+    ? `<div class="ptab active ptab-with-close" title="${escapeHtml(current.label)}">
+         <span class="ptab-label">${escapeHtml(current.label)}</span>
+         <button type="button" class="ptab-close" id="close-analysis" aria-label="Close analysis"
+           title="Close this analysis — the file stays in the case">✕</button></div>`
     : '<div class="ptab active">No analysis</div>';
   if (current) renderGridPreferences(current);
 }
@@ -7802,9 +7815,15 @@ function moveWorkspaceTab(event, tabs = workspaceTabs()) {
 
 function showTab(name) {
   const tabs = workspaceTabs();
-  const selected = tabs.find(tab => tab.dataset.tab === name);
+  const findings = $("tab-findings");
+  const choices = [...$("findings-menu").querySelectorAll("[data-finding-view]")];
+  const choice = choices.find(item => item.dataset.findingView === name);
+  const selected = choice ? findings : tabs.find(tab => tab !== findings && tab.dataset.tab === name);
   if (!selected) return;
-  if (!selected.classList.contains("active")) rememberReviewPlace();
+  if ($("doctabs").querySelector(".tab.active")?.dataset.tab !== name) rememberReviewPlace();
+  findings.dataset.tab = choice ? name : "findings";
+  $("findings-label").textContent = choice ? choice.textContent : "Findings";
+  if (choice) findings.setAttribute("aria-controls", choice.getAttribute("aria-controls"));
   const status = $("status");
   if (status.dataset.view && status.dataset.view !== name) {
     status.textContent = status.title = "";
@@ -7812,7 +7831,7 @@ function showTab(name) {
     status.classList.remove("err");
   }
   const focused = document.activeElement;
-  $("pane-tabs").hidden = name !== "analyses";
+  $("analysis-bar").hidden = name !== "analyses";
   const previousPanel = focused?.closest('[role="tabpanel"]');
   tabChosen = true;
   for (const tab of tabs) {
@@ -7820,7 +7839,11 @@ function showTab(name) {
     tab.classList.toggle("active", active);
     tab.setAttribute("aria-selected", String(active));
     tab.tabIndex = active ? 0 : -1;
-    $(tab.getAttribute("aria-controls")).style.display = active ? "flex" : "none";
+    if (tab !== findings) $(tab.getAttribute("aria-controls")).style.display = active ? "flex" : "none";
+  }
+  for (const item of choices) {
+    $(item.getAttribute("aria-controls")).style.display = item === choice ? "flex" : "none";
+    item.setAttribute("aria-current", item === choice ? "true" : "false");
   }
   if (tabs.includes(focused) || previousPanel?.style.display === "none") {
     selected.focus({ preventScroll: true });
@@ -8209,14 +8232,14 @@ function placePopup(popup, x, y) {
 
 function closeMenus() {
   document.querySelectorAll(".menu.show").forEach((menu) => menu.classList.remove("show"));
-  document.querySelectorAll(".menubar .m.open").forEach((cell) => {
+  document.querySelectorAll("[data-menu].open").forEach((cell) => {
     cell.classList.remove("open");
     cell.setAttribute("aria-expanded", "false");
   });
 }
 
 function openMenu(name) {
-  const cell = document.querySelector(`.menubar .m[data-menu="${name}"]`);
+  const cell = document.querySelector(`[data-menu="${name}"]`);
   const menu = document.querySelector(`.menu[data-for="${name}"]`);
   if (!cell || !menu) return;
   closeMenus();
@@ -8226,6 +8249,22 @@ function openMenu(name) {
   const anchor = cell.getBoundingClientRect();
   placePopup(menu, anchor.left, anchor.bottom);
   return menu;
+}
+
+function menuItems(menu) {
+  return [...menu.querySelectorAll(".item:not(.disabled, :disabled, [hidden])")];
+}
+
+function moveMenuFocus(event) {
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const items = menuItems(event.currentTarget);
+  if (!items.length) return;
+  const index = items.indexOf(document.activeElement);
+  const next = event.key === "Home" ? 0
+    : event.key === "End" ? items.length - 1
+    : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+  event.preventDefault();
+  items[next].focus();
 }
 
 function wireDialogAccessibility() {
@@ -8291,43 +8330,59 @@ function wireDialogAccessibility() {
 function wire() {
   wireDialogAccessibility();
   window.addEventListener("resize", syncArtifacts);
-  document.querySelectorAll('.menubar .m').forEach((node) => {
-    node.tabIndex = 0;
-    node.setAttribute("role", "button");
+  document.querySelectorAll("[data-menu]").forEach((node) => {
+    if (!node.matches("button")) {
+      node.tabIndex = 0;
+      node.setAttribute("role", "button");
+    }
     node.setAttribute("aria-expanded", "false");
-    node.addEventListener("mousedown", (event) => {
-      event.stopPropagation();
+    node.addEventListener("click", () => {
       if (node.classList.contains("open")) closeMenus();
       else openMenu(node.dataset.menu);
     });
     node.addEventListener("keydown", (event) => {
-      if (!["Enter", " ", "ArrowDown"].includes(event.key)) return;
+      if (!["Enter", " ", "ArrowDown", "ArrowUp"].includes(event.key)) return;
       event.preventDefault();
-      openMenu(node.dataset.menu)?.querySelector(".item:not(.disabled)")?.focus();
+      const menu = openMenu(node.dataset.menu);
+      if (!menu) return;
+      const items = menuItems(menu);
+      const selected = items.find(item => item.getAttribute("aria-current") === "true");
+      (selected || items.at(event.key === "ArrowUp" ? -1 : 0))?.focus();
+    });
+  });
+  document.querySelectorAll(".menu[data-for]").forEach(menu => {
+    menu.addEventListener("keydown", moveMenuFocus);
+    menu.addEventListener("focusout", (event) => {
+      if (!event.relatedTarget || event.relatedTarget.dataset.menu === menu.dataset.for) return;
+      if (!menu.contains(event.relatedTarget) && menu.classList.contains("show")) closeMenus();
     });
   });
   // A press inside an open menu must reach its item: closing the menu on mousedown hides
   // the item before the click can land on it, and no menu command would ever run.
   document.addEventListener("mousedown", (event) => {
-    if (event.target.closest && event.target.closest(".menu")) return;
+    if (event.target.closest && event.target.closest(".menu, [data-menu]")) return;
     closeMenus();
   });
 
   document.querySelectorAll("[data-act]").forEach((node) => {
     if (node.matches(".menu .item")) {
       node.tabIndex = 0;
-      node.setAttribute("role", "button");
-      node.addEventListener("keydown", (event) => {
-        if (!["Enter", " "].includes(event.key) || node.classList.contains("disabled")) return;
-        event.preventDefault();
-        document.querySelector(".menubar .m.open")?.focus();
-        node.click();
-      });
+      if (!node.matches("button")) {
+        node.setAttribute("role", "button");
+        node.addEventListener("keydown", (event) => {
+          if (!["Enter", " "].includes(event.key) || node.classList.contains("disabled")) return;
+          event.preventDefault();
+          node.click();
+        });
+      }
     }
     node.addEventListener("click", () => {
       // The menu closes first, then the command runs: a command that opens a dialog or
       // reads the page must not find the menu still on screen.
-      if (node.closest(".menu")) closeMenus();
+      if (node.closest(".menu")) {
+        if (document.activeElement === node) document.querySelector("[data-menu].open")?.focus();
+        closeMenus();
+      }
       act(node.dataset.act, node);
     });
   });
@@ -8392,7 +8447,7 @@ function wire() {
   const tabList = $("doctabs");
   tabList.addEventListener("click", (event) => {
     const tab = event.target.closest(".tab[data-tab]");
-    if (tab) showTab(tab.dataset.tab);
+    if (tab && !tab.hasAttribute("data-menu")) showTab(tab.dataset.tab);
   });
   tabList.addEventListener("keydown", moveWorkspaceTab);
   tabList.addEventListener("focusout", (event) => {
@@ -9199,7 +9254,7 @@ function wire() {
     if (event.key === "F1") { event.preventDefault(); act("help-guide").catch(() => {}); return; }
     if (event.key === "F5") { event.preventDefault(); loadCases(); }
     if (event.key === "Escape") {
-      const trigger = document.querySelector(".menubar .m.open");
+      const trigger = document.querySelector("[data-menu].open");
       closeModals();
       $("row-menu").hidden = true;
       $("filter-operators").hidden = true;
@@ -9481,7 +9536,12 @@ async function act(name, node) {
     case "import-export-list": exportCollectedList(); break;
     case "import-park": await parkCollectedFile(); break;
     case "import-delete": await deleteCollectedFile(); break;
-    case "open-view-menu": openMenu("view"); break;
+    case "analysis-layout":
+      showTab("analyses");
+      $("import-layout").focus();
+      break;
+    case "grid-go": openGridGo(); break;
+    case "resume-investigation": await openInvestigationResume(); break;
     case "preview-choose": $(previewState.folder ? "folder-input" : "preview-input").click(); break;
     case "preview-path": await previewServerPath(); break;
     case "layout-export": exportLayout(); break;
@@ -9551,6 +9611,8 @@ async function act(name, node) {
     case "graph-zoom-out": graphZoom(1 / 1.2); break;
     case "graph-recentre": graphReset(); break;
     case "show-ioc": showTab("ioc"); break;
+    case "show-hayabusa": showTab("hayabusa"); break;
+    case "show-graph": showTab("graph"); break;
     case "detect-run": await runHayabusa(); break;
     case "export-annotations": await exportAnnotations(); break;
     case "export-portable": await exportPortable(node?.closest("#cases-view") ? state.selectedCase : state.openCase?.id); break;

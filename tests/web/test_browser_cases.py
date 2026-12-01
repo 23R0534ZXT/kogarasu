@@ -7,7 +7,7 @@ Skipped without Playwright and a Chromium; never failed for lack of them.
 
 import httpx
 import pytest
-from _audit import ROWS, standard_csv
+from _audit import ROWS, command, standard_csv
 from conftest import make_case
 
 
@@ -26,7 +26,7 @@ def _api(server, path):
 
 def test_a_click_selects_a_case_and_the_open_button_or_a_double_click_opens_it(page, server):
     other = make_case(server, "Second case", standard_csv())
-    page.click(".toolbar .tb[data-act='refresh-cases']")
+    command(page, "refresh-cases")
     _cases_tab(page)
     page.wait_for_selector('#cases-body tr:has(td:text-is("Second case"))')
     open_before = page.inner_text("#casecombo-label")
@@ -119,7 +119,7 @@ def test_refresh_lists_a_case_another_session_created(page, server):
     _cases_tab(page)
     assert _row(page, "Made elsewhere").count() == 0
     make_case(server, "Made elsewhere")
-    page.click('.toolbar [data-act="refresh-cases"]')
+    command(page, "refresh-cases")
     page.wait_for_selector('#cases-body tr:has(td:text-is("Made elsewhere"))')
 
 

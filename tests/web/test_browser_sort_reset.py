@@ -34,7 +34,7 @@ def test_removing_every_sort_key_restores_source_order(page):
 
 def test_numeric_header_sort_orders_source_values_as_numbers(page, server):
     make_case(server, "Numeric sort", "Amount,Source\n11,first\n2,second\n30,third\n")
-    page.click('.toolbar [data-act="refresh-cases"]')
+    command(page, "refresh-cases")
     page.click("#tab-cases")
     page.get_by_text("Numeric sort", exact=True).dblclick()
     sort = page.get_by_role("button", name="Sort by Amount", exact=True)

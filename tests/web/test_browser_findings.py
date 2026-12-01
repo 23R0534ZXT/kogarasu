@@ -11,7 +11,7 @@ import time
 
 import httpx
 import pytest
-from _audit import status
+from _audit import command, status
 from conftest import make_case
 
 HEADER = "Timestamp,RuleTitle,Level,Computer,Channel,EventID,MitreTactics,MitreTags,Details\n"
@@ -109,7 +109,7 @@ def findings(server, request):
             break
         time.sleep(0.2)
     with browser_page(base, name, wait_rows=False) as page:
-        page.click('.tabs .tab:text-is("Hayabusa findings")')
+        command(page, "show-hayabusa", menu="findings")
         page.wait_for_function(
             "document.querySelectorAll('#hayabusa-rows tr button[data-want=show]').length > 0",
             timeout=30000,
@@ -345,14 +345,14 @@ def test_mark_bookmarks_every_alert_of_the_finding_and_only_those(findings):
 def test_findings_are_reloaded_for_the_new_case(findings, server):
     page = findings
     identifier = make_case(server, "Without findings")
-    page.locator('.toolbar [data-act="refresh-cases"]').click()
+    command(page, "refresh-cases")
     page.locator('[data-tab="cases"]').click()
     page.locator('#cases-body tr:has(td:text-is("Without findings")) td').first.dblclick()
     page.wait_for_function(
         "document.getElementById('casecombo-label').innerText === 'Without findings'"
     )
     with page.expect_response(f"**/api/cases/{identifier}/findings") as response:
-        page.locator('[data-tab="hayabusa"]').click()
+        command(page, "show-hayabusa", menu="findings")
     assert response.value.ok
     page.wait_for_function(
         "document.getElementById('finding-summary').innerText.includes('no finding yet')"
