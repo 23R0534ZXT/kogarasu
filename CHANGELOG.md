@@ -7,6 +7,15 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.15.6] — 2026-12-01
+
+- Browse E01 and other supported disk images from the **Disk explorer** workspace.
+  Navigate partitions and directories, filter and sort files, and preview or collect evidence.
+- Open deeper CatScale archives and compressed logs, including XZ. Keep artifact
+  families, evidence paths and copies at distinct paths in the import.
+- Inspect archived links and opaque binaries in the CatScale file inventory. The
+  import reports unread archive members and keeps the analyses already produced.
+
 ## [0.15.5] — 2026-12-01
 
 - Use the **Case** menu to save, resume, refresh or close a case. The compact
@@ -439,7 +448,9 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.6...HEAD
+[0.15.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.5...v0.15.6
+[0.15.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.4...v0.15.5
 [0.15.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/23R0534ZXT/kogarasu/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/23R0534ZXT/kogarasu/compare/v0.13.0...v0.14.0

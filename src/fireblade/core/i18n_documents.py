@@ -136,6 +136,7 @@ DOCUMENTS = {
     "Fichiers et chronologie": "Files and timeline",
     "Conteneurs et virtualisation": "Containers and virtualisation",
     "Collecte CatScale": "CatScale collection",
+    "Inventaire des fichiers CatScale": "CatScale file inventory",
     # The artifact families a Windows collection is organised into
     "MFT et USN": "MFT and USN",
     "Registre": "Registry",

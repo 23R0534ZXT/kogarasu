@@ -33,6 +33,7 @@ from pathlib import Path
 import duckdb
 from pytz import all_timezones_set
 
+from fireblade.core.catscale import unread_members
 from fireblade.core.collection import Collection, ToolPack, atomic_json, settle_empty_runs
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, cancellation_scope, job_cancelled
@@ -5065,13 +5066,37 @@ class Library:
             )
             report["status"] = "interrupted"
             report["reason"] = reason
+        files = report.get("files") or []
+        failed_entries = [
+            item
+            for item in files
+            if (
+                item.get("status") == "error"
+                or (item.get("kind") == "archive" and item.get("status") == "attention")
+                or any(run.get("status") == "error" for run in item.get("runs") or [])
+            )
+        ]
+        failed_files = len(failed_entries)
+        incomplete_members = sum(1 for item in files for _ in unread_members(item))
+        status = report.get("status", "complete")
+        if status == "complete" and (
+            incomplete_members
+            or any(
+                item.get("kind") == "archive" or "CatScale" in (item.get("tools") or ())
+                for item in failed_entries
+            )
+        ):
+            status = "complete_with_warnings"
+        issue_counts = {
+            "failed_files": failed_files,
+            "incomplete_members": incomplete_members,
+        }
         if not session.is_file():
             if failure is not None:
                 raise ServiceError(
                     f"Import failed: {reason}. Nothing was imported: no analysis had been "
                     "written yet."
                 ) from failure
-            files = report.get("files") or []
             unreadable = sum(1 for item in files if item.get("status") in ("attention", "error"))
             if report.get("status") == "cancelled":
                 message = "Import stopped before anything was written."
@@ -5080,14 +5105,17 @@ class Library:
                     f"No analysis produced: {unreadable} file(s) could not be read. "
                     "The Imports tab says why, file by file."
                 )
+            elif files and all(item.get("status") == "complete" for item in files):
+                message = "No analysis produced: the files contain no records."
             else:
                 message = "No analysis produced: the format was not recognised."
             return {
-                "status": report.get("status"),
+                "status": status,
                 "analyses": 0,
                 "files": len(files),
                 "collection": str(output),
                 "message": message,
+                **issue_counts,
             }
         if progress is not None:
             progress("Opening the imported analyses…")
@@ -5106,24 +5134,20 @@ class Library:
                 "could not be added to the case: free some space, then import that folder again."
             ) from exc
         result = {
-            "status": report.get("status", "complete"),
+            "status": status,
             "analyses": added,
             "first_analysis": first,
-            "files": len(report.get("files") or []),
+            "files": len(files),
             "read_files": sum(
                 any(
                     output.get("analysis")
                     for run in item.get("runs") or []
                     for output in run.get("outputs") or []
                 )
-                for item in report.get("files") or []
-            ),
-            "failed_files": sum(
-                item.get("status") == "error"
-                or any(run.get("status") == "error" for run in item.get("runs") or [])
-                for item in report.get("files") or []
+                for item in files
             ),
             "collection": str(output),
+            **issue_counts,
         }
         if notice:
             result["notice"] = notice
@@ -5131,6 +5155,16 @@ class Library:
             result["message"] = (
                 f"Import interrupted: {reason}. The {added} analysis(es) written before the "
                 "stop are in the case; the rest was not imported."
+            )
+        elif status == "complete_with_warnings":
+            issues = []
+            if failed_files:
+                issues.append(f"{failed_files} file(s)")
+            if incomplete_members:
+                issues.append(f"{incomplete_members} archive member(s)")
+            result["message"] = (
+                f"Import finished with warnings: {' and '.join(issues)} could not be read. "
+                "See Imports for details."
             )
         return result
 
@@ -5381,7 +5415,7 @@ class Library:
                         "status": "generic"
                         if generic and status == "complete"
                         else (status or "unknown"),
-                        "reason": str(item.get("error") or ""),
+                        "reason": _english(item.get("reason") or item.get("error") or ""),
                         "tools": list(item.get("tools") or []),
                     }
                 )
@@ -5751,7 +5785,7 @@ class Library:
                             parsing_threads=parsing_threads,
                             output=output,
                         )
-                if not workbook and result.get("status") == "complete":
+                if not workbook and result.get("status") in ("complete", "complete_with_warnings"):
                     atomic_json(output / ".host-published.json", {"version": 1})
                 with self._lock:
                     job["result"] = result
@@ -5765,8 +5799,8 @@ class Library:
                         job["status"] = "interrupted"
                         job["message"] = result.get("message") or "Import interrupted."
                     else:
-                        job["status"] = "complete"
-                        job["message"] = "Import complete."
+                        job["status"] = result.get("status", "complete")
+                        job["message"] = result.get("message") or "Import complete."
             except OperationCancelled:
                 with self._lock:
                     job["status"] = "cancelled"
@@ -5793,6 +5827,8 @@ class Library:
         source: str,
         kind: str = "mounted",
         parsing_threads: int | None = None,
+        *,
+        image_id: str = "",
     ) -> dict:
         """Walk a volume or an image the way the desktop's "Analyser un disque…" does.
 
@@ -5801,12 +5837,36 @@ class Library:
         other import, and the walk's own report (visited, extracted, errors) comes
         back with the job.
         """
+        from fireblade.web.investigation import (
+            IMAGE_EXTENSIONS,
+            DiskError,
+            EWFError,
+            get_image,
+            image_state,
+            public_image,
+            verify_image,
+        )
+
+        folder = self.library.folder(identifier)
+        registered = None
+        if image_id:
+            if kind != "image":
+                raise ServiceError("A registered image requires the disk image source type.")
+            registered = get_image(folder, image_id)
+            source = registered["source"]
         if kind not in self.DISK_KINDS:
             raise ServiceError(f"Unknown disk source: {kind}")
         if kind != "physical" and not Path(str(source or "")).expanduser().exists():
             raise ServiceError(f"This path does not exist on the server: {source}")
         settings = self._import_settings(parsing_threads)
-        folder = self.library.folder(identifier)
+        image_source = Path(source).expanduser().resolve() if kind == "image" else None
+        if image_source is not None:
+            source = str(image_source)
+        can_register = (
+            image_source is not None
+            and image_source.suffix.casefold() in IMAGE_EXTENSIONS
+            and not image_source.is_relative_to(folder)
+        )
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         workspace = folder / "Disks" / (stamp + "-" + uuid.uuid4().hex[:8])
         job_id = uuid.uuid4().hex
@@ -5846,6 +5906,11 @@ class Library:
                 if job.get("stop_requested"):
                     cancel.set()  # the stop came before the worker had its event
             try:
+                snapshot = registered
+                if registered:
+                    verify_image(registered)
+                elif can_register:
+                    snapshot = {"source": str(image_source), "segments": image_state(image_source)}
                 pack = (
                     ToolPack(Path(self.tools_root))
                     if self.tools_root
@@ -5863,10 +5928,18 @@ class Library:
                     with self._lock:
                         job["collection"] = collection
                     collection.parse()
+                    if snapshot:
+                        verify_image(snapshot)
                     _first, merged = self._merge_session(
                         identifier, workspace / "collection" / "collection.fireblade-session"
                     )
                 disk = collection.report.get("disk") or {}
+                image = public_image(registered) if registered else None
+                if can_register and not registered:
+                    try:
+                        image = self._publish_disk_image(identifier, snapshot)
+                    except (OSError, ValueError, DiskError, EWFError) as exc:
+                        progress(f"Disk explorer: {exc}")
                 errors = []
                 for item in disk.get("errors", []):
                     location = item["partition"]
@@ -5879,6 +5952,8 @@ class Library:
                         "analyses_added": merged,
                         "workspace": str(workspace),
                     }
+                    if image is not None:
+                        job["result"]["image"] = image
                     job["status"] = "complete"
                     job["message"] = "Disk analysis complete."
             except OperationCancelled:
@@ -5898,6 +5973,15 @@ class Library:
 
         threading.Thread(target=work, name=f"disk-{job_id[:8]}", daemon=True).start()
         return {"job": job_id, "status": "running", "workspace": str(workspace)}
+
+    @_case_operation
+    def _publish_disk_image(self, identifier, snapshot):
+        from fireblade.web.investigation import public_image, register_case_image
+
+        folder = self.library.folder(identifier)
+        return public_image(
+            register_case_image(folder, snapshot["source"], expected_segments=snapshot["segments"])
+        )
 
     def import_job(self, job_id: str) -> dict:
         with self._lock:

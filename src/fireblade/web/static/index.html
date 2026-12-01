@@ -174,6 +174,7 @@
     <div class="tab-group" role="presentation">
       <button type="button" class="tab" data-tab="cases" id="tab-cases" role="tab" aria-controls="cases-view" aria-selected="false" tabindex="-1">Cases</button>
       <button type="button" class="tab" data-tab="imports" id="tab-imports" role="tab" aria-controls="imports-view" aria-selected="false" tabindex="-1">Imports</button>
+      <button type="button" class="tab" data-tab="disks" id="tab-disks" role="tab" aria-controls="disks-view" aria-selected="false" tabindex="-1">Disk explorer</button>
     </div>
     <div class="tab-group" role="presentation">
       <button type="button" class="tab active" data-tab="analyses" id="tab-analyses" role="tab" aria-controls="analysis-view" aria-selected="true" tabindex="0">Analyses</button>
@@ -368,6 +369,76 @@
         <div class="filterbar" id="finding-severity">
           <span class="info" id="finding-counts"></span>
         </div>
+      </div>
+
+      <div id="disks-view" role="tabpanel" aria-labelledby="tab-disks" tabindex="0" style="display:none">
+        <form class="filterbar disk-open-bar" id="image-open-form">
+          <label for="image-source">Image on Host</label>
+          <input class="search" id="image-source" placeholder="/evidence/disk.E01" maxlength="4096" required>
+          <button type="submit" class="btn" id="image-open">Open image</button>
+          <button type="button" class="btn" id="image-analyse" disabled>Analyse image…</button>
+        </form>
+        <div class="filterbar disk-pickers">
+          <label for="image-list">Case images</label><select class="select" id="image-list"></select>
+          <label for="image-partition">File system</label><select class="select" id="image-partition"></select>
+          <span class="info">Read-only source</span>
+        </div>
+        <div class="filterbar disk-navigation">
+          <button type="button" class="btn" id="image-back">← Back</button>
+          <button type="button" class="btn" id="image-forward">Forward →</button>
+          <button type="button" class="btn" id="image-up">↑ Up</button>
+          <nav id="image-breadcrumb" aria-label="Current folder"></nav>
+          <button type="button" class="btn" id="image-tree-toggle" aria-controls="image-folders" aria-expanded="true">Folders</button>
+        </div>
+        <div class="disk-workspace" id="image-workspace">
+          <nav id="image-folders" class="disk-folders" aria-label="Image folders">
+            <h2>Folders</h2>
+            <div class="disk-tree" id="image-tree"></div>
+          </nav>
+          <div class="disk-content">
+            <div class="filterbar disk-filterbar">
+              <input type="search" class="search" id="image-filter" aria-label="Filter this folder by name" placeholder="Filter this folder by name…" maxlength="255">
+              <select class="select" id="image-kind" aria-label="Entry type">
+                <option value="">All entries</option>
+                <option value="directory">Folders</option>
+                <option value="file">Files</option>
+              </select>
+            </div>
+            <div class="gridwrap disk-entries">
+              <div class="gridbody" id="image-grid-body" tabindex="0" aria-label="Folder grid">
+                <table aria-label="Folder contents">
+                  <thead><tr>
+                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="name" aria-label="Sort by Name">Name</button></th>
+                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="kind" aria-label="Sort by Type">Type</button></th>
+                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="size" aria-label="Sort by Bytes">Bytes</button></th>
+                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="created" aria-label="Sort by Created">Created (UTC)</button></th>
+                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="modified" aria-label="Sort by Modified">Modified (UTC)</button></th>
+                    <th scope="col">File actions</th>
+                  </tr></thead>
+                  <tbody id="image-entries"></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="pager disk-pager">
+              <button type="button" class="btn" id="image-prev" hidden>Previous page</button>
+              <button type="button" class="btn" id="image-next" hidden>Next page</button>
+              <span class="spacer"></span><span class="info" id="image-count"></span>
+            </div>
+            <section id="image-selection" class="disk-selection" aria-label="Selected entry" hidden>
+              <div class="disk-selection-heading">
+                <strong id="image-selection-path"></strong>
+                <span id="image-selection-meta"></span>
+              </div>
+              <p class="note" id="image-file-status" role="status"></p>
+              <figure class="image-preview-block">
+                <figcaption id="image-preview-title"></figcaption>
+                <pre id="image-preview" tabindex="0" aria-labelledby="image-preview-title" hidden></pre>
+              </figure>
+              <p class="note" id="image-preview-status" role="status"></p>
+            </section>
+          </div>
+        </div>
+        <div class="disk-footer"><code id="image-path">/</code><span class="note" id="image-status" role="status"></span></div>
       </div>
 
       <div id="imports-view" role="tabpanel" aria-labelledby="tab-imports" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
@@ -972,32 +1043,6 @@
       <button class="btn" id="disk-start">Start the analysis</button>
       <button class="btn" data-act="settings-close">Cancel</button>
     </div>
-  </div>
-</div>
-
-<div class="modal" id="disk-explorer-modal">
-  <div class="dialog" style="width:min(1060px,96vw)">
-    <h3>Disk explorer</h3>
-    <div class="body">
-      <div class="row"><label for="image-source">Image on the Host</label>
-        <input id="image-source" placeholder="/evidence/image.E01">
-        <button class="btn" id="image-open">Open image</button></div>
-      <div class="row"><label for="image-list">Case images</label><select id="image-list"></select></div>
-      <div class="row"><label for="image-partition">File system</label><select id="image-partition"></select></div>
-      <div class="filterbar"><button class="btn" id="image-up">Up</button>
-        <code id="image-path">/</code><button class="btn" id="image-next" hidden>Next page</button>
-        <button class="btn" id="image-prev" hidden>Previous page</button></div>
-      <div class="gridwrap disk-entries"><div class="gridbody">
-        <table><thead><tr><th>Name</th><th>Type</th><th>Bytes</th><th>Created (UTC)</th><th>Modified (UTC)</th><th></th></tr></thead>
-        <tbody id="image-entries"></tbody></table>
-      </div></div>
-      <p class="note" id="image-status" role="status"></p>
-      <figure class="image-preview-block">
-        <figcaption id="image-preview-title"></figcaption>
-        <pre id="image-preview" tabindex="0" aria-labelledby="image-preview-title" hidden></pre>
-      </figure>
-    </div>
-    <div class="foot"><button class="btn" data-act="settings-close">Close</button></div>
   </div>
 </div>
 
@@ -2079,6 +2124,7 @@
 <script src="static/app.js"></script>
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>
+<script src="static/disk-explorer.js"></script>
 <script src="static/review.js"></script>
 </body>
 </html>

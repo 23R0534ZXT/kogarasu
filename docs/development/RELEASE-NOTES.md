@@ -1,3 +1,24 @@
+# Kogarasu 0.15.6 — Disk explorer and CatScale imports
+
+## Explore disk images
+
+Open **Disk explorer** in a case to browse E01 and other supported disk images.
+Choose a file system, navigate with the folder tree or breadcrumb, and filter
+and sort the file grid. Inspect a file in text or hexadecimal and collect it
+with its image, original path and SHA-256. Disk analyses open their artifact
+grids in the same case.
+
+## Read nested CatScale collections
+
+Import nested TAR and ZIP archives and compressed logs, including XZ. Kogarasu
+keeps the original artifact families and archive paths. Matching file contents
+at distinct paths in a CatScale folder retain their own provenance.
+
+The CatScale file inventory shows archived links and binary fingerprints.
+Text without a structured format stays visible in the grid. Imports with
+unreadable archive members report warnings and keep the analyses already
+produced.
+
 # Kogarasu 0.15.5 — Workspace and command menus
 
 - Use the **Case** menu to save, resume, refresh or close a case. The compact

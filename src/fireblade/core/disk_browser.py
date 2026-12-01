@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
+from heapq import nlargest, nsmallest
 from itertools import islice
 from pathlib import Path
 
@@ -82,9 +83,17 @@ def entry_info(node):
     }
 
 
-def browse(source, partition=0, path="/", offset=0):
+DIRECTORY_PAGE = 200
+SORT_FIELDS = {"name", "kind", "size", "created", "modified"}
+
+
+def browse(
+    source, partition=0, path="/", offset=0, *, query="", kind="", sort="", descending=False
+):
     if offset < 0:
         raise ValueError("Invalid directory offset.")
+    if sort and sort not in SORT_FIELDS:
+        raise ValueError("Unknown directory sort column.")
     with open_image(source) as target:
         partitions = [
             {"index": index, "type": fs.__type__} for index, fs in enumerate(target.filesystems, 1)
@@ -94,8 +103,6 @@ def browse(source, partition=0, path="/", offset=0):
         directory = image_entry(target, partition, path)
         if not directory.is_dir():
             raise ValueError("Select a directory.")
-        # Keep file-system order stable across pages, and bound returned metadata.
-        entries = []
 
         def children():
             for node in directory.iterdir():
@@ -113,13 +120,46 @@ def browse(source, partition=0, path="/", offset=0):
                         continue
                     yield stream
 
-        for node in islice(children(), offset, offset + 201):
-            try:
-                entries.append(entry_info(node))
-            except (OSError, ValueError, OverflowError):
-                entries.append({"name": node.name, "kind": "unreadable"})
+        def matching_entries(nodes):
+            term = query.casefold()
+            for node in nodes:
+                if term and term not in node.name.casefold():
+                    continue
+                try:
+                    if kind == "directory" and (node.is_symlink() or not node.is_dir()):
+                        continue
+                    entry = entry_info(node)
+                except (OSError, ValueError, OverflowError):
+                    entry = {"name": node.name, "kind": "unreadable"}
+                if not kind or entry["kind"] == kind:
+                    yield entry
+
+        stop = offset + DIRECTORY_PAGE + 1
+        if sort:
+
+            def key(entry):
+                value = entry.get(sort)
+                if isinstance(value, str):
+                    value = value.casefold()
+                directory = entry["kind"] == "directory"
+                present = value is not None
+                return (
+                    directory if descending else not directory,
+                    present if descending else not present,
+                    value,
+                    entry["name"].casefold(),
+                    entry["name"],
+                )
+
+            select = nlargest if descending else nsmallest
+            entries = select(stop, matching_entries(children()), key=key)[offset:]
+        elif query or kind:
+            entries = list(islice(matching_entries(children()), offset, stop))
+        else:
+            # The default listing can skip earlier entries without reading their metadata.
+            entries = list(matching_entries(islice(children(), offset, stop)))
         return {
             "partitions": partitions,
-            "entries": entries[:200],
-            "next": offset + 200 if len(entries) > 200 else None,
+            "entries": entries[:DIRECTORY_PAGE],
+            "next": offset + DIRECTORY_PAGE if len(entries) > DIRECTORY_PAGE else None,
         }

@@ -1,3 +1,3 @@
 """Fireblade: local forensic data exploration."""
 
-__version__ = "0.15.5"
+__version__ = "0.15.6"

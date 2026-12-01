@@ -4,7 +4,7 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dissect.evidence.exception import EWFError
 from dissect.target.exceptions import Error as DiskError
@@ -408,37 +408,7 @@ def register(app, library):
     @operation
     def register_image(library, identifier: str, payload: dict):
         folder = library.library.folder(identifier)
-        given = ws._text(payload.get("source"), "Image path", 4096)
-        source = Path(given).expanduser().resolve()
-        if source == folder or folder in source.parents:
-            raise ValueError("Mount the original image separately from the case folder.")
-        if source.suffix.casefold() not in (".e01", ".raw", ".dd", ".img"):
-            raise ValueError("Select an E01 or raw disk image.")
-        segments = image_state(source)
-        partitions = browse(source)["partitions"]
-        if image_state(source) != segments:
-            raise ValueError("The disk image changed while opening it.")
-        image = {
-            "id": ws.identifier(),
-            "source": str(source),
-            "name": source.name,
-            "partitions": partitions,
-            "segments": segments,
-            "registered": ws.stamp(),
-        }
-
-        def save(data):
-            images = data.setdefault("disk_images", [])
-            existing = next(
-                (i for i in images if i["source"] == image["source"] and i["segments"] == segments),
-                None,
-            )
-            if existing:
-                return existing
-            images.append(image)
-            return image
-
-        return public_image(update_workspace(folder, save))
+        return public_image(register_case_image(folder, payload.get("source")))
 
     @app.get(base + "/disk-files/{record_id}")
     @operation
@@ -462,10 +432,28 @@ def register(app, library):
     @app.get(base + "/disk-images/{image_id}/files")
     @operation
     def list_image_files(
-        library, identifier: str, image_id: str, partition: int, path: str = "/", offset: int = 0
+        library,
+        identifier: str,
+        image_id: str,
+        partition: int,
+        path: str = "/",
+        offset: int = 0,
+        q: Annotated[str, Query(max_length=255)] = "",
+        kind: Literal["", "directory", "file"] = "",
+        sort: Literal["", "name", "kind", "size", "created", "modified"] = "",
+        descending: bool = False,
     ):
         image = get_image(library.library.folder(identifier), image_id)
-        result = browse(image["source"], partition, path, offset)
+        result = browse(
+            image["source"],
+            partition,
+            path,
+            offset,
+            query=q,
+            kind=kind,
+            sort=sort,
+            descending=descending,
+        )
         verify_image(image)
         return result
 
@@ -661,6 +649,45 @@ def row_time(values, info):
     return text if len(text) <= 40 and tracking.event_time(text) else None
 
 
+IMAGE_EXTENSIONS = {".e01", ".raw", ".dd", ".img"}
+
+
+def register_case_image(folder, given, *, expected_segments=None):
+    given = ws._text(given, "Image path", 4096)
+    source = Path(given).expanduser().resolve()
+    if source == folder or folder in source.parents:
+        raise ValueError("Mount the original image separately from the case folder.")
+    if source.suffix.casefold() not in IMAGE_EXTENSIONS:
+        raise ValueError("Select an E01 or raw disk image.")
+    segments = image_state(source)
+    if expected_segments is not None and segments != expected_segments:
+        raise ValueError("The disk image or its segments changed. Register the image again.")
+    partitions = browse(source)["partitions"]
+    if image_state(source) != segments:
+        raise ValueError("The disk image changed while opening it.")
+    image = {
+        "id": ws.identifier(),
+        "source": str(source),
+        "name": source.name,
+        "partitions": partitions,
+        "segments": segments,
+        "registered": ws.stamp(),
+    }
+
+    def save(data):
+        images = data.setdefault("disk_images", [])
+        existing = next(
+            (i for i in images if i["source"] == image["source"] and i["segments"] == segments),
+            None,
+        )
+        if existing:
+            return existing
+        images.append(image)
+        return image
+
+    return update_workspace(folder, save)
+
+
 def image_state(source):
     result = []
     for path in image_segments(source):
@@ -685,4 +712,4 @@ def get_image(folder, image_id):
 
 
 def public_image(image):
-    return {key: image[key] for key in ("id", "name", "partitions", "registered")}
+    return {key: image[key] for key in ("id", "name", "source", "partitions", "registered")}
