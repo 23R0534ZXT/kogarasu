@@ -17,7 +17,11 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 ## Quick start
 
-On a workstation running Docker with Linux containers, start the stable release with one command.
+Kogarasu Host runs in Docker on **Windows, Linux and macOS**, with the interface in your browser.
+Use Docker Engine on Linux or Docker Desktop with Linux containers on Windows and macOS.
+The published image is `linux/amd64`. On Apple Silicon, add `--platform linux/amd64` to
+`docker run` to run it under emulation.
+
 Host serves one local analyst. The loopback binding keeps the interface on that workstation.
 
 ```bash
@@ -78,8 +82,9 @@ for the Compose configuration, mounts and release tags.
    Group by **Row tags** to see counts, or open **Tagged rows** in the graph. The star in
    the column header lets you customize the cycle, letter colours and row highlights. Shift-click toggles the
    row bookmark. Right-click a row and choose **Tag this row…** to record an
-   observation. Open **Source** beside a suggested field to inspect the supporting record.
-   Type your own tags separated by commas, or reuse an existing case tag.
+   observation. Quick and custom tags automatically add observations to **Actions & tracking →
+   Investigation log**. Enable **False positives** there to review FP tags. Open **Source** beside
+   a suggested field to inspect the supporting record. Enter tags separated by commas or reuse a case tag.
    From an IP cell, hunt across the case or declare an indicator with its source record.
    Save a session to reopen its analysis tabs, active grid, filters and column display.
 3. **Reconstruct the sequence.** Use the **Timeline** for cross-analysis chronology,
@@ -145,7 +150,8 @@ returns them to one grid. Row marks and notes follow their source records across
   details, display the timeline beside Analyses, or choose a theme.
 - **Timeline.** Click a bar to see its time range and events. Open an event to select its
   source row in Analyses. The event grid scrolls continuously and supports column searches,
-  sorting and grouping. The UTC chart legend lets you toggle sources. Shortcut (LNK)
+  sorting and grouping. **Record actions** lets you tag a source row, toggle its bookmark,
+  write a row note or copy the selected cell. The UTC chart legend lets you toggle sources. Shortcut (LNK)
   details distinguish the timestamps of the shortcut file from target metadata embedded in
   it. Choose **Use in timeline** next to the timestamp that fits the question you are investigating.
   For timestamps without an offset, choose the source's time zone, such as `Europe/Paris`.
@@ -167,7 +173,8 @@ to return to an import waiting for a password. **Parse a folder**
 and **Analyse a disk or image** offer a slider for the number of workers. The recommendation
 and upper limit use the resources available to Host, including Docker CPU and memory limits.
 Green shows lighter resource use and red shows the upper range. The choice applies to
-that job. Preferences set the default for other imports.
+that job. Preferences set the default for other imports. Workbook imports show how many
+rows have been read, then show indexing and publication progress.
 
 <details>
 <summary>Import workflow screenshots</summary>

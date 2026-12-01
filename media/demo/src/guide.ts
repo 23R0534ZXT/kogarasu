@@ -57,7 +57,7 @@ export const guide = [
     'Review files, reader outcomes and hashes. Use a coverage check to see confirmed coverage and remaining questions.',
     'Inspect unread files, export the inventory, or run the available reader again after reviewing the recorded reason.',
   ]),
-  card('Disk explorer', 'Browse a disk read-only', 'Disk explorer / Open image', ['guide-disk-intake.png', 'guide-disk.png'], [
+  card('Disk explorer', 'Browse a disk read-only', 'Disk explorer / Open image', ['guide-disk-root.png', 'guide-disk-navigation.png'], [
     'Open a supported E01 or raw image. Supply the related parts of a split image, then select the file system to browse.',
     'Follow the folder tree or breadcrumb and sort or filter the available files by name or type.',
   ]),
@@ -65,7 +65,7 @@ export const guide = [
     'Switch between text and hexadecimal preview before collecting a file into the case.',
     'The collection records the image, its original file path and the SHA-256 fingerprint.',
   ]),
-  card('Disk explorer', 'Analyze the whole image', 'Import evidence / Analyse a disk or image', ['guide-disk-intake.png', 'guide-tasks-done.png'], [
+  card('Disk explorer', 'Analyze the whole image', 'Disk explorer / Analyse image', ['guide-disk-analysis-start.png', 'guide-disk-analysis.png'], [
     'Launch the available readers against a mounted volume or disk image and review estimated work and storage.',
     'Open the produced artifact grids inside the case, alongside files collected manually in Disk explorer.',
   ]),
@@ -103,7 +103,7 @@ export const guide = [
   ]),
   card('Evidence annotation', 'Tag what needs attention', 'Analyses / Tag this row', ['guide-tag-prefill.png', 'guide-tag-proof.png'], [
     'Use quick tags or add your own to classify observations. Group on tags and review the same class in the tagged graph.',
-    'Use Source beside a suggested field to inspect the record that supports it. Missing or conflicting values remain visible.',
+    'The observation appears in the Investigation log automatically. Select Source to inspect the record behind a suggested field.',
   ]),
   card('Evidence annotation', 'Trace what launched a process', 'Analyses / What launched this process?', ['guide-process-lineage.png', 'guide-process-evidence.png'], [
     'Start from a process record. Follow the recorded parent, ancestors, children and related activity as the search progresses.',
@@ -118,8 +118,8 @@ export const guide = [
     'Select a source timezone for dates without one. A record with no trustworthy date can stay undated.',
   ]),
   card('Timeline', 'Filter, group and scroll the events', 'Timeline / Event grid', ['guide-timeline-grid.png', 'guide-timeline-group.png'], [
-    'Search and filter the timeline by its own columns, sort and group the events, then scroll through results continuously.',
-    'Open a counted group to review its events. Select a chart bar or individual record to return to the exact evidence.',
+    'Search and sort the columns as you scroll. Select a row to tag it, toggle its bookmark, edit its note or copy a cell.',
+    'Drag a column into Group by and open a counted group. Select a chart bar or record to inspect the exact evidence.',
   ]),
   card('Timeline', 'Correlate and export the timeline', 'Timeline / Correlate', ['guide-timeline.png', 'timeline-docked.png'], [
     'Find related values by user, address, path, hash or text. Combine source and time windows to compare matching events.',

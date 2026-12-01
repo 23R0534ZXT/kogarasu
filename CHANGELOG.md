@@ -14,7 +14,9 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Follow a recorded process parent, descendants and activity with source-backed lineage.
 - Explore observed evidence and timeline candidates in **Attack graph → Evidence correlations**.
 - Filter and sort Timeline events by column, group them and scroll through the results.
-- Use tags to classify observations, bookmarks to save rows and notes to record commentary.
+  Use the selected record's actions to tag, bookmark, take notes or copy a cell.
+- Tags automatically add observations to the Investigation log. Use bookmarks to
+  save rows for review and notes to record commentary.
 - Start a prefilled client report draft from the case. Edit sections and tables in
   Kogarasu, save your work, reopen it later, and export in HTML, Word or PDF.
 
@@ -29,6 +31,7 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
   same case. Inspect original source names, fingerprints and record ranges.
 - Import password-protected ZIPs, including nested archives with traditional ZIP
   encryption or AES. Follow import progress through collection and merge stages.
+- Follow workbook imports through worksheet reading, indexing and publication.
 - Preview English or French client reports and export HTML, Word or PDF. Use
   generic export layouts or upload local DOCX templates for investigation reports,
   incident intake forms and destruction certificates, and XLSX templates for

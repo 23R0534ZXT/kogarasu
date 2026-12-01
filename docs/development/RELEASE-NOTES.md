@@ -22,7 +22,8 @@ open an event to select its source row in Analyses.
 
 The Timeline separates source and clock settings from the chart and the event grid.
 Scroll continuously through events, search their columns, sort the list, or group
-records and inspect the underlying rows. IOC hunting matches open directly in Analyses.
+records and inspect the underlying rows. Use **Record actions** to tag, bookmark,
+take a note or copy a cell from Timeline. IOC hunting matches open directly in Analyses.
 
 Hayabusa's linked evidence view puts a detection and the original parsed EVTX event
 side by side. Matching fields are called out and the verified source row opens in
@@ -37,8 +38,9 @@ In **Attack graph → Evidence correlations**, pivot by host, account, address, 
 observation. Inspect the records behind observed relationships and use the time
 window to review explicitly marked candidates on the same host.
 
-Use the quick-mark column or **Tag this row…** to record observations. Customize
-mark colours and row highlighting, group by **Row tags** to see counts, and open
+Use the quick-mark column or **Tag this row…** to add observations automatically
+to **Actions & tracking → Investigation log**. Enable **False positives** to review
+FP tags. Customize mark colours and row highlighting, group by **Row tags** to see counts, and open
 tagged observations in the attack graph. Use **Source** beside a suggested field
 to inspect the supporting record. Original record references and source SHA-256
 fingerprints follow the evidence through grid layout changes and portable case
@@ -56,7 +58,8 @@ their layout. Merged grids show original sources and record ranges.
 Import ZIP files directly, including nested archives protected with traditional
 ZIP encryption or AES. **Imports → Unlock archive** reopens the password prompt
 for a waiting job. The Imports view shows progress through collection, parsing
-and artifact-family merging.
+and artifact-family merging. Workbook imports show how many worksheet rows have
+been read before indexing and publication.
 
 ## Review reports and erasure certificates
 
