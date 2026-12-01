@@ -1,6 +1,6 @@
 # [![Kogarasu Host · 小烏丸 — Watch the 11:45 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-[Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
 
 [![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
 [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
@@ -331,6 +331,12 @@ the download against the SHA-256 in the release notes. See the [Desktop document
 **Help build Kogarasu.** Test the Host on a sample collection, report a reproducible
 bug, or contribute a reader improvement, test or documentation change.
 [Contributing guide](CONTRIBUTING.md) · [Open issues](https://github.com/23R0534ZXT/kogarasu/issues)
+
+## Discord community
+
+Get help with Kogarasu, report bugs, share your DFIR workflows, and meet other contributors.
+
+**[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)**
 
 ## Repository
 
