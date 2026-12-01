@@ -107,34 +107,141 @@ def split_date_time(headers):
     return None
 
 
-def guess_time_columns(headers, preferred=()):
-    """Date column to index: an int, a (date, time) pair, or None.
+# Only fields declaring an epoch and a unit qualify for integer conversion.
+EPOCH_SCALES = {
+    "unixtimestamp": 10**9,
+    "unixseconds": 10**9,
+    "epochseconds": 10**9,
+    "unixtimestampms": 10**6,
+    "unixmilliseconds": 10**6,
+    "epochmilliseconds": 10**6,
+    "unixtimestampus": 1000,
+    "unixmicroseconds": 1000,
+    "epochmicroseconds": 1000,
+    "unixtimestampns": 1,
+    "unixnanoseconds": 1,
+    "epochnanoseconds": 1,
+    "filetime": 100,
+    "windowsfiletime": 100,
+}
+CALENDAR_PREFIX = r"^[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}($|[ T])"
 
-    Order: an explicit analyst choice, then an explicit UTC column, then a
-    combined date column, then the date+time pair, then a lone date-ish column.
-    """
-    for index in preferred:
-        if type(index) is int and 0 <= index < len(headers):
-            return index
-    normalized = normalized_headers(headers)
-    # An explicit UTC suffix is authoritative: a normalized column
-    # (Horodatage UTC, TimestampUtc) must win over the raw column it was
-    # derived from (Horodatage, Timestamp), even when both are present.
-    for name in UTC_NAMES:
-        if name in normalized:
-            return normalized.index(name)
-    for name in COMBINED_NAMES:
-        if name in normalized:
-            return normalized.index(name)
+
+def time_candidates(headers, preferred=()):
+    """Ordered, evidence-named clocks. A split clock is a single candidate."""
+    from fireblade.core.profile_catalog import CATALOG
+
+    names = normalized_headers(headers)
+    by_name = {}
+    for i, name in enumerate(names):
+        by_name.setdefault(name, i)
+    candidates = [i for i in preferred if type(i) is int and 0 <= i < len(names)]
+    declared = {name.casefold() for profile in CATALOG for name in profile["timestamp"]}
+    declared.update(EPOCH_SCALES)
+    declared.update(
+        ("lastvisittime", "visittime", "lastvisited", "lastmodifieddate", "mtime", "ctime", "atime")
+    )
+    candidates.extend(by_name[name] for name in UTC_NAMES if name in by_name)
+    candidates.extend(
+        i
+        for i, name in enumerate(names)
+        if name.endswith("utc")
+        and (name in declared or name[:-3] in declared or name[:-3] in COMBINED_NAMES)
+    )
+    candidates.extend(by_name[name] for name in COMBINED_NAMES if name in by_name)
+    if {"path", "sha256", "modifiedutc", "archivemodifiedlocal"} <= by_name.keys():
+        # A binary inventory row describes the file itself. Prefer its recorded UTC
+        # modification time; fall back to the ZIP wall clock in the source timezone.
+        candidates.extend((by_name["modifiedutc"], by_name["archivemodifiedlocal"]))
     pair = split_date_time(headers)
-    if pair is not None:
-        return pair
-    for name in SINGLE_NAMES:
-        if name in normalized:
-            return normalized.index(name)
-    if {"sourcecreated", "sourcemodified", "targetcreated"}.issubset(normalized):
-        return normalized.index("sourcemodified")
-    return next((i for i, name in enumerate(normalized) if name.endswith("utc")), None)
+    if pair:
+        candidates.append(pair)
+    candidates.extend(
+        by_name[name]
+        for name in SINGLE_NAMES
+        if name in by_name and (not pair or by_name[name] not in pair)
+    )
+    if {"sourcecreated", "sourcemodified", "targetcreated"} <= by_name.keys():
+        candidates.append(by_name["sourcemodified"])
+    candidates.extend(
+        i for i, name in enumerate(names) if name in declared and (not pair or i not in pair)
+    )
+    candidates.extend(i for i, name in enumerate(names) if name.endswith("utc"))
+    return list(dict.fromkeys(candidates))
+
+
+def guess_time_columns(headers, preferred=()):
+    """The first clock, for callers that can only present one per analysis."""
+    return next(iter(time_candidates(headers, preferred)), None)
+
+
+def clock_choice_sql(case, candidates):
+    """Select an interpretable clock and its exact field together for each record."""
+    matching_common, valid, observed, labels = [], [], [], []
+    common = case.column(3) if case.sparse and candidates[:1] == [3] else None
+    names = normalized_headers(case.headers)
+    for spec in candidates:
+        if isinstance(spec, tuple):
+            date, clock = (case.column(i) for i in spec)
+            raw = f"trim({date}) || ' ' || nullif(trim({clock}), '')"
+            label = " + ".join(case.headers[i] for i in spec)
+            if "timezone" in names:
+                zone = names.index("timezone")
+                zone_value = f"trim({case.column(zone)})"
+                raw += (
+                    f" || CASE WHEN regexp_matches({zone_value}, '^[+-]|^[Zz]$') THEN {zone_value} "
+                    f"ELSE coalesce(' ' || nullif({zone_value}, ''), '') END"
+                )
+                label += " + " + case.headers[zone]
+            name = ""
+        else:
+            raw = case.column(spec)
+            label = case.headers[spec]
+            name = names[spec]
+        literal = label.replace("'", "''")
+        epoch = "NULL::HUGEINT"
+        if name in EPOCH_SCALES:
+            integer = f"try_cast(trim({raw}) AS DECIMAL(20,0))::HUGEINT"
+            epoch = f"({integer} * {EPOCH_SCALES[name]})"
+            filetime = name in ("filetime", "windowsfiletime")
+            if filetime:
+                epoch = f"({epoch} - 11644473600000000000::HUGEINT)"
+            # Reject FILETIME sentinels, out-of-calendar values and untyped numbers.
+            epoch = (
+                f"CASE WHEN regexp_full_match(trim({raw}), '-?[0-9]{{1,20}}') "
+                + (f"AND {integer} > 0 " if filetime else "")
+                + f"AND {epoch} BETWEEN -62135596800000000000::HUGEINT AND 253402300799999999999::HUGEINT THEN {epoch} END"
+            )
+        usable = f"(regexp_matches(trim({raw}), '{CALENDAR_PREFIX}') AND isfinite(try_cast({raw} AS TIMESTAMPTZ)))"
+        if name in EPOCH_SCALES:
+            usable += f" OR ({epoch}) IS NOT NULL"
+        reading = f"struct_pack(raw := {raw}, field := '{literal}', epoch := {epoch}, utc := {name.endswith('utc')})"
+        # Combined grids retain both a common clock and the original source fields.
+        # Prefer an actual field that supplies that value, preserving its UTC or epoch semantics.
+        if common and spec != 3:
+            matching_common.append(f"CASE WHEN {common} = {raw} AND ({usable}) THEN {reading} END")
+        valid.append(f"CASE WHEN {usable} THEN {reading} END")
+        observed.append(f"CASE WHEN nullif(trim({raw}), '') IS NOT NULL THEN {reading} END")
+        labels.append(label)
+    empty = "struct_pack(raw := NULL::VARCHAR, field := NULL::VARCHAR, epoch := NULL::HUGEINT, utc := false)"
+    return "coalesce(" + ", ".join([*matching_common, *valid, *observed, empty]) + ")", labels
+
+
+def clock_time_sql(zone="UTC"):
+    """UTC nanoseconds and offset assumption for the evidence reading named __clock."""
+    raw = "__clock.raw"
+    clock = r"[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
+    suffix = r"(?:[Zz]|\s*[+-][0-9]{2}(?::?[0-9]{2})?|\s+[A-Za-z][A-Za-z0-9_+/-]*)\s*$"
+    naive = f"__clock.epoch IS NULL AND NOT __clock.utc AND NOT regexp_matches(coalesce({raw},''), '{clock}{suffix}')"
+    zone = zone.replace("'", "''")
+    instant = (
+        f"CASE WHEN {naive} THEN timezone('{zone}', try_cast({raw} AS TIMESTAMP)) "
+        f"ELSE try_cast({raw} AS TIMESTAMPTZ) END"
+        if zone != "UTC"
+        else None
+    )
+    key = f"coalesce(__clock.epoch, CASE WHEN regexp_matches(trim({raw}), '{CALENDAR_PREFIX}') THEN {timestamp_key(raw, instant)} END)"
+    return key, naive
 
 
 def guess_time_column(headers, preferred=()):
@@ -207,7 +314,7 @@ class TimelineStore:
         self.db.execute(
             "CREATE TABLE events(source INTEGER, row_id BIGINT, time_ns HUGEINT, source_time VARCHAR, "
             "summary VARCHAR, note VARCHAR, bookmarked BOOLEAN, naive BOOLEAN, text VARCHAR, "
-            "users VARCHAR, ips VARCHAR, paths VARCHAR, hashes VARCHAR)"
+            "users VARCHAR, ips VARCHAR, paths VARCHAR, hashes VARCHAR, clock_field VARCHAR)"
         )
 
     def close(self):
@@ -263,52 +370,31 @@ class TimelineStore:
                             # date column is resolved against this analysis's own
                             # headers, which is the only list the view indices
                             # refer to: a snapshot does not carry derived columns.
-                            spec = (
-                                columns[document.path]
-                                if document.path in columns
-                                else guess_time_columns(
+                            if document.path in columns:
+                                spec = columns[document.path]
+                                if spec == DATE_TIME:
+                                    spec = split_date_time(case.headers)
+                                parts = spec if isinstance(spec, tuple) else (spec,)
+                                candidates = (
+                                    [spec]
+                                    if all(
+                                        type(i) is int and 0 <= i < len(case.headers) for i in parts
+                                    )
+                                    else []
+                                )
+                            else:
+                                candidates = time_candidates(
                                     case.headers,
                                     document.view.timestamp_columns or ([3] if case.sparse else []),
                                 )
-                            )
-                            if spec == DATE_TIME:
-                                spec = split_date_time(case.headers)
-                            pair = spec if type(spec) is tuple else None
-                            if pair and not all(
-                                type(part) is int and 0 <= part < len(case.headers) for part in pair
-                            ):
-                                pair = None
-                            index = pair[0] if pair else (spec if type(spec) is int else None)
-                            source["column"] = index
-                            source["combined"] = bool(pair)
-                            if pair:
-                                source["column_name"] = (
-                                    case.headers[pair[0]] + " + " + case.headers[pair[1]]
-                                )
-                                time = f"concat_ws(' ', {case.column(pair[0])}, {case.column(pair[1])})"
-                            else:
-                                source["column_name"] = (
-                                    case.headers[index]
-                                    if type(index) is int and 0 <= index < len(case.headers)
-                                    else ""
-                                )
-                                time = (
-                                    case.column(index)
-                                    if type(index) is int and 0 <= index < len(case.headers)
-                                    else "NULL::VARCHAR"
-                                )
-                            # An explicit offset or zone in the evidence takes precedence.
-                            clock = r"[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
-                            suffix = r"(?:[Zz]|\s*[+-][0-9]{2}(?::?[0-9]{2})?|\s+[A-Za-z][A-Za-z0-9_+/-]*)\s*$"
-                            no_zone = f"NOT regexp_matches(coalesce({time},''), '{clock}{suffix}')"
-                            zone = source["timezone"].replace("'", "''")
-                            instant = (
-                                f"CASE WHEN {no_zone} THEN timezone('{zone}', try_cast({time} AS TIMESTAMP)) "
-                                f"ELSE try_cast({time} AS TIMESTAMPTZ) END"
-                                if zone != "UTC"
-                                else None
-                            )
-                            key = timestamp_key(time, instant)
+                            selection, labels = clock_choice_sql(case, candidates)
+                            first = candidates[0] if candidates else None
+                            source["column"] = first[0] if isinstance(first, tuple) else first
+                            source["combined"] = isinstance(first, tuple)
+                            source["column_name"] = labels[0] if labels else ""
+                            source["clock_fields"] = labels
+                            time = "__clock.raw"
+                            key, no_zone = clock_time_sql(source["timezone"])
                             fields = {
                                 kind: [
                                     case.column(i)
@@ -376,8 +462,7 @@ class TimelineStore:
                                         arrays, ("users", "ips", "paths", "hashes")
                                     )
                                 )
-                                + " FROM events"
-                                + where
+                                + f", __clock.field AS clock_field FROM (SELECT *, {selection} AS __clock FROM events{where}) events"
                             )
                             from fireblade.core.coverage import analysis_fingerprint
 
@@ -412,6 +497,7 @@ class TimelineStore:
                                     "ips",
                                     "paths",
                                     "hashes",
+                                    "clock_field",
                                 ]
                                 chunks = csv_chunks(
                                     bridge,
@@ -428,7 +514,7 @@ class TimelineStore:
                                         buffer = max(16384, chunk.stat().st_size + 1)
                                         self.db.execute(
                                             "INSERT INTO events SELECT source::INTEGER,row_id::BIGINT,time_ns::HUGEINT,source_time,summary,note,"
-                                            "bookmarked::BOOLEAN,naive::BOOLEAN,text,users,ips,paths,hashes "
+                                            "bookmarked::BOOLEAN,naive::BOOLEAN,text,users,ips,paths,hashes,clock_field "
                                             "FROM read_csv(?,header=true,all_varchar=true,parallel=false,delim=',',"
                                             f"max_line_size={buffer},buffer_size={buffer})",
                                             [str(chunk)],
@@ -546,7 +632,7 @@ class TimelineStore:
         with self.lock:
             count = self.db.execute("SELECT count(*) FROM events" + where, args).fetchone()[0]
             rows = self.db.execute(
-                "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive FROM events"
+                "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field FROM events"
                 + where
                 + " ORDER BY time_ns ASC NULLS LAST,source,row_id LIMIT ? OFFSET ?",
                 args + [self.PAGE_SIZE, max(0, int(offset))],
@@ -638,6 +724,7 @@ class TimelineStore:
                 )
                 if custom_zones:
                     headers.append("Fuseau_source_supposé")
+                headers.append("Champ_de_date")
                 if header_labels:
                     headers = [header_labels.get(name, name) for name in headers]
                 writer.writerow(headers)
@@ -645,7 +732,7 @@ class TimelineStore:
                     0
                 ]
                 cursor = self.db.execute(
-                    "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive FROM events"
+                    "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field FROM events"
                     + where
                     + " ORDER BY time_ns ASC NULLS LAST,source,row_id",
                     args,
@@ -669,6 +756,7 @@ class TimelineStore:
                         ]
                         if custom_zones:
                             values.append(source.get("timezone", "UTC") if row[7] else "")
+                        values.append(row[8])
                         content.update(values)
                         writer.writerow(values)
                     count += len(rows)

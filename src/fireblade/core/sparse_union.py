@@ -91,18 +91,11 @@ def values_sql(case, indices=None):
 
 
 def _time_sql(case, view):
-    from fireblade.core.timeline import DATE_TIME, guess_time_columns, split_date_time
+    from fireblade.core.timeline import clock_choice_sql, time_candidates
 
-    spec = guess_time_columns(case.headers, view.timestamp_columns)
-    if spec == DATE_TIME:
-        spec = split_date_time(case.headers)
-    if type(spec) is tuple:
-        return "concat_ws(' '," + ",".join(case.column(i) for i in spec) + ")"
-    return (
-        case.column(spec)
-        if type(spec) is int and 0 <= spec < len(case.headers)
-        else "NULL::VARCHAR"
-    )
+    clocks = time_candidates(case.headers, view.timestamp_columns)
+    choice, _labels = clock_choice_sql(case, clocks)
+    return f"({choice}).raw"
 
 
 def organize_sparse(collection, sources):

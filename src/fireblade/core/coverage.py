@@ -16,8 +16,12 @@ from pathlib import Path
 
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.models import View
-from fireblade.core.timeline import guess_time_column
-from fireblade.core.timestamps import timestamp_key
+from fireblade.core.timeline import (
+    clock_choice_sql,
+    clock_time_sql,
+    split_date_time,
+    time_candidates,
+)
 
 FORMAT = "fireblade-coverage"
 MAX_EVENTS = 2000
@@ -454,13 +458,24 @@ def audit(
                         "Les filtres de cette vue ne retiennent aucune ligne.",
                         "Ce résultat ne constitue pas une absence sur l’ensemble des données.",
                     )
-                index = guess_time_column(case.headers, document.view.timestamp_columns)
+                candidates = time_candidates(
+                    case.headers, document.view.timestamp_columns or ([3] if case.sparse else [])
+                )
+                first = candidates[0] if candidates else None
+                index = first[0] if isinstance(first, tuple) else first
+                zone = "UTC"
                 if timeline:
                     linked = next(
                         (s for s in timeline.get("sources", []) if s["path"] == document.path), None
                     )
                     if linked is not None:
                         index = linked.get("column", index)
+                        zone = linked.get("timezone") or "UTC"
+                        if "clock_fields" not in linked or len(linked["clock_fields"]) <= 1:
+                            spec = (
+                                split_date_time(case.headers) if linked.get("combined") else index
+                            )
+                            candidates = [spec] if spec is not None else []
                 if index is None:
                     add(
                         "Chronologie",
@@ -478,17 +493,20 @@ def audit(
                         "La colonne temporelle configurée n’existe plus.",
                     )
                 else:
-                    col = case.column(index)
-                    key = timestamp_key(col)
+                    selection, labels = clock_choice_sql(case, candidates)
+                    col = "__clock.raw"
+                    key, naive = clock_time_sql(zone)
+                    records = f"(SELECT __row_id, {selection} AS __clock FROM events)"
                     stats = case.db.execute(
-                        f"SELECT count(*),count(*) FILTER(WHERE {col} IS NULL OR trim({col})=''),count({key}),count(*) FILTER(WHERE ({key}) IS NOT NULL AND NOT regexp_matches(coalesce({col},''),'(Z|[+-][0-9]{{2}}:?[0-9]{{2}})\\s*$')) FROM events"
+                        f"SELECT count(*),count(*) FILTER(WHERE {col} IS NULL OR trim({col})=''),"
+                        f"count({key}),count(*) FILTER(WHERE ({key}) IS NOT NULL AND {naive}) FROM {records}"
                     ).fetchone()
                     reader.check()
                     record.update(
                         dated=stats[2],
                         undated=stats[0] - stats[2],
                         naive=stats[3],
-                        time_column=case.headers[index],
+                        time_column=", ".join(labels),
                         empty_dates=stats[1],
                         invalid_dates=stats[0] - stats[2] - stats[1],
                     )
@@ -498,7 +516,7 @@ def audit(
                             "warning",
                             "undated",
                             document.path,
-                            f"{record['undated']} / {total} lignes sans date exploitable dans {case.headers[index]}.",
+                            f"{record['undated']} / {total} lignes sans date exploitable dans {record['time_column']}.",
                             "Ces lignes ne sont pas placées sur le graphique.",
                             empty=stats[1],
                             invalid=record["invalid_dates"],
@@ -517,7 +535,7 @@ def audit(
                         )
                     if record["invalid_dates"]:
                         samples = case.db.execute(
-                            f"SELECT __row_id,left({col},200) FROM events WHERE ({key}) IS NULL AND {col} IS NOT NULL AND trim({col})<>'' ORDER BY __row_id LIMIT 5"
+                            f"SELECT __row_id,left({col},200) FROM {records} WHERE ({key}) IS NULL AND {col} IS NOT NULL AND trim({col})<>'' ORDER BY __row_id LIMIT 5"
                         ).fetchall()
                         record["invalid_samples"] = [dict(row_id=r[0], value=r[1]) for r in samples]
                         date_issue["metrics"]["invalid_examples"] = record["invalid_samples"]
