@@ -32,8 +32,9 @@ def is_archive(path):
 
 
 def _safe(name):
-    parts = PurePosixPath(name.replace("\\", "/")).parts
-    if not parts or PurePosixPath(name).is_absolute() or ".." in parts or ":" in parts[0]:
+    path = PurePosixPath(name.replace("\\", "/"))
+    parts = path.parts
+    if not parts or path.is_absolute() or any(part == ".." or ":" in part for part in parts):
         return None
     return Path(*parts)
 

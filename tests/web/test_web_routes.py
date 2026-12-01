@@ -1340,6 +1340,37 @@ def test_a_stopped_import_ends_as_stopped_and_never_as_complete(service, tmp_pat
     assert len(library.case(identifier)["analyses"]) >= kept
 
 
+def test_catscale_job_reports_an_unread_nested_archive(service, tmp_path):
+    import io
+    import tarfile
+    import time
+
+    library, identifier = service
+    source = tmp_path / "catscale_partial.tar.gz"
+    with tarfile.open(source, "w:gz") as archive:
+        for name, content in (
+            ("Logs/auth.log", b"Nov  2 10:00:00 node sshd[614]: Imported event\n"),
+            ("Logs/old/archive.tar.gz", b"broken compressed data"),
+        ):
+            entry = tarfile.TarInfo(f"catscale_out/{name}")
+            entry.size = len(content)
+            archive.addfile(entry, io.BytesIO(content))
+    job = library.start_import_job(identifier, source)["job"]
+    for _ in range(300):
+        state = library.import_job(job)
+        if state["status"] not in ("running", "cancelling"):
+            break
+        time.sleep(0.1)
+
+    assert state["status"] == "complete_with_warnings", state
+    assert state["result"]["analyses"] == 1
+    assert state["result"]["incomplete_members"] == 1
+    assert "1 archive member(s) could not be read" in state["message"]
+    row = library.collection_files(identifier)["files"][-1]
+    assert row["status"] == "attention"
+    assert "Logs/old/archive.tar.gz" in row["reason"]
+
+
 def test_an_import_that_read_nothing_says_why_not_that_the_format_was_unknown(service, tmp_path):
     """A hive whose reader is absent is a file that could not be read, not an unknown format."""
     library, identifier = service
@@ -1446,6 +1477,49 @@ def test_a_disk_is_walked_in_the_background(service, tmp_path):
         assert disk.get("visited", 0) >= 1
     with pytest.raises(ServiceError):
         library.start_disk_job(identifier, str(volume), "nonsense")
+
+
+@pytest.mark.parametrize("filename", ["source.img", "synthetic-fat.E01"])
+def test_disk_job_registers_the_image_and_rejects_a_changed_registered_source(tmp_path, filename):
+    import shutil
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+    from tests.core.test_disk import fat_image
+
+    root = tmp_path / "cases"
+    case = InvestigationLibrary(root).create("Disks", "", "linux")["id"]
+    source = tmp_path / filename
+    if source.suffix == ".E01":
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "data/ewf" / filename, source)
+    else:
+        fat_image(source)
+    original = hashlib.sha256(source.read_bytes()).digest()
+    with TestClient(create_app(root)) as client:
+        base = f"/api/cases/{case}"
+        start = client.post(base + "/disk-jobs", json={"source": str(source), "kind": "image"})
+        assert start.status_code == 200, start.text
+        job = start.json()["job"]
+        for _ in range(250):
+            status = client.get(f"/api/import-jobs/{job}").json()
+            if status["status"] not in ("running", "cancelling"):
+                break
+            time.sleep(0.02)
+        assert status["status"] == "complete", status
+        images = client.get(base + "/disk-images").json()["images"]
+        assert len(images) == 1
+        assert status["result"]["image"] == images[0]
+        assert status["result"]["analyses_added"] == 1
+        assert hashlib.sha256(source.read_bytes()).digest() == original
+        with source.open("ab") as stream:
+            stream.write(b"changed")
+        refused = client.post(
+            base + "/disk-jobs", json={"kind": "image", "image_id": images[0]["id"]}
+        )
+        assert refused.status_code == 400
+        assert "changed" in refused.json()["detail"]
 
 
 def test_coverage_uses_the_inventory_of_a_completed_disk_import(service, tmp_path):

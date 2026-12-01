@@ -1153,15 +1153,17 @@ def create_app(
     @app.post("/api/cases/{identifier}/disk-jobs")
     def start_disk_job(identifier: str, payload: dict):
         """Analyse a mounted volume or a disk image; the caller polls the same job API."""
-        source = str((payload or {}).get("source") or "")
-        if not source:
-            raise HTTPException(status_code=400, detail="A 'source' is required.")
+        source = str(payload.get("source") or "")
+        image_id = str(payload.get("image_id") or "")
+        if not source and not image_id:
+            raise HTTPException(status_code=400, detail="A 'source' or 'image_id' is required.")
         try:
             return library.start_disk_job(
                 identifier,
                 source,
-                str((payload or {}).get("kind") or "mounted"),
-                parsing_threads=(payload or {}).get("parsing_threads"),
+                str(payload.get("kind") or ("image" if image_id else "mounted")),
+                parsing_threads=payload.get("parsing_threads"),
+                image_id=image_id,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

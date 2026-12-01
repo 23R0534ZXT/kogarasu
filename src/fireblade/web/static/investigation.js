@@ -191,88 +191,6 @@ async function useGridIP(declare) {
   } catch (error) { say(error.message, true); }
 }
 
-let explorer = { revision: 0, images: [], path: "/", offset: 0 };
-
-async function openDiskExplorer() {
-  const id = state.openCase?.id;
-  if (!id) { say("Open a case first", true); return; }
-  try {
-    const { images } = await api(`/api/cases/${id}/disk-images`);
-    if (state.openCase?.id !== id) return;
-    const source = $("disk-source").value;
-    closeModals();
-    $("image-source").value = /\.(e01|img|dd|raw)$/i.test(source) ? source : "";
-    explorer = { revision: explorer.revision + 1, caseId: id, images, path: "/", offset: 0 };
-    $("image-status").textContent = "";
-    $("disk-explorer-modal").classList.add("show");
-    updateImageList();
-  } catch (error) { say(error.message, true); }
-}
-
-function updateImageList(selected) {
-  $("image-list").replaceChildren(...explorer.images.map(image =>
-    new Option(image.name, image.id, false, image.id === selected)));
-  selectImage();
-}
-
-function selectImage() {
-  const image = explorer.images.find(item => item.id === $("image-list").value);
-  $("image-partition").replaceChildren(...(image?.partitions || []).map(partition =>
-    new Option(`${partition.index} · ${partition.type}`, String(partition.index))));
-  readImageDirectory();
-}
-
-function imageHexDump(content) {
-  const bytes = content.split(" ");
-  const rows = [];
-  for (let offset = 0; offset < bytes.length; offset += 16) {
-    const group = bytes.slice(offset, offset + 16);
-    const printable = group.map(hex => {
-      const value = parseInt(hex, 16);
-      return value >= 32 && value < 127 ? String.fromCharCode(value) : ".";
-    }).join("");
-    rows.push(`${offset.toString(16).padStart(8, "0")}  ${group.join(" ").padEnd(47)}  ${printable}`);
-  }
-  return rows.join("\n");
-}
-
-async function readImageDirectory(path = "/", offset = 0) {
-  const image = $("image-list").value;
-  const partition = $("image-partition").value;
-  const id = explorer.caseId;
-  const revision = ++explorer.revision;
-  $("image-entries").replaceChildren();
-  $("image-preview").hidden = true;
-  $("image-up").disabled = true;
-  $("image-next").hidden = true;
-  $("image-prev").hidden = true;
-  $("image-path").textContent = path;
-  if (!image || !partition) return;
-  $("image-status").textContent = "Reading the directory…";
-  try {
-    const params = new URLSearchParams({ partition, path, offset });
-    const result = await api(`/api/cases/${id}/disk-images/${image}/files?${params}`);
-    if (state.openCase?.id !== id || explorer.revision !== revision) return;
-    explorer.path = path;
-    explorer.offset = offset;
-    explorer.next = result.next;
-    explorer.entries = result.entries;
-    $("image-up").disabled = path === "/";
-    $("image-next").hidden = result.next === null;
-    $("image-prev").hidden = offset === 0;
-    $("image-entries").innerHTML = result.entries.map((entry, index) => {
-      const name = escapeHtml(entry.name);
-      return `<tr><td>${entry.kind === "directory" ? `<button class="btn" data-image-dir="${index}">${name}/</button>` : name}</td>
-        <td>${escapeHtml(entry.kind)}</td><td>${entry.kind === "file" ? entry.size : ""}</td>
-        <td>${escapeHtml(entry.created || "")}</td><td>${escapeHtml(entry.modified || "")}</td>
-        <td>${entry.kind === "file" ? `<button class="btn" data-image-preview="${index}">Preview</button> <button class="btn" data-image-file="${index}">Collect</button>` : ""}</td></tr>`;
-    }).join("");
-    $("image-status").textContent = result.entries.length ? "" : "This directory is empty.";
-  } catch (error) {
-    if (explorer.revision === revision) $("image-status").textContent = error.message;
-  }
-}
-
 function lastInvestigationAnalysis(caseDetail) {
   const path = reviewSetting(`fireblade.lastAnalysis.${caseDetail.id}`, "");
   return caseDetail.analyses.find(item => item.found && item.path === path);
@@ -603,7 +521,7 @@ document.addEventListener("DOMContentLoaded", () => {
       closeModals();
       say("Observation saved");
       refreshTracking();
-      if ($("tab-graph").classList.contains("active")) buildGraph();
+      if ($("tab-findings").dataset.tab === "graph") buildGraph();
     } catch (error) { say(error.message, true); }
     finally { submit.disabled = false; }
   });
@@ -616,74 +534,10 @@ document.addEventListener("DOMContentLoaded", () => {
       if (current !== editedObservation) return;
       closeModals();
       refreshTracking();
-      if ($("tab-graph").classList.contains("active")) buildGraph();
+      if ($("tab-findings").dataset.tab === "graph") buildGraph();
     } catch (error) { say(error.message, true); }
   });
-  $("disk-browse").addEventListener("click", openDiskExplorer);
-  $("image-list").addEventListener("change", selectImage);
-  $("image-partition").addEventListener("change", () => readImageDirectory());
-  $("image-up").addEventListener("click", () => readImageDirectory(explorer.path.slice(0, explorer.path.lastIndexOf("/")) || "/"));
-  $("image-next").addEventListener("click", () => readImageDirectory(explorer.path, explorer.next));
-  $("image-prev").addEventListener("click", () => readImageDirectory(explorer.path, Math.max(0, explorer.offset - 200)));
-  $("image-open").addEventListener("click", async () => {
-    const id = explorer.caseId;
-    const instance = explorer;
-    const source = $("image-source").value.trim();
-    if (!source || !id) return;
-    $("image-open").disabled = true;
-    $("image-status").textContent = "Opening image read-only…";
-    try {
-      const image = await apiPost(`/api/cases/${id}/disk-images`, { source });
-      if (explorer !== instance || state.openCase?.id !== id) return;
-      if (!explorer.images.some(item => item.id === image.id)) explorer.images.push(image);
-      updateImageList(image.id);
-    } catch (error) { if (explorer === instance) $("image-status").textContent = error.message; }
-    finally { $("image-open").disabled = false; }
-  });
-  $("image-entries").addEventListener("click", async (event) => {
-    const dir = event.target.closest("[data-image-dir]");
-    const file = event.target.closest("[data-image-file]");
-    const preview = event.target.closest("[data-image-preview]");
-    if (!dir && !file && !preview) return;
-    const entry = explorer.entries[Number(dir?.dataset.imageDir ?? file?.dataset.imageFile ?? preview.dataset.imagePreview)];
-    const path = `${explorer.path === "/" ? "" : explorer.path}/${entry.name}`;
-    if (dir) { readImageDirectory(path); return; }
-    const { caseId, revision } = explorer;
-    if (preview) {
-      const request = {};
-      explorer.previewRequest = request;
-      $("image-preview").hidden = true;
-      $("image-status").textContent = `Reading ${entry.name}…`;
-      try {
-        const params = new URLSearchParams({ partition: $("image-partition").value, path });
-        const sample = await api(`/api/cases/${caseId}/disk-images/${$("image-list").value}/preview?${params}`);
-        if (explorer.revision !== revision || explorer.previewRequest !== request) return;
-        const panel = $("image-preview");
-        const content = sample.binary ? imageHexDump(sample.content) : sample.content;
-        panel.textContent = content + (sample.truncated ? "\n[…]" : "");
-        panel.classList.toggle("binary-preview", sample.binary);
-        $("image-preview-title").textContent = `${entry.name} · ${sample.binary ? "Hexadecimal preview" : "Text preview"}`;
-        panel.hidden = false;
-        $("image-status").textContent = "";
-      } catch (error) {
-        if (explorer.revision === revision && explorer.previewRequest === request) $("image-status").textContent = error.message;
-      }
-      return;
-    }
-    file.disabled = true;
-    $("image-status").textContent = "Copying and hashing the evidence…";
-    try {
-      const result = await apiPost(`/api/cases/${caseId}/disk-images/${$("image-list").value}/files`,
-        { partition: Number($("image-partition").value), path });
-      if (explorer.revision === revision) {
-        const link = document.createElement("a");
-        link.textContent = "Download case copy";
-        link.href = url(`/api/cases/${caseId}/disk-files/${result.id}`);
-        $("image-status").replaceChildren(`Collected ${result.name} · SHA-256 ${result.sha256} · `, link);
-      }
-    } catch (error) { if (explorer.revision === revision) $("image-status").textContent = error.message; }
-    finally { file.disabled = false; }
-  });
+
 });
 
 async function showScenario() {

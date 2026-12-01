@@ -178,13 +178,21 @@ room to grow the VMDK and any snapshots. See [storage planning](deploy/host/READ
 ## Explore an E01 image
 
 Mount the directory containing the image and all its segments read-only by adding
-`-v /path/to/images:/evidence:ro` to the Docker command. With a case open, choose
-**Import evidence**, select **Analyse a disk or image…**, then **Explore disk images…**.
-Enter the container path, such as `/evidence/disk.E01`. Select a file system, navigate directories, preview bytes and
-collect selected files. The case records the original image, partition, path, available
-timestamps and the SHA-256 of the extracted copy. Interactive collection supports files
-up to 2 GiB. **Analyse a disk…** runs the artifact readers across mounted evidence,
-including accessible NTFS `$Extend` entries and the `$UsnJrnl:$J` stream.
+`-v /path/to/images:/evidence:ro` to the Docker command. Open a case and select
+**Disk explorer**. Enter the container path, such as `/evidence/disk.E01`, then
+select **Open image** and choose a file system. For a split image, open the
+first `.E01` segment and leave the other segments beside it. Use the folder tree, breadcrumb
+or Back, Forward and Up to navigate. Filter a folder by file name or entry type,
+or sort its grid by clicking a column heading.
+
+Select a file to see its path, size and available timestamps. **Preview** reads
+the first 4 KiB as text or hexadecimal. **Collect** copies a file of up to 2 GiB
+into the case and records the image, file system, original path and SHA-256.
+
+Select **Analyse image…** to run the artifact readers and add their grids to
+**Analyses**. Images analysed through **Import evidence → Analyse a disk or image…**
+also appear in Disk explorer after the scan completes. For NTFS, the explorer
+can browse accessible `$Extend` entries and preview or collect `$UsnJrnl:$J`.
 
 ## Document templates and local inference
 

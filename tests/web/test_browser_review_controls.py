@@ -118,6 +118,49 @@ def test_tagged_connection_can_be_filtered_reopened_and_reported(page):
     observation.wait_for(state="hidden")
 
 
+def test_disk_workspace_browses_the_tree_and_filters_across_directory_pages(empty_page, server):
+    from tests.core.test_disk import fat_image
+
+    image = fat_image(server[2] / "workspace-fat.img")
+    data = bytearray(image.read_bytes())
+    for i in range(205):
+        start = 19 * 512 + (i + 1) * 32
+        data[start : start + 11] = f"FILE{i:04d}TXT".encode("ascii")
+        data[start + 11] = 0x20
+    image.write_bytes(data)
+
+    page = empty_page
+    page.get_by_role("tab", name="Disk explorer").click(timeout=4000)
+    page.fill("#image-source", str(image))
+    page.click("#image-open")
+    panel = page.get_by_role("tabpanel", name="Disk explorer")
+    tree = panel.get_by_role("navigation", name="Image folders")
+    tree.get_by_role("button", name="VAR", exact=True).click()
+    tree.get_by_role("button", name="LOG", exact=True).click()
+    grid = panel.get_by_role("table", name="Folder contents")
+    grid.get_by_text("AUTH.LOG", exact=True).click()
+    assert panel.locator("#image-selection-path").inner_text() == "/VAR/LOG/AUTH.LOG"
+    page.click("#image-back")
+    assert page.locator("#image-path").inner_text() == "/VAR"
+    page.click("#image-forward")
+    assert page.locator("#image-path").inner_text() == "/VAR/LOG"
+    panel.get_by_role("navigation", name="Current folder").get_by_role(
+        "button", name="Root"
+    ).click()
+
+    page.locator("#image-next").wait_for()
+    page.fill("#image-filter", "FILE0204")
+    assert page.locator("#image-next").is_hidden()
+    grid.get_by_text("FILE0204.TXT", exact=True).wait_for()
+    assert page.locator("#image-entries tr[data-image-entry]").count() == 1
+    page.fill("#image-filter", "")
+    page.get_by_role("button", name="Sort by Name", exact=True).click()
+    page.get_by_role("button", name="Sort by Name", exact=True).click()
+    grid.get_by_text("FILE0204.TXT", exact=True).wait_for()
+    files = page.locator("#image-entries tr[data-image-kind=file]")
+    assert files.nth(1).get_by_text("FILE0203.TXT", exact=True).is_visible()
+
+
 def test_disk_explorer_paginates_and_resets_to_root_when_switching_image(empty_page, server):
     from hashlib import sha256
     from pathlib import Path

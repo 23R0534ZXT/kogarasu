@@ -91,14 +91,16 @@ async function applyDetectedProfile() {
 let diskCapacity = null;
 let diskSpaceFree = null;
 
-function openDiskDialog() {
+function openDiskDialog(source = "", kind = "mounted", imageId = "") {
   if (!state.openCase) { say("Open a case first", true); return; }
   const caseId = state.openCase.id;
-  const capacity = { loading: true };
+  const capacity = { loading: true, imageId };
   diskCapacity = capacity;
   diskSpaceFree = null;
-  $("disk-source").value = "";
-  $("disk-kind").value = "mounted";
+  $("disk-source").value = source;
+  $("disk-source").readOnly = Boolean(imageId);
+  $("disk-kind").value = kind;
+  $("disk-kind").disabled = Boolean(imageId);
   $("disk-modal").classList.add("show");
   $("disk-start").disabled = true;
   const current = () => diskCapacity === capacity && state.openCase?.id === caseId;
@@ -109,18 +111,21 @@ function openDiskDialog() {
 }
 
 async function startDiskAnalysis() {
-  if (diskCapacity?.loading) return;
+  const caseId = state.openCase?.id;
+  if (!caseId || diskCapacity?.loading) return;
   const source = $("disk-source").value.trim();
   if (!source) { say("Give the volume or image to analyse", true); return; }
   const kind = $("disk-kind").value;
-  const options = { source, kind };
+  const options = diskCapacity?.imageId ? { image_id: diskCapacity.imageId, kind } : { source, kind };
   if (diskCapacity?.available) options.parsing_threads = $("disk-threads").valueAsNumber;
   closeModals();
   say("Preparing the disk walk…");
   try {
-    const started = await apiPost(`/api/cases/${state.openCase.id}/disk-jobs`, options);
+    const started = await apiPost(`/api/cases/${caseId}/disk-jobs`, options);
     const outcome = await followImportJob(started.job);
-    await openCase(state.openCase.id);
+    if (state.openCase?.id !== caseId) return;
+    addAnalysedDisk(caseId, outcome.result?.image);
+    await openCase(caseId);
     if (outcome.status === "complete") {
       const disk = (outcome.result && outcome.result.disk) || {};
       const errors = disk.errors || [];
@@ -1334,6 +1339,13 @@ function importStoppedMessage(files, kept) {
   return "Import stopped — " + (parts.length ? parts.join(", ") : "nothing had been written yet");
 }
 
+function importReadIssues(result) {
+  const issues = [];
+  if (result.failed_files) issues.push(`${result.failed_files} file(s)`);
+  if (result.incomplete_members) issues.push(`${result.incomplete_members} archive member(s)`);
+  return issues.length ? `${issues.join(" and ")} could not be read. See Imports.` : "";
+}
+
 async function confirmImport() {
   if (!previewState.items.length || previewState.capacity?.loading) return;
   const parsingThreads = previewState.capacity?.available ? $("import-threads").valueAsNumber : null;
@@ -1361,9 +1373,10 @@ async function confirmImport() {
     try {
       const job = await startImportJob(ready.map((item) => item.payload.path), layout, options, "");
       const outcome = await followImportJob(job);
-      if (outcome.status === "complete" && outcome.result && outcome.result.analyses) {
+      if (["complete", "complete_with_warnings"].includes(outcome.status) && outcome.result?.analyses) {
         imported = outcome.result.read_files ?? ready.length;
-        if (outcome.result.failed_files) failures.push(`${outcome.result.failed_files} file(s) could not be read; see Imports`);
+        const issues = importReadIssues(outcome.result);
+        if (issues) failures.push(issues);
         notice = outcome.result.notice || notice;
       }
       else if (outcome.status === "cancelled" || outcome.status === "interrupted") {
@@ -1389,10 +1402,11 @@ async function confirmImport() {
         item.payload.kind === "folder" ? parsingThreads : null);
       const outcome = await followImportJob(job);
       // A folder is one source holding several files: say how many were read, not "1".
-      if (outcome.status === "complete" && outcome.result && outcome.result.analyses) {
+      if (["complete", "complete_with_warnings"].includes(outcome.status) && outcome.result?.analyses) {
         notice = outcome.result.notice || notice;
         imported += outcome.result.read_files ?? Math.max(1, Number((item.payload && item.payload.count) || 0));
-        if (outcome.result.failed_files) failures.push(`${item.name}: ${outcome.result.failed_files} file(s) could not be read; see Imports`);
+        const issues = importReadIssues(outcome.result);
+        if (issues) failures.push(`${item.name} — ${issues}`);
       } else if (outcome.status === "cancelled" || outcome.status === "interrupted") {
         stopped = true;
         kept = (outcome.result && outcome.result.analyses) || 0;
@@ -5536,6 +5550,7 @@ const actionState = { items: [], shown: [], selected: null, columns: [], scope: 
 const workspaceState = { entities: [], indicators: [], selected: null };
 
 function resetWorkspace() {
+  resetDiskExplorer();
   resetTracking();
   Object.assign(actionState, { items: [], shown: [], selected: null, columns: [], scope: null,
     failedCases: 0, revision: actionState.revision + 1 });
@@ -7786,7 +7801,9 @@ function syncArtifacts() {
   const scale = Number(getComputedStyle(app).zoom) || 1;
   const compact = document.documentElement.clientWidth / scale <= 560;
   app.classList.toggle("compact-workspace", compact);
-  const available = Boolean(state.openCase);
+  const browsingDisk = $("tab-disks").getAttribute("aria-selected") === "true";
+  const available = Boolean(state.openCase) && !browsingDisk;
+  $("artifacts-toggle").hidden = browsingDisk;
   const visible = available && (artifactsVisible ?? !compact);
   $("artifacts").hidden = !visible;
   $("artifacts-toggle").disabled = !available;
@@ -7852,6 +7869,7 @@ function showTab(name) {
   if (name === "hayabusa" && state.openCase) loadFindings(false);
   if (name === "graph" && state.openCase) buildGraph();
   if (name === "imports" && state.openCase) loadImports();
+  if (name === "disks") loadDiskExplorer();
   if (name === "actions" && state.openCase) {
     loadActions();
     if (document.querySelector('[data-sub="tracking"]').classList.contains("active")) refreshTracking();

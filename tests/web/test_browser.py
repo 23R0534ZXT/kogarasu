@@ -143,6 +143,7 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
     assert [tab.get_attribute("data-tab") for tab in strip.get_by_role("tab").all()] == [
         "cases",
         "imports",
+        "disks",
         "analyses",
         "timeline",
         "findings",
@@ -184,6 +185,7 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
         "(el) => el === document.activeElement"
     )
     page.keyboard.press("Home")
+    page.keyboard.press("ArrowRight")
     page.keyboard.press("ArrowRight")
     page.keyboard.press("ArrowRight")
     assert analyses_tab.evaluate("(el) => el === document.activeElement")

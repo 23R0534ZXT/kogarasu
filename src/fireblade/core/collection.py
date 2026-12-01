@@ -22,7 +22,7 @@ from pathlib import Path
 
 import duckdb
 
-from fireblade.core import csv_chunks
+from fireblade.core import catscale, csv_chunks
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.generic_files import classify as generic_classify
@@ -34,8 +34,8 @@ from fireblade.core.models import View
 from fireblade.core.settings import Settings, auto_threads, grown_memory, physical_memory_mb
 
 
-def evidence_times(source):
-    stat = source.stat()
+def evidence_times(source, *, follow_symlinks=True):
+    stat = source.stat(follow_symlinks=follow_symlinks)
     birth = getattr(stat, "st_birthtime", None)
     return dict(
         collected=datetime.now(UTC).isoformat(),
@@ -440,7 +440,11 @@ def entry_reason(entry):
     while the information sat one level down. Deduplicated and bounded: a row shows
     one line, the details stay in the file's own panel.
     """
-    reasons = []
+    reasons = [
+        f"{member['path'].rsplit('!/', 1)[-1]}: {member['reason']}"
+        for member in catscale.unread_members(entry)
+        if member.get("path") and member.get("reason")
+    ]
     for run in entry.get("runs") or []:
         if run.get("error"):
             reasons.append(str(run["error"]))
@@ -956,8 +960,10 @@ class Collection:
         extracted = getattr(self, "_extracted", {})
         if str(source) in extracted:
             return extracted[str(source)]
+        path = Path(source)
         try:
-            return str(Path(source).resolve().relative_to(self.root)).replace("\\", "/")
+            absolute = path.parent.resolve() / path.name if path.is_symlink() else path.resolve()
+            return absolute.relative_to(self.root).as_posix()
         except ValueError:
             return Path(source).name
 
@@ -976,7 +982,7 @@ class Collection:
         return [
             os.walk(folder, followlinks=False, onerror=on_error)
             for folder in self.sources
-            if folder.is_dir()
+            if not folder.is_symlink() and folder.is_dir()
         ]
 
     def inventorize(self, on_error):
@@ -984,7 +990,7 @@ class Collection:
         pending = []
         for source in self.sources:
             check_cancel()
-            if source.is_file():
+            if source.is_symlink() or source.is_file():
                 # A file chosen on its own is a source like a folder is; it is not
                 # skipped because its parent was not selected.
                 entry = dict(path=str(source), status="pending", tools=[], origin="file")
@@ -996,6 +1002,11 @@ class Collection:
                     path = Path(directory) / name
                     if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
                         dirs.remove(name)
+                        if path.is_symlink() and catscale.recognized(path):
+                            entry = dict(path=str(path), status="pending", tools=[])
+                            self.report["files"].append(entry)
+                            pending.append((path, entry))
+                            continue
                         entry = dict(
                             path=str(path),
                             status="skipped",
@@ -1033,13 +1044,21 @@ class Collection:
             depth = int(entry.get("archive_depth", 0))
             # An archive a reader already owns (a CatScale collection, the Linux log reader's own zips
             # and tars) stays whole: that reader opens it, nested members included.
-            if not archives.is_archive(source) or identify(source):
+            if (
+                source.is_symlink()
+                or not source.is_file()
+                or not source.name.casefold().endswith(archives.SUFFIXES)
+                or identify(source)
+            ):
                 kept.append((source, entry))
                 continue
             label = extracted.get(str(source)) or self.label_for(source)
             if depth >= archives.MAX_DEPTH:
                 entry.update(
-                    status="attention", reason="Archives nested too deep: not opened", tools=[]
+                    status="attention",
+                    kind="archive",
+                    reason="Archives nested too deep: not opened",
+                    tools=[],
                 )
                 continue
             number += 1
@@ -1050,7 +1069,10 @@ class Collection:
                 files, problems = archives.extract(source, where, check_cancel)
             except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile) as exc:
                 entry.update(
-                    status="attention", reason=f"The archive could not be opened: {exc}", tools=[]
+                    status="attention",
+                    kind="archive",
+                    reason=f"The archive could not be opened: {exc}",
+                    tools=[],
                 )
                 continue
             entry.update(
@@ -1090,8 +1112,8 @@ class Collection:
         for source, entry in pending:
             if (
                 self.read_everything
-                and source.is_file()
                 and not source.is_symlink()
+                and source.is_file()
                 and not identify(source)
                 and generic_files.classify(source) in ("pe", "binary")
             ):
@@ -1218,20 +1240,22 @@ class Collection:
         check_cancel()
         self.progress("Collecte : " + self.label_for(source))
         try:
-            inside = (
-                self.root in source.resolve().parents
-                or self.output.resolve() in source.resolve().parents
-            )
-            if source.is_symlink() or not inside:
+            is_link = source.is_symlink()
+            absolute = source.parent.resolve() / source.name if is_link else source.resolve()
+            inside = self.root in absolute.parents or self.output.resolve() in absolute.parents
+            if not inside or (is_link and not catscale.recognized(source)):
                 entry.update(status="skipped", error="Lien de fichier non suivi")
                 return documents
-            if not source.is_file():
+            if not is_link and not source.is_file():
                 entry.update(
                     status="skipped", error="Fichier spécial non lu (socket, FIFO ou périphérique)"
                 )
                 return documents
-            entry.update(evidence_times(source))
-            tools = identify(source)
+            entry.update(evidence_times(source, follow_symlinks=not is_link))
+            link_target = os.readlink(source) if is_link else None
+            if is_link:
+                entry.update(kind="symlink", target=link_target)
+            tools = ["CatScale"] if is_link else identify(source)
             if not tools and self.read_everything:
                 # No dedicated reader: the file is read as what it is (SQLite, JSON, text…).
                 tools = ["Files"]
@@ -1240,7 +1264,10 @@ class Collection:
                 entry["status"] = "unsupported"
                 entry["reason"] = "No reader recognised this file"
                 return documents
-            entry["sha256"] = sha256(source)
+            if is_link:
+                entry["sha256"] = hashlib.sha256(os.fsencode(link_target)).hexdigest()
+            else:
+                entry["sha256"] = sha256(source)
             duplicate = self.duplicate_of(entry)
             if duplicate:
                 return documents
@@ -1296,9 +1323,9 @@ class Collection:
                         if tool == "LinuxLogs":
                             result = self.parse_linux(source, output)
                         else:
-                            from fireblade.core.catscale import parse
-
-                            result = parse(source, output)
+                            result = catscale.parse(
+                                source, output, label=entry.get("label"), link_target=link_target
+                            )
                         run["linux_logs" if tool == "LinuxLogs" else "catscale"] = result
                         run["warnings"] = result["warnings"]
                         csvs = [Path(item["csv"]) for item in result["outputs"]]
@@ -1343,7 +1370,7 @@ class Collection:
                             if tool == "native"
                             else dict(
                                 path=str(source),
-                                size=source.stat().st_size,
+                                size=source.stat(follow_symlinks=not is_link).st_size,
                                 sha256=entry.get("sha256", ""),
                                 label=self.label_for(source),
                                 artifact=str(source),
@@ -1365,7 +1392,11 @@ class Collection:
                                 ),
                             )
                         )
-                    if csvs:
+                    if tool == "CatScale" and not any(catscale.unread_members(entry)):
+                        run["status"] = "complete"
+                        if not csvs:
+                            run["reason"] = "No records in this file or archive"
+                    elif csvs:
                         run["status"] = (
                             "complete_with_warnings"
                             if run.get("warnings") or run.get("exit_error")
@@ -1398,19 +1429,35 @@ class Collection:
                     run.update(status="error", error=str(exc))
             if any(sha256(path) != digest for path, digest in companions.items()):
                 raise ValueError("Journal de transaction modifié pendant le traitement")
-            if sha256(source) != entry["sha256"]:
+            unchanged = (
+                os.readlink(source) == link_target if is_link else sha256(source) == entry["sha256"]
+            )
+            if not unchanged:
                 raise ValueError("Source modifiée pendant le traitement ; résultats à vérifier")
             entry["status"] = (
                 "complete" if all(r["status"] == "complete" for r in entry["runs"]) else "attention"
             )
             if entry["status"] != "complete":
                 entry["reason"] = entry_reason(entry)
+            elif tools == ["CatScale"]:
+                if documents:
+                    entry.pop("reason", None)
+                else:
+                    entry["reason"] = entry_reason(entry)
         except OperationCancelled:
             entry["status"] = "cancelled"
             raise
         except Exception as exc:
             entry.update(status="error", error=str(exc))
         return documents
+
+    @staticmethod
+    def _duplicate_key(entry):
+        digest = entry["sha256"]
+        if entry.get("tools") == ["CatScale"]:
+            # Identical exports can refer to different paths, hosts or collection dates.
+            return digest, entry["path"]
+        return digest
 
     def duplicate_of(self, entry):
         """Name the already-read copy of this content, and mark the row a duplicate.
@@ -1429,7 +1476,7 @@ class Collection:
             # setdefault is the whole decision: the first row to arrive owns the
             # content, and a row that finds itself already registered is reading
             # its own file again (a resume), not a second copy of it.
-            first = self._seen.setdefault(digest, entry)
+            first = self._seen.setdefault(self._duplicate_key(entry), entry)
             twin = self._similar.get(signature)
             if twin is None:
                 self._similar[signature] = (digest, path)
@@ -1445,7 +1492,7 @@ class Collection:
         known = self.known.get(digest)
         # The index excludes this collection's own output, so a hit means another
         # import in this case already read this content — same path or a copy of it.
-        if known:
+        if known and (entry.get("tools") != ["CatScale"] or known.get("path") == path):
             folder = Path(str(known.get("collection", ""))).name or "an earlier import"
             reason = f"Already imported from {known.get('path', '?')} ({folder})"
             entry.update(status="duplicate", reason=reason, duplicate_of=known.get("path"))
@@ -1758,7 +1805,7 @@ class Collection:
         # Seed de-duplication from durable outputs. A file being reread must not
         # be mistaken for a duplicate of its own earlier result.
         self._seen = {
-            entry["sha256"]: entry
+            self._duplicate_key(entry): entry
             for entry in self.report["files"]
             if entry.get("sha256") and entry.get("status") in ("complete", "attention")
         }

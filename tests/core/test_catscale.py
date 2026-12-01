@@ -1,6 +1,8 @@
 import csv
 import io
+import lzma
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -112,6 +114,26 @@ def rows(text, path):
             "123,1,/tmp/a,b,2026-01-01,2026-01-02,2026-01-03,-,root,root,-rwxr-xr-x,42",
             {"Inode": "123", "Chemin": "/tmp/a,b", "Taille": "42"},
         ),
+        (
+            "deb-package-verify.txt",
+            "missing     /usr/share/doc/bash/CHANGES.gz\n??5?????? c /etc/hosts",
+            {"État": "missing", "Chemin": "/usr/share/doc/bash/CHANGES.gz"},
+        ),
+        (
+            "deb-packages.txt",
+            "ii  bash  5.2.15-2+b7  amd64  GNU Bourne Again SHell",
+            {"Clé": "bash", "Valeur": "5.2.15-2+b7", "État": "ii"},
+        ),
+        (
+            "Logs/var/log/apt/eipp.log",
+            "Architecture: amd64\nVersion: 1.21.23",
+            {"Clé": "Architecture", "Valeur": "amd64"},
+        ),
+        (
+            "Logs/var/log/dpkg.log",
+            "2026-12-01 02:03:39 install cron:amd64 <none> 3.0pl1-162",
+            {"Horodatage": "2026-12-01 02:03:39", "État": "install", "Clé": "cron:amd64"},
+        ),
     ],
 )
 def test_structured_formats_preserve_raw_text_and_fields(suffix, text, expected):
@@ -149,6 +171,21 @@ def test_unknown_lines_and_invalid_utf8_are_visible(tmp_path):
     with Path(result["outputs"][0]["csv"]).open() as stream:
         loaded = list(csv.DictReader(stream))
     assert loaded[1]["Texte brut"] == r"invalid \xff" and loaded[1]["Lecture"] == "Raw"
+
+
+def test_utf16_catscale_text_is_not_classified_as_binary(tmp_path):
+    source = tmp_path / "Logs" / "auth.log"
+    source.parent.mkdir()
+    text = "Nov  2 10:00:00 node sshd[614]: Authentification réussie"
+    source.write_bytes((text + "\r\n").encode("utf-16"))
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    assert report["structured"] == 1
+    with Path(report["outputs"][0]["csv"]).open(encoding="utf-8") as stream:
+        assert next(csv.DictReader(stream))["Texte brut"] == text
 
 
 def add_tar(archive, name, value=b"", kind=None):
@@ -229,13 +266,113 @@ def test_nested_archives_stream_without_extracting_links_or_unsafe_paths(tmp_pat
     output.mkdir()
     result = parse(source, output)
     assert result["structured"] == 1 and result["warnings"]
-    assert len([x for x in result["members"] if x["status"] == "skipped"]) == 4
-    assert any(x["status"] == "unsupported" for x in result["members"])
+    assert len([x for x in result["members"] if x["status"] == "skipped"]) == 3
+    metadata = {item["kind"]: item for item in result["members"] if item["status"] == "inventoried"}
+    assert metadata["symlink"]["target"] == "/tmp/outside"
+    assert metadata["binary"]["size"] == 7
+    assert len(metadata["binary"]["sha256"]) == 64
+    assert result["inventoried"] == 2
+    inventory = next(
+        item for item in result["outputs"] if item["family"] == "Inventaire des fichiers CatScale"
+    )
+    with Path(inventory["csv"]).open(encoding="utf-8") as stream:
+        assert {row["Type"] for row in csv.DictReader(stream)} == {"symlink", "binary"}
     assert result["outputs"][0]["family"] == "Journaux et connexions"
     assert not (tmp_path / "escape").exists()
     with Path(result["outputs"][0]["csv"]).open() as stream:
         row = next(csv.DictReader(stream))
     assert row["Hôte"] == "srv" and row["PID"] == "42" and "!/" in row["Source"]
+
+
+@pytest.mark.parametrize("inner_suffix", [".tar.gz", ".zip"])
+def test_four_archive_levels_keep_families_and_open_xz_logs(tmp_path, inner_suffix):
+    log = lzma.compress(b"Nov  2 10:00:00 node sshd[614]: Auth from deepest layer\n")
+    content = io.BytesIO()
+    if inner_suffix == ".zip":
+        with zipfile.ZipFile(content, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("var/log/auth.log.xz", log)
+    else:
+        with tarfile.open(fileobj=content, mode="w:gz") as archive:
+            add_tar(archive, "var/log/auth.log.xz", log)
+    name = "catscale_out/Logs/export/sous-dossier/var-log" + inner_suffix
+    for level in range(3):
+        wrapper = io.BytesIO()
+        with tarfile.open(fileobj=wrapper, mode="w:gz") as archive:
+            add_tar(archive, name, content.getvalue())
+            if level == 0:
+                add_tar(archive, "catscale_out/System_Info/release.txt", b"NAME=Debian\n")
+        name, content = f"catscale_out/Logs/export/level-{level}.tar.gz", wrapper
+    source = tmp_path / "catscale_levels.tar.gz"
+    source.write_bytes(content.getvalue())
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    outputs = {item["family"]: item for item in report["outputs"]}
+    assert set(outputs) == {"Journaux et connexions", "Système"}
+    with Path(outputs["Journaux et connexions"]["csv"]).open(encoding="utf-8") as stream:
+        event = next(csv.DictReader(stream))
+    assert event["PID"] == "614" and event["Source"].endswith("!/var/log/auth.log.xz!/auth.log")
+    assert report["warnings"] == []
+
+
+def test_same_content_keeps_both_catscale_file_paths(tmp_path):
+    root = corpus(tmp_path / "evidence")
+    for name in ("first", "second"):
+        (root / "System_Info" / f"{name}.txt").write_text("NAME=Debian\n")
+    report = Collection(root, tmp_path / "out", ToolPack(tmp_path / "no-pack")).parse()
+    entries = [item for item in report["files"] if Path(item["path"]).stem in ("first", "second")]
+    assert {item["status"] for item in entries} == {"complete"}
+    assert len(entries) == 2 and all(item["runs"][0]["outputs"] for item in entries)
+
+
+def test_extracted_catscale_links_are_inventoried_without_opening_targets(tmp_path):
+    root = corpus(tmp_path / "catscale_out")
+    other = tmp_path / "outside.tar"
+    with tarfile.open(other, "w") as archive:
+        add_tar(archive, "Logs/other.log", b"Outside archive\n")
+    tracked = root / "Logs" / "link.tar"
+    untracked = root / "ancestor-link.tar"
+    try:
+        tracked.symlink_to(other)
+        untracked.symlink_to(other)
+    except OSError:
+        pytest.skip("Symlink creation is unavailable")
+    report = Collection(root, tmp_path / "out", ToolPack(tmp_path / "no-pack")).parse()
+    files = {item["path"]: item for item in report["files"]}
+
+    assert files[str(untracked)]["status"] == "skipped"
+    run = files[str(tracked)]["runs"][0]
+    assert run["catscale"]["members"] == [
+        {
+            "path": str(tracked),
+            "status": "inventoried",
+            "kind": "symlink",
+            "target": str(other),
+            "rows": 1,
+        }
+    ]
+    assert len(files) == 6
+
+
+def test_catscale_members_retain_outer_generic_archive_provenance(tmp_path):
+    inner = io.BytesIO()
+    with tarfile.open(fileobj=inner, mode="w:gz") as archive:
+        add_tar(
+            archive, "catscale_out/Logs/auth.log", b"Nov  2 10:00:00 node sshd[614]: Imported\n"
+        )
+    source = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(source, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("export/catscale_node.tar.gz", inner.getvalue())
+
+    report = Collection(source, tmp_path / "out", ToolPack(tmp_path / "no-pack")).parse()
+
+    member = report["files"][1]["runs"][0]["catscale"]["members"][1]
+    assert (
+        member["path"]
+        == "bundle.zip!/export/catscale_node.tar.gz[entry 1]!/catscale_out/Logs/auth.log"
+    )
 
 
 def test_archive_limits_and_broken_members_are_reported(tmp_path, monkeypatch):
@@ -278,8 +415,46 @@ def test_decompression_budget_counts_skipped_archive_content(tmp_path, monkeypat
         add_tar(archive, "catscale_out/Logs/log.txt", b"x" * 40000)
     output = tmp_path / "out"
     output.mkdir()
-    with pytest.raises(ValueError, match="décompressées"):
-        parse(source, output)
+    report = parse(source, output)
+    assert not report["outputs"]
+    assert any("décompressées" in item.get("reason", "") for item in report["members"])
+
+
+def test_member_budget_keeps_rows_produced_before_the_limit(tmp_path, monkeypatch):
+    import fireblade.core.catscale as module
+
+    monkeypatch.setattr(module, "MAX_MEMBERS", 3)
+    source = tmp_path / "catscale_test.tar.gz"
+    with tarfile.open(source, "w:gz") as archive:
+        for index in range(3):
+            add_tar(archive, f"catscale_out/System_Info/notes-{index}.txt", b"A: 42\n")
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    assert report["structured"] == 2
+    assert len(report["outputs"]) == 1
+    assert any(item["status"] == "error" for item in report["members"])
+
+
+def test_invalid_tar_header_preserves_the_members_already_read(tmp_path):
+    content = io.BytesIO()
+    with tarfile.open(fileobj=content, mode="w") as archive:
+        add_tar(archive, "catscale_out/System_Info/first.txt", b"A: 1\n")
+        add_tar(archive, "catscale_out/System_Info/second.txt", b"A: 2\n")
+    malformed = bytearray(content.getvalue())
+    malformed[2 * tarfile.BLOCKSIZE] ^= 1
+    source = tmp_path / "catscale_test.tar"
+    source.write_bytes(malformed)
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    assert report["structured"] == 1
+    assert report["members"][0]["status"] == "error"
+    assert any("checksum" in warning for warning in report["warnings"])
 
 
 def test_compressed_log_retains_compressed_source_reference(tmp_path):
