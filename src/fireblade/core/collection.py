@@ -432,6 +432,14 @@ def execute(command, cwd, log, timeout=3600):
                 process.wait(timeout=10)
 
 
+def _duplicate_key(entry):
+    digest = entry["sha256"]
+    if entry.get("tools") == ["CatScale"]:
+        # Identical exports can refer to different paths, hosts or collection dates.
+        return digest, entry["path"]
+    return digest
+
+
 def entry_reason(entry):
     """The sentence a report row shows for a file that was not fully read.
 
@@ -1451,14 +1459,6 @@ class Collection:
             entry.update(status="error", error=str(exc))
         return documents
 
-    @staticmethod
-    def _duplicate_key(entry):
-        digest = entry["sha256"]
-        if entry.get("tools") == ["CatScale"]:
-            # Identical exports can refer to different paths, hosts or collection dates.
-            return digest, entry["path"]
-        return digest
-
     def duplicate_of(self, entry):
         """Name the already-read copy of this content, and mark the row a duplicate.
 
@@ -1476,7 +1476,7 @@ class Collection:
             # setdefault is the whole decision: the first row to arrive owns the
             # content, and a row that finds itself already registered is reading
             # its own file again (a resume), not a second copy of it.
-            first = self._seen.setdefault(self._duplicate_key(entry), entry)
+            first = self._seen.setdefault(_duplicate_key(entry), entry)
             twin = self._similar.get(signature)
             if twin is None:
                 self._similar[signature] = (digest, path)
@@ -1805,7 +1805,7 @@ class Collection:
         # Seed de-duplication from durable outputs. A file being reread must not
         # be mistaken for a duplicate of its own earlier result.
         self._seen = {
-            self._duplicate_key(entry): entry
+            _duplicate_key(entry): entry
             for entry in self.report["files"]
             if entry.get("sha256") and entry.get("status") in ("complete", "attention")
         }
