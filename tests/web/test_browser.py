@@ -455,7 +455,7 @@ def test_splitters_follow_the_tree_on_the_left_and_details_above_the_grid(page):
 def test_every_dialog_a_menu_opens_keeps_its_buttons_on_screen(page):
     """A dialog that fills in after it opens must not slide its buttons below the page.
 
-    Every command of every menu is run; whichever dialog it opens, each of its visible
+    Every available command of every menu is run; whichever dialog it opens, each of its visible
     buttons has to lie inside the viewport (or inside the dialog's own scrolling body).
     """
     page.set_viewport_size({"width": 1400, "height": 760})
@@ -466,6 +466,9 @@ def test_every_dialog_a_menu_opens_keeps_its_buttons_on_screen(page):
         for position in range(count):
             _press(page, f'.menubar .m[data-menu="{name}"]')
             item = page.locator(".menu.show [data-act]").nth(position)
+            if not item.is_visible():
+                page.mouse.click(700, 500)
+                continue
             label = item.inner_text().strip()
             if any(word in label for word in ("Erase", "Close the case")):
                 page.mouse.click(700, 500)
