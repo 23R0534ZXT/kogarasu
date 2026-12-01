@@ -4,13 +4,12 @@ export type GuideCard = {
   path: string;
   shots: [string, string?];
   steps: [string, string];
-  focus?: [number, number];
 };
 
 const card = (
   section: string, title: string, path: string,
-  shots: GuideCard['shots'], steps: GuideCard['steps'], focus?: GuideCard['focus'],
-): GuideCard => ({section, title, path, shots, steps, focus});
+  shots: GuideCard['shots'], steps: GuideCard['steps'],
+): GuideCard => ({section, title, path, shots, steps});
 
 export const guide = [
   card('Get started', 'Run on your machine', 'README / Quick start', ['guide-import-chooser.png'], [
@@ -174,5 +173,3 @@ export const guide = [
     'Keep the HTML and Word certificate outside the erased case. Find the user guide and example collection in the repository.',
   ]),
 ] as const;
-
-export const guideSeconds = 14;

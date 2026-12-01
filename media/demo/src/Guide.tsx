@@ -1,12 +1,12 @@
 import {Audio} from '@remotion/media';
 import {AbsoluteFill, Img, Sequence, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
-import {Demo, Label, Outro, Stage} from './Demo';
-import {guide, guideSeconds} from './guide';
+import {Intro, Label, Outro, Stage} from './Demo';
+import {guide} from './guide';
+import timing from './timing.json';
 
-const featureStart = 139;
-const closingSeconds = 6;
+const {openingSeconds, guideSeconds, closingSeconds} = timing;
 export const cardDuration = guide.length * guideSeconds;
-export const fullDuration = featureStart + cardDuration + closingSeconds;
+export const fullDuration = openingSeconds + cardDuration + closingSeconds;
 const ink = '#16161d';
 const paper = '#d7cebe';
 const ivory = '#f7f0e5';
@@ -15,13 +15,11 @@ const accent = '#fb795f';
 export function GuideCards() {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
-  const span = guideSeconds * fps;
+  const span = Math.round(guideSeconds * fps);
   const index = Math.min(guide.length - 1, Math.floor(frame / span));
   const beat = frame % span >= span / 2 ? 1 : 0;
   const card = guide[index];
   const shown = card.shots[beat] ?? card.shots[0];
-  const repeated = shown === card.shots[0] && beat === 1;
-  const [x, y] = card.focus ?? [51, 41];
   const sectionName = card.section;
   return (
     <Stage accent={['#393047', '#4b2827', '#263344'][Math.floor(index / 5) % 3]}>
@@ -57,8 +55,7 @@ export function GuideCards() {
         </div>
         <div style={{height: 603, overflow: 'hidden'}}>
           <Img src={staticFile(shown)} style={{
-            display: 'block', width: '100%', height: '100%', objectFit: shown.endsWith('.webp') ? 'contain' : 'cover',
-            scale: repeated ? 1.14 : 1, transformOrigin: `${x}% ${y}%`,
+            display: 'block', width: '100%', height: '100%', objectFit: 'contain',
           }} />
         </div>
       </div>
@@ -76,8 +73,8 @@ export function FullGuide() {
   const {fps} = useVideoConfig();
   return <AbsoluteFill style={{background: ink}}>
     <Audio src={staticFile('guide-score.mp3')} />
-    <Sequence durationInFrames={featureStart * fps} premountFor={fps}><Demo soundtrack={false} /></Sequence>
-    <Sequence from={featureStart * fps} durationInFrames={cardDuration * fps} premountFor={fps}><GuideCards /></Sequence>
-    <Sequence from={(featureStart + cardDuration) * fps} durationInFrames={closingSeconds * fps} premountFor={fps}><Outro /></Sequence>
+    <Sequence durationInFrames={openingSeconds * fps} premountFor={fps}><Intro /></Sequence>
+    <Sequence from={openingSeconds * fps} durationInFrames={Math.round(cardDuration * fps)} premountFor={fps}><GuideCards /></Sequence>
+    <Sequence from={Math.round((openingSeconds + cardDuration) * fps)} durationInFrames={closingSeconds * fps} premountFor={fps}><Outro /></Sequence>
   </AbsoluteFill>;
 }

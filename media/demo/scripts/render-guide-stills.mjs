@@ -2,6 +2,7 @@ import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {bundle} from '@remotion/bundler';
 import {openBrowser, renderStill, selectComposition} from '@remotion/renderer';
+import timing from '../src/timing.json' with {type: 'json'};
 
 const [destination = 'out/guide-frames', ...requested] = process.argv.slice(2);
 const folder = resolve(destination);
@@ -14,8 +15,8 @@ try {
   await mkdir(folder, {recursive: true});
   const options = {serveUrl, puppeteerInstance: browser};
   const composition = await selectComposition({...options, id: 'KogarasuGuideCards'});
-  const step = 7 * composition.fps;
-  const count = composition.durationInFrames / (step * 2);
+  const span = Math.round(timing.guideSeconds * composition.fps);
+  const count = composition.durationInFrames / span;
   const cards = requested.length
     ? requested.map((index) => Number(index) - 1)
     : Array.from({length: count}, (_, index) => index);
@@ -29,7 +30,7 @@ try {
       await renderStill({
         ...options,
         composition,
-        frame: index * step + Math.floor(step / 2),
+        frame: card * span + Math.floor((part + 0.5) * span / 2),
         output: resolve(folder, `guide-${String(index).padStart(2, '0')}.jpg`),
         imageFormat: 'jpeg',
         jpegQuality: 94,

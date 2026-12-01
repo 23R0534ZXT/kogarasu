@@ -17,7 +17,7 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 ## Workflow preview
 
-![Import a collection, tag and group evidence, and follow the Timeline in Kogarasu Host](https://23r0534zxt.github.io/kogarasu/demo/workflow-preview.gif)
+![Import a collection, tag and group evidence, and follow the Timeline in Kogarasu Host](https://23r0534zxt.github.io/kogarasu/demo/workflow-preview-full-frame.gif)
 
 ## Quick start
 

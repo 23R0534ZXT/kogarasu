@@ -157,7 +157,7 @@ export function Stage({children, accent}: {children: ReactNode; accent?: string}
   );
 }
 
-function Intro() {
+export function Intro() {
   const frame = useCurrentFrame();
   const {fps} = useVideoConfig();
   const reveal = interpolate(frame, [5, .95 * fps], [0, 1], blend);
