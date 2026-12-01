@@ -114,6 +114,7 @@ def evidence_fields(library, identifier, origin, values, info):
     from fireblade.web.investigation import source_record
 
     fields, sources = local_fields(origin, values, info)
+    machine = fields.get("machine", "").casefold()
     keys = {}
     for header, raw in values.items():
         name = normalized(header)
@@ -154,6 +155,9 @@ def evidence_fields(library, identifier, origin, values, info):
                 if (other["record"], other["line"]) == (origin["record"], origin["line"]):
                     continue
                 found, refs = local_fields(other, cells, meta)
+                other_machine = found.get("machine", "").casefold()
+                if machine and other_machine and machine != other_machine:
+                    continue
                 for name, value in found.items():
                     if name in fields or (key in ("processguid", "deviceid") and name != "machine"):
                         continue

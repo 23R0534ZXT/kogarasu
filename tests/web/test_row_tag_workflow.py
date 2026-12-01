@@ -143,6 +143,43 @@ def test_conflicting_correlations_and_bare_process_keys_remain_unknown(evidence)
         assert events[1]["time"] is None
 
 
+@pytest.mark.parametrize("other_host", ["HOST-B", "host-a", ""])
+def test_event_uuid_prefill_requires_compatible_recorded_hosts(tmp_path, other_host):
+    app = create_app(tmp_path / "cases")
+    event_uuid = "a1111111-1111-4111-8111-111111111111"
+    selected = tmp_path / "selected.csv"
+    selected.write_text(f"Computer,EventUuid,Description\nHOST-A,{event_uuid},Selected event\n")
+    supplemental = tmp_path / "supplemental.csv"
+    supplemental.write_text(
+        "Computer,EventUuid,Timestamp,SourceIp,DestinationIp\n"
+        f"{other_host},{event_uuid},2026-10-12T10:01:00Z,192.0.2.1,192.0.2.2\n"
+    )
+    with TestClient(app) as client:
+        lib = app.state.library
+        case = lib.create_case("Review event evidence", "", "windows")["id"]
+        for source in (selected, supplemental):
+            lib.import_source(case, source, organization="files")
+        result = (
+            client.get(f"/api/cases/{case}/tracking/row", params={"analysis": 0, "row": 1})
+            .raise_for_status()
+            .json()
+        )
+
+    suggestions, proofs = result["suggestions"], result["field_sources"]
+    assert suggestions["machine"] == "HOST-A"
+    expected = {
+        "time": "2026-10-12T10:01:00+00:00",
+        "source_ip": "192.0.2.1",
+        "destination_ip": "192.0.2.2",
+    }
+    if other_host == "HOST-B":
+        assert not (expected.keys() & suggestions.keys())
+        assert not (expected.keys() & proofs.keys())
+    else:
+        assert {field: suggestions[field] for field in expected} == expected
+        assert all(proofs[field]["file"].endswith("supplemental.csv") for field in expected)
+
+
 def test_tag_uses_populated_clock_and_explicit_network_field(tmp_path):
     root = tmp_path / "cases"
     evidence = tmp_path / "rows.csv"
