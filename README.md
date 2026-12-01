@@ -1,17 +1,19 @@
-# Kogarasu Host
+# [![Kogarasu Host · 小烏丸 — Watch the 62-second product demo](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.0/kogarasu-demo.mp4)
+
+[Watch the demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.0/kogarasu-demo.mp4) · [Run Kogarasu](#quick-start) · [What's new in 0.16.0](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.0)
 
 [![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
 [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
 [![Container build](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml)
 
-Kogarasu Host is a local forensic investigation workspace for incident responders.
-Read Windows artifacts, Linux logs, disk images and tabular exports in one case.
-A finding can take you back to its source row, file and reader. Bookmarks, notes and
-row marks stay attached to those records when you regroup a collection or export the case.
+Kogarasu Host is an open-source digital forensics workspace for incident responders.
+It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
+
+- **Work locally.** Open Windows artifacts, Linux logs, disk images and tabular exports in one case.
+- **Trace every finding.** Jump from a timeline event or tagged observation to the exact source record. Keep tags, notes and bookmarks through layout changes and case handoffs.
+- **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
-
-![An analyst reviews a High-marked service installation (Windows Event ID 7045) in the synthetic Northwind case](docs/assets/host/host-workspace.png)
 
 ## Quick start
 

@@ -1,0 +1,23 @@
+{
+  "name": "kogarasu-demo",
+  "version": "0.16.0",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio src/index.tsx --no-open",
+    "render": "remotion render src/index.tsx KogarasuDemo out/kogarasu-demo.mp4 --codec=h264 --crf=19"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "5.2.8",
+    "@fontsource/ibm-plex-mono": "5.2.7",
+    "@fontsource/instrument-sans": "5.2.8",
+    "@remotion/cli": "4.0.548",
+    "@remotion/media": "4.0.548",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.14",
+    "typescript": "5.9.3"
+  }
+}
