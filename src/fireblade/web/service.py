@@ -5014,6 +5014,12 @@ class Library:
         return {"collections": 1, "grids": len(after), "rows": rows, "first_path": after[0]["path"]}
 
     EXCEL_SUFFIXES = (".xlsx", ".xlsm", ".xls")
+    WORKBOOK_PHASES = {
+        "opening": "Opening the workbook…",
+        "reading": "Reading the worksheet…",
+        "indexing": "Indexing the worksheet…",
+        "publishing": "Publishing the analysis…",
+    }
 
     def excel_sheets(self, source: str | Path) -> dict:
         """The sheets of a workbook, named as the file names them.
@@ -5045,6 +5051,8 @@ class Library:
         sheet: str = "",
         label: str = "",
         before_publish=None,
+        *,
+        on_progress=None,
     ) -> dict:
         """One table opened as an analysis: an Excel sheet, read by the core.
 
@@ -5056,6 +5064,8 @@ class Library:
         from fireblade.core.models import AnalysisSnapshot, View
         from fireblade.core.sessions import write_session
 
+        if on_progress:
+            on_progress("opening")
         folder = self.library.folder(identifier)
         path = Path(source).resolve()
         if not path.is_file():
@@ -5072,7 +5082,7 @@ class Library:
         try:
             case = Case(analysis)
             try:
-                case.import_excel(path, chosen, label=display_label)
+                case.import_excel(path, chosen, label=display_label, on_progress=on_progress)
                 info = dict(case.info)
                 headers = list(case.headers)
                 rows = int(case.count(View()))
@@ -5085,6 +5095,8 @@ class Library:
                 header_state=b"",
             )
             session = output / "collection.fireblade-session"
+            if on_progress:
+                on_progress("publishing", rows=rows, total=rows)
             write_session(session, [snapshot], 0)
             first, added = self._publish_import(identifier, output, before_publish=before_publish)
         except OperationCancelled:
@@ -6079,6 +6091,20 @@ class Library:
             "archive_prompt": password_prompt,
             "cancel": cancel,
         }
+        if workbook:
+            job["message"] = self.WORKBOOK_PHASES["opening"]
+            job["log"].append(job["message"])
+            job["workbook_started"] = clock.monotonic()
+            job["workbook_progress"] = dict(
+                phase="opening",
+                rows=0,
+                done=0,
+                total=None,
+                unit="worksheet rows",
+                estimated=False,
+                percent=None,
+                finished=False,
+            )
         with self._lock:
             if resume_output is not None and (
                 str(output) in self._running_imports()
@@ -6103,6 +6129,35 @@ class Library:
                 if len(job["log"]) > 200:
                     del job["log"][:-200]
 
+        def workbook_progress(phase, *, rows=None, total=None, estimated=False):
+            with self._lock:
+                if job["status"] != "running":
+                    return
+                snapshot = job["workbook_progress"]
+                if rows is None:
+                    rows, total, estimated = (
+                        snapshot["rows"],
+                        snapshot["total"],
+                        snapshot["estimated"],
+                    )
+                percent = None
+                # Worksheet rows measure the reading stage. Publication completes the job.
+                if phase == "reading" and total:
+                    percent = round(min(95.0, 100.0 * rows / total), 1)
+                elif phase in ("indexing", "publishing"):
+                    percent = 95.0
+                if snapshot["phase"] != phase:
+                    progress(self.WORKBOOK_PHASES[phase])
+                snapshot.update(
+                    phase=phase,
+                    rows=rows,
+                    done=rows,
+                    total=total,
+                    unit="worksheet rows (estimated total)" if estimated else "worksheet rows",
+                    estimated=estimated,
+                    percent=percent,
+                )
+
         def remember(collection):
             with self._lock:
                 job["collection"] = collection
@@ -6118,12 +6173,12 @@ class Library:
             try:
                 with cancellation_scope(cancel):
                     if workbook:
-                        progress("Reading the sheet…")
                         result = self.import_table(
                             identifier,
                             source,
                             sheet=sheet,
                             before_publish=before_publish,
+                            on_progress=workbook_progress,
                         )
                     elif resume_output is not None:
                         result = self._resume_collection(identifier, output, progress, remember)
@@ -6167,6 +6222,10 @@ class Library:
                     job["message"] = str(exc)
             finally:
                 with self._lock:
+                    if workbook:
+                        job["workbook_progress"]["elapsed"] = round(
+                            clock.monotonic() - job["workbook_started"], 1
+                        )
                     job["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
                     job["collection"] = None
                     job["cancel"] = None
@@ -6368,6 +6427,15 @@ class Library:
                         snapshot["percent"] = round(percent, 1)
                 except (ValueError, AttributeError):
                     snapshot = None
+            elif "workbook_progress" in job:
+                snapshot = dict(job["workbook_progress"])
+                if not job["finished"]:
+                    snapshot["elapsed"] = round(clock.monotonic() - job["workbook_started"], 1)
+                if job["status"] == "complete":
+                    rows = job["result"]["rows"]
+                    snapshot.update(
+                        rows=rows, done=rows, total=rows, percent=100.0, phase="done", finished=True
+                    )
             elif job["status"] in ("complete", "complete_with_warnings"):
                 snapshot = {"percent": 100.0, "phase": "done", "finished": True}
             return {

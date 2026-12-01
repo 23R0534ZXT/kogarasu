@@ -282,13 +282,30 @@ class Case:
     ):
         return self._import_table(source, delimiter, encoding, progress, provenance=provenance)
 
-    def import_excel(self, source, sheet, progress=lambda _: None, *, label=None):
+    def import_excel(self, source, sheet, progress=lambda _: None, *, label=None, on_progress=None):
+        """Import one worksheet with optional structured row and indexing progress."""
         provenance = {"label": label} if label is not None else None
         return self._import_table(
-            source, ",", "utf-8", progress, sheet=sheet, provenance=provenance
+            source,
+            ",",
+            "utf-8",
+            progress,
+            sheet=sheet,
+            provenance=provenance,
+            on_sheet_progress=on_progress,
         )
 
-    def _import_table(self, source, delimiter, encoding, progress, sheet=None, provenance=None):
+    def _import_table(
+        self,
+        source,
+        delimiter,
+        encoding,
+        progress,
+        sheet=None,
+        provenance=None,
+        *,
+        on_sheet_progress=None,
+    ):
         source = Path(source).resolve()
         if self.headers:
             raise ValueError("Ce dossier contient déjà un import")
@@ -339,11 +356,23 @@ class Case:
 
                     if source.suffix.lower() == ".xls":
                         from fireblade.core.legacy_excel import csv_from_sheet
-                    incoming = csv_from_sheet(source, sheet, self.path.parent, self.check_cancelled)
+
+                    def report_rows(rows, total, estimated):
+                        on_sheet_progress("reading", rows=rows, total=total, estimated=estimated)
+
+                    incoming = csv_from_sheet(
+                        source,
+                        sheet,
+                        self.path.parent,
+                        self.check_cancelled,
+                        on_rows=report_rows if on_sheet_progress else None,
+                    )
                 else:
                     incoming = self.utf8_input(source, encoding)
                 with incoming as input_path:
                     self.check_cancelled()
+                    if on_sheet_progress:
+                        on_sheet_progress("indexing")
                     if has_quotes:
                         # The native reader can silently drop an unterminated final
                         # quoted record beyond its sample. Validate quoting before

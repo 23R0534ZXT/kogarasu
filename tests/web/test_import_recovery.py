@@ -1,5 +1,6 @@
 """Host import jobs can stop before publishing and recover after process death."""
 
+import base64
 import json
 import subprocess
 import sys
@@ -9,6 +10,8 @@ from threading import Event
 
 import pytest
 from openpyxl import Workbook
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+from xlrd.sheet import Sheet
 
 from fireblade.core.engine import Case
 from fireblade.web.service import Library, ServiceError
@@ -22,6 +25,88 @@ def finished(library, job):
             return state
         time.sleep(0.02)
     pytest.fail("Import did not finish")
+
+
+@pytest.mark.parametrize("has_dimensions", (True, False))
+def test_excel_worker_reports_streamed_rows_and_publication(tmp_path, monkeypatch, has_dimensions):
+    source = tmp_path / "sample.xlsx"
+    book = Workbook(write_only=not has_dimensions)
+    sheet = book.active if has_dimensions else book.create_sheet()
+    sheet.append(["Host", "Action"])
+    for row in range(600):
+        sheet.append([f"LAB{row}", "Logon"])
+    book.save(source)
+    book.close()
+
+    reading, allow_reading, indexing, allow_indexing, publishing, allow_publishing = (
+        Event() for _ in range(6)
+    )
+    original_rows = ReadOnlyWorksheet.iter_rows
+    original_excel = Case.import_excel
+    original_publish = Library._publish_import
+
+    def observe_rows(self, *args, **kwargs):
+        for number, row in enumerate(original_rows(self, *args, **kwargs)):
+            if number == 300:
+                reading.set()
+                assert allow_reading.wait(10)
+            yield row
+
+    def observe_index(self, *args, **kwargs):
+        result = original_excel(self, *args, **kwargs)
+        indexing.set()
+        assert allow_indexing.wait(10)
+        return result
+
+    def observe_publish(self, *args, **kwargs):
+        publishing.set()
+        assert allow_publishing.wait(10)
+        return original_publish(self, *args, **kwargs)
+
+    monkeypatch.setattr(ReadOnlyWorksheet, "iter_rows", observe_rows)
+    monkeypatch.setattr(Case, "import_excel", observe_index)
+    monkeypatch.setattr(Library, "_publish_import", observe_publish)
+    library = Library(tmp_path / "cases")
+    job = None
+    try:
+        identifier = library.create_case("Worksheet progress", "", "windows")["id"]
+        job = library.start_import_job(identifier, source)["job"]
+        assert reading.wait(10)
+        progress = library.import_job(job)["progress"]
+        assert progress is not None
+        assert progress["phase"] == "reading"
+        assert progress["rows"] == 256
+        if has_dimensions:
+            assert progress["total"] == 600
+            assert progress["estimated"] and "estimated" in progress["unit"]
+            assert 0 < progress["percent"] < 100
+        else:
+            assert progress["total"] is None and progress["percent"] is None
+        allow_reading.set()
+
+        assert indexing.wait(10)
+        progress = library.import_job(job)["progress"]
+        assert progress["phase"] == "indexing"
+        assert progress["rows"] == 600 and progress["percent"] < 100
+        allow_indexing.set()
+
+        assert publishing.wait(10)
+        progress = library.import_job(job)["progress"]
+        assert progress["phase"] == "publishing"
+        assert progress["rows"] == 600 and progress["percent"] < 100
+        assert library.case(identifier)["analyses"] == []
+        allow_publishing.set()
+
+        result = finished(library, job)
+        assert result["status"] == "complete"
+        assert result["progress"]["phase"] == "done" and result["progress"]["percent"] == 100
+        assert result["progress"]["rows"] == result["result"]["rows"] == 600
+    finally:
+        for gate in (allow_reading, allow_indexing, allow_publishing):
+            gate.set()
+        if job:
+            finished(library, job)
+        library.close()
 
 
 def test_excel_stop_before_publication_leaves_no_analysis(tmp_path, monkeypatch):
@@ -50,10 +135,47 @@ def test_excel_stop_before_publication_leaves_no_analysis(tmp_path, monkeypatch)
             assert library.cancel_import_job(job)["cancelled"]
         finally:
             proceed.set()
-        assert finished(library, job)["status"] == "cancelled"
+        stopped = finished(library, job)
+        assert stopped["status"] == "cancelled"
+        assert stopped["progress"]["phase"] == "indexing"
+        assert stopped["progress"]["percent"] < 100
         assert library.case(identifier)["analyses"] == []
         assert list((library.library.folder(identifier) / "collections").glob("table-*")) == []
     finally:
+        library.close()
+
+
+def test_legacy_excel_worker_reports_an_exact_sheet_total(tmp_path, monkeypatch):
+    fixture = json.loads((Path(__file__).parents[1] / "fixtures/legacy-workbook.json").read_text())
+    source = tmp_path / "sample.xls"
+    source.write_bytes(base64.b64decode(fixture["base64"]))
+    reading, proceed = Event(), Event()
+    original = Sheet.row
+
+    def observe_row(self, row):
+        if row == 1:
+            reading.set()
+            assert proceed.wait(10)
+        return original(self, row)
+
+    monkeypatch.setattr(Sheet, "row", observe_row)
+    library = Library(tmp_path / "cases")
+    job = None
+    try:
+        identifier = library.create_case("Legacy worksheet progress", "", "windows")["id"]
+        job = library.start_import_job(identifier, source, sheet="Preuves")["job"]
+        assert reading.wait(10)
+        progress = library.import_job(job)["progress"]
+        assert progress["phase"] == "reading" and progress["total"] == 2
+        assert not progress["estimated"] and progress["percent"] < 100
+        proceed.set()
+        result = finished(library, job)
+        assert result["progress"]["rows"] == result["result"]["rows"] == 2
+        assert result["progress"]["percent"] == 100
+    finally:
+        proceed.set()
+        if job:
+            finished(library, job)
         library.close()
 
 

@@ -29,7 +29,7 @@ def cell_text(value):
 
 
 @contextmanager
-def csv_from_sheet(source, sheet, directory, check_cancelled):
+def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
     workbook, temporary = None, None
     try:
         workbook = load_workbook(source, read_only=True, data_only=False, keep_links=False)
@@ -38,11 +38,15 @@ def csv_from_sheet(source, sheet, directory, check_cancelled):
         worksheet = workbook[sheet]
         if worksheet.max_column and worksheet.max_column > 1024:
             raise ValueError("Une feuille de plus de 1024 colonnes n’est pas prise en charge")
+        estimate = max(0, worksheet.max_row - 1) if worksheet.max_row is not None else None
+        if on_rows:
+            on_rows(0, estimate, estimate is not None)
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", newline="", suffix=".csv", dir=directory, delete=False
         ) as output:
             temporary = Path(output.name)
             writer = csv.writer(output)
+            number = 0
             for number, row in enumerate(worksheet.iter_rows(values_only=True)):
                 if number % 256 == 0:
                     check_cancelled()
@@ -51,6 +55,10 @@ def csv_from_sheet(source, sheet, directory, check_cancelled):
                     if not values or not any(values):
                         raise ValueError("La première ligne doit contenir les noms des colonnes")
                 writer.writerow(values)
+                if on_rows and number and number % 256 == 0:
+                    on_rows(number, estimate, estimate is not None)
+        if on_rows:
+            on_rows(number, number, False)
         yield temporary
     finally:
         if workbook:
