@@ -5067,15 +5067,25 @@ class Library:
             report["status"] = "interrupted"
             report["reason"] = reason
         files = report.get("files") or []
-        failed_files = sum(
-            item.get("status") == "error"
-            or (item.get("kind") == "archive" and item.get("status") == "attention")
-            or any(run.get("status") == "error" for run in item.get("runs") or [])
+        failed_entries = [
+            item
             for item in files
-        )
+            if (
+                item.get("status") == "error"
+                or (item.get("kind") == "archive" and item.get("status") == "attention")
+                or any(run.get("status") == "error" for run in item.get("runs") or [])
+            )
+        ]
+        failed_files = len(failed_entries)
         incomplete_members = sum(1 for item in files for _ in unread_members(item))
         status = report.get("status", "complete")
-        if status == "complete" and (failed_files or incomplete_members):
+        if status == "complete" and (
+            incomplete_members
+            or any(
+                item.get("kind") == "archive" or "CatScale" in (item.get("tools") or ())
+                for item in failed_entries
+            )
+        ):
             status = "complete_with_warnings"
         issue_counts = {
             "failed_files": failed_files,
