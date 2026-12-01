@@ -239,6 +239,8 @@ def organize(collection):
                 writer.writerow(metadata + headers)
                 for position, (document, origin) in enumerate(sources, 1):
                     check_cancel()
+                    if state is not None:
+                        state.organizing(0.8 * (position - 1) / len(sources))
                     if position % 20 == 0 or position == len(sources):
                         collection.progress(f"{position}/{len(sources)}")
                     case = Case(document["path"], settings=collection.settings, read_only=True)
@@ -271,6 +273,8 @@ def organize(collection):
                             collection._active_case = None
                             case.close()
             temporary.replace(target)
+            if state is not None:
+                state.organizing(0.8)
             view = View(groups=[0]) if mode == "combined" else View()
             try:
                 document = collection.import_result(target, "organized", view=view, register=False)

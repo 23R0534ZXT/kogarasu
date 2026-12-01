@@ -18,11 +18,13 @@ import struct
 import tarfile
 import tempfile
 import zipfile
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 from fireblade.core.catscale import check_cancel, safe_member
 from fireblade.core.errors import OperationCancelled
+from fireblade.core.protected_zip import ZipMembers
 
 HEADERS = [
     "Format",
@@ -643,7 +645,7 @@ class BoundedLzma(io.RawIOBase):
                 return len(result)
 
 
-def parse(source, output, progress=lambda _: None, span=None):
+def parse(source, output, progress=lambda _: None, span=None, *, request_password=None, label=None):
     """Stream into disk CSVs. Partial outputs survive with explicit error status."""
     source, output = Path(source), Path(output)
     members, warnings, outputs = [], [], []
@@ -897,8 +899,8 @@ def parse(source, output, progress=lambda _: None, span=None):
                     from fireblade.core.linux_streams import validate_zip
 
                     validate_zip(spool, MAX_MEMBERS - member_count, MAX_OBJECT)
-                    with zipfile.ZipFile(spool) as archive:
-                        for ordinal, item in enumerate(archive.infolist(), 1):
+                    with ZipMembers(spool, path, request_password) as archive:
+                        for ordinal, item in enumerate(archive.archive.infolist(), 1):
                             check_cancel()
                             member_path = path + f"[entry {ordinal}]!/" + item.filename
                             mode = item.external_attr >> 16
@@ -910,7 +912,7 @@ def parse(source, output, progress=lambda _: None, span=None):
                             if (
                                 not safe_member(item.filename)
                                 or (stat.S_IFMT(mode) not in (0, stat.S_IFREG))
-                                or item.flag_bits & 1
+                                or (item.flag_bits & 1 and request_password is None)
                             ):
                                 member_count += 1
                                 if member_count > MAX_MEMBERS:
@@ -923,7 +925,27 @@ def parse(source, output, progress=lambda _: None, span=None):
                                     )
                                 )
                                 continue
-                            with archive.open(item) as child:
+                            with ExitStack() as opened:
+                                try:
+                                    child = opened.enter_context(archive.open(item))
+                                except OperationCancelled:
+                                    raise
+                                except (
+                                    ValueError,
+                                    RuntimeError,
+                                    EOFError,
+                                    OSError,
+                                    zipfile.BadZipFile,
+                                ) as exc:
+                                    member_count += 1
+                                    if member_count > MAX_MEMBERS:
+                                        raise ValueError(
+                                            "Limite de 100000 membres Linux atteinte"
+                                        ) from exc
+                                    members.append(
+                                        dict(path=member_path, status="error", reason=str(exc))
+                                    )
+                                    continue
                                 read(Counted(child), member_path, depth + 1)
                 entry["status"] = "archive"
                 return
@@ -1008,7 +1030,7 @@ def parse(source, output, progress=lambda _: None, span=None):
 
     try:
         with source.open("rb") as stream:
-            read(stream, str(source))
+            read(stream, label or str(source))
     finally:
         if handle:
             handle.close()

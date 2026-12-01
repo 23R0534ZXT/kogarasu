@@ -2,10 +2,17 @@
 
 import gzip
 import io
+import json
+import stat
+import struct
 import tarfile
 import zipfile
+from pathlib import Path
+
+import pytest
 
 from fireblade.core import archives
+from fireblade.core.errors import OperationCancelled
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.service import Library
 
@@ -88,6 +95,123 @@ def test_a_spreadsheet_is_not_opened_as_an_archive(tmp_path):
     with zipfile.ZipFile(book, "w") as bundle:
         bundle.writestr("a.xml", "<x/>")
     assert not archives.is_archive(book)
+
+
+def test_refuse_zip_links_and_duplicate_members_without_overwriting(tmp_path):
+    source = tmp_path / "conflicts.zip"
+    link = zipfile.ZipInfo("shortcut")
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(link, "/outside")
+        archive.writestr("a.txt", "original")
+        archive.writestr("./a.txt", "replacement")
+    files, problems = archives.extract(source, tmp_path / "members")
+    assert [path.read_text() for path in files] == ["original"]
+    assert len(problems) == 2
+
+
+def test_cancel_inside_zip_member_removes_incomplete_copy(tmp_path):
+    source = tmp_path / "large.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("large.txt", b"a" * (3 * 1024 * 1024))
+    checks = iter([True, True, False])
+
+    def stop():
+        if not next(checks, False):
+            raise OperationCancelled()
+
+    with pytest.raises(OperationCancelled):
+        archives.extract(source, tmp_path / "members", stop)
+    assert not (tmp_path / "members" / "large.txt").exists()
+
+
+def test_nested_generic_extraction_shares_byte_limit(tmp_path, monkeypatch):
+    source = tmp_path / "outer.zip"
+    nested = io.BytesIO()
+    with zipfile.ZipFile(nested, "w", zipfile.ZIP_DEFLATED) as inner:
+        inner.writestr("large.csv", b"host,column\n" * 100)
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("inner.zip", nested.getvalue())
+    monkeypatch.setattr(archives, "MAX_BYTES", 1250)
+    library = Library(tmp_path / "cases")
+    try:
+        identifier = library.create_case("Limits", "", "windows")["id"]
+        result = library.import_source(identifier, source)
+        assert result["analyses"] == 0
+        assert result["failed_files"] >= 1
+    finally:
+        library.close()
+
+
+def test_archived_evidence_uses_recorded_times_and_never_staging_time(tmp_path):
+    source = tmp_path / "captured.zip"
+    local = zipfile.ZipInfo("events.csv", date_time=(2021, 6, 4, 12, 0, 0))
+    utc = zipfile.ZipInfo("encoded.bin")
+    utc.extra = struct.pack("<HHBi", 0x5455, 5, 1, 1609459200)
+    ntfs = zipfile.ZipInfo("ntfs.csv")
+    ntfs.extra = struct.pack(
+        "<HHIHHQQQ", 10, 32, 0, 1, 24, 132539328000000000, 0, 132539328000000000
+    )
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(local, "Host,User\nPC,Ada\n")
+        archive.writestr(utc, b"\0" * 250)
+        archive.writestr(ntfs, "Host,User\nPC,Wendy\n")
+        archive.writestr("kept.tar", _tar({"file.csv": b"Host,User\nPC,Bob\n"}))
+    library = Library(tmp_path / "cases")
+    try:
+        identifier = library.create_case("Archive dates", "", "windows")["id"]
+        result = library.import_source(identifier, source)
+        report = json.loads((Path(result["collection"]) / "collection.json").read_text())
+        members = {entry.get("label"): entry for entry in report["files"]}
+        member = members["captured.zip!/events.csv"]
+        assert member["modified"] is None and member["created"] is None
+        assert member["archive_modified_local"] == "2021-06-04T12:00:00"
+        assert (
+            members["captured.zip!/kept.tar!/file.csv"]["modified"] == "1970-01-01T00:00:00+00:00"
+        )
+        assert members["captured.zip!/encoded.bin"]["modified"] == "2021-01-01T00:00:00+00:00"
+        assert members["captured.zip!/ntfs.csv"]["created"] == "2021-01-01T00:00:00+00:00"
+        inventory = (
+            Path(result["collection"]) / "results/inventory/Files inventory.csv"
+        ).read_text()
+        assert "2021-01-01T00:00:00+00:00" in inventory
+    finally:
+        library.close()
+
+
+def test_timeline_dates_a_binary_from_its_zip_local_time_in_the_source_zone(tmp_path):
+    from fireblade.core.timeline import utc_label
+
+    source = tmp_path / "capture.zip"
+    local_time = (2021, 6, 4, 12, 0, 0)
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("opaque.bin", date_time=local_time), b"\0" * 250)
+        archive.writestr(
+            zipfile.ZipInfo("records.csv", date_time=local_time), "Host,User\nPC,Ada\n"
+        )
+    library = Library(tmp_path / "cases")
+    try:
+        identifier = library.create_case("ZIP local timestamps", "", "windows")["id"]
+        library.import_source(identifier, source)
+        analyses = library.case(identifier)["analyses"]
+        inventory = next(item for item in analyses if "inventory" in item["label"].lower())
+        index = inventory["index"]
+        payload = library.timeline(
+            identifier, dates={str(index): {"timezone": "Europe/Paris"}}, include_undated=True
+        )
+        dated = [row for row in payload["rows"] if row[2] is not None]
+        assert len(dated) == 1, payload["sources"]
+        row = dated[0]
+        assert (row[0], utc_label(row[2]), row[3], row[7], row[8]) == (
+            index,
+            "2021-06-04 10:00:00 UTC",
+            "2021-06-04T12:00:00",
+            True,
+            "Archive modified (local)",
+        )
+        assert any(row[0] != index and row[2] is None for row in payload["rows"])
+    finally:
+        library.close()
 
 
 def test_an_archive_no_log_reader_owns_is_opened_and_its_members_read(tmp_path):
