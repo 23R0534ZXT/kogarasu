@@ -10,7 +10,7 @@ Kogarasu Host is an open-source digital forensics workspace for incident respond
 It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 - **Work locally.** Open Windows artifacts, Linux logs, disk images and tabular exports in one case.
-- **Trace every finding.** Jump from a timeline event or tagged observation to the exact source record. Keep tags, notes and bookmarks through layout changes and case handoffs.
+- **Trace findings to their source.** Jump from a timeline event or tagged observation to the exact record. Keep tags, notes and bookmarks through layout changes and case handoffs.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
