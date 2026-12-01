@@ -10,6 +10,8 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 ## [0.16.1] — 2026-12-01
 
 - Use **Open in Analyses** on an IOC match to inspect the exact evidence row.
+- Compare a Hayabusa alert with its original EVTX record and verify the link in Analyses.
+- Follow a recorded process parent, descendants and activity with source-backed lineage.
 - Explore observed evidence and timeline candidates in **Attack graph → Evidence correlations**.
 - Filter and sort Timeline events by column, group them and scroll through the results.
 - Use tags to classify observations, bookmarks to save rows and notes to record commentary.

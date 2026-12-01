@@ -92,6 +92,9 @@ for the Compose configuration, mounts and release tags.
    network records with an explicit process identity on the same host. The correlation
    view opens the exact source rows and reports its scan cap when reached. Tagged temporal
    associations are leads for review.
+   In Hayabusa, compare an alert with the original EVTX record before citing it.
+   From a process row, use **What launched this process?** to follow recorded lineage
+   and open the rows supporting each established relationship.
 4. **Track and report.** Record actions, owners, machines and accounts. View actions in
    the current case, across the same client or across the library. Export the incident
    intake form (DOCX), six-sheet follow-up workbook (XLSX), or editable investigation
@@ -285,7 +288,7 @@ layout, hardware and available resources. See the [0.10.1 qualification](docs/va
 
 | | **Host** | **Desktop** | **Server** |
 | --- | --- | --- | --- |
-| Status | **maintained** | frozen at 0.7.9 | planned |
+| Status | **maintained** | maintenance ended at 0.7.9, source available to fork | planned |
 | Runs on | a Linux container, in a browser | Windows x64 | planned Linux Docker deployment |
 | Users | one analyst, on their own machine | one analyst | several analysts at once, on the same case or on different ones |
 | Cases | persistent case folders; optional container per case | files on disk | one container per case |
@@ -298,7 +301,9 @@ Host release. The Server edition is a planned collaboration deployment. See the
 
 ## Desktop
 
-Fireblade 0.7.9 is the final Windows Desktop release.
+Maintenance of the Windows Desktop edition ended with Fireblade 0.7.9. Its source
+remains in this repository for anyone who wants to fork it and continue developing
+a Desktop edition under the project license.
 
 **[Download Fireblade 0.7.9 — Windows x64](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.7.9/Fireblade-0.7.9-win64.zip)** · [Release notes and SHA-256](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.7.9)
 
@@ -310,10 +315,11 @@ the download against the SHA-256 in the release notes. See the [Desktop document
 
 ## Roadmap
 
-The planned **Server** edition would add shared case work, per-case containers, role-based
-access, an audit log and HTTPS. Its design attributes marks, notes and views to the analyst
-working in each case. A separate Host design proposes per-case encrypted volumes with
-erasure by key destruction. See the [Docker architecture handoff](docs/host/HANDOFF-DOCKER.md).
+[![Kogarasu roadmap. Stabilize Kogarasu Host, deploy collaborative Kogarasu Server, then add the AI analyst assistant.](docs/assets/host/kogarasu-roadmap.webp)](CONTRIBUTING.md)
+
+**Help build Kogarasu.** Test the Host on a sample collection, report a reproducible
+bug, or contribute a reader improvement, test or documentation change.
+[Contributing guide](CONTRIBUTING.md) · [Open issues](https://github.com/23R0534ZXT/kogarasu/issues)
 
 ## Repository
 

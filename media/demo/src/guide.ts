@@ -87,7 +87,7 @@ export const guide = [
   ]),
   card('Analyses', 'Shape and save your view', 'Grid / Grid preferences', ['guide-columns.png', 'grid.png'], [
     'Pin, reorder and hide columns. Hide empty columns for review and restore them with the same control.',
-    'Use multi-column sort and saved views. Reuse an artifact layout or exchange a layout file with another analyst.',
+    'Use multi-column sort, saved views and layout files. Export grid results, groups or annotations as needed.',
   ]),
   card('Analyses', 'Explain a derived value', 'Analysis / Date conversions and colour rules', ['guide-color-rules.png', 'guide-color-rules-applied.png'], [
     'Apply the detected profile or define conversions and computed columns. Check the original field and calculation.',
@@ -105,9 +105,9 @@ export const guide = [
     'Use quick tags or add your own to classify observations. Group on tags and review the same class in the tagged graph.',
     'Use Source beside a suggested field to inspect the record that supports it. Missing or conflicting values remain visible.',
   ]),
-  card('Evidence annotation', 'Bring a finding back to proof', 'Analyses / Provenance and SHA-256', ['guide-tag-proof.png', 'layout.png'], [
-    'Copy an evidence link that resolves an original record across layout changes. Inspect provenance and the source fingerprint.',
-    'Export grid results as CSV or Excel, group counts or annotations. The active view describes which rows you are handing off.',
+  card('Evidence annotation', 'Trace what launched a process', 'Analyses / What launched this process?', ['guide-process-lineage.png', 'guide-process-evidence.png'], [
+    'Start from a process record. Follow the recorded parent, ancestors, children and related activity as the search progresses.',
+    'Verify the one established parent and open its exact evidence. When the parent cannot be established, inspect the available fields.',
   ]),
   card('Workspace', 'Set up the analyst desk', 'View / Workspace', ['themes.png', 'timeline-docked.png'], [
     'Move or hide the artifact tree and row details, change theme and density, and dock the timeline beside Analyses.',
@@ -131,11 +131,11 @@ export const guide = [
   ]),
   card('Findings', 'Run Hayabusa', 'Findings / Hayabusa findings', ['hayabusa.png', 'guide-detection-rules.png'], [
     'Choose a minimum severity and scan collected EVTX files with the available Hayabusa rules.',
-    'Review which detections ran and the grouped findings. Open rules to inspect the metadata supporting an alert.',
+    'Review grouped findings in the table, clock, heat map or attack chain. Open rules to inspect an alert’s metadata.',
   ]),
-  card('Findings', 'Check the alert context', 'Hayabusa / View and Open original event', ['guide-detection-clock.png', 'guide-detection-context.png'], [
-    'Review detections in the table, clock, heat map or attack chain. Group on host, severity, channel or rule.',
-    'Open the alert record and its original EVTX context before promoting a finding. Track the host and the exact records involved.',
+  card('Findings', 'Compare an alert with its source', 'Hayabusa / Linked evidence', ['guide-hayabusa-source.png', 'guide-hayabusa-grid.png'], [
+    'Compare the detection with its original event side by side. Check the matching record number and other verified fields.',
+    'Open in Analyses to follow the exact source row or build an EVTX context view to examine neighboring events.',
   ]),
   card('Findings', 'Trace the attack graph', 'Findings / Attack graph', ['graph.png', 'guide-correlations.png'], [
     'Inspect hosts, ATT&CK tactics and techniques, or switch to Tagged rows to follow observations and saved tags.',

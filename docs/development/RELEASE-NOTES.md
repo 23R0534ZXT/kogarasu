@@ -24,6 +24,15 @@ The Timeline separates source and clock settings from the chart and the event gr
 Scroll continuously through events, search their columns, sort the list, or group
 records and inspect the underlying rows. IOC hunting matches open directly in Analyses.
 
+Hayabusa's linked evidence view puts a detection and the original parsed EVTX event
+side by side. Matching fields are called out and the verified source row opens in
+Analyses. The separate EVTX context view shows neighboring events.
+
+**What launched this process?** follows recorded process identifiers across the case.
+It shows the established parent when the data identifies one, and exposes the
+source data when the parent could not be established. Browse ancestors, children
+and linked activity while retaining the source for every established relationship.
+
 In **Attack graph → Evidence correlations**, pivot by host, account, address, hash or
 observation. Inspect the records behind observed relationships and use the time
 window to review explicitly marked candidates on the same host.

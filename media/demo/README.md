@@ -15,12 +15,14 @@ npm ci
 npm run studio
 ```
 
-Render the MP4 and the README cover from this directory.
+Render the MP4, README cover and roadmap artwork from this directory.
 
 ```bash
 npm run render
 npx remotion still src/index.tsx KogarasuPoster out/cover.png
 ffmpeg -i out/cover.png -vf scale=1200:-1 -c:v libwebp -quality 89 ../../docs/assets/host/kogarasu-video-cover.webp
+npx remotion still src/index.tsx KogarasuRoadmap out/roadmap.png
+ffmpeg -i out/roadmap.png -vf scale=1200:-1 -c:v libwebp -quality 89 ../../docs/assets/host/kogarasu-roadmap.webp
 ```
 
 The published MP4 includes chapter markers. Copy them into a render without

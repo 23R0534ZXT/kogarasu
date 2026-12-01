@@ -76,7 +76,7 @@ const ease = Easing.bezier(0.2, 0.7, 0.2, 1);
 const blend = {...clamp, easing: ease};
 const color = {ink: '#0c0c10', ivory: '#f7f0e5', paper: '#d7cebe', red: '#fb795f'};
 
-function Texture({accent = '#60322d'}: {accent?: string}) {
+export function Texture({accent = '#60322d'}: {accent?: string}) {
   return (
     <AbsoluteFill style={{
       overflow: 'hidden',
