@@ -2,7 +2,6 @@
 
 import re
 from datetime import UTC, datetime, timedelta
-from html import escape
 from io import BytesIO
 from itertools import islice
 from os import environ
@@ -53,47 +52,65 @@ def event_fields(payload):
     return fields
 
 
-def suggest_fields(values):
-    """Recognize common tabular firewall, Sysmon and EDR export fields."""
+def suggest_fields(values, *, with_sources=False):
+    """Recognize network and file evidence, preserving its actual source columns."""
     from ipaddress import ip_address
 
-    fields = {
-        re.sub(r"[^a-z0-9]", "", key.casefold()): value
+    names = {
+        re.sub(r"[^a-z0-9]", "", key.casefold()): key
         for key, value in values.items()
-        if value is not None and value != ""
+        if value is not None and str(value).strip()
     }
+    fields, sources = {}, {}
 
-    def first(*keys):
-        return str(next((fields[key] for key in keys if key in fields), ""))
+    def first(*aliases):
+        return next((names[key] for key in aliases if key in names), None)
 
-    src = first("sourceip", "srcip", "sourceaddress", "srcaddr", "localip")
-    dst = first("destinationip", "destip", "dstip", "destinationaddress", "dstaddr", "remoteip")
-    direction = first("direction", "connectiondirection").casefold()
-    if direction in ("in", "ingress", "receive", "inbound"):
-        direction = "inbound"
-    elif direction in ("out", "egress", "send", "outbound"):
-        direction = "outbound"
+    def add(key, value, *columns):
+        fields[key] = value
+        sources[key] = list(columns)
+
+    direction = first("direction", "connectiondirection")
+    observed = str(values.get(direction, "")).strip().casefold()
+    if observed in ("in", "ingress", "receive", "inbound"):
+        add("direction", "inbound", direction)
+    elif observed in ("out", "egress", "send", "outbound"):
+        add("direction", "outbound", direction)
+
+    src = first("sourceip", "srcip", "sourceaddress", "srcaddr")
+    dst = first("destinationip", "destip", "dstip", "destinationaddress", "dstaddr")
+    local, remote = first("localip"), first("remoteip")
+    endpoints = [("source_ip", src), ("destination_ip", dst)]
+    if "direction" in fields:
+        incoming = fields["direction"] == "inbound"
+        endpoints = [
+            ("source_ip", src or (remote if incoming else local)),
+            ("destination_ip", dst or (local if incoming else remote)),
+        ]
+    for key, column in endpoints:
+        if column:
+            try:
+                address = str(ip_address(str(values[column]).strip()))
+            except ValueError:
+                continue
+            add(key, address, column)
+            if column in (local, remote):
+                sources[key].append(direction)
+    if "source_ip" in fields and "destination_ip" in fields:
+        columns = dict.fromkeys(sources["source_ip"] + sources["destination_ip"])
+        add("kind", "connection", *columns)
     else:
-        direction = "unknown"
-    if not first("sourceip", "srcip", "sourceaddress", "srcaddr") and direction == "inbound":
-        src, dst = dst, src
-    if src and dst:
-        try:
-            return {
-                "kind": "connection",
-                "source_ip": str(ip_address(src)),
-                "destination_ip": str(ip_address(dst)),
-                "direction": direction,
-            }
-        except ValueError:
-            pass
-    action = first("actiontype", "action", "eventtype").casefold().replace(" ", "")
-    if action in ("filecreated", "filecreation", "createfile"):
-        return {
-            "kind": "file_creation",
-            "file": first("targetfilename", "filepath", "filename")[:1024],
-        }
-    return {}
+        action = first("actiontype", "action", "eventtype")
+        if str(values.get(action, "")).casefold().replace(" ", "") in (
+            "filecreated",
+            "filecreation",
+            "createfile",
+        ):
+            add("kind", "file_creation", action)
+            path = first("targetfilename", "filepath", "filename")
+            if path:
+                add("file", str(values[path])[:1024], path)
+    return (fields, sources) if with_sources else fields
 
 
 def event_time(value):
@@ -469,126 +486,6 @@ def workbook(sections):
         sheet.auto_filter.ref = f"A1:{sheet.cell(1, len(headings)).column_letter}{len(rows) + 1}"
     stream = BytesIO()
     book.save(stream)
-    return stream.getvalue()
-
-
-def report_sections(data, sections):
-    actions, timeline, evidence, iocs, hosts, accounts = sections
-    mission = data["engagement"].get("notes") or "À renseigner par l’analyste."
-    by_host = {}
-    for row in timeline[2]:
-        if row[5]:
-            by_host.setdefault(row[5], []).append(row)
-    return [
-        ("Résumé exécutif", [mission]),
-        ("Informations générales", [timeline, evidence]),
-        ("Analyses", [actions]),
-        (
-            "Limites",
-            [
-                "La chronologie repose sur les observations sélectionnées. Les dates sans fuseau "
-                "sont reprises telles que saisies. Une succession temporelle ne démontre pas de causalité."
-            ],
-        ),
-        ("Recommandations", ["À renseigner par l’analyste."]),
-        ("Annexe A · Indicateurs de compromission", [iocs]),
-        ("Annexe B · Éléments compromis", [hosts, accounts]),
-        (
-            "Annexe C · Analyses détaillées par machine",
-            [("Machine " + host, timeline[1], by_host[host]) for host in sorted(by_host)],
-        ),
-    ]
-
-
-def report(case_name, data, sections):
-    def table(section):
-        name, columns, rows = section
-        if not rows:
-            return f"<h3>{escape(name)}</h3><p>Non renseigné.</p>"
-        header = "".join(f"<th>{escape(col)}</th>" for col in columns)
-        body = "".join(
-            "<tr>" + "".join(f"<td>{escape(str(v or ''))}</td>" for v in row) + "</tr>"
-            for row in rows
-        )
-        return f"<h3>{escape(name)}</h3><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>"
-
-    name = escape(case_name)
-    client = escape(data["client"].get("name") or "")
-    parts = []
-    for heading, blocks in report_sections(data, sections):
-        parts.append(f"<h2>{escape(heading)}</h2>")
-        parts.extend(
-            f"<p>{escape(block)}</p>" if isinstance(block, str) else table(block)
-            for block in blocks
-        )
-    return f"""<!doctype html><html lang="fr"><meta charset="utf-8"><title>{name}</title>
-<style>body{{font:15px system-ui;margin:3rem;color:#25283b}}h1,h2{{color:#31364c}}
-table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #c7c9d0;padding:7px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}}th{{background:#ebedf5}}</style>
-<h1>Rapport d’investigation</h1><p>{name} · {client}</p>
-{"".join(parts)}</html>"""
-
-
-def word_report(case_name, data, sections):
-    from docx import Document
-    from docx.enum.section import WD_ORIENT
-    from docx.oxml import OxmlElement
-    from docx.shared import Mm
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
-
-    def clean(value):
-        return ILLEGAL_CHARACTERS_RE.sub("", str(value or ""))
-
-    template = environ.get("FIREBLADE_REPORT_TEMPLATE")
-    doc = Document(template) if template else Document()
-    if template:
-        # Retain the template's page setup, styles and headers/footers.
-        # Its example report body must never be repeated in a new case.
-        doc.element.body.clear_content()
-    else:
-        # Source paths, timestamps and hashes share a row in the evidence tables.
-        section = doc.sections[0]
-        section.orientation = WD_ORIENT.LANDSCAPE
-        section.page_width, section.page_height = Mm(297), Mm(210)
-        section.left_margin = section.right_margin = Mm(16)
-        section.top_margin = section.bottom_margin = Mm(16)
-    doc.core_properties.title = "Rapport d’investigation"
-    doc.core_properties.subject = clean(case_name)
-
-    def heading(value, level):
-        style = "Title" if level == 0 else f"Heading {level}"
-        paragraph = doc.add_paragraph(value, style if style in doc.styles else None)
-        if style not in doc.styles:
-            paragraph.runs[0].bold = True
-
-    heading("Rapport d’investigation", 0)
-    doc.add_paragraph(clean(case_name), "Subtitle" if "Subtitle" in doc.styles else None)
-    if data["client"].get("name"):
-        doc.add_paragraph(clean(data["client"]["name"]))
-    reference = data["client"].get("reference")
-    if reference:
-        doc.add_paragraph(clean(reference))
-    for label, blocks in report_sections(data, sections):
-        heading(label, 1)
-        for block in blocks:
-            if isinstance(block, str):
-                doc.add_paragraph(clean(block))
-                continue
-            name, headers, rows = block
-            heading(clean(name), 2)
-            if not rows:
-                doc.add_paragraph("Non renseigné.")
-                continue
-            table = doc.add_table(rows=1, cols=len(headers))
-            if "Light Shading Accent 1" in doc.styles:
-                table.style = "Light Shading Accent 1"
-            table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
-            for cell, value in zip(table.rows[0].cells, headers, strict=True):
-                cell.text = clean(value)
-            for values in rows:
-                for cell, value in zip(table.add_row().cells, values, strict=True):
-                    cell.text = clean(value)
-    stream = BytesIO()
-    doc.save(stream)
     return stream.getvalue()
 
 

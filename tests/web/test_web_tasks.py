@@ -119,3 +119,21 @@ def test_a_cancelled_task_is_reported_as_cancelled(service):
     assert payload["status"] in ("cancelled", "done")
     if payload["status"] == "cancelled":
         assert payload["result"] is None
+
+
+def test_layout_task_reports_counts_and_finishes(service, tmp_path):
+    library, identifier = service
+    folder = tmp_path / "sources"
+    folder.mkdir()
+    _write_csv(folder / "hosts.csv")
+    library.import_source(identifier, folder, organization="files")
+    try:
+        job = library.start_task(identifier, "reorganize", {"mode": "artifacts"})
+    except ServiceError as error:
+        pytest.fail(str(error))
+    task = _wait(library, job["job"])
+    assert task["status"] == "done", task
+    assert task["result"]["grids"] == 1
+    assert task["result"]["rows"] == 2
+    assert task["progress"]["percent"] == 100
+    assert len(task["log"]) >= 2

@@ -102,10 +102,19 @@ def test_the_profile_catalogue_is_readable(service):
 def test_display_layout_is_saved_in_the_analysis(service):
     library, identifier = service
     library.save_display(
-        identifier, 0, {"widths": {"1": 120}, "hidden": [3], "pinned": [2], "pinned_right": [4]}
+        identifier,
+        0,
+        {
+            "widths": {"1": 120},
+            "hidden": [1, 3],
+            "hidden_empty": [3, 5],
+            "pinned": [2],
+            "pinned_right": [4],
+        },
     )
     restored = library.display(identifier, 0)
-    assert restored["hidden"] == [3]
+    assert restored["hidden"] == [1, 3]
+    assert restored["hidden_empty"] == [3]
     assert restored["pinned"] == [2]
     assert restored["pinned_right"] == [4]
     assert restored["widths"].get("1") == 120
@@ -2461,3 +2470,19 @@ def test_case_edition_rejects_writes_that_create_cases_in_its_volume(
         response = client.post(path, **body)
         assert response.status_code == 409, response.text
         assert [item["id"] for item in client.get("/api/cases").json()["cases"]] == [identifier]
+
+
+def test_saved_profile_clock_dates_custom_exports_without_applying_grid_filters(service, tmp_path):
+    from fireblade.core.sessions import read_session
+
+    library, identifier = service
+    source = tmp_path / "custom.csv"
+    source.write_text("ParserClock,Message\n2026-04-04T10:00:00Z,first\n")
+    library.import_source(identifier, source)
+    data = library.library.read(identifier)
+    docs, active = read_session(library.library.session_path(data))
+    docs[-1].view.timestamp_columns = [0]
+    docs[-1].view.search = "excluded by saved grid filter"
+    library.library.save(identifier, docs, active, [], None, data["revision"])
+    indexed = library.timeline(identifier)["sources"][-1]
+    assert (indexed["dated"], indexed["column_name"]) == (1, "ParserClock")

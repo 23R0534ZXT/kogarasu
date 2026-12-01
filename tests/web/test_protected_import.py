@@ -1,0 +1,202 @@
+"""A protected member can be unlocked in the same Host import, including after a retry."""
+
+import base64
+import io
+import json
+import tarfile
+import time
+import zipfile
+
+import httpx
+import pytest
+import pyzipper
+
+
+def protected(name, content, password):
+    buffer = io.BytesIO()
+    with pyzipper.AESZipFile(buffer, "w", encryption=pyzipper.WZ_AES) as archive:
+        archive.setpassword(password.encode())
+        archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def wait_state(url, predicate):
+    deadline = time.monotonic() + 15
+    with httpx.Client() as client:
+        while time.monotonic() < deadline:
+            state = client.get(url).json()
+            if predicate(state) or state["finished"]:
+                return state
+            time.sleep(0.05)
+    pytest.fail("No archive password request or terminal result")
+
+
+def test_cancel_nested_prompt_and_resume_loose_archive(server):
+    from fireblade.core.collection import Collection, ToolPack
+    from fireblade.core.investigations import InvestigationLibrary
+
+    base, root, evidence = server
+    identifier = InvestigationLibrary(root).create("Protected collection", "", "windows")["id"]
+    source = evidence / "case.zip"
+    password = "test archive secret"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr(
+            "capture/nested.zip", protected("items.csv", b"Host,User\nPC,Ada\n", password)
+        )
+    job_url = f"{base}/api/import-jobs/"
+    start = httpx.post(f"{base}/api/cases/{identifier}/import-jobs", data={"source": str(source)})
+    url = job_url + start.json()["job"]
+    state = wait_state(url, lambda s: s.get("password_request"))
+    assert state.get("password_request"), state
+    assert state["password_request"]["archive"] == "case.zip!/capture/nested.zip"
+    imports = httpx.get(f"{base}/api/cases/{identifier}/imports").json()["collections"]
+    assert imports[0]["waiting_job"] == start.json()["job"]
+    assert imports[0]["waiting_archive"] == "case.zip!/capture/nested.zip"
+    stale = httpx.post(url + "/password", json={"id": "stale", "cancel": True})
+    assert stale.status_code == 409
+    stopped = httpx.post(
+        url + "/password", json={"id": state["password_request"]["id"], "cancel": True}
+    )
+    assert stopped.is_success and stopped.json()["cancelled"]
+    cancelled = wait_state(url, lambda s: s["finished"])
+    assert cancelled["status"] == "cancelled"
+    case_dir = InvestigationLibrary(root).folder(identifier)
+    output = next((case_dir / "collections").glob("import-*"))
+    restarted = httpx.post(f"{base}/api/cases/{identifier}/import-jobs/{output.name}/resume")
+    url = job_url + restarted.json()["job"]
+    request = wait_state(url, lambda s: s.get("password_request"))["password_request"]
+    assert (
+        httpx.post(url + "/password", json={"id": "stale", "password": password}).status_code == 409
+    )
+    assert httpx.post(
+        url + "/password", json={"id": request["id"], "password": password}
+    ).is_success
+    outcome = wait_state(url, lambda s: s["finished"])
+    assert outcome["status"] == "complete" and outcome["result"]["analyses"] == 1, outcome
+    report = json.loads((output / "collection.json").read_text())
+    assert any(
+        item.get("label") == "case.zip!/capture/nested.zip!/items.csv" for item in report["files"]
+    )
+    reopened = Collection.reopen(output, ToolPack(root))
+    member = next(item for item in report["files"] if item.get("label", "").endswith("!/items.csv"))
+    assert reopened.label_for(member["path"]) == "case.zip!/capture/nested.zip!/items.csv"
+    assert password not in json.dumps(outcome)
+    for path in output.rglob("*"):
+        if path.suffix in (".json", ".jsonl"):
+            assert password not in path.read_text()
+
+
+def test_browser_can_retry_protected_zip(empty_page, tmp_path):
+    from _audit import pick_import_source
+
+    source = tmp_path / "session.zip"
+    source.write_bytes(protected("activity.csv", b"Host,User\nLAB,Emily\n", "unit-test-value"))
+    page = empty_page
+    pick_import_source(page, "import-file")
+    with page.expect_file_chooser() as chooser:
+        page.click('[data-act="preview-choose"]')
+    chooser.value.set_files(str(source))
+    page.wait_for_selector("#preview-body .preview-card")
+    assert "archive" in page.inner_text("#preview-body").lower()
+    page.click("#preview-import")
+    prompt = page.locator('#ask-modal.show input[type="password"]')
+    prompt.fill("wrong", timeout=10000)
+    prompt.press("Enter")
+    page.wait_for_function("document.getElementById('ask-note').innerText.includes('Incorrect')")
+    prompt.fill("unit-test-value")
+    prompt.press("Enter")
+    page.wait_for_selector("#body tr[data-row]", timeout=30000)
+    assert "Emily" in page.inner_text("#body")
+    assert page.locator("#ask-input").input_value() == ""
+
+
+def test_reopened_case_can_unlock_traditional_zip_from_imports(empty_page, server):
+    base, _, evidence = server
+    identifier = empty_page.evaluate("state.openCase.id")
+    source = evidence / "traditional.zip"
+    # Info-ZIP's traditional encryption with an ordinary one-row CSV.
+    source.write_bytes(
+        base64.b64decode(
+            "UEsDBAoACQAAAIZsgV2HNwDxIAAAABQAAAAKAAAAbGVnYWN5LmNzduBSVpMzbakh/9Q7"
+            "XyH65frqnS6CAg+cMN3F2c8Cq67gUEsHCIc3APEgAAAAFAAAAFBLAQIeAwoACQAAAIZs"
+            "gV2HNwDxIAAAABQAAAAKAAAAAAAAAAEAAACAgQAAAABsZWdhY3kuY3N2UEsFBgAAAAAB"
+            "AAEAOAAAAFgAAAAAAA=="
+        )
+    )
+    job = httpx.post(
+        f"{base}/api/cases/{identifier}/import-jobs", data={"source": str(source)}
+    ).json()["job"]
+    url = f"{base}/api/import-jobs/{job}"
+    assert wait_state(url, lambda s: s.get("password_request")).get("password_request")
+    empty_page.click('[data-tab="imports"]')
+    empty_page.get_by_role("button", name="Unlock archive · traditional.zip").click(timeout=5000)
+    prompt = empty_page.locator('#ask-modal.show input[type="password"]')
+    prompt.fill("legacy-reader")
+    prompt.press("Enter")
+    outcome = wait_state(url, lambda s: s["finished"])
+    assert outcome["result"]["analyses"] == 1 and outcome["status"] == "complete", outcome
+
+
+@pytest.mark.parametrize("outer_name", ["linux-logs.zip", "catscale_HOST-20261101-1000.tar"])
+def test_specialized_reader_unlocks_nested_zip(server, outer_name):
+    from fireblade.core.investigations import InvestigationLibrary
+
+    base, root, evidence = server
+    identifier = InvestigationLibrary(root).create(outer_name, "", "linux")["id"]
+    source = evidence / outer_name
+    inner = protected("auth.log", b"Nov  1 11:00:00 srv kernel: testing\n", "reader-secret")
+    if source.suffix == ".tar":
+        with tarfile.open(source, "w") as archive:
+            member = tarfile.TarInfo("capture.zip")
+            member.size = len(inner)
+            archive.addfile(member, io.BytesIO(inner))
+    else:
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("capture.zip", inner)
+    job = httpx.post(
+        f"{base}/api/cases/{identifier}/import-jobs", data={"source": str(source)}
+    ).json()["job"]
+    url = f"{base}/api/import-jobs/{job}"
+    state = wait_state(url, lambda s: s.get("password_request"))
+    assert state.get("password_request"), state
+    request = state["password_request"]
+    assert outer_name in request["archive"] and "capture.zip" in request["archive"]
+    assert httpx.post(
+        url + "/password", json={"id": request["id"], "password": "reader-secret"}
+    ).is_success
+    outcome = wait_state(url, lambda s: s["finished"])
+    assert outcome["status"] == "complete" and outcome["result"]["analyses"] >= 1, outcome
+
+
+def test_unsupported_encryption_does_not_prompt_or_hide_ordinary_members(tmp_path):
+    from fireblade.core import archives
+
+    content = io.BytesIO()
+    with pyzipper.AESZipFile(content, "w", encryption=pyzipper.WZ_AES) as encrypted:
+        encrypted.setpassword(b"test-value")
+        encrypted.writestr("sealed.csv", b"a,b\none,two\n")
+    # An unrecognised key-size code in the local and central AES extra records.
+    blob = content.getvalue().replace(b"AE\x03", b"AE\x04")
+    source = tmp_path / "unknown-encryption.zip"
+    source.write_bytes(blob)
+    with zipfile.ZipFile(source, "a") as archive:
+        archive.writestr("other.csv", b"a,b\nthree,four\n")
+    files, problems = archives.extract(
+        source,
+        tmp_path / "out",
+        request_password=lambda *_: pytest.fail("Unsupported encryption prompted for a password"),
+    )
+    assert [file.name for file in files] == ["other.csv"]
+    assert len(problems) == 1 and "encryption" in problems[0].lower()
+    from fireblade.core import linux_logs
+
+    output = tmp_path / "linux"
+    output.mkdir()
+    logs = linux_logs.parse(
+        source, output, request_password=lambda *_: pytest.fail("Unexpected prompt")
+    )
+    assert logs["outputs"] and logs["outputs"][0]["rows"] >= 1
+    assert any(
+        item["path"].endswith("!/sealed.csv") and item["status"] == "error"
+        for item in logs["members"]
+    )

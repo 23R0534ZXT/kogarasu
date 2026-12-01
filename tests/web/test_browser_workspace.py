@@ -32,22 +32,15 @@ def _info(page):
     return page.inner_text("#pageinfo")
 
 
-def test_the_grid_pages_forward_back_and_to_the_start(big_page):
+def test_the_grid_scrolls_both_directions_without_paging(big_page):
     page = big_page
     assert _info(page).startswith(f"1–200 / {BIG}")
-    page.click("#next")
-    page.wait_for_function("document.getElementById('pageinfo').innerText.startsWith('201–400')")
-    first = page.locator("#body tr[data-row] td[data-cell='0']").first.inner_text()
-    assert first == "200", "the second page starts at the 201st row"
-    page.click("#next")
-    page.wait_for_function(f"document.getElementById('pageinfo').innerText.startsWith('401–{BIG}')")
-    page.click("#next")  # the last page: nothing moves
-    page.wait_for_timeout(300)
-    assert _info(page).startswith(f"401–{BIG}")
-    page.click("#prev")
-    page.wait_for_function("document.getElementById('pageinfo').innerText.startsWith('201–400')")
-    page.click("#first")
-    page.wait_for_function("document.getElementById('pageinfo').innerText.startsWith('1–200')")
+    assert page.locator("#grid-scroll-mode, #prev, #next").count() == 0
+    grid = page.locator("#gridbody")
+    grid.evaluate("box => { box.scrollTop = box.scrollHeight; }")
+    page.wait_for_function(f"state.rows.at(-1)?.[1] === '{BIG - 1}'")
+    grid.evaluate("box => { box.scrollTop = 0; }")
+    page.wait_for_function("state.rows[0][1] === '0'")
     assert page.locator("#body tr[data-row]").count() == 200
 
 
@@ -194,6 +187,131 @@ def test_the_window_of_analyses_opens_one_reorders_and_saves_the_order(page, ser
     command(page, "open-analyses")
     page.locator("[data-analysis-open]").nth(2).click()
     page.wait_for_function("document.getElementById('status').innerText.includes('opened')")
+
+
+def test_workspace_moves_analysis_down_and_retains_order(page, server):
+    _three(page, server)
+    before = _nodes(page)
+    command(page, "open-analyses")
+    page.wait_for_selector("#analyses-modal.show")
+    assert page.locator("[data-analysis-down]").count() == 3
+    page.locator("[data-analysis-down]").first.click()
+    page.click("#analyses-save")
+    page.wait_for_function("document.getElementById('status').innerText.startsWith('Order saved')")
+    assert _nodes(page) == [before[1], before[0], before[2]]
+
+
+def test_workspace_docks_panels_and_shows_the_actual_timeline_next_to_the_grid(page):
+    command(page, "display-settings")
+    assert page.locator("#workspace-details").count() == 1
+    page.select_option("#workspace-details", "left")
+    page.select_option("#workspace-tree", "top")
+    page.select_option("#workspace-timeline", "right")
+    page.click("#settings-modal [data-act=settings-close]")
+    grid = page.locator("#gridbody").bounding_box()
+    assert page.locator("#details").bounding_box()["x"] < grid["x"]
+    assert page.locator("#artifacts").bounding_box()["y"] < grid["y"]
+    assert page.locator("#timeline-view").bounding_box()["x"] >= grid["x"] + grid["width"] - 1
+    page.click("#details-toggle")
+    page.reload()
+    assert page.get_attribute("#details-toggle", "aria-expanded") == "false"
+    command(page, "display-settings")
+    assert page.input_value("#workspace-timeline") == "right"
+    assert page.input_value("#workspace-details") == "hidden"
+
+
+def test_workspace_gallery_applies_a_named_palette_across_reload(page):
+    command(page, "display-settings")
+    assert page.locator("#palette-theme option").count() >= 22
+    page.select_option("#palette-theme", "ocean-night")
+    base = "getComputedStyle(document.documentElement).getPropertyValue('--base').trim()"
+    assert page.evaluate(base) == "#0c222b"
+    page.reload()
+    page.wait_for_function("document.documentElement.dataset.theme === 'dark'")
+    assert page.evaluate(base) == "#0c222b"
+
+
+def test_workspace_profile_and_grid_commands_report_the_outcome(page):
+    for action, expected in (
+        ("profile-apply", "profile"),
+        ("reload-analysis", "reloaded"),
+        ("stop-query", "no query"),
+    ):
+        command(page, action)
+        page.wait_for_function(
+            "text => !document.querySelector('#command-result').hidden && "
+            "document.querySelector('#command-result').innerText.toLowerCase().includes(text)",
+            arg=expected,
+        )
+
+
+def test_workspace_rule_preview_identifies_target_and_condition(page):
+    command(page, "rules")
+    page.fill("#rule-value", "PC01")
+    page.select_option("#rule-target", "cell")
+    assert page.locator("#rule-preview").is_visible()
+    preview = page.inner_text("#rule-preview")
+    assert "cell" in preview.lower() and "PC01" in preview
+
+
+def test_workspace_splitters_follow_top_tree_and_left_details(page):
+    command(page, "display-settings")
+    page.select_option("#workspace-details", "left")
+    page.select_option("#workspace-tree", "top")
+    page.click("#settings-modal [data-act=settings-close]")
+    for selector, panel, size, dx, dy in (
+        (".vsplit", "#artifacts", "height", 0, 40),
+        (".hsplit", "#details", "width", 40, 0),
+    ):
+        bar = page.locator(selector).bounding_box()
+        before = page.locator(panel).bounding_box()[size]
+        x, y = bar["x"] + bar["width"] / 2, bar["y"] + bar["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + dx, y + dy, steps=4)
+        page.mouse.up()
+        assert page.locator(panel).bounding_box()[size] >= before + 30
+
+
+def test_workspace_undocks_timeline_when_case_closes(page):
+    command(page, "display-settings")
+    page.select_option("#workspace-timeline", "right")
+    page.click("#settings-modal [data-act=settings-close]")
+    command(page, "close-case")
+    page.wait_for_function(
+        "document.querySelector('#casecombo-label').innerText === 'No case open'"
+    )
+    assert page.locator("#analysis-view").is_visible()
+    assert page.locator("#timeline-view").is_hidden()
+
+
+def test_fitted_rows_hold_the_visible_record_while_replacing_the_scroll_window(server):
+    name = "Fitted window"
+    sentence = "The event contains a long path and command line. " * 120
+    records = [f"{i},{sentence if i in (20, 195) else 'short'}" for i in range(1, 551)]
+    make_case(server, name, "Id,Text\n" + "\n".join(records) + "\n")
+    with browser_page(server[0], name) as page:
+        command(page, "row-height")
+        page.check("#rowheight-fit")
+        page.click('[data-act="rowheight-apply"]')
+        row = page.locator('#body tr[data-row="195"]')
+        assert row.bounding_box()["height"] > 800
+        before = row.evaluate("""row => {
+            const box = document.getElementById("gridbody");
+            box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top + 500;
+            return row.getBoundingClientRect().top;
+        }""")
+        page.wait_for_function("state.offset > 0 && rowsRequest === null")
+        assert row.count() == 1
+        assert abs(row.evaluate("row => row.getBoundingClientRect().top") - before) <= 2
+
+
+def test_workspace_tracking_has_named_filters_investigation_and_export_groups(page):
+    page.click("#tab-actions")
+    page.click("#subtab-tracking")
+    for label, button in (("Review evidence", "#hypotheses-open"), ("Export", "#tracking-xlsx")):
+        group = page.get_by_role("group", name=label, exact=True)
+        assert group.locator(button).is_visible()
 
 
 def test_a_closed_analysis_is_kept_in_the_case_and_opens_again(page, server):

@@ -133,3 +133,74 @@ def test_the_layout_changes_on_the_fly_on_what_is_already_imported(browser_page,
             ".then((c) => c.analyses.reduce((n, a) => n + a.source_info.rows, 0))"
         )
         assert total == 4, (layout, total)
+
+
+def test_inspect_sources_then_split_and_reassemble_from_tree(browser_page, host):
+    _base, tmp = host
+    page = browser_page
+    files = []
+    for index, name in enumerate(("amcache-a.csv", "amcache-b.csv", "prefetch-a.csv")):
+        path = tmp / name
+        path.write_text(f"Host,User\nPC{index},Alice{index}\n")
+        files.append(str(path))
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Layout artifacts")) td >> nth=0')
+    page.wait_for_function("state.openCase?.name === 'Layout artifacts'")
+    page.select_option("#import-layout", "artifacts")
+    pick_import_source(page, "import-file")
+    page.set_input_files("#preview-input", files)
+    page.click("#preview-import")
+    page.locator("#tree [data-analysis]").filter(has_text="Amcache").first.click(timeout=60000)
+    page.click("[data-grid-provenance]")
+    page.locator("#integrity-modal h3").filter(has_text="Merged source files").wait_for(
+        timeout=3000
+    )
+    page.get_by_role("searchbox", name="Find a source").fill("amcache-b.csv")
+    assert page.locator("#integrity-body [data-source-row]").count() == 1
+    page.locator("#integrity-body [data-source-row]").click()
+    page.wait_for_function("!document.querySelector('#integrity-modal.show')")
+    page.locator("#source-row-modal.show [data-act='settings-close']").click()
+    page.get_by_role("button", name="Split Amcache into 2 grids").click()
+    page.wait_for_function("state.openCase?.analyses.length === 3")
+    page.get_by_role("button", name="Reassemble Amcache").first.click()
+    page.wait_for_function("state.openCase?.analyses.length === 2")
+
+
+def test_layout_failure_refreshes_published_grids_before_retry(browser_page, host, monkeypatch):
+    from fireblade.web.service import Library
+
+    page = browser_page
+    _, tmp = host
+    library = Library(tmp / "cases")
+    identifier = next(
+        case["id"] for case in library.cases()["cases"] if case["name"] == "Layout files"
+    )
+    for label in ("first", "second"):
+        source = tmp / label
+        source.mkdir()
+        (source / "one.csv").write_text(f"Host\n{label}-1\n")
+        (source / "two.csv").write_text(f"Host\n{label}-2\n")
+        library.import_source(identifier, source, organization="artifacts")
+    library.close()
+    publish = Library._merge_session
+    attempts = []
+
+    def interrupted(self, *args, **kwargs):
+        if kwargs.get("drop_paths"):
+            attempts.append(args[1])
+            if len(attempts) == 2:
+                raise OSError("Temporary session write failure")
+        return publish(self, *args, **kwargs)
+
+    monkeypatch.setattr(Library, "_merge_session", interrupted)
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Layout files")) td >> nth=0')
+    page.wait_for_function("state.openCase?.analyses.length === 2")
+    page.select_option("#import-layout", "files")
+    page.wait_for_function(
+        "!document.getElementById('import-layout').disabled && "
+        "document.getElementById('status').textContent.includes('Temporary session write failure')"
+    )
+    assert page.evaluate("state.openCase.analyses.length") == 3
+    page.select_option("#import-layout", "files")
+    page.wait_for_function("state.openCase?.analyses.length === 4")

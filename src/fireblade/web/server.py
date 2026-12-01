@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fireblade.web import english
+from fireblade.web import english, erasure_jobs
 from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
 
@@ -280,8 +280,7 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/cases/{identifier}/destroy")
-    def destroy(identifier: str, payload: dict):
+    def erase_case(identifier: str, payload: dict, *, on_progress=None):
         payload = payload or {}
         try:
             return library.destroy(
@@ -293,9 +292,16 @@ def create_app(
                 payload.get("confirmation", ""),
                 payload.get("attachments") or [],
                 certificate_folder=payload.get("certificate_folder") or "",
+                on_progress=on_progress,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    erasure_jobs.register(app, erase_case)
+
+    @app.post("/api/cases/{identifier}/destroy")
+    def destroy(identifier: str, payload: dict):
+        return erase_case(identifier, payload)
 
     @app.get("/api/cases/{identifier}/residue")
     def residue(identifier: str):
@@ -672,6 +678,13 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/analyses/{index}/merged-sources")
+    def merged_sources(identifier: str, index: int):
+        try:
+            return library.merged_sources(identifier, index)
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
     @app.get("/api/cases/{identifier}/imports")
     def imports(identifier: str):
         try:
@@ -935,7 +948,7 @@ def create_app(
 
     @app.post("/api/cases/{identifier}/client-report")
     def client_report(identifier: str, payload: dict):
-        """The document the client receives, from the desktop's own generator."""
+        """Generate the client's investigation report or export its reviewed preview."""
         payload = payload or {}
         try:
             return library.client_report(
@@ -948,6 +961,8 @@ def create_app(
                 pdf=bool(payload.get("pdf")),
                 preview=bool(payload.get("preview")),
                 preview_token=payload.get("preview_token") or "",
+                language=payload.get("language", "en"),
+                format=payload.get("format", ""),
                 redactions=payload.get("redactions"),
             )
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
@@ -1205,6 +1220,23 @@ def create_app(
             return library.cancel_import_job(job)
         except (ServiceError, ValueError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/import-jobs/{job}/password")
+    def unlock_import_archive(job: str, payload: dict):
+        if payload.get("cancel") is True:
+            try:
+                result = library.cancel_import_job(job, password_request=payload.get("id") or "")
+            except ServiceError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            if not result["cancelled"]:
+                raise HTTPException(status_code=409, detail="This password request has ended.")
+            return result
+        password = payload.get("password")
+        if not isinstance(password, str) or not password:
+            raise HTTPException(status_code=400, detail="Enter an archive password.")
+        if not library.submit_archive_password(job, payload.get("id"), password):
+            raise HTTPException(status_code=409, detail="This password request has ended.")
+        return {"accepted": True}
 
     @app.post("/api/cases/{identifier}/reports/{name}/pdf")
     def report_pdf(identifier: str, name: str):
@@ -1549,6 +1581,7 @@ def create_app(
         identifier: str,
         start: int | None = None,
         end: int | None = None,
+        bins: int = 120,
         offset: int = 0,
         text: str = "",
         kind: str = "text",
@@ -1575,6 +1608,7 @@ def create_app(
                 identifier,
                 start=start,
                 end=end,
+                bins=bins,
                 offset=offset,
                 text=text,
                 kind=kind,
@@ -1695,6 +1729,7 @@ def create_app(
         filter: list[str] = Query(default=[]),
         column: list[int] | None = Query(default=None),
         position: int | None = None,
+        source_row: int | None = None,
         event_column: int | None = None,
         event_value: str = "",
     ):
@@ -1740,6 +1775,7 @@ def create_app(
             order_summary=order_summary,
             columns=column,
             position=position,
+            source_row=source_row,
             event_column=event_column,
             event_value=event_value,
         )

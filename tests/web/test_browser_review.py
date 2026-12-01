@@ -106,16 +106,14 @@ def test_continuous_columns_group_parents_and_marks(server):
     make_case(server, title, review_csv())
     with browser_page(server[0], title) as page:
         assert page.locator("#recmd-review").is_hidden()
-        page.click("#grid-scroll-mode")
         assert not page.locator("#next").is_visible()
         page.eval_on_selector("#gridbody", "box => {box.scrollTop = box.scrollHeight}")
         page.wait_for_function("state.rows.at(-1)?.[1] === '1199' && rowsRequest === null")
         page.wait_for_function("document.querySelectorAll('#body tr[data-row]').length <= 200")
         position = page.locator("#body tr[data-row]").last
         assert position.locator("td[data-cell='0']").inner_text() == "1199"
-        page.click("#grid-scroll-mode")
-        assert page.locator("#next").is_visible()
-        page.click("#first")
+        page.locator("#gridbody").evaluate("box => {box.scrollTop = 0}")
+        page.wait_for_function("state.offset === 0 && rowsRequest === null")
         page.click("#grid-tools")
         assert page.locator("#grid-hide-empty").is_visible()
         page.keyboard.press("Escape")
@@ -123,6 +121,14 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.fill("#palette-input", "hide empty")
         assert page.get_by_role("option", name="Hide empty columns", exact=False).count() == 1
         page.press("#palette-input", "Enter")
+        page.wait_for_function("state.hidden.has(4)")
+        page.click("#grid-tools")
+        assert page.locator("#grid-hide-empty").inner_text() == "Show empty columns"
+        page.click("#grid-hide-empty")
+        page.wait_for_function("!state.hidden.has(4)")
+        page.click("#grid-tools")
+        assert page.locator("#grid-hide-empty").inner_text() == "Hide empty columns"
+        page.click("#grid-hide-empty")
         page.wait_for_function("state.hidden.has(4)")
         page.click("#grid-hidden-columns")
         assert page.locator("#columns-hidden-only").is_checked()

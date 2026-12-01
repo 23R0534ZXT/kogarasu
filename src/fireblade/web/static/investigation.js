@@ -103,8 +103,30 @@ function showObservation(context, record) {
     verdict: "open", kind: "observation", direction: "unknown",
     source_ip: "", destination_ip: "", file: "", comment: "",
   })) {
-    const value = event[name] ?? record.suggestions?.[name] ?? fallback;
+    const value = event.id ? event[name] ?? "" : record.suggestions?.[name] ?? fallback;
     fields[name].value = name === "tags" ? observationTagText(value) : value;
+  }
+  const sources = event.id ? event.field_sources || {} : record.field_sources || {};
+  const labels = {time: "Event time", machine: "Machine", description: "Description",
+    source_ip: "Source IP", destination_ip: "Destination IP", file: "File path",
+    kind: "Event type", direction: "Direction"};
+  $("tracking-form").querySelectorAll(".track-proof").forEach(link => link.remove());
+  for (const [name, label] of Object.entries(labels)) {
+    const input = fields[name], ref = sources[name];
+    if (input.tagName !== "SELECT") input.placeholder = "No supporting evidence found";
+    if (!ref?.columns?.length || String(ref.value) !== input.value) continue;
+    const link = document.createElement("a");
+    link.className = "btn track-proof";
+    link.href = evidenceHref(context.caseId, ref);
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Source";
+    link.setAttribute("aria-label", `Source for ${label}`);
+    const conversion = ref.conversion && `${ref.conversion.column}: ${ref.conversion.format}, timezone ${ref.conversion.timezone}`;
+    link.title = [ref.columns.join(" + "), ref.file, `row ${ref.line}`, ref.match, conversion,
+      ...Object.entries(ref.inputs || {}).map(([column, raw]) => `${column} = ${raw}`)].filter(Boolean).join(" · ");
+    link.dataset.value = input.value;
+    input.after(link);
   }
   $("tracking-origin").textContent = observationSource(record.origin);
   $("tracking-delete").hidden = !event.id;
@@ -128,7 +150,9 @@ function showObservation(context, record) {
 }
 
 function showObservationFields() {
-  $("track-network-fields").hidden = $("track-kind").value !== "connection";
+  const kind = $("track-kind").value;
+  const hasEndpoint = $("track-source-ip").value || $("track-destination-ip").value;
+  $("track-network-fields").hidden = kind !== "connection" && !(kind === "observation" && hasEndpoint);
   $("track-file-row").hidden = $("track-kind").value !== "file_creation";
 }
 
@@ -451,6 +475,10 @@ function wireHypotheses() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  $("tracking-form").addEventListener("input", event => {
+    const link = event.target.nextElementSibling;
+    if (link?.matches(".track-proof")) link.hidden = event.target.value !== link.dataset.value;
+  });
   wireHypotheses();
   for (const id of ["tracking-tags", "tracking-fp", "tracking-minutes"]) $(id).addEventListener("change", refreshTracking);
   $("tracking-graph").addEventListener("click", () => {
@@ -461,7 +489,9 @@ document.addEventListener("DOMContentLoaded", () => {
     $(`tracking-${format}`).addEventListener("click", () => {
       const id = state.openCase?.id;
       if (!id) { say("Open a case first", true, "actions"); return; }
-      window.location.assign(url(`/api/cases/${id}/tracking/export/${format}?${trackingParams()}`));
+      const params = trackingParams();
+      if (format === "docx") params.set("language", $("tracking-report-language").value);
+      window.location.assign(url(`/api/cases/${id}/tracking/export/${format}?${params}`));
     });
   }
   for (const id of ["tracking-rows", "tracking-network", "tracking-sequences"]) $(id).addEventListener("click", (event) => {
@@ -503,6 +533,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("track-use-suggestion").addEventListener("click", () => {
     if ($("track-suggestion-row").hidden) return;
     $("track-description").value = $("track-suggestion").value;
+    $("track-description").dispatchEvent(new Event("input", { bubbles: true }));
     $("track-suggestion-row").hidden = true;
     $("track-description").focus();
   });
@@ -521,6 +552,7 @@ document.addEventListener("DOMContentLoaded", () => {
       closeModals();
       say("Observation saved");
       refreshTracking();
+      if (state.analysis != null) loadRows(false);
       if ($("tab-findings").dataset.tab === "graph") buildGraph();
     } catch (error) { say(error.message, true); }
     finally { submit.disabled = false; }
@@ -533,6 +565,7 @@ document.addEventListener("DOMContentLoaded", () => {
       await apiDelete(`/api/cases/${current.caseId}/tracking/events/${current.id}`);
       if (current !== editedObservation) return;
       closeModals();
+      if (state.analysis != null) loadRows(false);
       refreshTracking();
       if ($("tab-findings").dataset.tab === "graph") buildGraph();
     } catch (error) { say(error.message, true); }

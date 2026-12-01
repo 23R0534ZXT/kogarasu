@@ -26,6 +26,7 @@ from fireblade.core.models import Filter, FilterGroup, SortKey, View
 from fireblade.core.settings import Settings
 from fireblade.core.summaries import (
     BOOKMARK_GROUP_COLUMN,
+    TAG_GROUP_COLUMN,
     group_expression,
     group_order,
     summary_expressions,
@@ -1434,7 +1435,11 @@ class Case:
                     sql, args = grouped_export_query(self, view, where, args)
                 headers = (
                     [
-                        "Bookmark status" if i == BOOKMARK_GROUP_COLUMN else self.headers[i]
+                        "Row tags"
+                        if i == TAG_GROUP_COLUMN
+                        else "Bookmark status"
+                        if i == BOOKMARK_GROUP_COLUMN
+                        else self.headers[i]
                         for i in view.groups
                     ]
                     + ["Count"]

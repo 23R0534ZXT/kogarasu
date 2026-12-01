@@ -164,6 +164,7 @@ def destroy_case(
     attachments=(),
     extras=(),
     on_certificate=None,
+    on_progress=None,
 ):
     """Erase the files of a case, remove the folders, and write the certificate outside.
 
@@ -175,6 +176,8 @@ def destroy_case(
     root = Path(folder).resolve()
     if certificate_path.resolve() == root or root in certificate_path.resolve().parents:
         raise ValueError("Le procès-verbal doit être écrit hors du case, puisque le case disparaît")
+    if on_progress:
+        on_progress("Inventorying case files and outside copies", percent=3.0)
     files, folders, links = collect(root)
     if not files:
         raise ValueError("Le case ne contient aucun fichier à détruire")
@@ -192,10 +195,30 @@ def destroy_case(
             plan_root = plan_root.parent
         extra_entries = basis.plan(paths, plan_root, limit=MAX_CASE_FILES, method=method)
 
+    quick = method == basis.QUICK
+    passes = 1 if quick else len(basis.METHODS[method]["passes"]) + 1
+    case_work = len(entries) if quick else passes * sum(entry["size"] for entry in entries)
+    outside_work = (
+        len(extra_entries) if quick else passes * sum(entry["size"] for entry in extra_entries)
+    )
+    work_total = case_work + outside_work
+    offset = 0
+    location = "case files"
+
     def report(done, total, path=None):
         # The engine counts bytes; the analyst wants to know which file is going.
         name = Path(path).name if path else ""
         progress(f"Destruction : {done}/{total} · {name}".rstrip(" ·"))
+        if on_progress:
+            completed = min(work_total, offset + done)
+            operation = "Deleting" if quick else "Overwriting and verifying"
+            on_progress(
+                f"{operation} {location} · {name}",
+                percent=round(8 + 85 * completed / max(1, work_total), 1),
+                done=completed,
+                total=work_total,
+                unit="files" if quick else "pass bytes",
+            )
 
     record = basis.destroy(
         entries,
@@ -232,6 +255,8 @@ def destroy_case(
     # archive of the case is the case, and a certificate annex holds its photos.
     outside = []
     if paths:
+        offset = case_work
+        location = "outside copies"
         progress(f"Résidus du case : {len(paths)} fichier(s) hors du dossier")
         extra_record = basis.destroy(
             extra_entries,
@@ -266,6 +291,8 @@ def destroy_case(
     record["outside"] = len(outside)
     record["bytes"] = sum(item["size"] for item in record["files"])
     progress("Procès-verbal : " + str(certificate_path))
+    if on_progress:
+        on_progress("Writing destruction certificate", percent=95.0)
     document = build_certificate(
         record,
         case_name=case_name,
@@ -276,5 +303,7 @@ def destroy_case(
     write_certificate(certificate_path, document, pdf=certificate_path.suffix.casefold() == ".pdf")
     record["certificate"] = str(certificate_path)
     if on_certificate is not None:
+        if on_progress:
+            on_progress("Writing Word certificate", percent=97.0)
         on_certificate(record, images)
     return record

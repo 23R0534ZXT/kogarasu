@@ -111,3 +111,7 @@
   .driver-library .erase-form input, .driver-library .erase-form select,
   .driver-library .erase-form button { min-height: 30px; }
 }
+
+#driver-erasure { max-width: min(460px, 85vw); color: var(--text); background: var(--window); }
+#driver-erasure progress, #driver-erasure output { display: block; width: 100%; margin: 12px 0; }
+#driver-erasure output { overflow-wrap: anywhere; }

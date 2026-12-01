@@ -73,9 +73,11 @@ for the Compose configuration, mounts and release tags.
    layouts retains the source records and their annotations.
 2. **Investigate and tag records.** Filter and group the grid, bookmark rows or add notes.
    Click the leftmost row control to cycle through High, Medium, Low and False positive.
-   The star in the column header lets you customize the cycle. Shift-click toggles the
+   Group by **Row tags** to see counts, or open **Tagged rows** in the graph. The star in
+   the column header lets you customize the cycle, letter colours and row highlights. Shift-click toggles the
    row bookmark. Right-click a row and choose **Tag this row…** to record an
-   observation. Type your own tags separated by commas, or reuse an existing case tag.
+   observation. Open **Source** beside a suggested field to inspect the supporting record.
+   Type your own tags separated by commas, or reuse an existing case tag.
    From an IP cell, hunt across the case or declare an indicator with its source record.
    Save a session to reopen its analysis tabs, active grid, filters and column display.
 3. **Reconstruct the sequence.** Use the **Timeline** for cross-analysis chronology,
@@ -108,17 +110,19 @@ for the Compose configuration, mounts and release tags.
 Choose **one grid per file**, **one grid per artifact family**, or **one combined grid**
 from the collection settings. A combined grid retains the original fields, source provenance
 and a common event clock. **Row details** shows the source file and reader. Right-click a merged
-analysis in **Artifacts** to list its source files and select one to narrow the grid. Row marks
-and notes follow their source records when the layout changes.
+analysis in **Artifacts** to list its source files and select one to narrow the grid.
+In a family layout, **Split** opens the contributing grids for that family. **Reassemble**
+returns them to one grid. Row marks and notes follow their source records across layouts.
 
 - **Columns and scrolling.** Open **Grid preferences** to reorder, pin or hide columns and
-  save the layout for the artifact family. Use **Hide empty** for columns that contain no
-  values or **Hidden columns** to restore individual fields. The button in each column
-  header lists values and counts for checkbox filtering. **Continuous scroll** loads bounded
-  row windows as you scroll. Use **Go to…** for a position in the current view or
-  an exact event identifier. Wide grids also load columns as they enter view.
+  save the layout for the artifact family. **Grid → Hide empty columns** checks every row.
+  **Show empty columns** restores the columns hidden by that scan. Use **Hidden columns**
+  to restore individual fields. Scroll vertically through results or horizontally with a
+  trackpad to see more columns. **Go to…** locates a result by position or event identifier.
+  Double-click a cell to read its full value. Right-click a column header for sort, group
+  and pin commands, or a cell for its evidence and investigation commands.
 - **Grouping.** Drag column headers to the grouping bar or use **Group…** to set the
-  levels. Open or close individual branches in the grid. The arrow beside a group
+  levels. Each collapsed group displays its row count. The arrow beside a group
   focuses that branch, and **Parent group** returns to its parent. With a grouped
   grid focused, **Ctrl+M** expands all groups and **Ctrl+K** collapses them.
 - **RECmd.** Use **RECmd…** next to **Group…** to sort by category, group by category,
@@ -132,7 +136,10 @@ and notes follow their source records when the layout changes.
   **Back** restores the previous workspace view. Open **View → Commands…** to find a
   command by name or shortcut. Use the arrow keys to select a result and press
   **Enter** to run it. **Ctrl+K** opens Commands outside the focused grouped grid.
-- **Timeline.** The UTC chart legend lets you toggle individual data sources. Shortcut (LNK)
+- **Workspace.** Open **View → Workspace…** to move or hide the artifact tree and row
+  details, display the timeline beside Analyses, or choose a theme.
+- **Timeline.** Click a bar to see its time range and events. Open an event to select its
+  source row in Analyses. The UTC chart legend lets you toggle sources. Shortcut (LNK)
   details distinguish the timestamps of the shortcut file from target metadata embedded in
   it. Choose **Use in timeline** next to the timestamp that fits the question you are investigating.
   For timestamps without an offset, choose the source's time zone, such as `Europe/Paris`.
@@ -147,7 +154,10 @@ open observations and import diagnostics. See [Host status and verified coverage
 
 ## Import source and resources
 
-**Import evidence** opens a source chooser for files, folders and disks. **Parse a folder**
+**Import evidence** opens a source chooser for files, folders and disks. Choose a ZIP
+file directly to parse its contents. When Host encounters a password-protected archive,
+including one inside another archive, it asks for the password. Open **Imports → Unlock archive**
+to return to an import waiting for a password. **Parse a folder**
 and **Analyse a disk or image** offer a slider for the number of workers. The recommendation
 and upper limit use the resources available to Host, including Docker CPU and memory limits.
 Green shows lighter resource use and red shows the upper range. The choice applies to
@@ -206,9 +216,28 @@ organization's templates privately and set the matching path inside the containe
 | Incident intake form | `FIREBLADE_IR_TEMPLATE` |
 | Destruction certificate | `FIREBLADE_DESTRUCTION_TEMPLATE` |
 
-Use a blank workbook for the tracking template. Word exports reuse the template's styles
-and page setup with case-generated content. With one container per case, the driver writes
-the erasure certificate, so configure its destruction template on the driver.
+In **Case → Reports → Client report**, choose English or French, preview the report,
+then generate HTML, Word or PDF. The report follows the investigation model's cover,
+contents, nine chapters and annexes. The incident intake, tagged observations and their
+source rows, fingerprints, findings, declared scope and recorded actions supply the facts.
+Fields awaiting evidence or an analyst's assessment are marked in the chosen language.
+The Word report in **Investigation log** also respects its tag and false-positive filters.
+
+Use the blank six-sheet workbook and the editable Word masters for template mounts.
+For example, mount your private template folder read-only at `/templates` in the
+Host container and set `FIREBLADE_REPORT_TEMPLATE=/templates/investigation.docx`.
+The reference investigation master supplies its cover artwork, Word styles, table layouts
+and section headers and footers. Host renders PDF with LibreOffice Writer from the same
+reviewed Word content. Install Writer when running Host directly on Linux. HTML uses
+the same case content in a browser layout. The destruction master supplies its five
+form tables. The file journal, hashes where recorded, and photos follow as annexes.
+When masking is enabled, Word and PDF use a neutral layout so private letterhead,
+images, links and metadata from an organization’s template cannot reappear in the export.
+
+With one container per case, configure the report, intake and workbook inside each case
+container, for example in a private case image based on the Host image. Configure
+`FIREBLADE_DESTRUCTION_TEMPLATE` and its read-only mount on the driver, which writes
+the certificate outside the erased volume. Use organization-approved letterhead.
 
 The optional **Suggest rewrite** command sends the selected draft to an explicitly
 configured private OpenAI-compatible inference service. Set `FIREBLADE_REWRITE_URL`

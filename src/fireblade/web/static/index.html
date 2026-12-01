@@ -118,20 +118,20 @@
       <div class="item" data-act="layout-import">Import a layout…</div>
       <div class="sep"></div>
       <div class="item" data-act="rules">Colour rules…</div>
-      <div class="item" data-act="profile-apply">Apply the detected profile</div>
+      <div class="item" data-act="profile-apply" title="Apply the recognised artifact's dates, sort order and colours to this grid">Apply the detected profile</div>
       <div class="item" data-act="show-timeline">Timeline and correlations</div>
       <div class="item" data-act="show-imports">Imports</div>
       <div class="sep"></div>
       <div class="item" data-act="derived">Date conversions and computed columns…</div>
-      <div class="item" data-act="derived-check">Check derived columns…</div>
+      <div class="item" data-act="derived-check" title="See how each added column was calculated">Check derived columns…</div>
       <div class="item" data-act="cell-json">Show the cell / JSON…</div>
       <div class="item" data-act="integrity">Provenance and SHA-256…</div>
       <div class="item" data-act="highlight-text">Highlight text…</div>
       <div class="sep"></div>
       <div class="item" data-act="coverage-open">Collection coverage…</div>
       <div class="item" data-act="date-filter">Filter a date…</div>
-      <div class="item" data-act="reload-analysis">Reload the analysis</div>
-      <div class="item" data-act="stop-query">Stop the query</div>
+      <div class="item" data-act="reload-analysis" title="Read the current grid again with its active filters">Reload the analysis</div>
+      <div class="item" data-act="stop-query" title="Cancel the current grid request">Stop the query</div>
     </div>
 
     <div class="menu" data-for="help">
@@ -257,10 +257,6 @@
         <div class="details" id="details"><div class="ph">Details of the selected row</div></div>
 
         <div class="pager">
-          <button class="btn" id="first">Root</button>
-          <button class="btn" id="prev">Previous</button>
-          <button class="btn" id="next">Next</button>
-          <button class="btn" id="grid-scroll-mode" aria-pressed="false">Continuous scroll</button>
           <div class="spacer"></div>
           <div class="info" id="pageinfo"></div>
         </div>
@@ -499,15 +495,20 @@
         </div>
 
         <div class="subview investigation-view" id="sub-tracking" role="tabpanel" aria-labelledby="subtab-tracking" style="display:none">
-          <div class="filterbar">
-            <label>Tags <select id="tracking-tags" multiple size="3" aria-label="Filter by tags"></select></label>
+          <div class="tracking-toolbar">
+            <fieldset><legend>Filter observations</legend>
+            <label>Tags <select id="tracking-tags" multiple size="2" aria-label="Filter by tags"></select></label>
             <label><input type="checkbox" id="tracking-fp"> False positives</label>
             <label>Correlation window <input type="number" id="tracking-minutes" min="1" max="1440" value="30"> min</label>
+            </fieldset><fieldset><legend>Review evidence</legend>
             <button class="btn" id="hypotheses-open">Hypotheses…</button>
             <button class="btn" id="incident-open">Incident intake…</button>
             <button class="btn" id="tracking-graph">Graph of tagged rows</button>
+            </fieldset><fieldset><legend>Export</legend>
             <button class="btn" id="tracking-xlsx">Follow-up XLSX</button>
             <button class="btn" id="tracking-docx">Investigation report (Word)</button>
+            <label>Report language <select id="tracking-report-language"><option value="en">English</option><option value="fr">Français</option></select></label>
+            </fieldset>
           </div>
           <div class="gridwrap"><div class="gridbody">
             <table><thead><tr><th>Time</th><th>Observation</th><th>Machine / source</th><th>Tags</th><th>Assessment</th></tr></thead>
@@ -521,8 +522,8 @@
         </div>
         <div class="subview" id="sub-actions" role="tabpanel" aria-labelledby="subtab-actions" style="display:flex;flex-direction:column;flex:1;min-height:0">
           <div class="panel-title">
-            <h2>Actions and tracking</h2>
-            <p>One action per row. The date, priority, status, type, person and details are stored in the case.</p>
+            <h2>Action register</h2>
+            <p>Assign work, review open actions and track due dates.</p>
           </div>
           <div class="filterbar">
             <label for="action-scope">Scope</label>
@@ -565,6 +566,8 @@
               <option value="other">Other</option>
             </select>
             <button class="btn" id="action-add">New action…</button>
+          </div>
+          <div class="filterbar" role="group" aria-label="Manage actions">
             <button class="btn" id="action-edit" title="Every field of the selected action: status, dates, person, machine, reference, details">Edit…</button>
             <button class="btn" id="action-delete">Delete</button>
             <button class="btn" id="action-export" title="Download the tracking as a spreadsheet">Export CSV</button>
@@ -740,7 +743,7 @@
           <canvas id="timeline-overview-canvas" height="34"></canvas>
         </div>
         <div class="timeline-legend" id="timeline-legend"></div>
-        <div class="timeline-hist" id="timeline-hist"></div>
+        <div class="timeline-hist" id="timeline-hist" role="group" aria-label="Events over time. Use the arrow keys to explore bars."></div>
         <div class="timeline-axis" id="timeline-axis" aria-label="UTC time axis" hidden></div>
         <div class="timeline-key note" id="timeline-key"></div>
         <nav class="group-trail" id="timeline-group-path" aria-label="Timeline grouping path" hidden></nav>
@@ -759,7 +762,7 @@
           <button class="btn" id="timeline-prev">Previous</button>
           <button class="btn" id="timeline-next">Next</button>
           <div class="spacer"></div>
-          <div class="info" id="timeline-info"></div>
+          <div class="info" id="timeline-info" tabindex="-1" aria-live="polite"></div>
         </div>
       </div>
 
@@ -818,6 +821,7 @@
     </div>
   </div>
 
+  <output id="command-result" hidden></output>
   <div class="statusbar">
     <span id="status" role="status" aria-atomic="true">Ready</span>
     <div class="right"><span id="version">Kogarasu</span><span id="caseroot"></span></div>
@@ -828,6 +832,13 @@
   <div class="dialog">
     <h3>Display settings</h3>
     <div class="body">
+      <fieldset class="workspace-settings"><legend>Panel positions</legend>
+        <div class="row"><label for="workspace-tree">Artifact tree</label><select id="workspace-tree"></select></div>
+        <div class="row"><label for="workspace-details">Row details</label><select id="workspace-details"></select></div>
+        <div class="row"><label for="workspace-timeline">Timeline</label><select id="workspace-timeline">
+          <option value="tab">Separate tab</option><option value="left">Beside analyses, on the left</option>
+          <option value="right">Beside analyses, on the right</option></select></div>
+      </fieldset>
       <div class="row">
         <label for="palette-theme">Palette</label>
         <select id="palette-theme">
@@ -856,7 +867,7 @@
           <option value="1.75">175 %</option>
         </select>
       </div>
-      <div class="note">The palette comes from the desktop theme, so a wider text size only enlarges the interface; it does not change the colours. The height of the rows is set in View ▸ Row height….</div>
+      <div id="palette-preview" aria-label="Theme preview"><span>Grid row</span><strong>Selected row</strong></div>
     </div>
     <div class="foot">
       <button class="btn" data-act="settings-close">Close</button>
@@ -865,38 +876,50 @@
 </div>
 
 <div id="filter-operators" class="fmenu" hidden></div>
-<div id="row-menu" class="row-menu" hidden>
-  <div class="item" data-act="cell-json">Show the whole cell…</div>
-  <div class="item" data-act="copy-value">Copy this value</div>
-  <div class="item" data-act="copy-row">Copy the selected rows</div>
-  <div class="sep"></div>
-  <div class="item" data-act="filter-value">Filter on this value</div>
-  <div class="item" data-act="exclude-value">Exclude this value</div>
-  <div class="item" data-act="sort-asc">Sort ascending</div>
-  <div class="item" data-act="sort-desc">Sort descending</div>
-  <div class="item" data-act="group-by-column">Group by this column</div>
-  <div class="item" data-act="pin-column">Pin / unpin this column on the left</div>
-  <div class="item" data-act="pin-column-right">Pin / unpin this column on the right</div>
-  <div class="item" data-act="hide-column">Hide this column</div>
-  <div class="sep"></div>
-  <div class="item" data-act="cell-note">Add / edit the note of this cell…</div>
-  <div class="item" data-act="copy-row-link">Copy evidence link</div>
-  <div class="item" data-act="track-bookmarks">Add this grid’s bookmarks to the investigation log</div>
-  <div class="item" data-act="track-row">Tag this row…</div>
-  <div class="item" data-act="track-ip">Declare this IP…</div>
-  <div class="item" data-act="hunt-ip">Hunt this IP in the case</div>
-  <div class="item" data-act="bookmark-note">Bookmark / note…</div>
-  <div class="item" data-act="note-selection">Add a note to the selection…</div>
-  <div class="item" data-act="note-replace" hidden>Edit the note of the selection…</div>
-  <div class="item" data-act="bookmark-row">Mark the selection</div>
-  <div class="item" data-act="unmark-selection">Remove marks from the selection</div>
-  <div class="item" data-act="rule-from-cell">Colour rule for this value…</div>
-  <div class="item" data-act="search-value">Search every analysis for this value</div>
-  <div class="item" data-act="correlate-value">Correlate this value across the case</div>
-  <div class="item" data-act="pivot">What launched this process?</div>
-  <div class="sep"></div>
-  <div class="item" data-act="alert-context" hidden>Show the EVTX context of this alert</div>
-  <div class="item" data-act="alert-source" hidden>Open the source EVTX event</div>
+<div id="row-menu" class="row-menu" role="group" aria-labelledby="grid-menu-target" hidden>
+  <strong id="grid-menu-target"></strong>
+  <div class="grid-menu-sections">
+    <section data-context="cell" aria-label="Cell value">
+      <h4>Cell value</h4>
+      <button type="button" class="item" data-act="cell-json">Show the whole cell…</button>
+      <button type="button" class="item" data-act="copy-value">Copy this value</button>
+      <button type="button" class="item" data-act="filter-value">Filter on this value</button>
+      <button type="button" class="item" data-act="exclude-value">Exclude this value</button>
+      <button type="button" class="item" data-act="cell-note">Cell note…</button>
+      <button type="button" class="item" data-act="rule-from-cell">Colour rule for this value…</button>
+    </section>
+    <section data-context="column" aria-label="Column">
+      <h4>Column</h4>
+      <button type="button" class="item" data-act="sort-asc">Sort ascending</button>
+      <button type="button" class="item" data-act="sort-desc">Sort descending</button>
+      <button type="button" class="item" data-act="group-by-column">Group by this column</button>
+      <button type="button" class="item" data-act="pin-column">Pin left</button>
+      <button type="button" class="item" data-act="pin-column-right">Pin right</button>
+      <button type="button" class="item" data-act="hide-column">Hide this column</button>
+    </section>
+    <section data-context="row" aria-label="Row and selection">
+      <h4>Row and selection</h4>
+      <button type="button" class="item" data-act="track-row">Tag this row…</button>
+      <button type="button" class="item" data-act="copy-row-link">Copy evidence link</button>
+      <button type="button" class="item" data-act="copy-row">Copy selected rows</button>
+      <button type="button" class="item" data-act="bookmark-note">Bookmark / note…</button>
+      <button type="button" class="item" data-act="note-selection">Add note to selected rows…</button>
+      <button type="button" class="item" data-act="note-replace">Edit selected notes…</button>
+      <button type="button" class="item" data-act="bookmark-row">Bookmark selected rows</button>
+      <button type="button" class="item" data-act="unmark-selection">Remove selected bookmarks</button>
+      <button type="button" class="item" data-act="track-bookmarks">Send grid bookmarks to log</button>
+    </section>
+    <section data-context="related" aria-label="Investigate">
+      <h4>Investigate</h4>
+      <button type="button" class="item" data-act="search-value">Find value across analyses</button>
+      <button type="button" class="item" data-act="correlate-value">Correlate value in case</button>
+      <button type="button" class="item" data-act="pivot">What launched this process?</button>
+      <button type="button" class="item" data-act="track-ip">Declare this IP…</button>
+      <button type="button" class="item" data-act="hunt-ip">Hunt this IP in the case</button>
+      <button type="button" class="item" data-act="alert-context">Show the EVTX context of this alert</button>
+      <button type="button" class="item" data-act="alert-source">Open the source EVTX event</button>
+    </section>
+  </div>
 </div>
 
 <div class="modal" id="resume-investigation-modal">
@@ -1006,6 +1029,7 @@
     </div>
     <div class="foot">
       <input id="evidence-link-value" class="search" aria-label="Evidence link" readonly hidden>
+      <button type="button" class="btn" id="source-row-grid" disabled>Show in Analyses</button>
       <button type="button" class="btn" id="copy-evidence-link" disabled>Copy evidence link</button>
       <button class="btn" data-act="settings-close">Close</button>
     </div>
@@ -1232,10 +1256,9 @@
 
 <div class="modal" id="integrity-modal">
   <div class="dialog" style="--dialog-width:640px">
-    <h3>Provenance and SHA-256</h3>
+    <h3 id="integrity-title">Provenance and SHA-256</h3>
     <div class="body">
-      <div class="note">What this analysis came from, and the fingerprint the collection recorded
-        when it read the source. Nothing is recomputed here: the report is the one the import wrote.</div>
+      <div class="note" id="integrity-note">Source details recorded during import.</div>
       <div id="integrity-body"></div>
     </div>
     <div class="foot"><button class="btn" data-act="settings-close">Close</button></div>
@@ -1308,8 +1331,7 @@
   <div class="dialog" style="--dialog-width:600px">
     <h3>Sort priority</h3>
     <div class="body">
-      <div class="note">The first key decides; the next ones break ties. Shift-clicking a column header
-        adds a key without opening this window.</div>
+      <div class="note">Sort from the top of the list down. Each additional column breaks ties.</div>
       <table class="summary-table">
         <colgroup><col style="width:36%"><col style="width:20%"><col style="width:20%"><col style="width:12%"><col style="width:12%"></colgroup>
         <thead><tr><th>Column</th><th>Direction</th><th>Compare as</th><th></th><th></th></tr></thead>
@@ -1387,8 +1409,7 @@
         <select id="date-range"></select></div>
       <div class="row" id="date-day-row" style="display:none"><label for="date-day">Date</label>
         <input type="date" id="date-day"></div>
-      <div class="note" id="date-note">The condition is added to the advanced filter, so it composes with
-        the others; UTC, weeks from Monday to Sunday. A window is a question, not a conclusion.</div>
+      <div class="note" id="date-note">The UTC date window is added to this grid’s filters. Weeks start on Monday.</div>
       <div class="pager"><div class="info" id="date-summary"></div></div>
     </div>
     <div class="foot">
@@ -1542,10 +1563,10 @@
         <span class="note" style="max-width:none">used when "Custom pattern" is chosen</span>
       </div>
       <div class="row"><label for="prefs-tree">Artifacts tree</label>
-        <select id="prefs-tree"><option value="right">On the right</option><option value="left">On the left</option></select>
+        <select id="prefs-tree"><option value="right">On the right</option><option value="left">On the left</option><option value="top">At the top</option><option value="bottom">At the bottom</option><option value="hidden">Hidden</option></select>
       </div>
       <div class="row"><label for="prefs-details">Row details</label>
-        <select id="prefs-details"><option value="bottom">At the bottom</option><option value="right">On the right</option><option value="top">At the top</option></select>
+        <select id="prefs-details"><option value="bottom">At the bottom</option><option value="right">On the right</option><option value="left">On the left</option><option value="top">At the top</option><option value="hidden">Hidden</option></select>
       </div>
       <div class="row"><label><input type="checkbox" id="prefs-right-copy"> Copy the cell on right-click (Shift: menu)</label></div>
       <div class="row"><label for="prefs-pins">Default pinning</label>
@@ -1587,6 +1608,7 @@
   <div class="dialog" style="width:min(1040px,94vw)">
     <h3>Import verification and diagnostics</h3>
     <div class="body">
+      <div class="note">Compare imported artifacts with the collection you expected. Review missing families, unreadable files and date issues below.</div>
       <div class="row coverage-toolbar">
         <label for="coverage-profile">Expected families</label>
         <select id="coverage-profile">
@@ -1651,8 +1673,8 @@
   <div class="dialog" style="--dialog-width:760px">
     <h3>Colour rules</h3>
     <div class="subtabs" style="margin-bottom:6px">
-      <div class="subtab active" data-scope="analysis">This analysis</div>
-      <div class="subtab" data-scope="global">Every analysis</div>
+      <button type="button" class="subtab active" data-scope="analysis" aria-pressed="true">This analysis</button>
+      <button type="button" class="subtab" data-scope="global" aria-pressed="false">Every analysis</button>
     </div>
     <div class="body">
       <div class="row" id="rule-global-row" style="display:none">
@@ -1662,6 +1684,8 @@
         <button class="btn" id="rule-global-import">Import…</button>
         <input type="file" id="rule-global-file" accept=".json" hidden>
       </div>
+      <output id="rule-preview" aria-live="polite"></output>
+      <fieldset><legend>Match a value</legend>
       <div class="row"><label for="rule-column">Column</label><select id="rule-column"></select></div>
       <div class="row"><label for="rule-operator">Operator</label>
         <select id="rule-operator"></select>
@@ -1678,6 +1702,9 @@
         <button class="btn" id="rule-add-condition" title="Add a condition to the group">Add a subgroup condition…</button>
       </div>
       <div class="columns-list" id="rule-conditions"></div>
+      <div class="note" id="rule-values-note">Choose a value from the grid or type one above.</div>
+      <div class="columns-list" id="rule-values" style="max-height:100px"></div>
+      </fieldset><fieldset><legend>Format the match</legend>
       <div class="row"><label for="rule-colour">Background</label><input id="rule-colour" type="color" value="#fce2e2">
         <label for="rule-ink">Text</label><input id="rule-ink" type="color" value="#202020">
         <label><input type="checkbox" id="rule-bold"> Bold</label>
@@ -1695,6 +1722,7 @@
         <label><input type="checkbox" id="rule-use-foreground" checked> the text colour</label>
         <label><input type="checkbox" id="rule-use-font" checked> the font</label>
         <label><input type="checkbox" id="rule-stop" checked> Stop at the first rule that matches</label></div>
+      </fieldset><fieldset><legend>Visual scales and statistics</legend>
       <div class="row"><label for="rule-visual">Visual</label>
         <select id="rule-visual">
           <option value="none">the colours only</option>
@@ -1745,13 +1773,12 @@
         <label><input type="checkbox" id="rule-axis" checked> Draw the axis</label>
         <input id="rule-axis-colour" type="color" value="#777777" title="Axis colour">
       </div>
-      <div class="row"><button class="btn" data-act="rule-add">Add the rule</button></div>
-      <div class="note" id="rule-values-note">Values of the chosen column: click one to use it.</div>
-      <div class="columns-list" id="rule-values" style="max-height:120px"></div>
+      </fieldset>
       <div class="note" id="rules-note"></div>
       <div class="columns-list" id="rules-list" style="max-height:220px"></div>
     </div>
-    <div class="foot"><button class="btn" data-act="settings-close">Close</button></div>
+    <div class="foot"><button class="btn" data-act="rule-add">Add the rule</button>
+      <button class="btn" data-act="settings-close">Close</button></div>
   </div>
 </div>
 
@@ -1778,6 +1805,7 @@
   <div class="dialog">
     <h3>Derived column</h3>
     <div class="body">
+      <div class="note">Add a grid column containing a converted timestamp or a value calculated from source columns.</div>
       <div class="row"><label for="derived-name">Name</label><input id="derived-name" placeholder="e.g. Time (UTC ISO)"></div>
       <div class="row"><label for="derived-operation">Transformation</label>
         <select id="derived-operation">
@@ -1979,6 +2007,7 @@
         <div class="note">The report is generated by the desktop's own generator: same escaping, same source hashes, same view description, and the last coverage check when there is one.</div>
       </div>
       <div id="report-client-fields" style="display:none">
+        <div class="row"><label for="client-language">Report language</label><select id="client-language"><option value="en">English</option><option value="fr">Français</option></select></div>
         <div class="row"><label for="client-title">Title</label><input id="client-title" placeholder="Client report — case name"></div>
         <div class="row"><label for="client-analyst">Analyst</label><input id="client-analyst" placeholder="who signs the report"></div>
         <div class="row"><label>Contents</label>
@@ -1988,8 +2017,10 @@
         <div class="row"><label for="client-redactions">Text to mask</label>
           <textarea id="client-redactions" rows="3" maxlength="24000" spellcheck="false"></textarea></div>
         <p class="note">Enter one literal value per line. Use <code>value =&gt; alias</code> to replace it with a
-          pseudonym. Matches ignore case and apply throughout the report, including the title.</p>
+          pseudonym. Matches ignore case and apply throughout the report, including the title.
+          Masked exports use neutral letterhead.</p>
         <button type="button" class="btn" id="client-preview-button">Preview client report</button>
+        <button type="button" class="btn" data-act="report-build-word">Generate (Word)</button>
         <iframe id="client-preview-frame" sandbox title="Client report preview" hidden></iframe>
       </div>
       <div class="note" id="report-result" role="status" aria-live="polite"></div>
@@ -2061,6 +2092,7 @@
     <div class="body">
       <label for="quick-marks-text">One code and label per line. An empty list uses bookmarks.</label>
       <textarea id="quick-marks-text" rows="6" placeholder="H = High"></textarea>
+      <div id="quick-mark-colours" aria-label="Tag colours"></div>
       <div class="note" id="quick-marks-error" role="alert"></div>
     </div>
     <div class="foot">
@@ -2121,6 +2153,7 @@
   </div>
 </div>
 
+<script src="static/erasure.js"></script>
 <script src="static/app.js"></script>
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>

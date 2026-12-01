@@ -55,7 +55,7 @@ function saveFamilyDisplay() {
   const remembered = {
     widths: Object.fromEntries(Object.entries(display.widths).filter(([index]) => keys[index])
       .map(([index, width]) => [keys[index], width])),
-    hidden: names(display.hidden), pinned: names(display.pinned, 1),
+    hidden: names(display.hidden.filter(column => !state.hiddenEmpty.has(column))), pinned: names(display.pinned, 1),
     pinned_right: names(display.pinned_right, 1), order: names(display.order, 1),
   };
   if (!storeReviewSetting(key, remembered)) return;
@@ -69,11 +69,11 @@ function renderGridPreferences(item) {
   const firstVisit = key && !reviewSetting(key, null);
   const input = item.source_info || {};
   const isFamily = input.parser === "organized" || /\/results\/organisation-/.test(item.source.replaceAll("\\", "/"));
-  const source = isFamily ? "Merged source files" : item.source || "Source unavailable";
+  const source = isFamily || input.storage_format ? "Merged source files" : item.source || "Source unavailable";
   $("pane-tabs").insertAdjacentHTML("beforeend", `
     <button class="ptab grid-preferences${firstVisit ? " first-visit" : ""}" type="button" data-grid-preferences
       title="${firstVisit ? "Set and save the column layout for this artifact family" : "Arrange, hide or restore columns"}">Grid preferences</button>
-    <button class="btn grid-source" type="button" data-grid-provenance title="${escapeHtml(source)}">${escapeHtml(isFamily ? source : "Source details")}</button>`);
+    <button class="btn grid-source" type="button" data-grid-provenance title="${escapeHtml(source)}">${escapeHtml(isFamily || input.storage_format ? source : "Source details")}</button>`);
 }
 
 function resetGridReview() {
@@ -119,11 +119,11 @@ async function returnToGridGroup(depth) {
   if (await loadRows(false)) $("gridbody").scrollTop = previous?.scrollTop || 0;
 }
 
-let gridContinuous = reviewSetting("fireblade.continuousGrid", false);
 let gridScrollFrame = 0;
+let gridScrollPending = false;
 
 function gridIsContinuous() {
-  return gridContinuous && Boolean(state.openCase && state.columns.length);
+  return Boolean(state.openCase && state.columns.length);
 }
 
 function gridPageTotal() {
@@ -139,15 +139,11 @@ function gridVirtualHeight() {
 function updateGridPager() {
   const continuous = gridIsContinuous();
   $("gridbody").classList.toggle("continuous", continuous);
-  $("grid-scroll-mode").setAttribute("aria-pressed", String(continuous));
-  $("grid-scroll-mode").textContent = continuous ? "Pages" : "Continuous scroll";
-  $("grid-scroll-mode").disabled = !state.openCase;
-  const gridAvailable = Boolean(state.openCase && state.columns.length);
-  $("grid-tools").disabled = !gridAvailable;
-  $("grid-go-to").disabled = !gridAvailable;
-  $("prev").hidden = continuous;
-  $("next").hidden = continuous;
-  $("first").hidden = continuous && state.path.length === 0;
+  $("grid-tools").disabled = !continuous;
+  $("grid-go-to").disabled = !continuous;
+  for (const id of ["grid-hide-empty", "hide-empty-columns"]) {
+    $(id).textContent = state.hiddenEmpty.size ? "Show empty columns" : "Hide empty columns";
+  }
   const parent = $("grid-group-back");
   parent.hidden = !state.path.length;
   $("grid-hidden-columns").hidden = !state.hidden.size;
@@ -205,7 +201,9 @@ async function goToGridResult(event) {
 
 function evidenceHref(caseId, reference) {
   const link = new URL(url("/"), location.href);
-  link.hash = new URLSearchParams({ evidence: caseId, record: reference.record, line: reference.line });
+  const params = new URLSearchParams({ evidence: caseId, record: reference.record, line: reference.line });
+  for (const column of reference.columns || []) params.append("field", column);
+  link.hash = params;
   return link.href;
 }
 
@@ -234,10 +232,12 @@ async function openEvidenceFragment() {
   }
   try {
     const query = new URLSearchParams({ record, line });
-    const result = await api(`/api/cases/${id}/evidence-row?${query}`);
+    const proof = await api(`/api/cases/${id}/tracking/source?${query}`);
     if (location.hash !== fragment) return;
-    if (state.openCase?.id !== id && !await openCase(id, result.analysis)) return;
-    if (location.hash === fragment && state.openCase?.id === id) await openSourceRow(result.analysis, result.row);
+    if (state.openCase?.id !== id && !await openCase(id, proof.analysis)) return;
+    if (location.hash === fragment && state.openCase?.id === id) {
+      await openSourceRow(proof.analysis, proof.row_id, false, params.getAll("field"), proof);
+    }
   } catch (error) {
     if (location.hash === fragment) say(error.message, true);
   }
@@ -248,26 +248,62 @@ function gridVirtualSpacer(colspan, count) {
   return `<tr class="grid-spacer" aria-hidden="true"><td colspan="${colspan}" style="height:${Math.floor(count * gridVirtualHeight())}px"></td></tr>`;
 }
 
+// Physical heights belong to mounted rows. Only the two unmounted stretches
+// use an estimate (compressed for grids larger than the browser's scroll limit).
+function gridWindowGeometry() {
+  const box = $("gridbody");
+  if (!box.offsetHeight) return null;
+  const rows = $("body").rows;
+  const count = state.payload?.outline?.length ?? state.rows.length;
+  const start = state.offset;
+  const first = start > 0 ? 1 : 0;
+  if (!count || !rows[first + count - 1]) return null;
+  const bounds = box.getBoundingClientRect();
+  const scale = bounds.height / box.offsetHeight;
+  const top = rows[first].getBoundingClientRect().top;
+  const bottom = rows[first + count - 1].getBoundingClientRect().bottom;
+  const estimate = gridVirtualHeight() * scale;
+  const end = start + count;
+  function positionAt(y) {
+    if (y < top) return Math.max(0, start + Math.floor((y - top) / estimate));
+    if (y >= bottom) return Math.min(gridPageTotal() - 1, end + Math.floor((y - bottom) / estimate));
+    let low = 0, high = count - 1;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (rows[first + mid].getBoundingClientRect().bottom <= y) low = mid + 1;
+      else high = mid;
+    }
+    return start + low;
+  }
+  function rowTop(position) {
+    if (position < start) return top + (position - start) * estimate;
+    if (position >= end) return bottom + (position - end) * estimate;
+    return rows[first + position - start].getBoundingClientRect().top;
+  }
+  const viewTop = bounds.top + box.clientTop * scale;
+  return {
+    firstVisible: positionAt(viewTop + $("head").getBoundingClientRect().height),
+    lastVisible: positionAt(viewTop + box.clientHeight * scale - 1),
+    end, rowTop, scale,
+  };
+}
+
 function scrollReviewRows() {
   if (!gridIsContinuous() || gridScrollFrame) return;
   gridScrollFrame = requestAnimationFrame(async () => {
     gridScrollFrame = 0;
-    if (!gridIsContinuous() || rowsRequest || gridPageTotal() <= PAGE) return;
-    const box = $("gridbody"), prefs = rowHeightPrefs();
-    const rowHeight = state.grouped ? prefs.groups : prefs.rows;
-    const virtualHeight = gridVirtualHeight();
-    const position = box.scrollTop / virtualHeight;
-    const outline = state.payload?.outline;
-    const currentCount = outline?.length ?? state.rows.length;
-    const top = state.offset * virtualHeight;
-    const bottom = top + currentCount * rowHeight;
-    if ((state.offset === 0 || box.scrollTop >= top + 16 * rowHeight)
-      && (state.offset + currentCount >= gridPageTotal() || box.scrollTop + box.clientHeight < bottom - 16 * rowHeight)) return;
-    const offset = Math.min(Math.max(0, gridPageTotal() - PAGE), Math.max(0, Math.floor(position) - 60));
+    if (!gridIsContinuous() || gridPageTotal() <= PAGE) return;
+    if (rowsRequest) {
+      gridScrollPending = true;
+      return;
+    }
+    const geometry = gridWindowGeometry();
+    if (!geometry) return;
+    if ((state.offset === 0 || geometry.firstVisible >= state.offset + 16)
+      && (geometry.end >= gridPageTotal() || geometry.lastVisible < geometry.end - 16)) return;
+    const offset = Math.min(gridPageTotal() - PAGE, Math.max(0, geometry.firstVisible - 60));
     if (offset === state.offset) return;
-    const previous = state.offset;
-    state.offset = offset;
-    if (!await loadRows(false, false, true) && state.offset === offset && !rowsRequest) state.offset = previous;
+    await loadRows(false, true, { offset });
   });
 }
 
@@ -684,7 +720,8 @@ const defaultQuickMarks = [
   { code: "L", label: "Low" }, { code: "FP", label: "False positive" },
 ];
 const markRequests = new Set();
-const ROW_MARK_HELP = "Click to cycle row marks. Shift-click to toggle a bookmark.";
+const ROW_MARK_HELP = "Click to cycle row tags. Shift-click to toggle a bookmark.";
+const defaultTagColours = { row: "#ffeb8a", letter: "#252011" };
 
 function rowMarkLabel(id, quick, bookmark) {
   return [`Mark row ${id}`, quick?.label, bookmark && "bookmarked"].filter(Boolean).join(", ");
@@ -694,8 +731,56 @@ function quickMarks() {
   return reviewSetting("fireblade.quickMarks", defaultQuickMarks);
 }
 
+function markColours(mark) {
+  const colour = key => /^#[0-9a-f]{6}$/i.test(mark?.[key]) ? mark[key] : defaultTagColours[key];
+  return { row: colour("row"), letter: colour("letter") };
+}
+
+function tagRowStyle(colours) {
+  const [red, green, blue] = colours.row.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+  const text = red * .299 + green * .587 + blue * .114 > 145 ? "#191919" : "#ffffff";
+  return `--tag-row:${colours.row};--tag-letter:${colours.letter};--tag-text:${text};`;
+}
+
+function readQuickMarks() {
+  return $("quick-marks-text").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+    const at = line.indexOf("=");
+    const code = (at < 0 ? line : line.slice(0, at)).trim().toUpperCase();
+    return { code, label: (at < 0 ? code : line.slice(at + 1)).trim() || code };
+  });
+}
+
+function renderMarkColours() {
+  const list = $("quick-mark-colours");
+  const colours = new Map(quickMarks().map(mark => [mark.code, markColours(mark)]));
+  for (const row of list.children) {
+    colours.set(row.dataset.code, {row: row.querySelector("[data-colour=row]").value,
+                                    letter: row.querySelector("[data-colour=letter]").value});
+  }
+  list.replaceChildren(...readQuickMarks().slice(0, 20).map(mark => {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.dataset.code = mark.code;
+    const name = document.createElement("b");
+    name.textContent = mark.code;
+    row.append(name);
+    for (const key of ["row", "letter"]) {
+      const label = document.createElement("label"), input = document.createElement("input");
+      input.type = "color";
+      input.dataset.colour = key;
+      input.value = (colours.get(mark.code) || defaultTagColours)[key];
+      input.setAttribute("aria-label", `${mark.code} ${key} colour`);
+      label.append(key === "row" ? "Row " : "Letter ", input);
+      row.append(label);
+    }
+    return row;
+  }));
+}
+
 function openQuickMarks() {
   $("quick-marks-text").value = quickMarks().map(mark => `${mark.code} = ${mark.label}`).join("\n");
+  $("quick-mark-colours").replaceChildren();
+  renderMarkColours();
   $("quick-marks-error").textContent = "";
   $("quick-marks-modal").classList.add("show");
 }
@@ -720,15 +805,8 @@ async function cycleRowMark(id, bookmark) {
     if (state.openCase?.id !== caseId || state.analysis !== analysis) return;
     const stored = state.payload.row_marks ||= {};
     if (result.code) stored[id] = result; else delete stored[id];
-    const mark = $("body").querySelector(`tr[data-row="${id}"] .markcell button`);
-    if (mark) {
-      mark.textContent = result.code || "";
-      const bookmark = state.bookmarks.get(String(id));
-      mark.title = bookmark || result.label || ROW_MARK_HELP;
-      mark.setAttribute("aria-label", rowMarkLabel(id, result, bookmark));
-      mark.classList.toggle("quick-mark", Boolean(result.code));
-      mark.classList.toggle("marked", Boolean(bookmark));
-    }
+    renderGrid();
+    if (!result.code || state.groups.includes(TAG_GROUP_COLUMN)) await loadRows(false);
   } finally { markRequests.delete(key); }
 }
 
@@ -951,19 +1029,6 @@ document.addEventListener("DOMContentLoaded", () => {
   $("grid-group-back").onclick = () => returnToGridGroup(state.path.length - 1);
   $("grid-go-mode").onchange = syncGridGoMode;
   $("grid-go-form").onsubmit = goToGridResult;
-  $("grid-scroll-mode").onclick = async () => {
-    gridContinuous = !gridContinuous;
-    storeReviewSetting("fireblade.continuousGrid", gridContinuous);
-    if (gridContinuous) {
-      renderGrid();
-      $("gridbody").scrollTop = state.offset * gridVirtualHeight();
-    } else {
-      state.offset = Math.floor(state.offset / PAGE) * PAGE;
-      $("gridbody").scrollTop = 0;
-      updateGridPager();
-      await loadRows(false);
-    }
-  };
   $("gridbody").addEventListener("scroll", scrollReviewRows, { passive: true });
   $("head").addEventListener("click", event => {
     const values = event.target.closest("[data-column-values]");
@@ -987,18 +1052,21 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   $("column-values-prev").onclick = () => loadColumnValues(facet, Math.max(0, facet.offset - 100));
   $("column-values-more").onclick = () => { if (facet?.next != null) loadColumnValues(facet, facet.next); };
+  $("quick-marks-text").oninput = renderMarkColours;
   $("quick-marks-save").onclick = () => {
-    const marks = $("quick-marks-text").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
-      const at = line.indexOf("=");
-      const code = (at < 0 ? line : line.slice(0, at)).trim().toUpperCase();
-      return { code, label: (at < 0 ? code : line.slice(at + 1)).trim() || code };
-    });
+    const marks = readQuickMarks();
     if (marks.length > 20 || new Set(marks.map(mark => mark.code)).size !== marks.length
       || marks.some(mark => !/^[\p{L}\d_-]{1,8}$/u.test(mark.code) || mark.label.length > 80)) {
       $("quick-marks-error").textContent = "Enter up to 20 unique codes with 1–8 letters, numbers, hyphens or underscores, and labels up to 80 characters.";
       return;
     }
-    if (storeReviewSetting("fireblade.quickMarks", marks)) closeModals();
+    for (const [index, controls] of [...$("quick-mark-colours").children].entries()) {
+      for (const input of controls.querySelectorAll("input")) marks[index][input.dataset.colour] = input.value;
+    }
+    if (storeReviewSetting("fireblade.quickMarks", marks)) {
+      closeModals();
+      renderGrid();
+    }
   };
   $("tree").addEventListener("contextmenu", event => {
     const node = event.target.closest("[data-analysis], [data-group-key]");
@@ -1054,6 +1122,7 @@ document.addEventListener("DOMContentLoaded", () => {
     callback?.(levels);
   };
   $("timeline-group").onclick = () => chooseTableGrouping(TIMELINE_GROUP_LABELS, timelineGrouping.levels, levels => {
+    timelineState.rangeRecords = false;
     Object.assign(timelineGrouping, { levels, path: [], parents: new Map() });
     $("timeline-group").classList.toggle("active", levels.length > 0);
     loadTimeline(true);
@@ -1097,8 +1166,8 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       if (button.hasAttribute("data-graph-record")) {
         const params = new URLSearchParams({ record: button.dataset.graphRecord, line: button.dataset.graphRecordLine });
-        const { analysis, row } = await api(`/api/cases/${caseId}/marked-row?${params}`);
-        if (state.openCase?.id === caseId) openSourceRow(analysis, row);
+        const proof = await api(`/api/cases/${caseId}/tracking/source?${params}`);
+        if (state.openCase?.id === caseId) openSourceRow(proof.analysis, proof.row_id, false, [], proof);
         return;
       }
       const entry = await api(`/api/cases/${caseId}/tracking/events/${button.dataset.graphObservation}`);

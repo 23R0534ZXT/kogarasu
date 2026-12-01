@@ -41,6 +41,7 @@ const state = {
   multiSort: [],       // [{column, descending, kind}] in application order
   sortType: "text",    // how a click on a header compares: text, number or timestamp
   hidden: new Set(),    // column indexes hidden by the analyst
+  hiddenEmpty: new Set(), // hidden by the last empty-column scan
   pinned: new Set(),    // column indexes frozen on the left
   pinnedRight: new Set(), // column indexes frozen on the right
   colOrder: [],         // the order the analyst gave the columns (header indexes; the row id stays first)
@@ -69,7 +70,8 @@ async function applyDetectedProfile() {
   try {
     const found = await api(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/profile`);
     if (!found.matched) {
-      note.textContent = "No import profile matches this analysis: its columns are read as a plain table.";
+      note.textContent = "No import profile matches the columns in this grid.";
+      commandResult(note.textContent);
       return;
     }
     const applied = await apiPost(
@@ -77,12 +79,12 @@ async function applyDetectedProfile() {
     note.textContent = `${applied.profile}: ${applied.timestamps.length} date column(s), `
       + `${applied.booleans.length} boolean(s)`
       + (applied.sort ? `, sorted by ${applied.sort}` : "")
-      + `, ${applied.rules} colour rule(s) added`;
+      + `, ${applied.rules} colour rule(s), ${applied.derived || 0} derived column(s) added`;
     await loadRows(true);
-    say(`Profile applied: ${applied.profile}`);
+    commandResult(`Profile applied: ${note.textContent}`);
   } catch (error) {
     note.textContent = error.message;
-    say(error.message, true);
+    commandResult(error.message, true);
   }
 }
 
@@ -287,7 +289,7 @@ async function runRetry(path, reader) {
 
 /* Kept in the browser: they say how this analyst reads the data, not what the
    case contains. The desktop stores the same three choices in its profile. */
-const copyPrefs = { headers: true, dateFormat: "source", pattern: "", rightCopy: false, details: "bottom", tree: "right", pins: [] };
+const copyPrefs = { headers: true, dateFormat: "source", pattern: "", rightCopy: false, details: "bottom", tree: "right", detailsVisible: true, treeVisible: null, timeline: "tab", pins: [] };
 
 function loadCopyPrefs() {
   try {
@@ -296,22 +298,46 @@ function loadCopyPrefs() {
     if (["source", "iso", "iso7", "custom"].includes(stored.dateFormat)) copyPrefs.dateFormat = stored.dateFormat;
     if (typeof stored.pattern === "string") copyPrefs.pattern = stored.pattern.slice(0, 120);
     if (typeof stored.rightCopy === "boolean") copyPrefs.rightCopy = stored.rightCopy;
-    if (["bottom", "right", "top"].includes(stored.details)) copyPrefs.details = stored.details;
-    if (["left", "right"].includes(stored.tree)) copyPrefs.tree = stored.tree;
+    for (const panel of ["details", "tree"]) {
+      if (["left", "right", "top", "bottom"].includes(stored[panel])) copyPrefs[panel] = stored[panel];
+      const visible = panel + "Visible";
+      if (typeof stored[visible] === "boolean") copyPrefs[visible] = stored[visible];
+    }
+    if (["tab", "left", "right"].includes(stored.timeline)) copyPrefs.timeline = stored.timeline;
     if (Array.isArray(stored.pins)) copyPrefs.pins = stored.pins.filter((name) => typeof name === "string").slice(0, 32);
   } catch (_) { /* a first visit, or storage disabled */ }
 }
 
 function applyTreePosition() {
   const work = document.querySelector(".work");
-  if (work) work.classList.toggle("tree-left", copyPrefs.tree === "left");
+  for (const side of ["left", "top", "bottom"]) work.classList.toggle("tree-" + side, copyPrefs.tree === side);
+  syncArtifacts();
 }
 
 function applyDetailsPosition() {
   const view = $("analysis-view");
   if (!view) return;
-  view.classList.toggle("details-right", copyPrefs.details === "right");
-  view.classList.toggle("details-top", copyPrefs.details === "top");
+  for (const side of ["left", "right", "top"]) {
+    view.classList.toggle("details-" + side, copyPrefs.detailsVisible && copyPrefs.details === side);
+  }
+  view.classList.toggle("details-hidden", !copyPrefs.detailsVisible);
+  $("details").style.display = copyPrefs.detailsVisible ? "" : "none";
+  $("details-toggle").setAttribute("aria-expanded", String(copyPrefs.detailsVisible));
+  syncDockControls("details", copyPrefs.detailsVisible);
+}
+
+function syncDockControls(panel, visible) {
+  for (const prefix of ["workspace", "prefs"]) {
+    $(prefix + "-" + panel).value = visible ? copyPrefs[panel] : "hidden";
+  }
+}
+
+function changeDock(panel, side) {
+  copyPrefs[panel + "Visible"] = side !== "hidden";
+  if (side !== "hidden") copyPrefs[panel] = side;
+  saveCopyPrefs();
+  if (panel === "tree") applyTreePosition();
+  else applyDetailsPosition();
 }
 
 function saveCopyPrefs() {
@@ -455,24 +481,22 @@ function openPalette() {
 
 /* ---------- open analyses ---------- */
 
-const analysesState = { order: [] };
-
 async function openAnalysesDialog() {
   if (!state.openCase) { say("Open a case first", true); return; }
   const answers = await api(`/api/cases/${encodeURIComponent(state.openCase.id)}`);
-  analysesState.order = (answers.analyses || []).map((item) => item.index);
   renderAnalysesDialog(answers.analyses || []);
   $("analyses-modal").classList.add("show");
 }
 
 function renderAnalysesDialog(entries) {
-  $("analyses-list").innerHTML = entries.map((item) => `
+  $("analyses-list").innerHTML = entries.map((item, position) => `
     <div class="analysis-line" data-analysis-line="${item.index}">
       <span class="analysis-name${item.index === state.analysis ? " sel" : ""}"
         title="${escapeHtml(item.path || "")}">${escapeHtml(item.label)}</span>
       <span class="pin">
         <button class="btn" data-analysis-open="${item.index}">Open</button>
-        <button class="btn" data-analysis-up="${item.index}">↑</button>
+        <button class="btn" data-analysis-up="${item.index}" aria-label="Move ${escapeHtml(item.label)} up" ${position === 0 ? "disabled" : ""}>↑</button>
+        <button class="btn" data-analysis-down="${item.index}" aria-label="Move ${escapeHtml(item.label)} down" ${position === entries.length - 1 ? "disabled" : ""}>↓</button>
         <button class="btn" data-analysis-close="${item.index}">Close</button>
       </span></div>`).join("")
     || '<div class="emptygrid">No analysis in this case.</div>';
@@ -483,20 +507,17 @@ function renderAnalysesDialog(entries) {
       say(`Analysis ${state.analysis + 1} opened`);
     });
   });
-  $("analyses-list").querySelectorAll("[data-analysis-up]").forEach((node) => {
+  $("analyses-list").querySelectorAll("[data-analysis-up], [data-analysis-down]").forEach((node) => {
     node.addEventListener("click", () => {
-      const index = Number(node.dataset.analysisUp);
-      const position = analysesState.order.indexOf(index);
-      if (position > 0) {
-        [analysesState.order[position - 1], analysesState.order[position]] =
-          [analysesState.order[position], analysesState.order[position - 1]];
-        const lines = [...$("analyses-list").querySelectorAll("[data-analysis-line]")];
-        const line = lines[position];
-        if (line && lines[position - 1]) line.parentElement.insertBefore(line, lines[position - 1]);
-        analysesState.order = [...$("analyses-list").querySelectorAll("[data-analysis-line]")]
-          .map((item) => Number(item.dataset.analysisLine));
-        say("Order changed — save it to keep it");
+      const line = node.closest("[data-analysis-line]");
+      if (node.hasAttribute("data-analysis-up")) line.previousElementSibling?.before(line);
+      else line.nextElementSibling?.after(line);
+      for (const entry of $("analyses-list").children) {
+        entry.querySelector("[data-analysis-up]").disabled = !entry.previousElementSibling;
+        entry.querySelector("[data-analysis-down]").disabled = !entry.nextElementSibling;
       }
+      (node.disabled ? line.querySelector("[data-analysis-up]:enabled, [data-analysis-down]:enabled") : node)?.focus();
+      say("Order changed — save it to keep it");
     });
   });
   $("analyses-list").querySelectorAll("[data-analysis-close]").forEach((node) => {
@@ -619,6 +640,16 @@ function say(message, error, view = "") {
   rememberMessage(message, error);
 }
 
+let commandResultTimer;
+function commandResult(message, error = false) {
+  say(message, error);
+  const notice = $("command-result");
+  notice.textContent = message;
+  notice.hidden = false;
+  clearTimeout(commandResultTimer);
+  commandResultTimer = setTimeout(() => { notice.hidden = true; }, 6500);
+}
+
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -726,6 +757,8 @@ function progressOpen(title) {
     : "The command runs on the service: closing this window does not stop it — "
       + "Stop does, at the next checkpoint.";
   $("import-progress-stop").disabled = false;
+  $("import-progress-stop").hidden = false;
+  bar.parentElement.removeAttribute("aria-valuenow");
   $("import-progress-modal").classList.add("show");
 }
 
@@ -735,11 +768,14 @@ function progressPaint(payload) {
   const message = payload.message || payload.status || "";
   $("import-progress-message").textContent = message;
   const percent = typeof progress.percent === "number" ? progress.percent : null;
+  if (percent === null) bar.parentElement.removeAttribute("aria-valuenow");
+  else bar.parentElement.setAttribute("aria-valuenow", String(percent));
+  const count = progress.total ? `${progress.done}/${progress.total} ${progress.unit || ""}`.trim() : "";
   if (percent === null) {
     bar.classList.add("indeterminate");
     bar.style.width = "35%";
     $("import-progress-info").textContent =
-      [progress.total ? `${progress.done}/${progress.total}` : "",
+      [count,
        progress.rows ? `${progress.rows} row(s)` : "",
        progress.elapsed ? `${Math.round(progress.elapsed)} s` : ""].filter(Boolean).join(" · ")
       || "Working…";
@@ -748,7 +784,7 @@ function progressPaint(payload) {
     bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
     $("import-progress-info").textContent =
       [ `${percent}%`,
-        progress.total ? `${progress.done}/${progress.total}` : "",
+        count,
         progress.rows ? `${progress.rows} row(s)` : "",
         progress.elapsed ? `${Math.round(progress.elapsed)} s` : "",
         progress.remaining ? `~${Math.round(progress.remaining)} s left` : "" ].filter(Boolean).join(" · ");
@@ -762,6 +798,9 @@ async function runTask(kind, params, title, caseId = state.openCase?.id) {
   const token = ++taskState.seq;
   taskState.job = null;
   progressOpen(title);
+  if (kind === "family-layout" || kind === "reorganize") {
+    progressPaint({message: "Preparing analysis grids", progress: {percent: 0}});
+  }
   let started;
   try {
     started = await apiPost(`/api/cases/${caseId}/tasks`, { kind, params: params || {} });
@@ -845,12 +884,23 @@ function csvOptions() {
 /* The action types are the core's, not the window's: the first version offered
    "containment"/"investigation", which the service refuses, so the New action
    button could never succeed with the type it opened on. */
-async function fillActionTypes() {
+async function loadHostOptions() {
   const select = $("action-type");
   if (!select || select.dataset.ready) return;
   let payload = {};
   try { payload = await api("/api/settings"); } catch (_) { payload = {}; }
   const types = Array.isArray(payload.action_types) ? payload.action_types : [];
+  themePresets = payload.themes || {};
+  const chooser = $("palette-theme");
+  for (const mode of ["light", "dark"]) {
+    const group = document.createElement("optgroup");
+    group.label = mode === "dark" ? "Dark palettes" : "Light palettes";
+    for (const [id, preset] of Object.entries(themePresets)) {
+      if (preset.mode === mode) group.append(new Option(id.replaceAll("-", " ").replace(/^./, c => c.toUpperCase()), id));
+    }
+    if (group.children.length) chooser.append(group);
+  }
+  applyPalette();
   if (types.length) {
     const current = select.value;
     select.innerHTML = types.map((name) =>
@@ -1203,7 +1253,7 @@ function renderPreview() {
       return `<div class="preview-card"><div class="preview-head"><b>${escapeHtml(payload.name)}</b>
         <span class="preview-neutral">${escapeHtml(payload.kind)} · ${size}</span></div>
         <div class="note">${escapeHtml(payload.note || "")}</div>
-        <div class="note">Readers that would run: ${(payload.readers || []).length ? escapeHtml(payload.readers.join(", ")) : "none"}</div></div>`;
+        <div class="note">Readers that would run: ${(payload.readers || []).length ? escapeHtml(payload.readers.join(", ")) : payload.kind === "archive" ? "detected per file" : "none"}</div></div>`;
     }
     const mapping = payload.mapping || {};
     const columns = (payload.columns || []).map((column) =>
@@ -1301,6 +1351,18 @@ async function followImportJob(job) {
     // The collection counts files, bytes and records: the bar shows that number.
     progressPaint({ message: payload.message || payload.status,
                     progress: payload.progress || null, log: payload.log || [] });
+    if (payload.password_request) {
+      const request = payload.password_request;
+      const password = await ask({
+        title: "Unlock archive", label: "Password", password: true,
+        note: (request.retry ? "Incorrect password. Try again for " : "Password required for ") + request.archive,
+      });
+      try {
+        const answer = password === null ? { id: request.id, cancel: true } : { id: request.id, password };
+        await apiPost(`/api/import-jobs/${job}/password`, answer);
+      } catch (error) { say(error.message, true); }
+      continue;
+    }
     if (payload.status !== "running" && payload.status !== "cancelling") {
       importJobState.job = null;
       // The job is over: the progress window goes with it, whatever the outcome.
@@ -1657,12 +1719,13 @@ async function runDestroy() {
   };
   if (confirmation !== name) { say("The typed name does not match", true); return; }
   closeModals();
-  say("Erasing the case — this takes a moment…");
+  progressOpen("Erasing case");
+  progressPaint({message: "Preparing erasure", progress: {percent: 0}});
+  $("import-progress-stop").hidden = true;
+  $("import-progress-note").textContent = "The certificate is written after the files have been processed.";
   try {
-    const response = await fetch(url(`/api/cases/${caseId}/destroy`),
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.detail || response.statusText);
+    const payload = await followErasure(url(`/api/cases/${caseId}/destruction/jobs`), body, progressPaint);
+    $("import-progress-modal").classList.remove("show");
     const partial = payload.status === "partial";
     if (state.openCase?.id === caseId) closeCase();
     if (CASE_PREFIX && !partial) {
@@ -1686,6 +1749,7 @@ async function runDestroy() {
       : `${payload.verified_files ?? payload.files}/${payload.files} file(s) verified and removed`;
     say(`${outcome}: ${files}${outside}, certificate ${payload.certificate}${word}${error}`, partial || Boolean(error));
   } catch (error) {
+    $("import-progress-modal").classList.remove("show");
     say(error.message, true);
   }
 }
@@ -1856,7 +1920,7 @@ async function openCase(identifier, analysisIndex = null) {
       // A layout rebuild can assign different grid indices to the same case.
       resetScenario();
     }
-    const analysis = detail.analyses.find(item => item.index === analysisIndex)
+    const analysis = detail.analyses.find(item => item.index === analysisIndex || item.recorded_path === analysisIndex)
       || (changedCase && lastInvestigationAnalysis(detail))
       || detail.analyses.find(item => item.active && item.session_view) || detail.analyses[0];
     state.analysis = analysis?.index ?? 0;
@@ -1887,6 +1951,7 @@ function closeCase() {
   rememberReviewPlace();
   caseOpenRevision += 1;
   state.openCase = null;
+  if ($("analysis-bar").parentElement.classList.contains("split-timeline")) showTab("analyses");
   syncArtifacts();
   resetTimeline();
   resetFindings();
@@ -1914,7 +1979,7 @@ let layoutWrite = Promise.resolve();
 
 function currentDisplay() {
   return {
-    widths: { ...state.widths }, hidden: [...state.hidden], pinned: [...state.pinned],
+    widths: { ...state.widths }, hidden: [...state.hidden], hidden_empty: [...state.hiddenEmpty], pinned: [...state.pinned],
     pinned_right: [...state.pinnedRight], order: [...state.colOrder],
   };
 }
@@ -1931,6 +1996,7 @@ async function loadLayout(signal) {
     const payload = familyDisplay(stored);
     state.widths = payload.widths || {};
     state.hidden = new Set(payload.hidden || []);
+    state.hiddenEmpty = new Set((payload.hidden_empty || []).filter(column => state.hidden.has(column)));
     state.pinned = new Set(payload.pinned || []);
     state.pinnedRight = new Set(payload.pinned_right || []);
     state.colOrder = Array.isArray(payload.order) ? payload.order : [];
@@ -1978,7 +2044,7 @@ function layoutDocument() {
     version: 1,
     analysis: state.openCase ? state.openCase.analyses[state.analysis]?.label || "" : "",
     widths: state.widths,
-    hidden: [...state.hidden],
+    hidden: [...state.hidden], hidden_empty: [...state.hiddenEmpty],
     pinned: [...state.pinned],
     pinned_right: [...state.pinnedRight],
     sort: state.sort,
@@ -2016,6 +2082,7 @@ async function importLayout(file) {
   }
   state.widths = document_.widths || {};
   state.hidden = new Set(document_.hidden || []);
+  state.hiddenEmpty = new Set((document_.hidden_empty || []).filter(column => state.hidden.has(column)));
   state.pinned = new Set(document_.pinned || []);
   state.pinnedRight = new Set(document_.pinned_right || []);
   state.colOrder = Array.isArray(document_.order) ? document_.order.filter(Number.isInteger) : [];
@@ -2185,10 +2252,7 @@ function applyExpression() {
 
 /* A row height is a reading comfort, not case data: it lives in the browser. */
 function toggleDetails() {
-  const box = $("details");
-  const show = box.style.display === "none";
-  box.style.display = show ? "" : "none";
-  $("details-toggle").setAttribute("aria-expanded", String(show));
+  changeDock("details", copyPrefs.detailsVisible ? "hidden" : copyPrefs.details);
 }
 
 /* The desktop's RowHeightDialog: two behaviours and three heights, each one kept as
@@ -2265,6 +2329,7 @@ function resetAnalysisQuery() {
 function resetView() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
   resetAnalysisQuery();
+  state.hiddenEmpty.clear();
   state.hidden = new Set(); state.pinned = new Set(); state.pinnedRight = new Set(); state.widths = {}; state.colOrder = [];
   saveLayoutSoon();
   loadRows(true);
@@ -2630,13 +2695,56 @@ async function expandEveryGroup() {
 }
 
 /* Every analysis is a file the case holds: its source, its hash, its rows. */
+function renderMergedSources(box, entry, sources) {
+  const total = sources.reduce((sum, item) => sum + item.rows, 0);
+  $("integrity-note").textContent = `${entry.label} · ${sources.length} source grids · ${total.toLocaleString()} rows`;
+  box.innerHTML = '<input class="search" type="search" aria-label="Find a source" placeholder="Find a file, reader or fingerprint">'
+    + '<div class="merged-source-list"></div><button class="btn" type="button" hidden>Show more sources</button>';
+  const search = box.firstElementChild, list = search.nextElementSibling, more = box.lastElementChild;
+  let limit = 100;
+  function draw() {
+    const term = search.value.toLowerCase().trim();
+    const matches = sources.filter(item => [item.path, item.output, item.reader, item.sha256]
+      .some(value => value.toLowerCase().includes(term)));
+    list.innerHTML = matches.slice(0, limit).map(item => {
+      const name = item.path.replaceAll("\\", "/").split("/").pop() || "Unrecorded source";
+      const range = item.rows ? `Rows ${item.first_row}–${item.first_row + item.rows - 1}` : "Empty grid";
+      return `<article><div><strong>${escapeHtml(name)}</strong><small>${escapeHtml(item.reader)} · ${range}</small></div>
+        ${item.rows ? `<button class="btn" type="button" data-source-row="${item.first_row}">Open first row</button>` : ""}
+        <details><summary>Path and fingerprint</summary><dl>
+        <dt>Evidence</dt><dd>${escapeHtml(item.path || "Not recorded")}</dd>
+        <dt>Parser output</dt><dd>${escapeHtml(item.output || "Not recorded")}</dd>
+        <dt>SHA-256</dt><dd>${escapeHtml(item.sha256 || "Not recorded")}</dd></dl></details></article>`;
+    }).join("") || '<div class="empty">No sources match.</div>';
+    more.hidden = limit >= matches.length;
+  }
+  search.oninput = () => { limit = 100; draw(); };
+  more.onclick = () => { limit += 100; draw(); };
+  list.onclick = event => {
+    const button = event.target.closest("[data-source-row]");
+    if (!button) return;
+    closeModals();
+    openSourceRow(entry.index, Number(button.dataset.sourceRow));
+  };
+  draw();
+}
+
 async function openIntegrity() {
   if (!state.openCase || state.analysis === null) { say("Open an analysis first", true); return; }
   const entry = state.openCase.analyses.find((item) => item.index === state.analysis);
   const box = $("integrity-body");
+  const merged = Boolean(entry?.source_info?.row_sources || entry?.source_info?.storage_format
+    || /\/results\/organisation-/.test((entry?.source || "").replaceAll("\\", "/")));
+  $("integrity-title").textContent = merged ? "Merged source files" : "Provenance and SHA-256";
+  $("integrity-note").textContent = "Source details recorded during import.";
   box.innerHTML = '<div class="emptygrid">Reading the collection reports…</div>';
   $("integrity-modal").classList.add("show");
   try {
+    if (merged) {
+      const payload = await api(`/api/cases/${state.openCase.id}/analyses/${entry.index}/merged-sources`);
+      if (currentAnalysis() === entry) renderMergedSources(box, entry, payload.sources);
+      return;
+    }
     const payload = await api(`/api/cases/${state.openCase.id}/collection-files`);
     const source = String((entry && entry.source) || "");
     const match = (payload.files || []).find((item) => item.path === source)
@@ -2732,8 +2840,9 @@ function showHelp(name) {
       "The window holds one case at a time. The Artifacts panel lists its analyses.",
       "The workspace tabs are Cases, Imports, Analyses, Timeline & correlations,",
       "IOC hunting, Hayabusa findings, Attack graph, and Actions & tracking.",
-      "View > Workspace… changes the palette and text size.",
-      "View > Preferences… controls the grid's date display and the position of its panels.",
+      "View > Workspace… moves or hides the tree and row details, and docks Timeline beside Analyses.",
+      "Drag a panel divider to resize it. Workspace also controls the colour palette and text size.",
+      "View > Preferences… controls the grid's date display.",
       "View > Columns…, Row height…, and Reset the widths shape the grid.",
       "Analysis > Export the layout… saves the layout to a file.",
     ]],
@@ -3258,8 +3367,9 @@ async function applySortPriority() {
   state.sort = keys.length ? keys[0].column : null;
   state.descending = keys.length ? keys[0].descending : false;
   closeModals();
-  await loadRows(true);
-  say(keys.length ? `${keys.length} sort key(s), the first one decides` : "Sorting cleared");
+  if (!await loadRows(true)) return;
+  commandResult(keys.length ? "Sorted by " + keys.map(key =>
+    `${state.columns[key.column + 1]} ${key.descending ? "↓" : "↑"}`).join(", then ") : "Sorting cleared");
 }
 
 /* ---------- group summaries ---------- */
@@ -3439,8 +3549,8 @@ async function addDateCondition() {
     for (const atom of atoms) expression.children.push(atom);
     state.expression = expression;
     closeModals();
-    await loadRows(true);
-    say(`Date filter: ${label}`);
+    if (!await loadRows(true)) return;
+    commandResult(`Date filter: ${$("date-column").selectedOptions[0].textContent} · ${label} · ${state.total} results`);
   } catch (error) {
     say(error.message, true);
   }
@@ -4555,6 +4665,7 @@ async function runCoverage() {
     $("coverage-modal").classList.add("show"); // the task's progress window had taken the screen
     if (!payload) { $("coverage-note").textContent = "The check was stopped: the previous result stays."; return; }
     showCoverage(payload);
+    commandResult(`Coverage checked · ${$("coverage-summary").textContent}`);
   } catch (error) {
     $("coverage-note").textContent = error.message;
     say(error.message, true);
@@ -4703,8 +4814,8 @@ async function openPreferences() {
   $("prefs-date-format").value = copyPrefs.dateFormat;
   $("prefs-date-pattern").value = copyPrefs.pattern;
   $("prefs-right-copy").checked = copyPrefs.rightCopy;
-  $("prefs-details").value = copyPrefs.details;
-  $("prefs-tree").value = copyPrefs.tree;
+  applyDetailsPosition();
+  syncArtifacts();
   $("prefs-pins").value = copyPrefs.pins.join("\n");
   loadResourcePrefs();
   $("prefs-runtime").innerHTML = '<div class="emptygrid">Reading the runtime…</div>';
@@ -4921,9 +5032,15 @@ let rulesScope = "analysis";
    the data first, the rule second. Clicking a bar fills the value field. */
 async function loadRuleValues() {
   if (!state.openCase || !state.columns.length) return;
-  const column = Number($("rule-column").value);
-  if (!Number.isInteger(column) || column < 0) return;
+  const column = rulesScope === "global"
+    ? state.columns.slice(1).indexOf($("rule-column").value) : Number($("rule-column").value);
   const box = $("rule-values");
+  if (column < 0) {
+    box.replaceChildren();
+    $("rule-values-note").textContent = "This grid has no values for the selected column.";
+    return;
+  }
+  if (!Number.isInteger(column) || column < 0) return;
   box.innerHTML = '<div class="emptygrid">Reading the values…</div>';
   try {
     const params = new URLSearchParams({ offset: "0", limit: "12" });
@@ -4942,6 +5059,7 @@ async function loadRuleValues() {
     box.querySelectorAll(".value-bar").forEach((node) => {
       node.addEventListener("click", () => {
         $("rule-value").value = node.dataset.value;
+        previewRule();
         $("rule-value").focus();
       });
     });
@@ -4984,7 +5102,6 @@ function analysisColumnOptions() {
 
 function openRulesDialog() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
-  setTimeout(loadRuleValues, 0);
   $("rules-modal").classList.add("show");
   showRulesScope("analysis");
   loadGlobalRules().then(() => {
@@ -4995,8 +5112,10 @@ function openRulesDialog() {
 
 function showRulesScope(scope) {
   rulesScope = scope;
-  document.querySelectorAll(".subtab[data-scope]").forEach((tab) =>
-    tab.classList.toggle("active", tab.dataset.scope === scope));
+  document.querySelectorAll(".subtab[data-scope]").forEach(tab => {
+    tab.classList.toggle("active", tab.dataset.scope === scope);
+    tab.setAttribute("aria-pressed", String(tab.dataset.scope === scope));
+  });
   $("rule-global-row").style.display = scope === "global" ? "flex" : "none";
   if (scope === "global") {
     // The book names its columns: a name travels between analyses, an index does not.
@@ -5009,6 +5128,25 @@ function showRulesScope(scope) {
     analysisColumnOptions();
   }
   renderRulesList();
+  previewRule();
+  loadRuleValues();
+}
+
+function previewRule() {
+  const column = $("rule-column").selectedOptions[0]?.textContent || "Column";
+  const index = state.columns.slice(1).indexOf(column);
+  const operator = $("rule-operator").value;
+  const value = $("rule-value").value;
+  const condition = ruleConditionPayload({ column: index, operator, value });
+  const operand = ["empty", "not_empty"].includes(operator) ? "" : value ? `“${value}”` : "your value";
+  const comparison = condition ? conditionSentence(condition) : [column, RULE_OPERATORS[operator], operand].filter(Boolean).join(" ");
+  const target = $("rule-target").value === "cell" ? "the matching cell" : "the whole row";
+  const visual = $("rule-visual").value === "none" ? "" : ` · ${$("rule-visual").selectedOptions[0].textContent}`;
+  const preview = $("rule-preview");
+  preview.textContent = `When ${comparison}, format ${target}${visual}.`;
+  preview.style.backgroundColor = $("rule-use-background").checked ? $("rule-colour").value : "";
+  preview.style.color = $("rule-use-foreground").checked ? $("rule-ink").value : "";
+  preview.style.fontWeight = $("rule-use-font").checked && $("rule-bold").checked ? "bold" : "";
 }
 
 function ruleColumnName(rule) {
@@ -5239,7 +5377,7 @@ async function addRule() {
       await persistGlobalRules([...((globalRules && globalRules.rules) || []), rule]);
       renderRulesList();
       clearConditionRows();
-      say("Shared rule saved: every analysis with that column will use it");
+      commandResult("Shared rule saved for analyses containing this column");
     } catch (error) {
       say(error.message, true);
     }
@@ -5250,6 +5388,7 @@ async function addRule() {
     await persistRules();
     renderRulesList();
     clearConditionRows();
+    commandResult("Colour rule applied to this grid");
   } catch (error) {
     rulesCache.pop();
     say(error.message, true);
@@ -5301,10 +5440,12 @@ async function checkDerivedColumns() {
     const rows = found.derived || [];
     list.className = rows.length ? "" : "muted";
     list.innerHTML = rows.length
-      ? "<ul>" + rows.map((item) => `<li><b>${escapeHtml(item.name || "")}</b> — `
-          + `${escapeHtml(item.operation || "")} `
-          + `<span class="muted">${escapeHtml(item.source || item.column || "")}</span></li>`).join("") + "</ul>"
-      : "No derived columns.";
+      ? "<ul>" + rows.map(item => {
+        const source = item.expression || (item.columns || []).join(" + ") || item.source || item.column || "";
+        return `<li><b>${escapeHtml(item.name || "")}</b> · ${escapeHtml(item.operation || "")}
+          <span class="muted">${escapeHtml([source, item.format, item.timezone].filter(Boolean).join(" · "))}</span></li>`;
+      }).join("") + "</ul>"
+      : "No derived columns. Use Date conversion and computed column to add one.";
   } catch (error) {
     list.className = "muted";
     list.textContent = `The derived columns cannot be read: ${error.message}`;
@@ -5369,7 +5510,7 @@ async function addDerived() {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.detail || response.statusText);
     await loadRows(true);
-    say(`Derived column added: ${payload.added}`);
+    commandResult(`Derived column added: ${payload.added} · ${definition.expression || definition.columns.join(" + ")}`);
   } catch (error) {
     say(error.message, true);
   }
@@ -5425,7 +5566,7 @@ function importReadState(file) {
 
 function renderImports() {
   const wanted = $("imports-status").value;
-  const recoverable = importState.collections.filter(collection => collection.resumable);
+  const recoverable = importState.collections.filter(collection => collection.resumable || collection.waiting_job);
   const recovery = $("imports-resumable");
   recovery.hidden = !recoverable.length;
   recovery.replaceChildren(...recoverable.map(collection => {
@@ -5435,9 +5576,10 @@ function renderImports() {
     const name = collection.source.split(/[\\/]/).filter(Boolean).pop() || collection.name;
     const pending = ["pending", "running", "cancelled"]
       .reduce((total, status) => total + (collection.counts[status] || 0), 0);
-    button.textContent = `Resume import · ${name}${pending ? ` (${pending} pending)` : ""}`;
+    button.textContent = collection.waiting_job ? `Unlock archive · ${collection.waiting_archive}`
+      : `Resume import · ${name}${pending ? ` (${pending} pending)` : ""}`;
     button.title = collection.source;
-    button.onclick = () => resumeCollection(collection.name, button);
+    button.onclick = () => resumeCollection(collection.name, button, collection.waiting_job);
     return button;
   }));
   const term = ($("imports-search").value || "").trim().toLowerCase();
@@ -5488,12 +5630,12 @@ function renderImports() {
   if ($("imports-view").style.display !== "none") say($("imports-summary").textContent);
 }
 
-async function resumeCollection(name, button) {
+async function resumeCollection(name, button, activeJob) {
   const id = state.openCase?.id;
   if (!id || importJobState.job) return;
   button.disabled = true;
   try {
-    const { job } = await apiPost(`/api/cases/${id}/import-jobs/${name}/resume`, {});
+    const job = activeJob || (await apiPost(`/api/cases/${id}/import-jobs/${name}/resume`, {})).job;
     const outcome = await followImportJob(job);
     if (state.openCase?.id !== id) return;
     if (outcome.result?.analyses) await openCase(id);
@@ -6194,7 +6336,7 @@ function renderIoc() {
 
 const TIMELINE_COLORS = ["#2d9cdb", "#e6a23c", "#27ae82", "#bb6bd9", "#eb6577", "#56bfc4", "#9fa8da", "#b4a34a"];
 const timelineState = { offset: 0, text: "", kind: "text", payload: null, dates: {},
-                       row: null, source: null,
+                       row: null, source: null, rangeRecords: false,
                        window: null, history: [], hidden: new Set(), start: null, end: null, seq: 0 };
 /* The window is a pair of bucket indices, the selection a pair of times: the chart
    can be zoomed without touching the rows, and a duration is the analyst's filter. */
@@ -6205,7 +6347,7 @@ function resetTimeline() {
   sourceRowRequest++;
   Object.assign(timelineState, {
     offset: 0, text: "", kind: "text", payload: null, dates: {},
-    row: null, source: null, window: null, history: [], start: null, end: null,
+    row: null, source: null, window: null, history: [], start: null, end: null, rangeRecords: false,
   });
   const detail = state.openCase;
   if (detail) {
@@ -6271,14 +6413,16 @@ function renderTimelineDates(payload) {
       options.push(`<option value="${escapeHtml(name)}" ${chosen === name ? "selected" : ""}>${escapeHtml(label)}</option>`);
     });
     const help = source.date_help?.[chosen === "auto" ? source.column_name : chosen];
+    const fields = source.clock_fields || [];
     const counts = `${source.dated} dated · ${source.undated} undated`;
+    const alternatives = chosen === "auto" && fields.length > 1 ? `First valid clock per row: ${fields.join(", ")}` : "";
     const assumption = source.naive ? `${source.naive} without a source offset · using ${zone}` : "";
     return `<div class="tsrc"><span class="tname" title="${escapeHtml(source.original || source.name)}">${escapeHtml(source.name)}</span>
       <select class="select" data-source="${analysis}" aria-label="Date column for ${escapeHtml(source.name)}">${options.join("")}</select>
       <label>Time zone <input type="text" class="search timeline-source-zone" data-timeline-zone="${analysis}"
         aria-label="Time zone for ${escapeHtml(source.name)}" list="timeline-zones" value="${escapeHtml(zone)}"
         title="IANA time zone for dates without a source offset"></label>
-      <span class="tdates-description" title="${escapeHtml(counts)}">${escapeHtml([help || counts, assumption].filter(Boolean).join(" · "))}</span></div>`;
+      <span class="tdates-description" title="${escapeHtml(alternatives || counts)}">${escapeHtml([help || counts, alternatives && `${fields.length} clock fields`, assumption].filter(Boolean).join(" · "))}</span></div>`;
   }).join("");
   // A collection of hundreds of analyses has hundreds of selectors: folded, they would push the
   // chart and the rows off the screen. The choice stays one click away, and still travels.
@@ -6319,13 +6463,15 @@ function applyTimelineDates() {
 }
 
 /* One timeline entry, opened in its own analysis: the value the evidence holds. */
-async function openSourceRow(index, rowId, copy = false) {
+async function openSourceRow(index, rowId, copy = false, fields = [], resolved = null) {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
   const request = ++sourceRowRequest;
   const current = () => request === sourceRowRequest && state.openCase?.id === caseId
     && $("source-row-modal").classList.contains("show");
   $("source-row-title").textContent = "The source line";
+  $("source-row-grid").disabled = true;
+  $("source-row-grid").onclick = null;
   $("copy-evidence-link").disabled = true;
   $("copy-evidence-link").onclick = null;
   $("evidence-link-value").hidden = true;
@@ -6333,26 +6479,36 @@ async function openSourceRow(index, rowId, copy = false) {
   $("source-row-list").innerHTML = '<div class="emptygrid">Reading the row…</div>';
   $("source-row-modal").classList.add("show");
   try {
-    const payload = await api(
+    const payload = resolved || await api(
       `/api/cases/${caseId}/timeline/row/${index}/${rowId}`);
     if (!current()) return;
     $("source-row-title").textContent = `${payload.label} — row ${payload.row_id}`;
+    $("source-row-grid").disabled = index == null;
+    $("source-row-grid").onclick = () => {
+      if (!current()) return;
+      closeModals();
+      openTimelineGridRecord(index, rowId);
+    };
     $("source-row-list").reviewDateContext = payload;
     if (payload.reference) {
       $("copy-evidence-link").disabled = false;
-      $("copy-evidence-link").onclick = () => copyEvidenceLink(caseId, payload.reference);
+      $("copy-evidence-link").onclick = () => copyEvidenceLink(caseId, {...payload.reference, columns: fields});
       if (copy) await copyEvidenceLink(caseId, payload.reference);
       if (!current()) return;
     }
-    $("source-row-list").innerHTML = provenanceSummary(payload.provenance)
-      + reviewDateRows(payload.columns, payload.values, payload.date_help)
+    const conversions = (payload.date_conversions || []).filter(spec => fields.includes(spec.name))
+      .map(spec => `<p><b>${escapeHtml(spec.name)}</b> uses ${escapeHtml(spec.columns.join(" + "))}
+        (${escapeHtml(spec.format || "iso")}, timezone ${escapeHtml(spec.timezone_column || spec.timezone || "UTC")}).</p>`).join("");
+    $("source-row-list").innerHTML = conversions + provenanceSummary(payload.provenance)
+      + (index == null ? "" : reviewDateRows(payload.columns, payload.values, payload.date_help))
       + payload.columns.map((name, position) => {
       const value = payload.values[position];
       if (payload.columns.length > 128 && (value === null || value === "")) return "";
       const shown = value === null || value === "" ? "(empty)" : String(value).slice(0, 160);
-      return `<div class="analysis-line"><span class="analysis-name">${escapeHtml(name)}</span>
+      return `<div class="analysis-line${fields.includes(name) ? " field-evidence" : ""}"><span class="analysis-name">${escapeHtml(name)}</span>
         <span class="pin" title="${escapeHtml(value === null ? "" : String(value))}">${escapeHtml(shown)}</span></div>`;
     }).join("");
+    $("source-row-list").querySelector(".field-evidence")?.scrollIntoView({block: "nearest"});
   } catch (error) {
     if (!current()) return;
     $("source-row-list").innerHTML = "";
@@ -6361,8 +6517,15 @@ async function openSourceRow(index, rowId, copy = false) {
 }
 
 function utcLabel(ns) {
-  const ms = Number(ns) / 1e6;
-  return new Date(ms).toISOString().replace("T", " ").replace(".000Z", "Z");
+  // Decimal strings carry source precision across JSON and JavaScript's Number boundary.
+  if (typeof ns === "string") {
+    const value = BigInt(ns);
+    const fraction = ((value % 1000000000n) + 1000000000n) % 1000000000n;
+    const iso = new Date(Number((value - fraction) / 1000000n)).toISOString();
+    return iso.slice(0, -5).replace("T", " ")
+      + (fraction ? "." + String(fraction).padStart(9, "0").replace(/0+$/, "") : "") + "Z";
+  }
+  return new Date(Number(ns) / 1e6).toISOString().replace("T", " ").replace(".000Z", "Z");
 }
 
 /* The sources still shown: a lane or a legend chip that hides one removes its events from the list
@@ -6373,13 +6536,16 @@ function timelineVisibleSources() {
   return sources.filter((item) => !timelineState.hidden.has(item.id)).map((item) => item.id);
 }
 
-async function loadTimeline(reset, force) {
+async function loadTimeline(reset, force, background = false) {
   if (!state.openCase) return;
   if (reset) timelineState.offset = 0;
   // The index is built once per revision: the first read, and a forced rebuild,
   // are the long ones and go through the job with its bar.
-  const heavy = Boolean(force) || !timelineState.payload;
-  const params = new URLSearchParams({ offset: String(timelineState.offset) });
+  const heavy = Boolean(force) || (!timelineState.payload && !background);
+  const bins = Math.max(1, Math.min(120, Math.floor((($("timeline-hist").clientWidth || 800) - 6) / 25)));
+  const params = new URLSearchParams({ offset: String(timelineState.offset), bins: String(bins) });
+  const groups = timelineState.rangeRecords && timelineState.start !== null
+    ? timelineGrouping.levels.slice(0, timelineGrouping.path.length) : timelineGrouping.levels;
   if (timelineState.text) { params.set("text", timelineState.text); params.set("kind", timelineState.kind); }
   if ($("timeline-exact").checked) params.set("exact", "true");
   if ($("timeline-bookmarks").checked) params.set("bookmarks", "true");
@@ -6394,7 +6560,7 @@ async function loadTimeline(reset, force) {
   }
   const visible = timelineVisibleSources();
   if (visible) params.set("sources", visible.join(","));
-  for (const field of timelineGrouping.levels) params.append("groups", field);
+  for (const field of groups) params.append("groups", field);
   if (timelineGrouping.path.length) params.set("group_path", JSON.stringify(timelineGrouping.path));
   // Reads overlap (a search typed while a window loads): only the latest one may paint, or a slower
   // earlier answer would put an older state back on the screen.
@@ -6402,7 +6568,7 @@ async function loadTimeline(reset, force) {
   try {
     let payload;
     if (heavy) {
-      const wanted = { offset: timelineState.offset };
+      const wanted = { offset: timelineState.offset, bins };
       if (timelineState.text) Object.assign(wanted, { text: timelineState.text, kind: timelineState.kind });
       if (force) wanted.rebuild = true; // Build / refresh reads the analyses again, as the desktop's Refresh does
       wanted.exact = $("timeline-exact").checked;
@@ -6414,7 +6580,7 @@ async function loadTimeline(reset, force) {
       wanted.respect_filters = $("timeline-filters").checked;
       if (wanted.respect_filters) wanted.live = liveView();
       if (visible) wanted.sources = visible;
-      wanted.groups = timelineGrouping.levels;
+      wanted.groups = groups;
       wanted.group_path = timelineGrouping.path;
       payload = await runTask("timeline", wanted, "Timeline");
       if (!payload) return;
@@ -6468,6 +6634,7 @@ function renderTimeline(payload) {
   const hist = payload.histogram;
   const box = $("timeline-hist");
   if (!hist || !hist.rows.length) {
+    box.onmousedown = box.onmousemove = box.onmouseup = box.onclick = box.onkeydown = box.onwheel = box.ondblclick = null;
     box.innerHTML = '<div class="emptygrid">No dated row to chart.</div>';
     $("timeline-window").textContent = "";
     clearTimelineOverview();
@@ -6479,8 +6646,15 @@ function renderTimeline(payload) {
   }
   renderTimelineAxis(hist);
 
+  const correlation = timelineState.text
+    ? `${$("timeline-kind").selectedOptions[0].textContent} ${$("timeline-exact").checked ? "matches" : "contains"} “${timelineState.text}” · ` : "";
+  const sourceIds = new Set((hist?.rows || []).map(([id]) => id));
+  const names = payload.sources.filter(item => sourceIds.has(item.id)).map(item => item.name);
+  const scope = names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
   $("timeline-key").textContent = hist?.rows.length
-    ? "Bar height shows the number of events. Colors identify sources. Drag to select a time range." : "";
+    ? correlation + (hasRange ? `${payload.extent.dated.toLocaleString()} dated records · ${scope}`
+        : "Select a bar to see its records. Colors identify analyses. Drag across bars for a range.")
+    : correlation + "No dated records in this view.";
   if (renderTimelineGrouped(payload)) return;
   const selected = payload.rows.some((row) =>
     row[0] === timelineState.source && row[1] === timelineState.row);
@@ -6501,16 +6675,17 @@ function renderTimeline(payload) {
     ? rowLabel(timelineState.row, timelineState.source) : "";
   document.querySelector('[data-act="timeline-open-row"]').disabled = !selected;
   $("timeline-rows").innerHTML = payload.rows.map((row) => {
-    const [source, rowId, timeNs, sourceTime, summary, note, bookmarked, assumedZone] = row;
+    const [source, rowId, timeNs, sourceTime, summary, note, bookmarked, assumedZone, field, exactNs] = row;
     const analysis = payload.sources.find(item => item.id === source);
     const color = TIMELINE_COLORS[Math.max(0, payload.sources.indexOf(analysis)) % TIMELINE_COLORS.length];
     const assumption = assumedZone && `No source offset; interpreted in ${analysis?.timezone || "UTC"}`;
-    const dateTitle = [analysis?.column_label, sourceTime, assumption].filter(Boolean).join(" · ");
+    const dateTitle = [field || analysis?.column_label, sourceTime, assumption].filter(Boolean).join(" · ");
     return `<tr class="${source === timelineState.source && rowId === timelineState.row ? "sel" : ""}" data-tl-row="${rowId}" data-tl-source="${source}" title="Open the source line">
-      <td title="${escapeHtml(dateTitle)}">${timeNs === null ? "(undated)" : escapeHtml(utcLabel(timeNs))}
-        ${assumedZone ? `<small title="${escapeHtml(assumption)}">${escapeHtml(sourceTime)} · ${escapeHtml(analysis?.timezone || "UTC")} assumed</small>` : ""}</td>
+      <td title="${escapeHtml(dateTitle)}">${timeNs === null ? "(undated)" : escapeHtml(utcLabel(exactNs ?? timeNs))}
+        ${field ? `<small>${escapeHtml(field)}${assumedZone ? " · " + escapeHtml(analysis?.timezone || "UTC") + " assumed" : ""}</small>` : ""}</td>
       <td title="${escapeHtml(analysis?.original || analysis?.name || "")}"><span class="timeline-date-swatch" style="background:${color}"></span>${escapeHtml(analysis?.name || String(source))}</td>
-      <td class="rowid">${escapeHtml(String(rowId))}</td>
+      <td class="rowid"><button type="button" class="timeline-row-link" data-grid-record
+        aria-label="Show row ${rowId} in Analyses" title="Show this record in the Analyses grid">Row ${rowId} ↗</button></td>
       <td title="${escapeHtml(summary)}">${bookmarked ? "\u2605 " : ""}${escapeHtml(summary)}</td>
       <td>${escapeHtml(note)}</td></tr>`;
   }).join("");
@@ -6526,7 +6701,13 @@ function renderTimeline(payload) {
       $("timeline-info-extra").textContent =
         rowLabel(timelineState.row, timelineState.source);
     });
-    node.addEventListener("dblclick", openSelectedTimelineRow);
+    node.querySelector("[data-grid-record]").onclick = () => {
+      const analysis = payload.sources.find(item => item.id === Number(node.dataset.tlSource));
+      openTimelineGridRecord(analysis.analysis_index, Number(node.dataset.tlRow));
+    };
+    node.addEventListener("dblclick", event => {
+      if (!event.target.closest("button")) openSelectedTimelineRow();
+    });
   });
 
   const from = payload.count ? timelineState.offset + 1 : 0;
@@ -6571,6 +6752,7 @@ async function timelineDuration() {
     say("Those dates do not make a duration", true);
     return;
   }
+  timelineState.rangeRecords = false;
   timelineState.start = Math.round(start);
   timelineState.end = Math.round(end);
   if (await loadTimeline(true)) {
@@ -6593,6 +6775,57 @@ async function openSelectedTimelineRow() {
   if (!timelineState.row) { say("Select a row of the timeline first", true); return; }
   const source = timelineState.payload?.sources.find(item => item.id === timelineState.source);
   await openSourceRow(source?.analysis_index ?? timelineState.source, timelineState.row);
+}
+
+async function openTimelineGridRecord(index, rowId) {
+  if (!state.openCase) return;
+  const caseId = state.openCase.id;
+  const current = () => state.openCase?.id === caseId && state.analysis === index;
+  showTab("analyses");
+  if (state.analysis !== index) {
+    state.analysis = index;
+    resetAnalysisQuery();
+    const saved = currentAnalysis()?.session_view;
+    if (saved) applyViewFields(saved);
+    renderTree();
+  }
+  try {
+    let cleared = false;
+    try {
+      if (!await loadRows(false, true, false, { source_row: rowId })) return;
+    } catch (error) {
+      if (!current() || !error.message.includes("No matching event in the current view")) throw error;
+      rememberReviewPlace();
+      resetAnalysisQuery();
+      cleared = true;
+      if (!await loadRows(false, true, false, { source_row: rowId })) return;
+    }
+    const target = $("body").querySelector(`tr[data-row="${rowId}"]`);
+    if (!current() || !target) return;
+    selectRow(target, {});
+    target.scrollIntoView({ block: "center", inline: "nearest" });
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    say(`Timeline → ${currentAnalysis()?.label} · row ${rowId}${cleared ? " · filters cleared to reveal this record" : ""}`);
+  } catch (error) {
+    if (current()) say(error.message, true);
+  }
+}
+
+function bucketBounds(hist, first, last = first) {
+  const [origin, end, width] = hist.ns.map(BigInt);
+  const low = origin + BigInt(first) * width;
+  const next = origin + BigInt(last + 1) * width - 1n;
+  return [String(low), String(next < end ? next : end)];
+}
+
+async function drillTimeline(hist, first, last = first) {
+  timelineState.rangeRecords = true;
+  [timelineState.start, timelineState.end] = bucketBounds(hist, first, last);
+  timelineState.window = null;
+  timelineState.history = [];
+  if (first === last) $("timeline-undated").checked = false;
+  if (await loadTimeline(true)) $("timeline-info").focus({ preventScroll: true });
 }
 
 function timelineRange(hist) {
@@ -6620,12 +6853,17 @@ function timelineBars(hist, shown) {
   for (let bucket = start; bucket <= end; bucket += 1) {
     const segments = totals.get(bucket) || [];
     const height = segments.reduce((sum, seg) => sum + seg[1], 0);
-    const at = Number(hist.start) + Number(hist.width) * bucket;
+    const [from, to] = bucketBounds(hist, bucket);
+    const details = segments.map(([id, count]) =>
+      `${shown.find(item => item.source.id === id)?.source.name}: ${count}`).join(", ");
+    const label = `${utcLabel(from)} to ${utcLabel(to)} · ${height} event(s) · ${details}`;
     const inner = segments.map(([sourceIndex, count]) =>
-      `<span class="seg" style="height:${Math.max(1, Math.round(count / peak * chartHeight))}px;`
+      `<span class="seg" style="height:${Math.max(1, count / peak * chartHeight)}px;`
       + `background:${TIMELINE_COLORS[sourceIndex % TIMELINE_COLORS.length]}"></span>`).join("");
-    bars.push(`<span class="bar" data-bucket="${bucket}" title="${utcLabel(at)} · ${height} event(s)" `
-      + `style="height:${Math.max(height ? 2 : 0, Math.round(height / peak * chartHeight))}px">${inner}</span>`);
+    bars.push(height
+      ? `<button type="button" class="bar" data-bucket="${bucket}" title="${escapeHtml(label)}"
+           aria-label="${escapeHtml(label)}" aria-controls="timeline-rows">${inner}</button>`
+      : `<span class="bar empty-bin" data-bucket="${bucket}" aria-hidden="true"></span>`);
   }
   return bars.join("");
 }
@@ -6744,6 +6982,7 @@ function timelinePreset(seconds) {
     ? payload.rows.find((row) => row[0] === timelineState.source && row[1] === timelineState.row) : null;
   const centre = selected && selected[2] !== null ? Number(selected[2]) : Math.round((payload.extent.start + payload.extent.end) / 2);
   const half = seconds * 1e9 / 2;
+  timelineState.rangeRecords = false;
   timelineState.start = Math.round(centre - half);
   timelineState.end = Math.round(centre + half);
   loadTimeline(true);
@@ -6769,11 +7008,11 @@ function findingShownSources() {
     .filter(({ source }) => !timelineState.hidden.has(source.id));
 }
 
-/* Drag on the chart: a duration, which filters the rows below. Shift-drag pans. A short drag (a click)
-   clears the selection instead of making a window of two buckets. */
+/* Single-bin buttons and drag ranges share the same inclusive nanosecond bounds. */
 function timelineDrag(box, hist) {
   let from = null;
   let panning = null;
+  let dragged = false;
   const bucketAt = (event) => {
     const bars = [...box.querySelectorAll(".bar")];
     if (!bars.length) return null;
@@ -6785,6 +7024,7 @@ function timelineDrag(box, hist) {
   };
   box.onmousedown = (event) => {
     if (event.button !== 0) return;
+    dragged = false;
     if (event.shiftKey) {
       // Shift-drag slides the window: the same gesture as the desktop's pan.
       panning = { bucket: bucketAt(event), window: timelineRange(hist) };
@@ -6825,15 +7065,25 @@ function timelineDrag(box, hist) {
     const high = Math.max(from, to);
     from = null;
     const { start } = timelineRange(hist);
-    if (high - low < 1) {
-      // One bucket, or none: the selection is cleared, the rows come back whole.
-      timelineState.start = null;
-      timelineState.end = null;
-    } else {
-      timelineState.start = hist.start + (start + low) * hist.width;
-      timelineState.end = hist.start + (start + high + 1) * hist.width;
-    }
-    loadTimeline(true);
+    dragged = high > low;
+    if (dragged) drillTimeline(hist, start + low, start + high);
+  };
+  box.onclick = event => {
+    const button = event.target.closest("button[data-bucket]");
+    if (button && !event.shiftKey && (!event.detail || !dragged) && event.detail <= 1) drillTimeline(hist, Number(button.dataset.bucket));
+  };
+  const enabled = () => [...box.querySelectorAll("button[data-bucket]")];
+  enabled().forEach((button, index) => { button.tabIndex = index ? -1 : 0; });
+  box.onkeydown = event => {
+    const buttons = enabled(), at = buttons.indexOf(event.target);
+    if (at < 0) return;
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: buttons.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    event.target.tabIndex = -1;
+    const target = buttons[Math.max(0, Math.min(to, buttons.length - 1))];
+    target.tabIndex = 0;
+    target.focus();
   };
   box.ondblclick = () => timelineFit();
   box.onwheel = (event) => {
@@ -6857,17 +7107,41 @@ function loadTreeMode() {
   } catch (_) { /* a first visit */ }
 }
 
-function treeLeaf(item, depth, label = item.tree_label || item.label) {
+function familyLayoutButton(item) {
+  const action = item.family_layout;
+  if (!action) return "";
+  const label = action.split ? `Reassemble ${item.family}` : `Split ${item.family} into ${action.files} grids`;
+  return `<button class="btn family-layout" type="button" data-family-layout="${item.index}"
+    title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${action.split ? "Reassemble" : "Split"}</button>`;
+}
+
+async function changeFamilyLayout(index) {
+  const item = state.openCase?.analyses.find(grid => grid.index === index);
+  if (!item?.family_layout) return;
+  const caseId = state.openCase.id, active = currentAnalysis();
+  const family = item.family_layout, split = !family.split;
+  try {
+    const result = await runTask("family-layout", { family, split },
+      split ? `Splitting ${item.family}` : `Reassembling ${item.family}`, caseId);
+    if (!result || state.openCase?.id !== caseId) return;
+    const destination = active?.family_layout?.grid === family.grid ? result.first_path : active?.recorded_path;
+    resetIoc();
+    sourceTree.clear();
+    if (await openCase(caseId, destination)) say(`${item.family} · ${result.grids} grids · ${result.rows} rows`);
+  } catch (error) { say(error.message, true); }
+}
+
+function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true) {
   const title = [item.label, ...(item.tree_sources || []), item.source || item.path].filter(Boolean).join("\n");
   return `<div class="node child ${item.index === state.analysis ? "sel" : ""}" data-analysis="${item.index}"
        style="padding-left:${20 + depth * 12}px" title="${escapeHtml(title)}">
-      <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span></div>`
+      <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${controls ? familyLayoutButton(item) : ""}</div>`
     + treeSourceChildren(item, depth + 1);
 }
 
-function treeGroup(key, label, depth, open, active = false) {
+function treeGroup(key, label, depth, open, active = false, action = "") {
   return `<div class="node grp ${active && !open ? "contains-active" : ""}" data-group-key="${escapeHtml(key)}" style="padding-left:${6 + depth * 12}px" title="${escapeHtml(label)}" aria-expanded="${open}">
-      <span class="caret">${open ? "▼" : "▷"}</span><span class="nlabel">${escapeHtml(label)}</span></div>`;
+      <span class="caret">${open ? "▼" : "▷"}</span><span class="nlabel">${escapeHtml(label)}</span>${action}</div>`;
 }
 
 function treeHtml(analyses) {
@@ -6907,9 +7181,11 @@ function treeHtml(analyses) {
         treeState.collapsed.add(familyKey);
       }
       const familyOpen = searching || !treeState.collapsed.has(familyKey);
+      const first = members[0];
+      const oneGrid = first.family_layout?.split && members.every(item => item.family_layout?.grid === first.family_layout.grid);
       html.push(treeGroup(familyKey, `${family} (${members.length})`, 1, familyOpen,
-        members.some((item) => item.index === state.analysis)));
-      if (familyOpen) for (const item of members) html.push(treeLeaf(item, 2));
+        members.some((item) => item.index === state.analysis), oneGrid ? familyLayoutButton(first) : ""));
+      if (familyOpen) for (const item of members) html.push(treeLeaf(item, 2, undefined, !oneGrid));
     }
   }
   return html.join("");
@@ -6989,9 +7265,9 @@ function renderPaneTabs() {
 
 /* ---------- grid ---------- */
 
-function query() {
+function query(offset = state.offset) {
   const params = new URLSearchParams();
-  params.set("offset", String(state.offset));
+  params.set("offset", String(offset));
   params.set("limit", String(PAGE));
   if (state.search) params.set("search", state.search);
   if (state.bookmarksOnly) params.set("bookmarks_only", "true");
@@ -7028,9 +7304,9 @@ function query() {
   return params;
 }
 
-function readGridPage(signal, locate) {
+function readGridPage(signal, locate, offset = state.offset) {
   const base = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows`;
-  const params = query();
+  const params = query(offset);
   if (state.columns.length > 128 && state.columnContext === `${state.openCase.id}/${state.analysis}`) {
     for (const item of columnWindow(visibleColumns())) {
       if (item.index !== undefined) params.append("column", String(item.index));
@@ -7052,13 +7328,13 @@ function readGridPage(signal, locate) {
 let rowsRequest = null;
 
 function stopQuery() {
-  if (!rowsRequest) { say("No query is running", true); return; }
+  if (!rowsRequest) { commandResult("No query is running"); return; }
   rowsRequest.abort();
   rowsRequest = null;
-  say("Query stopped — the page stays as it was");
+  commandResult("Query stopped");
 }
 
-async function loadRows(reset, preserveSelection = false, viewport = false, locate = null) {
+async function loadRows(reset, preserveSelection = false, viewport = null, locate = null) {
   if (!state.openCase) return;
   if (reset) {
     state.offset = 0;
@@ -7077,7 +7353,7 @@ async function loadRows(reset, preserveSelection = false, viewport = false, loca
   const controller = new AbortController();
   rowsRequest = controller;
   try {
-    const payload = await readGridPage(controller.signal, locate);
+    const payload = await readGridPage(controller.signal, locate, viewport?.offset);
     if (controller.signal.aborted) return false;
     if (locate) {
       state.path = payload.path;
@@ -7085,13 +7361,20 @@ async function loadRows(reset, preserveSelection = false, viewport = false, loca
       state.selected = state.anchor = null;
       showDetails(null);
     }
-    state.columns = payload.columns;
-    state.columnContext = `${state.openCase.id}/${state.analysis}`;
-    state.rows = payload.projection ? payload.rows.map((values) => {
+    const rows = payload.projection ? payload.rows.map((values) => {
       const row = new Array(payload.columns.length);
       payload.projection.forEach((column, position) => { row[column] = values[position]; });
       return row;
     }) : payload.rows;
+    // Keep the old DOM and its row data together while notes for the new
+    // window load. The analyst can still scroll or select the old window.
+    const notes = viewport ? await readCellNotes(rows) : null;
+    if (controller.signal.aborted) return false;
+    const previousWindow = viewport && gridWindowGeometry();
+    const anchorTop = previousWindow ? previousWindow.rowTop(previousWindow.firstVisible) : null;
+    state.columns = payload.columns;
+    state.columnContext = `${state.openCase.id}/${state.analysis}`;
+    state.rows = rows;
     state.total = payload.total;
     state.offset = payload.offset;
     state.grouped = Boolean(payload.grouped);
@@ -7100,9 +7383,19 @@ async function loadRows(reset, preserveSelection = false, viewport = false, loca
     state.styles = payload.styles || {};
     state.ruleSet = payload.rule_set || [];
     if (viewport) {
-      await loadCellNotes();
-      if (controller.signal.aborted) return false;
-      renderGrid();
+      state.cellNotes = notes;
+      const visibleIds = new Set(rows.map(row => String(row[0])));
+      state.selection = new Set([...state.selection].filter(id => visibleIds.has(id)));
+      if (!visibleIds.has(String(state.anchor))) state.anchor = null;
+      if (state.selected !== null && !visibleIds.has(String(state.selected))) {
+        state.selected = null;
+        showDetails(null);
+      }
+      renderGrid(false, false);
+      const nextWindow = gridWindowGeometry();
+      if (previousWindow && nextWindow) {
+        $("gridbody").scrollTop += (nextWindow.rowTop(previousWindow.firstVisible) - anchorTop) / nextWindow.scale;
+      }
       return true;
     }
     await loadBookmarks(controller.signal);
@@ -7124,7 +7417,13 @@ async function loadRows(reset, preserveSelection = false, viewport = false, loca
     }
     return false;
   } finally {
-    if (rowsRequest === controller) rowsRequest = null;
+    if (rowsRequest === controller) {
+      rowsRequest = null;
+      if (gridScrollPending) {
+        gridScrollPending = false;
+        scrollReviewRows();
+      }
+    }
   }
 }
 
@@ -7135,16 +7434,21 @@ async function loadBookmarks(signal) {
   }
 }
 
-async function loadCellNotes() {
-  state.cellNotes = new Map();
-  if (!state.rows.length) return;
+async function readCellNotes(rows) {
+  if (!rows.length) return new Map();
   try {
     const payload = await apiPost(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/cellnotes`,
-      { row_ids: state.rows.map((row) => Number(row[0])).filter(Number.isFinite) });
-    state.cellNotes = new Map(Object.entries(payload.notes || {}));
+      { row_ids: rows.map((row) => Number(row[0])).filter(Number.isFinite) });
+    return new Map(Object.entries(payload.notes || {}));
   } catch (_) {
-    state.cellNotes = new Map();
+    return new Map();
   }
+}
+
+async function loadCellNotes() {
+  const rows = state.rows;
+  const notes = await readCellNotes(rows);
+  if (state.rows === rows) state.cellNotes = notes;
 }
 
 function notesForRow(rowId) {
@@ -7332,13 +7636,21 @@ async function openHighlight() {
 const GROUP_MIME = "application/x-fireblade-column";
 const GROUP_LEVEL_MIME = "application/x-fireblade-group-level";
 const BOOKMARK_GROUP_COLUMN = -2;
+const TAG_GROUP_COLUMN = -3;
 const BOOKMARK_GROUP_LABEL = "Bookmark status";
-const BOOKMARK_GROUP_HEADER = `<th draggable="true" data-bookmark-group
-  aria-label="${BOOKMARK_GROUP_LABEL}" title="Drag to group bookmarked rows">
+function markGroupColumn() {
+  return state.bookmarks.size && !state.payload?.has_row_tags && !Object.keys(state.payload?.row_marks || {}).length
+    ? BOOKMARK_GROUP_COLUMN : TAG_GROUP_COLUMN;
+}
+function markGroupHeader() {
+  const name = groupColumnName(markGroupColumn());
+  return `<th draggable="true" data-bookmark-group aria-label="${name}" title="Drag to group by ${name.toLowerCase()}">
   <button type="button" class="mark-settings" data-row-mark-settings aria-label="Configure row marks"
-    title="Configure the row mark cycle. Shift-click a row mark to toggle its bookmark.">☆</button></th>`;
+    title="Configure row tags and colours. Shift-click a row tag to toggle its bookmark.">☆</button></th>`;
+}
 
 function groupColumnName(column) {
+  if (column === TAG_GROUP_COLUMN) return "Row tags";
   return column === BOOKMARK_GROUP_COLUMN ? BOOKMARK_GROUP_LABEL : state.columns[column + 1];
 }
 
@@ -7393,7 +7705,7 @@ function groupSeparator(position) {
 }
 
 function addGroupColumn(groupIndex, position) {
-  if (groupIndex !== BOOKMARK_GROUP_COLUMN &&
+  if (groupIndex !== BOOKMARK_GROUP_COLUMN && groupIndex !== TAG_GROUP_COLUMN &&
       (!Number.isInteger(groupIndex) || groupIndex < 0 || groupIndex >= state.columns.length - 1)) return;
   if (state.groups.includes(groupIndex)) { say("This column is already grouped", true); return; }
   const at = position === undefined || position === null ? state.groups.length : Math.min(position, state.groups.length);
@@ -7440,12 +7752,12 @@ function fitColumnToContent(column) {
   saveLayoutSoon();
 }
 
-function renderGrid(deferColumns = false) {
+function renderGrid(deferColumns = false, announce = true) {
   const empty = $("grid-empty");
   renderGroupBar();
   if (!state.grouped) $("group-chart").hidden = true;
   updateGridPager();
-  if (state.grouped) { renderGroupedGrid(); return; }
+  if (state.grouped) { renderGroupedGrid(announce); return; }
   const shown = columnWindow(visibleColumns());
   if (!state.columns.length) {
     clearGrid("No analysis open.");
@@ -7453,7 +7765,7 @@ function renderGrid(deferColumns = false) {
   }
   const outline = state.payload?.outline;
   empty.hidden = (outline || state.rows).length > 0;
-  if (state.total) empty.textContent = "No row on this page.";
+  if (state.total) empty.textContent = "No rows in this range.";
   else if (state.bookmarksOnly) empty.textContent = "No bookmarked rows match this view.";
   else if (state.search || state.filters.length || state.expression) empty.textContent = "No row matches these filters.";
   else empty.textContent = "This analysis is empty.";
@@ -7465,7 +7777,7 @@ function renderGrid(deferColumns = false) {
   $("cols").innerHTML = '<col style="width:30px">' + shown.map(({ index, width }) =>
     `<col style="width:${width || state.widths[index] || defaultWidth(state.columns[index], index)}px">`).join("");
 
-  const head = ['<tr>', BOOKMARK_GROUP_HEADER];
+  const head = ['<tr>', markGroupHeader()];
   shown.forEach(({ index }) => {
     if (index === undefined) { head.push('<th class="column-spacer"></th>'); return; }
     const name = state.columns[index];
@@ -7506,6 +7818,7 @@ function renderGrid(deferColumns = false) {
   }
 
   const clipped = document.documentElement.classList.contains("rowclip");
+  const tagPalette = new Map(quickMarks().map(mark => [mark.code, markColours(mark)]));
   const dataRows = state.rows.map((row) => {
     const id = row[0];
     // Column 0 is the row identifier: it gets its own cell, after the checkbox one.
@@ -7547,13 +7860,12 @@ function renderGrid(deferColumns = false) {
     // stopped painting the day the server started sending visual: "none".)
     const plain = rule && (!rule.visual || rule.visual === "none")
       && (rule.target === null || rule.target === undefined);
-    const style = plain
-      ? ` style="${ruleCss(rule)}"`
-      : "";
-    return `<tr data-row="${escapeHtml(String(id))}" class="${rowSelected(id) ? "sel" : ""}"${style}>
+    const paint = (plain ? ruleCss(rule) : "") + (quick ? ";" + tagRowStyle(tagPalette.get(quick.code) || defaultTagColours) : "");
+    const style = paint ? ` style="${paint}"` : "";
+    return `<tr data-row="${escapeHtml(String(id))}" class="${rowSelected(id) ? "sel" : ""}${quick ? " tagged-row" : ""}"${style}>
       <td class="markcell"><button class="cb${quick ? " quick-mark" : ""}${bookmark ? " marked" : ""}" type="button"
         title="${escapeHtml(bookmark || quick?.label || ROW_MARK_HELP)}"
-        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark))}" aria-description="${ROW_MARK_HELP}">${quick ? escapeHtml(quick.code) : ""}</button></td>${cells}</tr>`;
+        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark))}" aria-description="${ROW_MARK_HELP}">${quick ? escapeHtml(quick.code || "●") : ""}</button></td>${cells}</tr>`;
   });
   let nextRow = 0;
   const rendered = outline
@@ -7567,7 +7879,7 @@ function renderGrid(deferColumns = false) {
   const from = total ? state.offset + 1 : 0;
   const to = Math.min(state.offset + rendered.length, total);
   $("pageinfo").textContent = `${from}–${to} / ${total} ${outline ? "entries" : "row(s)"}`;
-  if ($("analysis-view").style.display !== "none") {
+  if (announce && $("analysis-view").style.display !== "none") {
     say(`${state.total} row(s) in this analysis${state.filters.length ? ` — ${state.filters.length} filter(s)` : ""}`);
   }
   applyPinning();
@@ -7616,7 +7928,7 @@ function renderGroupChart() {
       <span class="track"><span class="fill" style="width:${Math.round(entry.count / peak * 100)}%"></span></span>
       <span class="count">${entry.count}</span></div>`).join("");
   const more = state.rows.length > CHART_ROWS
-    ? `<div class="more">… ${state.rows.length - CHART_ROWS} more group(s) on this page</div>` : "";
+    ? `<div class="more">… ${state.rows.length - CHART_ROWS} more group(s) in this range</div>` : "";
   box.hidden = false;
   box.innerHTML = `<div class="bar"><span class="label"><b>${escapeHtml(name)}</b></span>
       <span class="track"></span><span class="count">rows</span></div>${bars}${more}`;
@@ -7638,7 +7950,7 @@ function sourceGroupHeaders(colspan) {
     ${move(1, start + size >= fields.length, "Next source columns")}</div></td></tr>`;
 }
 
-function renderGroupedGrid() {
+function renderGroupedGrid(announce = true) {
   $("grid").style.width = "";
   const column = state.groups[state.path.length];
   const name = groupColumnName(column) || `column ${column + 1}`;
@@ -7647,9 +7959,9 @@ function renderGroupedGrid() {
   empty.textContent = "No group at this level.";
 
   const summaries = (state.payload && state.payload.summaries) || [];
-  $("cols").innerHTML = '<col style="width:30px"><col style="width:34px"><col><col style="width:90px">'
+  $("cols").innerHTML = '<col style="width:30px"><col style="width:44px"><col style="width:72px"><col>'
     + summaries.map(() => '<col style="width:130px">').join("");
-  $("head").innerHTML = `<tr>${BOOKMARK_GROUP_HEADER}<th>Ro…</th><th>${escapeHtml(name)}</th><th>Rows</th>`
+  $("head").innerHTML = `<tr>${markGroupHeader()}<th>#</th><th>Rows</th><th>${escapeHtml(name)}</th>`
     + summaries.map((item) => `<th title="${escapeHtml(item.name)}">`
       + `${escapeHtml(item.operation)} ${escapeHtml(item.name)}</th>`).join("") + "</tr>";
 
@@ -7662,11 +7974,11 @@ function renderGroupedGrid() {
     return `<tr data-group="${escapeHtml(text)}" data-group-depth="${state.path.length}" data-value="${escapeHtml(String(value ?? ""))}"${value === null ? " data-group-null" : ""}>
       <td><span class="cb"></span></td>
       <td class="rowid">${state.offset + position + 1}</td>
+      <td class="group-count">${count}</td>
       <td title="${escapeHtml(text)}">${groupControls([...state.path, value], false)} ${escapeHtml(text)}</td>
-      <td>${count}</td>
       ${summaries.map((_item, offset) => {
         const value = row[2 + offset];
-        return `<td>${value === null || value === undefined ? "" : escapeHtml(String(value))}</td>`;
+        return `<td class="group-summary">${value === null || value === undefined ? "" : escapeHtml(String(value))}</td>`;
       }).join("")}</tr>`;
   }).join("") + gridVirtualSpacer(colspan, gridPageTotal() - state.offset - state.rows.length)
     + footerRowsHtml([], 3 + summaries.length);
@@ -7676,8 +7988,8 @@ function renderGroupedGrid() {
   const to = Math.min(state.offset + state.rows.length, count);
   renderGroupChart();
   $("pageinfo").textContent = `${from}–${to} / ${count} group(s) — ${state.total} row(s)`;
-  if ($("analysis-view").style.display !== "none") {
-    say(`Grouped by ${name} — ${state.rows.length} group(s) on this page, ${state.total} row(s) in the analysis`);
+  if (announce && $("analysis-view").style.display !== "none") {
+    say(`Grouped by ${name} — ${state.rows.length} group(s) in this range, ${state.total} row(s) in the analysis`);
   }
 }
 
@@ -7794,7 +8106,6 @@ async function showDetails(row) {
 /* ---------- tabs and panels ---------- */
 
 let tabChosen = false;
-let artifactsVisible = null;
 
 function syncArtifacts() {
   const app = document.querySelector(".app");
@@ -7804,7 +8115,9 @@ function syncArtifacts() {
   const browsingDisk = $("tab-disks").getAttribute("aria-selected") === "true";
   const available = Boolean(state.openCase) && !browsingDisk;
   $("artifacts-toggle").hidden = browsingDisk;
-  const visible = available && (artifactsVisible ?? !compact);
+  const treeShown = copyPrefs.treeVisible ?? !compact;
+  const visible = available && treeShown;
+  syncDockControls("tree", treeShown);
   $("artifacts").hidden = !visible;
   $("artifacts-toggle").disabled = !available;
   $("artifacts-toggle").setAttribute("aria-expanded", String(visible));
@@ -7848,7 +8161,11 @@ function showTab(name) {
     status.classList.remove("err");
   }
   const focused = document.activeElement;
-  $("analysis-bar").hidden = name !== "analyses";
+  const split = copyPrefs.timeline !== "tab" && ["analyses", "timeline"].includes(name) && state.openCase;
+  const pane = $("analysis-bar").parentElement;
+  pane.classList.toggle("split-timeline", Boolean(split));
+  pane.dataset.timelineSide = copyPrefs.timeline;
+  $("analysis-bar").hidden = name !== "analyses" && !split;
   const previousPanel = focused?.closest('[role="tabpanel"]');
   tabChosen = true;
   for (const tab of tabs) {
@@ -7861,6 +8178,10 @@ function showTab(name) {
   for (const item of choices) {
     $(item.getAttribute("aria-controls")).style.display = item === choice ? "flex" : "none";
     item.setAttribute("aria-current", item === choice ? "true" : "false");
+  }
+  if (split) {
+    $("analysis-view").style.display = "flex";
+    $("timeline-view").style.display = "flex";
   }
   if (tabs.includes(focused) || previousPanel?.style.display === "none") {
     selected.focus({ preventScroll: true });
@@ -7875,13 +8196,15 @@ function showTab(name) {
     if (document.querySelector('[data-sub="tracking"]').classList.contains("active")) refreshTracking();
   }
   syncArtifacts();
-  if (name === "timeline" && state.openCase) loadTimeline(!timelineState.payload);
+  if ((name === "timeline" || (split && !timelineState.payload)) && state.openCase) {
+    loadTimeline(!timelineState.payload, false, Boolean(split));
+  }
 }
 
 function openGroupPicker() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
   const list = $("group-levels");
-  const columns = [BOOKMARK_GROUP_COLUMN, ...state.columns.slice(1).map((_, column) => column)];
+  const columns = [TAG_GROUP_COLUMN, BOOKMARK_GROUP_COLUMN, ...state.columns.slice(1).map((_, column) => column)];
   const order = [...state.groups, ...columns
     .filter((column) => !state.groups.includes(column))];
   list.innerHTML = order.map((column) => `
@@ -7954,6 +8277,7 @@ function openColumnManager() {
     event.preventDefault();
     const index = Number(button.dataset.jumpColumn);
     state.hidden.delete(index);
+    state.hiddenEmpty.delete(index);
     closeModals();
     if (state.grouped) { state.groups = []; state.path = []; state.expandAll = false; await loadRows(true); }
     renderGrid();
@@ -7981,7 +8305,8 @@ function openColumnManager() {
   list.querySelectorAll("input[data-col]").forEach((box) => {
     box.addEventListener("change", () => {
       const index = Number(box.dataset.col);
-      if (box.checked) state.hidden.delete(index); else state.hidden.add(index);
+      if (box.checked) { state.hidden.delete(index); state.hiddenEmpty.delete(index); }
+      else state.hidden.add(index);
       updateColumnList();
       renderGrid();
       saveLayoutSoon();
@@ -8032,16 +8357,25 @@ async function hideEmptyColumns() {
   const analysis = state.analysis;
   const buttons = [$("hide-empty-columns"), $("grid-hide-empty")];
   buttons.forEach(button => { button.disabled = true; });
-  say("Checking all rows for empty columns…");
   try {
-    const { columns } = await api(`/api/cases/${id}/analyses/${analysis}/empty-columns`);
-    if (state.openCase?.id !== id || state.analysis !== analysis) return;
-    const before = state.hidden.size;
-    columns.forEach((column) => state.hidden.add(column));
+    let message;
+    if (state.hiddenEmpty.size) {
+      const count = state.hiddenEmpty.size;
+      for (const column of state.hiddenEmpty) state.hidden.delete(column);
+      state.hiddenEmpty.clear();
+      message = `${count} empty column(s) shown`;
+    } else {
+      say("Checking all rows for empty columns…");
+      const { columns } = await api(`/api/cases/${id}/analyses/${analysis}/empty-columns`);
+      if (state.openCase?.id !== id || state.analysis !== analysis) return;
+      state.hiddenEmpty = new Set(columns.filter(column => !state.hidden.has(column)));
+      for (const column of state.hiddenEmpty) state.hidden.add(column);
+      message = state.hiddenEmpty.size ? `${state.hiddenEmpty.size} empty column(s) hidden` : "No visible empty columns";
+    }
     renderGrid();
     if ($("columns-modal").classList.contains("show")) openColumnManager();
     saveLayoutSoon();
-    say(`${state.hidden.size - before} empty column(s) hidden`);
+    say(message);
   } catch (error) {
     if (state.openCase?.id === id && state.analysis === analysis) say(error.message, true);
   } finally {
@@ -8118,6 +8452,8 @@ function ask(options) {
   return new Promise((resolve) => {
     $("ask-title").textContent = settings.title || "Value";
     $("ask-label").textContent = settings.label || "Value";
+    $("ask-input").type = settings.password ? "password" : "text";
+    $("ask-input").autocomplete = settings.password ? "off" : "";
     $("ask-input").value = settings.value === undefined || settings.value === null
       ? "" : String(settings.value);
     $("ask-input").placeholder = settings.placeholder || "";
@@ -8133,6 +8469,7 @@ function ask(options) {
 function answerAsk(value) {
   const resolve = askState.resolve;
   askState.resolve = null;
+  $("ask-input").value = "";
   $("ask-modal").classList.remove("show");
   if (resolve) resolve(value);
 }
@@ -8146,6 +8483,7 @@ const PALETTE_KEYS = [["window", "--window"], ["text", "--text"], ["base", "--ba
                       ["alternate", "--alt"], ["highlight", "--sel"],
                       ["selection_text", "--sel-text"]];
 const paletteState = { theme: "light", customBase: "light", custom: {} };
+let themePresets = {};
 
 function currentPalette() {
   const computed = getComputedStyle(document.documentElement);
@@ -8158,11 +8496,14 @@ function currentPalette() {
 
 function applyPalette() {
   const root = document.documentElement;
-  const base = paletteState.theme === "custom" ? paletteState.customBase : paletteState.theme;
+  const preset = themePresets[paletteState.theme];
+  root.toggleAttribute("data-preset", Boolean(preset));
+  const base = paletteState.theme === "custom" ? paletteState.customBase : preset?.mode || paletteState.theme;
+  const colors = paletteState.theme === "custom" ? paletteState.custom : preset?.colors;
   root.dataset.theme = base === "dark" ? "dark" : "";
   for (const [key, variable] of PALETTE_KEYS) {
-    if (paletteState.theme === "custom" && paletteState.custom[key]) {
-      root.style.setProperty(variable, paletteState.custom[key]);
+    if (colors?.[key]) {
+      root.style.setProperty(variable, colors[key]);
     } else {
       root.style.removeProperty(variable);
     }
@@ -8188,7 +8529,7 @@ function savePalette() {
 function loadPalette() {
   try {
     const saved = JSON.parse(localStorage.getItem("fireblade.palette") || "{}");
-    if (["light", "dark", "custom"].includes(saved.theme)) paletteState.theme = saved.theme;
+    if (typeof saved.theme === "string") paletteState.theme = saved.theme;
     if (saved.customBase === "dark") paletteState.customBase = "dark";
     if (saved.custom && typeof saved.custom === "object") paletteState.custom = saved.custom;
   } catch (_) { /* a broken preference falls back to the light theme */ }
@@ -8198,7 +8539,7 @@ function loadPalette() {
 function choosePalette(theme) {
   if (theme === "custom" && !Object.keys(paletteState.custom).length) {
     // Start from what is on screen: the analyst edits colours, not guesses them.
-    paletteState.customBase = paletteState.theme === "dark" ? "dark" : "light";
+    paletteState.customBase = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     paletteState.custom = currentPalette();
   }
   paletteState.theme = theme;
@@ -8508,6 +8849,8 @@ function wire() {
   $("package-input").addEventListener("change", uploadPortableCase);
 
   $("tree").addEventListener("click", (event) => {
+    const action = event.target.closest("[data-family-layout]");
+    if (action) { changeFamilyLayout(Number(action.dataset.familyLayout)); return; }
     const group = event.target.closest("[data-group-key]");
     if (group) {
       const key = group.dataset.groupKey;
@@ -8608,7 +8951,7 @@ function wire() {
     const th = event.target.closest("th[data-column], th[data-bookmark-group]");
     if (!th) return;
     const column = th.hasAttribute("data-bookmark-group")
-      ? BOOKMARK_GROUP_COLUMN : Number(th.dataset.column) - 1;
+      ? markGroupColumn() : Number(th.dataset.column) - 1;
     if (column === -1) return;
     event.dataTransfer.setData(GROUP_MIME, String(column));
     event.dataTransfer.effectAllowed = "copy";
@@ -8737,19 +9080,32 @@ function wire() {
     }, 320);
   });
 
-  $("body").addEventListener("contextmenu", (event) => {
+  $("grid").addEventListener("contextmenu", (event) => {
     const tr = event.target.closest("tr[data-row]");
-    if (!tr) return;
-    const cell = event.target.closest("td[data-cell]");
-    contextCell = cell ? cell.dataset.cell : null;
+    const header = event.target.closest("th[data-column]");
+    if (!tr && !(header && Number(header.dataset.column) > 0)) return;
+    if (event.target.closest('input, textarea')) return;
     event.preventDefault();
+    const cell = event.target.closest("td[data-cell]");
+    contextCell = header ? Number(header.dataset.column) - 1 : cell?.dataset.cell ?? null;
     contextRow = tr;
+    if (tr && !rowSelected(tr.dataset.row)) selectRow(tr, {});
     if (copyPrefs.rightCopy && !event.shiftKey && cell) {
-      // Preferences > copy the cell on right-click: Shift opens the menu instead.
       copyCellValue();
       return;
     }
     const menu = $("row-menu");
+    const hasValue = Boolean(cell && Number(contextCell) >= 0);
+    menu.querySelector('[data-context="cell"]').hidden = !hasValue;
+    menu.querySelector('[data-context="related"]').hidden = !hasValue;
+    menu.querySelector('[data-context="column"]').hidden = !header && !hasValue;
+    menu.querySelector('[data-context="row"]').hidden = !tr;
+    const field = (header || hasValue) ? state.columns[Number(contextCell) + 1] : "";
+    $("grid-menu-target").textContent = [tr && `Row ${tr.dataset.row}`, field].filter(Boolean).join(" · ");
+    menu.dataset.columnOnly = String(Boolean(header));
+    const column = Number(contextCell);
+    menu.querySelector('[data-act="pin-column"]').textContent = state.pinned.has(column) ? "Unpin left" : "Pin left";
+    menu.querySelector('[data-act="pin-column-right"]').textContent = state.pinnedRight.has(column) ? "Unpin right" : "Pin right";
     // The two EVTX actions only mean something in an alert analysis.
     for (const action of ["track-ip", "hunt-ip"]) {
       menu.querySelector(`[data-act="${action}"]`).hidden = !cell || !looksLikeIP(cell.textContent);
@@ -8770,6 +9126,14 @@ function wire() {
     if (edit) edit.hidden = !noted;
     menu.hidden = false;
     placePopup(menu, event.clientX, event.clientY);
+    menu.querySelector("section:not([hidden]) button:not([hidden])")?.focus({ preventScroll: true });
+  });
+  $("body").addEventListener("dblclick", event => {
+    const cell = event.target.closest("tr[data-row] td[data-cell]");
+    if (!cell) return;
+    contextCell = cell.dataset.cell;
+    contextRow = cell.closest("tr");
+    showCellJson();
   });
   document.addEventListener("click", () => { $("row-menu").hidden = true; $("filter-operators").hidden = true; });
 
@@ -8818,20 +9182,6 @@ function wire() {
     selectRow(tr, event);
   });
 
-  $("first").addEventListener("click", () => {
-    if (state.path.length) { returnToGridGroup(0); return; }
-    loadRows(true);
-  });
-  $("prev").addEventListener("click", () => {
-    if (!state.offset && state.path.length) { returnToGridGroup(state.path.length - 1); return; }
-    state.offset = Math.max(0, state.offset - (state.payload?.limit ?? PAGE));
-    loadRows(false);
-  });
-  $("next").addEventListener("click", () => {
-    const total = gridPageTotal();
-    const step = state.payload?.limit ?? PAGE;
-    if (state.offset + step < total) { state.offset += step; loadRows(false); }
-  });
   $("pane-tabs").addEventListener("click", async (event) => {
     if (!event.target.closest("#close-analysis") || !state.openCase) return;
     try {
@@ -8876,21 +9226,32 @@ function wire() {
     const select = event.currentTarget;
     const mode = select.value;
     const { id, layout } = state.openCase;
+    const previousPath = currentAnalysis()?.recorded_path;
     select.disabled = true;
     say("Laying the analyses out again…");
     try {
-      const done = await apiPost(`/api/cases/${id}/reorganize`, { mode });
+      const done = await runTask("reorganize", { mode }, "Changing analysis layout", id);
+      if (!done) {
+        if (state.openCase?.id === id) {
+          if (layout) select.value = layout;
+          await openCase(id, previousPath);
+          say("Layout change stopped");
+        }
+        return;
+      }
       if (state.openCase?.id === id && done.collections) {
         resetTimeline(); resetFindings(); resetGraph(); resetIoc();
       }
       if (state.openCase?.id === id && await openCase(id)) {
         const message = done.collections ? "Layout changed" : "Already laid out that way";
-        say([message, ...(done.notices || [])].join(" · "));
+        say([message, `${done.grids} grids · ${done.rows.toLocaleString()} rows`, ...(done.notices || [])].join(" · "));
       }
     } catch (error) {
       if (state.openCase?.id === id) {
         if (layout) select.value = layout;
-        say(error.message, true);
+        // Earlier collections may already have published new grid indices.
+        await openCase(id, previousPath);
+        if (state.openCase?.id === id) say(error.message, true);
       }
     } finally {
       select.disabled = false;
@@ -8976,6 +9337,9 @@ function wire() {
     say(`Dates shown ${event.target.value}`);
   });
   $("rule-visual").addEventListener("change", showRuleVisual);
+  $("rules-modal").addEventListener("input", previewRule);
+  $("rules-modal").addEventListener("change", previewRule);
+  $("rule-conditions").addEventListener("click", previewRule);
   $("session-file").addEventListener("change", (event) => {
     const file = (event.target.files || [])[0];
     if (file) readSessionFile(file);
@@ -8996,6 +9360,7 @@ function wire() {
   $("rule-add-condition").addEventListener("click", () => {
     addConditionRow();
     if ($("rule-logic").value === "single") $("rule-logic").value = "and";
+    previewRule();
   });
   $("entity-cancel").addEventListener("click", stopEditingEntity);
   $("report-filter").addEventListener("change", renderRetryList);
@@ -9205,8 +9570,20 @@ function wire() {
     if (state.openCase && state.columns.length) loadRows(false);
   });
   $("prefs-right-copy").addEventListener("change", (event) => { copyPrefs.rightCopy = event.target.checked; saveCopyPrefs(); });
-  $("prefs-tree").addEventListener("change", (event) => { copyPrefs.tree = event.target.value; saveCopyPrefs(); applyTreePosition(); });
-  $("prefs-details").addEventListener("change", (event) => { copyPrefs.details = event.target.value; saveCopyPrefs(); applyDetailsPosition(); });
+  for (const panel of ["tree", "details"]) {
+    $("workspace-" + panel).innerHTML = $("prefs-" + panel).innerHTML;
+    for (const prefix of ["prefs", "workspace"]) {
+      $(prefix + "-" + panel).addEventListener("change", event => changeDock(panel, event.target.value));
+    }
+  }
+  applyTreePosition();
+  applyDetailsPosition();
+  $("workspace-timeline").value = copyPrefs.timeline;
+  $("workspace-timeline").addEventListener("change", event => {
+    copyPrefs.timeline = event.target.value;
+    saveCopyPrefs();
+    showTab($("doctabs").querySelector(".tab.active").dataset.tab);
+  });
   $("prefs-pins").addEventListener("change", (event) => {
     copyPrefs.pins = event.target.value.split(/\r?\n/).map((name) => name.trim()).filter(Boolean).slice(0, 32);
     saveCopyPrefs();
@@ -9411,6 +9788,7 @@ function clientReportOptions() {
   });
   return {
     client: true, title: $("client-title").value, analyst: $("client-analyst").value,
+    language: $("client-language").value,
     findings: $("client-findings").checked, coverage: $("client-coverage").checked, redactions,
   };
 }
@@ -9452,7 +9830,7 @@ async function previewClientReport() {
   }
 }
 
-async function buildReport(asPdf) {
+async function buildReport(asPdf, format = "") {
   if (!state.openCase) { say("Open a case first", true); return; }
   const client = $("report-type").value === "client";
   const params = client
@@ -9485,7 +9863,7 @@ async function buildReport(asPdf) {
         return;
       }
       const options = reviewed ? { client: true, preview_token: clientPreview.token } : params;
-      const payload = await runTask("report", { ...options, pdf: asPdf }, "Client report", id);
+      const payload = await runTask("report", { ...options, pdf: asPdf, format }, "Client report", id);
       if (!payload) { reportResult(""); return; }
       const message = `Client report: ${payload.findings} finding(s), ${payload.actions} action(s), `
         + `${payload.indicators} indicator(s)`;
@@ -9533,7 +9911,10 @@ async function act(name, node) {
       if (state.openCase && $("tab-analyses").getAttribute("aria-selected") === "true") await loadRows(true);
       break;
     case "close-case": closeCase(); break;
-    case "reload-analysis": await loadRows(true); break;
+    case "reload-analysis":
+      if (!state.openCase?.analyses.length) commandResult("Open an analysis to reload it");
+      else if (await loadRows(true)) commandResult(`Analysis reloaded · ${currentAnalysis()?.label || "Grid"} · ${state.total} results`);
+      break;
     case "export-csv":
       if (!state.openCase) { say("No case open", true); break; }
       exportRows({});
@@ -9679,6 +10060,7 @@ async function act(name, node) {
     case "report": resetClientPreview(); $("report-modal").classList.add("show"); break;
     case "report-build": await buildReport(false); break;
     case "report-build-pdf": await buildReport(true); break;
+    case "report-build-word": await buildReport(false, "docx"); break;
     case "columns": openColumnManager(); break;
     case "preferences": await openPreferences(); break;
     case "expr-apply": applyExpression(); break;
@@ -9723,7 +10105,7 @@ async function act(name, node) {
     case "derived": openDerivedDialog(); break;
     case "derived-add": await addDerived(); break;
     case "hide-empty-columns": await hideEmptyColumns(); break;
-    case "columns-reset": state.hidden.clear(); renderGrid(); openColumnManager(); saveLayoutSoon(); break;
+    case "columns-reset": state.hidden.clear(); state.hiddenEmpty.clear(); renderGrid(); openColumnManager(); saveLayoutSoon(); break;
     case "group-apply": applyGrouping(); break;
     case "group-remove":
       clearGrouping();
@@ -9750,8 +10132,7 @@ async function act(name, node) {
       break;
     case "about-close": closeModals(); break;
     case "toggle-artifacts":
-      artifactsVisible = $("artifacts").hidden;
-      syncArtifacts();
+      changeDock("tree", $("artifacts").hidden ? copyPrefs.tree : "hidden");
       break;
     default: break;
   }
@@ -9794,7 +10175,7 @@ async function boot() {
   applyRowHeight();
   populateRuleOperators();
   wire();
-  fillActionTypes();
+  loadHostOptions();
   try {
     const health = await api("/health");
     $("version").textContent = `Kogarasu ${health.version} · Host`;

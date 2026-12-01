@@ -150,3 +150,19 @@ def test_the_menu_offers_to_edit_the_note_of_a_selection_that_has_one(page):
     cell.click(button="right")
     assert page.locator('#row-menu [data-act="note-replace"]').is_visible()
     assert page.locator('#row-menu [data-act="note-selection"]').is_hidden()
+
+
+def test_double_click_reads_the_cell_and_header_menu_targets_only_its_column(page):
+    cell = _first(page, 1)
+    expected = cell.inner_text()
+    cell.dblclick()
+    assert page.locator("#cell-modal").evaluate("el => el.classList.contains('show')")
+    assert page.locator("#cell-full").input_value() == expected
+    page.locator("#cell-modal [data-act='settings-close']").click()
+    page.locator('#head th[data-column="2"]').click(button="right")
+    menu = page.locator("#row-menu")
+    assert menu.is_visible()
+    assert menu.get_by_role("button", name="Hide this column").is_visible()
+    assert menu.locator('[data-act="track-row"]').is_hidden()
+    menu.get_by_role("button", name="Hide this column").click()
+    assert page.locator('#head th[data-column="2"]').count() == 0

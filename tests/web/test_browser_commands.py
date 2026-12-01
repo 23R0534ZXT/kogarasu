@@ -166,7 +166,8 @@ def test_group_by_lists_the_values_with_their_counts_and_back_returns(page):
     page.click('[data-act="group-apply"]')
     page.wait_for_selector("#body tr[data-group]")
     groups = page.eval_on_selector_all(
-        "#body tr[data-group]", "els => els.map(e => [e.dataset.group, e.children[3].innerText])"
+        "#body tr[data-group]",
+        "els => els.map(e => [e.dataset.group, e.querySelector('.group-count')?.innerText])",
     )
     assert sorted(groups) == [["alice", "20"], ["bob", "20"], ["carol", "20"]]
     page.click('#body tr[data-group="bob"]')
@@ -217,7 +218,7 @@ def test_grouping_orders_multiple_levels_and_shows_each_branch(page):
     page.click('[data-act="group-apply"]')
     assert page.locator("#group-chips .gname").all_text_contents() == ["User", "Host"]
     page.locator('#body tr[data-group="bob"]').locator(".group-focus").click()
-    page.wait_for_function("document.querySelector('#head th:nth-child(3)').textContent === 'Host'")
+    page.locator("#head tr").first.get_by_role("columnheader", name="Host", exact=True).wait_for()
     child = page.locator("#body tr[data-group]").first
     host = child.get_attribute("data-value")
     child.locator(".group-focus").click()
@@ -264,8 +265,8 @@ def test_dragging_the_bookmark_header_groups_rows_and_updates_when_a_mark_change
     marked = page.locator('#body tr[data-group="Marked"]')
     unmarked = page.locator('#body tr[data-group="Unmarked"]')
     marked.wait_for()
-    assert marked.locator("td").last.inner_text() == "2"
-    assert unmarked.locator("td").last.inner_text() == str(ROWS - 2)
+    assert marked.locator(".group-count").inner_text() == "2"
+    assert unmarked.locator(".group-count").inner_text() == str(ROWS - 2)
 
     marked.locator(".group-focus").click()
     page.locator("#body tr[data-row] .cb.marked").first.click()

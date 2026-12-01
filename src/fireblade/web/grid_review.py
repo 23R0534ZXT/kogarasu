@@ -169,12 +169,16 @@ def locate_event(case, view, path, column, value, *, expanded=False):
     from fireblade.core.outline import build_outline
     from fireblade.core.summaries import group_expression
 
-    if not 0 <= column < len(case.headers) or not value or len(value) > 1024:
+    if (
+        (column is not None and not 0 <= column < len(case.headers))
+        or not value
+        or len(value) > 1024
+    ):
         raise ValueError("Choose an identifier column and enter its exact value.")
     where, args = case.where(view, () if expanded else path)
     grouping = [group_expression(case, view, field) for field in view.groups]
     columns = ", ".join(["__row_id", *grouping])
-    predicate = f"CAST({case.column(column)} AS VARCHAR) = ?"
+    predicate = "__row_id = ?" if column is None else f"CAST({case.column(column)} AS VARCHAR) = ?"
     with case.operation():
         matches = case.db.execute(
             f"SELECT {columns} FROM events{where}"
@@ -207,18 +211,28 @@ def locate_event(case, view, path, column, value, *, expanded=False):
 
 def marks(library, folder, case, row_ids):
     if not ws.path_of(folder).is_file():
-        return {}
-    saved = ws.load(folder).get("row_marks", {})
-    if not saved:
-        return {}
-    return {
-        row: mark
+        return {}, False
+    from fireblade.web.row_tags import row_labels
+    from fireblade.web.tracking import restore_observation_rows
+
+    data = ws.load(folder)
+    restore_observation_rows(folder, data)
+    saved = data.get("row_marks", {})
+    labels = row_labels(data)
+    if not labels or not row_ids:
+        return {}, bool(labels)
+    window = {
+        row: saved.get(record, {}).get(str(line)) or {"code": "", "label": tags}
         for row, (record, line) in record_keys(library, folder, case, row_ids).items()
-        if (mark := saved.get(record, {}).get(str(line)))
+        if (tags := labels.get(record, {}).get(str(line)))
     }
+    return window, True
 
 
-def save_mark(library, folder, case, row, code, label, expected):
+def save_mark(library, identifier, index, folder, case, row, code, label, expected):
+    from fireblade.web import row_tags, tracking
+    from fireblade.web.investigation import source_record
+
     if type(row) is not int or not 1 <= row <= case.info.get("rows", 0):
         raise ValueError("Choose an evidence row.")
     code = ws._text(code, "Mark code", 8, allow_empty=True)
@@ -227,37 +241,19 @@ def save_mark(library, folder, case, row, code, label, expected):
     if row not in keys:
         raise ValueError("The original record could not be located.")
     record, line = keys[row]
+    origin, values, info = source_record(library, identifier, index, row, case=case)
+    fields, sources = (
+        row_tags.evidence_fields(library, identifier, origin, values, info) if code else ({}, {})
+    )
+    origin["machine"] = fields.get("machine", "")
 
     def change(data):
         bucket = data.setdefault("row_marks", {})
         current = bucket.get(record, {}).get(str(line), {})
         if current.get("code", "") != expected:
             return
-        if code:
-            with case.operation():
-                values = case.rows_by_ids([row])[row][1:]
-            origin = provenance(case, values)
-            machines = {"computer", "computername", "hostname", "host", "machine", "devicename"}
-            machine = next(
-                (
-                    str(value)[:200]
-                    for field, value in zip(case.headers, values)
-                    if field.casefold() in machines and value
-                ),
-                "",
-            )
-            mark = {
-                "code": code,
-                "label": label or code,
-                "file": origin["file"],
-                "machine": machine,
-            }
-            bucket.setdefault(record, {})[str(line)] = mark
-            return
-        if record in bucket:
-            bucket[record].pop(str(line), None)
-            if not bucket[record]:
-                del bucket[record]
+        tracking.restore_observation_rows(folder, data)
+        row_tags.update_mark(data, origin, fields, sources, current, code, label)
 
     saved = ws.mutate(folder, change)
     return saved.get("row_marks", {}).get(record, {}).get(str(line), {})
@@ -287,6 +283,13 @@ def graph_tags(graph, workspace):
     for event in workspace.get("evidence_events", []):
         for tag in event["tags"]:
             origin = event["origin"]
+            mark = (
+                workspace.get("row_marks", {})
+                .get(origin["record"], {})
+                .get(str(origin["line"]), {})
+            )
+            if mark.get("code", "").casefold() == tag.casefold():
+                continue
             groups[tag].append(
                 {
                     "description": event["description"],
@@ -303,6 +306,7 @@ def graph_tags(graph, workspace):
             groups[tag].append(
                 {
                     "record": record,
+                    "event": mark.get("event"),
                     "file": mark["file"],
                     "line": int(row),
                     "machine": mark.get("machine", ""),

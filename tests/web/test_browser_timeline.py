@@ -540,3 +540,58 @@ def test_a_late_source_row_cannot_replace_the_row_opened_after_it(timeline):
     page.wait_for_timeout(100)
     assert page.inner_text("#source-row-list") == wanted
     assert page.inner_text("#source-row-title").endswith("row " + second_id)
+
+
+def test_a_chart_bin_opens_just_its_events_and_links_to_the_exact_grid_record(server):
+    from _browser import browser_page
+
+    make_case(
+        server,
+        "Nanosecond drilldown",
+        "Time,User\n2026-01-01T00:00:00.000000002Z,Bob\n"
+        "2026-01-01T00:00:00.000000001Z,Alice\n,Inventory\n",
+    )
+    with browser_page(server[0], "Nanosecond drilldown") as page:
+        page.get_by_role("tab", name="Timeline & correlations").click()
+        page.wait_for_function("timelineState.payload !== null")
+        bars = page.locator("#timeline-hist button[data-bucket]")
+        assert bars.count() == 2
+        bars.first.focus()
+        bars.first.press("Enter")
+        page.wait_for_function("timelineState.payload.count === 1")
+        record = page.locator("#timeline-rows tr")
+        assert "Alice" in record.inner_text() and ".000000001" in record.inner_text()
+        record.get_by_role("button", name=re.compile("Analyses")).click()
+        page.wait_for_function("state.selected === 2 || state.selected === '2'")
+        assert "Alice" in page.locator('#body tr[data-row="2"]').inner_text()
+
+
+def test_clicking_a_bar_in_a_grouped_timeline_shows_underlying_records(timeline):
+    page = timeline
+    page.click("#timeline-group")
+    page.locator("#table-group-levels input[value='day']").check()
+    page.click("#table-group-apply")
+    page.wait_for_selector("[data-timeline-group]")
+    first = page.locator("#timeline-hist button").first
+    assert first.bounding_box()["width"] >= 20
+    first.click()
+    page.wait_for_selector("#timeline-rows [data-grid-record]", timeout=5000)
+    assert page.locator("#timeline-rows [data-timeline-group]").count() == 0
+    assert "events.csv" in page.locator("#timeline-key").inner_text()
+    page.click('[data-act="tl-clear-range"]')
+    page.wait_for_selector("[data-timeline-group]")
+
+
+def test_source_preview_navigates_to_the_same_analysis_and_row(timeline):
+    page = timeline
+    page.select_option("#timeline-lane", label="proxy.csv")
+    page.wait_for_function("timelineState.payload.count === 2")
+    page.locator("#timeline-rows tr").last.dblclick()
+    page.wait_for_function(
+        "document.getElementById('source-row-title').innerText.endsWith('row 2')"
+    )
+    jump = page.locator("#source-row-modal").get_by_role("button", name="Show in Analyses")
+    assert jump.count() == 1
+    jump.click()
+    page.wait_for_function("state.selected === 2 || state.selected === '2'")
+    assert "http://b.example/" in page.locator('#body tr[data-row="2"]').inner_text()

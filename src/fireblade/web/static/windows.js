@@ -145,27 +145,48 @@
 
   /* ---- splitters ----------------------------------------------------------------------- */
 
-  function splitter(kind, panel, apply, read, limits) {
+  function splitter(kind, panel, axis, dimensions) {
     var bar = document.createElement("div");
     bar.className = "splitter " + kind;
     bar.setAttribute("role", "separator");
-    bar.setAttribute("aria-orientation", kind === "vsplit" ? "vertical" : "horizontal");
+    const parent = panel.parentElement;
+    function orient() {
+      bar.setAttribute("aria-orientation", axis() === "width" ? "vertical" : "horizontal");
+    }
+    new MutationObserver(orient).observe(parent, { attributes: true, attributeFilter: ["class"] });
+    orient();
     bar.title = "Drag to resize · double-click to reset";
     panel.parentNode.insertBefore(bar, panel);
 
+    function apply(size, value) {
+      const { key, variable } = dimensions[size];
+      if (value === null) {
+        delete layout[key];
+        parent.style.removeProperty(variable);
+      } else {
+        layout[key] = value;
+        parent.style.setProperty(variable, value + "px");
+      }
+      save();
+    }
+    for (const { key, variable } of Object.values(dimensions)) {
+      if (Number.isFinite(layout[key])) parent.style.setProperty(variable, layout[key] + "px");
+    }
     bar.addEventListener("pointerdown", function (event) {
       if (event.button !== 0) { return; }
-      var vertical = kind === "vsplit";
-      var axis = vertical ? "left" : "top";
+      var size = axis();
+      var vertical = size === "width";
+      var edge = vertical ? "left" : "top";
       var start = vertical ? event.clientX : event.clientY;
-      var origin = read();
-      var direction = panel.getBoundingClientRect()[axis] < bar.getBoundingClientRect()[axis] ? 1 : -1;
+      var origin = vertical ? panel.offsetWidth : panel.offsetHeight;
+      var direction = panel.getBoundingClientRect()[edge] < bar.getBoundingClientRect()[edge] ? 1 : -1;
       var zoom = parseFloat(window.getComputedStyle(document.querySelector(".app") || document.body).zoom) || 1;
       bar.setPointerCapture(event.pointerId);
       bar.classList.add("drag");
       function move(e) {
         var delta = ((vertical ? e.clientX : e.clientY) - start) / zoom;
-        apply(clamp(origin + direction * delta, limits[0], limits[1]()));
+        var maximum = vertical ? parent.clientWidth * 0.6 : parent.clientHeight * 0.7;
+        apply(size, clamp(origin + direction * delta, vertical ? 120 : 40, maximum));
       }
       function stop() {
         bar.removeEventListener("pointermove", move);
@@ -178,7 +199,7 @@
       bar.addEventListener("pointercancel", stop);
       event.preventDefault();
     });
-    bar.addEventListener("dblclick", function () { apply(null); });
+    bar.addEventListener("dblclick", function () { apply(axis(), null); });
     return bar;
   }
 
@@ -186,26 +207,18 @@
     var tree = document.getElementById("artifacts");
     var pane = document.querySelector(".work > .pane");
     if (tree && pane && !document.querySelector(".splitter.vsplit")) {
-      var applyTree = function (width) {
-        if (width === null) { delete layout.tree; tree.style.flex = ""; tree.style.width = ""; }
-        else { layout.tree = width; tree.style.flex = "0 0 " + width + "px"; tree.style.width = width + "px"; }
-        save();
-      };
-      if (layout.tree) { applyTree(layout.tree); }
-      splitter("vsplit", tree, applyTree, function () { return tree.offsetWidth; },
-               [120, function () { return Math.max(160, document.body.clientWidth * 0.6); }]);
+      splitter("vsplit", tree, () => tree.parentElement.matches(".tree-top,.tree-bottom") ? "height" : "width", {
+        width: { key: "tree", variable: "--tree-width" },
+        height: { key: "treeHeight", variable: "--tree-height" },
+      });
     }
     var details = document.getElementById("details");
     var grid = document.querySelector(".gridwrap");
     if (details && grid && !document.querySelector(".splitter.hsplit")) {
-      var applyDetails = function (height) {
-        if (height === null) { delete layout.details; details.style.flex = ""; details.style.height = ""; }
-        else { layout.details = height; details.style.flex = "0 0 " + height + "px"; details.style.height = height + "px"; }
-        save();
-      };
-      if (layout.details) { applyDetails(layout.details); }
-      splitter("hsplit", details, applyDetails, function () { return details.offsetHeight; },
-               [40, function () { return Math.max(80, document.body.clientHeight * 0.7); }]);
+      splitter("hsplit", details, () => details.parentElement.matches(".details-left,.details-right") ? "width" : "height", {
+        width: { key: "detailsWidth", variable: "--details-width" },
+        height: { key: "details", variable: "--details-height" },
+      });
     }
   }
 
