@@ -19,9 +19,13 @@ concurrency:
 
 jobs:
   checks:
-    name: Format, lint and tests
+    name: Host tests (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, browser-1, browser-2, browser-3, browser-4]
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -43,20 +47,38 @@ jobs:
           python -m pip install -e '.[dev,web,browser,pdf]'
           python -m playwright install --with-deps chromium
       - name: Formatting
+        if: matrix.suite == 'core'
         run: python -m ruff format --check src scripts tests
       - name: Lint
+        if: matrix.suite == 'core'
         run: python -m ruff check src scripts tests
       - name: Client JavaScript syntax
+        if: matrix.suite == 'core'
         run: |
           for file in src/fireblade/web/static/*.js; do node --check "$file"; done
-      - name: Suite, browser tests included (the Desktop's Qt tests run in the Windows workflow)
+      - name: Core and API suite (Desktop UI tests run in the Windows workflow)
+        if: matrix.suite == 'core'
+        run: >-
+          python -m pytest tests -q --ignore=tests/windows --ignore=tests/ui
+          --ignore-glob='tests/web/test_browser*.py' --junitxml=artifacts/host-tests.xml
+      - name: Chromium suite shard
+        if: matrix.suite != 'core'
+        shell: bash
         env:
           FIREBLADE_SCREENSHOTS: ${{ github.workspace }}/artifacts/host-browser
-        run: python -m pytest tests -q --ignore=tests/windows --ignore=tests/ui --junitxml=artifacts/host-tests.xml
+          HOST_TEST_SUITE: ${{ matrix.suite }}
+        run: |
+          # Distribute the larger test files first so a shard does not collect all of them.
+          mapfile -t files < <(wc -l tests/web/test_browser*.py | sort -nr | awk '$2 != "total" { print $2 }')
+          selected=()
+          for ((index = ${HOST_TEST_SUITE#browser-} - 1; index < ${#files[@]}; index += 4)); do
+            selected+=("${files[index]}")
+          done
+          python -m pytest "${selected[@]}" -q --junitxml=artifacts/host-tests.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Host-test-results
+          name: Host-test-results-${{ matrix.suite }}
           path: |
             artifacts/*.xml
             artifacts/host-browser/
