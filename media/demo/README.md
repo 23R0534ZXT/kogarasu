@@ -32,5 +32,6 @@ re-encoding the video or audio.
 ffmpeg -i out/kogarasu-demo.mp4 -i chapters.ffmetadata -map 0 -map_chapters 1 -c copy -movflags +faststart out/kogarasu-demo-with-chapters.mp4
 ```
 
-To regenerate the audio, run `python score.py` with NumPy, SciPy and FFmpeg
-with libmp3lame installed.
+Run `python guide_score.py` to regenerate the walkthrough soundtrack. Run
+`python score.py` for the shorter introductory score. Both use NumPy, SciPy
+and FFmpeg with libmp3lame.
