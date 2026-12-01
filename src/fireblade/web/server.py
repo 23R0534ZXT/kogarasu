@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fireblade.web import english, erasure_jobs
+from fireblade.web import english, erasure_jobs, report_drafts
 from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
 
@@ -292,16 +292,25 @@ def create_app(
                 payload.get("confirmation", ""),
                 payload.get("attachments") or [],
                 certificate_folder=payload.get("certificate_folder") or "",
+                template_token=payload.get("template_token") or "",
                 on_progress=on_progress,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     erasure_jobs.register(app, erase_case)
+    report_drafts.register(app, library)
 
     @app.post("/api/cases/{identifier}/destroy")
     def destroy(identifier: str, payload: dict):
         return erase_case(identifier, payload)
+
+    @app.post("/api/cases/{identifier}/export-templates/{kind}")
+    def upload_export_template(identifier: str, kind: str, file: UploadFile = File(...)):
+        try:
+            return library.store_export_template(identifier, kind, file.filename, file.file)
+        except (ServiceError, ValueError, KeyError, OSError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/residue")
     def residue(identifier: str):
@@ -964,6 +973,7 @@ def create_app(
                 language=payload.get("language", "en"),
                 format=payload.get("format", ""),
                 redactions=payload.get("redactions"),
+                template_token=payload.get("template_token") or "",
             )
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1239,9 +1249,11 @@ def create_app(
         return {"accepted": True}
 
     @app.post("/api/cases/{identifier}/reports/{name}/pdf")
-    def report_pdf(identifier: str, name: str):
+    def report_pdf(identifier: str, name: str, payload: dict | None = Body(default=None)):
         try:
-            return library.report_pdf(identifier, name)
+            return library.report_pdf(
+                identifier, name, template_token=(payload or {}).get("template_token") or ""
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

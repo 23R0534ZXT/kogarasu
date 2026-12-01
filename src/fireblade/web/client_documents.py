@@ -1,10 +1,9 @@
 """Client investigation report, from attributed case records in the chosen language."""
 
+import re
 from collections import defaultdict
-from copy import deepcopy
 from datetime import UTC, datetime
 from html import escape
-from os import environ
 from pathlib import Path
 from unicodedata import normalize
 
@@ -19,6 +18,7 @@ from fireblade.core.model_texts import (
 )
 from fireblade.core.paths import evidence_name
 from fireblade.web import tracking
+from fireblade.web.word_templates import label_key
 
 
 def section_key(label):
@@ -77,7 +77,10 @@ def report(
     def heading(en, fr, level=3):
         label = text(tr(en, fr))
         contents.append((level, label))
-        body.append(f'<h{level} data-section="{section_key(fr)}">{label}</h{level}>')
+        body.append(
+            f'<h{level} data-section="{section_key(fr)}" '
+            f'data-section-fr="{label_key(fr)}" data-section-en="{label_key(en)}">{label}</h{level}>'
+        )
 
     body = _Parts()
     contents = []
@@ -575,9 +578,9 @@ def report(
 
 STYLE = """
 @page{size:A4;margin:25mm}body{max-width:178mm;margin:20mm auto;color:#222;font:11pt Arial,sans-serif}
-.cover{padding:65mm 0 12mm 17mm}.cover h1{color:#db5800;font-size:26pt;margin-bottom:4mm}
-.cover p{font-size:16pt}.cover .confidential{margin-top:76mm;text-align:center;color:#944500;font-size:9pt}
-h2{color:#a64400;margin:9mm 0 3mm;font-size:16pt}h3{font-size:13pt}h4{font-size:11pt}
+.cover{padding:65mm 0 12mm 17mm}.cover h1{color:#314763;font-size:26pt;margin-bottom:4mm}
+.cover p{font-size:16pt}.cover .confidential{margin-top:76mm;text-align:center;color:#314763;font-size:9pt}
+h2{color:#314763;margin:9mm 0 3mm;font-size:16pt}h3{font-size:13pt}h4{font-size:11pt}
 h2,h3,h4{break-after:avoid}.level-2{font-weight:bold}.level-3{margin:1mm 0 1mm 8mm}
 table{width:100%;border-collapse:collapse;table-layout:fixed}td,th{border:1px solid #bbb;padding:4px;
 vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}th{background:#eee;text-align:left}
@@ -585,52 +588,42 @@ vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}th{background:#ee
 """
 
 
-def word(markup, title, *, subject="Client report"):
-    """Render the reviewed text, retaining the mounted model's typography and cover."""
+def _generic_word():
     from docx import Document
+    from docx.shared import Mm, Pt
+
+    doc = Document()
+    page = doc.sections[0]
+    page.page_width, page.page_height = Mm(210), Mm(297)
+    page.left_margin = page.right_margin = page.top_margin = page.bottom_margin = Mm(25)
+    doc.styles["Normal"].font.name = "Arial"
+    doc.styles["Normal"].font.size = Pt(11)
+    return doc
+
+
+_RICH_DRAFT = re.compile(r"""<html\b[^>]*\bdata-report-draft\s*=\s*(?:"true"|'true')""", re.I)
+
+
+def word(markup, title, *, subject="Client report", template: bytes | None = None):
+    """Render the reviewed text in a generic or locally selected Word layout."""
     from docx.oxml import OxmlElement
-    from docx.shared import Mm, Pt, RGBColor
-    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    from docx.shared import Mm, RGBColor
 
     from fireblade.web.pdf import _Blocks
+    from fireblade.web.word_templates import clean
 
-    clean = ILLEGAL_CHARACTERS_RE.sub
-    # Private letterhead can identify an organization through pictures, linked parts,
-    # split header runs or document properties that are absent from the reviewed text.
-    anonymous = markup.startswith('<!doctype html><html data-layout="anonymous"')
-    path = None if anonymous else environ.get("FIREBLADE_REPORT_TEMPLATE")
-    doc = Document(path) if path else Document()
-    if path:
-        from fireblade.web.report_master import populate
+    if _RICH_DRAFT.search(markup[:4096]):
+        from fireblade.web.rich_word import render
 
-        if populate(doc, markup):
-            from fireblade.web.incident_documents import serialize
+        return render(markup, title, subject, template)
 
-            doc.core_properties.title = clean("", title)
-            return serialize(doc, subject=subject)
-    cover = next(
-        (p for p in doc.paragraphs if p.text.strip().casefold() == "rapport d’investigation"), None
-    )
-    cover_format = deepcopy(cover._p.pPr) if cover is not None else None
-    cover_font = (
-        next(
-            (deepcopy(r._r.rPr) for r in cover.runs if r.text.strip() and r._r.rPr is not None),
-            None,
-        )
-        if cover is not None
-        else None
-    )
-    table_style = doc.tables[0].style if doc.tables else "Table Grid"
-    section = deepcopy(doc.sections[0]._sectPr)
-    doc.element.body.clear_content()
-    doc.element.body.replace(doc.element.body.sectPr, section)
-    if not path:
-        page = doc.sections[0]
-        page.page_width, page.page_height = Mm(210), Mm(297)
-        page.left_margin = page.right_margin = page.top_margin = page.bottom_margin = Mm(25)
-        doc.styles["Normal"].font.name = "Arial"
-        doc.styles["Normal"].font.size = Pt(11)
-    doc.core_properties.title = clean("", title)
+    if template is not None:
+        from fireblade.web.report_master import render
+
+        return render(markup, title, subject, template)
+
+    doc = _generic_word()
+    doc.core_properties.title = clean(title)
     doc.core_properties.author = "Kogarasu"
     doc.core_properties.last_modified_by = "Kogarasu"
     parser = _Blocks()
@@ -640,35 +633,29 @@ def word(markup, title, *, subject="Client report"):
         if kind == "page-break":
             doc.add_page_break()
         elif kind == "h1":
-            p = doc.add_paragraph(style="Title" if "Title" in doc.styles else None)
-            if cover_format is not None:
-                p._p.replace(p._p.get_or_add_pPr(), cover_format)
-            else:
-                p.paragraph_format.space_before = Mm(64)
-            run = p.add_run(clean("", value))
-            if cover_font is not None:
-                run._r.insert(0, cover_font)
-            else:
-                run.font.color.rgb = RGBColor.from_string("C95100")
+            p = doc.add_paragraph(style="Title")
+            p.paragraph_format.space_before = Mm(64)
+            run = p.add_run(clean(value))
+            run.font.color.rgb = RGBColor.from_string("314763")
         elif kind.startswith("h"):
-            doc.add_heading(clean("", value), level=int(kind[1]) - 1)
+            doc.add_heading(clean(value), level=int(kind[1]) - 1)
         elif kind == "table":
-            grid = doc.add_table(rows=0, cols=len(value[0]))
-            grid.style = table_style
+            grid = doc.add_table(rows=0, cols=max(map(len, value)))
+            grid.style = "Table Grid"
             for row in value:
                 added = grid.add_row()
                 if all(cell[1] for cell in row):
                     added._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
-                for cell, (label, bold, _width) in zip(added.cells, row, strict=True):
-                    cell.paragraphs[0].add_run(clean("", label)).bold = bold
+                for cell, (label, bold, _width) in zip(added.cells, row):
+                    cell.paragraphs[0].add_run(clean(label)).bold = bold
         else:
-            doc.add_paragraph(clean("", value))
+            doc.add_paragraph(clean(value))
     from fireblade.web.incident_documents import serialize
 
     return serialize(doc, subject=subject)
 
 
-def pdf(markup, title, target):
+def pdf(markup, title, target, *, template: bytes | None = None, subject="Client report"):
     """Render the same editable document, with its section layout and Unicode fonts."""
     import shutil
     import subprocess
@@ -680,7 +667,7 @@ def pdf(markup, title, target):
     with TemporaryDirectory(prefix=".client-pdf-", dir=target.parent) as tmp:
         folder = Path(tmp).resolve()
         source = folder / "report.docx"
-        source.write_bytes(word(markup, title))
+        source.write_bytes(word(markup, title, subject=subject, template=template))
         try:
             result = subprocess.run(
                 [

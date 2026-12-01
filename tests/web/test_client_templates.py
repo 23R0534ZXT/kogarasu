@@ -11,7 +11,7 @@ from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.server import create_app
 
 
-def test_word_drops_unused_template_contacts_but_keeps_letterhead(tmp_path, monkeypatch):
+def test_word_drops_template_contacts_and_letterhead():
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
 
     from fireblade.web.client_documents import word
@@ -23,20 +23,21 @@ def test_word_drops_unused_template_contacts_but_keeps_letterhead(tmp_path, monk
     )
     template.sections[0].header.paragraphs[0].text = "Synthetic team letterhead"
     template.core_properties.comments = "Old sample incident"
-    path = tmp_path / "layout.docx"
-    template.save(path)
-    monkeypatch.setenv("FIREBLADE_REPORT_TEMPLATE", str(path))
-    out = word("<html><body><h1>New report</h1></body></html>", "New report")
+    model = BytesIO()
+    template.save(model)
+    out = word(
+        "<html><body><h1>New report</h1></body></html>", "New report", template=model.getvalue()
+    )
     with ZipFile(BytesIO(out)) as package:
         xml = b"".join(
             package.read(name) for name in package.namelist() if name.endswith((".xml", ".rels"))
         )
-    assert b"Synthetic team letterhead" in xml
+    assert b"Synthetic team letterhead" not in xml
     assert b"template-contact@" not in xml
     assert b"Old sample incident" not in xml
 
 
-def test_reference_master_preserves_section_geometry_and_cover(tmp_path, monkeypatch):
+def test_reference_master_preserves_section_geometry_and_cover():
     from docx.enum.section import WD_SECTION
     from docx.shared import Mm
 
@@ -58,16 +59,18 @@ def test_reference_master_preserves_section_geometry_and_cover(tmp_path, monkeyp
     second.footer.paragraphs[0].text = "Second letterhead"
     second.footer.add_paragraph("Rapport d’investigation")
     doc.add_heading("Analyses", 1)
-    template = tmp_path / "master.docx"
+    template = BytesIO()
     doc.save(template)
-    monkeypatch.setenv("FIREBLADE_REPORT_TEMPLATE", str(template))
     html = client_documents.report("Exercise", empty(), [], [], language="en")
-    filled = Document(BytesIO(client_documents.word(html, "Exercise")))
+    filled = Document(
+        BytesIO(client_documents.word(html, "Exercise", template=template.getvalue()))
+    )
     assert len(filled.sections) == 2 and round(filled.sections[1].left_margin.mm) == 17
-    assert "Second letterhead" == filled.sections[1].footer.paragraphs[0].text
-    assert "Investigation report" == filled.sections[1].footer.paragraphs[1].text
+    assert filled.sections[1].footer.is_linked_to_previous
+    text = [p.text for p in filled.paragraphs]
+    assert text[:2] == ["Investigation report", "Exercise"]
+    assert "Executive summary" in text
     assert "Private artificial sample" not in filled.element.xml
-    assert "Executive summary" in [p.text for p in filled.paragraphs]
 
 
 def test_case_report_languages_evidence_and_reviewed_word_export(tmp_path):
@@ -162,7 +165,7 @@ def test_certificate_uses_template_tables_and_actual_outcomes(tmp_path):
     assert "Examiner" in html
 
 
-def test_reviewed_exports_cannot_reintroduce_private_template_letterhead(tmp_path, monkeypatch):
+def test_reviewed_exports_cannot_reintroduce_private_template_letterhead(tmp_path):
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
     from pypdf import PdfReader
 
@@ -173,21 +176,33 @@ def test_reviewed_exports_cannot_reintroduce_private_template_letterhead(tmp_pat
     p.add_run("Corp Confidential")
     footer.part.relate_to("https://example.invalid/ExampleCorp", RT.HYPERLINK, is_external=True)
     template.core_properties.keywords = "ExampleCorp"
-    path = tmp_path / "private-master.docx"
-    template.save(path)
-    monkeypatch.setenv("FIREBLADE_REPORT_TEMPLATE", str(path))
+    payload = BytesIO()
+    template.save(payload)
     root = tmp_path / "cases"
     case = InvestigationLibrary(root).create("Exercise")["id"]
     base = f"/api/cases/{case}/client-report"
     with TestClient(create_app(root)) as http:
-        preview = http.post(
-            base,
-            json={
-                "preview": True,
-                "title": "ExampleCorp exercise",
-                "redactions": [{"value": "ExampleCorp", "replacement": "Client A"}],
-            },
-        ).json()
+        selected = (
+            http.post(
+                base.removesuffix("/client-report") + "/export-templates/report",
+                files={"file": ("model.docx", payload.getvalue())},
+            )
+            .raise_for_status()
+            .json()
+        )
+        preview = (
+            http.post(
+                base,
+                json={
+                    "preview": True,
+                    "title": "ExampleCorp exercise",
+                    "redactions": [{"value": "ExampleCorp", "replacement": "Client A"}],
+                    "template_token": selected["token"],
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
         token = {"preview_token": preview["preview_token"]}
         assert "ExampleCorp" not in preview["html"]
         word = http.post(base, json={**token, "format": "docx"}).json()

@@ -1639,6 +1639,7 @@ async function openDestroyDialog() {
   const dialog = $("destroy-modal");
   const draft = { caseId, name, attachments: [] };
   destructionDraft = draft;
+  resetExportTemplate("destruction-template", caseId);
   $("destroy-photos").value = "";
   $("destroy-photos").disabled = false;
   dialog.querySelector('[data-act="destroy-run"]').disabled = false;
@@ -1708,6 +1709,9 @@ async function runDestroy() {
   if (!destructionDraft) return;
   const {caseId, name, attachments} = destructionDraft;
   const confirmation = $("destroy-confirm").value.trim();
+  if (confirmation !== name) { say("The typed name does not match", true); return; }
+  const template = exportTemplateOptions("destruction-template", caseId);
+  if (!template) return;
   const body = {
     method: $("destroy-method").value,
     operator: $("destroy-operator").value,
@@ -1716,8 +1720,8 @@ async function runDestroy() {
     confirmation,
     attachments,
     certificate_folder: $("destroy-certificate").value.trim(),
+    ...template,
   };
-  if (confirmation !== name) { say("The typed name does not match", true); return; }
   closeModals();
   progressOpen("Erasing case");
   progressPaint({message: "Preparing erasure", progress: {percent: 0}});
@@ -1911,6 +1915,8 @@ async function openCase(identifier, analysisIndex = null) {
       resetGraph();
     }
     if (changedCase) {
+      resetExportTemplate("tracking-template", detail.id);
+      resetExportTemplate("tracking-report-template", detail.id);
       $("client-redactions").value = "";
       resetClientPreview();
       resetWorkspace();
@@ -1951,6 +1957,8 @@ function closeCase() {
   rememberReviewPlace();
   caseOpenRevision += 1;
   state.openCase = null;
+  resetExportTemplate("tracking-template");
+  resetExportTemplate("tracking-report-template");
   if ($("analysis-bar").parentElement.classList.contains("split-timeline")) showTab("analyses");
   syncArtifacts();
   resetTimeline();
@@ -8687,6 +8695,8 @@ function wireDialogAccessibility() {
 }
 
 function wire() {
+  wireExportTemplates();
+  wireReportDrafts();
   wireDialogAccessibility();
   window.addEventListener("resize", syncArtifacts);
   document.querySelectorAll("[data-menu]").forEach((node) => {
@@ -9380,6 +9390,7 @@ function wire() {
     if ($("finding-view").value !== "table") renderFindingView();
   });
   $("report-type").addEventListener("change", showReportType);
+  $("report-template").addEventListener("export-template-change", resetClientPreview);
   $("report-client-fields").addEventListener("input", resetClientPreview);
   $("client-preview-button").onclick = previewClientReport;
   $("date-mode").addEventListener("change", showDateMode);
@@ -9674,6 +9685,7 @@ function showReportType() {
   const client = $("report-type").value === "client";
   $("report-investigation-fields").style.display = client ? "none" : "";
   $("report-client-fields").style.display = client ? "" : "none";
+  resetClientPreview();
 }
 
 function reportResult(message, links = []) {
@@ -9779,17 +9791,22 @@ async function saveClientDialog() {
 let clientPreview = null;
 let clientPreviewRevision = 0;
 
-function clientReportOptions() {
-  const redactions = $("client-redactions").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+function reportRedactions(value) {
+  return value.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
     const separator = line.indexOf("=>");
     return separator < 0 ? { value: line } : {
       value: line.slice(0, separator).trim(), replacement: line.slice(separator + 2).trim(),
     };
   });
+}
+
+function clientReportOptions(template) {
   return {
     client: true, title: $("client-title").value, analyst: $("client-analyst").value,
     language: $("client-language").value,
-    findings: $("client-findings").checked, coverage: $("client-coverage").checked, redactions,
+    findings: $("client-findings").checked, coverage: $("client-coverage").checked,
+    redactions: reportRedactions($("client-redactions").value),
+    ...template,
   };
 }
 
@@ -9805,7 +9822,9 @@ function resetClientPreview() {
 async function previewClientReport() {
   const id = state.openCase?.id;
   if (!id) { say("Open a case first", true); return; }
-  const params = clientReportOptions();
+  const template = exportTemplateOptions("report-template", id);
+  if (!template) return;
+  const params = clientReportOptions(template);
   resetClientPreview();
   const revision = clientPreviewRevision;
   const button = $("client-preview-button");
@@ -9821,7 +9840,7 @@ async function previewClientReport() {
     frame.srcdoc = response.html;
     frame.hidden = false;
     reportResult(params.redactions.length
-      ? `${response.replacements} replacement(s) in the preview. Review the report, then generate HTML or PDF.`
+      ? `${response.replacements} replacement(s) in the preview. Review the report, then generate an export.`
       : "Preview ready.");
   } catch (error) {
     if (current()) reportResult(error.message);
@@ -9831,10 +9850,13 @@ async function previewClientReport() {
 }
 
 async function buildReport(asPdf, format = "") {
-  if (!state.openCase) { say("Open a case first", true); return; }
+  const id = state.openCase?.id;
+  if (!id) { say("Open a case first", true); return; }
+  const template = exportTemplateOptions("report-template", id);
+  if (!template) return;
   const client = $("report-type").value === "client";
   const params = client
-    ? clientReportOptions()
+    ? clientReportOptions(template)
     : { title: $("report-title").value || "Investigation report",
         description: $("report-description").value || "",
         bookmarks_only: $("report-bookmarks").value === "true",
@@ -9856,13 +9878,12 @@ async function buildReport(asPdf, format = "") {
     if (client) {
       // The client report is one task: it reads the workspace, groups the
       // findings and writes the document, and the bar follows each step.
-      const id = state.openCase.id;
       const reviewed = clientPreview?.id === id && clientPreview.options === JSON.stringify(params);
       if (params.redactions.length && !reviewed) {
         await previewClientReport();
         return;
       }
-      const options = reviewed ? { client: true, preview_token: clientPreview.token } : params;
+      const options = reviewed ? { ...template, client: true, preview_token: clientPreview.token } : params;
       const payload = await runTask("report", { ...options, pdf: asPdf, format }, "Client report", id);
       if (!payload) { reportResult(""); return; }
       const message = `Client report: ${payload.findings} finding(s), ${payload.actions} action(s), `
@@ -9871,7 +9892,7 @@ async function buildReport(asPdf, format = "") {
       reportResult(message, [{ url: payload.url, label: `Open ${payload.name}` }]);
       return;
     }
-    const payload = await runTask("report", params, asPdf ? "Report as PDF" : "Report");
+    const payload = await runTask("report", params, asPdf ? "Report as PDF" : "Report", id);
     if (!payload) { reportResult(""); return; }
     const empty = !payload.records
       ? " Nothing was selected: bookmark rows, or include every row, to fill the report." : "";
@@ -9881,8 +9902,8 @@ async function buildReport(asPdf, format = "") {
                    [{ url: payload.url, label: `Open ${payload.name}` }]);
       return;
     }
-    const converted = await runTask("report", { pdf: true, name: payload.name },
-                                    "Report as PDF");
+    const converted = await runTask("report", { ...template, pdf: true, name: payload.name },
+                                    "Report as PDF", id);
     if (!converted) { reportResult(""); return; }
     say(`Report as PDF: ${payload.records} finding(s) -> ${converted.name}`);
     reportResult(`Report as PDF: ${payload.records} finding(s).${empty}`,
@@ -10057,10 +10078,15 @@ async function act(name, node) {
     case "action-save": await saveActionEditor(); break;
     case "destroy-case": openDestroyDialog(); break;
     case "destroy-run": await runDestroy(); break;
-    case "report": resetClientPreview(); $("report-modal").classList.add("show"); break;
+    case "report":
+      resetExportTemplate("report-template", state.openCase?.id);
+      resetClientPreview();
+      $("report-modal").classList.add("show");
+      break;
     case "report-build": await buildReport(false); break;
     case "report-build-pdf": await buildReport(true); break;
     case "report-build-word": await buildReport(false, "docx"); break;
+    case "report-drafts": await openReportDrafts(); break;
     case "columns": openColumnManager(); break;
     case "preferences": await openPreferences(); break;
     case "expr-apply": applyExpression(); break;

@@ -562,6 +562,7 @@ class Agency:
         if (payload.get("confirmation") or "").strip() != (data.get("name") or ""):
             raise ValueError("The case name does not match; nothing was destroyed.")
         self._require_single_case(identifier, "Erasure")
+        from fireblade.web.export_templates import selected
         from fireblade.web.incident_documents import destruction_writer
 
         certificate = self.certificates / (
@@ -569,7 +570,8 @@ class Agency:
         )
         reported = self.host_certificates / certificate.name
         folder = self.volumes.case_folder(identifier)
-        write_word = destruction_writer(certificate, reported, folder)
+        template = selected(folder, "destruction", payload.get("template_token"))
+        write_word = destruction_writer(certificate, reported, folder, template=template)
         case = self.container(identifier)
         if case.exists():
             if on_progress:

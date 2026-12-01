@@ -14,6 +14,23 @@ Two tables, for the two shapes a sentence takes in a document:
 """
 
 DOCUMENTS = {
+    "Actifs affectés et impact": "Affected assets and impact",
+    "Catégorie": "Category",
+    "Date de collecte": "Collection date",
+    "Description de l’incident": "Incident description",
+    "Formulaire de réponse à incident": "Incident response intake form",
+    "Hôtes compromis": "Compromised hosts",
+    "Journal des événements": "Event log",
+    "Nom de machine": "Machine name",
+    "Nom d'hôte": "Hostname",
+    "Nom d'utilisateur": "Username",
+    "Niveau \nd'intérêt": "Interest level",
+    "Niveau de \nconfiance": "Confidence level",
+    "Non renseigné": "Not recorded",
+    "Périmètre": "Scope",
+    "Récapitulatif": "Summary",
+    "Table des matières": "Table of contents",
+    "Élément": "Item",
     "Fin (UTC)": "End (UTC)",
     "Ligne d’analyse nº": "Analysis row no.",
     "Complet": "Complete",

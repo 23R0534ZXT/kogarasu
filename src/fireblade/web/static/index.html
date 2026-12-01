@@ -36,6 +36,7 @@
       <div class="item" data-act="refresh-cases">Refresh cases</div>
       <div class="item" data-act="close-case">Close the case</div>
       <div class="item" data-act="report">Reports…</div>
+      <div class="item" data-act="report-drafts">Client report drafts…</div>
       <div class="item" data-act="destroy-case">Erase the case…</div>
     </div>
 
@@ -505,9 +506,15 @@
             <button class="btn" id="incident-open">Incident intake…</button>
             <button class="btn" id="tracking-graph">Graph of tagged rows</button>
             </fieldset><fieldset><legend>Export</legend>
-            <button class="btn" id="tracking-xlsx">Follow-up XLSX</button>
-            <button class="btn" id="tracking-docx">Investigation report (Word)</button>
-            <label>Report language <select id="tracking-report-language"><option value="en">English</option><option value="fr">Français</option></select></label>
+            <div class="tracking-export-options">
+              <button class="btn" id="tracking-xlsx">Follow-up XLSX</button>
+              <div class="export-template" id="tracking-template" data-export-template="tracking" data-extension=".xlsx" role="group" aria-label="Follow-up workbook template"></div>
+            </div>
+            <div class="tracking-export-options">
+              <button class="btn" id="tracking-docx">Investigation report (Word)</button>
+              <label>Report language <select id="tracking-report-language"><option value="en">English</option><option value="fr">Français</option></select></label>
+              <div class="export-template" id="tracking-report-template" data-export-template="report" data-extension=".docx" role="group" aria-label="Tagged-evidence report template"></div>
+            </div>
             </fieldset>
           </div>
           <div class="gridwrap"><div class="gridbody">
@@ -1074,7 +1081,12 @@
   <div class="dialog" style="--dialog-width:720px">
     <h3>Incident intake</h3>
     <form id="incident-form">
-      <div class="body" id="incident-fields"></div>
+      <div class="body">
+        <div class="export-template" id="intake-template" data-export-template="intake" data-extension=".docx" role="group" aria-label="Incident intake template">
+          <span>Word template (.docx)</span>
+        </div>
+        <div id="incident-fields"></div>
+      </div>
       <div class="foot">
         <button class="btn" type="submit">Save and download Word</button>
         <button class="btn" type="button" data-act="settings-close">Close</button>
@@ -1946,6 +1958,9 @@
       <div class="row"><label for="destroy-certificate">Certificate folder</label>
         <input id="destroy-certificate" placeholder="/srv/kogarasu/certificates" style="flex:1">
         <span class="note" style="max-width:none" id="destroy-certificate-note">outside the case</span></div>
+      <div class="export-template" id="destruction-template" data-export-template="destruction" data-extension=".docx" role="group" aria-label="Destruction certificate template">
+        <span>Certificate template (.docx)</span>
+      </div>
       <div class="row"><label for="destroy-confirm">Type the case name</label><input id="destroy-confirm"></div>
       <div class="note" id="destroy-target"></div>
     </div>
@@ -1988,6 +2003,10 @@
           <option value="client">Client report — scope, findings, actions, indicators, destruction</option>
         </select>
       </div>
+      <div class="export-template" id="report-template" data-export-template="report" data-extension=".docx" role="group" aria-label="Report template">
+        <span>Word template (.docx)</span>
+      </div>
+      <div class="note">The template styles PDF and client Word exports. The preview and HTML export use the standard browser layout.</div>
       <div id="report-investigation-fields">
         <div class="row"><label for="report-title">Title</label><input id="report-title" value="Investigation report"></div>
         <div class="row"><label for="report-description">Description</label><textarea id="report-description" rows="3"></textarea></div>
@@ -2018,7 +2037,7 @@
           <textarea id="client-redactions" rows="3" maxlength="24000" spellcheck="false"></textarea></div>
         <p class="note">Enter one literal value per line. Use <code>value =&gt; alias</code> to replace it with a
           pseudonym. Matches ignore case and apply throughout the report, including the title.
-          Masked exports use neutral letterhead.</p>
+          Masked exports use neutral letterhead and can retain the template's typography.</p>
         <button type="button" class="btn" id="client-preview-button">Preview client report</button>
         <button type="button" class="btn" data-act="report-build-word">Generate (Word)</button>
         <iframe id="client-preview-frame" sandbox title="Client report preview" hidden></iframe>
@@ -2026,10 +2045,156 @@
       <div class="note" id="report-result" role="status" aria-live="polite"></div>
     </div>
     <div class="foot">
+      <button class="btn" data-act="report-drafts">Client report drafts…</button>
       <button class="btn" data-act="tracking-open">Word report from tagged evidence…</button>
       <button class="btn" data-act="report-build">Generate (HTML)</button>
       <button class="btn" data-act="report-build-pdf">Generate (PDF)</button>
       <button class="btn" data-act="settings-close">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="report-drafts-modal">
+  <div class="dialog report-drafts-dialog">
+    <h3>Client report drafts</h3>
+    <div class="draft-document-bar">
+      <label for="draft-title">Title</label>
+      <input id="draft-title" maxlength="240" disabled>
+      <label class="draft-autosave"><input type="checkbox" id="draft-autosave" checked> Autosave</label>
+      <button class="btn" type="button" id="draft-save" disabled>Save</button>
+      <button class="btn" type="button" id="draft-preview" disabled>Preview</button>
+      <button class="btn" type="button" id="draft-open-export" disabled>Export…</button>
+      <button class="btn" type="button" id="draft-close">Close</button>
+    </div>
+    <div class="draft-workspace">
+      <aside class="draft-navigation" aria-label="Draft navigation">
+        <div class="draft-sidebar-header"><h4>Drafts</h4><button class="btn" type="button" id="draft-new">New draft…</button></div>
+        <div id="draft-list" class="draft-navigation-list"></div>
+        <h4>Outline</h4>
+        <nav id="draft-outline" class="draft-navigation-list" aria-label="Document outline"></nav>
+      </aside>
+      <div class="draft-editing-area">
+        <fieldset id="draft-formatting" class="draft-editing-tools" aria-label="Document formatting" disabled>
+          <div class="draft-tool-group" aria-label="History" role="group">
+            <button type="button" class="btn" data-draft-command="undo" title="Undo (Ctrl+Z)">Undo</button>
+            <button type="button" class="btn" data-draft-command="redo" title="Redo (Ctrl+Y)">Redo</button>
+          </div>
+          <div class="draft-tool-group" aria-label="Text style" role="group">
+            <select id="draft-paragraph-style" title="Paragraph style" aria-label="Paragraph style">
+              <option value="p">Paragraph</option><option value="h1">Heading 1</option>
+              <option value="h2">Heading 2</option><option value="h3">Heading 3</option>
+              <option value="h4">Heading 4</option><option value="blockquote">Quote</option>
+            </select>
+            <select id="draft-font" title="Font family" aria-label="Font family">
+              <option value="">Font</option><option>Arial</option><option>Georgia</option>
+              <option>Times New Roman</option><option>Courier New</option>
+            </select>
+            <select id="draft-font-size" title="Font size" aria-label="Font size">
+              <option value="">Size</option><option value="2">Small</option><option value="3">Normal</option>
+              <option value="4">Large</option><option value="5">Larger</option><option value="6">Display</option>
+            </select>
+            <button type="button" class="btn" data-draft-command="bold" aria-label="Bold" aria-pressed="false" title="Bold (Ctrl+B)"><b>B</b></button>
+            <button type="button" class="btn" data-draft-command="italic" aria-label="Italic" aria-pressed="false" title="Italic (Ctrl+I)"><i>I</i></button>
+            <button type="button" class="btn" data-draft-command="underline" aria-label="Underline" aria-pressed="false" title="Underline (Ctrl+U)"><u>U</u></button>
+            <button type="button" class="btn" data-draft-command="strikeThrough" aria-label="Strikethrough" aria-pressed="false" title="Strikethrough"><s>S</s></button>
+            <button type="button" class="btn" data-draft-command="removeFormat" title="Clear inline formatting">Clear style</button>
+            <label class="draft-color" title="Text color">Text <input type="color" id="draft-text-color" value="#253b50" aria-label="Text color"></label>
+            <label class="draft-color" title="Highlight color">Highlight <input type="color" id="draft-highlight" value="#fff2bd" aria-label="Highlight color"></label>
+          </div>
+          <div class="draft-tool-group" aria-label="Paragraph format" role="group">
+            <select id="draft-align" title="Alignment" aria-label="Alignment">
+              <option value="justifyLeft">Align left</option><option value="justifyCenter">Center</option>
+              <option value="justifyRight">Align right</option><option value="justifyFull">Justify</option>
+            </select>
+            <button type="button" class="btn" data-draft-command="insertUnorderedList" aria-pressed="false">Bullets</button>
+            <button type="button" class="btn" data-draft-command="insertOrderedList" aria-pressed="false">Numbering</button>
+            <button type="button" class="btn" data-draft-command="outdent" title="Decrease indent">− Indent</button>
+            <button type="button" class="btn" data-draft-command="indent" title="Increase indent">+ Indent</button>
+          </div>
+          <div class="draft-tool-group" aria-label="Insert and find" role="group">
+            <button type="button" class="btn" id="draft-link">Link…</button>
+            <button type="button" class="btn" id="draft-insert-table" aria-expanded="false" aria-controls="draft-table-insert">Table…</button>
+            <button type="button" class="btn" id="draft-open-find" aria-expanded="false" aria-controls="draft-find" title="Find (Ctrl+F)">Find…</button>
+          </div>
+        </fieldset>
+        <form class="draft-subtools" id="draft-table-insert" hidden>
+          <label>Rows <input type="number" id="draft-table-rows" min="1" max="30" value="3" required></label>
+          <label>Columns <input type="number" id="draft-table-columns" min="1" max="12" value="2" required></label>
+          <label><input type="checkbox" id="draft-table-header" checked> Header row</label>
+          <button type="submit" class="btn">Insert table</button>
+        </form>
+        <div class="draft-subtools" id="draft-table-tools" aria-label="Selected table" hidden>
+          <button type="button" class="btn" data-draft-table="row-after">Add row</button>
+          <button type="button" class="btn" data-draft-table="column-after">Add column</button>
+          <button type="button" class="btn" data-draft-table="row-delete">Delete row</button>
+          <button type="button" class="btn" data-draft-table="column-delete">Delete column</button>
+          <button type="button" class="btn" data-draft-table="table-delete">Delete table</button>
+        </div>
+        <form class="draft-subtools" id="draft-find" role="search" hidden>
+          <label for="draft-find-text">Find in draft</label><input type="search" id="draft-find-text">
+          <button type="button" class="btn" id="draft-find-prev">Previous</button>
+          <button type="submit" class="btn">Next</button>
+          <button type="button" class="btn" id="draft-find-close" aria-label="Close find">×</button>
+          <span id="draft-find-status" role="status"></span>
+        </form>
+        <div class="draft-paper-stage">
+          <p id="draft-empty" class="note">Create a draft from the case or choose a saved draft.</p>
+          <iframe id="draft-editor" title="Editable report document" sandbox="allow-same-origin" tabindex="0" hidden></iframe>
+        </div>
+      </div>
+    </div>
+    <div class="draft-status-bar">
+      <span id="draft-status" role="status"></span>
+      <button type="button" class="btn" id="draft-reload" hidden>Reload saved version…</button>
+      <button type="button" class="btn" id="draft-copy" hidden>Copy edits</button>
+      <span class="draft-word-count" id="draft-word-count"></span>
+      <label>Zoom <select id="draft-zoom"><option value=".75">75%</option><option value=".9">90%</option>
+        <option value="1" selected>100%</option><option value="1.15">115%</option><option value="1.25">125%</option></select></label>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="draft-create-modal">
+  <div class="dialog" style="--dialog-width:540px">
+    <h3>New client report draft</h3>
+    <form id="draft-create-form">
+      <div class="body">
+        <div class="row"><label for="draft-create-title">Title</label><input id="draft-create-title" maxlength="240" data-initial-focus></div>
+        <div class="row"><label for="draft-create-analyst">Analyst</label><input id="draft-create-analyst" maxlength="240"></div>
+        <div class="row"><label for="draft-create-description">Description</label><textarea id="draft-create-description" rows="3" maxlength="4000"></textarea></div>
+        <div class="row"><label for="draft-create-language">Language</label><select id="draft-create-language"><option value="en">English</option><option value="fr">Français</option></select></div>
+        <div class="row"><label><input type="checkbox" id="draft-create-findings" checked> Include findings</label>
+          <label><input type="checkbox" id="draft-create-coverage"> Include coverage check</label></div>
+        <p id="draft-create-status" class="note" role="status"></p>
+      </div>
+      <div class="foot">
+        <button type="submit" class="btn" id="draft-create-submit">Create draft</button>
+        <button type="button" class="btn" id="draft-create-close">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="draft-export-modal">
+  <div class="dialog" style="--dialog-width:760px">
+    <h3>Preview and export draft</h3>
+    <div class="body">
+      <div class="row"><label for="draft-redactions">Text to mask</label>
+        <textarea id="draft-redactions" rows="2" maxlength="24000" spellcheck="false"></textarea></div>
+      <div class="note">Enter one value per line. Use <code>value =&gt; alias</code> to replace it with a pseudonym.</div>
+      <div class="export-template" id="draft-template" data-export-template="report" data-extension=".docx" role="group" aria-label="Draft export template">
+        <span>Word template (.docx)</span>
+      </div>
+      <div class="note">Word and PDF use the selected template. Preview and HTML use the browser layout.</div>
+      <iframe id="draft-preview-frame" sandbox title="Saved draft preview" hidden></iframe>
+      <div id="draft-export-result" class="note" role="status"></div>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="draft-export-preview">Preview</button>
+      <button type="button" class="btn" data-draft-export="html">Export HTML</button>
+      <button type="button" class="btn" data-draft-export="docx">Export Word</button>
+      <button type="button" class="btn" data-draft-export="pdf">Export PDF</button>
+      <button type="button" class="btn" id="draft-export-close">Close</button>
     </div>
   </div>
 </div>
@@ -2153,10 +2318,20 @@
   </div>
 </div>
 
+<template id="export-template-controls">
+  <button type="button" class="btn export-template-choose">Import a template…</button>
+  <input type="file" hidden>
+  <span class="muted export-template-name" aria-live="polite"></span>
+  <button type="button" class="btn export-template-clear" hidden>Use generic</button>
+  <span class="note export-template-status" role="status"></span>
+</template>
+
 <script src="static/erasure.js"></script>
+<script src="static/export-templates.js"></script>
 <script src="static/app.js"></script>
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>
+<script src="static/report-drafts.js"></script>
 <script src="static/disk-explorer.js"></script>
 <script src="static/review.js"></script>
 </body>

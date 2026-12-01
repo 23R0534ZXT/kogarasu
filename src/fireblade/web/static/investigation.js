@@ -489,7 +489,11 @@ document.addEventListener("DOMContentLoaded", () => {
     $(`tracking-${format}`).addEventListener("click", () => {
       const id = state.openCase?.id;
       if (!id) { say("Open a case first", true, "actions"); return; }
+      const templateId = format === "xlsx" ? "tracking-template" : "tracking-report-template";
+      const template = exportTemplateOptions(templateId, id);
+      if (!template) return;
       const params = trackingParams();
+      if (template.template_token) params.set("template_token", template.template_token);
       if (format === "docx") params.set("language", $("tracking-report-language").value);
       window.location.assign(url(`/api/cases/${id}/tracking/export/${format}?${params}`));
     });
@@ -611,6 +615,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (state.openCase?.id !== id) return;
       const form = $("incident-form");
       form.dataset.case = id;
+      resetExportTemplate("intake-template", id);
       $("incident-fields").replaceChildren(...Object.entries(result.fields).map(([key, label]) => {
         const row = document.createElement("label");
         row.className = "row";
@@ -631,11 +636,15 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     const id = event.target.dataset.case;
     if (state.openCase?.id !== id) return;
+    const template = exportTemplateOptions("intake-template", id);
+    if (!template) return;
     try {
       await apiPut(`/api/cases/${id}/incident-context`, Object.fromEntries(new FormData(event.target)));
       if (state.openCase?.id !== id) return;
       closeModals();
-      window.location.assign(url(`/api/cases/${id}/incident-context.docx`));
+      const params = new URLSearchParams(template);
+      const query = params.size ? `?${params}` : "";
+      window.location.assign(url(`/api/cases/${id}/incident-context.docx${query}`));
     } catch (error) { say(error.message, true); }
   });
 });

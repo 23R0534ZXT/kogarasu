@@ -413,6 +413,8 @@ def export_package(
                 collection_roots = [Path(entry["path"]).resolve() for entry in data["collections"]]
                 for extra in folder.rglob("*"):
                     check_cancelled()
+                    if extra.relative_to(folder).parts[0] == ".export-templates":
+                        continue
                     if extra.is_symlink() or (
                         hasattr(extra, "is_junction") and extra.is_junction()
                     ):

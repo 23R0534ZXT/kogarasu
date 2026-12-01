@@ -272,6 +272,60 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 #palette-colours[hidden]{display:none}
 #recmd-modal .row{flex-wrap:wrap}
 .dialog .row label{min-width:120px}
+.export-template{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;min-width:0}
+.export-template-name{max-width:min(26ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.export-template-status:not(:empty){flex-basis:100%}
+
+/* Client report draft workspace */
+#report-drafts-modal .report-drafts-dialog{display:flex;flex-direction:column;width:min(1440px,calc(100vw - 24px));height:calc(100dvh - 24px);max-width:calc(100% - 16px);min-height:0;overflow:hidden}
+body:has(#report-drafts-modal.show) #ask-modal{z-index:102}
+.draft-document-bar,.draft-status-bar,.draft-subtools{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:6px 10px;border-bottom:1px solid var(--border-soft)}
+.draft-document-bar{background:var(--base);padding:8px 10px}
+.draft-document-bar>label:first-child{font-weight:650}
+#draft-title{flex:1;min-width:min(100%,170px);height:26px;padding:2px 6px;font-weight:650}
+.draft-autosave,.draft-color,.draft-status-bar label{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.draft-workspace{display:flex;flex:1;min-height:0;min-width:0}
+.draft-navigation{background:var(--window);border-inline-end:1px solid var(--border);width:216px;flex:0 0 216px;display:flex;flex-direction:column;padding:8px;gap:6px;min-height:0}
+.draft-sidebar-header{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.draft-navigation h4{margin:0;padding:4px 3px;font-size:12px;font-weight:650}
+.draft-navigation-list{min-height:36px;overflow:auto;scrollbar-width:thin;padding:2px 0}
+#draft-list{max-height:34%;border-bottom:1px solid var(--border-soft);padding-bottom:7px}
+#draft-outline{flex:1}
+.draft-navigation-list button{display:block;width:100%;border:0;border-radius:3px;background:none;color:inherit;font:inherit;text-align:start;padding:5px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.draft-navigation-list button:hover{background:var(--row-hover)}
+.draft-navigation-list button[aria-current=true]{background:var(--sel);color:var(--sel-text);font-weight:650}
+.draft-navigation-list .note{padding:0 6px;margin:6px 0}
+.draft-editing-area{min-height:0;min-width:0;flex:1;display:flex;flex-direction:column}
+.draft-editing-tools{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:6px 8px;margin:0;border:0;border-bottom:1px solid var(--border);background:var(--header);min-width:0}
+.draft-tool-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.draft-tool-group + .draft-tool-group{border-inline-start:1px solid var(--border);padding-inline-start:8px}
+.draft-editing-tools .btn[aria-pressed=true]{background:var(--sel);color:var(--sel-text);border-color:var(--accent)}
+.draft-editing-tools select,.draft-status-bar select{height:23px}
+.draft-color input{width:24px;height:20px;padding:0 1px;border:1px solid var(--border);background:var(--base);cursor:pointer}
+.draft-subtools{background:var(--base);justify-content:flex-start}
+.draft-subtools[hidden]{display:none}
+.draft-subtools input[type=number]{width:5ch}
+.draft-paper-stage{flex:1;min-height:0;position:relative;background:var(--alt);overflow:hidden}
+.draft-paper-stage>.note{margin:24px auto;text-align:center;padding:0 12px}
+#draft-editor{display:block;width:100%;height:100%;border:0;user-select:text}
+#draft-editor[hidden],#draft-preview-frame[hidden]{display:none}
+.draft-status-bar{border:0;border-top:1px solid var(--border);background:var(--window);min-height:34px}
+.draft-status-bar .err{color:var(--status-error)}
+.draft-word-count{margin-inline-start:auto;color:var(--muted);white-space:nowrap}
+#draft-preview-frame{display:block;width:100%;height:min(51dvh,520px);border:1px solid var(--border);background:#fff}
+#draft-create-form .body p{margin:0}
+@media (max-width:850px){
+  .draft-navigation{width:152px;flex-basis:152px}
+  .draft-document-bar{gap:4px}
+  .draft-editing-tools{gap:4px}
+  .draft-tool-group + .draft-tool-group{padding-inline-start:4px}
+}
+@media (max-width:560px){
+  .draft-navigation{width:108px;flex-basis:108px;padding:4px}
+  .draft-sidebar-header{align-items:flex-start;flex-direction:column}
+  .draft-editing-tools{max-height:30dvh;overflow:auto}
+  .draft-tool-group + .draft-tool-group{border-inline-start:0;padding-inline-start:0}
+}
 .import-source-choices .btn{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:40px;padding:0 10px;text-align:left;background:var(--base);font-size:12px}
 .import-source-choices .btn:hover{background:var(--btn-hover);border-color:var(--accent)}
 .import-source-choices .key{margin-left:auto;border:1px solid var(--border-soft);border-radius:3px;padding:1px 5px;font-size:11px}
@@ -713,6 +767,8 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .tracking-toolbar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px}
 .tracking-toolbar fieldset{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .tracking-toolbar input[type=number]{width:5em}
+.tracking-export-options{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.tracking-export-options + .tracking-export-options{border-inline-start:1px solid var(--border-soft);padding-inline-start:8px}
 #rule-preview{display:block;margin:4px 0 8px;padding:8px 10px;border:1px solid var(--border);border-radius:4px}
 #command-result{position:fixed;bottom:30px;right:12px;z-index:110;max-width:min(38rem,85vw);
   background:var(--base);color:var(--text);border:1px solid var(--border);border-left:4px solid var(--accent-dark);
@@ -834,6 +890,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .observation-sequence button { display: grid; text-align: left; max-width: 20rem; white-space: normal; }
 
 #incident-form { display: flex; flex-direction: column; min-height: 0; }
+#incident-fields { display: flex; flex-direction: column; gap: 10px; }
 #incident-fields .row { display: grid; grid-template-columns: minmax(9rem, 1fr) 2fr; align-items: start; }
 .scenario-edge { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; margin-block: .4rem; }
 .scenario-record { text-align: left; white-space: normal; }

@@ -15,6 +15,7 @@ from fireblade.core import case_workspace as ws
 from fireblade.core.disk import image_segments
 from fireblade.core.disk_browser import browse, entry_info, image_entry, open_image
 from fireblade.web import grid_review, incident_documents, row_tags, scenario, tracking
+from fireblade.web.export_templates import selected
 from fireblade.web.service import ServiceError, _case_operation
 
 
@@ -63,9 +64,14 @@ def register(app, library):
 
     @app.get(base + "/incident-context.docx")
     @operation
-    def export_incident_context(library, identifier: str):
-        data = ws.load(library.library.folder(identifier))
-        content = incident_documents.intake(library.library.read(identifier)["name"], data)
+    def export_incident_context(library, identifier: str, template_token: str = ""):
+        folder = library.library.folder(identifier)
+        data = ws.load(folder)
+        content = incident_documents.intake(
+            library.library.read(identifier)["name"],
+            data,
+            template=selected(folder, "intake", template_token),
+        )
         return Response(
             content,
             media_type=incident_documents.DOCX,
@@ -171,13 +177,17 @@ def register(app, library):
         tag: Annotated[list[str] | None, Query()] = None,
         fp: bool = False,
         language: str = "fr",
+        template_token: str = "",
     ):
         folder = library.library.folder(identifier)
         data = row_tags.load_tracking(library, identifier)
         events = tracking.selected_events(data, tag or (), fp)
         evidence = [*tracking.inventory(folder), *data.get("disk_files", [])]
         if format == "xlsx":
-            body = tracking.workbook(tracking.tables(data, events, evidence))
+            body = tracking.workbook(
+                tracking.tables(data, events, evidence),
+                template=selected(folder, "tracking", template_token),
+            )
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         elif format in ("html", "docx"):
             from fireblade.web import client_documents
@@ -185,7 +195,12 @@ def register(app, library):
             name = library.library.read(identifier)["name"]
             markup = client_documents.report(name, data, events, evidence, language=language)
             body = (
-                client_documents.word(markup, name, subject="Investigation report")
+                client_documents.word(
+                    markup,
+                    name,
+                    subject="Investigation report",
+                    template=selected(folder, "report", template_token),
+                )
                 if format == "docx"
                 else markup
             )

@@ -11,6 +11,7 @@ artifacts/
 *.timeline.wal
 *.timeline.tmp/
 *.partial
+.export-templates/
 
 **/bin/
 **/obj/

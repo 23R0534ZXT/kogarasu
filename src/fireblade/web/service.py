@@ -2976,6 +2976,7 @@ class Library:
         attachments: list | None = None,
         certificate_folder: str = "",
         on_progress=None,
+        template_token: str = "",
     ) -> dict:
         """Destroy the case the way the desktop does, and keep the certificate outside.
 
@@ -3010,9 +3011,11 @@ class Library:
         certificate = certificates / (
             datetime.now(UTC).strftime("pv-%Y%m%d-%H%M%S-") + identifier[:8] + ".html"
         )
+        from fireblade.web.export_templates import selected
         from fireblade.web.incident_documents import destruction_writer
 
-        write_word = destruction_writer(certificate, certificate, folder)
+        template = selected(folder, "destruction", template_token)
+        write_word = destruction_writer(certificate, certificate, folder, template=template)
         self.close_case(identifier)
         # A portable package or an archive of this case is the case: it goes too.
         extras = [str(path) for path in outside_entries(self.root, identifier)]
@@ -3259,6 +3262,16 @@ class Library:
     # -- reports -----------------------------------------------------------
 
     @_case_operation
+    def store_export_template(self, identifier, kind, filename, stream):
+        from fireblade.web.export_templates import store
+
+        folder = self.library.folder(identifier)
+        data = self.library.read(identifier)
+        if data.get("status") == "archived":
+            raise ServiceError("Open an active case to import an Office template.")
+        return store(folder, kind, filename, stream)
+
+    @_case_operation
     def report(
         self,
         identifier: str,
@@ -3345,12 +3358,14 @@ class Library:
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
-    def report_pdf(self, identifier: str, name: str, progress=None) -> dict:
+    @_case_operation
+    def report_pdf(self, identifier: str, name: str, progress=None, *, template_token="") -> dict:
         """The same report as a PDF: the container has no Qt, so it is written here.
 
         The HTML the desktop generated is the source: nothing is recomputed, so the
         two files can never disagree about what the report says.
         """
+        from fireblade.web.export_templates import selected
         from fireblade.web.pdf import text_pdf
 
         source = self.report_file(identifier, name)
@@ -3360,17 +3375,19 @@ class Library:
         try:
             markup = source.read_text(encoding="utf-8", errors="replace")
             client = source.name.startswith("client-")
-            if client and 'data-section="' in markup:
+            subject = "Client report" if client else "Investigation report"
+            template = selected(self.library.folder(identifier), "report", template_token)
+            if template is not None or (
+                client and ('data-section="' in markup or 'data-report-draft="true"' in markup)
+            ):
                 from lxml import html
 
                 from fireblade.web import client_documents
 
-                title = html.fromstring(markup).findtext("head/title") or "Client report"
-                client_documents.pdf(markup, title, target)
+                title = html.fromstring(markup).findtext("head/title") or subject
+                client_documents.pdf(markup, title, target, template=template, subject=subject)
             else:
-                text_pdf(
-                    markup, target, subject="Client report" if client else "Investigation report"
-                )
+                text_pdf(markup, target, subject=subject)
         except (OSError, ValueError) as exc:
             raise ServiceError(f"The PDF could not be written: {exc}") from exc
         return {
@@ -3379,6 +3396,7 @@ class Library:
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
+    @_case_operation
     def client_report(
         self,
         identifier: str,
@@ -3395,10 +3413,12 @@ class Library:
         preview_token: str = "",
         language: str = "en",
         format: str = "",
+        template_token: str = "",
     ) -> dict:
         """Build or export a reviewed client report from the case's recorded evidence."""
         from fireblade.core import case_workspace
         from fireblade.web import client_documents, tracking
+        from fireblade.web.export_templates import selected
         from fireblade.web.report_redaction import redact
 
         output_format = format or ("pdf" if pdf else "html")
@@ -3412,12 +3432,16 @@ class Library:
                     "This report preview expired. Generate it again before exporting."
                 )
             _, _, document = saved
+            if template_token and template_token != document["template_token"]:
+                raise ServiceError("The template selection changed. Generate the preview again.")
             return self._write_client_report(identifier, document, output_format)
 
         if progress:
             progress("Client report · findings, actions, indicators")
 
         folder = self.library.folder(identifier)
+        if preview:
+            selected(folder, "report", template_token)
         data = self.library.read(identifier)
         prefix = "Rapport d’investigation" if language == "fr" else "Investigation report"
         clean = (title or "").strip() or f"{prefix} — {data.get('name') or identifier[:8]}"
@@ -3464,6 +3488,7 @@ class Library:
             "actions": len(workspace.get("actions") or []),
             "indicators": len(workspace.get("iocs") or []),
             "replacements": replacements,
+            "template_token": template_token,
         }
         if preview:
             token = uuid.uuid4().hex
@@ -3481,8 +3506,11 @@ class Library:
     def _write_client_report(self, identifier, document, output_format):
         from fireblade.core import client_report
         from fireblade.web import client_documents
+        from fireblade.web.export_templates import selected
 
-        folder = self.library.folder(identifier) / "reports"
+        case_folder = self.library.folder(identifier)
+        template = selected(case_folder, "report", document["template_token"])
+        folder = case_folder / "reports"
         target = folder / (
             datetime.now(UTC).strftime("client-%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8] + ".html"
         )
@@ -3490,10 +3518,12 @@ class Library:
         client_report.write(target, document, pdf=False)
         if output_format == "docx":
             target = target.with_suffix(".docx")
-            target.write_bytes(client_documents.word(document["html"], document["title"]))
+            target.write_bytes(
+                client_documents.word(document["html"], document["title"], template=template)
+            )
         elif output_format == "pdf":
             target = target.with_suffix(".pdf")
-            client_documents.pdf(document["html"], document["title"], target)
+            client_documents.pdf(document["html"], document["title"], target, template=template)
         return {
             "name": target.name,
             "path": str(target),
@@ -6494,9 +6524,15 @@ class Library:
                     preview_token=payload.get("preview_token") or "",
                     language=payload.get("language", "en"),
                     format=payload.get("format", ""),
+                    template_token=payload.get("template_token") or "",
                 )
             if payload.get("pdf") and payload.get("name"):
-                return lambda note: self.report_pdf(identifier, payload["name"], progress=note)
+                return lambda note: self.report_pdf(
+                    identifier,
+                    payload["name"],
+                    progress=note,
+                    template_token=payload.get("template_token") or "",
+                )
             return lambda note: self.report(
                 identifier,
                 payload.get("title") or "Investigation report",
