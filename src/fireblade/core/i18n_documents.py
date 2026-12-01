@@ -108,6 +108,12 @@ DOCUMENTS = {
     "SHA-256 à l’import": "SHA-256 at import",
     # Destruction certificate
     "Procès-verbal de destruction": "Evidence destruction certificate",
+    "Procès-verbal de destruction des données": "Data destruction certificate",
+    "Analyse des journaux d’événements pare-feu": "Firewall event log analysis",
+    "Nom de l’alerte": "Alert name",
+    "Indéterminée": "Inconclusive",
+    "Réfutée": "Refuted",
+    "Étayée": "Supported",
     "Procès-verbal de destruction de preuves": "Evidence destruction certificate",
     "Référence client": "Client reference",
     "Motif / base légale": "Reason / legal basis",

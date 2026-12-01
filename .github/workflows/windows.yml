@@ -66,6 +66,15 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements/development.txt
         # The whole development set: the suite imports the web driver, which needs
         # fastapi and httpx. A missing one is a collection error for every test.
+      - name: Install Writer for Host client PDF tests
+        shell: pwsh
+        run: |
+          $writer = Join-Path $env:ProgramFiles "LibreOffice\program"
+          if (-not (Test-Path (Join-Path $writer "soffice.exe"))) {
+            choco install libreoffice-fresh --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $writer | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Full source suite (full_validation adds the 3.11/3.13 matrix)
         shell: pwsh
         run: |
