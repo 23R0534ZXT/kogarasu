@@ -71,3 +71,53 @@ def test_timeline_column_filters_and_sort_share_the_full_result(tmp_path):
 
         assert browser.get(route + "/timeline", params={"sort": "bogus"}).status_code == 400
         assert browser.get(route + "/timeline", params={"column_filters": "[]"}).status_code == 400
+
+
+def test_a_warm_timeline_index_reflects_bookmark_edits_on_the_exact_source(tmp_path):
+    root = tmp_path / "cases"
+    case = InvestigationLibrary(root).create("Timeline bookmark ledger")["id"]
+    route = f"/api/cases/{case}"
+    source = tmp_path / "events.csv"
+    source.write_text("Timestamp,Description\n2026-01-02T00:00:00Z,Timeline review\n")
+    endpoint = route + "/analyses/0/bookmark"
+    with TestClient(create_app(root)) as browser:
+        browser.post(
+            route + "/import", json={"source": str(source), "organization": "files"}
+        ).raise_for_status()
+        warmed = browser.get(route + "/timeline").raise_for_status().json()
+        assert warmed["rows"][0][5:7] == ["", False]
+        changed = {"row_id": 1, "note": "Reviewed source", "recorded_path": "different-source"}
+        assert browser.post(endpoint, json=changed).status_code == 400
+        assert browser.get(route + "/analyses/0/bookmarks").json()["bookmarks"] == []
+
+        record = {"row_id": 1, "recorded_path": warmed["sources"][0]["recorded_path"]}
+        browser.post(endpoint, json={**record, "note": "Reviewed source"}).raise_for_status()
+        filtered = (
+            browser.get(
+                route + "/timeline",
+                params={"bookmarks": True, "column_filters": '{"note":"Reviewed source"}'},
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert filtered["rows"][0][5:7] == ["Reviewed source", True]
+        export = browser.get(
+            route + "/timeline/export", params={"bookmarks": True}
+        ).raise_for_status()
+        assert export.headers["X-Fireblade-Written"] == "1"
+        assert b"Reviewed source" in export.content
+
+        browser.post(endpoint, json={**record, "mode": "clear_note"}).raise_for_status()
+        groups = (
+            browser.get(route + "/timeline", params={"groups": "bookmark"})
+            .raise_for_status()
+            .json()
+        )
+        assert groups["groups"] == [["Bookmarked", 1]]
+        current = browser.get(route + "/timeline").raise_for_status().json()
+        assert current["rows"][0][5:7] == ["", True]
+        browser.post(endpoint, json=record).raise_for_status()
+        emptied = (
+            browser.get(route + "/timeline", params={"bookmarks": True}).raise_for_status().json()
+        )
+        assert emptied["count"] == 0

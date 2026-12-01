@@ -196,6 +196,15 @@
     <div class="item" data-act="show-hayabusa" data-finding-view="hayabusa" aria-controls="hayabusa-view">Hayabusa findings</div>
     <div class="item" data-act="show-graph" data-finding-view="graph" aria-controls="graph-view">Attack graph</div>
   </div>
+  <div class="menu" data-for="timeline-record" id="timeline-record-menu">
+    <button type="button" class="item" data-act="timeline-bookmark-record">Bookmark row</button>
+    <button type="button" class="item" data-act="timeline-bookmark-note">Add bookmark note…</button>
+    <button type="button" class="item" data-act="timeline-clear-note" hidden>Clear bookmark note</button>
+    <div class="sep"></div>
+    <button type="button" class="item" data-act="timeline-copy-row">Copy Timeline row</button>
+    <button type="button" class="item" data-act="timeline-copy-cell">Copy this cell</button>
+    <button type="button" class="item" data-act="timeline-show-cell">Show whole cell…</button>
+  </div>
   <div class="menu" data-for="grid" id="grid-menu">
     <div class="item" data-act="group-column">Group by…</div>
     <div class="item" data-act="columns">Grid preferences…</div>
@@ -833,8 +842,8 @@
               <thead id="timeline-table-head">
                 <tr id="timeline-group-head" hidden><th scope="col" id="timeline-group-heading"></th><th scope="col">Events</th></tr>
                 <tr id="timeline-sort-head">
-                  <th scope="col" aria-sort="ascending"><button type="button" class="column-sort" data-timeline-sort="date" aria-label="Sort by Date UTC">Date UTC <span class="sort" aria-hidden="true">▴</span></button></th>
-                  <th scope="col"><button type="button" class="column-sort" data-timeline-sort="analysis" aria-label="Sort by Analysis">Analysis <span class="sort" aria-hidden="true"></span></button></th>
+                  <th scope="col" aria-sort="ascending"><button type="button" class="column-sort" data-timeline-sort="date" data-timeline-group-field="day" draggable="true" aria-label="Sort by Date UTC" title="Drag to Group by to group by UTC day">Date UTC <span class="sort" aria-hidden="true">▴</span></button></th>
+                  <th scope="col"><button type="button" class="column-sort" data-timeline-sort="analysis" data-timeline-group-field="analysis" draggable="true" aria-label="Sort by Analysis" title="Drag to Group by to group by analysis">Analysis <span class="sort" aria-hidden="true"></span></button></th>
                   <th scope="col"><button type="button" class="column-sort" data-timeline-sort="row" aria-label="Sort by Source row">Source row <span class="sort" aria-hidden="true"></span></button></th>
                   <th scope="col"><button type="button" class="column-sort" data-timeline-sort="summary" aria-label="Sort by Summary">Summary <span class="sort" aria-hidden="true"></span></button></th>
                   <th scope="col"><button type="button" class="column-sort" data-timeline-sort="note" aria-label="Sort by Note">Note <span class="sort" aria-hidden="true"></span></button></th>
@@ -854,6 +863,8 @@
         <div class="pager" id="timeline-pager">
           <button class="btn" data-act="timeline-open-row" disabled>Open the source row</button>
           <button class="btn" data-act="timeline-tag-row" disabled>Edit observation tags…</button>
+          <button type="button" class="btn" id="timeline-record-actions" data-menu="timeline-record"
+            aria-controls="timeline-record-menu" aria-label="Record actions" aria-expanded="false" disabled>Record actions <span aria-hidden="true">▾</span></button>
           <span class="info" id="timeline-info-extra"></span>
           <div class="spacer"></div>
           <div class="info" id="timeline-info" tabindex="-1" aria-live="polite"></div>
@@ -1659,6 +1670,21 @@
       <button class="btn" data-act="settings-close">Close</button>
     </div>
   </div>
+</div>
+
+<div class="modal" id="timeline-note-modal">
+  <form class="dialog" id="timeline-note-form" style="--dialog-width:570px">
+    <h3>Timeline bookmark note</h3>
+    <div class="body">
+      <p class="note" id="timeline-note-source"></p>
+      <label for="timeline-note-text">Bookmark note</label>
+      <textarea id="timeline-note-text" rows="5" data-initial-focus></textarea>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-act="settings-close">Cancel</button>
+      <button type="submit" class="btn" id="timeline-note-save">Save note</button>
+    </div>
+  </form>
 </div>
 
 <div class="modal" id="prefs-modal">

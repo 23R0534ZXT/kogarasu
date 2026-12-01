@@ -1034,8 +1034,11 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #timeline-body tbody tr.grid-spacer td { background: var(--base); border: 0; padding: 0; }
 #timeline-table-head { position: sticky; top: 0; z-index: 2; }
 #timeline-table-head th { position: static; }
+#timeline-table-head [data-timeline-group-field] { cursor: grab; }
 #timeline-table-head .colfilter input { box-sizing: border-box; }
 #timeline-pager { min-height: 24px; }
+#timeline-record-menu [hidden] { display: none; }
+#timeline-note-text { display: block; width: 100%; margin-top: 4px; box-sizing: border-box; }
 .timeline-axis { display: flex; justify-content: space-between; margin: 0 8px; color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .timeline-axis[hidden] { display: none; }
 .timeline-legend button.chip { background: var(--base); border: 1px solid var(--border); color: var(--text); font: inherit; cursor: pointer; }

@@ -814,6 +814,7 @@ async function cycleRowMark(id, bookmark) {
 const TIMELINE_GROUP_LABELS = {
   analysis: "Analysis", day: "UTC day", date_status: "Date availability", bookmark: "Bookmark status",
 };
+const TIMELINE_GROUP_MIME = "application/x-fireblade-timeline-group";
 let tableGroupEditor = null;
 
 function chooseTableGrouping(options, selected, onApply) {
@@ -1170,6 +1171,29 @@ document.addEventListener("DOMContentLoaded", () => {
     applyTimelineGroups(timelineGrouping.levels.filter(level => level !== field));
     $("timeline-group").focus();
   };
+  const timelineGroupBar = $("timeline-groupbar");
+  $("timeline-sort-head").addEventListener("dragstart", event => {
+    const field = event.target.closest("[data-timeline-group-field]")?.dataset.timelineGroupField;
+    if (!field) return;
+    event.dataTransfer.setData(TIMELINE_GROUP_MIME, field);
+    event.dataTransfer.effectAllowed = "copy";
+  });
+  timelineGroupBar.addEventListener("dragover", event => {
+    if (!event.dataTransfer.types.includes(TIMELINE_GROUP_MIME)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    timelineGroupBar.classList.add("dropready");
+  });
+  timelineGroupBar.addEventListener("dragleave", event => {
+    if (!timelineGroupBar.contains(event.relatedTarget)) timelineGroupBar.classList.remove("dropready");
+  });
+  timelineGroupBar.addEventListener("drop", event => {
+    timelineGroupBar.classList.remove("dropready");
+    const field = event.dataTransfer.getData(TIMELINE_GROUP_MIME);
+    if (!Object.hasOwn(TIMELINE_GROUP_LABELS, field)) return;
+    event.preventDefault();
+    if (!timelineGrouping.levels.includes(field)) applyTimelineGroups([...timelineGrouping.levels, field]);
+  });
   $("timeline-rows").addEventListener("click", event => {
     const group = event.target.closest("[data-timeline-group]");
     if (!group || Number(group.dataset.groupDepth) !== timelineGrouping.path.length) return;

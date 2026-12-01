@@ -3582,25 +3582,26 @@ function selectedIds() {
 
 /* Rows leave as a tab-separated table, the way the desktop copies them: a
    spreadsheet takes it directly. The header line is the analyst's choice. */
+function tabularCell(value) {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /[\t\n\r"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 async function copySelectedRows() {
   const ids = selectedIds();
   if (!ids.length) { say("Select a row first", true); return; }
   // As the desktop copies: the columns on screen, without the row number, one tab-separated
   // line per row, a cell quoted when it holds a tab, a quote or a line break.
   const shown = visibleColumns().filter((item) => item.index > 0);
-  const cell = (value) => {
-    const text = value === null || value === undefined ? "" : String(value);
-    return /[\t\n\r"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-  };
   const lines = [];
-  if (copyPrefs.headers) lines.push(shown.map((item) => cell(item.name)).join("\t"));
+  if (copyPrefs.headers) lines.push(shown.map((item) => tabularCell(item.name)).join("\t"));
   for (const id of ids) {
     let row = state.rows.find((item) => String(item[0]) === id);
     if (!row) continue;
     try { row = await completeRow(row); }
     catch (error) { say(error.message, true); return; }
     if (!row) return;
-    lines.push(shown.map((item) => cell(row[item.index])).join("\t"));
+    lines.push(shown.map((item) => tabularCell(row[item.index])).join("\t"));
   }
   try {
     await navigator.clipboard.writeText(lines.join("\n"));
@@ -3614,13 +3615,15 @@ function activeAnalysisPath() {
   return state.openCase && `/api/cases/${state.openCase.id}/analyses/${state.analysis}`;
 }
 
-async function postBookmark(path, rowId, note, mode) {
+async function postBookmark(path, rowId, note, mode, recordedPath) {
   const saved = await apiPost(`${path}/bookmark`, {
-    row_id: Number(rowId), note, mode,
+    row_id: Number(rowId), note, mode, recorded_path: recordedPath,
   });
-  if (path !== activeAnalysisPath()) return;
-  if (saved.bookmarked || saved.note) state.bookmarks.set(String(rowId), saved.note);
-  else state.bookmarks.delete(String(rowId));
+  if (path === activeAnalysisPath()) {
+    if (saved.bookmarked || saved.note) state.bookmarks.set(String(rowId), saved.note);
+    else state.bookmarks.delete(String(rowId));
+  }
+  return saved;
 }
 
 /* A selection belongs to the analysis in which the analyst made it, even if
@@ -3839,9 +3842,12 @@ function showCellJson() {
   const row = selectedRowValues();
   if (!row) { say("Select a row first", true); return; }
   const column = contextCell === null ? 0 : Number(contextCell);
-  const name = state.columns[column + 1] || `column ${column + 1}`;
+  showFullCell(state.columns[column + 1] || `column ${column + 1}`, row[column + 1]);
+}
+
+function showFullCell(name, value) {
   $("cell-modal-title").textContent = name;
-  $("cell-full").value = String(row[column + 1] ?? "");
+  $("cell-full").value = String(value ?? "");
   $("cell-modal").classList.add("show");
 }
 
@@ -6331,10 +6337,14 @@ async function openIocMatch(row, button = null) {
 /* ---------- timeline ---------- */
 
 const TIMELINE_COLORS = ["#2d9cdb", "#e6a23c", "#27ae82", "#bb6bd9", "#eb6577", "#56bfc4", "#9fa8da", "#b4a34a"];
+const TIMELINE_RECORD_COLUMNS = ["Date UTC", "Analysis", "Source row", "Summary", "Note"];
 const timelineState = { offset: 0, text: "", kind: "text", payload: null, dates: {},
                        row: null, source: null, rangeRecords: false,
                        window: null, history: [], hidden: new Set(), start: null, end: null, seq: 0,
-                       columnFilters: {}, sort: "date", descending: false, request: null, loading: false };
+                       columnFilters: {}, sort: "date", descending: false, request: null, loading: false,
+                       selectedEvent: null, selectedColumn: 3 };
+let timelineNoteDraft = null;
+let timelineBookmarkWrite = false;
 /* The window is a pair of bucket indices, the selection a pair of times: the chart
    can be zoomed without touching the rows, and a duration is the analyst's filter. */
 
@@ -6351,7 +6361,9 @@ function resetTimeline() {
     offset: 0, text: "", kind: "text", payload: null, dates: {},
     row: null, source: null, window: null, history: [], start: null, end: null, rangeRecords: false,
     columnFilters: {}, sort: "date", descending: false, request: null, loading: false,
+    selectedEvent: null, selectedColumn: 3,
   });
+  timelineNoteDraft = null;
   const detail = state.openCase;
   if (detail) {
     const saved = reviewSetting(`fireblade.timelineDates.${detail.id}`, {});
@@ -6696,9 +6708,11 @@ function renderTimeline(payload, preserveSelection = true) {
 
 function renderTimelineRows(payload, preserveSelection) {
   if (renderTimelineGrouped(payload)) return;
-  const selected = (preserveSelection && timelineState.row !== null) || payload.rows.some((row) =>
+  const selectedEvent = payload.rows.find((row) =>
     row[0] === timelineState.source && row[1] === timelineState.row);
-  if (!selected) { timelineState.row = null; timelineState.source = null; }
+  const selected = Boolean(selectedEvent || (preserveSelection && timelineState.selectedEvent));
+  if (selectedEvent) timelineState.selectedEvent = selectedEvent;
+  if (!selected) clearTimelineRecordSelection();
   const rowLabel = (rowId, sourceId) => {
     const source = payload.sources.find(item => item.id === sourceId);
     if (!source) return `Row ${rowId}`;
@@ -6727,20 +6741,30 @@ function renderTimelineRows(payload, preserveSelection) {
       <td class="rowid"><button type="button" class="timeline-row-link" data-grid-record
         aria-label="Show row ${rowId} in Analyses" title="Show this record in the Analyses grid">Row ${rowId} ↗</button></td>
       <td title="${escapeHtml(summary)}">${bookmarked ? "\u2605 " : ""}${escapeHtml(summary)}</td>
-      <td>${escapeHtml(note)}</td></tr>`;
+      <td>${escapeHtml(bookmarkNoteText(note))}</td></tr>`;
   }).join("");
   renderTimelineWindow(payload, markup, payload.rows.length, 5);
-  $("timeline-rows").querySelectorAll("tr[data-tl-row]").forEach((node) => {
-    node.addEventListener("click", () => {
+  $("timeline-rows").querySelectorAll("tr[data-tl-row]").forEach((node, index) => {
+    const select = (event) => {
       // One click selects the row, a double click opens it: the desktop's own
       // gesture, and "Open the source row" does the same on the selection.
       $("timeline-rows").querySelectorAll("tr.sel").forEach((row) => row.classList.remove("sel"));
       node.classList.add("sel");
       timelineState.row = Number(node.dataset.tlRow);
       timelineState.source = Number(node.dataset.tlSource);
+      timelineState.selectedEvent = payload.rows[index];
+      timelineState.selectedColumn = event.target.closest("td")?.cellIndex ?? 3;
       setTimelineRowActions(true);
       $("timeline-info-extra").textContent =
         rowLabel(timelineState.row, timelineState.source);
+    };
+    node.addEventListener("click", select);
+    node.addEventListener("contextmenu", event => {
+      if (!event.target.closest("td")) return;
+      event.preventDefault();
+      select(event);
+      const menu = openMenu("timeline-record");
+      if (menu) placePopup(menu, event.clientX, event.clientY);
     });
     node.querySelector("[data-grid-record]").onclick = () => {
       const analysis = payload.sources.find(item => item.id === Number(node.dataset.tlSource));
@@ -6921,6 +6945,11 @@ function setTimelineRowActions(enabled) {
   for (const action of ["timeline-open-row", "timeline-tag-row"]) {
     document.querySelector(`[data-act="${action}"]`).disabled = !enabled;
   }
+  $("timeline-record-actions").disabled = !enabled || timelineBookmarkWrite;
+}
+
+function clearTimelineRecordSelection() {
+  Object.assign(timelineState, { row: null, source: null, selectedEvent: null, selectedColumn: 3 });
 }
 
 function selectedTimelineRecord() {
@@ -6929,6 +6958,95 @@ function selectedTimelineRecord() {
   if (!caseId || !row) return null;
   const source = timelineState.payload?.sources.find(item => item.id === timelineState.source);
   return { caseId, row, analysis: source?.analysis_index ?? timelineState.source };
+}
+
+function selectedTimelineEvidence() {
+  const record = selectedTimelineRecord();
+  const data = timelineState.selectedEvent;
+  if (!record || !data || $("timeline-record-actions").disabled) return null;
+  const source = timelineState.payload.sources.find(item => item.id === timelineState.source);
+  const [, row, ns, , summary, rawNote, bookmarked, , , exactNs] = data;
+  const note = bookmarkNoteText(rawNote);
+  const sourceName = source?.name || "Analysis";
+  return {
+    ...record, sourceName, recordedPath: source?.recorded_path, note, bookmarked,
+    values: [ns === null ? "(undated)" : utcLabel(exactNs ?? ns), sourceName, row, summary, note],
+    column: timelineState.selectedColumn,
+  };
+}
+
+function updateTimelineEvidenceMenu(menu) {
+  const record = selectedTimelineEvidence();
+  const toggle = menu.querySelector('[data-act="timeline-bookmark-record"]');
+  toggle.textContent = record?.bookmarked ? "Remove bookmark" : "Bookmark row";
+  toggle.disabled = !record?.recordedPath;
+  const note = menu.querySelector('[data-act="timeline-bookmark-note"]');
+  note.textContent = record?.note ? "Edit bookmark note…" : "Add bookmark note…";
+  note.disabled = !record?.recordedPath;
+  menu.querySelector('[data-act="timeline-clear-note"]').hidden = !record?.note || !record.recordedPath;
+}
+
+async function copyTimelineEvidence(cellOnly) {
+  const record = selectedTimelineEvidence();
+  if (!record) return;
+  const lines = [record.values.map(tabularCell).join("\t")];
+  if (copyPrefs.headers) lines.unshift(TIMELINE_RECORD_COLUMNS.join("\t"));
+  try {
+    await navigator.clipboard.writeText(cellOnly ? String(record.values[record.column] ?? "") : lines.join("\n"));
+    say(cellOnly ? "Timeline cell copied" : "Timeline row copied");
+  } catch (_) {
+    say("The browser refused clipboard access", true);
+  }
+}
+
+function editTimelineBookmarkNote() {
+  timelineNoteDraft = selectedTimelineEvidence();
+  if (!timelineNoteDraft?.recordedPath) return;
+  $("timeline-note-source").textContent = $("timeline-info-extra").textContent;
+  $("timeline-note-text").value = timelineNoteDraft.note;
+  $("timeline-note-modal").classList.add("show");
+}
+
+async function writeTimelineBookmark(record, note, mode, action) {
+  if (!record?.recordedPath || timelineBookmarkWrite || state.openCase?.id !== record.caseId) return;
+  timelineBookmarkWrite = true;
+  $("timeline-record-actions").disabled = true;
+  const path = `/api/cases/${record.caseId}/analyses/${record.analysis}`;
+  try {
+    const saved = await postBookmark(path, record.row, note, mode, record.recordedPath);
+    if (state.openCase?.id !== record.caseId) return;
+    if (path === activeAnalysisPath()) await refreshBookmarksView();
+    const current = selectedTimelineRecord();
+    if (current?.row === record.row && current.analysis === record.analysis) {
+      const marked = saved.bookmarked ?? Boolean(saved.note);
+      const noteFilter = timelineState.columnFilters.note?.toLowerCase();
+      const bookmarkLevel = timelineGrouping.levels.indexOf("bookmark");
+      const group = timelineGrouping.path[bookmarkLevel];
+      if (($("timeline-bookmarks").checked && !marked) ||
+          (noteFilter && !saved.note.toLowerCase().includes(noteFilter)) ||
+          (group && group !== (marked ? "Bookmarked" : "Unmarked"))) {
+        clearTimelineRecordSelection();
+      } else {
+        timelineState.selectedEvent[5] = saved.note;
+        timelineState.selectedEvent[6] = marked;
+      }
+    }
+    if ($("timeline-body").offsetHeight) await loadTimeline(false);
+    if (state.openCase?.id === record.caseId) say(`Row ${record.row} ${action}`);
+  } catch (error) {
+    if (state.openCase?.id === record.caseId) say(error.message, true);
+  } finally {
+    timelineBookmarkWrite = false;
+    $("timeline-record-actions").disabled = document.querySelector('[data-act="timeline-open-row"]').disabled;
+  }
+}
+
+async function toggleTimelineBookmark() {
+  const record = selectedTimelineEvidence();
+  if (!record) return;
+  if (record.bookmarked && record.note && !window.confirm("Remove this bookmark and its attached note?")) return;
+  await writeTimelineBookmark(record, "", record.bookmarked ? undefined : "mark",
+    record.bookmarked ? "removed from bookmarks" : "bookmarked");
 }
 
 async function openSelectedTimelineRow() {
@@ -8781,14 +8899,16 @@ function updateBookmarkActions(menu) {
 function openMenu(name) {
   const cell = document.querySelector(`[data-menu="${name}"]`);
   const menu = document.querySelector(`.menu[data-for="${name}"]`);
-  if (!cell || !menu) return;
+  if (!cell || !menu || cell.disabled) return;
   closeMenus();
   if (name === "edit") updateBookmarkActions(menu);
+  if (name === "timeline-record") updateTimelineEvidenceMenu(menu);
   menu.classList.add("show");
   cell.classList.add("open");
   cell.setAttribute("aria-expanded", "true");
   const anchor = cell.getBoundingClientRect();
-  placePopup(menu, anchor.left, anchor.bottom);
+  const top = name === "timeline-record" ? anchor.top - menu.getBoundingClientRect().height : anchor.bottom;
+  placePopup(menu, anchor.left, top);
   return menu;
 }
 
@@ -9725,6 +9845,16 @@ function wire() {
   });
   $("timeline-body").addEventListener("scroll", scrollTimelineRows, { passive: true });
   installTimelineColumns();
+  $("timeline-note-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const record = timelineNoteDraft;
+    const note = $("timeline-note-text").value.trim();
+    if (!record || (!note && !record.bookmarked)) return;
+    timelineNoteDraft = null;
+    closeModals();
+    await writeTimelineBookmark(record, note, note ? undefined : "clear_note",
+      note ? "bookmark note saved" : "bookmark note cleared");
+  });
 
   $("prefs-date-pattern").addEventListener("change", (event) => {
     copyPrefs.pattern = event.target.value.slice(0, 120);
@@ -9784,6 +9914,23 @@ function wire() {
     const command = event.ctrlKey || event.metaKey;
     if (command) {
       const key = event.key.toLowerCase();
+      const onTimeline = !document.querySelector(".modal.show") &&
+        (event.target.closest?.("#timeline-view") || ($("tab-timeline").classList.contains("active") &&
+          !event.target.closest?.("#analysis-view")));
+      const editing = event.target.closest?.("input, textarea, select, [contenteditable]");
+      if (onTimeline && !editing && !event.shiftKey && key === "b" && event.altKey) {
+        event.preventDefault();
+        const record = selectedTimelineEvidence();
+        if (record && !record.bookmarked) writeTimelineBookmark(record, "", "mark", "bookmarked");
+        return;
+      }
+      if (onTimeline && !editing && !event.shiftKey && !event.altKey && key === "c") {
+        if (!String(window.getSelection()) && selectedTimelineEvidence()) {
+          event.preventDefault();
+          copyTimelineEvidence(false);
+        }
+        return;
+      }
       if (!event.shiftKey && !event.altKey && state.groups.length && ["m", "k"].includes(key)
           && (event.target.closest?.("#gridbody, #groupbar") || (event.target === document.body
             && $("tab-analyses").getAttribute("aria-selected") === "true" && !document.querySelector(".modal.show")))
@@ -10119,6 +10266,18 @@ async function act(name, node) {
     case "timeline-duration": await timelineDuration(); break;
     case "timeline-open-row": await openSelectedTimelineRow(); break;
     case "timeline-tag-row": await tagSelectedTimelineRow(); break;
+    case "timeline-bookmark-record": await toggleTimelineBookmark(); break;
+    case "timeline-bookmark-note": editTimelineBookmarkNote(); break;
+    case "timeline-clear-note":
+      await writeTimelineBookmark(selectedTimelineEvidence(), "", "clear_note", "bookmark note cleared");
+      break;
+    case "timeline-copy-row": await copyTimelineEvidence(false); break;
+    case "timeline-copy-cell": await copyTimelineEvidence(true); break;
+    case "timeline-show-cell": {
+      const record = selectedTimelineEvidence();
+      if (record) showFullCell(TIMELINE_RECORD_COLUMNS[record.column], record.values[record.column]);
+      break;
+    }
     case "tl-zoom-in": timelineZoom(0.6); break;
     case "tl-zoom-out": timelineZoom(1.8); break;
     case "tl-fit": timelineFit(); break;

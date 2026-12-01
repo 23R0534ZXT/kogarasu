@@ -693,6 +693,19 @@ class TimelineStore:
                 "SELECT min(time_ns),max(time_ns),count(*),count(time_ns) FROM events" + where, args
             ).fetchone()
 
+    def update_bookmarks(self, analysis_path, notes):
+        """Refresh indexed row bookmarks after the source analysis commits its changes."""
+        sources = [source["id"] for source in self.sources if source["path"] == analysis_path]
+        if not sources or not notes:
+            return
+        with self.lock:
+            self.db.execute(
+                "UPDATE events SET note=changed.note, bookmarked=changed.note IS NOT NULL "
+                "FROM (SELECT unnest(?::BIGINT[]) AS row_id, unnest(?::VARCHAR[]) AS note) changed "
+                "WHERE events.row_id=changed.row_id AND source IN (SELECT unnest(?::INTEGER[]))",
+                [list(notes), list(notes.values()), sources],
+            )
+
     def page(self, offset=0, *, sort="date", descending=False, **filters):
         where, args = self.where(**filters)
         order, order_args = self._order(sort, descending)

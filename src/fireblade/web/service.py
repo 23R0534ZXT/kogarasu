@@ -898,6 +898,8 @@ class Library:
             page = case.page(view, offset=0, limit=min(total, 2000)) if total else []
             for row in page:
                 case.bookmark(int(row[0]), text)
+        if page:
+            self._update_timeline_bookmarks(identifier, index, case, [int(row[0]) for row in page])
         return {"matched": total, "marked": min(total, 2000), "note": text}
 
     def _row_values(self, case, row_id: int) -> dict:
@@ -4508,15 +4510,17 @@ class Library:
             respect_filters=bool(respect_filters),
             progress=(lambda text: progress(text)) if progress else (lambda _text: None),
         )
-        indices = {
-            entry["path"]: entry["index"]
+        entries = {
+            entry["path"]: entry
             for entry in self._analyses(self.library.read(identifier))
             if entry["found"]
         }
-        store.host_sources = [
-            self._timeline_source(item, dates, indices.get(item["path"], item["id"]))
-            for item in store.sources
-        ]
+        store.host_sources = []
+        for item in store.sources:
+            entry = entries.get(item["path"], {})
+            source = self._timeline_source(item, dates, entry.get("index", item["id"]))
+            source["recorded_path"] = entry.get("recorded_path")
+            store.host_sources.append(source)
         store.display_labels = [
             source["name"] or str(source["id"]) for source in store.host_sources
         ]
@@ -7569,29 +7573,64 @@ class Library:
         column: int | None = None,
         *,
         mode: str | None = None,
+        recorded_path: str | None = None,
     ) -> dict:
         """Mark a row, clear its bookmark note, or write a row or cell note.
 
         In the note path an empty string removes the existing bookmark or cell note.
         """
-        case = self._case_for(identifier, index)
+        entry = None
+        if recorded_path is not None:
+            data = self.library.read(identifier)
+            entry = next((item for item in self._analyses(data) if item["index"] == index), None)
+            if not entry or not entry["found"] or entry["recorded_path"] != recorded_path:
+                raise ServiceError(
+                    "The source analysis changed. Refresh Timeline before editing this record."
+                )
+        case = self._case_for(identifier, index, entry)
         row_id = int(row_id)
         with case.lock:
             if mode is None:
                 clean = (note or "").strip()
                 case.bookmark(row_id, clean or None, None if column is None else int(column))
-                return {"row_id": row_id, "column": column, "note": clean}
-            if mode == "mark":
-                case.bookmark_many([row_id], mode="mark")
-            bookmarks = case.bookmarks([row_id])
-            if mode == "clear_note" and row_id in bookmarks:
-                case.bookmark_many([row_id], "", "replace")
-                bookmarks[row_id] = ""
-        return {
-            "row_id": row_id,
-            "note": bookmarks.get(row_id, ""),
-            "bookmarked": row_id in bookmarks,
-        }
+                result = {"row_id": row_id, "column": column, "note": clean}
+            else:
+                if mode == "mark":
+                    case.bookmark_many([row_id], mode="mark")
+                bookmarks = case.bookmarks([row_id])
+                if mode == "clear_note" and row_id in bookmarks:
+                    case.bookmark_many([row_id], "", "replace")
+                    bookmarks[row_id] = ""
+                result = {
+                    "row_id": row_id,
+                    "note": bookmarks.get(row_id, ""),
+                    "bookmarked": row_id in bookmarks,
+                }
+        if column is None:
+            self._update_timeline_bookmarks(identifier, index, case, [row_id])
+        return result
+
+    def _update_timeline_bookmarks(self, identifier, index, case, row_ids):
+        with self._timeline_lock:
+            stores = [
+                (key, store) for key, store in self._timelines.items() if key[0] == identifier
+            ]
+            if not stores:
+                return
+            # Read the committed state here so overlapping edits cannot refresh the cache out of order.
+            bookmarks = case.bookmarks(row_ids)
+            notes = {row_id: bookmarks.get(row_id) for row_id in row_ids}
+            for key, store in stores:
+                live = json.loads(key[-1]) if key[-1] else {}
+                # This view excluded unbookmarked rows at index time, so a mark can add a row.
+                if not (live.get("bookmarks_only") and str(live.get("index")) == str(index)):
+                    try:
+                        store.update_bookmarks(str(case.path), notes)
+                        continue
+                    except duckdb.Error:
+                        pass  # Rebuild an unavailable derived index on the next read.
+                self._timelines.pop(key, None)
+                store.close()
 
     def export_name(self, identifier: str, index: int, extension: str) -> str:
         """The file an export is saved as: the case and the analysis it holds, not ids."""

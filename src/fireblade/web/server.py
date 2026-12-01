@@ -1679,6 +1679,9 @@ def create_app(
         mode = (payload or {}).get("mode")
         if mode not in (None, "mark", "clear_note") or (mode and column not in (None, "")):
             raise HTTPException(status_code=400, detail="Invalid row bookmark action.")
+        recorded_path = (payload or {}).get("recorded_path")
+        if recorded_path is not None and not isinstance(recorded_path, str):
+            raise HTTPException(status_code=400, detail="The recorded analysis path must be text.")
         return library.bookmark(
             identifier,
             index,
@@ -1686,6 +1689,7 @@ def create_app(
             (payload or {}).get("note", ""),
             None if column in (None, "") else int(column),
             mode=mode,
+            recorded_path=recorded_path,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/columns")
