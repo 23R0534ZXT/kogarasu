@@ -1,3 +1,57 @@
+# Kogarasu 0.16.0 — Evidence review and client reporting
+
+[Download the Kogarasu Host demo (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.0/kogarasu-demo.mp4)
+
+## Arrange the workspace
+
+Open **View → Workspace…** to move or hide the artifact tree and row details, dock
+Timeline beside Analyses, and choose from 24 named light and dark themes. Resize
+the panels to give the grid or timeline more space. Scroll large grids vertically
+and horizontally, double-click a cell to read its full value, or right-click a
+header for sorting, grouping and pinning. Scan the analysis for empty columns
+and restore those columns from the Grid menu.
+
+## Follow events to the source
+
+Timeline picks an applicable timestamp for each record and shows the original time
+and the field it used. It handles split date and time fields, explicit UTC times
+and supported epoch formats. Choose the source time zone for timestamps that
+lack an offset. Click a chart bar to inspect the events in that interval, then
+open an event to select its source row in Analyses.
+
+Use the quick-mark column or **Tag this row…** to record observations. Customize
+mark colours and row highlighting, group by **Row tags** to see counts, and open
+tagged observations in the attack graph. Use **Source** beside a suggested field
+to inspect the supporting record. Original record references and source SHA-256
+fingerprints follow the evidence through grid layout changes and portable case
+transfers and appear in reports where available.
+
+## Import and organize collections
+
+In a family layout, use **Split** to open one family's contributing grids and
+**Reassemble** to bring them back together. The other artifact families keep
+their layout. Merged grids show original sources and record ranges.
+
+Import ZIP files directly, including nested archives protected with traditional
+ZIP encryption or AES. **Imports → Unlock archive** reopens the password prompt
+for a waiting job. The Imports view shows progress through collection, parsing
+and artifact-family merging.
+
+## Review reports and erasure certificates
+
+In **Case → Reports → Client report**, choose English or French, preview the
+report, and export HTML, Word or PDF. The report draws on the case intake,
+findings, tagged observations and their sources, declared scope and recorded
+actions. The Word export in **Investigation log** follows the active tag and
+false-positive filters.
+
+Mount private editable Word masters for investigation reports and destruction
+certificates. Word and PDF share the reviewed report content, and the Host image
+includes LibreOffice Writer for PDF rendering. Masked Word and PDF exports use a
+neutral layout to keep private template content out of the report. Case erasure
+shows progress through file removal and certificate generation, with the file
+journal, available hashes and supplied photos in the certificate annexes.
+
 # Kogarasu 0.15.6 — Disk explorer and CatScale imports
 
 ## Explore disk images
