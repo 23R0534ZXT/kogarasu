@@ -818,7 +818,10 @@ def _timeline_rows(page):
 
 def test_the_timeline_dates_every_row_of_the_analysis(page):
     _timeline(page)
-    assert "detected: Time" in page.inner_text("#timeline-view")
+    page.get_by_text("Source clocks", exact=True).click()
+    field = page.get_by_label("Date column for events.csv", exact=True)
+    assert field.is_visible()
+    assert field.locator("option:checked").text_content() == "detected: Time"
     assert _timeline_rows(page) > 0
     first = page.locator("#timeline-rows tr").first.inner_text()
     assert "2026-11-01" in first and "events.csv" in first
