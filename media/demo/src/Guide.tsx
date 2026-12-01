@@ -57,7 +57,7 @@ export function GuideCards() {
         </div>
         <div style={{height: 603, overflow: 'hidden'}}>
           <Img src={staticFile(shown)} style={{
-            display: 'block', width: '100%', height: '100%', objectFit: 'cover',
+            display: 'block', width: '100%', height: '100%', objectFit: shown.endsWith('.webp') ? 'contain' : 'cover',
             scale: repeated ? 1.14 : 1, transformOrigin: `${x}% ${y}%`,
           }} />
         </div>

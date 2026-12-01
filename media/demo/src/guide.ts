@@ -17,13 +17,13 @@ export const guide = [
     'Run the Host image with Docker and open localhost:8080. The case folder stays on your workstation.',
     'Use the health endpoint to confirm your running version. Download the example CSV to try your first case.',
   ]),
-  card('Get started', 'Pin a version or go offline', 'README / Operate the container', ['guide-case-history.png'], [
-    'Use the numbered image tag for repeatable deployments. Keep the case and plug-in volumes when upgrading.',
-    'Pull the image before disconnecting. Disable the optional update check when running offline.',
+  card('Get started', 'Host releases and legacy Desktop', 'README / Editions', ['guide-case-history.png'], [
+    'Pin the Host version and keep case volumes when upgrading. Pull the image first when running offline.',
+    'Windows Desktop maintenance ended with 0.7.9. Its source is still available to fork and develop.',
   ]),
-  card('Get started', 'Choose how cases are stored', 'Deployment / One container per case', ['handoff.png'], [
-    'Use the standalone Host for a local case library and searches across cases.',
-    'The optional driver launches one container and volume per case. It retains destruction certificates outside the case volume.',
+  card('Get started', 'Choose how cases are stored', 'Deployment / One container per case', ['handoff.png', 'guide-roadmap.webp'], [
+    'Use the local case library or the optional driver. The driver runs one container per case and retains certificates outside it.',
+    'The roadmap moves from Host reliability through a collaborative Server to an AI analyst assistant. Contributors are welcome.',
   ]),
   card('Get started', 'Open a case', 'Case / New case or Cases', ['handoff.png', 'grid.png'], [
     'Create a named case and select its environment. Browse, edit, open, close or archive cases in the library.',

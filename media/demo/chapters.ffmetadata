@@ -63,7 +63,7 @@ title=Run on your machine
 TIMEBASE=1/1000
 START=153000
 END=167000
-title=Pin a version or go offline
+title=Host releases and legacy Desktop
 [CHAPTER]
 TIMEBASE=1/1000
 START=167000
