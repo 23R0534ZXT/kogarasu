@@ -125,7 +125,8 @@ const keyboardShortcuts = (() => {
   function match(event) {
     const chord = combination(event);
     if (!chord || event.defaultPrevented || event.repeat || document.querySelector(".modal.show")) return "";
-    if (event.target.closest?.("input, textarea, select, [contenteditable=true]")) return "";
+    const editor = event.target.closest?.("input, textarea, select, [contenteditable=true]");
+    if (editor && editor.getClientRects().length) return "";
     return [...options.keys()].find(key => binding(key) === chord) || "";
   }
   return { binding, match, open, wire };

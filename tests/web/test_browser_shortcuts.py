@@ -69,3 +69,20 @@ def test_alt_bookmark_shortcut_marks_only_the_selected_timeline_row(page):
     expect(event).to_contain_text("★")
     page.click("#tab-analyses")
     expect(analysis_row.locator(".markcell .marked")).to_have_count(0)
+
+
+def test_command_shortcut_after_closing_the_focused_search(page):
+    page.keyboard.press("Control+f")
+    search = page.locator("#global-text")
+    search.wait_for()
+    search.focus()
+    # A compositor frame may not yet have moved keyboard targeting away from the closed input.
+    page.evaluate("""() => {
+      const field = document.activeElement;
+      const send = options => field.dispatchEvent(new KeyboardEvent('keydown', {
+        bubbles: true, cancelable: true, ...options
+      }));
+      send({key: 'Escape'});
+      send({key: 'k', ctrlKey: true});
+    }""")
+    page.locator("#palette-modal.show").wait_for(timeout=3000)
