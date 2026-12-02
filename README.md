@@ -135,14 +135,20 @@ and a common event clock. **Row details** shows the source file and reader. Righ
 analysis in **Artifacts** to list its source files and select one to narrow the grid.
 In a family layout, **Split** opens the contributing grids for that family. **Reassemble**
 returns them to one grid. Row marks and notes follow their source records across layouts.
+A family split reuses the existing timeline index. Choose the display time zone when
+creating a case. In Timeline, **Source clocks** shows the recorded value and how
+Kogarasu interprets it.
 
 - **Columns and scrolling.** Open **Grid preferences** to reorder, pin or hide columns and
-  save the layout for the artifact family. **Grid → Hide empty columns** checks every row.
-  **Show empty columns** restores the columns hidden by that scan. Use **Hidden columns**
+  save the layout for the artifact family. **Grid → Hide empty columns** checks the current
+  filtered group. Clearing the filter restores fields that contain values again.
+  **Show empty columns** turns the automatic hiding off. Use **Hidden columns**
   to restore individual fields. Scroll vertically through results or horizontally with a
   trackpad to see more columns. **Go to…** locates a result by position or event identifier.
   Double-click a cell to read its full value. Right-click a column header for sort, group
-  and pin commands, or a cell for its evidence and investigation commands.
+  and pin commands, or a cell to save its value as an indicator with a source reference.
+  **Case bookmarks** lists marked rows across all analyses. Double-click the note
+  beside a row's tag in Analyses or double-click the Note cell in Timeline to edit it.
 - **Grouping.** Drag column headers to the grouping bar or use **Group…** to set the
   levels. Each collapsed group displays its row count. The arrow beside a group
   focuses that branch, and **Parent group** returns to its parent. With a grouped
@@ -238,6 +244,10 @@ can browse accessible `$Extend` entries and preview or collect `$UsnJrnl:$J`.
 
 ## Document templates and local inference
 
+In **Cases → Case information**, record the analyst and describe what each archive contains.
+The receipt shows its original name, byte count and SHA-256 when recorded. New client
+reports include these details, which also travel with a portable case.
+
 Client report drafts include the case scope, findings, timeline, tagged observations,
 actions and evidence references. Use the report outline to move among sections and
 edit the text and tables. Drafts are stored with the case and reopened from the same
@@ -273,6 +283,8 @@ time literals. By default only the optional GitHub release
 check makes an outbound request. Disable it with `FIREBLADE_UPDATE_CHECK=off`.
 
 ## Qualification and scope
+
+The [0.16.2 qualification record](docs/validation/reports/0.16.2.md) describes the release tests and the defensive review.
 
 The [0.15.0 GUI qualification report](docs/validation/reports/20261127-host-0150/README.md) records the browser workflows exercised before the 0.15.1 rename.
 
