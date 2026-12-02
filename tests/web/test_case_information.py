@@ -51,3 +51,23 @@ def test_archive_receipt_annotations_survive_handoff_and_reject_stale_edits(tmp_
         )
         after = http.get(f"/api/cases/{copied['id']}/information").raise_for_status().json()
         assert after["analyst"] == "Alex" and after["archives"] == info["archives"]
+
+
+def test_repeated_archive_names_keep_the_original_name_and_separate_receipts(tmp_path):
+    with TestClient(create_app(tmp_path)) as http:
+        created = http.post("/api/cases", json={"name": "Repeat acquisition"}).json()
+        base = f"/api/cases/{created['id']}"
+        digests = []
+        for number in range(2):
+            payload = io.BytesIO()
+            with zipfile.ZipFile(payload, "w") as archive:
+                archive.writestr("records.csv", f"Host,Event\ntraining,event {number}\n")
+            content = payload.getvalue()
+            digests.append(hashlib.sha256(content).hexdigest())
+            http.post(
+                base + "/upload", files={"file": ("acquisition.zip", content)}
+            ).raise_for_status()
+        receipts = http.get(base + "/information").raise_for_status().json()["archives"]
+        assert [receipt["name"] for receipt in receipts] == ["acquisition.zip"] * 2
+        assert {receipt["sha256"] for receipt in receipts} == set(digests)
+        assert receipts[0]["key"] != receipts[1]["key"]

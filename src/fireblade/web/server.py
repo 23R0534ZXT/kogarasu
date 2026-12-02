@@ -9,7 +9,7 @@ import shutil
 import tempfile
 from contextlib import suppress
 from itertools import count
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -83,7 +83,8 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
 
     Overwriting an existing evidence file would change the bytes an earlier import
     recorded a hash for, so a second upload of the same name becomes `name-2.ext`.
-    The collection then sees a duplicate by hash and says so, which is the truth.
+    An archive with a repeated name gets its own evidence folder so its receipt preserves
+    the submitted name. The collection detects repeated content by hash.
 
     With a ``relative`` path — a folder sent from the browser — the tree is kept, because
     a collection is a tree: the readers look for `C/Windows/System32/...`, not for a pile
@@ -111,7 +112,9 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
                 status_code=409, detail="This collected file already exists."
             ) from exc
     else:
-        name = Path(file.filename or "evidence").name
+        from fireblade.core.archives import SUFFIXES
+
+        name = PureWindowsPath(file.filename or "evidence").name
         if not name or name in (".", ".."):
             raise HTTPException(status_code=400, detail="Invalid file name.")
         original = evidence / name
@@ -121,6 +124,12 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
                 stream = target.open("xb")
                 break
             except FileExistsError:
+                if original.name.lower().endswith(SUFFIXES):
+                    # Keep both the submitted archive name and multi-part suffix for the reader.
+                    location = Path(tempfile.mkdtemp(dir=evidence, prefix="upload-"))
+                    target = location / name
+                    stream = target.open("xb")
+                    break
                 continue
     try:
         with stream:
