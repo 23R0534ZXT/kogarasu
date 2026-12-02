@@ -7794,9 +7794,7 @@ class Library:
                         continue
                     value = row[cell_index]
                     if column in derived_dates and session["display_timezone"] != "UTC":
-                        value = case_time(
-                            value, session["display_timezone"], preserve_format=True
-                        )
+                        value = case_time(value, session["display_timezone"], preserve_format=True)
                     if date_format == "custom":
                         value = format_timestamp(value, date_pattern)
                     elif date_format in ("iso", "iso7"):

@@ -250,8 +250,8 @@ def test_actions_subtabs_can_be_selected_by_keyboard(page):
 def test_new_action_without_an_open_case_shows_a_case_prompt(page):
     command(page, "close-case")
     page.get_by_role("tab", name="Actions & tracking").click()
-    page.get_by_placeholder("New action — what has to be done?").fill("Review documentation")
-    page.get_by_role("button", name="New action…", exact=True).click()
+    page.get_by_role("textbox", name="New action title").fill("Review documentation")
+    page.get_by_role("button", name="Add action", exact=True).click()
 
     assert page.locator("#status").inner_text() == "Open a case first"
 
@@ -275,9 +275,9 @@ def test_investigation_log_commands_prompt_for_a_case(page):
 def test_actions_group_by_the_displayed_status_and_owner(page):
     page.get_by_role("tab", name="Actions & tracking").click()
     actions = page.get_by_role("tabpanel", name="Actions", exact=True)
-    actions.get_by_placeholder("New action — what has to be done?").fill("Review documentation")
+    actions.get_by_role("textbox", name="New action title").fill("Review documentation")
     actions.get_by_label("Action owner").select_option("client")
-    actions.get_by_role("button", name="New action…", exact=True).click()
+    actions.get_by_role("button", name="Add action", exact=True).click()
     actions.get_by_role("cell", name="Review documentation").wait_for()
     group = actions.get_by_role("button", name="Group…", exact=True)
 
