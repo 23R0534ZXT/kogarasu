@@ -134,7 +134,7 @@ jobs:
         run: |
           docker run -d --name fireblade-image -p 127.0.0.1:8080:8080 \
             -v "$PWD/artifacts/pack/Fireblade-Test-Pack-v1:/pack:ro" fireblade:ci
-          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 \
+          curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 \
             --max-time 5 --retry-max-time 70 \
             http://127.0.0.1:8080/health || { docker logs fireblade-image; exit 1; }
           curl -fsS -o "$RUNNER_TEMP/kogarasu-index.html" http://127.0.0.1:8080/
