@@ -85,33 +85,14 @@ jobs:
             artifacts/host-browser/
           retention-days: 14
 
-  images:
-    name: Images build and answer
+  driver:
+    name: Driver image starts
     runs-on: ubuntu-latest
     timeout-minutes: 45
     needs: checks
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build the case image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile
-          load: true
-          tags: fireblade:ci
-          cache-from: type=gha,scope=host
-      - name: The case image answers on /health
-        run: |
-          docker run -d --name fireblade-ci -p 127.0.0.1:8080:8080 fireblade:ci
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
-            sleep 2
-          done
-          docker logs fireblade-ci
-          exit 1
-      - name: The page is served
-        run: curl -fsS http://127.0.0.1:8080/ | grep -q "Kogarasu"
       - name: Build the driver image
         uses: docker/build-push-action@v6
         with:
@@ -149,6 +130,15 @@ jobs:
           load: true
           tags: fireblade:ci
           cache-from: type=gha,scope=host
+      - name: Start the case image and verify its health and home page
+        run: |
+          docker run -d --name fireblade-image -p 127.0.0.1:8080:8080 \
+            -v "$PWD/artifacts/pack/Fireblade-Test-Pack-v1:/pack:ro" fireblade:ci
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 2 \
+            --max-time 5 --retry-max-time 70 \
+            http://127.0.0.1:8080/health || { docker logs fireblade-image; exit 1; }
+          curl -fsS -o "$RUNNER_TEMP/kogarasu-index.html" http://127.0.0.1:8080/
+          grep -q "Kogarasu" "$RUNNER_TEMP/kogarasu-index.html"
       - name: Put the pack through the image and compare with what it is known to hold
         # Not blocking yet: the first runs on real artifacts calibrate the expectations that are
         # not pinned. The report says, check by check, what was measured; the import, the
@@ -162,9 +152,6 @@ jobs:
         run: |
           python -m pip install pytest httpx playwright
           python -m playwright install --with-deps chromium
-          docker run -d --name fireblade-image -p 127.0.0.1:8080:8080 \
-            -v "$PWD/artifacts/pack/Fireblade-Test-Pack-v1:/pack:ro" fireblade:ci
-          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health && break; sleep 2; done
           FIREBLADE_IMAGE_URL=http://127.0.0.1:8080 FIREBLADE_IMAGE_PACK=/pack \
           FIREBLADE_IMAGE_PACK_LOCAL="$PWD/artifacts/pack/Fireblade-Test-Pack-v1" \
             python -m pytest tests/image -q -p no:cacheprovider --confcutdir=tests/image
