@@ -156,6 +156,21 @@ def test_cursor_stays_in_its_case_and_area_and_bounds_large_reads(tmp_path):
         assert len({(i["record"], i["line"]) for i in leads}) == 100
 
 
+@pytest.mark.parametrize("body", [b"", b"null", b"{}"], ids=["omitted", "null", "empty-object"])
+def test_reopen_without_a_source_precondition(tmp_path, body):
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        case = create(client, "Legacy reopen")
+        ingest(client, case, tmp_path / "first.csv", ["Name"], [("first",)])
+        ingest(client, case, tmp_path / "second.csv", ["Name"], [("second",)])
+        client.delete(case + "/analyses/1").raise_for_status()
+        result = client.post(
+            case + "/closed/0/reopen", content=body, headers={"content-type": "application/json"}
+        ).raise_for_status()
+        assert result.json() == {"index": 1, "analyses": 2, "closed": 0}
+        rows = client.get(case + "/analyses/1/rows").raise_for_status().json()["rows"]
+        assert rows[0][1:] == ["second"]
+
+
 def test_original_row_survives_reorganization_close_and_reopen(tmp_path):
     with TestClient(create_app(tmp_path / "cases")) as client:
         case = create(client, "Working layout")
@@ -181,6 +196,8 @@ def test_original_row_survives_reorganization_close_and_reopen(tmp_path):
         closed = client.post(base + "/source", json=proof).raise_for_status().json()
         assert closed["analysis"] is None and isinstance(closed["closed_index"], int)
         endpoint = case + f"/closed/{closed['closed_index']}/reopen"
+        for invalid in ({"recorded_path": None}, {"recorded_path": 0}, {"wrong_key": "path"}):
+            assert client.post(endpoint, json=invalid).status_code == 400
         assert client.post(endpoint, json={"recorded_path": "wrong"}).status_code == 409
         client.post(endpoint, json={"recorded_path": closed["recorded_path"]}).raise_for_status()
         current = client.post(base + "/source", json=proof).raise_for_status().json()

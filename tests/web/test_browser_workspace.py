@@ -328,7 +328,11 @@ def test_a_closed_analysis_is_kept_in_the_case_and_opens_again(page, server):
     assert "Closed (kept in the case)" in page.inner_text("#tree")
     closed = page.locator("#tree .node.closed").first
     name = closed.inner_text().strip()
-    closed.click()
+    with page.expect_response(
+        lambda response: response.request.method == "POST" and response.url.endswith("/reopen")
+    ) as reopened:
+        closed.click()
+    assert reopened.value.ok, reopened.value.text()
     page.wait_for_function("document.getElementById('status').innerText.includes('opened again')")
     page.wait_for_function(
         "document.querySelectorAll('#tree .node.child:not(.closed)').length === 3"

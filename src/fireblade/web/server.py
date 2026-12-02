@@ -837,7 +837,7 @@ def create_app(
     @app.post("/api/cases/{identifier}/closed/{position}/reopen")
     def reopen_analysis(identifier: str, position: int, payload: dict | None = None):
         try:
-            if payload is not None and (
+            if payload and (
                 payload.keys() != {"recorded_path"} or not isinstance(payload["recorded_path"], str)
             ):
                 raise ValueError("Invalid source identity.")
