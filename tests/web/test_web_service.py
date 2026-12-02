@@ -8,6 +8,7 @@ import pytest
 from fireblade.core.engine import Case
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.core.models import AnalysisSnapshot, View
+from fireblade.core.sessions import read_session
 from fireblade.web.service import Library, ServiceError
 
 
@@ -170,6 +171,38 @@ def test_opening_one_source_does_not_resolve_other_analysis_files(case_with_anal
         assert (
             service.bookmark(identifier, 0, 1, "Saved", recorded_path=recorded)["note"] == "Saved"
         )
+    finally:
+        service.close()
+
+
+def test_open_handle_follows_session_saved_by_another_writer(case_with_analysis, tmp_path):
+    root, identifier = case_with_analysis
+    catalog = InvestigationLibrary(root)
+    metadata = catalog.read(identifier)
+    first, _ = read_session(catalog.session_path(metadata))
+    source = tmp_path / "replacement.csv"
+    source.write_text("Evidence\nReplacement record\n")
+    replacement = catalog.folder(identifier) / "replacement.duckdb"
+    db = Case(replacement)
+    try:
+        db.import_csv(source)
+        second = AnalysisSnapshot(str(replacement), dict(db.info), View(), b"")
+    finally:
+        db.close()
+
+    service = Library(root)
+    try:
+        assert service.rows(identifier, 0)["total"] == 3
+        metadata = catalog.save(identifier, [second], 0, [], None, metadata["revision"])
+        # The edit may arrive before the first page of the replacement source.
+        service.bookmark(identifier, 0, 1, "Replacement note", recorded_path=second.path)
+        page = service.rows(identifier, 0)
+        assert page["rows"] == [[1, "Replacement record"]]
+        assert page["row_bookmarks"] == {"1": "Replacement note"}
+        catalog.save(identifier, first, 0, [], None, metadata["revision"])
+        restored = service.rows(identifier, 0)
+        assert restored["total"] == 3
+        assert restored["row_bookmarks"] == {}
     finally:
         service.close()
 

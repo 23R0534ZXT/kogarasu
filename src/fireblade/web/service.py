@@ -1494,7 +1494,10 @@ class Library:
     def _grid_session(self, identifier, index):
         case_data = self.library.read(identifier)
         session = self.library.session_path(case_data)
-        fields = self._grid_session_fields(session).get(index, {}) if session else {}
+        try:
+            fields = self._grid_session_fields(session).get(index, {}) if session else {}
+        except FileNotFoundError:
+            fields = {}
         return {**fields, "display_timezone": case_data.get("display_timezone", "UTC")}
 
     @_case_operation
@@ -7195,9 +7198,8 @@ class Library:
             case.condition(expression)
         return {"expression": expression}
 
-    def _grid_entry(self, identifier, index):
+    def _grid_entry(self, identifier, fields):
         """Resolve only the requested source when opening a grid or committing its edit."""
-        fields = self._grid_session(identifier, index)
         if not fields:
             return None
         recorded = fields["recorded_path"]
@@ -7213,30 +7215,36 @@ class Library:
         """Guard a pending grid edit against a changed layout or a closed analysis."""
         entry = None
         if recorded_path is not None:
-            entry = self._grid_entry(identifier, index)
+            entry = self._grid_entry(identifier, self._grid_session(identifier, index))
             if not entry or not entry["found"] or entry["recorded_path"] != recorded_path:
                 raise ServiceError(
                     "The source analysis changed. Refresh the view before editing this record."
                 )
         return self._case_for(identifier, index, entry)
 
-    def _case_for(self, identifier: str, index: int, entry: dict | None = None) -> Case:
-        """The open analysis. A caller that walks every analysis already holds each `entry`:
-        passing it spares re-reading the whole session (and testing every file) per analysis."""
+    def _case_for(
+        self, identifier: str, index: int, entry: dict | None = None, *, fields=None
+    ) -> Case:
+        """Reuse a handle only for the source that the current session assigns to its index."""
+        if entry is None and fields is None:
+            fields = self._grid_session(identifier, index)
+        source = entry if entry is not None else fields
+        if not source:
+            raise ServiceError("This analysis does not exist in the case.")
         key = (identifier, index)
         with self._lock:
             existing = self._open.get(key)
-            if existing is not None:
+            if existing is not None and existing.review_recorded_path == source["recorded_path"]:
                 return existing
             if entry is None:
-                entry = self._grid_entry(identifier, index)
-                if entry is None:
-                    raise ServiceError("This analysis does not exist in the case.")
+                entry = self._grid_entry(identifier, fields)
             if not entry["found"]:
                 raise ServiceError(
                     "The analysis file is missing from the case "
                     f"(recorded path: {entry['recorded_path']})."
                 )
+            if existing is not None:
+                self._open.pop(key).close()
             path = Path(entry["path"])
             if len(self._open) >= self.MAX_OPEN:
                 # A different case may be rendering outside the service lock. Never
@@ -7259,6 +7267,7 @@ class Library:
             # same file, so one handle serves reads and writes.
             case = Case(path, settings=self._settings(), read_only=False)
             case.review_folder = self.library.folder(identifier)
+            case.review_recorded_path = entry["recorded_path"]
             case.review_timestamps = (entry.get("view") or {}).get("timestamp_columns") or []
             self._open[key] = case
             return case
@@ -7643,7 +7652,8 @@ class Library:
         branches: list[list[str | None]] | None = None,
         include_display: bool = False,
     ) -> dict:
-        case = self._case_for(identifier, index)
+        session = self._grid_session(identifier, index)
+        case = self._case_for(identifier, index, fields=session)
         view = self._view_from(
             case,
             search=search,
@@ -7664,7 +7674,6 @@ class Library:
             footer_mode=footer_mode,
             show_total=show_total,
         )
-        session = self._grid_session(identifier, index)
         timestamps = list(session.get("timestamps") or [])
         limit = max(1, min(int(limit), 1000))
         offset = max(0, int(offset))
