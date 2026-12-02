@@ -1059,6 +1059,45 @@ class Collection:
                     pending.append((source, entry))
         return self.open_archives(pending)
 
+    def _read_archive(self, source, where, label, budget, entry):
+        from fireblade.core import archives
+
+        before = source.stat()
+        if not entry.get("container"):
+            entry.update(evidence_times(source), size=before.st_size)
+        member_times = {}
+        try:
+            entry["sha256"] = sha256(source)
+            files, problems = archives.extract(
+                source,
+                where,
+                check_cancel,
+                budget=budget,
+                label=label,
+                request_password=self.request_archive_password,
+                member_times=member_times,
+            )
+            return files, problems, member_times
+        finally:
+            try:
+                after = source.stat()
+                unchanged = (
+                    os.path.samestat(before, after)
+                    and before.st_size == after.st_size
+                    and before.st_mtime_ns == after.st_mtime_ns
+                    and before.st_ctime_ns == after.st_ctime_ns
+                )
+            except OSError:
+                unchanged = False
+            if not unchanged:
+                entry.pop("size", None)
+                entry.pop("sha256", None)
+                # The extractor opens each member exclusively and records only newly written files.
+                for member in member_times:
+                    member.unlink(missing_ok=True)
+                check_cancel()
+                raise ValueError("The archive changed during import.")
+
     def open_archives(self, pending):
         """Every archive met — a zip, a tar, a compressed tar, in a folder or in another archive — is
         opened into the collection's work folder and its members join the inventory. An archive another
@@ -1109,18 +1148,8 @@ class Collection:
             where = self.output / "extracted" / f"{number:04d}"
             self.progress("Opening the archive: " + label)
             try:
-                if not entry.get("container"):
-                    entry.update(evidence_times(source))
-                entry["sha256"] = sha256(source)
-                member_times = {}
-                files, problems = archives.extract(
-                    source,
-                    where,
-                    check_cancel,
-                    budget=budget,
-                    label=label,
-                    request_password=self.request_archive_password,
-                    member_times=member_times,
+                files, problems, member_times = self._read_archive(
+                    source, where, label, budget, entry
                 )
             except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile) as exc:
                 entry.update(

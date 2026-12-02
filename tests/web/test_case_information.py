@@ -71,3 +71,38 @@ def test_repeated_archive_names_keep_the_original_name_and_separate_receipts(tmp
         assert [receipt["name"] for receipt in receipts] == ["acquisition.zip"] * 2
         assert {receipt["sha256"] for receipt in receipts} == set(digests)
         assert receipts[0]["key"] != receipts[1]["key"]
+
+
+def test_archive_changed_during_extraction_publishes_neither_members_nor_a_verified_receipt(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    from fireblade.core import archives
+    from fireblade.core.collection import Collection, ToolPack
+    from fireblade.web.case_information import _archives
+
+    incoming = tmp_path / "input"
+    incoming.mkdir()
+    (incoming / "retained.csv").write_text("Name,Result\nIndependent,Valid\n")
+    source = incoming / "acquisition.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("first.csv", "Machine,Value\nOriginal,1\n")
+
+    extract = archives.extract
+
+    def replacement(path, *args, **kwargs):
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("replacement.csv", "Machine,Value\nReplacement,Another record\n")
+        return extract(path, *args, **kwargs)
+
+    monkeypatch.setattr(archives, "extract", replacement)
+    folder = tmp_path / "case"
+    output = folder / "collections" / "import-example"
+    report = Collection(incoming, output, ToolPack(tmp_path / "tools")).parse()
+    record = next(item for item in report["files"] if Path(item["path"]).name == source.name)
+    assert record["status"] == "attention" and "changed" in record["reason"]
+    assert not list(output.rglob("replacement.csv"))
+    assert any(Path(item["source"]["path"]).name == "retained.csv" for item in report["documents"])
+    (receipt,) = _archives(folder)
+    assert receipt["name"] == source.name and not receipt["sha256"] and receipt["size"] is None
