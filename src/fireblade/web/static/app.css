@@ -191,6 +191,11 @@ thead th.sorted{background:var(--head-sorted)}
 .column-sort .sort:empty{display:none}
 .column-sort:focus-visible{outline:2px solid var(--accent-dark);outline-offset:1px}
 thead th .grip{position:absolute;right:0;top:0;width:4px;height:100%;cursor:col-resize}
+#imports-table th{padding-right:12px}
+.import-column-grip{position:absolute;inset:0 0 0 auto;width:10px;cursor:col-resize;touch-action:none;user-select:none}
+.import-column-grip::after{content:"";position:absolute;right:2px;top:20%;bottom:20%;border-right:2px dotted var(--header-sep)}
+.import-column-grip:is(:focus-visible,:hover)::after{border-right-color:var(--accent-dark)}
+.import-column-grip:focus-visible{outline:2px solid var(--accent-dark);outline-offset:-2px}
 .colfilter th{background:var(--header);height:24px;padding:2px 3px;border-right:1px solid var(--header-sep);border-bottom:1px solid var(--border);position:sticky;top:22px;z-index:2}
 .colfilter input{
   width:100%;height:19px;border:1px solid var(--border);background:var(--base);font-size:11px;

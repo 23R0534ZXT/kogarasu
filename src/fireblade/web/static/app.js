@@ -5637,6 +5637,54 @@ async function loadImports() {
 
 /* The imports table is the desktop's: one row per collected file, its status, the
    readers that ran, the reason when it did not, and where its output went. */
+function enableImportColumnResizing() {
+  const table = $("imports-table");
+  const headers = [...table.tHead.rows[0].cells];
+  const columns = [...table.querySelectorAll("col")];
+  const min = 48, max = 4096;
+  function widths() { return headers.map(header => header.getBoundingClientRect().width); }
+  function resize(sizes, index, width, grip) {
+    sizes[index] = Math.max(min, Math.min(max, Math.round(width)));
+    table.style.width = sizes.reduce((sum, size) => sum + size, 0) + "px";
+    columns.forEach((column, i) => { column.style.width = sizes[i] + "px"; });
+    grip.setAttribute("aria-valuenow", sizes[index]);
+  }
+
+  headers.forEach((header, index) => {
+    const grip = document.createElement("span");
+    grip.className = "import-column-grip";
+    grip.tabIndex = 0;
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-label", `Resize ${header.textContent}`);
+    grip.setAttribute("aria-orientation", "vertical");
+    grip.setAttribute("aria-valuemin", min);
+    grip.setAttribute("aria-valuemax", max);
+    grip.title = "Drag or use the left and right arrow keys";
+    header.append(grip);
+    const measure = () => grip.setAttribute("aria-valuenow", Math.round(header.getBoundingClientRect().width));
+    grip.addEventListener("focus", measure);
+    let drag;
+    grip.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      const sizes = widths();
+      drag = { startX: event.clientX, startWidth: sizes[index], sizes };
+      grip.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    grip.addEventListener("pointermove", event => {
+      if (drag) resize(drag.sizes, index, drag.startWidth + event.clientX - drag.startX, grip);
+    });
+    grip.addEventListener("lostpointercapture", () => { drag = null; });
+    grip.addEventListener("keydown", event => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const sizes = widths();
+      resize(sizes, index, sizes[index] + (event.key === "ArrowRight" ? 16 : -16), grip);
+    });
+  });
+}
+
 function importReadState(file) {
   if (file.ignored) return "parked";
   if (file.status === "companion") return "companion";
@@ -9190,6 +9238,7 @@ function wire() {
   document.querySelectorAll(".subtab[data-scope]").forEach((tab) => {
     tab.addEventListener("click", () => showRulesScope(tab.dataset.scope));
   });
+  enableImportColumnResizing();
   $("disk-start").addEventListener("click", startDiskAnalysis);
   $("disk-source").addEventListener("input", diskSourceEdited);
   $("disk-source").addEventListener("change", () => refreshDiskSpace());

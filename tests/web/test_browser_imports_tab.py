@@ -285,3 +285,25 @@ def test_several_files_are_ticked_and_read_with_one_reader(empty_page, server):
     page.select_option("#report-filter", "duplicate") if page.locator(
         "#retry-modal.show"
     ).count() else None
+
+
+def test_import_columns_resize_with_pointer_and_keyboard(page):
+    page.click("#tab-imports")
+    table = page.locator("#imports-view table").first
+    file_header = table.get_by_role("columnheader").nth(1)
+    grip = file_header.get_by_role("separator", name="Resize File")
+    assert grip.count() == 1
+    original = file_header.bounding_box()["width"]
+    handle = grip.bounding_box()
+    x, y = handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 95, y)
+    page.mouse.up()
+    wide = file_header.bounding_box()["width"]
+    assert wide >= original + 80
+    grip.focus()
+    page.keyboard.press("ArrowLeft")
+    assert file_header.bounding_box()["width"] < wide
+    page.fill("#imports-search", "events")
+    assert file_header.bounding_box()["width"] >= original + 60
