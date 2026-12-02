@@ -72,7 +72,13 @@ DIALOGS = {
     ),
     "Timeline": ("date", "timeline-note", "source-row"),
     "Findings": ("alert-evidence", "detrules", "graph-node", "pivot"),
-    "Actions & tracking": ("action", "tracking", "hypotheses", "artifact-review"),
+    "Actions & tracking": (
+        "action",
+        "tracking",
+        "hypotheses",
+        "artifact-review",
+        "checklist-evidence",
+    ),
     "Reports & exports": ("incident", "report", "report-drafts", "draft-create", "draft-export"),
     "Workspace & help": ("settings", "help", "palette", "shortcuts", "messages", "compat", "about"),
 }

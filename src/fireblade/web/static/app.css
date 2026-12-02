@@ -1142,6 +1142,27 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .artifact-check {display:flex;align-items:baseline;justify-content:space-between;gap:6px;border-top:1px solid var(--grid-line);padding:3px 0;}
 .artifact-check button {font:inherit;text-align:start;padding:2px 0;color:var(--link);background:none;border:0;cursor:pointer;}
 .artifact-check button:hover {text-decoration:underline;}
+.checklist-evidence-areas {padding:4px 10px 8px;}
+.checklist-evidence-areas h3,.checklist-evidence-dialog h4 {margin:0 0 6px;font-size:13px;}
+#checklist-evidence-areas {display:flex;flex-wrap:wrap;gap:4px 6px;}
+.checklist-evidence-dialog {height:min(610px,calc(100dvh - 16px));}
+.checklist-evidence-dialog .body {overflow-wrap:anywhere;}
+.checklist-evidence-dialog .row {flex-wrap:wrap;}
+.checklist-evidence-dialog select {max-width:100%;}
+.checklist-evidence-dialog p {margin:0;}
+#checklist-evidence-notes {margin:0;padding-inline-start:18px;}
+#checklist-evidence-notes:empty,#checklist-evidence-status:empty {display:none;}
+.checklist-evidence-dialog section {border-block-start:1px solid var(--border-soft);padding-block-start:10px;}
+.checklist-evidence-dialog article {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px;padding:7px 0;}
+.checklist-evidence-dialog article + article {border-block-start:1px solid var(--grid-line);}
+.checklist-evidence-dialog article h5 {margin:0;font:inherit;font-weight:650;}
+.checklist-evidence-dialog article .btn {grid-column:2;grid-row:1/4;}
+.checklist-evidence-dialog article p {grid-column:1;}
+.checklist-evidence-dialog .foot {flex-wrap:wrap;}
+@media (max-width:520px) {
+  .checklist-evidence-dialog article {grid-template-columns:minmax(0,1fr);}
+  .checklist-evidence-dialog article .btn {grid-column:1;grid-row:auto;justify-self:start;margin-block-start:4px;}
+}
 .review-state {white-space:nowrap;color:var(--muted);font-size:11px;}
 .review-state[data-state=reviewed],.review-state[data-state=in_progress] {color:var(--accent-dark);font-weight:650;}
 #artifact-review-prompt {line-height:1.55;margin:5px 0 12px;}

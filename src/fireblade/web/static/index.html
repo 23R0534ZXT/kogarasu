@@ -658,6 +658,11 @@
             <summary><strong>Artifact investigation checklist</strong>
               <span id="artifact-check-count"></span><progress id="artifact-check-progress" aria-label="Artifact review progress" value="0" max="1"></progress>
             </summary>
+            <section class="checklist-evidence-areas" aria-labelledby="checklist-evidence-heading">
+              <h3 id="checklist-evidence-heading">Evidence by investigation area</h3>
+              <div id="checklist-evidence-areas"></div>
+              <span class="note" role="status" id="checklist-areas-status"></span>
+            </section>
             <div class="checklist-tools">
               <label>Platform <select id="checklist-platform"><option value="">All platforms</option><option>Windows</option><option>Linux</option><option>Case</option></select></label>
               <span id="checklist-case"></span>
@@ -1241,6 +1246,7 @@
   <div class="dialog" style="--dialog-width:760px">
     <h3 id="source-row-title">The source line</h3>
     <div class="body">
+      <p class="note" role="status" id="source-row-status" hidden></p>
       <div class="columns-list" id="source-row-list" style="max-height:360px"></div>
     </div>
     <div class="foot">
@@ -2170,6 +2176,34 @@
   </div>
 </div>
 
+<div class="modal" id="checklist-evidence-modal">
+  <div class="dialog checklist-evidence-dialog" style="--dialog-width:736px">
+    <h3 id="checklist-evidence-title">Case evidence</h3>
+    <div class="body">
+      <div class="row"><label for="checklist-evidence-area">Investigation area</label>
+        <select id="checklist-evidence-area" data-initial-focus></select></div>
+      <p class="note" id="checklist-evidence-description"></p>
+      <p role="status" id="checklist-evidence-status"></p>
+      <ul class="note" id="checklist-evidence-notes" aria-label="Coverage notes"></ul>
+      <section role="region" aria-labelledby="checklist-findings-title">
+        <h4 id="checklist-findings-title">Tactic-tagged findings</h4>
+        <div id="checklist-evidence-findings"></div>
+        <p class="note" id="checklist-findings-empty"></p>
+      </section>
+      <section role="region" aria-labelledby="checklist-candidates-title">
+        <h4 id="checklist-candidates-title">Candidate artifact records</h4>
+        <div id="checklist-evidence-candidates"></div>
+        <p class="note" id="checklist-candidates-empty"></p>
+      </section>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="checklist-evidence-more" hidden>Load more results</button>
+      <button type="button" class="btn" id="checklist-evidence-refresh">Refresh results</button>
+      <button type="button" class="btn" data-act="settings-close">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="artifact-review-modal">
   <div class="dialog" style="--dialog-width:520px">
     <h3 id="artifact-review-title">Artifact review</h3>
@@ -2694,6 +2728,7 @@
 <script src="static/analyst-graphs.js"></script>
 <script src="static/process-lineage.js"></script>
 <script src="static/alert-evidence.js"></script>
+<script src="static/checklist-evidence.js"></script>
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>
 <script src="static/report-drafts.js"></script>

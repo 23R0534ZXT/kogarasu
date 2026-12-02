@@ -186,6 +186,9 @@
     if (!state.openCase && (tab || command)) {
       return {label: "Open case library", open() { leaveForAction(); showTab("cases"); document.getElementById("tab-cases").focus(); }};
     }
+    if (command === "checklist-evidence") {
+      return {label: "Open evidence by investigation area", open() { leaveForAction(); checklistEvidence.openChecklist(); }};
+    }
     if (["analyst", "tagged", "correlations"].includes(command)) {
       return {label: `Open ${feature.name}`, open() {
         leaveForAction();

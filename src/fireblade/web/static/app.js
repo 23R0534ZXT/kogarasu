@@ -5913,6 +5913,10 @@ const workspaceState = { entities: [], indicators: [], checklist: [], selected: 
 function resetWorkspace() {
   resetDiskExplorer();
   resetTracking();
+  checklistEvidence.reset();
+  $("source-row-modal").classList.remove("show");
+  $("source-row-list").replaceChildren();
+  $("source-row-grid").onclick = $("copy-evidence-link").onclick = null;
   Object.assign(actionState, { items: [], shown: [], selected: null, columns: [], scope: null,
     failedCases: 0, revision: actionState.revision + 1 });
   Object.assign(workspaceState, { entities: [], indicators: [], checklist: [], selected: null });
@@ -6819,7 +6823,7 @@ async function applyTimelineDates(event) {
 }
 
 /* One timeline entry, opened in its own analysis: the value the evidence holds. */
-async function openSourceRow(index, rowId, copy = false, fields = [], resolved = null) {
+async function openSourceRow(index, rowId, copy = false, fields = [], resolved = null, reopen = null) {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
   const request = ++sourceRowRequest;
@@ -6828,6 +6832,9 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
   $("source-row-title").textContent = "The source line";
   $("source-row-grid").disabled = true;
   $("source-row-grid").onclick = null;
+  $("source-row-grid").textContent = "Show in Analyses";
+  $("source-row-status").hidden = !reopen;
+  $("source-row-status").textContent = reopen ? "This analysis is closed. Its source is kept in the case." : "";
   $("copy-evidence-link").disabled = true;
   $("copy-evidence-link").onclick = null;
   $("evidence-link-value").hidden = true;
@@ -6838,13 +6845,23 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
     const payload = resolved || await api(
       `/api/cases/${caseId}/timeline/row/${index}/${rowId}`);
     if (!current()) return;
-    $("source-row-title").textContent = `${payload.label} — row ${payload.row_id}`;
-    $("source-row-grid").disabled = index == null;
-    $("source-row-grid").onclick = () => {
+    const location = reopen ? `line ${payload.reference.line}` : `row ${payload.row_id}`;
+    $("source-row-title").textContent = `${payload.label} — ${location}`;
+    const showGrid = $("source-row-grid");
+    showGrid.disabled = index == null && !reopen;
+    if (reopen) showGrid.textContent = "Reopen source in Analyses";
+    const show = () => {
+      if (reopen) {
+        const active = () => state.openCase?.id === caseId && showGrid.onclick === show &&
+          $("source-row-modal").classList.contains("show");
+        if (active()) reopen(active);
+        return;
+      }
       if (!current()) return;
       closeModals();
       openGridRecord(index, rowId);
     };
+    showGrid.onclick = show;
     $("source-row-list").reviewDateContext = payload;
     if (payload.reference) {
       $("copy-evidence-link").disabled = false;
@@ -7409,10 +7426,11 @@ async function tagSelectedTimelineRow() {
   }
 }
 
-async function openGridRecord(index, rowId, origin = "Timeline") {
+async function openGridRecord(index, rowId, origin = "Timeline", verified = null) {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
-  const current = () => state.openCase?.id === caseId && state.analysis === index;
+  const current = () => state.openCase?.id === caseId && state.analysis === index &&
+    (!verified || verified.current());
   showTab("analyses");
   if (state.analysis !== index) {
     state.analysis = index;
@@ -7424,13 +7442,13 @@ async function openGridRecord(index, rowId, origin = "Timeline") {
   try {
     let cleared = false;
     try {
-      if (!await loadRows(false, true, false, { source_row: rowId })) return;
+      if (!await loadRows(false, true, false, { source_row: rowId }, verified)) return;
     } catch (error) {
       if (!current() || !error.message.includes("No matching event in the current view")) throw error;
       rememberReviewPlace();
       resetAnalysisQuery();
       cleared = true;
-      if (!await loadRows(false, true, false, { source_row: rowId })) return;
+      if (!await loadRows(false, true, false, { source_row: rowId }, verified)) return;
     }
     const target = $("body").querySelector(`tr[data-row="${rowId}"]`);
     if (!current() || !target) return;
@@ -7441,6 +7459,7 @@ async function openGridRecord(index, rowId, origin = "Timeline") {
     say(`${origin} → ${currentAnalysis()?.label} · row ${rowId}${cleared ? " · filters cleared to reveal this record" : ""}`);
     return target;
   } catch (error) {
+    if (verified && current()) throw error;
     if (current()) say(error.message, true);
   }
 }
@@ -7968,7 +7987,7 @@ function stopQuery() {
   commandResult("Query stopped");
 }
 
-async function loadRows(reset, preserveSelection = false, viewport = null, locate = null) {
+async function loadRows(reset, preserveSelection = false, viewport = null, locate = null, verified = null) {
   if (!state.openCase) return;
   if (reset) {
     state.offset = 0;
@@ -7995,6 +8014,14 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       revision = annotationRevision;
       payload = await readGridPage(controller.signal, locate, viewport?.offset, needsLayout);
       if (controller.signal.aborted || gridSourceKey() !== source) return false;
+      if (verified) {
+        if (!verified.current()) return false;
+        if (payload.recorded_path !== verified.recordedPath) {
+          throw new Error("The source grid changed. Refresh the investigation area.");
+        }
+        await verified.confirm(controller.signal);
+        if (controller.signal.aborted || gridSourceKey() !== source || !verified.current()) return false;
+      }
     } while (revision !== annotationRevision);
     if (locate) {
       state.path = payload.path;
@@ -9348,6 +9375,7 @@ function wire() {
   wireExportTemplates();
   wireReportDrafts();
   alertEvidence.wire();
+  checklistEvidence.wire();
   wireDialogAccessibility();
   keyboardShortcuts.wire();
   window.addEventListener("resize", syncArtifacts);
