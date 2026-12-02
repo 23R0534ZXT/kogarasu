@@ -33,6 +33,14 @@ The one outbound request the Host makes is the check for a newer release
 Software erasure is not a physical guarantee on SSDs, copy-on-write or journaled file systems; the
 certificate states the method that was used, and `docs/host/STATUS.md` says what that means.
 
+## E01 resource limits
+
+The image reader verifies the EWF segment sequence and total chunk count. Dissect decompresses
+E01 metadata and data chunks internally. The application does not enforce an independent limit on
+the memory used to decode each one. Qualification with known images establishes the read-only
+behavior and integrity of those fixtures. The peak memory required by an arbitrary E01 remains
+unverified.
+
 ## Supply chain
 
 The readers are pinned by version and fetched by hash from `config/forensic-toolchain.json`;
