@@ -1,0 +1,13 @@
+# GitHub Pages presentation
+
+From a checkout, export the public page with Python 3.11 or later.
+
+```sh
+python -m scripts.presentation.site /path/to/gh-pages
+```
+
+The exporter writes `index.html`, `features.json` and `site-assets/`. Keep the published walkthrough in `demo/` alongside them. All site assets and fonts load from the project directory.
+
+The feature directory in Help and on GitHub Pages uses `src/fireblade/web/feature_catalog.py`. It reads the shipped Host menus, workspace controls, dialogs and built-in profile names. Edit `src/fireblade/web/static/feature-guide.json` for alternative names, contextual capabilities and navigation guidance. Local case contents and installed plugins are private to the workstation.
+
+The exporter selects real workspace screenshots from `media/demo/public/`. Font licenses ship alongside the fonts in `site-assets/`.

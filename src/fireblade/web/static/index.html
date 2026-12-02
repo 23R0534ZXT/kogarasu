@@ -7,6 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kogarasu</title>
 <link rel="stylesheet" href="static/app.css">
+<link rel="stylesheet" href="static/feature-directory.css">
 <link rel="stylesheet" href="static/graph-correlations.css">
 <link rel="stylesheet" href="static/analyst-graphs.css">
 <link rel="stylesheet" href="static/process-lineage.css">
@@ -140,6 +141,12 @@
     </div>
 
     <div class="menu" data-for="help">
+      <form id="feature-menu-form" role="search">
+        <input type="search" class="search" aria-label="Search all features" placeholder="Search all features…" autocomplete="off">
+        <button type="submit" class="btn">Search</button>
+      </form>
+      <button type="button" class="item" data-act="feature-directory">Browse all features…</button>
+      <div class="sep"></div>
       <div class="item" data-act="palette">Commands…<span class="key">Ctrl+K</span></div>
       <div class="item" data-act="shortcuts">Keyboard shortcuts…</div>
       <div class="sep"></div>
@@ -2681,6 +2688,7 @@
 <script src="static/shortcuts.js"></script>
 <script src="static/case-time.js"></script>
 <script src="static/app.js"></script>
+<script src="static/feature-directory.js"></script>
 <script src="static/graph-correlations.js"></script>
 <script src="static/case-information.js"></script>
 <script src="static/analyst-graphs.js"></script>

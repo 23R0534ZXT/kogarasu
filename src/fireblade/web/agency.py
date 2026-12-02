@@ -38,7 +38,7 @@ from starlette.background import BackgroundTask
 from fireblade.core.case_destruction import destroy_case, outside_entries
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.core.timestamps import case_time
-from fireblade.web import english, erasure_jobs
+from fireblade.web import english, erasure_jobs, feature_catalog
 from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.updates import HOST_IMAGE, Checker
 
@@ -726,6 +726,7 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
         '<link rel="icon" href="/static/favicon-32.png" type="image/png" sizes="32x32">'
         '<link rel="icon" href="/static/favicon-64.png" type="image/png" sizes="64x64">'
         '<link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/driver.css">'
+        '<link rel="stylesheet" href="/static/feature-directory.css">'
         '</head><body><main class="driver-library">'
         '<header class="topline"><span class="brand">'
         '<img src="/static/kogarasu-mark.png" width="22" height="22" alt="">'
@@ -735,7 +736,10 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
         '<label>Display time zone <input class="search" name="display_timezone" value="UTC" list="case-zones" required></label>'
         f'<datalist id="case-zones">{zones}</datalist>'
         '<button class="btn" type="submit">Create case</button></form>'
-        '<a class="btn" href="/">Refresh</a></header>'
+        '<a class="btn" href="/">Refresh</a>'
+        '<form id="feature-menu-form" class="rowform" role="search">'
+        '<input type="search" class="search" aria-label="Search all features" placeholder="Search all features…">'
+        '<button class="btn" type="submit">Help</button></form></header>'
         '<div class="library-heading"><h1>Case library</h1><span>'
         + str(len(rows))
         + (" case" if len(rows) == 1 else " cases")
@@ -759,7 +763,7 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
         '</main><dialog id="driver-erasure" aria-labelledby="erase-title" oncancel="if(this.querySelector(\'button\').disabled)event.preventDefault()">'
         '<h2 id="erase-title">Erasing case</h2><progress max="100" value="0"></progress>'
         '<output aria-live="polite"></output><button type="button" class="btn">Close</button>'
-        '</dialog><script src="/static/erasure.js"></script></body></html>'
+        '</dialog><script src="/static/erasure.js"></script><script src="/static/feature-directory.js"></script></body></html>'
     )
 
 
@@ -811,6 +815,7 @@ def create_app(
     app.add_middleware(BrowserOrigin)
     app.state.agency = agency
     erasure_jobs.register(app, agency.destroy, driver=True)
+    feature_catalog.register(app)
     if STATIC.is_dir():
         # The driver ships the client's stylesheet: one palette, carried from the desktop.
         app.mount("/static", StaticFiles(directory=STATIC), name="static")

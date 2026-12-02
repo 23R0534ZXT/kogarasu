@@ -367,3 +367,13 @@ def test_prefixed_erasure_progress_outlives_the_volume(driver, tmp_path):
         assert any("certificate" in step.lower() for step in status["log"])
         assert Path(status["result"]["certificate"]).is_file()
         assert not driver.volumes.has(identifier)
+
+
+def test_empty_driver_library_can_search_workspace_features(tmp_path, driver):
+    from fastapi.testclient import TestClient
+
+    app = agency.create_app(tmp_path / "volumes", tmp_path / "certificates", agency=driver)
+    with TestClient(app) as client:
+        assert 'aria-label="Search all features"' in client.get("/").text
+        features = client.get("/api/features").json()["features"]
+        assert any(item["name"] == "Case bookmarks" for item in features)

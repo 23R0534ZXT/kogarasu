@@ -9317,6 +9317,10 @@ function wire() {
       event.preventDefault();
       const menu = openMenu(node.dataset.menu);
       if (!menu) return;
+      if (node.dataset.menu === "help" && event.key !== "ArrowUp") {
+        menu.querySelector('input[type="search"]').focus();
+        return;
+      }
       const items = menuItems(menu);
       const selected = items.find(item => item.getAttribute("aria-current") === "true");
       (selected || items.at(event.key === "ArrowUp" ? -1 : 0))?.focus();
@@ -10795,6 +10799,7 @@ async function act(name, node) {
     case "summaries": openSummaries(); break;
     case "sort-priority": openSortPriority(); break;
     case "palette": openPalette(); break;
+    case "feature-directory": window.featureHelp.open(); break;
     case "shortcuts": keyboardShortcuts.open(); break;
     case "messages": openMessages(); break;
     case "open-analyses": await openAnalysesDialog(); break;

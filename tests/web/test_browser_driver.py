@@ -312,3 +312,22 @@ def test_driver_rejects_case_lifecycle_requests_that_belong_in_a_library(driver,
     response = httpx.post(f"{base}/case/{identifier}{path}", **body)
     assert response.status_code == 409, response.text
     assert [item["id"] for item in live.cases()["cases"]] == [identifier]
+
+
+def test_feature_help_in_the_library_and_under_its_case_prefix(page, driver):
+    base, _, identifier, _ = driver
+    page.goto(base)
+    query = page.get_by_role("searchbox", name="Search all features")
+    query.fill("empreinte")
+    query.press("Enter")
+    dialog = page.get_by_role("dialog", name="Feature directory")
+    expect(dialog.get_by_role("heading", name="Provenance and SHA-256", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(query).to_be_focused()
+    page.goto(f"{base}/case/{identifier}/")
+    page.get_by_role("button", name="Help", exact=True).click()
+    page.get_by_role("searchbox", name="Search all features").fill("signet")
+    with page.expect_response(f"{base}/case/{identifier}/api/features") as response:
+        page.get_by_role("searchbox", name="Search all features").press("Enter")
+    assert response.value.ok
+    expect(dialog.get_by_role("heading", name="Case bookmarks", exact=True)).to_be_visible()
