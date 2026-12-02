@@ -265,3 +265,14 @@
   .correlation-relation { grid-template-columns: minmax(40px, 1fr) minmax(66px, 1fr) minmax(40px, 1fr) auto; }
   .correlation-link { font-size: 10px; }
 }
+
+.correlation-proof .correlation-next { margin-block:8px; padding-inline-start:8px; border-inline-start:2px solid var(--border); color:var(--text); }
+.correlation-fields { margin:5px 0; font-size:11px; }
+.correlation-fields summary { cursor:pointer; color:var(--accent-dark); }
+.correlation-fields dl { display:grid; grid-template-columns:auto 1fr; gap:3px 7px; }
+.correlation-fields dt { color:var(--muted); }
+.correlation-fields dd { margin:0; overflow-wrap:anywhere; }
+.correlation-relation .correlation-entity { border-color:transparent; background:transparent; }
+.correlation-relation .correlation-entity:is(:hover,[aria-pressed="true"]) { border-color:var(--accent); color:var(--text); }
+
+#correlation-start { align-self:flex-start; margin:8px 0; }

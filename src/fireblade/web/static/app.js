@@ -1806,7 +1806,7 @@ async function apiPost(path, body, signal) {
   const response = await fetch(url(path), { method: "POST", headers: { "Content-Type": "application/json" },
                                        body: JSON.stringify(body), signal });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.detail || response.statusText);
+  if (!response.ok) throw Object.assign(new Error(payload.detail || response.statusText), { status: response.status });
   return payload;
 }
 
@@ -3954,9 +3954,16 @@ async function buildGraph() {
   const correlations = scope === "correlations";
   $("graph-view").dataset.graphScope = scope;
   $("correlation-workspace").hidden = !correlations;
+  $("analyst-workspace").hidden = scope !== "analyst";
+  if (scope === "analyst") {
+    $("graph-heading").textContent = "My graphs";
+    $("graph-description").textContent = "Map your interpretation of the case. Drag nodes or move a focused node with the arrow keys.";
+    await analystGraphs.open();
+    return;
+  }
   if (correlations) {
     $("graph-heading").textContent = "Evidence correlations";
-    $("graph-description").textContent = "Explore links across recorded evidence and open the source rows behind each relationship.";
+    $("graph-description").textContent = "Choose a relationship to see which source rows support it. Use Entities to narrow the list.";
     await correlationGraph.load();
     return;
   }
@@ -4150,6 +4157,8 @@ function resetGraph() {
   graphSelection = null;
   graphTaggedOffset = 0;
   correlationGraph.reset();
+  analystGraphs.reset();
+  $("analyst-workspace").hidden = true;
   $("graph-view").dataset.graphScope = "attack";
   $("correlation-workspace").hidden = true;
   $("graph-scope").value = "attack";

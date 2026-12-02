@@ -284,6 +284,11 @@ def _observation(event, reading):
         if value and len(value) <= 4096
     ]
     host = _host(values)
+    record["fields"] = {
+        name: value[:300]
+        for name, value in reading.values.items()
+        if value and row_tags.normalized(name) in STRUCTURED_FIELDS
+    }
     record.update(
         analysis=reading.analysis, row=reading.row, record=origin["record"], line=origin["line"]
     )

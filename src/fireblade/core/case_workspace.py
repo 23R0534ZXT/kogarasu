@@ -151,6 +151,64 @@ def hypothesis_fields(payload):
     }
 
 
+def diagram_fields(payload):
+    """Normalize an authored diagram; references point to original rows across case layouts."""
+    name = _text(payload.get("name"), "Graph name", 120)
+    nodes, edges = payload.get("nodes"), payload.get("edges")
+    if not isinstance(nodes, list) or len(nodes) > 250:
+        raise ValueError("A diagram can have up to 250 nodes.")
+    if not isinstance(edges, list) or len(edges) > 500:
+        raise ValueError("A diagram can have up to 500 connections.")
+    points, links, keys, pairs = [], [], set(), set()
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise ValueError("Invalid diagram node.")
+        key = _key(node)
+        if key in keys:
+            raise ValueError("Duplicate diagram node.")
+        keys.add(key)
+        point = {"id": key, "label": _text(node.get("label"), "Node name", 200)}
+        for axis in ("x", "y"):
+            coordinate = node.get(axis)
+            if type(coordinate) is not int or not 0 <= coordinate <= 8000:
+                raise ValueError("Node coordinates must be between 0 and 8000.")
+            point[axis] = coordinate
+        if (reference := node.get("reference")) is not None:
+            if (
+                not isinstance(reference, dict)
+                or type(reference.get("line")) is not int
+                or not 1 <= reference["line"] < 2**63
+            ):
+                raise ValueError("Invalid diagram source row.")
+            point["reference"] = {
+                "record": _text(reference.get("record"), "Source record", 4096),
+                "line": reference["line"],
+            }
+            if reference.get("unavailable") is True:
+                point["reference"]["unavailable"] = True
+        points.append(point)
+    for edge in edges:
+        if not isinstance(edge, dict):
+            raise ValueError("Invalid diagram connection.")
+        source, target = edge.get("source"), edge.get("target")
+        if (
+            not all(isinstance(key, str) and key in keys for key in (source, target))
+            or source == target
+        ):
+            raise ValueError("Connect two different nodes in this graph.")
+        if (source, target) in pairs:
+            raise ValueError("This connection already exists.")
+        pairs.add((source, target))
+        links.append(
+            dict(
+                source=source,
+                target=target,
+                label=_text(edge.get("label", ""), "Relationship label", 120, allow_empty=True),
+            )
+        )
+    return dict(name=name, nodes=points, edges=links)
+
+
 def empty(revision=None):
     """A fresh, valid workspace for one case."""
     return dict(
@@ -245,6 +303,17 @@ def validate(data):
         _key({"id": hypothesis.get("revision")})
         _date(hypothesis.get("updated"), "Hypothesis updated")
         hypothesis_fields(hypothesis)
+
+    diagrams = data.get("analyst_graphs", [])
+    if not isinstance(diagrams, list) or len(diagrams) > 100:
+        raise ValueError("A case can have up to 100 analyst graphs.")
+    graph_ids = set()
+    for diagram in diagrams:
+        if not isinstance(diagram, dict) or _key(diagram) in graph_ids:
+            raise ValueError("Invalid analyst graph identifier.")
+        graph_ids.add(diagram["id"])
+        _key({"id": diagram.get("revision")})
+        diagram_fields(diagram)
 
     marks = data.get("row_marks", {})
     if not isinstance(marks, dict):

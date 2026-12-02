@@ -55,10 +55,10 @@ const processLineage = (() => {
   function reportedParent(node) {
     const fields = [
       ["Image", node?.parent_image], ["PID", node?.parent_pid],
-      ["GUID", node?.parent_guid], ["Unique ID", node?.parent_unique_id],
+      ["GUID", node?.parent_guid], ["Unique ID", node?.parent_unique_id], ["Command", node?.parent_command],
     ].filter(([, value]) => value != null && value !== "");
     if (!fields.length) return "";
-    return `<div class="lineage-reported"><strong>Parent fields in the source</strong>
+    return `<div class="lineage-reported"><strong>Parent reported by this row</strong>
       <dl>${fields.map(([name, value]) => `<dt>${name}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl></div>`;
   }
 
@@ -80,9 +80,14 @@ const processLineage = (() => {
     if (!chain.length) {
       const fromAnchor = focused.id === anchorId();
       const reason = fromAnchor && (result.summary.parent_explanation || parentNotes[result.summary.parent_status]);
-      target.innerHTML = `<div class="lineage-unresolved"><strong>Parent not established</strong>
-        <p>${escapeHtml(reason || "The current result contains no verified parent creation record.")}</p>
-        ${reportedParent(process || focused)}</div>`;
+      const source = process || focused;
+      const candidates = (result.candidates || []).filter((item) => item.child.id === source.id);
+      target.innerHTML = `${reportedParent(source)}
+        <div class="lineage-unresolved"><strong>Parent not established</strong>
+        <p>${escapeHtml(reason || "The current result contains no verified parent creation record.")}</p></div>
+        ${candidates.map((item) => `<article class="lineage-pid-lead"><strong>Possible parent · PID match</strong>
+          <p>${escapeHtml(displayName(item.record))} · ${escapeHtml(readableTime(item.record.time))}</p>
+          <button type="button" class="btn" data-lineage-candidate="${result.candidates.indexOf(item)}">Inspect candidate</button></article>`).join("")}`;
       return;
     }
     target.innerHTML = `<ol class="lineage-chain">${chain.map((edge, index) => {
@@ -128,7 +133,7 @@ const processLineage = (() => {
     const identityFields = [
       ["Process GUID", record.guid], ["Parent GUID", record.parent_guid],
       ["Process unique ID", record.unique_id], ["Creator unique ID", record.parent_unique_id],
-      ["Device", record.device_id],
+      ["Device", record.device_id], ["Parent image", record.parent_image], ["Parent PID", record.parent_pid],
     ].filter(([, value]) => value);
     const location = [fileName(record.file), line && `row ${line}`].filter(Boolean).join(" · ");
     const time = [record.host, readableTime(record.time), record.pid && `PID ${record.pid}`].filter(Boolean).join(" · ");
@@ -147,14 +152,15 @@ const processLineage = (() => {
   }
 
   function renderEvidence() {
+    const candidate = result.candidates?.[selection?.candidate];
     const link = links.get(selection?.edge);
     const node = nodes.get(selection?.node);
-    const label = link
+    const label = candidate ? `${displayName(candidate.record)} → ${displayName(candidate.child)}` : link
       ? `${displayName(nodes.get(link.source))} → ${displayName(nodes.get(link.target))}` : displayName(node);
-    const reason = link?.explanation || (node?.kind === "process"
+    const reason = candidate?.explanation || link?.explanation || (node?.kind === "process"
       ? "Process creation recorded in the source." : "Event recorded in the source.");
-    const kind = link ? "Observed link" : node?.kind === "process" ? "Process creation" : "Source event";
-    records = link?.records?.length ? link.records : node ? [node] : [];
+    const kind = candidate ? "PID candidate" : link ? "Observed link" : node?.kind === "process" ? "Process creation" : "Source event";
+    records = candidate ? [candidate.record, candidate.child] : link?.records?.length ? link.records : node ? [node] : [];
     const evidence = $("lineage-evidence");
     evidence.innerHTML = `<div class="lineage-inspected">
       <span class="lineage-evidence-kind" data-observed="${Boolean(link)}">${kind}</span>
@@ -311,6 +317,13 @@ const processLineage = (() => {
     const { lineageNode: node, lineageEdge: edge, lineageSource: source,
       lineageFocus: focus, lineageTrail: position } = button.dataset;
     if (source != null) { openEvidence(Number(source)); return; }
+    if (button.dataset.lineageCandidate != null) {
+      selection = { candidate: Number(button.dataset.lineageCandidate) };
+      sourceRequest += 1;
+      render();
+      $("lineage-inspected-title").focus({preventScroll: true});
+      return;
+    }
     if (position != null) { setTrail(trail.slice(0, Number(position) + 1)); return; }
     if (focus) {
       const previous = trail.indexOf(focus);

@@ -585,3 +585,432 @@ def test_measured_ids_and_numeric_positions_are_required(workspace):
             f"/api/cases/{case}/tasks", json={"kind": "process-lineage", "params": params}
         )
         assert response.status_code == 400
+
+
+def test_flattened_windows_event_json_links_only_named_eventdata(workspace):
+    client, library, case, add = workspace
+    events = [
+        {
+            "Event": {
+                "System": {
+                    "Computer": "WK-01",
+                    "Channel": "Microsoft-Windows-Sysmon/Operational",
+                    "EventID": 1,
+                    "TimeCreated": {"@SystemTime": f"2026-10-12T10:0{row}:00Z"},
+                    "Execution": {"@ProcessID": 9000},
+                },
+                "EventData": {
+                    "ProcessGuid": guid,
+                    "ParentProcessGuid": parent,
+                    "Image": image,
+                    "ProcessId": pid,
+                },
+                "UserData": {"ParentImage": "unrelated.exe"},
+            }
+        }
+        for row, (guid, parent, image, pid) in enumerate(
+            [(PARENT, "", "parent.exe", 100), (CHILD, PARENT, "child.exe", 200)]
+        )
+    ]
+    name = "windows-events.json"
+    path = library.library.folder(case).parent / name
+    path.write_text(json.dumps(events))
+    library.import_source(case, path, organization="files")
+    [entry] = library.case(case)["analyses"]
+    result = task(client, case, analysis=entry["index"], row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "observed"
+    assert result["anchor"]["pid"] == "200"
+    assert result["anchor"]["parent_image"] == ""
+    assert [r["row"] for r in result["edges"][0]["records"]] == [1, 2]
+
+
+@pytest.mark.parametrize("as_json", [True, False], ids=["json-details", "verbose-profile"])
+def test_hayabusa_fields_show_reported_launcher_and_its_source(workspace, as_json):
+    client, _, case, add = workspace
+    fields = {"Proc": "child.exe", "PID": "44", "ParentProc": "console.exe", "ParentPID": "42"}
+    details = (
+        json.dumps(fields)
+        if as_json
+        else " ¦ ".join(f"{key}: {value}" for key, value in fields.items())
+    )
+    index = add(
+        "hayabusa.csv",
+        "Timestamp,RuleTitle,Level,Computer,Channel,EventID,RecordID,Details,ExtraFieldInfo",
+        [
+            (
+                "2026-10-12T10:01:00Z",
+                "Process Creation",
+                "low",
+                "WK-01",
+                "Sysmon",
+                1,
+                3,
+                details,
+                "-",
+            )
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["anchor"]["label"] == "child.exe"
+    assert result["anchor"]["parent_image"] == "console.exe"
+    assert result["anchor"]["parent_pid"] == "42"
+    assert result["anchor"]["reference"]["line"] == 1
+    assert result["edges"] == []
+
+
+def test_native_security_fields_suggest_one_earlier_same_host_process_by_pid(workspace):
+    client, _, case, add = workspace
+    fields = (
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName"
+    )
+    index = add(
+        "security.csv",
+        fields,
+        [
+            ("2026-10-12T10:00:00Z", "WK-02", "Sec", 4688, 42, "elsewhere.exe", 4, "system.exe"),
+            ("2026-10-12T10:01:00Z", "WK-01", "Sec", 4688, 42, "console.exe", 4, "system.exe"),
+            ("2026-10-12T10:02:00Z", "WK-01", "Sec", 4688, 99, "child.exe", "0x2a", "console.exe"),
+            ("2026-10-12T10:03:00Z", "WK-01", "Sec", 4688, 42, "later.exe", 4, "system.exe"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=3)["result"]
+    assert result["anchor"]["pid"] == "99"
+    assert result["anchor"]["parent_pid"] == "0x2a"
+    assert result["edges"] == []
+    [lead] = result["candidates"]
+    assert lead["confidence"] == "candidate" and lead["record"]["reference"]["line"] == 2
+
+
+@pytest.mark.parametrize(
+    "termination,stamp,child_host",
+    [
+        (True, "2026-10-12T10:00:00Z", "WK-01"),
+        (False, "2026-10-12T10:02:00Z", "WK-01"),
+        (False, "2026-10-12T10:01:00", "WK-01"),
+        (False, "2026-10-12T10:00:00Z", ""),
+    ],
+)
+def test_pid_candidate_requires_an_earlier_live_process_and_scoped_clock(
+    workspace, termination, stamp, child_host
+):
+    client, _, case, add = workspace
+    fields = (
+        "TimeCreated,Computer,Channel,EventId,NewProcessId,NewProcessName,ProcessId,ProcessName"
+    )
+    rows = [(stamp, "WK-01", "Security", 4688, "0x2a", "parent.exe", "0x4", "")]
+    if termination:
+        rows.append(
+            ("2026-10-12T10:01:00Z", "WK-01", "Security", 4689, "", "", "0x2a", "parent.exe")
+        )
+    rows.append(
+        ("2026-10-12T10:02:00Z", child_host, "Security", 4688, "0x55", "child.exe", "0x2a", "")
+    )
+    index = add("security.csv", fields, rows)
+    result = task(client, case, analysis=index, row_id=len(rows))["result"]
+    assert result["anchor"]["pid"] == "0x55" and result["anchor"]["parent_pid"] == "0x2a"
+    assert result["edges"] == result["candidates"] == []
+
+
+def test_hayabusa_flattened_detail_fields_link_explicit_guids_with_matching_clocks(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "hayabusa-json.csv",
+        "Timestamp,RuleTitle,Computer,Channel,EventID,RecordID,Details.Proc,Details.PID,ExtraFieldInfo.ProcessGuid,Details.ParentPGUID",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "Start",
+                "WK-01",
+                "Sysmon",
+                1,
+                21,
+                "parent.exe",
+                100,
+                PARENT,
+                "",
+            ),
+            (
+                "2026-10-12T10:01:00Z",
+                "Start",
+                "WK-01",
+                "Sysmon",
+                1,
+                22,
+                "child.exe",
+                200,
+                CHILD,
+                PARENT,
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "observed"
+    assert result["edges"][0]["records"][0]["label"] == "parent.exe"
+
+
+def test_named_eventdata_array_fields_are_paired_by_their_json_index(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "windows-event-array.csv",
+        "TimeCreated,Computer,Channel,EventID,Event.EventData.Data[0].@Name,Event.EventData.Data[1].#text,Event.EventData.Data[1].@Name,Event.EventData.Data[0].#text",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "WK-01",
+                "Sysmon",
+                1,
+                "ProcessGuid",
+                "",
+                "ParentProcessGuid",
+                PARENT,
+            ),
+            (
+                "2026-10-12T10:01:00Z",
+                "WK-01",
+                "Sysmon",
+                1,
+                "ParentProcessGuid",
+                CHILD,
+                "ProcessGuid",
+                PARENT,
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "observed"
+    assert result["edges"][0]["records"][0]["guid"] == PARENT
+
+
+def test_hayabusa_aggregate_cannot_claim_a_single_source_process(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "aggregate.csv",
+        CREATION + ",RuleTitle,RecordID",
+        [
+            (*create(PARENT, "", "parent.exe", 0), "Create", "10"),
+            (*create(CHILD, PARENT, "child.exe", 1), "Multiple starts", "11 ¦ 12"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["edges"] == result["candidates"] == []
+
+
+def test_child_creation_can_identify_its_creator_even_when_its_own_guid_is_absent(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "partial-sysmon.csv",
+        CREATION,
+        [
+            create(PARENT, "", "parent.exe", 0),
+            create("", PARENT, "child.exe", 2),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "observed"
+    [link] = result["edges"]
+    assert link["relation"] == "parent_of"
+    assert [row["row"] for row in link["records"]] == [1, 2]
+
+
+def test_generic_process_export_preserves_reported_parent_but_never_draws_a_launch(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "process-export.csv",
+        "Host,Timestamp,Process,PID,Parent,PPID,Command",
+        [
+            (
+                "WK-01",
+                "2026-10-12T10:00:00Z",
+                "terminal",
+                "18",
+                "login",
+                "10",
+                "/bin/terminal --local",
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["anchor"]["label"] == "terminal"
+    assert result["anchor"]["parent_image"] == "login" and result["anchor"]["parent_pid"] == "10"
+    assert result["edges"] == result["candidates"] == []
+
+
+def test_evtxecmd_writer_pid_is_separate_from_mapped_sysmon_process_ids(workspace):
+    client, _, case, add = workspace
+    fields = "RecordNumber,EventRecordId,TimeCreated,Computer,EventId,Channel,ProcessId,ThreadId,ChunkNumber,PayloadData1,PayloadData4,PayloadData5,ExecutableInfo"
+    index = add(
+        "evtxecmd.csv",
+        fields,
+        [
+            (
+                1,
+                21,
+                "2026-10-12T10:00:00Z",
+                "WK-01",
+                1,
+                "Sysmon",
+                800,
+                4,
+                0,
+                f"ProcessID: 120, ProcessGUID: {{{PARENT}}}",
+                "",
+                "",
+                "console.exe",
+            ),
+            (
+                2,
+                22,
+                "2026-10-12T10:01:00Z",
+                "WK-01",
+                1,
+                "Sysmon",
+                800,
+                4,
+                0,
+                f"ProcessID: 124, ProcessGUID: {{{CHILD}}}",
+                "ParentProcess: console.exe",
+                f"ParentProcessID: 120, ParentProcessGUID: {{{PARENT}}}",
+                "child.exe --inventory",
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["anchor"]["pid"] == "124"
+    assert (
+        result["anchor"]["parent_pid"] == "120"
+        and result["anchor"]["parent_image"] == "console.exe"
+    )
+    assert result["summary"]["parent_status"] == "observed"
+
+
+@pytest.mark.parametrize("with_payload", [False, True])
+def test_evtxecmd_security_does_not_use_the_event_writer_as_the_creator(workspace, with_payload):
+    client, _, case, add = workspace
+    fields = "RecordNumber,EventRecordId,TimeCreated,Computer,EventId,Channel,ProcessId,ThreadId,ChunkNumber,PayloadData1,PayloadData2,PayloadData3,Payload"
+
+    def mapped(row, minute, child, creator):
+        payload = (
+            {"EventData": {"NewProcessId": child, "ProcessId": creator}} if with_payload else None
+        )
+        return (
+            row,
+            row,
+            f"2026-10-12T10:0{minute}:00Z",
+            "WK-01",
+            4688,
+            "Security",
+            800,
+            4,
+            0,
+            "Parent process: ",
+            f"PID: {child}",
+            f"Parent PID: {creator}",
+            json.dumps(payload) if payload else "",
+        )
+
+    index = add(
+        "security-evtxecmd.csv", fields, [mapped(1, 0, "0x30", "0x4"), mapped(2, 1, "0x40", "0x30")]
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["anchor"]["parent_pid"] == "0x30"
+    assert result["anchor"]["pid"] == "0x40"
+    assert not result["edges"]
+    assert result["candidates"][0]["record"]["reference"]["line"] == 1
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_hayabusa_default_sysmon_profile_checks_the_complete_label_sequence(workspace, ambiguous):
+    client, _, case, add = workspace
+
+    def rendered(proc, pid, guid, parent_pid, parent_guid):
+        return " ¦ ".join(
+            f"{key}: {value}"
+            for key, value in [
+                ("Cmdline", proc),
+                ("Proc", proc),
+                ("User", "analyst"),
+                ("ParentCmdline", "console.exe"),
+                ("LID", "1"),
+                ("LGUID", ROOT),
+                ("PID", pid),
+                ("PGUID", guid),
+                ("ParentPID", parent_pid),
+                ("ParentPGUID", parent_guid),
+                ("Description", "-"),
+                ("Product", "-"),
+                ("Company", "-"),
+                ("Hashes", "-"),
+            ]
+        )
+
+    details = rendered("child.exe", 200, CHILD, 100, PARENT)
+    if ambiguous:
+        details = details.replace("Cmdline: child.exe", f"Cmdline: child.exe ¦ ParentPGUID: {ROOT}")
+    index = add(
+        "default-details.csv",
+        "Timestamp,RuleTitle,Channel,EventID,Computer,RecordID,Details",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "Start",
+                "Sysmon",
+                1,
+                "WK-01",
+                1,
+                rendered("console.exe", 100, PARENT, 4, ROOT),
+            ),
+            ("2026-10-12T10:01:00Z", "Start", "Sysmon", 1, "WK-01", 2, details),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["anchor"]["parent_command"] == "console.exe"
+    assert bool(result["edges"]) is (not ambiguous)
+
+
+def test_catscale_process_snapshot_keeps_its_reported_pid_and_command(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "processes.csv",
+        "Hôte,Type,Horodatage,PID,PPID,Commande",
+        [
+            ("node", "Processes", "10:00", "42", "1", "/usr/bin/python app.py --flag"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["anchor"]["host"] == "node"
+    assert result["anchor"]["parent_pid"] == "1"
+    assert result["anchor"]["command"] == "/usr/bin/python app.py --flag"
+    assert "snapshot" in result["summary"]["parent_explanation"].lower()
+    assert result["edges"] == result["candidates"] == []
+
+
+def test_conflicting_full_paths_on_different_volumes_veto_a_pid_candidate(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "security-paths.csv",
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "WK-01",
+                "Security",
+                4688,
+                42,
+                r"C:\Windows\parent.exe",
+                4,
+                "",
+            ),
+            (
+                "2026-10-12T10:01:00Z",
+                "WK-01",
+                "Security",
+                4688,
+                99,
+                "child.exe",
+                42,
+                r"D:\Temp\parent.exe",
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["edges"] == result["candidates"] == []

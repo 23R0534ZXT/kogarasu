@@ -102,3 +102,30 @@ def test_window_and_confidence_keep_timeline_candidates_distinct(correlation_pag
     expect(candidates).to_be_hidden()
     page.locator("#graph-scope").select_option("attack")
     expect(page.get_by_role("heading", name="Attack graph")).to_be_visible()
+
+
+def test_first_relationship_exposes_its_basis_and_next_action(correlation_page):
+    from playwright.sync_api import expect
+
+    page = correlation_page
+    evidence = page.get_by_role("complementary", name="Correlation evidence")
+    expect(evidence.get_by_text("Observed", exact=True)).to_be_visible(timeout=2500)
+    expect(
+        evidence.get_by_role("button", name="Open source row", exact=False).first
+    ).to_be_visible()
+    page.get_by_role("combobox", name="Confidence").select_option("candidate")
+    expect(evidence.get_by_text("Timeline candidate", exact=True)).to_be_visible()
+    expect(evidence.get_by_text("Compare both source rows", exact=False)).to_be_visible()
+    expect(evidence.get_by_role("button", name="Open source row", exact=False)).to_have_count(2)
+
+
+def test_empty_correlations_lead_back_to_the_grid_to_mark_evidence(page):
+    from playwright.sync_api import expect
+
+    command(page, "show-graph", menu="findings")
+    page.get_by_label("Graph scope").select_option("correlations")
+    go = page.get_by_role("button", name="Choose a row in Analyses")
+    expect(go).to_be_visible(timeout=2500)
+    go.click()
+    expect(page.locator("#analysis-view")).to_be_visible()
+    expect(page.locator("#body tr[data-row]").first).to_be_visible()

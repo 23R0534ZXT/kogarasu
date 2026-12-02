@@ -34,7 +34,11 @@ GUID = ("processguid", "processuuid")
 PARENT_GUID = ("parentprocessguid", "parentprocessuuid")
 UNIQUE = ("processuniqueid",)
 PARENT_UNIQUE = ("parentprocessuniqueid", "initiatingprocessuniqueid")
-PAYLOAD = ("payload", "eventdata")
+EVENT_DATA = ("payload", "eventdata")
+HAYABUSA_DATA = ("details", "extrafieldinfo", "allfieldinfo")
+PAYLOAD = (*EVENT_DATA, *HAYABUSA_DATA)
+MAPPED = tuple(f"payloaddata{index}" for index in range(1, 7))
+PACKED_FIELDS = (*PAYLOAD, *MAPPED)
 IMAGE = ("image", "newprocessname", "processname", "executable", "application", "filename")
 PARENT_IMAGE = (
     "parentimage",
@@ -77,7 +81,7 @@ SYSMON_ACTIVITY = {
     "28",
     "29",
 }
-SECURITY = ("microsoft-windows-security-auditing", "security")
+SECURITY = ("microsoft-windows-security-auditing", "security", "sec")
 CREATE_ACTIONS = ("processcreated", "processcreation")
 END_ACTIONS = ("processterminated", "processexited")
 EVENT_CLOCK = (
@@ -112,6 +116,22 @@ STRUCTURED = {
     *FILE,
     *EVENT_CLOCK,
     "deviceid",
+    "ruletitle",
+    "recordid",
+    "parentcommandline",
+    "parentprocesscommandline",
+    "proc",
+    "process",
+    "parent",
+    "ppid",
+    "command",
+    "recordnumber",
+    "eventrecordid",
+    "chunknumber",
+    "mapdescription",
+    "threadid",
+    "executableinfo",
+    *MAPPED,
 }
 UNKNOWN_HOSTS = {"", "-", "?", "unknown", "n/a", "none", "null", "localhost"}
 HEX_DIGEST = re.compile(r"[a-f0-9]{64}\Z")
@@ -138,17 +158,105 @@ def request_options(payload):
     return {"analysis": analysis, "row_id": row}
 
 
-def _field(name):
-    name = name.strip()
+# Only known producer paths carry event semantics. In particular System.Execution
+# identifies the logging process and UserData can contain arbitrary payloads.
+SYSTEM_PATHS = {
+    "computer": "computer",
+    "channel": "channel",
+    "eventid": "eventid",
+    "eventid.#text": "eventid",
+    "provider": "provider",
+    "provider.name": "provider",
+    "provider.@name": "provider",
+    "provider_attributes.name": "provider",
+    "timecreated.@systemtime": "timecreatedutc",
+    "timecreated.systemtime": "timecreatedutc",
+    "timecreated_attributes.systemtime": "timecreatedutc",
+}
+EXPORT_PATHS = {
+    "hôte": "host",
+    "horodatage": "timestamp",
+    "commande": "command",
+    "processus": "process",
+    "winlog.computer_name": "computer",
+    "winlog.channel": "channel",
+    "winlog.event_id": "eventid",
+    "winlog.provider_name": "provider",
+    "event.code": "eventcode",
+    "@timestamp": "timestamp",
+    "host.name": "hostname",
+    "process.pid": "processid",
+    "process.name": "processname",
+    "process.executable": "image",
+    "process.command_line": "commandline",
+    "process.parent.pid": "parentprocessid",
+    "process.parent.executable": "parentimage",
+    "process.parent.name": "parentprocessname",
+    "process.parent.command_line": "parentcommandline",
+}
+HAYABUSA_ALIASES = {
+    "proc": "image",
+    "parentproc": "parentimage",
+    "pguid": "processguid",
+    "parentpguid": "parentprocessguid",
+    "processguid": "processguid",
+    "ppid": "parentprocessid",
+    "parentpid": "parentprocessid",
+    "cmdline": "commandline",
+    "cmd": "commandline",
+    "parentcmdline": "parentcommandline",
+}
+EVENT_FIELDS = {
+    *GUID,
+    *PARENT_GUID,
+    *IMAGE,
+    *PARENT_IMAGE,
+    *PID,
+    *PARENT_PID,
+    *COMMAND,
+    *DETAIL,
+    "parentcommandline",
+    "parentprocesscommandline",
+    "utctime",
+}
+ARRAY_FIELD = re.compile(r"(?:event\.)?eventdata\.data\[(\d{1,3})]\.(@?name|#text|value)", re.I)
+
+
+def _simple_field(name):
     if FIELD_SPELLING.fullmatch(name):
         return re.sub(r"[ _-]", "", name).casefold()
     return ""
 
 
+def _hayabusa_field(name):
+    key = _simple_field(name.strip())
+    key = HAYABUSA_ALIASES.get(key, key)
+    return key if key in EVENT_FIELDS else ""
+
+
+def _field(name):
+    name = name.strip().casefold()
+    if name in EXPORT_PATHS:
+        return EXPORT_PATHS[name]
+    parts = name.removeprefix("event.")
+    if parts.startswith("system."):
+        return SYSTEM_PATHS.get(parts[7:], "")
+    for prefix in ("eventdata.", "winlog.event_data."):
+        if parts.startswith(prefix):
+            key = _simple_field(parts[len(prefix) :])
+            return key if key in EVENT_FIELDS else ""
+    parent, dot, child = name.partition(".")
+    if dot and parent in HAYABUSA_DATA and (key := _hayabusa_field(child)):
+        return "hayabusa." + key
+    return _simple_field(name)
+
+
 def _named_values(items):
     values = defaultdict(list)
     for column, value in items:
-        if column in STRUCTURED and isinstance(value, (str, int)):
+        if (column in STRUCTURED or column.startswith("hayabusa.")) and isinstance(
+            value, (str, int)
+        ):
             value = str(value).strip()
             if value and len(value) <= (MAX_PAYLOAD if column in PAYLOAD else 4096):
                 values[column].append(value)
@@ -233,7 +341,7 @@ def _payload_items(text, field):
             else []
         )
         return [
-            (_field(node.attrib["Name"]), node.text)
+            (_simple_field(node.attrib["Name"]), node.text)
             for container in event_data
             for node in container
             if node.tag.removeprefix(EVENT_NAMESPACE) == "Data" and "Name" in node.attrib
@@ -263,7 +371,103 @@ def _payload_items(text, field):
             for item in entries
             if isinstance(item, dict)
         )
-    return [(_field(name), value) for name, value in (entries or ()) if isinstance(name, str)]
+    return [
+        (_simple_field(name), value) for name, value in (entries or ()) if isinstance(name, str)
+    ]
+
+
+# The bundled producers define fixed maps for these positions. Display-only
+# descriptions from other templates never supply a process lifetime identity.
+HAYABUSA_SYSMON_START = (
+    "cmdline",
+    "proc",
+    "user",
+    "parentcmdline",
+    "lid",
+    "lguid",
+    "pid",
+    "pguid",
+    "parentpid",
+    "parentpguid",
+    "description",
+    "product",
+    "company",
+    "hashes",
+)
+
+
+def _mapped_fields(values, event):
+    """The EvtxECmd ProcessId column is System.Execution.ProcessID, not EventData."""
+    values.pop("processid", None)
+    if event == "1":
+        for field, prefix, pid_field, guid_field in (
+            ("payloaddata1", "Process", "processid", "processguid"),
+            ("payloaddata5", "ParentProcess", "parentprocessid", "parentprocessguid"),
+        ):
+            for text in values.get(field, ()):
+                match = re.fullmatch(
+                    rf"{prefix}ID: ([0-9a-fx]+), {prefix}GUID: ([{{}}a-f0-9-]+)", text, re.I
+                )
+                if match and _pid(match[1]) is not None and _guid(match[2]):
+                    values[pid_field].append(match[1])
+                    values[guid_field].append(match[2])
+        labels = (
+            ("payloaddata4", "ParentProcess: ", "parentimage"),
+            ("payloaddata6", "ParentCommandLine: ", "parentcommandline"),
+        )
+    elif event == "4688":
+        labels = (
+            ("payloaddata1", "Parent process: ", "parentprocessname"),
+            ("payloaddata2", "PID: ", "newprocessid"),
+            ("payloaddata3", "Parent PID: ", "processid"),
+        )
+    else:
+        labels = ()
+    for source, prefix, target in labels:
+        for text in values.get(source, ()):
+            if text.startswith(prefix) and (value := text[len(prefix) :].strip()):
+                values[target].append(value)
+
+
+def _event_fields(values, hayabusa, sysmon_start):
+    """Expand named structures; custom formatted descriptions remain display-only."""
+    displayed = defaultdict(list)
+    for field in EVENT_DATA:
+        for raw in values.get(field, ()):
+            for name, items in _named_values(_payload_items(raw, field)).items():
+                if name in EVENT_FIELDS:
+                    values[name].extend(items)
+    if hayabusa:
+        for name in EVENT_FIELDS:
+            values[name].extend(values.get("hayabusa." + name, ()))
+        for field in HAYABUSA_DATA:
+            for raw in values.get(field, ()):
+                if raw.startswith("{"):
+                    try:
+                        obj = json.loads(raw, object_pairs_hook=_unique_json_object)
+                    except (ValueError, RecursionError) as error:
+                        if isinstance(error, DuplicateEvidenceKey):
+                            raise
+                        continue
+                    if isinstance(obj, dict):
+                        for name, items in _named_values(
+                            (_hayabusa_field(k), v) for k, v in obj.items()
+                        ).items():
+                            values[name].extend(items)
+                else:
+                    parts = [part.partition(": ") for part in raw.split(" ¦ ")]
+                    fixed_map = (
+                        field == "details"
+                        and sysmon_start
+                        and tuple(key.casefold() for key, _, _ in parts) == HAYABUSA_SYSMON_START
+                        and all(sep for _, sep, _ in parts)
+                    )
+                    target = values if fixed_map else displayed
+                    for key, sep, value in parts:
+                        name = _hayabusa_field(key)
+                        if sep and name and value.strip() not in ("", "-") and len(value) <= 4096:
+                            target[name].append(value.strip())
+    return displayed
 
 
 def _recorded_time(text, *, utc_named):
@@ -301,6 +505,8 @@ class Record:
     termination: bool
     time: int | None
     digest: str
+    measured_pid: int | None
+    reported_parent_pid: int | None
 
     @property
     def copy_key(self):
@@ -335,27 +541,54 @@ def _record(row, values, reference, analysis, file, digest):
     events = _unique(values, EVENT)
     actions = _unique(values, ACTION, row_tags.normalized)
     conflicting_event = any(len(options) > 1 for options in (providers, events, actions))
+    hayabusa = bool(values.get("ruletitle"))
+    if hayabusa and any(
+        "¦" in raw for name in ("recordid", *HOST, *EVENT) for raw in values.get(name, ())
+    ):
+        conflicting_event = True
     event = next(iter(events), "")
     sysmon = set(providers) == {"sysmon"} and not conflicting_event
-    security = set(providers) == {"security"} and event == "4688" and not conflicting_event
+    security = (
+        set(providers) == {"security"} and event in ("4688", "4689") and not conflicting_event
+    )
+    security_creation = security and event == "4688"
+    displayed = {}
+    evtxecmd = bool(
+        values.get("eventrecordid")
+        and _first(values, "recordnumber", "chunknumber", "mapdescription")
+        and values.get("threadid")
+    )
     if sysmon or security:
-        for field in PAYLOAD:
-            try:
-                items = _payload_items(_first(values, field), field)
-            except DuplicateEvidenceKey:
-                conflicting_event = True
-                continue
-            for name, entries in _named_values(items).items():
-                values[name].extend(entries)
+        if evtxecmd:
+            _mapped_fields(values, event)
+        try:
+            displayed = _event_fields(values, hayabusa, sysmon and event == "1")
+        except DuplicateEvidenceKey:
+            conflicting_event = True
+
+    def shown(*fields):
+        return _first(values, *fields) or next(
+            (
+                items[0]
+                for field in fields
+                if (items := displayed.get(field)) and len(set(items)) == 1
+            ),
+            "",
+        )
+
     time = _event_time(values, sysmon)
     action = _first(values, *ACTION)
     action_type = next(iter(actions), "")
     device_lifetime = bool(_unique(values, UNIQUE, _device_key)) and not conflicting_event
     creation = not conflicting_event and (
-        (sysmon and event == "1") or security or (device_lifetime and action_type in CREATE_ACTIONS)
+        (sysmon and event == "1")
+        or security_creation
+        or (device_lifetime and action_type in CREATE_ACTIONS)
     )
     termination = not conflicting_event and (
-        (sysmon and event == "5") or (device_lifetime and action_type in END_ACTIONS)
+        (sysmon and event == "5")
+        or (security and event == "4689")
+        or (device_lifetime and action_type in END_ACTIONS)
     )
     guids = _unique(values, GUID, _guid)
     unique = _unique(
@@ -364,14 +597,22 @@ def _record(row, values, reference, analysis, file, digest):
     devices = _unique(values, ("deviceid",), _device_key)
     hosts = _unique(values, HOST)
     host_key, host = next(iter(hosts.items())) if len(hosts) == 1 else ("", "")
-    if host_key.strip("<>()") in UNKNOWN_HOSTS:
+    if len(host_key) > 200 or host_key.strip("<>()") in UNKNOWN_HOSTS:
         host_key = host = ""
     device = next(iter(devices)) if len(devices) == 1 else ""
     parents = _unique(values, PARENT_GUID, _guid)
     device_parents = _unique(values, PARENT_UNIQUE, _device_key)
     identity = creator = None
+    # In native 4688 EventData ProcessId identifies the creator; NewProcessId names the child.
+    pid_fields = ("newprocessid", "pid") if security_creation else PID
+    parent_pid_fields = (
+        (*PARENT_PID, "processid")
+        if security_creation
+        else (PARENT_PID if creation else PARENT_PID[:-1])
+    )
     creator_conflict = (
-        len(_unique(values, PARENT_PID, _pid)) > 1 or len(_unique(values, PARENT_IMAGE, _image)) > 1
+        len(_unique(values, parent_pid_fields, _pid)) > 1
+        or len(_unique(values, PARENT_IMAGE, _image)) > 1
     )
     if host and len(guids) == 1:
         identity = ("guid", host_key, "", next(iter(guids)))
@@ -383,11 +624,13 @@ def _record(row, values, reference, analysis, file, digest):
         creator_conflict |= len(device_parents) > 1
         if len(device_parents) == 1:
             creator = (*identity[:3], next(iter(device_parents)))
+    elif host and sysmon and creation and not _first(values, *GUID) and len(parents) == 1:
+        creator = ("guid", host_key, "", next(iter(parents)))
     if security:
         # A Security 4688 creator PID is reported in its source, without a lifetime ID.
         identity = creator = None
-    image = _first(values, *IMAGE)
-    command = _first(values, *COMMAND)
+    image = shown(*IMAGE) or _first(values, "process", "proc")
+    command = shown(*COMMAND, "command") or (_first(values, "executableinfo") if evtxecmd else "")
     detail = _first(values, *DETAIL) or ("Process termination" if termination else "")
     activity = not conflicting_event and (
         (sysmon and event in SYSMON_ACTIVITY)
@@ -414,8 +657,8 @@ def _record(row, values, reference, analysis, file, digest):
         host=host[:200],
         time=time_label,
         command=command[:2000],
-        pid=_first(values, *PID)[:80],
-        guid=_first(values, *GUID)[:160],
+        pid=shown(*pid_fields)[:80],
+        guid=shown(*GUID)[:160],
         unique_id=_first(values, *(UNIQUE if creation else (*UNIQUE, "initiatingprocessuniqueid")))[
             :160
         ],
@@ -425,19 +668,35 @@ def _record(row, values, reference, analysis, file, digest):
         row=row,
         file=(_first(values, *FILE) or file)[:2048],
         detail=detail[:500],
-        parent_image=_first(values, *(PARENT_IMAGE if creation else PARENT_IMAGE[:-1]))[:1024],
-        parent_pid=_first(values, *(PARENT_PID if creation else PARENT_PID[:-1]))[:80],
-        parent_guid=_first(values, *PARENT_GUID)[:160],
+        parent_image=(
+            shown(*(PARENT_IMAGE if creation else PARENT_IMAGE[:-1]))
+            or (_first(values, "parent") if image else "")
+        )[:1024],
+        parent_pid=(
+            shown(*parent_pid_fields) or (_first(values, "ppid") if image or command else "")
+        )[:80],
+        parent_command=shown("parentcommandline", "parentprocesscommandline")[:2000],
+        parent_guid=shown(*PARENT_GUID)[:160],
         parent_unique_id=_first(values, *(PARENT_UNIQUE if creation else PARENT_UNIQUE[:1]))[:160],
     )
     inconsistent = (
         conflicting_event
         or len(hosts) > 1
         or len(guids) > 1
+        or len(_unique(values, pid_fields, _pid)) > 1
         or (not guids and (len(unique) > 1 or len(devices) > 1))
     )
     return Record(
-        node, identity, creator, creator_conflict, inconsistent, termination, time, digest
+        node,
+        identity,
+        creator,
+        creator_conflict,
+        inconsistent,
+        termination,
+        time,
+        digest,
+        _pid(_first(values, *pid_fields)),
+        _pid(_first(values, *parent_pid_fields)) if creation else None,
     )
 
 
@@ -445,29 +704,53 @@ class Projection:
     def __init__(self, case):
         self.case = case
         derived = {field["name"] for field in case.derived}
-        self.fields = [
-            (field, case.column(position))
-            for position, name in enumerate(case.headers)
-            if (not case.sparse or position >= PREFIX)
-            and name not in derived
-            and (field := _field(name)) in STRUCTURED
-        ]
+        self.fields = []
+        parts = defaultdict(dict)
+        for pos, name in enumerate(case.headers):
+            if (case.sparse and pos < PREFIX) or name in derived:
+                continue
+            field = _field(name)
+            if field in STRUCTURED or field.startswith("hayabusa."):
+                self.fields.append((field, case.column(pos)))
+            elif match := ARRAY_FIELD.fullmatch(name):
+                key = "name" if match[2].casefold() in ("name", "@name") else "value"
+                parts[match[1]][key] = case.column(pos)
+        if (
+            parts
+            and len(parts) <= 128
+            and all(set(pair) == {"name", "value"} for pair in parts.values())
+        ):
+            entries = ", ".join(
+                f"json_object('@Name', {pair['name']}, '#text', {pair['value']})"
+                for pair in parts.values()
+            )
+            self.fields.append(("eventdata", f"json_object('Data', json_array({entries}))"))
 
     def columns(self, fields):
-        return [column for name, column in self.fields if name in fields]
+        return [column for name, column in self.fields if name.removeprefix("hayabusa.") in fields]
 
     def where(self, host, phase, identities):
         hosts = self.columns(HOST)
-        if not hosts or not self.columns((*GUID, *UNIQUE, *PARENT_UNIQUE, *PAYLOAD)):
+        searchable = (
+            (*PID, *PACKED_FIELDS)
+            if phase == "pid"
+            else (*GUID, *UNIQUE, *PARENT_UNIQUE, *PACKED_FIELDS)
+        )
+        if not hosts or not self.columns(searchable):
             return "", []
         checks, values = [], []
-        if phase == "creation":
+        if phase in ("creation", "pid"):
             for code in self.columns(EVENT):
                 for provider in self.columns(PROVIDER):
                     checks.append(
                         f"(trim(CAST({code} AS VARCHAR)) IN ('1', '5') AND lower(trim(CAST({provider} AS VARCHAR))) IN (SELECT unnest(?::VARCHAR[])))"
                     )
                     values.append(list(SYSMON))
+                    if phase == "pid":
+                        checks.append(
+                            f"(trim(CAST({code} AS VARCHAR)) IN ('4688', '4689') AND lower(trim(CAST({provider} AS VARCHAR))) IN (SELECT unnest(?::VARCHAR[])))"
+                        )
+                        values.append(list(SECURITY))
             for action in self.columns(ACTION):
                 checks.append(
                     f"regexp_replace(lower(CAST({action} AS VARCHAR)), '[^a-z0-9]', '', 'g') IN (SELECT unnest(?::VARCHAR[]))"
@@ -484,7 +767,7 @@ class Projection:
                         f"replace(lower(trim(trim(CAST({column} AS VARCHAR)), '{{}}')), '-', '') IN (SELECT unnest(?::VARCHAR[]))"
                     )
                     values.append([guid.replace("-", "") for guid in guids])
-                for column in self.columns(PAYLOAD):
+                for column in self.columns(PACKED_FIELDS):
                     checks.append(
                         f"EXISTS (SELECT 1 FROM unnest(?::VARCHAR[]) t(guid) WHERE contains(lower(CAST({column} AS VARCHAR)), t.guid))"
                     )
@@ -498,7 +781,16 @@ class Projection:
         if not checks:
             return "", []
         on_host = " OR ".join(f"lower(trim(CAST({column} AS VARCHAR))) = ?" for column in hosts)
-        return f"({on_host}) AND ({' OR '.join(checks)})", [*[host] * len(hosts), *values]
+        where = f"({on_host}) AND ({' OR '.join(checks)})"
+        if phase == "pid" and not self.columns(PACKED_FIELDS):
+            columns = self.columns(PID)
+            where += (
+                " AND ("
+                + " OR ".join(f"TRY_CAST({column} AS BIGINT) = ?" for column in columns)
+                + ")"
+            )
+            values.extend([identities[0]] * len(columns))
+        return where, [*[host] * len(hosts), *values]
 
     def rows(self, where, args, limit):
         case = self.case
@@ -575,16 +867,24 @@ def _selected(library, identifier, folder, entries, analysis, row_id, reference)
 
 
 def _scan(library, identifier, folder, entries, host, phase, progress, *, ids=()):
-    limit = MAX_CREATION_ROWS if phase == "creation" else MAX_ACTIVITY_ROWS
+    limit = MAX_ACTIVITY_ROWS if phase == "activity" else MAX_CREATION_ROWS
     processed = checked = 0
     scanned = set()
     limited = False
     records = []
     total = len(entries)
     for position, (entry, closed) in enumerate(entries, 1):
-        header_fields = {_field(name) for name in entry["source_info"].get("headers") or ()}
-        potentially_relevant = not header_fields or bool(
-            header_fields.intersection((*GUID, *UNIQUE, *PARENT_UNIQUE, *PAYLOAD))
+        headers = entry["source_info"].get("headers") or ()
+        header_fields = {_field(name).removeprefix("hayabusa.") for name in headers}
+        wanted = (
+            (*PID, *PACKED_FIELDS)
+            if phase == "pid"
+            else (*GUID, *UNIQUE, *PARENT_UNIQUE, *PACKED_FIELDS)
+        )
+        potentially_relevant = (
+            not headers
+            or bool(header_fields.intersection(wanted))
+            or any(ARRAY_FIELD.fullmatch(name) for name in headers)
         )
         index = None if closed else entry["index"]
         try:
@@ -612,19 +912,26 @@ def _scan(library, identifier, folder, entries, host, phase, progress, *, ids=()
                                 library, folder, case, index, entry["label"], batch
                             ):
                                 if record.inconsistent:
-                                    limited |= phase == "creation"
+                                    limited |= phase != "activity"
                                     continue
-                                if not record.identity or record.identity[1] != host:
+                                if record.node["host"].casefold() != host:
+                                    continue
+                                if phase == "pid":
+                                    if record.measured_pid not in ids or not (
+                                        record.node["kind"] == "process" or record.termination
+                                    ):
+                                        continue
+                                elif not record.identity:
                                     continue
                                 if not record.node["reference"]:
-                                    limited |= phase == "creation"
+                                    limited |= phase != "activity"
                                     continue
                                 records.append(record)
         except (DuckDBError, ServiceError, OSError, ValueError, KeyError):
             # A missing or unreadable participating analysis makes the search incomplete.
             limited = True
         checked = position
-        noun = "process lifetime records" if phase == "creation" else "recorded activity"
+        noun = "recorded activity" if phase == "activity" else "process lifetime records"
         progress(phase, position, processed, f"Checked {position}/{total} analyses for {noun}")
         if processed > limit:
             limited = True
@@ -661,12 +968,7 @@ def _contradicts_creator(record, parent):
     creator = PureWindowsPath(parent.node["image"].strip('"'))
     if image.name and creator.name and image.name.casefold() != creator.name.casefold():
         return True
-    return (
-        image.is_absolute()
-        and creator.is_absolute()
-        and image.drive.casefold() == creator.drive.casefold()
-        and image != creator
-    )
+    return image.is_absolute() and creator.is_absolute() and image != creator
 
 
 def _parent(record, groups, endings):
@@ -713,13 +1015,27 @@ def _parent(record, groups, endings):
 
 def _tree(anchor, creations, endings, limited):
     nodes = {anchor.node["id"]: anchor}
-    if not anchor.identity:
+    if anchor.inconsistent:
+        return (
+            nodes,
+            [],
+            None,
+            "ambiguous",
+            "The row combines multiple records or contains inconsistent process fields. Review the original row.",
+            False,
+        )
+    if not anchor.identity and not anchor.creator:
+        explanation = (
+            "This process snapshot reports a parent PID without a recorded launch. Check process creation or audit records for the host."
+            if anchor.node["kind"] == "selection" and anchor.node["parent_pid"]
+            else "The row has no host-scoped process lifetime identifier. Check the original fields or look for a Sysmon process creation (event 1), a Security process creation (4688), or an endpoint process event on this host."
+        )
         return (
             nodes,
             [],
             None,
             "no_identity",
-            "The selected record has no verified host-scoped process identity. Any reported creator fields are available in the original row.",
+            explanation,
             False,
         )
     if limited:
@@ -732,7 +1048,7 @@ def _tree(anchor, creations, endings, limited):
             False,
         )
     groups = _creation_index(creations, anchor)
-    matching = groups.get(anchor.identity, {})
+    matching = groups.get(anchor.identity, {}) if anchor.identity else {anchor.copy_key: anchor}
     if len(matching) > 1:
         return (
             nodes,
@@ -803,6 +1119,53 @@ def _tree(anchor, creations, endings, limited):
     return nodes, links, center, status, explanation, truncated
 
 
+def _pid_candidate(child, matches, incomplete):
+    """Offer one reviewable lead only if the PID history and recorded image agree."""
+    if incomplete:
+        return [], "The PID search was incomplete. A creator record could not be isolated."
+    earlier = {}
+    ends = []
+    for record in matches:
+        if record.node["id"] == child.node["id"]:
+            continue
+        if record.time is None or record.time == child.time:
+            return (
+                [],
+                "A matching PID has an unknown or simultaneous event time. The order of these records is uncertain.",
+            )
+        if record.time > child.time:
+            continue
+        if record.termination:
+            ends.append(record.time)
+        elif record.node["kind"] == "process":
+            earlier.setdefault(record.copy_key, record)
+    if len(earlier) > 1:
+        return (
+            [],
+            "More than one earlier creation uses the reported PID on this host. PID reuse prevents choosing one creator.",
+        )
+    if not earlier:
+        return (
+            [],
+            "No earlier creation with the reported PID was found on this host. The selected row still supplies the reported parent fields.",
+        )
+    parent = next(iter(earlier.values()))
+    if _contradicts_creator(child, parent) or any(end >= parent.time for end in ends):
+        return (
+            [],
+            "The matching PID has a conflicting image or a recorded termination before the child started.",
+        )
+    explanation = "One earlier creation uses the reported parent PID on the same host. A PID can be reused. Compare both source rows to check the possible launcher."
+    return [
+        {
+            "confidence": "candidate",
+            "record": parent.node,
+            "child": child.node,
+            "explanation": explanation,
+        }
+    ], explanation
+
+
 def _edge(source, target, relation):
     fields = "ProcessGuid" if source.identity[0] == "guid" else "ProcessUniqueId"
     if relation == "parent_of":
@@ -840,7 +1203,8 @@ def build(library, identifier, *, analysis=None, row_id=None, reference=None, pr
     checked = rows = 0
     limited = False
     lifetime = []
-    planned = 2 * total + 2 if anchor.identity else 2
+    scope = anchor.identity or anchor.creator
+    planned = (2 * total if scope else 0) + total + 2
 
     def update(phase, current, processed, message):
         offset = 1 if phase == "creation" else checked + 2
@@ -854,9 +1218,9 @@ def build(library, identifier, *, analysis=None, row_id=None, reference=None, pr
             percent=round(min(99, 100 * done / planned), 1),
         )
 
-    if anchor.identity:
+    if scope:
         lifetime, scanned, checked, rows, limited = _scan(
-            library, identifier, folder, entries, anchor.identity[1], "creation", update
+            library, identifier, folder, entries, scope[1], "creation", update
         )
     progress(
         "Checking process lifetimes and creator references…",
@@ -874,16 +1238,18 @@ def build(library, identifier, *, analysis=None, row_id=None, reference=None, pr
     )
     edges = [_edge(parent, child, "parent_of") for parent, child in links]
     omitted = int(tree_limited)
-    if center:
-        process_nodes = {
-            record.identity: record for record in nodes.values() if record.node["kind"] == "process"
-        }
+    process_nodes = {
+        record.identity: record
+        for record in nodes.values()
+        if record.identity and record.node["kind"] == "process"
+    }
+    if center and process_nodes:
         activity, activity_scanned, activity_checked, considered, activity_limited = _scan(
             library,
             identifier,
             folder,
             entries,
-            anchor.identity[1],
+            scope[1],
             "activity",
             update,
             ids=process_nodes,
@@ -910,6 +1276,37 @@ def build(library, identifier, *, analysis=None, row_id=None, reference=None, pr
             nodes[record.node["id"]] = record
             edges.append(_edge(process, record, "same_process"))
         omitted += max(0, len(activities) - MAX_ACTIVITY)
+    candidates = []
+    child = center or anchor
+    if (
+        status in ("no_identity", "unrecorded")
+        and not limited
+        and not child.inconsistent
+        and not child.creator_conflict
+        and child.node["reference"]
+        and not child.node["parent_guid"]
+        and not child.node["parent_unique_id"]
+        and child.reported_parent_pid
+        and child.reported_parent_pid != child.measured_pid
+    ):
+        if not child.node["host"] or child.time is None:
+            explanation = "Checking a PID requires a recorded host and a timestamp with a known time zone. Inspect the reported fields in the source row."
+        else:
+            matches, consulted, count, processed, incomplete = _scan(
+                library,
+                identifier,
+                folder,
+                entries,
+                child.node["host"].casefold(),
+                "pid",
+                update,
+                ids=(child.reported_parent_pid,),
+            )
+            scanned.update(consulted)
+            checked += count
+            rows += processed
+            limited |= incomplete
+            candidates, explanation = _pid_candidate(child, matches, incomplete)
     completed = checked + 2
     progress(
         "Process lineage ready",
@@ -924,7 +1321,7 @@ def build(library, identifier, *, analysis=None, row_id=None, reference=None, pr
         node_id=anchor.node["id"],
         nodes=[record.node for record in nodes.values()],
         edges=edges,
-        candidates=[],
+        candidates=candidates,
         summary=dict(
             analyses=total,
             scanned=len(scanned),

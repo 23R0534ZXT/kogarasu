@@ -8,6 +8,7 @@
 <title>Kogarasu</title>
 <link rel="stylesheet" href="static/app.css">
 <link rel="stylesheet" href="static/graph-correlations.css">
+<link rel="stylesheet" href="static/analyst-graphs.css">
 <link rel="stylesheet" href="static/process-lineage.css">
 </head>
 <body>
@@ -287,6 +288,7 @@
             <option value="attack">Attack graph</option>
             <option value="tagged">Tagged rows</option>
             <option value="correlations">Evidence correlations</option>
+            <option value="analyst">My graphs</option>
           </select>
           <button class="btn" id="graph-build">Rebuild</button>
           <button class="btn" data-act="tracking-open">Tagged connections</button>
@@ -323,6 +325,53 @@
           </div>
           <aside class="graph-evidence" id="graph-evidence" aria-live="polite" hidden></aside>
         </div>
+        <section id="analyst-workspace" aria-label="My graphs" hidden>
+          <div class="diagram-toolbar">
+            <label>Saved graphs <select class="select" id="diagram-picker"></select></label>
+            <button type="button" class="btn" id="diagram-new">New graph</button>
+            <label>Graph name <input id="diagram-name" maxlength="120" placeholder="Name this graph"></label>
+            <button type="button" class="btn" id="diagram-save">Save graph</button>
+            <span id="diagram-status" role="status"></span>
+          </div>
+          <div class="diagram-body">
+            <section class="diagram-scroll" aria-label="Diagram canvas">
+              <div id="diagram-stage">
+                <svg id="diagram-wires" aria-hidden="true"><defs><marker id="diagram-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"></path></marker></defs><g></g></svg>
+                <div id="diagram-nodes"></div>
+                <p id="diagram-empty">Add a node to begin your graph.</p>
+              </div>
+            </section>
+            <aside class="diagram-tools" aria-label="Graph editor">
+              <form id="diagram-add">
+                <label for="diagram-new-label">New node name</label>
+                <input id="diagram-new-label" maxlength="200" required>
+                <button type="submit" class="btn">Add node</button>
+              </form>
+              <div id="diagram-inspector" hidden>
+                <form id="diagram-edit">
+                  <label for="diagram-label">Selected node name</label>
+                  <input id="diagram-label" maxlength="200" required>
+                  <button type="submit" class="btn">Rename node</button>
+                  <button type="button" class="btn" id="diagram-remove">Remove node</button>
+                </form>
+                <div class="diagram-group">
+                  <h3>Source row</h3>
+                  <p id="diagram-source-hint"></p>
+                  <button type="button" class="btn" id="diagram-attach">Attach selected analysis row</button>
+                  <button type="button" class="btn" id="diagram-source" hidden>Open source row</button>
+                </div>
+                <form id="diagram-connect">
+                  <label for="diagram-target">Connect to</label>
+                  <select class="select" id="diagram-target"></select>
+                  <label for="diagram-edge-label">Relationship label</label>
+                  <input id="diagram-edge-label" maxlength="120">
+                  <button type="submit" class="btn">Connect nodes</button>
+                </form>
+              </div>
+              <section id="diagram-links" hidden><h3>Connections</h3><ul></ul></section>
+            </aside>
+          </div>
+        </section>
         <div id="correlation-workspace" hidden>
           <div class="correlation-toolbar">
             <label for="correlation-confidence">Confidence</label>
@@ -343,6 +392,7 @@
             <button type="button" class="btn" id="correlation-export" disabled>Export JSON</button>
           </div>
           <div id="correlation-summary" class="correlation-summary" role="status"></div>
+          <button type="button" class="btn" id="correlation-start" hidden>Choose a row in Analyses</button>
           <div id="correlation-content" class="correlation-content">
             <section class="correlation-column correlation-index" aria-labelledby="correlation-index-title">
               <header>
@@ -2611,6 +2661,7 @@
 <script src="static/case-time.js"></script>
 <script src="static/app.js"></script>
 <script src="static/graph-correlations.js"></script>
+<script src="static/analyst-graphs.js"></script>
 <script src="static/process-lineage.js"></script>
 <script src="static/alert-evidence.js"></script>
 <script src="static/windows.js"></script>

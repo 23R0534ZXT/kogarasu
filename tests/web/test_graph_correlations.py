@@ -325,3 +325,15 @@ def test_invalid_correlation_windows_are_refused(evidence, value):
     client, _, case = evidence
     response = client.get(f"/api/cases/{case}/graph/correlations", params={"minutes": value})
     assert response.status_code == 422
+
+
+def test_relationship_record_preserves_the_original_supporting_field_names(evidence):
+    client, _, case = evidence
+    result = graph(client, case)
+    [edge] = [
+        item
+        for item in result["edges"]
+        if item["relation"] == "host_account" and item["count"] == 2
+    ]
+    fields = edge["records"][0].get("fields", {})
+    assert fields.get("Host") == "WK-01" and fields.get("Account") == "alice"

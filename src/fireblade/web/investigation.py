@@ -85,6 +85,50 @@ def register(app, library):
     def get_scenario(library, identifier: str):
         return scenario.correlate(library, identifier)
 
+    @app.get(base + "/graph/diagrams")
+    @operation
+    def list_diagrams(library, identifier: str):
+        return {"graphs": ws.load(library.library.folder(identifier)).get("analyst_graphs", [])}
+
+    @app.post(base + "/graph/diagrams")
+    @operation
+    def save_diagram(library, identifier: str, payload: dict):
+        fields = ws.diagram_fields(payload)
+        key = ws._key(payload) if "id" in payload else ws.identifier()
+        folder = library.library.folder(identifier)
+
+        def change(data):
+            diagrams = data.setdefault("analyst_graphs", [])
+            previous = next((graph for graph in diagrams if graph["id"] == key), None)
+            if payload.get("revision") != (previous or {}).get("revision"):
+                raise HTTPException(
+                    409,
+                    "This graph changed in another window. Reopen the saved graph to review it.",
+                )
+            if any(
+                graph["id"] != key and graph["name"].casefold() == fields["name"].casefold()
+                for graph in diagrams
+            ):
+                raise ValueError("Choose a different name for this graph.")
+
+            def references(graph):
+                return {
+                    (ref["record"], ref["line"])
+                    for node in graph["nodes"]
+                    if (ref := node.get("reference"))
+                }
+
+            for record, line in references(fields) - (references(previous) if previous else set()):
+                row_tags.read_reference(library, identifier, record, line, lambda *_: True)
+            item = {"id": key, **fields, "revision": ws.identifier()}
+            if previous is None:
+                diagrams.append(item)
+            else:
+                diagrams[diagrams.index(previous)] = item
+            return item
+
+        return update_workspace(folder, change)
+
     @app.get(base + "/graph/correlations")
     @operation
     def get_correlations(

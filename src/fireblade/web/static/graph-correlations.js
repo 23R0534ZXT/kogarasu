@@ -4,12 +4,12 @@ const correlationGraph = (() => {
     observed: {
       title: "Observed relationships",
       badge: "Observed",
-      help: "Structured fields recorded together or an explicit shared identifier.",
+      help: "The source rows name these values together or share a process identifier.",
     },
     candidate: {
       title: "Timeline candidates",
       badge: "Timeline candidate",
-      help: "Successive timestamps on the same host suggest a lead. The time window limits these links.",
+      help: "Two observations occurred close together on the same host. Review their order as a lead.",
     },
   };
   const entityKinds = {
@@ -127,11 +127,14 @@ const correlationGraph = (() => {
     const hasReference = record.record && record.line > 0;
     const hasPosition = record.analysis != null && record.row > 0;
     const name = record.description || "Source record";
+    const fields = Object.entries(record.fields || {});
     const fileName = record.file?.split(/[\\/]/).at(-1);
     return `<article class="correlation-source">
       <h5>${escapeHtml(name)}</h5>
       ${details.length ? `<p>${escapeHtml(details.join(" · "))}</p>` : ""}
       ${fileName ? `<p class="correlation-source-file" title="${escapeHtml(record.file)}">${escapeHtml(fileName)}</p>` : ""}
+      ${fields.length ? `<details class="correlation-fields"><summary>Original fields</summary><dl>${fields.map(([name, value]) =>
+        `<dt>${escapeHtml(name)}</dt><dd>${escapeHtml(value)}</dd>`).join("")}</dl></details>` : ""}
       ${hasReference || hasPosition
         ? `<button type="button" class="btn" data-correlation-record="${index}">Open source row ${escapeHtml(record.line || record.row)}</button>`
         : "<p>Source row unavailable.</p>"}
@@ -156,13 +159,23 @@ const correlationGraph = (() => {
     const description = isEdge ? item.explanation : item.kind === "observation"
       ? "Saved observation from the investigation log." : "Source records that name this entity.";
     const records = item.records || [];
+    const next = item.confidence === "candidate"
+      ? "Compare both source rows for a shared identifier or an action that connects the events."
+      : "Open a source row to check its original fields.";
     panel.innerHTML = `<span class="correlation-badge" data-confidence="${isEdge ? item.confidence : ""}">${escapeHtml(category || "Relationship")}</span>
       <h4 id="correlation-selection-title" tabindex="-1">${escapeHtml(heading)}</h4>
       ${isEdge ? `<p class="correlation-relation-name">${escapeHtml(relationLabel(item))}</p>` : ""}
       ${description ? `<p>${escapeHtml(description)}</p>` : ""}
+      ${isEdge ? `<p class="correlation-next">${next}</p>` : ""}
       <h5 class="correlation-record-heading">Supporting records <span>${formatter.format(records.length)}${item.count > records.length ? ` of ${formatter.format(item.count)}` : ""}</span></h5>
       ${records.map(sourceCard).join("") || '<p class="correlation-empty">No source rows are available for this item.</p>'}`;
     panel.scrollTop = 0;
+  }
+
+  function selectFirstRelationship() {
+    const links = visibleEdges().slice().sort(relationshipOrder);
+    const first = links.find((edge) => edge.confidence === "observed") || links[0];
+    selected = first ? { edge: first.id } : null;
   }
 
   function render() {
@@ -176,13 +189,14 @@ const correlationGraph = (() => {
     const linkCount = links.length === total ? quantity(total, "relationship")
       : `${formatter.format(links.length)} of ${quantity(total, "relationship")} visible`;
     $("correlation-summary").textContent = [
-      quantity(observations, "observation"), quantity(entities.size, "entity", "entities"), linkCount,
+      quantity(observations, "saved observation"), linkCount,
       payload.summary?.omitted ? "Graph size limit reached" : "",
     ].filter(Boolean).join(" · ");
   }
 
   function loadMessage(message) {
     $("correlation-summary").textContent = message;
+    $("correlation-start").hidden = true;
     $("correlation-content").hidden = true;
     $("correlation-export").disabled = true;
   }
@@ -216,9 +230,10 @@ const correlationGraph = (() => {
         }
       }
       if (!entities.has(focus)) focus = "";
-      if (!selectedItem()) selected = null;
+      if (!selectedItem() || (selected?.edge && !visibleEdges().some((edge) => edge.id === selected.edge))) selectFirstRelationship();
       if (!entities.size) {
-        loadMessage("No evidence correlations yet. Mark or add observations with structured evidence fields to build this graph.");
+        loadMessage("No saved observations yet. In Analyses, tag a row that names a host or account. Return here to inspect its relationships.");
+        $("correlation-start").hidden = false;
         return;
       }
       $("correlation-content").hidden = false;
@@ -329,6 +344,7 @@ const correlationGraph = (() => {
     $("correlation-selection-title")?.focus({ preventScroll: true });
   }
 
+  $("correlation-start").addEventListener("click", () => showTab("analyses"));
   $("correlation-content").addEventListener("click", activate);
   $("correlation-search").addEventListener("input", () => {
     entityLimits = {};
@@ -348,7 +364,7 @@ const correlationGraph = (() => {
   $("correlation-false-positives").addEventListener("change", load);
   $("correlation-confidence").addEventListener("change", () => {
     if (!payload || $("correlation-content").hidden) return;
-    if (selected?.edge && !visibleEdges().some((edge) => edge.id === selected.edge)) selected = null;
+    if (!selected || (selected.edge && !visibleEdges().some((edge) => edge.id === selected.edge))) selectFirstRelationship();
     laneLimits = {};
     sourceRevision += 1;
     render();

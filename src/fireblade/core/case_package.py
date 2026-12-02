@@ -137,14 +137,20 @@ def rebind_observation_rows(data, relocations, uncertain=()):
 
 
 def rebind_row_references(destination):
-    """Keep marks and observations attached to the repacked analysis paths."""
+    """Keep marks, observations and diagram nodes attached to repacked analysis paths."""
     from fireblade.core import case_workspace as workspace
 
     if not workspace.path_of(destination).is_file():
         return
     data = workspace.load(destination)
     marks = data.get("row_marks", {})
-    if not marks and not data.get("evidence_events"):
+    graph_refs = [
+        ref
+        for graph in data.get("analyst_graphs", [])
+        for node in graph["nodes"]
+        if (ref := node.get("reference")) and not ref.get("unavailable")
+    ]
+    if not marks and not data.get("evidence_events") and not graph_refs:
         return
     destinations = portable_row_relocations(destination)
     prior = portable_row_relocations(destination / "case-extra")
@@ -155,6 +161,12 @@ def rebind_row_references(destination):
         if old not in destinations and moved in destinations
     }
     changed = rebind_observation_rows(data, destinations | carried, uncertain)
+    for ref in graph_refs:
+        if ref["record"] in destinations:
+            ref["record"] = destinations[ref["record"]]
+        else:
+            ref["unavailable"] = True
+        changed = True
     if marks:
         rebound = {}
         for record, entries in marks.items():

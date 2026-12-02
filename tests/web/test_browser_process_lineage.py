@@ -147,7 +147,7 @@ def test_unresolved_launcher_is_reported_without_a_parent_edge(server):
         expect(ancestors.get_by_text("Parent not established", exact=True)).to_be_visible(
             timeout=5000
         )
-        expect(ancestors.get_by_text("cmd.exe", exact=False)).to_be_visible()
+        expect(ancestors.locator("dd").get_by_text("cmd.exe", exact=True)).to_be_visible()
         expect(ancestors.get_by_role("button", name="Recorded launch", exact=False)).to_have_count(
             0
         )
@@ -173,3 +173,34 @@ def test_selected_activity_keeps_creation_and_source_record_distinct(server):
         evidence = dialog.get_by_role("complementary", name="Lineage evidence")
         evidence.get_by_role("button", name="Open in Analyses").click()
         expect(page.locator("#body tr[data-row='5']")).to_be_focused()
+
+
+def test_reported_security_parent_shows_candidate_and_both_rows(server):
+    from _browser import browser_page
+    from playwright.sync_api import expect
+
+    title = "Review the reported Security creator"
+    make_case(
+        server,
+        title,
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName\n"
+        "2026-10-12T10:00:00Z,WK-01,Security,4688,42,console.exe,4,system.exe\n"
+        "2026-10-12T10:01:00Z,WK-01,Security,4688,55,child.exe,0x2a,console.exe\n",
+    )
+    with browser_page(server[0], title) as page:
+        dialog = _open_lineage(page, row=2)
+        ancestors = dialog.get_by_role("region", name="Ancestors")
+        expect(ancestors.get_by_text("Parent reported by this row", exact=True)).to_be_visible(
+            timeout=5000
+        )
+        expect(ancestors.get_by_text("console.exe", exact=True).first).to_be_visible()
+        expect(ancestors.get_by_role("button", name="Recorded launch", exact=False)).to_have_count(
+            0
+        )
+        ancestors.get_by_role("button", name="Inspect candidate").click()
+        evidence = dialog.get_by_role("complementary", name="Lineage evidence")
+        expect(evidence.get_by_text("PID candidate", exact=True)).to_be_visible()
+        buttons = evidence.get_by_role("button", name="Open in Analyses")
+        expect(buttons).to_have_count(2)
+        buttons.first.click()
+        expect(page.locator("#body tr[data-row='1']")).to_be_focused()

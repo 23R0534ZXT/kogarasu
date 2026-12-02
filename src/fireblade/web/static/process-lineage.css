@@ -293,3 +293,7 @@
   .lineage-inspector { border-inline-start: 0; border-top: 1px solid var(--border); }
   #lineage-evidence { overflow: visible; }
 }
+
+.lineage-reported, .lineage-pid-lead { border:1px solid var(--border); border-radius:5px; background:var(--base); padding:9px; margin-bottom:8px; overflow-wrap:anywhere; }
+.lineage-pid-lead { border-style:dashed; }
+.lineage-pid-lead p { margin:5px 0; color:var(--muted); }
