@@ -41,7 +41,8 @@ RUN ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet
 # One folder per tool, plus the RECmd batch and the toolchain manifest.
 COPY config/forensic-toolchain.json ./config/forensic-toolchain.json
 COPY scripts/fetch_readers.py ./scripts/fetch_readers.py
-RUN python scripts/fetch_readers.py --dest /opt/fireblade/tools \
+RUN --mount=type=cache,target=/var/cache/kogarasu/readers,sharing=locked \
+    KOGARASU_READER_CACHE=/var/cache/kogarasu/readers python scripts/fetch_readers.py --dest /opt/fireblade/tools \
         --manifest config/forensic-toolchain.json --hayabusa --chainsaw
 COPY --from=shellbags /out/Shellbags /opt/fireblade/tools/Shellbags
 

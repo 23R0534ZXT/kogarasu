@@ -13,11 +13,18 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import io
 import json
+import os
+import re
 import shutil
+import socket
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,12 +46,68 @@ DEFAULT_TOOLS = (
 )
 
 
+def _transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in {408, 429, 500, 502, 503, 504}
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    return isinstance(error, (TimeoutError, ConnectionError, http.client.IncompleteRead)) or (
+        isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN
+    )
+
+
 def fetch(entry: dict, timeout: int = 120) -> bytes:
-    request = urllib.request.Request(entry["url"], headers={"User-Agent": "kogarasu-readers"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = response.read(entry["bytes"] + 1)
-    if len(payload) != entry["bytes"] or hashlib.sha256(payload).hexdigest() != entry["sha256"]:
-        raise ValueError(f"Archive differs from the release manifest: {entry['url']}")
+    size, digest = entry["bytes"], entry["sha256"]
+    if (
+        type(size) is not int
+        or size < 0
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+    ):
+        raise ValueError("Invalid reader size or SHA-256 in the release manifest.")
+    cache = os.environ.get("KOGARASU_READER_CACHE")
+    cached = Path(cache) / digest if cache else None
+    if cached is not None:
+        try:
+            with cached.open("rb") as stream:
+                payload = stream.read(size + 1)
+            if len(payload) == size and hashlib.sha256(payload).hexdigest() == digest:
+                return payload
+        except FileNotFoundError:
+            pass
+
+    url = entry["url"]
+    name = Path(urllib.parse.urlsplit(url).path).name
+    request = urllib.request.Request(url, headers={"User-Agent": "kogarasu-readers"})
+    attempts = 3
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                payload = response.read(size + 1)
+            if len(payload) < size:
+                raise http.client.IncompleteRead(payload, size - len(payload))
+            break
+        except (OSError, http.client.HTTPException) as error:
+            if not _transient(error):
+                raise
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+            if attempt == attempts:
+                raise OSError(f"{name}: download failed after {attempts} attempts") from error
+            print(
+                f"{name}: interrupted transfer, retrying ({attempt + 1}/{attempts})",
+                file=sys.stderr,
+                flush=True,
+            )
+            time.sleep(2 ** (attempt - 1))
+    if len(payload) != size or hashlib.sha256(payload).hexdigest() != digest:
+        raise ValueError(f"Archive differs from the release manifest: {name}")
+    if cached is not None:
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cached.parent) as work:
+            staged = Path(work) / "download"
+            staged.write_bytes(payload)
+            staged.replace(cached)
     return payload
 
 
