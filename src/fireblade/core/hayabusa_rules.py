@@ -77,9 +77,11 @@ def _state(base=None):
 
 
 def _write_state(state, base=None):
+    from fireblade.core.collection import atomic_json
+
     path = state_path(base)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_json(path, state)
 
 
 def header_of(text):
@@ -251,7 +253,14 @@ def create_rule(pack_rules, name, text, base=None):
             path.name.casefold() == key for path in overrides_dir(base).glob("*")
         ):
             raise ValueError("A rule already uses this file name.")
-        return _store(key, text, base, exclusive=True)
+        target = _store(key, text, base, exclusive=True)
+        try:
+            if key in {item.casefold() for item in _state(base)["disabled"]}:
+                set_enabled(key, True, base)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
+        return target
 
 
 def save_rule(pack_rules, name, text, base=None):
@@ -271,15 +280,16 @@ def reset_rule(name, base=None):
 
 
 def set_enabled(name, enabled, base=None):
-    state = _state(base)
-    key = Path(str(name)).name.casefold()
-    disabled = {item.casefold() for item in state["disabled"]}
-    if enabled:
-        disabled.discard(key)
-    else:
-        disabled.add(key)
-    state["disabled"] = sorted(disabled)
-    _write_state(state, base)
+    with _write_lock:
+        state = _state(base)
+        key = Path(str(name)).name.casefold()
+        disabled = {item.casefold() for item in state["disabled"]}
+        if enabled:
+            disabled.discard(key)
+        else:
+            disabled.add(key)
+        state["disabled"] = sorted(disabled)
+        _write_state(state, base)
     return enabled
 
 

@@ -49,3 +49,23 @@ def test_rows_appear_while_colour_rule_metadata_is_pending(page):
     finally:
         if pending:
             pending[0].continue_()
+
+
+def test_alt_bookmark_shortcut_marks_only_the_selected_timeline_row(page):
+    from playwright.sync_api import expect
+
+    command(page, "shortcuts", menu="help")
+    page.get_by_label("Command to bind").select_option("mark-selection")
+    page.get_by_label("Key combination").press("Alt+b")
+    page.get_by_role("button", name="Save shortcut").click()
+    page.keyboard.press("Escape")
+    analysis_row = page.locator("#body tr[data-row='1']")
+    analysis_row.locator("td[data-cell='0']").click()
+    page.click("#tab-timeline")
+    page.click("#timeline-build")
+    event = page.locator("#timeline-rows tr[data-tl-row='2']")
+    event.click()
+    page.keyboard.press("Alt+b")
+    expect(event).to_contain_text("★")
+    page.click("#tab-analyses")
+    expect(analysis_row.locator(".markcell .marked")).to_have_count(0)

@@ -65,3 +65,39 @@ def test_verified_chainsaw_result_is_a_separate_persistent_analysis(tmp_path, mo
         assert len(library.case(identifier)["analyses"]) == 1
     finally:
         library.close()
+
+
+def test_aggregate_chainsaw_result_preserves_each_source_record(tmp_path):
+    import csv
+
+    from fireblade.web import chainsaw
+
+    paths = {
+        "/inputs/0.evtx": ("/original/a.evtx", "a" * 64),
+        "/inputs/1.evtx": ("/original/b.evtx", "b" * 64),
+    }
+    documents = [
+        {"path": path, "data": {"Event": {"System": {"Computer": host, "EventRecordID": record}}}}
+        for path, host, record in [("/inputs/0.evtx", "WK-A", 17), ("/inputs/1.evtx", "WK-B", 33)]
+    ]
+    raw = tmp_path / "aggregate.jsonl"
+    raw.write_text(
+        json.dumps({"name": "Grouped sign-ins", "kind": "aggregate", "documents": documents}) + "\n"
+    )
+    output = tmp_path / "findings.csv"
+    chainsaw.result_table(raw, output, paths)
+    with output.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert [
+        (
+            row["Computer"],
+            row["Event record ID"],
+            row["Source file"],
+            row["Source SHA-256"],
+            row["Result line"],
+        )
+        for row in rows
+    ] == [
+        ("WK-A", "17", "/original/a.evtx", "a" * 64, "1"),
+        ("WK-B", "33", "/original/b.evtx", "b" * 64, "1"),
+    ]

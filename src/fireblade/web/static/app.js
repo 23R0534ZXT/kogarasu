@@ -10026,7 +10026,7 @@ function wire() {
       const result = await runTask("chainsaw", {}, "Chainsaw", id);
       if (!result || state.openCase?.id !== id) return;
       await openCase(id, result.analysis);
-      commandResult(`Chainsaw · ${result.rows} match(es) in ${result.files} verified event log(s)`);
+      commandResult(`Chainsaw · ${result.rows} matching event row(s) in ${result.files} verified event log(s)`);
     } catch (error) { say(error.message, true); }
   });
   $("detrules-open").addEventListener("click", openDetectionRules);
@@ -10256,18 +10256,18 @@ function wire() {
   document.addEventListener("keydown", (event) => {
     const command = event.ctrlKey || event.metaKey;
     const shortcut = keyboardShortcuts.match(event);
+    const onTimeline = !document.querySelector(".modal.show") &&
+      (event.target.closest?.("#timeline-view") || ($("tab-timeline").classList.contains("active") &&
+        !event.target.closest?.("#analysis-view")));
+    const editing = event.target.closest?.("input, textarea, select, [contenteditable]");
+    if (onTimeline && !editing && shortcut === "mark-selection") {
+      event.preventDefault();
+      const record = selectedTimelineEvidence();
+      if (record && !record.bookmarked) writeTimelineBookmark(record, "", "mark", "bookmarked");
+      return;
+    }
     if (command) {
       const key = event.key.toLowerCase();
-      const onTimeline = !document.querySelector(".modal.show") &&
-        (event.target.closest?.("#timeline-view") || ($("tab-timeline").classList.contains("active") &&
-          !event.target.closest?.("#analysis-view")));
-      const editing = event.target.closest?.("input, textarea, select, [contenteditable]");
-      if (onTimeline && !editing && shortcut === "mark-selection") {
-        event.preventDefault();
-        const record = selectedTimelineEvidence();
-        if (record && !record.bookmarked) writeTimelineBookmark(record, "", "mark", "bookmarked");
-        return;
-      }
       if (onTimeline && !editing && !event.shiftKey && !event.altKey && key === "c") {
         if (!String(window.getSelection()) && selectedTimelineEvidence()) {
           event.preventDefault();

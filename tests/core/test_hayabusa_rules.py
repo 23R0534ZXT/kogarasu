@@ -126,3 +126,14 @@ def test_custom_rule_creation_is_exclusive_and_keeps_effective_pack_structure(tm
     assert (target / "local.yml").read_text() == local_rule
     assert (target / "config" / "channel_abbreviations.txt").is_file()
     assert not (folder / "local.yml").exists()
+
+
+def test_recreating_a_deleted_custom_rule_enables_the_new_rule(tmp_path):
+    base, folder = tmp_path / "overrides", pack(tmp_path)
+    rules.create_rule(folder, "local.yml", RULE, base)
+    rules.set_enabled("local.yml", False, base)
+    assert rules.reset_rule("local.yml", base)
+    rules.create_rule(folder, "local.yml", RULE, base)
+    target = tmp_path / "effective"
+    rules.effective_rules(folder, target, base)
+    assert (target / "local.yml").is_file()

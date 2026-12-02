@@ -72,31 +72,38 @@ def result_table(raw, table, origins):
     with raw.open("rb") as hits, table.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(HEADERS)
-        while line := hits.readline(16 * 1024 * 1024 + 1):
+        for line_number, line in enumerate(
+            iter(lambda: hits.readline(16 * 1024 * 1024 + 1), b""), 1
+        ):
             check_cancel()
             if len(line) > 16 * 1024 * 1024:
                 raise ValueError("A Chainsaw result exceeds the supported 16 MiB per record.")
             result = json.loads(line)
-            doc = result.get("document") or {}
-            system = doc.get("data", {}).get("Event", {}).get("System", {})
-            path, digest = origins.get(doc.get("path"), ("", ""))
-            count += 1
-            writer.writerow(
-                (
-                    result.get("timestamp"),
-                    result.get("name"),
-                    result.get("level"),
-                    result.get("group"),
-                    result.get("kind"),
-                    system.get("Computer"),
-                    system.get("Channel"),
-                    system.get("EventID"),
-                    system.get("EventRecordID"),
-                    path,
-                    digest,
-                    count,
-                )
+            documents = (
+                result.get("documents")
+                if result.get("kind") == "aggregate"
+                else [result["document"]]
             )
+            for doc in documents:
+                system = doc.get("data", {}).get("Event", {}).get("System", {})
+                path, digest = origins.get(doc.get("path"), ("", ""))
+                count += 1
+                writer.writerow(
+                    (
+                        result.get("timestamp"),
+                        result.get("name"),
+                        result.get("level"),
+                        result.get("group"),
+                        result.get("kind"),
+                        system.get("Computer"),
+                        system.get("Channel"),
+                        system.get("EventID"),
+                        system.get("EventRecordID"),
+                        path,
+                        digest,
+                        line_number,
+                    )
+                )
     return count
 
 
