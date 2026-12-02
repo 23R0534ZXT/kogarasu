@@ -1180,3 +1180,8 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
   .draft-document-bar>label:first-child {white-space:nowrap;}
   #draft-title {flex:1 1 70%;}
 }
+
+#case-info-archives fieldset { margin-block: .7rem; min-width: 0; border: 1px solid var(--border, #6c7484); }
+#case-info-archives legend { padding-inline: .35rem; font-weight: 600; overflow-wrap: anywhere; }
+#case-info-archives p { margin-block: .4rem; overflow-wrap: anywhere; }
+#case-info-archives textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .3rem; }

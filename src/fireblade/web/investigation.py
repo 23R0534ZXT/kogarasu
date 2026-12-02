@@ -14,7 +14,14 @@ from fastapi.responses import FileResponse
 from fireblade.core import case_workspace as ws
 from fireblade.core.disk import image_segments
 from fireblade.core.disk_browser import browse, entry_info, image_entry, open_image
-from fireblade.web import grid_review, incident_documents, row_tags, scenario, tracking
+from fireblade.web import (
+    case_information,
+    grid_review,
+    incident_documents,
+    row_tags,
+    scenario,
+    tracking,
+)
 from fireblade.web.export_templates import selected
 from fireblade.web.service import ServiceError, _case_operation
 
@@ -40,6 +47,16 @@ def register(app, library):
         signature_ = signature(fn)
         call.__signature__ = signature_.replace(parameters=list(signature_.parameters.values())[1:])
         return call
+
+    @app.get(base + "/information")
+    @operation
+    def load_case_information(library, identifier: str):
+        return case_information.details(library, identifier)
+
+    @app.put(base + "/information")
+    @operation
+    def save_case_information(library, identifier: str, payload: dict):
+        return case_information.update(library, identifier, payload)
 
     @app.get(base + "/incident-context")
     @operation

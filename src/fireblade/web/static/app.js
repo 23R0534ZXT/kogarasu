@@ -10775,6 +10775,8 @@ async function act(name, node) {
     case "disk-open": openDiskDialog(); break;
     case "disk-explorer": await openDiskExplorer(); break;
     case "profile-apply": await applyDetectedProfile(); break;
+    case "case-information": await caseInformation.open(targetCase()); break;
+    case "case-information-save": await caseInformation.save(); break;
     case "case-history": await openCaseHistory(node?.closest("#cases-view") ? state.selectedCase : state.openCase?.id); break;
     case "rule-add": await addRule(); break;
     case "pivot": await runPivot(); break;

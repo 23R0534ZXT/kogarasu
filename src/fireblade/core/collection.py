@@ -1074,6 +1074,18 @@ class Collection:
             check_cancel()
             source, entry = queue.popleft()
             depth = int(entry.get("archive_depth", 0))
+            if (
+                not entry.get("container")
+                and not source.is_symlink()
+                and source.name.casefold().endswith(archives.SUFFIXES)
+                and source.is_file()
+            ):
+                entry["archive_name"] = source.name
+                entry["archive_receipt"] = uuid.uuid4().hex
+                try:
+                    entry["size"] = source.stat().st_size
+                except OSError:
+                    pass  # The reader records an inaccessible source below.
             # An archive a reader already owns (a CatScale collection, the Linux log reader's own zips
             # and tars) stays whole: that reader opens it, nested members included.
             if (

@@ -289,6 +289,18 @@ def validate(data):
     from fireblade.core.artifact_checklist import validate as validate_reviews
 
     validate_reviews(data.get("artifact_reviews", {}))
+    if "case_information" in data:
+        info = data["case_information"]
+        if not isinstance(info, dict):
+            raise ValueError("Invalid case information.")
+        _text(info.get("analyst", ""), "Analyst", 200, allow_empty=True)
+        descriptions = info.get("descriptions", {})
+        if not isinstance(descriptions, dict):
+            raise ValueError("Invalid archive descriptions.")
+        for key, value in descriptions.items():
+            if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
+                raise ValueError("Invalid archive receipt identifier.")
+            _text(value, "Archive description", 4000, allow_empty=True)
     hypotheses = data.get("hypotheses", [])
     if not isinstance(hypotheses, list) or len(hypotheses) > 200:
         raise ValueError("A case can have up to 200 hypotheses.")

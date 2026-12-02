@@ -34,6 +34,7 @@
       <div class="sep"></div>
       <div class="item" data-act="case-save">Save case<span class="key">Ctrl+S</span></div>
       <div class="item" data-act="case-autosave">Case autosave</div>
+      <div class="item" data-act="case-information">Case information…</div>
       <div class="item" data-act="case-history">History and recovery…</div>
       <div class="item" id="resume-investigation" data-act="resume-investigation" hidden>Resume investigation…</div>
       <div class="sep"></div>
@@ -978,6 +979,7 @@
           <span class="info" id="case-footer-description">Select a case to read its description.</span>
           <div class="grow"></div>
           <span class="info" id="case-count"></span>
+          <button class="btn" data-case-selection data-act="case-information">Case information…</button>
           <button class="btn" data-case-selection data-act="case-history">History / recovery…</button>
           <button class="btn" data-case-selection data-act="export-portable">Export the portable case…</button>
           <button class="btn" data-act="import-portable">Import a portable case…</button>
@@ -2221,6 +2223,23 @@
   </div>
 </div>
 
+<div class="modal" id="case-information-modal" role="dialog" aria-modal="true" aria-labelledby="case-info-title">
+  <div class="dialog wide">
+    <h3 id="case-info-title">Case information</h3>
+    <div class="body">
+      <div class="row"><label for="case-info-analyst">Analyst</label><input id="case-info-analyst" maxlength="200" autocomplete="off"></div>
+      <h4>Imported archives</h4>
+      <p>Describe what each archive contains for the client report. Size and SHA-256 come from the import record.</p>
+      <div id="case-info-archives"></div>
+      <p role="status" id="case-info-status"></p>
+    </div>
+    <div class="foot">
+      <button class="btn" id="case-info-save" data-act="case-information-save" disabled>Save case information</button>
+      <button class="btn" data-act="settings-close">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="case-modal">
   <div class="dialog">
     <h3 id="case-modal-title">New case</h3>
@@ -2661,6 +2680,7 @@
 <script src="static/case-time.js"></script>
 <script src="static/app.js"></script>
 <script src="static/graph-correlations.js"></script>
+<script src="static/case-information.js"></script>
 <script src="static/analyst-graphs.js"></script>
 <script src="static/process-lineage.js"></script>
 <script src="static/alert-evidence.js"></script>
