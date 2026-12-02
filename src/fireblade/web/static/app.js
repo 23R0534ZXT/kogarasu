@@ -920,7 +920,7 @@ async function loadHostOptions() {
   if (types.length) {
     const current = select.value;
     select.innerHTML = types.map((name) =>
-      `<option value="${escapeHtml(name)}">${escapeHtml(String(name).replace(/_/g, " "))}</option>`).join("");
+      `<option value="${escapeHtml(name)}">${escapeHtml(actionText("type", name))}</option>`).join("");
     if (types.includes(current)) select.value = current;
   }
   select.dataset.ready = "1";
@@ -5817,14 +5817,19 @@ $("global-text").addEventListener("keydown", (event) => {
 const actionState = { items: [], shown: [], selected: null, columns: [], scope: null,
   failedCases: 0, revision: 0 };
 
-const workspaceState = { entities: [], indicators: [], selected: null };
+const workspaceState = { entities: [], indicators: [], checklist: [], selected: null };
 
 function resetWorkspace() {
   resetDiskExplorer();
   resetTracking();
   Object.assign(actionState, { items: [], shown: [], selected: null, columns: [], scope: null,
     failedCases: 0, revision: actionState.revision + 1 });
-  Object.assign(workspaceState, { entities: [], indicators: [], selected: null });
+  Object.assign(workspaceState, { entities: [], indicators: [], checklist: [], selected: null });
+  $("artifact-checklist").open = false;
+  $("checklist-platform").value = "";
+  $("artifact-review-modal").classList.remove("show");
+  clearActionFilters();
+  renderArtifactChecklist();
   stopEditingEntity();
   renderActions();
   renderEntities();
@@ -5840,10 +5845,10 @@ async function loadActions() {
   try {
     const payload = await api(`/api/cases/${id}/workspace`);
     if (actionState.revision !== revision) return;
-    const withCase = (workspace, caseId, caseName) => (workspace.actions || []).map(action => ({
-      ...action, _caseId: caseId, _caseName: caseName, _clientName: workspace.client?.name || "",
+    const withCase = (workspace, caseId, caseName, zone) => (workspace.actions || []).map(action => ({
+      ...action, _caseId: caseId, _caseName: caseName, _clientName: workspace.client?.name || "", _zone: zone || "UTC",
     }));
-    let items = withCase(payload, id, name);
+    let items = withCase(payload, id, name, state.openCase.display_timezone);
     let failedCases = 0;
     const clientName = (payload.client?.name || "").trim().toLowerCase();
     if (scope === "all" || (scope === "client" && clientName)) {
@@ -5853,7 +5858,7 @@ async function loadActions() {
         if (scope === "client" && (other.client?.name || "").trim().toLowerCase() !== clientName) {
           return [];
         }
-        return withCase(other, item.id, item.name);
+        return withCase(other, item.id, item.name, item.display_timezone);
       }));
       if (actionState.revision !== revision) return;
       const loaded = lists.filter(result => result.status === "fulfilled");
@@ -5861,6 +5866,8 @@ async function loadActions() {
       items = items.concat(...loaded.map(result => result.value));
     }
     Object.assign(actionState, { items, columns: payload.action_columns, scope, failedCases });
+    workspaceState.checklist = payload.checklist || [];
+    renderArtifactChecklist();
     workspaceState.entities = payload.entities || [];
     workspaceState.indicators = payload.iocs || [];
     renderActions();
@@ -6051,17 +6058,104 @@ async function removeIndicator() {
   }
 }
 
-/* The actions on screen: the scope, the free text and "open only", as the desktop
-   filters them — the same three questions, in the same place. */
+const REVIEW_STATUS = {
+  pending: "To review", in_progress: "In progress", reviewed: "Reviewed",
+  unavailable: "Unavailable", not_applicable: "Not applicable",
+};
+
+function renderArtifactChecklist() {
+  const checks = workspaceState.checklist;
+  const reviewed = checks.filter(check => !["pending", "in_progress"].includes(check.status)).length;
+  $("artifact-check-count").textContent = checks.length ? `${reviewed} of ${checks.length} complete` : "";
+  $("artifact-check-progress").max = checks.length || 1;
+  $("artifact-check-progress").value = reviewed;
+  $("checklist-case").textContent = state.openCase?.name || "";
+  const platform = $("checklist-platform").value;
+  $("artifact-checks").innerHTML = ["Case", "Windows", "Linux"]
+    .filter(group => !platform || group === platform)
+    .map(group => {
+      const rows = checks.filter(check => check.platform === group);
+      return rows.length ? `<section><h3>${group}</h3>${rows.map(check => `<div class="artifact-check">
+        <button type="button" data-check="${escapeHtml(check.id)}">${escapeHtml(check.label)}</button>
+        <span class="review-state" data-state="${escapeHtml(check.status)}">${escapeHtml(REVIEW_STATUS[check.status])}</span>
+      </div>`).join("")}</section>` : "";
+    }).join("");
+}
+
+let editingCheck = null;
+function openArtifactReview(key) {
+  const check = workspaceState.checklist.find(item => item.id === key);
+  if (!check || !state.openCase) return;
+  editingCheck = { check, caseId: state.openCase.id };
+  $("artifact-review-title").textContent = check.platform + " · " + check.label;
+  $("artifact-review-prompt").textContent = check.prompt;
+  $("artifact-review-status").value = check.status;
+  $("artifact-review-note").value = check.note;
+  $("artifact-review-result").textContent = "";
+  $("artifact-review-save").disabled = false;
+  $("artifact-review-modal").classList.add("show");
+  $("artifact-review-status").focus();
+}
+
+async function saveArtifactReview(event) {
+  event.preventDefault();
+  const review = editingCheck;
+  if (!review || review.caseId !== state.openCase?.id || $("artifact-review-save").disabled) return;
+  const { check, caseId } = review;
+  $("artifact-review-save").disabled = true;
+  $("artifact-review-result").textContent = "Saving…";
+  try {
+    await apiPatch(`/api/cases/${caseId}/checklist/${encodeURIComponent(check.id)}`, {
+      previous: { status: check.status, note: check.note },
+      status: $("artifact-review-status").value, note: $("artifact-review-note").value,
+    });
+    if (review !== editingCheck || caseId !== state.openCase?.id) return;
+    $("artifact-review-modal").classList.remove("show");
+    await loadActions();
+    $("artifact-checks").querySelector(`[data-check="${CSS.escape(check.id)}"]`)?.focus();
+    say(check.label + " review saved");
+  } catch (error) {
+    if (review === editingCheck) {
+      $("artifact-review-result").textContent = error.message;
+      await loadActions();
+    }
+  } finally {
+    if (review === editingCheck) $("artifact-review-save").disabled = false;
+  }
+}
+
+function clearActionFilters() {
+  for (const id of ["action-search", "action-filter-owner", "action-filter-status"]) $(id).value = "";
+  for (const id of ["action-open-only", "action-overdue"]) $(id).checked = false;
+}
+
+const actionClosed = item => ["done", "cancelled"].includes(item.status);
+const ACTION_PRIORITY = { critical: 0, high: 1, medium: 2, low: 3 };
+
+function actionOverdue(item, now) {
+  if (!item.due || actionClosed(item)) return false;
+  if (item.due.length === 10) return item.due < caseTime(now, item._zone).slice(0, 10);
+  return Date.parse(caseTime(item.due, "UTC").replace(" ", "T")) < now.getTime();
+}
+
 function shownActions() {
-  const term = ($("action-search").value || "").trim().toLowerCase();
-  const openOnly = $("action-open-only").checked;
-  return actionState.items.filter((item) => {
-    if (openOnly && (item.status === "done" || item.status === "cancelled")) return false;
-    if (!term) return true;
-    return [item.title, item.detail, item.owner, item.machine, item.reference,
-            item.intervenant, item.type].join(" ").toLowerCase().includes(term);
-  });
+  const term = $("action-search").value.trim().toLowerCase();
+  const openOnly = $("action-open-only").checked, overdueOnly = $("action-overdue").checked;
+  const owner = $("action-filter-owner").value, status = $("action-filter-status").value;
+  const now = new Date();
+  const queue = [];
+  for (const item of actionState.items) {
+    if ((openOnly && actionClosed(item)) || (status && item.status !== status) ||
+        (owner && item.owner !== owner)) continue;
+    const overdue = actionOverdue(item, now);
+    if (overdueOnly && !overdue) continue;
+    const fields = [item.title, item.detail, item.machine, item.reference, item.intervenant,
+      item._caseName, actionText("owner", item.owner), actionText("status", item.status), item.type];
+    if (term && !fields.join(" ").toLowerCase().includes(term)) continue;
+    const rank = (actionClosed(item) ? 20 : overdue ? 0 : 10) + (ACTION_PRIORITY[item.priority] ?? 4);
+    queue.push({ item, rank });
+  }
+  return queue.sort((a, b) => a.rank - b.rank).map(entry => entry.item);
 }
 
 function exportActions() {
@@ -6105,43 +6199,33 @@ function selectedAction() {
 function renderActions() {
   const items = shownActions();
   actionState.shown = items;
-  const selected = selectedAction();
+  let selected = selectedAction();
+  if (!items.includes(selected)) selected = actionState.selected = null;
   const everywhere = $("action-scope").value !== "case";
   const person = (item) => (item.intervenant || actionText("owner", item.owner))
     + (everywhere && item._caseName ? ` · ${item._caseName}` : "");
-  $("action-rows").innerHTML = items.length ? items.map((item) => `
-    <tr data-action="${escapeHtml(item.id)}" class="${selected === item ? "sel" : ""}">
-      <td>${escapeHtml(item.date || "")}</td>
-      <td>${escapeHtml(item.due || "")}</td>
-      <td>${escapeHtml(actionText("priority", item.priority))}</td>
-      <td>${escapeHtml(actionText("status", item.status))}</td>
-      <td>${escapeHtml(actionText("type", item.type))}</td>
+  const empty = actionState.items.length ? "No matching actions. Clear filters to see the queue."
+    : "No action recorded in this scope.";
+  const now = new Date();
+  $("action-rows").innerHTML = items.length ? items.map((item, index) => `
+    <tr data-action="${escapeHtml(item.id)}" data-index="${index}" tabindex="0" class="${selected === item ? "sel" : ""}">
+      <td class="action-name" title="${escapeHtml(item.detail || "")}">${escapeHtml(item.title || "")}</td>
+      <td><span class="queue-status" data-status="${escapeHtml(item.status)}">${escapeHtml(actionText("status", item.status))}</span></td>
+      <td><span class="queue-priority" data-priority="${escapeHtml(item.priority)}">${escapeHtml(actionText("priority", item.priority))}</span></td>
       <td>${escapeHtml(person(item))}</td>
-      <td title="${escapeHtml(item.detail || "")}">${escapeHtml(item.title || "")}</td>
-      <td><button class="btn" data-action-close="${escapeHtml(item.id)}">${
-        item.status === "done" ? "Reopen" : "Done"}</button></td>
-    </tr>`).join("") : '<tr><td colspan="8" class="cellnull">No action recorded in this scope.</td></tr>';
-  $("action-rows").querySelectorAll("tr[data-action]").forEach((row, index) => {
-    const item = items[index];
-    row.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-action-close]");
-      if (button) { toggleAction(item); return; }
-      actionState.selected = item;
-      renderActions();
-    });
-    row.addEventListener("dblclick", () => openActionEditor(item));
-  });
-  const open = actionState.items.filter((item) => item.status !== "done" && item.status !== "cancelled").length;
-  const overdue = actionState.items.filter((item) => {
-    if (!item.due || item.status === "done" || item.status === "cancelled") return false;
-    return String(item.due) < new Date().toISOString().slice(0, 10);
-  }).length;
+      <td class="${actionOverdue(item, now) ? "queue-overdue" : ""}">${escapeHtml(caseTime(item.due, item._zone))}</td>
+      <td>${escapeHtml(actionText("type", item.type))}</td>
+      <td>${escapeHtml(caseTime(item.date, item._zone))}</td>
+      <td><button class="btn" data-action-close="${escapeHtml(item.id)}">${actionClosed(item) ? "Reopen" : "Done"}</button></td>
+    </tr>`).join("") : `<tr><td colspan="8" class="cellnull">${empty}</td></tr>`;
+  const open = actionState.items.filter(item => !actionClosed(item)).length;
+  const overdue = actionState.items.filter(item => actionOverdue(item, now)).length;
   const scope = { all: "every case", client: "the same client", case: "the open case" }[$("action-scope").value];
   const { failedCases } = actionState;
   $("action-summary").textContent = `${actionState.items.length} action(s) · ${open} open · `
     + `${overdue} overdue · ${scope}`
     + (failedCases ? ` · ${failedCases} ${failedCases === 1 ? "case" : "cases"} could not be read. Refresh to retry.`
-      : items.length ? "" : " · No action recorded in this scope.");
+      : actionState.items.length !== items.length ? ` · ${items.length} shown` : "");
 }
 
 async function removeActionRow(item) {
@@ -6223,7 +6307,7 @@ async function saveActionEditor() {
 async function toggleAction(item) {
   try {
     await apiPatch(`/api/cases/${item._caseId}/actions/${item.id}`,
-      { status: item.status === "done" ? "todo" : "done" });
+      { status: actionClosed(item) ? "todo" : "done" });
     await loadActions();
   } catch (error) {
     say(error.message, true);
@@ -10014,6 +10098,40 @@ function wire() {
   $("imports-status").addEventListener("change", renderImports);
   $("imports-search").addEventListener("input", renderImports);
   $("action-add").addEventListener("click", addAction);
+  $("action-title").addEventListener("keydown", event => { if (event.key === "Enter") addAction(); });
+  for (const kind of ["owner", "status"]) {
+    for (const [value, label] of Object.entries(ACTION_TEXT[kind])) {
+      $("action-filter-" + kind).add(new Option(label, value));
+    }
+    $("action-filter-" + kind).addEventListener("change", renderActions);
+  }
+  $("action-overdue").addEventListener("change", renderActions);
+  $("action-clear").addEventListener("click", () => { clearActionFilters(); renderActions(); });
+  const actionRows = $("action-rows");
+  const rowItem = target => actionState.shown[target.closest("tr[data-action]")?.dataset.index];
+  actionRows.addEventListener("click", event => {
+    const item = rowItem(event.target);
+    if (!item) return;
+    if (event.target.closest("[data-action-close]")) { toggleAction(item); return; }
+    actionState.selected = item;
+    actionRows.querySelector(".sel")?.classList.remove("sel");
+    event.target.closest("tr").classList.add("sel");
+  });
+  actionRows.addEventListener("dblclick", event => {
+    if (!event.target.closest("button") && rowItem(event.target)) openActionEditor(rowItem(event.target));
+  });
+  actionRows.addEventListener("keydown", event => {
+    if (event.key === "Enter" && event.target.matches("tr[data-action]")) openActionEditor(rowItem(event.target));
+  });
+  for (const [value, label] of Object.entries(REVIEW_STATUS)) {
+    $("artifact-review-status").add(new Option(label, value));
+  }
+  $("checklist-platform").addEventListener("change", renderArtifactChecklist);
+  $("artifact-checks").addEventListener("click", event => {
+    const button = event.target.closest("[data-check]");
+    if (button) openArtifactReview(button.dataset.check);
+  });
+  $("artifact-review-form").addEventListener("submit", saveArtifactReview);
   const trackingTabList = $("tracking-tabs");
   trackingTabList.addEventListener("click", (event) => {
     const tab = event.target.closest(".subtab[data-sub]");

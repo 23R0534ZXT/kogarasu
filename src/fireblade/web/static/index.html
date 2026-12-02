@@ -589,23 +589,39 @@
           <details><summary>Observed sequence by machine</summary><div id="tracking-sequences"></div></details>
         </div>
         <div class="subview" id="sub-actions" role="tabpanel" aria-labelledby="subtab-actions" style="display:flex;flex-direction:column;flex:1;min-height:0">
-          <div class="panel-title">
+          <div class="actions-heading">
             <h2>Action register</h2>
-            <p>Assign work, review open actions and track due dates.</p>
+            <div class="actions-links">
+              <button type="button" class="btn" data-act="tracking-open">Open investigation log</button>
+              <button type="button" class="btn" data-act="report-drafts">Client report drafts</button>
+            </div>
           </div>
-          <div class="filterbar">
+          <details id="artifact-checklist">
+            <summary><strong>Artifact investigation checklist</strong>
+              <span id="artifact-check-count"></span><progress id="artifact-check-progress" aria-label="Artifact review progress" value="0" max="1"></progress>
+            </summary>
+            <div class="checklist-tools">
+              <label>Platform <select id="checklist-platform"><option value="">All platforms</option><option>Windows</option><option>Linux</option><option>Case</option></select></label>
+              <span id="checklist-case"></span>
+            </div>
+            <div id="artifact-checks"></div>
+          </details>
+          <div class="filterbar action-filters" role="group" aria-label="Filter actions">
             <label for="action-scope">Scope</label>
             <select class="select" id="action-scope">
-              <option value="case">the open case</option>
-              <option value="client">cases for the same client</option>
-              <option value="all">every case of the library</option>
+              <option value="case">Open case</option>
+              <option value="client">Same client</option>
+              <option value="all">Case library</option>
             </select>
-            <input class="search" id="action-search" placeholder="Search the details, the person, the machine…">
-            <label><input type="checkbox" id="action-open-only"> Open actions only</label>
-            <button class="btn" id="action-refresh">Refresh</button>
+            <input type="search" class="search" id="action-search" aria-label="Search actions" placeholder="Search title, assignee, host or reference">
+            <select id="action-filter-owner" aria-label="Filter by owner"><option value="">All owners</option></select>
+            <select id="action-filter-status" aria-label="Filter by status"><option value="">All statuses</option></select>
+            <label><input type="checkbox" id="action-open-only"> Open only</label>
+            <label><input type="checkbox" id="action-overdue"> Overdue</label>
+            <button type="button" class="btn" id="action-clear">Clear filters</button>
           </div>
-          <div class="filterbar">
-            <input class="search" id="action-title" placeholder="New action — what has to be done?">
+          <div class="filterbar action-compose" role="group" aria-label="Create an action">
+            <input class="search" id="action-title" maxlength="200" aria-label="New action title" placeholder="Describe the next action">
             <select class="select" id="action-owner" aria-label="Action owner">
               <option value="us">Our team</option>
               <option value="client">Client</option>
@@ -633,9 +649,10 @@
               <option value="legal">Legal</option>
               <option value="other">Other</option>
             </select>
-            <button class="btn" id="action-add">New action…</button>
+            <button class="btn" id="action-add">Add action</button>
           </div>
-          <div class="filterbar" role="group" aria-label="Manage actions">
+          <div class="filterbar action-management" role="group" aria-label="Manage actions">
+            <button class="btn" id="action-refresh">Refresh</button>
             <button class="btn" id="action-edit" title="Every field of the selected action: status, dates, person, machine, reference, details">Edit…</button>
             <button class="btn" id="action-delete">Delete</button>
             <button class="btn" id="action-export" title="Download the tracking as a spreadsheet">Export CSV</button>
@@ -644,8 +661,8 @@
           <div class="gridwrap" style="flex:1">
             <div class="gridbody">
               <table>
-                <colgroup><col style="width:100px"><col style="width:100px"><col style="width:90px"><col style="width:140px"><col style="width:110px"><col style="width:120px"><col><col style="width:100px"></colgroup>
-                <thead><tr><th>Date</th><th>Due</th><th>Priority</th><th>Action status</th><th>Action type</th><th>Assignee</th><th>Details</th><th></th></tr></thead>
+                <colgroup><col class="queue-title"><col><col><col><col><col><col><col></colgroup>
+                <thead><tr><th>Action</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Due</th><th>Type</th><th>Created</th><th>Update</th></tr></thead>
                 <tbody id="action-rows"></tbody>
               </table>
             </div>
@@ -2094,6 +2111,25 @@
   </div>
 </div>
 
+<div class="modal" id="artifact-review-modal">
+  <div class="dialog" style="--dialog-width:520px">
+    <h3 id="artifact-review-title">Artifact review</h3>
+    <form id="artifact-review-form">
+      <div class="body">
+        <p id="artifact-review-prompt"></p>
+        <div class="row"><label for="artifact-review-status">Review status</label><select id="artifact-review-status"></select></div>
+        <div class="row"><label for="artifact-review-note">Evidence or notes</label>
+          <textarea id="artifact-review-note" rows="4" maxlength="1500" placeholder="Source file and row, observations, or reason for a gap"></textarea></div>
+        <p class="note" role="status" id="artifact-review-result"></p>
+      </div>
+      <div class="foot">
+        <button type="submit" class="btn" id="artifact-review-save">Save review</button>
+        <button type="button" class="btn" data-act="settings-close">Cancel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="modal" id="action-modal">
   <div class="dialog" style="--dialog-width:640px">
     <h3 id="action-modal-title">Action</h3>
@@ -2268,6 +2304,7 @@
         <p class="note">Enter one literal value per line. Use <code>value =&gt; alias</code> to replace it with a
           pseudonym. Matches ignore case and apply throughout the report, including the title.
           Masked exports use neutral letterhead and can retain the template's typography.</p>
+        <button type="button" class="btn" id="client-start-draft">Create editable draft…</button>
         <button type="button" class="btn" id="client-preview-button">Preview client report</button>
         <button type="button" class="btn" data-act="report-build-word">Generate (Word)</button>
         <iframe id="client-preview-frame" sandbox title="Client report preview" hidden></iframe>
@@ -2291,19 +2328,26 @@
       <label for="draft-title">Title</label>
       <input id="draft-title" maxlength="240" disabled>
       <label class="draft-autosave"><input type="checkbox" id="draft-autosave" checked> Autosave</label>
+      <button class="btn" type="button" id="draft-navigation-toggle" aria-controls="draft-navigation" aria-expanded="true">Drafts and sections</button>
       <button class="btn" type="button" id="draft-save" disabled>Save</button>
       <button class="btn" type="button" id="draft-preview" disabled>Preview</button>
       <button class="btn" type="button" id="draft-open-export" disabled>Export…</button>
       <button class="btn" type="button" id="draft-close">Close</button>
     </div>
     <div class="draft-workspace">
-      <aside class="draft-navigation" aria-label="Draft navigation">
+      <aside class="draft-navigation" id="draft-navigation" aria-label="Draft navigation">
         <div class="draft-sidebar-header"><h4>Drafts</h4><button class="btn" type="button" id="draft-new">New draft…</button></div>
         <div id="draft-list" class="draft-navigation-list"></div>
-        <h4>Outline</h4>
-        <nav id="draft-outline" class="draft-navigation-list" aria-label="Document outline"></nav>
+        <h4>Report sections</h4>
+        <input id="draft-section-search" type="search" aria-label="Find a report section" placeholder="Find a section…" disabled>
+        <button type="button" class="btn" id="draft-full-document" disabled>Full document</button>
+        <nav id="draft-outline" class="draft-navigation-list" aria-label="Report sections"></nav>
       </aside>
       <div class="draft-editing-area">
+        <div class="draft-section-bar" hidden id="draft-section-bar">
+          <h4 id="draft-current-section">Full document</h4>
+          <button type="button" class="btn" id="draft-add-section">Add section…</button>
+        </div>
         <fieldset id="draft-formatting" class="draft-editing-tools" aria-label="Document formatting" disabled>
           <div class="draft-tool-group" aria-label="History" role="group">
             <button type="button" class="btn" data-draft-command="undo" title="Undo (Ctrl+Z)">Undo</button>
@@ -2315,10 +2359,7 @@
               <option value="h2">Heading 2</option><option value="h3">Heading 3</option>
               <option value="h4">Heading 4</option><option value="blockquote">Quote</option>
             </select>
-            <select id="draft-font" title="Font family" aria-label="Font family">
-              <option value="">Font</option><option>Arial</option><option>Georgia</option>
-              <option>Times New Roman</option><option>Courier New</option>
-            </select>
+
             <select id="draft-font-size" title="Font size" aria-label="Font size">
               <option value="">Size</option><option value="2">Small</option><option value="3">Normal</option>
               <option value="4">Large</option><option value="5">Larger</option><option value="6">Display</option>
@@ -2326,10 +2367,6 @@
             <button type="button" class="btn" data-draft-command="bold" aria-label="Bold" aria-pressed="false" title="Bold (Ctrl+B)"><b>B</b></button>
             <button type="button" class="btn" data-draft-command="italic" aria-label="Italic" aria-pressed="false" title="Italic (Ctrl+I)"><i>I</i></button>
             <button type="button" class="btn" data-draft-command="underline" aria-label="Underline" aria-pressed="false" title="Underline (Ctrl+U)"><u>U</u></button>
-            <button type="button" class="btn" data-draft-command="strikeThrough" aria-label="Strikethrough" aria-pressed="false" title="Strikethrough"><s>S</s></button>
-            <button type="button" class="btn" data-draft-command="removeFormat" title="Clear inline formatting">Clear style</button>
-            <label class="draft-color" title="Text color">Text <input type="color" id="draft-text-color" value="#253b50" aria-label="Text color"></label>
-            <label class="draft-color" title="Highlight color">Highlight <input type="color" id="draft-highlight" value="#fff2bd" aria-label="Highlight color"></label>
           </div>
           <div class="draft-tool-group" aria-label="Paragraph format" role="group">
             <select id="draft-align" title="Alignment" aria-label="Alignment">
@@ -2338,13 +2375,24 @@
             </select>
             <button type="button" class="btn" data-draft-command="insertUnorderedList" aria-pressed="false">Bullets</button>
             <button type="button" class="btn" data-draft-command="insertOrderedList" aria-pressed="false">Numbering</button>
-            <button type="button" class="btn" data-draft-command="outdent" title="Decrease indent">− Indent</button>
-            <button type="button" class="btn" data-draft-command="indent" title="Increase indent">+ Indent</button>
           </div>
           <div class="draft-tool-group" aria-label="Insert and find" role="group">
             <button type="button" class="btn" id="draft-link">Link…</button>
             <button type="button" class="btn" id="draft-insert-table" aria-expanded="false" aria-controls="draft-table-insert">Table…</button>
             <button type="button" class="btn" id="draft-open-find" aria-expanded="false" aria-controls="draft-find" title="Find (Ctrl+F)">Find…</button>
+            <button type="button" class="btn" id="draft-more" aria-expanded="false" aria-controls="draft-more-tools">More formatting</button>
+          </div>
+          <div class="draft-tool-group" role="group" id="draft-more-tools" aria-label="Additional formatting" hidden>
+            <select id="draft-font" title="Font family" aria-label="Font family">
+              <option value="">Font</option><option>Arial</option><option>Georgia</option>
+              <option>Times New Roman</option><option>Courier New</option>
+            </select>
+            <button type="button" class="btn" data-draft-command="strikeThrough" aria-label="Strikethrough" aria-pressed="false" title="Strikethrough"><s>S</s></button>
+            <button type="button" class="btn" data-draft-command="removeFormat" title="Clear inline formatting">Clear style</button>
+            <label class="draft-color" title="Text color">Text <input type="color" id="draft-text-color" value="#253b50" aria-label="Text color"></label>
+            <label class="draft-color" title="Highlight color">Highlight <input type="color" id="draft-highlight" value="#fff2bd" aria-label="Highlight color"></label>
+            <button type="button" class="btn" data-draft-command="outdent" title="Decrease indent">− Indent</button>
+            <button type="button" class="btn" data-draft-command="indent" title="Increase indent">+ Indent</button>
           </div>
         </fieldset>
         <form class="draft-subtools" id="draft-table-insert" hidden>
@@ -2354,6 +2402,7 @@
           <button type="submit" class="btn">Insert table</button>
         </form>
         <div class="draft-subtools" id="draft-table-tools" aria-label="Selected table" hidden>
+          <span id="draft-table-position"></span>
           <button type="button" class="btn" data-draft-table="row-after">Add row</button>
           <button type="button" class="btn" data-draft-table="column-after">Add column</button>
           <button type="button" class="btn" data-draft-table="row-delete">Delete row</button>

@@ -2727,6 +2727,7 @@ class Library:
 
     def workspace(self, identifier: str) -> dict:
         """The operational record of the case: actions, entities, noted indicators."""
+        from fireblade.core.artifact_checklist import checklist
         from fireblade.core.case_workspace import load
 
         folder = self.library.folder(identifier)
@@ -2735,6 +2736,7 @@ class Library:
             "revision": data.get("revision"),
             "client": {"name": data["client"].get("name") or ""},
             "action_columns": list(self.ACTION_COLUMNS),
+            "checklist": checklist(data),
             "actions": [
                 {key: item.get(key) for key in self.ACTION_COLUMNS}
                 for item in data.get("actions", [])
@@ -3480,6 +3482,7 @@ class Library:
             coverage=coverage,
             analyst=analyst,
             anonymous=bool(redactions),
+            display_timezone=data.get("display_timezone", "UTC"),
         )
         markup, safe_title, replacements = redact(
             markup,

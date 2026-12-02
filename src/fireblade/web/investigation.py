@@ -204,8 +204,16 @@ def register(app, library):
         elif format in ("html", "docx"):
             from fireblade.web import client_documents
 
-            name = library.library.read(identifier)["name"]
-            markup = client_documents.report(name, data, events, evidence, language=language)
+            case = library.library.read(identifier)
+            name = case["name"]
+            markup = client_documents.report(
+                name,
+                data,
+                events,
+                evidence,
+                language=language,
+                display_timezone=case.get("display_timezone", "UTC"),
+            )
             body = (
                 client_documents.word(
                     markup,

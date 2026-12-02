@@ -3,7 +3,7 @@
 
 const DRAFT_EDITOR_STYLE = `
 html{background:#e8ecf1;color:#202936;min-height:100%;overflow:auto}
-body{box-sizing:border-box;max-width:794px;min-height:1123px;margin:24px auto 36px;padding:70px 78px;background:#fff;box-shadow:0 2px 12px #25354a26;border:1px solid #d5dce5;font:15px/1.53 Arial,sans-serif;overflow-wrap:anywhere;outline:none}
+body{box-sizing:border-box;max-width:794px;min-height:95vh;margin:16px auto 24px;padding:48px 56px;background:#fff;box-shadow:0 2px 12px #25354a26;border:1px solid #d5dce5;font:15px/1.53 Arial,sans-serif;overflow-wrap:anywhere;outline:none}
 h1,h2,h3,h4{color:#314763;line-height:1.2}
 h1{font-size:2em}h2{font-size:1.5em}h3{font-size:1.2em}
 .cover{padding:42px 0 30px;border-bottom:1px solid #d5dce5}
@@ -42,9 +42,11 @@ function draftStatus(message, failed = false) {
 function showDraftControls(workspace) {
   const open = Boolean(workspace.current && workspace.ready);
   const editing = open && !workspace.switching;
-  for (const id of ["draft-title", "draft-preview", "draft-open-export", "draft-formatting", "draft-zoom"]) {
+  for (const id of ["draft-title", "draft-preview", "draft-open-export", "draft-formatting", "draft-zoom",
+    "draft-section-search", "draft-full-document", "draft-add-section"]) {
     $(id).disabled = !editing;
   }
+  $("draft-section-bar").hidden = !open;
   if (open) draftDocument().body.contentEditable = editing ? "true" : "false";
   $("draft-save").disabled = !editing || Boolean(workspace.saving) || workspace.conflict;
   $("draft-new").disabled = workspace.switching;
@@ -55,6 +57,11 @@ function showDraftControls(workspace) {
     setDraftPanel("draft-table-insert", "draft-insert-table", false);
   }
   if (!open) $("draft-word-count").textContent = "";
+}
+
+function showDraftNavigation(open) {
+  $("draft-navigation").classList.toggle("expanded", open);
+  $("draft-navigation-toggle").setAttribute("aria-expanded", String(open));
 }
 
 function renderDraftList(workspace) {
@@ -94,15 +101,19 @@ async function openReportDrafts() {
     showDraftControls(reportDraftWorkspace);
     return;
   }
-  const workspace = { caseId, drafts: [], version: 0, carriedOptions };
+  const workspace = { caseId, drafts: [], version: 0, carriedOptions,
+    redactions: carriedOptions ? $("client-redactions").value : "" };
   reportDraftWorkspace = workspace;
   draftFrame().hidden = true;
   draftFrame().removeAttribute("srcdoc");
   $("draft-empty").hidden = false;
   $("draft-title").value = "";
+  $("draft-title").removeAttribute("aria-invalid");
+  $("draft-section-search").value = "";
   $("draft-outline").replaceChildren();
   setDraftPanel("draft-find", "draft-open-find", false);
   setDraftPanel("draft-table-insert", "draft-insert-table", false);
+  showDraftNavigation(true);
   renderDraftList(workspace);
   showDraftControls(workspace);
   draftStatus("Loading drafts…");
@@ -119,7 +130,7 @@ async function openReportDrafts() {
 
 async function closeReportDrafts() {
   const workspace = reportDraftWorkspace;
-  if (!workspace || workspace.switching || !await saveReportDraft(workspace)) return;
+  if (!workspace || workspace.switching || !await flushReportDraft(workspace)) return;
   $("report-drafts-modal").classList.remove("show");
 }
 
@@ -129,7 +140,7 @@ async function selectReportDraft(id, discard = false) {
   workspace.switching = true;
   showDraftControls(workspace);
   try {
-    if (!discard && !await saveReportDraft(workspace)) return;
+    if (!discard && !await flushReportDraft(workspace)) return;
     draftStatus("Opening draft…");
     const draft = await api(draftPath(workspace, id));
     if (draftActive(workspace)) mountReportDraft(workspace, draft);
@@ -145,9 +156,11 @@ function mountReportDraft(workspace, draft) {
   clearTimeout(workspace.timer);
   clearTimeout(workspace.outlineTimer);
   Object.assign(workspace, {
-    current: draft, ready: false, dirty: false, conflict: false, selection: null, titleBeforeEdit: draft.title,
+    current: draft, ready: false, dirty: false, conflict: false, selection: null, countVersion: null, titleBeforeEdit: draft.title,
   });
   $("draft-title").value = draft.title;
+  $("draft-title").removeAttribute("aria-invalid");
+  $("draft-section-search").value = "";
   $("draft-empty").hidden = true;
   rememberReportDraft(workspace, draft);
   showDraftControls(workspace);
@@ -158,6 +171,11 @@ function mountReportDraft(workspace, draft) {
     const doc = frame.contentDocument;
     if (!draftActive(workspace) || doc?.documentElement?.dataset.draftEditor !== marker) return;
     frame.onload = null;
+    // Keep both sides of a focused section as DOM nodes. Switching sections moves
+    // them intact, including old drafts with tables, links or no headings at all.
+    workspace.before = doc.createElement("div");
+    workspace.after = doc.createElement("div");
+    workspace.heading = null;
     doc.body.contentEditable = "true";
     doc.body.spellcheck = true;
     doc.body.setAttribute("aria-label", "Report text");
@@ -165,7 +183,24 @@ function mountReportDraft(workspace, draft) {
     doc.execCommand("styleWithCSS", false, true);
     doc.addEventListener("input", () => noteDraftChange(workspace));
     doc.addEventListener("selectionchange", () => trackDraftSelection(workspace));
-    doc.addEventListener("keydown", handleDraftShortcut);
+    doc.addEventListener("keydown", event => {
+      if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const cell = selectionElement(doc.getSelection())?.closest("td,th");
+        if (cell) {
+          const row = cell.parentElement, table = cell.closest("table");
+          const adjacentRow = table.rows[row.rowIndex + (event.shiftKey ? -1 : 1)];
+          const adjacent = event.shiftKey
+            ? cell.previousElementSibling || adjacentRow?.lastElementChild
+            : cell.nextElementSibling || adjacentRow?.firstElementChild;
+          if (adjacent) {
+            event.preventDefault();
+            placeDraftCaret(adjacent);
+            return;
+          }
+        }
+      }
+      handleDraftShortcut(event);
+    });
     doc.addEventListener("paste", pasteIntoDraft);
     doc.addEventListener("click", event => {
       if (event.target.closest?.("a")) event.preventDefault();
@@ -174,10 +209,11 @@ function mountReportDraft(workspace, draft) {
       if (event.dataTransfer?.files.length || event.dataTransfer?.types.includes("text/uri-list")) event.preventDefault();
     });
     workspace.ready = true;
+    showDraftNavigation(false);
     showDraftControls(workspace);
     applyDraftZoom();
     refreshDraftOutline();
-    draftStatus("Saved");
+    draftStatus(`Saved · Revision ${draft.revision}`);
   };
   frame.srcdoc = `<!doctype html><html data-draft-editor="${marker}" lang="${draft.language === "fr" ? "fr" : "en"}"><head><meta charset="utf-8">${DRAFT_FRAME_POLICY}<style>${DRAFT_EDITOR_STYLE}</style></head><body>${draft.body}</body></html>`;
 }
@@ -208,7 +244,7 @@ async function createReportDraft(event) {
   const status = $("draft-create-status");
   button.disabled = true;
   try {
-    if (!await saveReportDraft(workspace)) {
+    if (!await flushReportDraft(workspace)) {
       status.textContent = "Resolve the open draft’s unsaved changes before creating another draft.";
       return;
     }
@@ -271,14 +307,19 @@ async function saveReportDraft(workspace = reportDraftWorkspace) {
   if (workspace.conflict) return false;
   const version = workspace.version;
   const previous = workspace.current;
-  const title = $("draft-title").value.trim() || previous.title;
-  const body = draftDocument().body.innerHTML;
+  const title = $("draft-title").value.trim();
+  if (!title) {
+    $("draft-title").setAttribute("aria-invalid", "true");
+    draftStatus("Enter a report title to save your changes.", true);
+    return false;
+  }
+  const body = reportDraftBody(workspace);
   draftStatus("Saving…");
   workspace.saving = (async () => {
     try {
       const response = await fetch(url(draftPath(workspace, previous.id)), {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Prefer": "return=minimal" },
         body: JSON.stringify({ revision: previous.revision, title, body }),
       });
       const result = await response.json().catch(() => ({}));
@@ -292,7 +333,7 @@ async function saveReportDraft(workspace = reportDraftWorkspace) {
       workspace.dirty = workspace.version !== version;
       if (!workspace.dirty) $("draft-title").value = result.title;
       rememberReportDraft(workspace, result);
-      draftStatus(workspace.dirty ? "Unsaved changes" : "Saved");
+      draftStatus(workspace.dirty ? "Unsaved changes" : `Saved · Revision ${result.revision}`);
       if (workspace.dirty) scheduleDraftSave(workspace);
       return true;
     } catch (error) {
@@ -307,6 +348,17 @@ async function saveReportDraft(workspace = reportDraftWorkspace) {
   return workspace.saving;
 }
 
+async function flushReportDraft(workspace) {
+  while (workspace?.dirty && workspace.ready && draftActive(workspace)) {
+    if (!await saveReportDraft(workspace)) return false;
+  }
+  return !workspace || draftActive(workspace);
+}
+
+function reportDraftBody(workspace) {
+  return workspace.before.innerHTML + draftDocument().body.innerHTML + workspace.after.innerHTML;
+}
+
 function selectionElement(selection) {
   const node = selection?.anchorNode;
   return node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
@@ -319,7 +371,11 @@ function trackDraftSelection(workspace) {
   if (!selection?.rangeCount || !doc.body.contains(selection.anchorNode)) return;
   workspace.selection = selection.getRangeAt(0).cloneRange();
   const element = selectionElement(selection);
-  $("draft-table-tools").hidden = !element?.closest("td,th");
+  const cell = element?.closest("td,th");
+  $("draft-table-tools").hidden = !cell;
+  if (cell) {
+    $("draft-table-position").textContent = `Row ${cell.parentElement.rowIndex + 1} · Column ${cell.cellIndex + 1}`;
+  }
   const block = element?.closest(DRAFT_HEADINGS + ",p,blockquote");
   const style = block?.localName;
   $("draft-paragraph-style").value = ["h1", "h2", "h3", "h4", "blockquote"].includes(style) ? style : "p";
@@ -356,30 +412,121 @@ function runDraftCommand(command, value = null) {
   trackDraftSelection(workspace);
 }
 
-function refreshDraftOutline() {
+function placeDraftCaret(node, atEnd = false) {
   const doc = draftDocument();
-  if (!doc?.body) return;
+  doc.body.focus({ preventScroll: true });
+  const range = doc.createRange();
+  range.selectNodeContents(node);
+  range.collapse(!atEnd);
+  const selection = doc.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  trackDraftSelection(reportDraftWorkspace);
+}
+
+function takeDraftContents(node) {
+  const range = node.ownerDocument.createRange();
+  range.selectNodeContents(node);
+  return range.extractContents();
+}
+
+function focusDraftSection(heading = null) {
+  const workspace = reportDraftWorkspace, doc = draftDocument();
+  if (!workspace?.ready || workspace.switching) return;
+  doc.body.prepend(takeDraftContents(workspace.before));
+  doc.body.append(takeDraftContents(workspace.after));
+  workspace.heading = heading;
+  showDraftNavigation(false);
+  if (heading && doc.body.contains(heading)) {
+    let first = heading;
+    while (first.parentElement !== doc.body) first = first.parentElement;
+    // A major section contains its subsections. A cover or nested legacy block is atomic.
+    let next = first.nextElementSibling;
+    if (first === heading) {
+      const level = Number(heading.localName[1]);
+      while (next && !(next.matches(DRAFT_HEADINGS) && Number(next.localName[1]) <= level)) {
+        next = next.nextElementSibling;
+      }
+    }
+    const before = doc.createRange();
+    before.setStart(doc.body, 0);
+    before.setEndBefore(first);
+    workspace.before.append(before.extractContents());
+    if (next) {
+      const after = doc.createRange();
+      after.setStartBefore(next);
+      after.setEnd(doc.body, doc.body.childNodes.length);
+      workspace.after.append(after.extractContents());
+    }
+  }
+  workspace.selection = null;
+  $("draft-table-tools").hidden = true;
+  if (heading) placeDraftCaret(heading);
+  doc.scrollingElement.scrollTop = 0;
+  refreshDraftOutline();
+}
+
+function refreshDraftOutline() {
+  const workspace = reportDraftWorkspace, doc = draftDocument();
+  if (!workspace?.ready || !doc?.body) return;
   const outline = $("draft-outline");
-  const headings = [...doc.body.querySelectorAll(DRAFT_HEADINGS)].filter(node => node.textContent.trim());
-  outline.replaceChildren(...headings.map(heading => {
+  const parts = [workspace.before, doc.body, workspace.after];
+  const headings = parts.flatMap(part => [...part.querySelectorAll(DRAFT_HEADINGS)])
+    .filter(node => node.textContent.trim());
+  const term = $("draft-section-search").value.trim().toLowerCase();
+  const buttons = [];
+  for (const heading of headings) {
+    const title = heading.textContent.trim();
+    if (term && !title.toLowerCase().includes(term)) continue;
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = heading.textContent.trim();
-    button.title = button.textContent;
-    button.style.paddingInlineStart = `${6 + 9 * (Number(heading.localName[1]) - 1)}px`;
-    button.addEventListener("click", () => {
-      doc.body.focus({ preventScroll: true });
-      const range = doc.createRange();
-      range.selectNodeContents(heading);
-      range.collapse(true);
-      doc.getSelection().removeAllRanges();
-      doc.getSelection().addRange(range);
-      heading.scrollIntoView({ block: "start" });
-    });
-    return button;
-  }));
-  const words = doc.body.innerText.trim().match(/\S+/g)?.length || 0;
-  $("draft-word-count").textContent = `${words.toLocaleString()} ${words === 1 ? "word" : "words"}`;
+    button.textContent = button.title = title;
+    if (heading === workspace.heading) button.setAttribute("aria-current", "true");
+    button.style.paddingInlineStart = `${6 + 8 * Math.max(0, Number(heading.localName[1]) - 2)}px`;
+    button.addEventListener("click", () => focusDraftSection(heading));
+    buttons.push(button);
+  }
+  if (!buttons.length) {
+    const message = document.createElement("p");
+    message.className = "note";
+    message.textContent = term ? "No matching sections." : "Use a heading to mark a section.";
+    buttons.push(message);
+  }
+  outline.replaceChildren(...buttons);
+  $("draft-current-section").textContent = workspace.heading?.textContent.trim() || "Full document";
+  $("draft-find").querySelector("label").textContent = workspace.heading ? "Find in section" : "Find in draft";
+  $("draft-full-document").setAttribute("aria-pressed", String(!workspace.heading));
+  // Count the editable view only. Hidden evidence tables can span thousands of rows.
+  if (workspace.countVersion !== workspace.version || workspace.countHeading !== workspace.heading) {
+    const text = doc.body.innerText;
+    const tokens = /\S+/g;
+    let words = 0;
+    while (tokens.test(text)) words++;
+    $("draft-word-count").textContent = `${words.toLocaleString()} ${words === 1 ? "word" : "words"}${workspace.heading ? " in section" : ""}`;
+    workspace.countVersion = workspace.version;
+    workspace.countHeading = workspace.heading;
+  }
+}
+
+async function addDraftSection() {
+  const workspace = reportDraftWorkspace;
+  if (!workspace?.ready) return;
+  const value = await ask({ title: "Add report section", label: "Section heading" });
+  if (value === null || !draftActive(workspace)) return;
+  const label = value.trim();
+  if (!label || label.length > 240) {
+    draftStatus("Enter a section heading between 1 and 240 characters.", true);
+    return;
+  }
+  focusDraftSection();
+  const doc = draftDocument();
+  const heading = doc.createElement("h2"), paragraph = doc.createElement("p");
+  heading.textContent = label;
+  paragraph.append(doc.createElement("br"));
+  doc.body.append(heading, paragraph);
+  noteDraftChange(workspace);
+  focusDraftSection(heading);
+  placeDraftCaret(paragraph);
 }
 
 function applyDraftZoom() {
@@ -491,8 +638,17 @@ function insertDraftTable(event) {
     const row = (r === 0 && head ? head : body).insertRow();
     for (let c = 0; c < columns; c++) row.append(newDraftCell(doc, r === 0 && header));
   }
+  table.rows[0].cells[0].setAttribute("data-draft-caret", "");
   runDraftCommand("insertHTML", table.outerHTML + "<p><br></p>");
+  focusInsertedDraftCell();
   setDraftPanel("draft-table-insert", "draft-insert-table", false);
+}
+
+function focusInsertedDraftCell() {
+  const cell = draftDocument()?.body?.querySelector("[data-draft-caret]");
+  if (!cell) return;
+  cell.removeAttribute("data-draft-caret");
+  placeDraftCaret(cell);
 }
 
 function editDraftTable(action) {
@@ -508,9 +664,11 @@ function editDraftTable(action) {
   const rowIndex = row.rowIndex;
   const cellIndex = cell.cellIndex;
   const targetRow = clone.rows[rowIndex];
+  let nextCell;
   if (action === "row-after") {
     const added = doc.createElement("tr");
     for (let index = 0; index < row.cells.length; index++) added.append(newDraftCell(doc));
+    nextCell = added.cells[cellIndex];
     const section = targetRow.parentElement;
     if (section.localName === "thead") {
       const body = clone.tBodies[0] || clone.createTBody();
@@ -520,16 +678,20 @@ function editDraftTable(action) {
     }
   } else if (action === "row-delete") {
     targetRow.remove();
+    nextCell = clone.rows[Math.min(rowIndex, clone.rows.length - 1)]?.cells[cellIndex];
   } else if (action === "column-after") {
     for (const item of clone.rows) {
       const sibling = item.cells[cellIndex];
       const added = newDraftCell(doc, item.parentElement.localName === "thead");
       if (sibling) sibling.after(added);
       else item.append(added);
+      if (item === targetRow) nextCell = added;
     }
   } else if (action === "column-delete") {
     for (const item of clone.rows) item.cells[cellIndex]?.remove();
+    nextCell = targetRow.cells[Math.min(cellIndex, targetRow.cells.length - 1)];
   }
+  nextCell?.setAttribute("data-draft-caret", "");
   const range = doc.createRange();
   range.selectNode(table);
   selection.removeAllRanges();
@@ -539,8 +701,8 @@ function editDraftTable(action) {
     runDraftCommand("insertHTML", "<p><br></p>");
   } else {
     runDraftCommand("insertHTML", clone.outerHTML);
+    focusInsertedDraftCell();
   }
-  $("draft-table-tools").hidden = true;
 }
 
 function clearDraftPreview() {
@@ -553,7 +715,7 @@ function clearDraftPreview() {
 
 async function openDraftExport(showPreview = false) {
   const workspace = reportDraftWorkspace;
-  if (!workspace?.ready || workspace.switching || !await saveReportDraft(workspace)) return;
+  if (!workspace?.ready || workspace.switching || !await flushReportDraft(workspace)) return;
   if (!draftActive(workspace)) return;
   draftExportGeneration++;
   clearDraftPreview();
@@ -595,7 +757,7 @@ async function exportReportDraft(format, preview = false) {
   const generation = draftExportGeneration;
   const currentView = () => draftActive(workspace) && workspace.current?.id === draftId &&
     draftExportGeneration === generation && $("draft-export-modal").classList.contains("show");
-  if (!await saveReportDraft(workspace) || !currentView() || workspace.exporting) return;
+  if (!await flushReportDraft(workspace) || !currentView() || workspace.exporting) return;
   const template = exportTemplateOptions("draft-template", workspace.caseId);
   if (!template) return;
   const redactions = reportRedactions($("draft-redactions").value);
@@ -667,8 +829,10 @@ function updateDraftTitle() {
   const workspace = reportDraftWorkspace;
   if (!workspace?.ready) return;
   const doc = draftDocument();
-  const cover = doc.querySelector(".cover > p");
+  const cover = [workspace.before, doc.body, workspace.after]
+    .map(part => part.querySelector(".cover > p")).find(Boolean);
   const title = $("draft-title").value.trim();
+  if (title) $("draft-title").removeAttribute("aria-invalid");
   if (title && cover?.textContent === workspace.titleBeforeEdit) {
     const text = doc.createTreeWalker(cover, NodeFilter.SHOW_TEXT);
     const first = text.nextNode();
@@ -693,6 +857,17 @@ function wireReportDrafts() {
   });
   $("draft-close").addEventListener("click", closeReportDrafts);
   $("draft-new").addEventListener("click", openDraftCreation);
+  $("client-start-draft").addEventListener("click", async () => {
+    await openReportDrafts();
+    if (reportDraftWorkspace?.caseId === state.openCase?.id) openDraftCreation();
+  });
+  $("draft-full-document").addEventListener("click", () => focusDraftSection());
+  $("draft-add-section").addEventListener("click", addDraftSection);
+  $("draft-navigation-toggle").addEventListener("click", () =>
+    showDraftNavigation(!$("draft-navigation").classList.contains("expanded")));
+  $("draft-section-search").addEventListener("input", refreshDraftOutline);
+  $("draft-more").addEventListener("click", () =>
+    setDraftPanel("draft-more-tools", "draft-more", $("draft-more-tools").hidden));
   $("draft-create-close").addEventListener("click", () => $("draft-create-modal").classList.remove("show"));
   $("draft-create-form").addEventListener("submit", createReportDraft);
   $("draft-list").addEventListener("click", event => {
@@ -712,14 +887,15 @@ function wireReportDrafts() {
   });
   $("draft-copy").addEventListener("click", async () => {
     try {
-      const body = draftDocument().body;
+      const full = draftDocument().createElement("div");
+      full.innerHTML = reportDraftBody(reportDraftWorkspace);
       if (typeof ClipboardItem === "function" && navigator.clipboard.write) {
         await navigator.clipboard.write([new ClipboardItem({
-          "text/html": new Blob([body.innerHTML], {type: "text/html"}),
-          "text/plain": new Blob([body.innerText], {type: "text/plain"}),
+          "text/html": new Blob([full.innerHTML], {type: "text/html"}),
+          "text/plain": new Blob([full.textContent], {type: "text/plain"}),
         })]);
       } else {
-        await navigator.clipboard.writeText(body.innerText);
+        await navigator.clipboard.writeText(full.textContent);
       }
       draftStatus("Your edits were copied. A newer revision is available.", true);
     } catch (error) { draftStatus(error.message, true); }

@@ -228,6 +228,9 @@ def validate(data):
         raise ValueError("Invalid case workspace date")
     datetime.fromisoformat(data["updated"])
 
+    from fireblade.core.artifact_checklist import validate as validate_reviews
+
+    validate_reviews(data.get("artifact_reviews", {}))
     hypotheses = data.get("hypotheses", [])
     if not isinstance(hypotheses, list) or len(hypotheses) > 200:
         raise ValueError("A case can have up to 200 hypotheses.")

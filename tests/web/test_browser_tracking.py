@@ -373,3 +373,44 @@ def test_a_saved_hunt_is_listed_and_replayed(page):
     page.wait_for_function("document.getElementById('ioc-input').value.includes('10.0.0.2')")
     assert "10.0.0.2" in page.input_value("#ioc-input")
     assert page.locator("#ioc-rows tr").count() >= 1
+
+
+def test_review_artifact_progress_and_filter_the_action_queue(page):
+    from playwright.sync_api import expect
+
+    _tab(page, "actions")
+    checklist = page.locator("#artifact-checklist")
+    expect(checklist).to_be_visible(timeout=2000)
+    checklist.locator("summary").click()
+    checklist.get_by_role("button", name="Prefetch", exact=True).click()
+    review = page.locator("#artifact-review-modal")
+    review.get_by_label("Review status").select_option("reviewed")
+    review.get_by_label("Evidence or notes").fill("Acquisition listing, row 27.")
+    review.get_by_role("button", name="Save review").click()
+    expect(checklist.get_by_role("button", name="Prefetch").locator("..")).to_contain_text(
+        "Reviewed"
+    )
+    page.click("#action-refresh")
+    expect(checklist.locator("summary")).to_contain_text("1 of")
+    checklist.get_by_role("button", name="Prefetch", exact=True).click()
+    expect(review.get_by_label("Evidence or notes")).to_have_value("Acquisition listing, row 27.")
+    review.get_by_role("button", name="Cancel").click()
+    checklist.locator("summary").click()
+
+    _new_action(page, "Check audit log", owner="us")
+    _new_action(page, "Client follow-up", owner="client", priority="critical")
+    _row(page, "Client follow-up").locator("[data-action-close]").click()
+    expect(_row(page, "Client follow-up")).to_contain_text("Reopen")
+    assert (
+        page.locator("#action-rows tr[data-action]").first.inner_text().find("Check audit log") >= 0
+    )
+    page.get_by_role("combobox", name="Filter by owner").select_option("client")
+    expect(_row(page, "Check audit log")).to_have_count(0)
+    page.get_by_role("combobox", name="Filter by status").select_option("todo")
+    expect(page.locator("#action-rows")).to_contain_text("No matching actions")
+    page.get_by_role("button", name="Clear filters").click()
+    expect(page.locator("#action-rows tr[data-action]")).to_have_count(2)
+    page.locator("#sub-actions").get_by_role("button", name="Group…", exact=True).click()
+    page.get_by_role("checkbox", name="Owner", exact=True).check()
+    page.get_by_role("button", name="Apply grouping").click()
+    expect(page.locator("#action-rows")).to_contain_text("Owner · Client")

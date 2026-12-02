@@ -17,6 +17,7 @@ from fireblade.core.model_texts import (
     STATUS_LABELS,
 )
 from fireblade.core.paths import evidence_name
+from fireblade.core.timestamps import case_time
 from fireblade.web import tracking
 from fireblade.web.word_templates import label_key
 
@@ -45,6 +46,7 @@ def report(
     incidents=(),
     coverage=None,
     anonymous=False,
+    display_timezone="UTC",
 ):
     if language not in ("en", "fr"):
         raise ValueError("Choose English or French for the report.")
@@ -58,6 +60,9 @@ def report(
 
     def text(value):
         return escape(str(value if value is not None and value != "" else missing))
+
+    def local_time(value):
+        return case_time(value, display_timezone)
 
     def paragraph(value):
         body.append(f"<p>{text(value)}</p>")
@@ -157,12 +162,12 @@ def report(
                     ),
                 )
             )
-        return event["time"], event["machine"], summary, source, assessment
+        return local_time(event["time"]), event["machine"], summary, source, assessment
 
     observation_rows = [observation(e) for e in events]
     action_rows = [
         (
-            r[0],
+            local_time(r[0]),
             code(r[1], PRIORITY_LABELS),
             code(r[2], STATUS_LABELS),
             code(r[3], ACTION_TYPE_LABELS),
@@ -205,7 +210,7 @@ def report(
     table(
         (field, value),
         [
-            (tr("Discovery time", "Date de découverte"), context.get("discovered")),
+            (tr("Discovery time", "Date de découverte"), local_time(context.get("discovered"))),
             (tr("Incident type", "Type d’incident"), context.get("incident_type")),
             (tr("Severity", "Sévérité"), context.get("severity")),
         ],
@@ -267,13 +272,16 @@ def report(
     # The limits of this selection are not necessarily the beginning or end of the intrusion.
     timed = [
         row
-        for row in confirmed
-        if row[3] and (stamp := tracking.event_time(row[0])) and stamp.tzinfo
+        for event, row in zip(events, observation_rows, strict=True)
+        if event["verdict"] == "confirmed"
+        and row[3]
+        and (stamp := tracking.event_time(event["time"]))
+        and stamp.tzinfo
     ]
 
     def trace(manual, index):
         if context.get(manual):
-            return context[manual]
+            return local_time(context[manual])
         if timed:
             row = timed[index]
             return (
@@ -325,8 +333,8 @@ def report(
             (tr("Case", "Dossier"), case_name),
             (tr("Reference", "Référence"), client.get("reference")),
             (tr("Contract", "Contrat"), mission.get("contract")),
-            (tr("Start", "Début"), mission.get("start")),
-            (tr("End", "Fin"), mission.get("end")),
+            (tr("Start", "Début"), local_time(mission.get("start"))),
+            (tr("End", "Fin"), local_time(mission.get("end"))),
         ],
     )
     table(
@@ -356,15 +364,16 @@ def report(
         ),
         [
             (
-                *row[:6],
+                local_time(row[0]),
+                *row[1:6],
                 " · ".join(
                     filter(
                         None,
                         (
-                            tr("Created", "Créé") + " " + item["created"]
+                            tr("Created", "Créé") + " " + local_time(item["created"])
                             if item.get("created")
                             else "",
-                            tr("Modified", "Modifié") + " " + item["modified"]
+                            tr("Modified", "Modifié") + " " + local_time(item["modified"])
                             if item.get("modified")
                             else "",
                         ),
@@ -404,7 +413,7 @@ def report(
                 tr("Last alert", "Dernière alerte"),
                 tr("Alerts", "Alertes"),
             ),
-            [(i.start, i.end, i.hits) for i in incidents],
+            [(local_time(i.start), local_time(i.end), i.hits) for i in incidents],
         )
     heading("Equipment analysis", "Analyse des équipements")
     paragraph(context.get("infrastructure"))
@@ -469,8 +478,8 @@ def report(
     paragraph(context.get("limitations"))
     paragraph(
         tr(
-            "Times and time zones follow the source records. A detection or temporal association alone does not establish compromise.",
-            "Les heures et fuseaux sont ceux des sources. Une détection ou une proximité temporelle ne suffit pas à établir une compromission.",
+            f"The case time zone is {display_timezone}. Source references identify the original records. Corroborate detections and time correlations with independent evidence.",
+            f"Le fuseau du dossier est {display_timezone}. Les références identifient les sources originales. Recoupez les détections et les rapprochements temporels avec des preuves indépendantes.",
         )
     )
     if coverage:
@@ -549,7 +558,7 @@ def report(
         table(
             ("Date", tr("Method", "Méthode"), tr("Status", "Statut"), tr("Operator", "Opérateur")),
             [
-                (r.get("started"), r.get("method"), r.get("status"), r.get("operator"))
+                (local_time(r.get("started")), r.get("method"), r.get("status"), r.get("operator"))
                 for r in data["destruction"]
             ],
         )
@@ -566,7 +575,7 @@ def report(
         f'<!doctype html><html{layout} lang="{language}"><head><meta charset="utf-8"><title>{text(title)}</title><style>{STYLE}</style></head><body>'
     )
     out.append(
-        f'<section class="cover"><h1>{report_type}</h1><p>{text(title)}</p><p>{text(client.get("name"))}</p><p>{datetime.now(UTC):%Y-%m-%d}</p><p class="confidential">{confidentiality}</p></section>'
+        f'<section class="cover"><h1>{report_type}</h1><p>{text(title)}</p><p>{text(client.get("name"))}</p><p>{local_time(datetime.now(UTC))[:10]}</p><p class="confidential">{confidentiality}</p></section>'
     )
     out.append(
         f'<div class="page-break"></div><h2>{tr("Contents", "Sommaire")}</h2>{toc}<div class="page-break"></div>'

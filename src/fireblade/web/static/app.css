@@ -1122,3 +1122,61 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .case-bookmark-list th:nth-child(2) { width: 68px; }
 .case-bookmark-list th:last-child { width: 108px; }
 #case-bookmark-status { margin-right: auto; }
+/* The active case stays in view while the queue is filtered across the library. */
+.actions-heading,.actions-links,.checklist-tools,.draft-section-bar {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.actions-heading {justify-content:space-between;padding:10px 12px 6px;}
+.actions-heading h2 {margin:0;font-size:16px;}
+#artifact-checklist {margin:0 8px 6px;background:var(--base);border:1px solid var(--border-soft);border-inline-start:3px solid var(--accent-dark);border-radius:3px;flex:0 1 auto;min-height:32px;overflow:auto;max-height:34vh;}
+#artifact-checklist summary {position:sticky;top:0;padding:7px 10px;background:var(--base);cursor:pointer;z-index:1;}
+#artifact-check-count {margin-inline:12px 6px;color:var(--muted);font-variant-numeric:tabular-nums;}
+#artifact-check-progress {width:64px;height:7px;accent-color:var(--accent-dark);vertical-align:middle;}
+.checklist-tools {justify-content:space-between;margin:0 10px;padding:5px 0;border-top:1px solid var(--border-soft);color:var(--muted);}
+#artifact-checks {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:7px 16px;padding:0 10px 8px;}
+#artifact-checks h3 {margin:4px 0;font-size:12px;}
+.artifact-check {display:flex;align-items:baseline;justify-content:space-between;gap:6px;border-top:1px solid var(--grid-line);padding:3px 0;}
+.artifact-check button {font:inherit;text-align:start;padding:2px 0;color:var(--link);background:none;border:0;cursor:pointer;}
+.artifact-check button:hover {text-decoration:underline;}
+.review-state {white-space:nowrap;color:var(--muted);font-size:11px;}
+.review-state[data-state=reviewed],.review-state[data-state=in_progress] {color:var(--accent-dark);font-weight:650;}
+#artifact-review-prompt {line-height:1.55;margin:5px 0 12px;}
+#artifact-review-result {color:var(--status-error);}
+.action-filters,.action-compose,.action-management {padding:5px 8px;gap:6px;}
+.action-filters {background:var(--alt);border-block:1px solid var(--border-soft);}
+.action-compose .search,.action-filters .search {min-width:140px;}
+#sub-actions {overflow:auto;}
+#sub-actions .gridwrap {min-height:90px;}
+#sub-actions table {min-width:740px;}
+#sub-actions .queue-title {width:26%;}
+#action-rows td {height:29px;}
+.action-name {font-weight:600;}
+.queue-status {white-space:normal;}
+.queue-priority[data-priority=critical],.queue-overdue,.queue-status[data-status=blocked] {color:var(--status-error);font-weight:650;}
+.queue-priority[data-priority=high],.queue-status[data-status=in_progress] {font-weight:650;}
+#action-add,#draft-save,#artifact-review-save {background:var(--btn-active);border-color:var(--accent);font-weight:650;}
+#draft-section-search {width:100%;min-width:0;padding:4px;background:var(--base);color:var(--text);border:1px solid var(--border);}
+#draft-full-document {text-align:start;}
+#draft-full-document[aria-pressed=true] {border-color:var(--accent-dark);background:var(--btn-active);}
+.draft-section-bar {justify-content:space-between;background:var(--base);border-bottom:1px solid var(--border-soft);padding:5px 9px;}
+.draft-section-bar h4 {margin:0;font-size:13px;font-weight:650;overflow-wrap:anywhere;}
+.draft-section-bar[hidden],.draft-tool-group[hidden] {display:none;}
+#draft-more-tools {flex-basis:100%;padding:5px 0 0;border:0;border-top:1px solid var(--border-soft);}
+#draft-table-position {color:var(--muted);}
+#draft-title[aria-invalid=true] {border-color:var(--status-error);}
+@media (max-width:680px) {
+  .actions-heading {padding:5px 8px;}
+  #artifact-check-progress {display:none;}
+  #draft-section-bar h4 {font-size:12px;}
+  .draft-document-bar,.draft-status-bar {padding:4px;}
+}
+#draft-navigation-toggle {display:none;}
+@media (max-width:680px) {
+  #draft-navigation-toggle {display:inline-block;}
+  .draft-workspace {position:relative;}
+  #draft-navigation {display:none;position:absolute;inset:0 auto 0 0;width:min(255px,88%);z-index:2;padding:8px;box-shadow:4px 0 10px #0002;}
+  #draft-navigation.expanded {display:flex;}
+  #draft-navigation .draft-sidebar-header {align-items:center;flex-direction:row;}
+  .draft-document-bar>label:first-child {white-space:nowrap;}
+  #draft-title {flex:1 1 70%;}
+}

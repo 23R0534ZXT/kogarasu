@@ -12,7 +12,7 @@ from threading import RLock
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from lxml import etree, html
 
 from fireblade.core.case_workspace import _text
@@ -177,9 +177,12 @@ def _sanitize_tree(body, *, previous_title="", title="", keep_links=True):
         raise ValueError("Report body must be HTML text.")
     if len(body) > MAX_BYTES or len(body.encode("utf-8")) > MAX_BYTES:
         raise ValueError("The report body exceeds 32 MiB.")
-    node = html.fragment_fromstring(
-        body, create_parent="div", parser=html.HTMLParser(no_network=True, remove_comments=True)
-    )
+    # libxml silently discards text nodes over 10 MB in its default HTML mode.
+    # The report's byte limit above bounds input before parsing.
+    parser = html.HTMLParser(no_network=True, remove_comments=True, huge_tree=True)
+    node = html.fragment_fromstring(body, create_parent="div", parser=parser)
+    if any(error.type_name == "ERR_RESOURCE_LIMIT" for error in parser.error_log):
+        raise ValueError("This report exceeds the HTML parser's nesting limit.")
     for child in reversed(list(node.iterdescendants())):
         if not isinstance(child.tag, str) or child.tag in DISCARD:
             child.drop_tree()
@@ -398,7 +401,7 @@ def register(app, library):
             with library._lock:
                 library._client_previews.pop(generated["preview_token"], None)
             document = html.document_fromstring(
-                generated["html"], parser=html.HTMLParser(no_network=True)
+                generated["html"], parser=html.HTMLParser(no_network=True, huge_tree=True)
             )
             body = _sanitize(_body(document.find("body")))
             draft = {
@@ -423,7 +426,7 @@ def register(app, library):
             return _full(current, _sanitize(current["body"]))
 
     @app.put(base + "/{draft}")
-    def save_draft(identifier: str, draft: str, payload: dict):
+    def save_draft(identifier: str, draft: str, payload: dict, request: Request):
         with _case(library, identifier, write=True) as folder:
             path = _path(folder, draft)
             current = _read(path)
@@ -432,6 +435,8 @@ def register(app, library):
             body = _sanitize(payload.get("body"), previous_title=current["title"], title=title)
             current.update(title=title, body=body, revision=current["revision"] + 1, updated=now())
             write_json(path, current)
+            if request.headers.get("prefer") == "return=minimal":
+                return _summary(current)
             return _full(current, body)
 
     @app.post(base + "/{draft}/export")

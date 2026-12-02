@@ -766,6 +766,21 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.patch("/api/cases/{identifier}/checklist/{item}")
+    def update_artifact_review(identifier: str, item: str, payload: dict):
+        from fireblade.core import artifact_checklist
+
+        try:
+            with library.library.lock(identifier):
+                library.library.read(identifier)
+                return artifact_checklist.update(library.library.folder(identifier), item, payload)
+        except (FileNotFoundError, KeyError) as exc:
+            raise HTTPException(404, "Case or artifact check not found.") from exc
+        except artifact_checklist.ReviewConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, _english(exc)) from exc
+
     @app.patch("/api/cases/{identifier}/entities/{entity_id}")
     def edit_entity(identifier: str, entity_id: str, payload: dict):
         """Change a machine or an account."""

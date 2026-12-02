@@ -444,7 +444,7 @@ def render(markup, title, subject, template):
     from fireblade.web.client_documents import _generic_word
     from fireblade.web.incident_documents import serialize
 
-    root = html.fromstring(markup)
+    root = html.fromstring(markup, parser=html.HTMLParser(no_network=True, huge_tree=True))
     aliases, headings, details, _ = _report_roles(root)
     aliases[title] = "title"
     model = WordLayout(template, aliases) if template is not None else None

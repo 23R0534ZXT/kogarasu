@@ -1289,7 +1289,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique" }],
     "imports-rows": [null, { 0: "Status", 1: "File", 2: "Reader", 3: "Reason" }],
     "tracking-rows": [null, { 2: "Machine and source", 3: "Tags", 4: "Level, confidence and verdict" }],
-    "action-rows": [null, { 2: "Priority", 3: "Status", 5: "Owner" }],
+    "action-rows": [null, { 1: "Status", 2: "Priority", 3: "Owner" }],
     "indicator-rows": [null, { 0: "Type", 3: "Status" }],
     "entity-rows": [null, { 0: "Kind", 2: "Hostname" }],
     "ioc-list-rows": [null, { 0: "Type", 3: "Label" }],
