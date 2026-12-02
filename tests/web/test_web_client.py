@@ -144,10 +144,6 @@ def test_the_timeline_offers_the_three_date_readings():
     assert "function applyTimelineDates(" in js
     for value in ('value="auto"', 'value="none"', 'value="split"'):
         assert value in js, value
-    assert "dates: dates ? JSON.parse(dates) : null" in js
-    # Index choices by the case analysis, even when the timeline omits missing files.
-    assert "source.analysis_index ?? source.id" in js
-    assert 'timelineState.dates[String(analysis)] || "auto"' in js
     assert 'list="timeline-zones"' in js
 
 

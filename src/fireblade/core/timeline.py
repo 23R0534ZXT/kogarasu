@@ -14,7 +14,7 @@ from fireblade.core.csv_chunks import csv_chunks
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.models import View, analysis_label
 from fireblade.core.paths import evidence_name
-from fireblade.core.timestamps import timestamp_key
+from fireblade.core.timestamps import case_time, case_zone, timestamp_key
 from fireblade.core.workspace_reader import WorkspaceReader
 
 KINDS = {
@@ -343,6 +343,9 @@ class TimelineStore:
         self.reader = None
         self.sources = []
         self.display_labels = None
+        self.zone = "UTC"
+        self.group_values = dict(TIMELINE_GROUPS)
+        self.column_text = dict(TIMELINE_COLUMN_TEXT)
         self.closed = False
         self.memory_mb = max(64, int(memory_mb))
         self.db.execute(
@@ -563,26 +566,7 @@ class TimelineStore:
                             finally:
                                 bridge.unlink(missing_ok=True)
                                 transfer.cleanup()
-                        stats = self.db.execute(
-                            "SELECT count(*),count(time_ns),count(*) FILTER(WHERE naive),count(*) FILTER(WHERE time_ns IS NULL AND (source_time IS NULL OR trim(source_time)='')),count(*) FILTER(WHERE time_ns IS NULL AND source_time IS NOT NULL AND trim(source_time)<>'') FROM events WHERE source=?",
-                            [number],
-                        ).fetchone()
-                        source.update(
-                            rows=stats[0],
-                            dated=stats[1],
-                            undated=stats[0] - stats[1],
-                            naive=stats[2],
-                            empty_dates=stats[3],
-                            invalid_dates=stats[4],
-                        )
-                        if stats[4]:
-                            source["invalid_examples"] = [
-                                dict(row_id=r[0], value=r[1])
-                                for r in self.db.execute(
-                                    "SELECT row_id,left(source_time,200) FROM events WHERE source=? AND time_ns IS NULL AND source_time IS NOT NULL AND trim(source_time)<>'' ORDER BY row_id LIMIT 5",
-                                    [number],
-                                ).fetchall()
-                            ]
+                        self.measure_source(source)
                     except OperationCancelled:
                         raise
                     except Exception as exc:
@@ -601,6 +585,50 @@ class TimelineStore:
                 raise
             finally:
                 self.reader = None
+
+    def measure_source(self, source):
+        """Refresh counts and an actual example after a source's row selection changes."""
+        stats = self.db.execute(
+            "SELECT count(*),count(time_ns),count(*) FILTER(WHERE naive),count(*) FILTER(WHERE time_ns IS NULL AND (source_time IS NULL OR trim(source_time)='')),count(*) FILTER(WHERE time_ns IS NULL AND source_time IS NOT NULL AND trim(source_time)<>''), "
+            "arg_min(struct_pack(raw := source_time, ns := time_ns::VARCHAR, assumed := naive, field := clock_field), "
+            "struct_pack(explicit := NOT naive, row_id := row_id)) FILTER (WHERE time_ns IS NOT NULL) FROM events WHERE source=?",
+            [source["id"]],
+        ).fetchone()
+        source.update(
+            rows=stats[0],
+            dated=stats[1],
+            undated=stats[0] - stats[1],
+            naive=stats[2],
+            empty_dates=stats[3],
+            invalid_dates=stats[4],
+            example=stats[5],
+        )
+        if stats[4]:
+            source["invalid_examples"] = [
+                dict(row_id=r[0], value=r[1])
+                for r in self.db.execute(
+                    "SELECT row_id,left(source_time,200) FROM events WHERE source=? AND time_ns IS NULL AND source_time IS NOT NULL AND trim(source_time)<>'' ORDER BY row_id LIMIT 5",
+                    [source["id"]],
+                ).fetchall()
+            ]
+
+    def set_display_timezone(self, zone):
+        """Group and search the dates actually displayed; event order stays in UTC."""
+        case_zone(zone)
+        self.db.execute("SET TimeZone=?", [zone])
+        self.zone = zone
+        fraction = "((time_ns % 1000000000 + 1000000000) % 1000000000)"
+        instant = f"make_timestamptz(CAST((time_ns - {fraction}) // 1000 AS BIGINT))"
+        if zone == "UTC":
+            offset = "'Z'"
+        else:
+            suffix = f"strftime({instant}, '%z')"
+            offset = f"({suffix} || CASE WHEN length({suffix}) = 3 THEN ':00' ELSE '' END)"
+        self.group_values["day"] = f"strftime({instant}, '%Y-%m-%d')"
+        self.column_text["date"] = (
+            f"CASE WHEN time_ns IS NULL THEN '(undated)' ELSE strftime({instant}, '%Y-%m-%d %H:%M:%S') || "
+            f"CASE WHEN {fraction} = 0 THEN '' ELSE '.' || rtrim(lpad(CAST({fraction} AS VARCHAR),9,'0'),'0') END || {offset} END"
+        )
 
     def where(
         self,
@@ -634,7 +662,7 @@ class TimelineStore:
         if bookmarks:
             clauses.append("bookmarked")
         for field, value in grouping:
-            clauses.append(f"{TIMELINE_GROUPS[field]} IS NOT DISTINCT FROM ?")
+            clauses.append(f"{self.group_values[field]} IS NOT DISTINCT FROM ?")
             args.append(value)
         if kind not in KINDS:
             raise ValueError("Type de corrélation invalide")
@@ -663,7 +691,7 @@ class TimelineStore:
                     [index for index, label in enumerate(self._analysis_labels()) if query in label]
                 )
             else:
-                value = TIMELINE_COLUMN_TEXT[field]
+                value = self.column_text[field]
                 clauses.append(f"contains(lower(coalesce({value},'')),lower(?))")
                 args.append(query)
         return (" WHERE " + " AND ".join(clauses) if clauses else ""), args
@@ -721,7 +749,7 @@ class TimelineStore:
             return dict(count=count, rows=rows)
 
     def grouped(self, field, offset=0, **filters):
-        value = TIMELINE_GROUPS[field]
+        value = self.group_values[field]
         where, args = self.where(**filters)
         with self.lock:
             rows = self.db.execute(
@@ -809,6 +837,8 @@ class TimelineStore:
                 if custom_zones:
                     headers.append("Fuseau_source_supposé")
                 headers.append("Champ_de_date")
+                if self.zone != "UTC":
+                    headers.append(f"Case_time ({self.zone})")
                 if header_labels:
                     headers = [header_labels.get(name, name) for name in headers]
                 writer.writerow(headers)
@@ -841,6 +871,10 @@ class TimelineStore:
                         if custom_zones:
                             values.append(source.get("timezone", "UTC") if row[7] else "")
                         values.append(row[8])
+                        if self.zone != "UTC":
+                            values.append(
+                                case_time(values[0], self.zone) if row[2] is not None else ""
+                            )
                         content.update(values)
                         writer.writerow(values)
                     count += len(rows)

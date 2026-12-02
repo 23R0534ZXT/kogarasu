@@ -1029,6 +1029,10 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 }
 .timeline-clock-options .tsrc + .tsrc { border-top: 1px solid var(--border-soft); margin-top: 4px; }
 .timeline-clock-options .tsrc { padding: 4px; }
+.clock-preview { display: grid; width: 100%; grid-template-columns: repeat(auto-fit,minmax(115px,1fr)); gap: 5px 12px; margin: 3px 0; padding: 6px; list-style: none; background: var(--alt); }
+.clock-preview li { display: grid; align-content: start; gap: 3px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.clock-preview small { color: var(--muted); font-weight: 600; }
+.clock-preview li + li small::before { content: "→ "; }
 .timeline-search-bar .search { flex: 1 1 14ch; min-width: 12ch; }
 .timeline-search-bar h2 { margin-inline-end: 4px; }
 .timeline-options { background: var(--alt); }

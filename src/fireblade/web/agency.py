@@ -37,6 +37,7 @@ from starlette.background import BackgroundTask
 
 from fireblade.core.case_destruction import destroy_case, outside_entries
 from fireblade.core.investigations import InvestigationLibrary
+from fireblade.core.timestamps import case_time
 from fireblade.web import english, erasure_jobs
 from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.updates import HOST_IMAGE, Checker
@@ -331,7 +332,13 @@ class Volumes:
             return False
 
     def create(
-        self, name: str, description: str = "", environment: str = "unspecified", uid=None, gid=None
+        self,
+        name: str,
+        description: str = "",
+        environment: str = "unspecified",
+        uid=None,
+        gid=None,
+        display_timezone="UTC",
     ) -> dict:
         """Create the volume and the case in it; the container comes when it is opened.
 
@@ -341,7 +348,9 @@ class Volumes:
         self.root.mkdir(parents=True, exist_ok=True)
         staging = self.root / (".staging-" + uuid.uuid4().hex[:12])
         try:
-            data = InvestigationLibrary(staging).create(name, description, environment)
+            data = InvestigationLibrary(staging).create(
+                name, description, environment, display_timezone=display_timezone
+            )
             for extra in ("exports", "archives"):
                 (staging / extra).mkdir(exist_ok=True)
             target = self.root / data["id"]
@@ -381,6 +390,7 @@ class Volumes:
                     "name": data.get("name", ""),
                     "status": data.get("status", ""),
                     "environment": data.get("environment", ""),
+                    "display_timezone": data.get("display_timezone", "UTC"),
                     "created": data.get("created", ""),
                     "updated": data.get("updated", ""),
                 }
@@ -461,9 +471,20 @@ class Agency:
     def cases(self) -> dict:
         return self.volumes.cases()
 
-    def create(self, name: str, description: str = "", environment: str = "unspecified") -> dict:
+    def create(
+        self,
+        name: str,
+        description: str = "",
+        environment: str = "unspecified",
+        display_timezone: str = "UTC",
+    ) -> dict:
         return self.volumes.create(
-            name, description, environment, uid=self.case_uid, gid=self.case_gid
+            name,
+            description,
+            environment,
+            uid=self.case_uid,
+            gid=self.case_gid,
+            display_timezone=display_timezone,
         )
 
     def _require_single_case(self, identifier: str, action: str) -> None:
@@ -655,6 +676,9 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
     It reuses ``static/app.css`` — the client's palette and density, carried from the
     desktop's theme — so the page that opens a case looks like the case it opens.
     """
+    from pytz import common_timezones
+
+    zones = "".join(f'<option value="{escape(zone)}"></option>' for zone in common_timezones)
     rows = []
     for case in catalogue["cases"]:
         identifier = case["id"]
@@ -668,7 +692,9 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
             + escape(identifier)
             + "</div></td>"
             "<td>" + escape(case["status"] or "—") + "</td>"
-            '<td class="when">' + escape((case["updated"] or "")[:19].replace("T", " ")) + "</td>"
+            '<td class="when">'
+            + escape(case_time(case["updated"], case.get("display_timezone", "UTC")))
+            + "</td>"
             '<td class="case-actions"><details><summary>Erase…</summary>'
             '<form class="rowform erase-form" method="post" action="/destroy/'
             + escape(identifier)
@@ -706,6 +732,8 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
         "Kogarasu <small>Host</small></span>"
         '<form class="rowform" method="post" action="/new">'
         '<input class="search" name="name" aria-label="New case name" placeholder="New case name" required>'
+        '<label>Display time zone <input class="search" name="display_timezone" value="UTC" list="case-zones" required></label>'
+        f'<datalist id="case-zones">{zones}</datalist>'
         '<button class="btn" type="submit">Create case</button></form>'
         '<a class="btn" href="/">Refresh</a></header>'
         '<div class="library-heading"><h1>Case library</h1><span>'
@@ -829,6 +857,7 @@ def create_app(
                 payload.get("name") or "Untitled case",
                 payload.get("description", ""),
                 payload.get("environment", "unspecified"),
+                payload.get("display_timezone", "UTC"),
             )
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -847,7 +876,10 @@ def create_app(
     async def create_form(request: Request):
         form = await form_fields(request)
         try:
-            agency.create((form.get("name") or "Untitled case").strip())
+            agency.create(
+                (form.get("name") or "Untitled case").strip(),
+                display_timezone=form.get("display_timezone", "UTC"),
+            )
         except (ValueError, OSError) as exc:
             return RedirectResponse("/?error=" + quote(str(exc)), status_code=303)
         return RedirectResponse("/", status_code=303)

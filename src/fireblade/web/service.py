@@ -44,7 +44,7 @@ from fireblade.core.sessions import MAX_SESSION_BYTES, read_session
 from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN, TAG_GROUP_COLUMN
 from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore, timeline_column_options
 from fireblade.core.workspace_reader import WorkspaceReader
-from fireblade.web import english, family_layout, grid_review
+from fireblade.web import english, family_layout, grid_review, timeline_views
 
 # Columns the grid always shows before the analysis own columns, in display order.
 META_COLUMNS = ["__row_id"]
@@ -108,7 +108,7 @@ class Library:
         self.plugins_root = Path(plugins_root).resolve() if plugins_root else None
         self.library = InvestigationLibrary(self.root)
         self._open: dict[tuple[str, int], Case] = {}
-        self._timelines: dict[tuple[str, str | None], TimelineStore] = {}
+        self._timelines: dict[tuple, TimelineStore] = {}
         # One request at a time reads or replaces a timeline store: a build closes the stores it
         # replaces, and a request still reading one of them would meet a closed connection.
         self._timeline_lock = threading.RLock()
@@ -230,6 +230,7 @@ class Library:
             "name": data.get("name", ""),
             "description": data.get("description", ""),
             "environment": data.get("environment", ""),
+            "display_timezone": data.get("display_timezone", "UTC"),
             "status": data.get("status", ""),
             "updated": data.get("updated", ""),
             "created": data.get("created", ""),
@@ -2977,9 +2978,15 @@ class Library:
     # -- case lifecycle ----------------------------------------------------
 
     def create_case(
-        self, name: str, description: str = "", environment: str = "unspecified"
+        self,
+        name: str,
+        description: str = "",
+        environment: str = "unspecified",
+        display_timezone: str = "UTC",
     ) -> dict:
-        data = self.library.create(name, description, environment)
+        data = self.library.create(
+            name, description, environment, display_timezone=display_timezone
+        )
         return self._summary(data)
 
     def update_case(
@@ -2989,6 +2996,7 @@ class Library:
         description: str | None = None,
         environment: str | None = None,
         status: str | None = None,
+        display_timezone: str | None = None,
     ) -> dict:
         """Name, description, environment and status: the fields the desktop's dialog edits."""
         fields = {}
@@ -2997,6 +3005,7 @@ class Library:
             ("description", description),
             ("environment", environment),
             ("status", status),
+            ("display_timezone", display_timezone),
         ):
             if value is not None:
                 fields[key] = value
@@ -3344,6 +3353,7 @@ class Library:
         if not snapshots:
             raise ServiceError("This case holds no analysis.")
         options: dict = {
+            "display_timezone": self.library.read(identifier)["display_timezone"],
             "bookmarks_only": bool(bookmarks_only),
             "respect_filters": bool(respect_filters),
             "limit": int(limit),
@@ -4317,7 +4327,7 @@ class Library:
             except Exception:
                 pass
 
-    def _timeline_source(self, item: dict, dates, analysis_index: int) -> dict:
+    def _timeline_source(self, item: dict, choice, analysis_index: int) -> dict:
         """One source of the timeline, with the columns its date can be read from."""
         from fireblade.core.timeline import split_date_time
 
@@ -4338,6 +4348,7 @@ class Library:
                 "column_name",
                 "combined",
                 "clock_fields",
+                "example",
                 "error",
             )
         }
@@ -4349,7 +4360,6 @@ class Library:
             name = str(source.get("name") or "")
             stem, dot, extension = name.rpartition(".")
             source["name"] = (english.english_text(stem) + dot + extension) if dot else name
-        choice = (dates or {}).get(str(analysis_index), "auto")
         source.update(
             analysis_index=analysis_index,
             headers=headers,
@@ -4368,16 +4378,13 @@ class Library:
         return bool(headers and split_date_time(headers))
 
     def _date_options(
-        self, identifier: str, dates: dict
+        self, analyses: dict, dates: dict
     ) -> tuple[dict[str, object], dict[str, str]]:
         """Turn the analyst's choices into the core's per-analysis specification."""
         from fireblade.core.timeline import DATE_TIME
 
         if not isinstance(dates, dict):
             raise ServiceError("The date options must be an object.")
-        analyses = {
-            entry["index"]: entry for entry in self._analyses(self.library.read(identifier))
-        }
         options: dict[str, object] = {}
         zones: dict[str, str] = {}
         for key, value in dates.items():
@@ -4420,6 +4427,7 @@ class Library:
                 options[path] = match
         return options, zones
 
+    @_case_operation
     def timeline(self, *args, **kwargs) -> dict:
         """Counts the case's rows over time (see `_timeline`), one request at a time."""
         with self._timeline_lock:
@@ -4540,53 +4548,170 @@ class Library:
         rebuild: bool = False,
     ):
         """The built index for this case and these date readings, cached (``rebuild`` reads it again)."""
-        options, zones = self._date_options(identifier, dates or {})
-        shown = self._live_view(identifier, live) if respect_filters else None
+        if dates is not None and not isinstance(dates, dict):
+            raise ServiceError("The date options must be an object.")
+        data = self.library.read(identifier)
+        folder = self.library.folder(identifier)
+        saved = timeline_views.saved_clocks(folder)
+        choices = json.dumps([saved, dates or {}], sort_keys=True)
         key = (
             identifier,
-            self.library.read(identifier).get("revision"),
-            tuple(sorted(options.items())),
-            tuple(sorted(zones.items())),
+            data["revision"],
+            choices,
             bool(respect_filters),
             json.dumps(live, sort_keys=True) if respect_filters and live else "",
         )
         store = None if rebuild else self._timelines.get(key)
-        if store is not None:
+        if store and store.host_stamps == timeline_views.file_stamps(store.host_files):
             return store
-        snapshots = self._snapshots(identifier, shown, int(live["index"]) if shown else None)
-        if not snapshots:
+        entries = self._timeline_entries(data, active_grids=bool(dates))
+        if not entries:
             raise ServiceError("This case holds no analysis.")
-        store = TimelineStore(self._timeline_dir)
-        reader = WorkspaceReader(snapshots, settings=self._settings(), shared_read=True)
-        store.build(
-            reader,
-            columns=options,
-            timezones=zones,
-            respect_filters=bool(respect_filters),
-            progress=(lambda text: progress(text)) if progress else (lambda _text: None),
-        )
-        entries = {
-            entry["path"]: entry
-            for entry in self._analyses(self.library.read(identifier))
-            if entry["found"]
-        }
-        store.host_sources = []
-        for item in store.sources:
-            entry = entries.get(item["path"], {})
-            source = self._timeline_source(item, dates, entry.get("index", item["id"]))
-            source["recorded_path"] = entry.get("recorded_path")
-            store.host_sources.append(source)
-        store.display_labels = [
-            source["name"] or str(source["id"]) for source in store.host_sources
+        chosen = {}
+        for number, entry in enumerate(entries):
+            stored = saved.get(
+                entry["clock_path"],
+                saved.get(timeline_views.clock_path(folder, entry["grid_path"]), "auto"),
+            )
+            value = (dates or {}).get(str(entry["index"]), stored)
+            if isinstance(value, str) and isinstance(stored, dict):
+                value = dict(stored, column=value)
+            if value != "auto":
+                chosen[str(number)] = value
+        if dates:
+            # Legacy requests name an active grid by its session index.
+            self._date_options({entry["index"]: entry for entry in entries}, dates)
+        options, zones = self._date_options(dict(enumerate(entries)), chosen)
+        shown = self._live_view(identifier, live) if respect_filters else None
+        shown_index = int(live["index"]) if shown is not None else None
+        snapshots = [
+            AnalysisSnapshot(
+                entry["path"],
+                entry["source_info"],
+                timeline_views.view_for(
+                    entry,
+                    respect_filters and entry["grid_path"] == entry["path"],
+                    shown,
+                    shown_index,
+                ),
+                b"",
+            )
+            for entry in entries
         ]
-        for old in list(self._timelines):
-            if old[0] == identifier or old == key:
-                try:
-                    self._timelines.pop(old).close()
-                except Exception:
-                    pass
+        store = TimelineStore(self._timeline_dir)
+        try:
+            reader = WorkspaceReader(snapshots, settings=self._settings(), shared_read=True)
+            store.build(
+                reader,
+                columns=options,
+                timezones=zones,
+                respect_filters=bool(respect_filters),
+                progress=progress or (lambda _text: None),
+            )
+            store.set_display_timezone(data.get("display_timezone", "UTC"))
+            # Merged grids can contain notes made since the original file analyses
+            # were written. Reflect the active bookmark ledger on a cold build.
+            merged = {}
+            for i, entry in enumerate(entries):
+                if entry["path"] != entry["grid_path"]:
+                    merged.setdefault(entry["grid_path"], {})[i] = entry
+            for path, members in merged.items():
+                with closing(Case(path, settings=self._settings(), shared_read=True)) as grid:
+                    if respect_filters:
+                        entry = next(iter(members.values()))
+                        view = timeline_views.view_for(
+                            dict(entry, view=entry["grid_view"]), True, shown, shown_index
+                        )
+                        timeline_views.filter_family(store, grid, members, view)
+                    notes = grid.bookmarks()
+                for i, entry in members.items():
+                    source = store.sources[i]
+                    existing = dict(
+                        store.db.execute(
+                            "SELECT row_id,NULL FROM events WHERE source=? AND bookmarked",
+                            [source["id"]],
+                        ).fetchall()
+                    )
+                    offset = entry["row_offset"]
+                    existing.update(
+                        {
+                            row - offset: note
+                            for row, note in notes.items()
+                            if offset < row <= offset + entry["source_info"]["rows"]
+                        }
+                    )
+                    store.update_bookmarks(entry["path"], existing)
+            store.host_sources = [
+                self._timeline_source(source, chosen.get(str(i), "auto"), entries[i]["index"])
+                for i, source in enumerate(store.sources)
+            ]
+            self._bind_timeline(store, entries)
+            store.host_stamps = timeline_views.file_stamps(store.host_files)
+            store.display_labels = [
+                source["name"] or str(source["id"]) for source in store.host_sources
+            ]
+        except BaseException:
+            store.close()
+            raise
+        for old in [old for old in self._timelines if old[0] == identifier]:
+            self._timelines.pop(old).close()
         self._timelines[key] = store
         return store
+
+    def _timeline_entries(self, data, *, active_grids=False):
+        return timeline_views.source_entries(
+            data, self.library.folder(data["id"]), self._analyses(data), active_grids=active_grids
+        )
+
+    @staticmethod
+    def _bind_timeline(store, entries):
+        for host, entry in zip(store.host_sources, entries, strict=True):
+            host.update(
+                analysis_index=entry["index"],
+                recorded_path=entry["recorded_path"],
+                clock_path=entry["clock_path"],
+                row_offset=entry["row_offset"],
+                source_rows=entry["source_info"].get("rows"),
+            )
+        store.host_files = tuple(
+            sorted({entry[field] for entry in entries for field in ("path", "grid_path")})
+        )
+        store.host_identity = {timeline_views.input_identity(entry) for entry in entries}
+
+    @_case_operation
+    def set_source_clock(self, identifier, payload):
+        from fireblade.core import case_workspace
+
+        reference = payload.get("recorded_path")
+        data = self.library.read(identifier)
+        # Filtered timelines use the active grid's fields. The ordinary timeline
+        # can also choose individual source files while their family is merged.
+        entries = self._timeline_entries(data) + self._timeline_entries(data, active_grids=True)
+        entry = next((entry for entry in entries if entry["clock_path"] == reference), None)
+        if entry is None and payload.get("migrate"):
+            entry = next((e for e in reversed(entries) if e["recorded_path"] == reference), None)
+            if entry is None:
+                return {}
+            reference = entry["clock_path"]
+        if entry is None:
+            raise ServiceError("This clock no longer belongs to an open evidence source.")
+        choice = {
+            "column": payload.get("column", "auto"),
+            "timezone": payload.get("timezone", "UTC"),
+        }
+        self._date_options({0: entry}, {"0": choice})
+
+        def save(workspace):
+            clocks = workspace.setdefault("timeline_clocks", {})
+            if payload.get("migrate") and reference in clocks:
+                return
+            if choice == {"column": "auto", "timezone": "UTC"}:
+                clocks.pop(reference, None)
+            else:
+                clocks[reference] = choice
+
+        case_workspace.mutate(self.library.folder(identifier), save)
+        return choice
 
     @staticmethod
     def _timeline_grouping(groups, path):
@@ -4642,6 +4767,7 @@ class Library:
             ],
         }
 
+    @_case_operation
     def timeline_export(self, *args, **kwargs) -> tuple[bytes, dict]:
         """The timeline as a verified CSV (see `_timeline_export`), one request at a time."""
         with self._timeline_lock:
@@ -4998,6 +5124,45 @@ class Library:
 
     @_case_operation
     def set_family_split(self, identifier, target, split, progress=None):
+        # The layout publisher closes grid handles and advances the session revision.
+        # Hold only a verified, unfiltered original-source index across that operation.
+        with self._timeline_lock:
+            data = self.library.read(identifier)
+            kept = {}
+            for key, store in list(self._timelines.items()):
+                if (
+                    key[:2] == (identifier, data["revision"])
+                    and not key[3]
+                    and not json.loads(key[2])[1]
+                    and store.host_stamps == timeline_views.file_stamps(store.host_files)
+                ):
+                    kept[key] = self._timelines.pop(key)
+            try:
+                result = self._set_family_split(identifier, target, split, progress)
+                if kept:
+                    current = self.library.read(identifier)
+                    entries = self._timeline_entries(current)
+                    identity = {timeline_views.input_identity(entry) for entry in entries}
+                    for key, store in list(kept.items()):
+                        if store.host_identity == identity and len(identity) == len(entries) == len(
+                            store.sources
+                        ):
+                            by_path = {entry["path"]: entry for entry in entries}
+                            if len(by_path) != len(entries):
+                                continue
+                            self._bind_timeline(
+                                store, [by_path[source["path"]] for source in store.sources]
+                            )
+                            store.host_stamps = timeline_views.file_stamps(store.host_files)
+                            self._timelines[(identifier, current["revision"], *key[2:])] = kept.pop(
+                                key
+                            )
+                return result
+            finally:
+                for store in kept.values():
+                    store.close()
+
+    def _set_family_split(self, identifier, target, split, progress):
         from fireblade.core.collection_annotations import capture, restore, source_ranges
 
         if not isinstance(target, dict) or type(split) is not bool:
@@ -7458,12 +7623,9 @@ class Library:
         )
         # The session's own view says which columns are dates; the grid reformats
         # those and nothing else.
+        case_data = self.library.read(identifier)
         entry = next(
-            (
-                item
-                for item in self._analyses(self.library.read(identifier))
-                if item["index"] == index
-            ),
+            (item for item in self._analyses(case_data) if item["index"] == index),
             {},
         )
         timestamps = list((entry.get("view") or {}).get("timestamp_columns") or [])
@@ -7573,23 +7735,34 @@ class Library:
                     ).fetchone()
                 footer = [json_value(value) for value in found[1:]]
         grouped = outline is None and len(depth) < len(view.groups)
-        if not grouped and timestamps and date_format in ("iso", "iso7", "custom"):
-            # The desktop reformats the date columns of the view, nothing else: with the core's own functions.
-            from fireblade.core.timestamps import display_timestamp, format_timestamp
+        if not grouped:
+            from fireblade.core.timestamps import case_time, display_timestamp, format_timestamp
 
+            derived_dates = {
+                case.headers.index(spec["name"])
+                for spec in case.derived
+                if spec["operation"] == "timestamp" and spec["name"] in case.headers
+            }
+            date_cells = derived_dates | (
+                set(timestamps) if date_format in ("iso", "iso7", "custom") else set()
+            )
             for row in rows:
-                for column in timestamps:
-                    cell_index = int(column) + 1
+                for column in date_cells:
+                    cell_index = column + 1
                     if (
-                        cell_index < len(row)
-                        and isinstance(row[cell_index], str)
-                        and row[cell_index]
+                        cell_index >= len(row)
+                        or not isinstance(row[cell_index], str)
+                        or not row[cell_index]
                     ):
-                        row[cell_index] = (
-                            format_timestamp(row[cell_index], date_pattern)
-                            if date_format == "custom"
-                            else display_timestamp(row[cell_index], date_format)
-                        )
+                        continue
+                    value = row[cell_index]
+                    if column in derived_dates:
+                        value = case_time(value, case_data["display_timezone"])
+                    if date_format == "custom":
+                        value = format_timestamp(value, date_pattern)
+                    elif date_format in ("iso", "iso7"):
+                        value = display_timestamp(value, date_format)
+                    row[cell_index] = value
         labels = META_COLUMNS + column_labels(case)
         if not grouped and "/results/organisation-" in str(entry.get("source") or "").replace(
             "\\", "/"
@@ -7778,11 +7951,29 @@ class Library:
             bookmarks = case.bookmarks(row_ids)
             notes = {row_id: bookmarks.get(row_id) for row_id in row_ids}
             for key, store in stores:
-                live = json.loads(key[-1]) if key[-1] else {}
-                # This view excluded unbookmarked rows at index time, so a mark can add a row.
-                if not (live.get("bookmarks_only") and str(live.get("index")) == str(index)):
+                # A saved or live filter may have excluded the row at index time.
+                stamps = timeline_views.file_stamps(store.host_files)
+                unchanged = all(
+                    str(case.path) == path
+                    or stamps[i * 2 : i * 2 + 2] == store.host_stamps[i * 2 : i * 2 + 2]
+                    for i, path in enumerate(store.host_files)
+                )
+                if unchanged and not key[3]:
                     try:
-                        store.update_bookmarks(str(case.path), notes)
+                        for source, host in zip(store.sources, store.host_sources):
+                            if host["analysis_index"] != index:
+                                continue
+                            offset = host["row_offset"]
+                            length = host["source_rows"]
+                            store.update_bookmarks(
+                                source["path"],
+                                {
+                                    row - offset: note
+                                    for row, note in notes.items()
+                                    if row > offset and (length is None or row <= offset + length)
+                                },
+                            )
+                        store.host_stamps = stamps
                         continue
                     except duckdb.Error:
                         pass  # Rebuild an unavailable derived index on the next read.

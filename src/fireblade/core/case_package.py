@@ -136,8 +136,8 @@ def rebind_observation_rows(data, relocations, uncertain=()):
     return changed
 
 
-def rebind_row_references(destination):
-    """Keep marks, observations and diagram nodes attached to repacked analysis paths."""
+def rebind_row_references(destination, members):
+    """Relocate row marks, diagrams, source clocks and observations during handoff."""
     from fireblade.core import case_workspace as workspace
 
     if not workspace.path_of(destination).is_file():
@@ -150,7 +150,8 @@ def rebind_row_references(destination):
         for node in graph["nodes"]
         if (ref := node.get("reference")) and not ref.get("unavailable")
     ]
-    if not marks and not data.get("evidence_events") and not graph_refs:
+    clocks = data.get("timeline_clocks", {})
+    if not (marks or clocks or data.get("evidence_events") or graph_refs):
         return
     destinations = portable_row_relocations(destination)
     prior = portable_row_relocations(destination / "case-extra")
@@ -172,7 +173,12 @@ def rebind_row_references(destination):
         for record, entries in marks.items():
             rebound.setdefault(destinations.get(record, record), {}).update(entries)
         data["row_marks"] = rebound
-    if changed or marks:
+    if clocks:
+        data["timeline_clocks"] = {
+            destinations.get(path, members.get(path, path)): choice
+            for path, choice in clocks.items()
+        }
+    if changed or marks or clocks:
         workspace.save(destination, data)
 
 
@@ -582,6 +588,7 @@ def import_package(library, source, *, max_bytes=None):
                 original["description"],
                 original["environment"],
                 original["status"],
+                display_timezone=original.get("display_timezone", "UTC"),
             )
             destination = library.folder(created["id"])
             mapping = {}
@@ -707,7 +714,7 @@ def import_package(library, source, *, max_bytes=None):
             from fireblade.core.layout import write_json
 
             write_json(destination / "package-provenance.json", manifest)
-            rebind_row_references(destination)
+            rebind_row_references(destination, manifest["relocation"])
             result = library.save(
                 created["id"],
                 snapshots,

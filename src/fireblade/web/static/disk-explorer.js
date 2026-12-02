@@ -304,7 +304,7 @@ async function readDiskDirectory(offset = 0) {
 }
 
 function diskDate(date) {
-  return date ? date.replace("T", " ").replace(/\+00:00$/, "") : "—";
+  return caseTime(date) || "—";
 }
 
 function renderDiskEntries() {
@@ -338,8 +338,8 @@ function selectDiskEntry(entry) {
     $("image-selection-path").textContent = selection.path;
     $("image-selection-meta").textContent = [
       entry.kind, entry.kind === "file" ? `${entry.size.toLocaleString()} bytes` : "",
-      entry.created ? `Created ${diskDate(entry.created)} UTC` : "",
-      entry.modified ? `Modified ${diskDate(entry.modified)} UTC` : "",
+      entry.created ? `Created ${diskDate(entry.created)}` : "",
+      entry.modified ? `Modified ${diskDate(entry.modified)}` : "",
     ].filter(Boolean).join(" · ");
   }
 }

@@ -383,7 +383,7 @@ function formatTimestamp(text, mode) {
 const messageLog = [];
 
 function rememberMessage(text, error) {
-  messageLog.unshift({ when: new Date().toISOString().replace("T", " ").slice(0, 19),
+  messageLog.unshift({ when: caseTime(new Date()),
                        text: String(text || ""), error: Boolean(error) });
   if (messageLog.length > 500) messageLog.length = 500;
 }
@@ -584,7 +584,7 @@ async function openCaseHistory(identifier = state.openCase?.id) {
     if ($("history-modal").dataset.caseId !== identifier) return;
     $("history-list").innerHTML = (payload.entries || []).length
       ? payload.entries.map((item) => `<div class="analysis-line">
-          <span class="analysis-name" title="${escapeHtml(payload.folder + "/" + item.name)}">${escapeHtml(item.when)} — ${escapeHtml(item.label || item.name)}</span>
+          <span class="analysis-name" title="${escapeHtml(payload.folder + "/" + item.name)}">${escapeHtml(caseTime(item.when, state.cases.find(item => item.id === identifier)?.display_timezone || "UTC"))} — ${escapeHtml(item.label || item.name)}</span>
           <span class="pin"><button class="btn" data-history-restore="${escapeHtml(item.name)}">Restore</button></span>
         </div>`).join("")
       : '<div class="emptygrid">No recorded state for this case yet.</div>';
@@ -605,7 +605,7 @@ async function restoreHistory(identifier, name) {
       `/api/cases/${identifier}/history/${encodeURIComponent(name)}/restore`, {});
     closeModals();
     await openCase(identifier);
-    say(`State restored: ${payload.analyses} analysis(es), updated ${payload.updated}`);
+    say(`State restored: ${payload.analyses} analysis(es), updated ${caseTime(payload.updated, state.cases.find(item => item.id === identifier)?.display_timezone || "UTC")}`);
   } catch (error) {
     say(error.message, true);
   }
@@ -1517,6 +1517,7 @@ function openCaseDialog(mode) {
   $("case-name").value = current ? current.name : "";
   clearCaseNameError();
   $("case-description").value = current ? current.description || "" : "";
+  $("case-zone").value = current?.display_timezone || "UTC";
   $("case-environment").value = current ? current.environment || "unspecified" : "unspecified";
   $("case-status").value = current ? current.status || "open" : "open";
   $("case-status-row").style.display = mode === "rename" ? "flex" : "none";
@@ -1541,8 +1542,7 @@ async function saveCase() {
   try {
     await flushLayouts();
     const saved = await apiPost(`/api/cases/${identifier}/save`, payload);
-    const now = new Date();
-    say(`Case saved at ${now.toLocaleTimeString([], { hour12: false })} — `
+    say(`Case saved at ${caseTime(new Date())} — `
       + `${saved.recovery_points} recovery point(s) in History`);
   } catch (error) {
     say(error.message, true);
@@ -1564,14 +1564,14 @@ async function confirmCaseDialog() {
     if (caseDialogMode === "rename") {
       await apiPatch(`/api/cases/${target}`, {
         name, description: $("case-description").value,
-        environment: $("case-environment").value, status: $("case-status").value });
+        environment: $("case-environment").value, display_timezone: $("case-zone").value.trim(), status: $("case-status").value });
       if (state.openCase && state.openCase.id === target) await openCase(target);
       say(`Case saved: ${name}`);
     } else {
       // A new case belongs to the driver library, outside this case's volume.
       const endpoint = CASE_PREFIX ? new URL("/api/cases", location.origin).href : "/api/cases";
       const created = await apiPost(endpoint, { name, description: $("case-description").value,
-                                               environment: $("case-environment").value });
+                                               environment: $("case-environment").value, display_timezone: $("case-zone").value.trim() });
       if (CASE_PREFIX) {
         location.assign(`/case/${created.id}/`);
         return;
@@ -1851,7 +1851,6 @@ function renderCases() {
   });
   if (!matches.some(item => item.id === state.selectedCase)) state.selectedCase = null;
   const body = $("cases-body");
-  const when = (value) => (value ? String(value).replace("T", " ").slice(0, 19) : "—");
   body.innerHTML = matches.map((item) => `
     <tr data-case="${escapeHtml(item.id)}" tabindex="-1" class="${
       [state.openCase && state.openCase.id === item.id ? "sel" : "",
@@ -1860,8 +1859,8 @@ function renderCases() {
       <td>${escapeHtml(String(item.collection_count ?? (item.collections || []).length ?? 0))}</td>
       <td>${escapeHtml(CASE_STATUS[item.status] || item.status || "—")}${item.storage_archive ? " · kept in an archive" : ""}</td>
       <td>${escapeHtml(String(item.analysis_count ?? 0))}</td>
-      <td>${escapeHtml(when(item.created))}</td>
-      <td>${escapeHtml(when(item.updated))}</td>
+      <td>${escapeHtml(caseTime(item.created, item.display_timezone || "UTC") || "—")}</td>
+      <td>${escapeHtml(caseTime(item.updated, item.display_timezone || "UTC") || "—")}</td>
       <td>${escapeHtml(item.environment && item.environment !== "unspecified" ? item.environment : "—")}</td>
     </tr>`).join("");
   $("case-count").textContent = `${matches.length} case(s) displayed`;
@@ -1896,7 +1895,7 @@ function renderCaseSelection() {
 
 let caseOpenRevision = 0;
 
-async function openCase(identifier, analysisIndex = null) {
+async function openCase(identifier, analysisIndex = null, familyLayout = false) {
   const revision = ++caseOpenRevision;
   try {
     const kept = state.cases.find((item) => item.id === identifier);
@@ -1910,6 +1909,8 @@ async function openCase(identifier, analysisIndex = null) {
       api(`/api/cases/${identifier}`),
       api(`/api/cases/${identifier}/closed`).catch(() => ({})),
     ]);
+    if (revision !== caseOpenRevision) return false;
+    try { await migrateSourceClocks(detail); } catch (error) { say(error.message, true); }
     if (revision !== caseOpenRevision) return false;
     detail.closed = closed.closed || [];
     state.selectedCase = identifier;
@@ -1925,8 +1926,15 @@ async function openCase(identifier, analysisIndex = null) {
       collection_count: detail.collection_count,
       updated: detail.updated,
     });
+    const keepTimeline = familyLayout && !changedCase && Boolean(timelineState.payload);
+    const timelineVisible = keepTimeline && $("tab-timeline").classList.contains("active");
     if (analysisPathsChanged) {
-      resetTimeline();
+      if (!keepTimeline || $("timeline-filters").checked || Object.keys(timelineState.dates).length) resetTimeline();
+      else {
+        sourceRowRequest++;
+        clearTimelineRecordSelection();
+        setTimelineRowActions(false);
+      }
       resetFindings();
       resetGraph();
     }
@@ -1954,7 +1962,8 @@ async function openCase(identifier, analysisIndex = null) {
     }
     $("casecombo-label").textContent = detail.name || "Case";
     $("resume-investigation").hidden = false;
-    showTab("analyses");
+    showTab(timelineVisible ? "timeline" : "analyses");
+    if (keepTimeline && !timelineVisible) await loadTimeline(false, false, true);
     renderTree();
     renderCases();
     if (!detail.analyses.length) {
@@ -2965,7 +2974,7 @@ function renderFindingTable(groups) {
   findingState.shown = groups;
   $("hayabusa-rows").innerHTML = groups.length
     ? groups.map((group, position) => `<tr>
-        <td>${escapeHtml(group.start || "(undated)")}</td>
+        <td>${escapeHtml(caseTime(group.start) || "(undated)")}</td>
         <td>${escapeHtml(group.level || "")}</td>
         <td title="${escapeHtml([group.source, group.details].filter(Boolean).join(" · "))}">${escapeHtml(group.title || "")}</td>
         <td>${escapeHtml(group.host || "")}</td>
@@ -3014,8 +3023,8 @@ function findingCanvas() {
 }
 
 function findingDates(group) {
-  const start = group.start ? new Date(group.start) : null;
-  const end = group.end ? new Date(group.end) : null;
+  const start = group.start ? new Date(caseTime(group.start, "UTC").replace(" ", "T")) : null;
+  const end = group.end ? new Date(caseTime(group.end, "UTC").replace(" ", "T")) : null;
   const ok = start && !Number.isNaN(start.getTime());
   return { start: ok ? start : null, end: end && !Number.isNaN(end.getTime()) ? end : null };
 }
@@ -3097,7 +3106,8 @@ function drawClockMap(context, width, height, groups) {
     if (!start) { undated += 1; continue; }
     const key = findingGroupKey(group);
     const ring = keys.indexOf(key);
-    const hour = start.getUTCHours() + start.getUTCMinutes() / 60;
+    const local = caseTime(start);
+    const hour = Number(local.slice(11, 13)) + Number(local.slice(14, 16)) / 60;
     const angle = (hour / 24) * Math.PI * 2 - Math.PI / 2;
     const radius = Math.max(34, outer - 24 - ring * ringStep);
     const size = Math.max(3.5, Math.min(14, 3.5 + Math.log2(1 + (group.count || 1)) * 2.6));
@@ -3130,7 +3140,7 @@ function drawHeatMap(context, width, height, groups) {
   for (const group of groups) {
     const { start } = findingDates(group);
     if (!start) continue;
-    const cell = `${findingGroupKey(group)}|${start.getUTCHours()}`;
+    const cell = `${findingGroupKey(group)}|${Number(caseTime(start).slice(11, 13))}`;
     const value = (cells.get(cell) || 0) + (group.count || 1);
     cells.set(cell, value);
     peak = Math.max(peak, value);
@@ -3237,14 +3247,14 @@ function drawChainMap(context, width, height, groups) {
   // The dates go under everything, where nothing else is written.
   context.fillStyle = "#666";
   for (const stamp of [low, low + span / 2, high]) {
-    const text = new Date(stamp).toISOString().slice(0, 16).replace("T", " ");
+    const text = caseTime(new Date(stamp)).slice(0, 16);
     context.fillText(text, Math.min(position(stamp), right - context.measureText(text).width),
                      axisY + 76);
   }
   context.fillStyle = "#333";
   context.fillText(`${dated.length} dated group(s) from `
-    + `${new Date(low).toISOString().slice(0, 16).replace("T", " ")} to `
-    + `${new Date(high).toISOString().slice(0, 16).replace("T", " ")}`
+    + `${caseTime(new Date(low)).slice(0, 16)} to `
+    + `${caseTime(new Date(high)).slice(0, 16)}`
     + (drawn < dated.length ? ` · ${dated.length - drawn} label(s) left out for room` : ""),
     16, height - 12);
 }
@@ -4446,7 +4456,7 @@ function graphReveal(id) {
 }
 
 function graphMoment(value) {
-  return value ? String(value).replace("T", " ").replace("+00:00", "Z").replace(/\.\d+/, "").slice(0, 20) : "";
+  return caseTime(value);
 }
 
 function graphLegendItems() {
@@ -4660,7 +4670,7 @@ function showCoverage(payload) {
     ? `${counts.error || 0} error(s), ${counts.warning || 0} to verify, ${counts.info || 0} information`
     : "";
   $("coverage-note").textContent = payload.report
-    ? `Checked on ${payload.report.created} — ${payload.report.expected_profile} profile.`
+    ? `Checked on ${caseTime(payload.report.created)} — ${payload.report.expected_profile} profile.`
       + " An absence is a point to verify, never a proof that the machine had nothing."
     : "";
   renderCoverage();
@@ -6475,7 +6485,7 @@ async function loadHuntHistory() {
     const payload = await api(`/api/cases/${id}/hunts`);
     if (state.openCase?.id !== id) return;
     $("ioc-history").innerHTML = '<option value="">Saved hunts…</option>' +
-      payload.hunts.map((hunt) => `<option value="${escapeHtml(hunt.name)}">${escapeHtml(hunt.started)} · ${hunt.hits} hit(s) · ${escapeHtml(hunt.status)}</option>`).join("");
+      payload.hunts.map((hunt) => `<option value="${escapeHtml(hunt.name)}">${escapeHtml(caseTime(hunt.started))} · ${hunt.hits} hit(s) · ${escapeHtml(hunt.status)}</option>`).join("");
   } catch (_) { /* an empty list is not an error worth a banner */ }
 }
 
@@ -6540,7 +6550,7 @@ function renderIoc() {
   if (renderIocGrouped()) return;
   $("ioc-rows").innerHTML = iocState.hits.map((hit, position) =>
     `<tr data-hit="${position}" title="Double-click to open the source row">
-     <td>${escapeHtml(hit.when || "")}</td>
+     <td>${escapeHtml(caseTime(hit.when))}</td>
      <td title="${escapeHtml(hit.original)}">${escapeHtml(hit.original)}</td>
      <td title="${escapeHtml(hit.analysis_label || "")}">${escapeHtml(hit.analysis_label || "this analysis")}</td>
      <td class="rowid">${escapeHtml(String(hit.row_id))}</td>
@@ -6607,15 +6617,6 @@ function resetTimeline() {
     selectedEvent: null, selectedColumn: 3,
   });
   timelineNoteDraft = null;
-  const detail = state.openCase;
-  if (detail) {
-    const saved = reviewSetting(`fireblade.timelineDates.${detail.id}`, {});
-    for (const item of detail.analyses) {
-      if (item.found && Object.hasOwn(saved, item.recorded_path)) {
-        timelineState.dates[item.index] = saved[item.recorded_path];
-      }
-    }
-  }
   timelineState.seq++;
   timelineState.hidden.clear();
   $("timeline-search").value = "";
@@ -6649,20 +6650,37 @@ function clearTimelineOverview() {
   canvas.onclick = null;
 }
 
-/* The desktop chooses, per analysis, how its dates are read. The choice travels
-   with every timeline request, so a rebuild reads the case the same way. */
-function timelineDatesParam() {
-  const chosen = timelineState.dates;
-  return Object.keys(chosen).length ? JSON.stringify(chosen) : "";
+async function migrateSourceClocks(detail) {
+  const key = `fireblade.timelineDates.${detail.id}`;
+  const choices = reviewSetting(key, {});
+  for (const source of detail.analyses) {
+    if (!source.found || !Object.hasOwn(choices, source.recorded_path)) continue;
+    const value = choices[source.recorded_path];
+    const choice = typeof value === "string" ? { column: value, timezone: "UTC" } : value;
+    await apiPut(`/api/cases/${detail.id}/timeline/clock`, {
+      ...choice, recorded_path: source.recorded_path, migrate: true,
+    });
+  }
+  try { localStorage.removeItem(key); } catch (_) { /* Browser storage is optional. */ }
 }
 
 function renderTimelineDates(payload) {
   const box = $("timeline-dates");
+  const zone = state.openCase?.display_timezone || "UTC";
+  const dateLabel = `Date ${zone}`;
+  TIMELINE_RECORD_COLUMNS[0] = dateLabel;
+  TIMELINE_GROUP_LABELS.day = zone + " day";
+  const dateHeader = $("timeline-sort-head").querySelector('[data-timeline-sort="date"]');
+  dateHeader.firstChild.nodeValue = dateLabel + " ";
+  dateHeader.setAttribute("aria-label", "Sort by " + dateLabel);
+  dateHeader.title = "Drag to Group by to group by " + TIMELINE_GROUP_LABELS.day;
+  $("timeline-column-filters").querySelector('[data-timeline-column="date"]').setAttribute("aria-label", "Filter " + dateLabel);
+  $("timeline-chart-title").querySelector("small").textContent = zone;
+  $("timeline-axis").setAttribute("aria-label", zone + " time axis");
   const sources = payload.sources || [];
   const items = sources.map((source) => {
-    const analysis = source.analysis_index ?? source.id;
-    const choice = timelineState.dates[String(analysis)] || "auto";
-    const chosen = typeof choice === "string" ? choice : choice.column;
+    const analysis = source.id;
+    const chosen = source.chosen || "auto";
     const zone = source.timezone || "UTC";
     const options = [
       `<option value="auto" ${chosen === "auto" ? "selected" : ""}>detected${source.column_name ? ": " + escapeHtml(source.column_label || source.column_name) : ""}</option>`,
@@ -6679,44 +6697,53 @@ function renderTimelineDates(payload) {
     const fields = source.clock_fields || [];
     const counts = `${source.dated} dated · ${source.undated} undated`;
     const alternatives = chosen === "auto" && fields.length > 1 ? `First valid clock per row: ${fields.join(", ")}` : "";
+    const example = source.example;
+    const display = state.openCase?.display_timezone || "UTC";
+    const steps = example ? [
+      ["Source value", example.raw],
+      [example.assumed ? "Assumed source zone" : "Source clock", example.assumed ? zone
+        : String(example.raw).match(/[T ]\d{2}:.*?(Z|[+-]\d{2}(?::?\d{2})?)$/i)?.[1] || example.field || "UTC"],
+      ["UTC", instantLabel(example.ns, "UTC")],
+      [`Case time · ${display}`, instantLabel(example.ns, display)],
+    ] : [];
+    const preview = steps.length ? `<ol class="clock-preview" aria-label="Source clock conversion">${steps.map(([label, value]) =>
+      `<li><small>${escapeHtml(label)}</small><span>${escapeHtml(value)}</span></li>`).join("")}</ol>` : "";
     const assumption = source.naive ? `${source.naive} without a source offset · using ${zone}` : "";
     return `<div class="tsrc"><span class="tname" title="${escapeHtml(source.original || source.name)}">${escapeHtml(source.name)}</span>
       <select class="select" data-source="${analysis}" aria-label="Date column for ${escapeHtml(source.name)}">${options.join("")}</select>
-      <label>Time zone <input type="text" class="search timeline-source-zone" data-timeline-zone="${analysis}"
+      <label>Assume time zone <input type="text" class="search timeline-source-zone" data-timeline-zone="${analysis}"
         aria-label="Time zone for ${escapeHtml(source.name)}" list="timeline-zones" value="${escapeHtml(zone)}"
         title="IANA time zone for dates without a source offset"></label>
-      <span class="tdates-description" title="${escapeHtml(alternatives || counts)}">${escapeHtml([help || counts, alternatives && `${fields.length} clock fields`, assumption].filter(Boolean).join(" · "))}</span></div>`;
+      <span class="tdates-description" title="${escapeHtml(alternatives || counts)}">${escapeHtml([help || counts, alternatives && `${fields.length} clock fields`, assumption].filter(Boolean).join(" · "))}</span>${preview}</div>`;
   }).join("");
   box.innerHTML = items || '<p class="note">Build the timeline to see its source clocks.</p>';
 }
 
-function applyTimelineDates() {
-  const chosen = {};
-  document.querySelectorAll('#timeline-dates select[data-source]').forEach((select) => {
-    const zone = document.querySelector(`[data-timeline-zone="${select.dataset.source}"]`).value.trim() || "UTC";
-    if (zone !== "UTC") {
-      chosen[select.dataset.source] = { column: select.value, timezone: zone };
-    } else if (select.value !== "auto") {
-      chosen[select.dataset.source] = select.value;
+async function applyTimelineDates(event) {
+  const card = event.target.closest(".tsrc");
+  if (!card || !state.openCase) return;
+  const select = card.querySelector("select[data-source]");
+  const input = card.querySelector("[data-timeline-zone]");
+  const source = timelineState.payload?.sources.find(item => item.id === Number(select.dataset.source));
+  if (!source) return;
+  const caseId = state.openCase.id;
+  select.disabled = input.disabled = true;
+  try {
+    await apiPut(`/api/cases/${caseId}/timeline/clock`, {
+      recorded_path: source.clock_path, column: select.value, timezone: input.value.trim() || "UTC",
+    });
+    if (caseId !== state.openCase?.id) return;
+    timelineState.dates = {};
+    timelineState.window = null;
+    timelineState.start = timelineState.end = null;
+    timelineState.history = [];
+    await loadTimeline(true);
+  } catch (error) {
+    if (caseId === state.openCase?.id) {
+      say(error.message, true);
+      renderTimelineDates(timelineState.payload);
     }
-  });
-  const previous = timelineState.dates;
-  timelineState.dates = chosen;
-  timelineState.window = null;
-  timelineState.start = timelineState.end = null;
-  timelineState.history = [];
-  return loadTimeline(true).then(loaded => {
-    if (loaded && timelineState.dates === chosen && state.openCase) {
-      const saved = Object.fromEntries(state.openCase.analyses.flatMap(item =>
-        Object.hasOwn(chosen, item.index) ? [[item.recorded_path, chosen[item.index]]] : []));
-      const key = `fireblade.timelineDates.${state.openCase.id}`;
-      try { localStorage.setItem(key, JSON.stringify(saved)); }
-      catch (_) { /* An unavailable browser store does not prevent timeline use. */ }
-    } else if (!loaded && timelineState.dates === chosen) {
-      timelineState.dates = previous;
-      if (timelineState.payload) renderTimelineDates(timelineState.payload);
-    }
-  });
+  } finally { select.disabled = input.disabled = false; }
 }
 
 /* One timeline entry, opened in its own analysis: the value the evidence holds. */
@@ -6773,16 +6800,15 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
   }
 }
 
-function utcLabel(ns) {
+function instantLabel(ns, zone = state.openCase?.display_timezone || "UTC") {
   // Decimal strings carry source precision across JSON and JavaScript's Number boundary.
   if (typeof ns === "string") {
     const value = BigInt(ns);
     const fraction = ((value % 1000000000n) + 1000000000n) % 1000000000n;
     const iso = new Date(Number((value - fraction) / 1000000n)).toISOString();
-    return iso.slice(0, -5).replace("T", " ")
-      + (fraction ? "." + String(fraction).padStart(9, "0").replace(/0+$/, "") : "") + "Z";
+    return caseTime(iso.slice(0, -5) + (fraction ? "." + String(fraction).padStart(9, "0") : "") + "Z", zone);
   }
-  return new Date(Number(ns) / 1e6).toISOString().replace("T", " ").replace(".000Z", "Z");
+  return caseTime(new Date(Number(ns) / 1e6), zone);
 }
 
 /* The sources still shown: a lane or a legend chip that hides one removes its events from the list
@@ -6795,7 +6821,6 @@ function timelineVisibleSources() {
 
 function timelineQuery() {
   const { text, kind, start, end, columnFilters, sort, descending } = timelineState;
-  const dates = timelineDatesParam();
   const groups = timelineState.rangeRecords && timelineState.start !== null
     ? timelineGrouping.levels.slice(0, timelineGrouping.path.length) : timelineGrouping.levels;
   const respect = $("timeline-filters").checked;
@@ -6806,7 +6831,7 @@ function timelineQuery() {
     include_undated: $("timeline-undated").checked,
     respect_filters: respect,
     live: respect ? liveView() : null,
-    dates: dates ? JSON.parse(dates) : null,
+    dates: Object.keys(timelineState.dates).length ? timelineState.dates : null,
     sources: timelineVisibleSources(),
     groups,
     group_path: timelineGrouping.path,
@@ -6899,7 +6924,7 @@ function renderTimeline(payload, preserveSelection = true) {
   const hasRange = timelineState.start !== null;
   document.querySelector('[data-act="tl-clear-range"]').disabled = !hasRange;
   $("timeline-selection").textContent = hasRange
-    ? `${utcLabel(timelineState.start)} → ${utcLabel(timelineState.end)}` : "All dates";
+    ? `${instantLabel(timelineState.start)} → ${instantLabel(timelineState.end)}` : "All dates";
   renderTimelineDates(payload);
   const shown = payload.sources.map((source, index) => ({ source, index }))
     .filter(({ source }) => !timelineState.hidden.has(source.id));
@@ -6978,13 +7003,13 @@ function renderTimelineRows(payload, preserveSelection) {
     const assumption = assumedZone && `No source offset; interpreted in ${analysis?.timezone || "UTC"}`;
     const dateTitle = [field || analysis?.column_label, sourceTime, assumption].filter(Boolean).join(" · ");
     return `<tr class="${source === timelineState.source && rowId === timelineState.row ? "sel" : ""}" data-tl-row="${rowId}" data-tl-source="${source}" title="Open the source line">
-      <td title="${escapeHtml(dateTitle)}">${timeNs === null ? "(undated)" : escapeHtml(utcLabel(exactNs ?? timeNs))}
+      <td title="${escapeHtml(dateTitle)}">${timeNs === null ? "(undated)" : escapeHtml(instantLabel(exactNs ?? timeNs))}
         ${field ? `<small>${escapeHtml(field)}${assumedZone ? " · " + escapeHtml(analysis?.timezone || "UTC") + " assumed" : ""}</small>` : ""}</td>
       <td title="${escapeHtml(analysis?.original || analysis?.name || "")}"><span class="timeline-date-swatch" style="background:${color}"></span>${escapeHtml(analysis?.name || String(source))}</td>
       <td class="rowid"><button type="button" class="timeline-row-link" data-grid-record
         aria-label="Show row ${rowId} in Analyses" title="Show this record in the Analyses grid">Row ${rowId} ↗</button></td>
       <td title="${escapeHtml(summary)}">${bookmarked ? "\u2605 " : ""}${escapeHtml(summary)}</td>
-      <td>${escapeHtml(bookmarkNoteText(note))}</td></tr>`;
+      <td data-row-note title="Double-click to edit the row note">${escapeHtml(bookmarkNoteText(note))}</td></tr>`;
   }).join("");
   renderTimelineWindow(payload, markup, payload.rows.length, 5);
   $("timeline-rows").querySelectorAll("tr[data-tl-row]").forEach((node, index) => {
@@ -7011,10 +7036,11 @@ function renderTimelineRows(payload, preserveSelection) {
     });
     node.querySelector("[data-grid-record]").onclick = () => {
       const analysis = payload.sources.find(item => item.id === Number(node.dataset.tlSource));
-      openGridRecord(analysis.analysis_index, Number(node.dataset.tlRow));
+      openGridRecord(analysis.analysis_index, Number(node.dataset.tlRow) + analysis.row_offset);
     };
     node.addEventListener("dblclick", event => {
-      if (!event.target.closest("button")) openSelectedTimelineRow();
+      if (event.target.closest("[data-row-note]")) editTimelineBookmarkNote();
+      else if (!event.target.closest("button")) openSelectedTimelineRow();
     });
   });
 
@@ -7152,33 +7178,28 @@ async function timelineDuration() {
   const payload = timelineState.payload;
   if (!payload || !payload.extent) { say("Build the timeline first", true); return; }
   if (payload.extent.start === null) { say("No dated event; choose a date column first", true); return; }
-  const band = (ns) => utcLabel(ns).slice(0, 16).replace(" ", "T").replace("Z", "");
-  const from = await ask({ title: "Time range (UTC)",
-                           label: `From (UTC, ISO — empty keeps ${band(payload.extent.start)})`,
-                           value: band(payload.extent.start) });
+  const zone = state.openCase?.display_timezone || "UTC";
+  const first = payload.histogram?.ns?.[0] ?? payload.extent.start;
+  const last = payload.histogram?.ns?.[1] ?? payload.extent.end;
+  const band = (ns) => instantLabel(ns).replace(" ", "T");
+  const from = await ask({ title: `Time range (${zone})`,
+                           label: `From (${zone}, ISO date or time with optional offset)`, value: band(first) });
   if (from === null) return;
-  const to = await ask({ title: "Time range (UTC)",
-                         label: `To (UTC, ISO — empty keeps ${band(payload.extent.end)})`,
-                         value: band(payload.extent.end) });
+  const to = await ask({ title: `Time range (${zone})`,
+                         label: `To (${zone}, inclusive)`, value: band(last) });
   if (to === null) return;
-  const parse = (text, fallback, endOfDay = false) => {
-    const iso = text.trim().replace(" ", "T");
-    if (!iso) return fallback;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
-      return Date.parse(`${iso}T${endOfDay ? "23:59:59.999" : "00:00:00"}Z`) * 1e6;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)) return NaN;
-    return Date.parse(/[zZ]$|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`) * 1e6;
-  };
-  const start = parse(from, payload.extent.start);
-  const end = parse(to, payload.extent.end, true);
-  if (Number.isNaN(start) || Number.isNaN(end) || start >= end) {
+  let bounds;
+  try {
+    const params = new URLSearchParams({ start: from.trim() || band(first), end: to.trim() || band(last) });
+    bounds = await api(`/api/cases/${state.openCase.id}/timeline/range?${params}`);
+  } catch (error) { say(error.message, true); return; }
+  if (BigInt(bounds.start) > BigInt(bounds.end)) {
     say("Those dates do not make a duration", true);
     return;
   }
   timelineState.rangeRecords = false;
-  timelineState.start = Math.round(start);
-  timelineState.end = Math.round(end);
+  timelineState.start = bounds.start;
+  timelineState.end = bounds.end;
   if (await loadTimeline(true)) {
     say(`Duration: ${band(timelineState.start)} → ${band(timelineState.end)}`);
   }
@@ -7200,7 +7221,7 @@ function selectedTimelineRecord() {
   const caseId = state.openCase?.id;
   if (!caseId || !row) return null;
   const source = timelineState.payload?.sources.find(item => item.id === timelineState.source);
-  return { caseId, row, analysis: source?.analysis_index ?? timelineState.source };
+  return { caseId, row: row + (source?.row_offset || 0), analysis: source?.analysis_index ?? timelineState.source };
 }
 
 function selectedTimelineEvidence() {
@@ -7213,7 +7234,7 @@ function selectedTimelineEvidence() {
   const sourceName = source?.name || "Analysis";
   return {
     ...record, sourceName, recordedPath: source?.recorded_path, note, bookmarked,
-    values: [ns === null ? "(undated)" : utcLabel(exactNs ?? ns), sourceName, row, summary, note],
+    values: [ns === null ? "(undated)" : instantLabel(exactNs ?? ns), sourceName, row, summary, note],
     column: timelineState.selectedColumn,
   };
 }
@@ -7248,6 +7269,7 @@ function editTimelineBookmarkNote() {
   $("timeline-note-source").textContent = $("timeline-info-extra").textContent;
   $("timeline-note-text").value = timelineNoteDraft.note;
   $("timeline-note-modal").classList.add("show");
+  $("timeline-note-text").focus();
 }
 
 async function writeTimelineBookmark(record, note, mode, action) {
@@ -7395,7 +7417,7 @@ function timelineBars(hist, shown) {
     const [from, to] = bucketBounds(hist, bucket);
     const details = segments.map(([id, count]) =>
       `${shown.find(item => item.source.id === id)?.source.name}: ${count}`).join(", ");
-    const label = `${utcLabel(from)} to ${utcLabel(to)} · ${height} event(s) · ${details}`;
+    const label = `${instantLabel(from)} to ${instantLabel(to)} · ${height} event(s) · ${details}`;
     const inner = segments.map(([sourceIndex, count]) =>
       `<span class="seg" style="height:${Math.max(1, count / peak * chartHeight)}px;`
       + `background:${TIMELINE_COLORS[sourceIndex % TIMELINE_COLORS.length]}"></span>`).join("");
@@ -7418,9 +7440,9 @@ function renderTimelineAxis(hist) {
   const points = [...new Set([low, Math.round((low + high) / 2), high])];
   axis.replaceChildren(...points.map(value => {
     const label = document.createElement("time");
-    const stamp = utcLabel(value);
+    const stamp = instantLabel(value);
     label.title = stamp;
-    label.textContent = short ? stamp.slice(11, 19) + " UTC" : stamp.slice(0, 10);
+    label.textContent = short ? stamp.slice(11, 19) + " " + (stamp.endsWith("Z") ? "UTC" : stamp.slice(-6)) : stamp.slice(0, 10);
     return label;
   }));
 }
@@ -7477,7 +7499,7 @@ function timelineWindowLabel(hist) {
   const { start, end } = timelineRange(hist);
   const low = hist.start + start * hist.width;
   const high = hist.start + (end + 1) * hist.width;
-  const band = (ns) => utcLabel(ns).slice(0, 16);
+  const band = (ns) => instantLabel(ns).slice(0, 16);
   const whole = start === 0 && end === hist.bins - 1;
   const selection = timelineState.start !== null
     ? ` · selection ${band(timelineState.start)} → ${band(timelineState.end)}` : "";
@@ -7525,7 +7547,7 @@ function timelinePreset(seconds) {
   timelineState.start = Math.round(centre - half);
   timelineState.end = Math.round(centre + half);
   loadTimeline(true);
-  say(`Duration: ${utcLabel(timelineState.start).slice(0, 16)} → ${utcLabel(timelineState.end).slice(0, 16)}`);
+  say(`Duration: ${instantLabel(timelineState.start).slice(0, 16)} → ${instantLabel(timelineState.end).slice(0, 16)}`);
 }
 
 function timelineFit() {
@@ -7666,7 +7688,7 @@ async function changeFamilyLayout(index) {
     const destination = active?.family_layout?.grid === family.grid ? result.first_path : active?.recorded_path;
     resetIoc();
     sourceTree.clear();
-    if (await openCase(caseId, destination)) say(`${item.family} · ${result.grids} grids · ${result.rows} rows`);
+    if (await openCase(caseId, destination, true)) say(`${item.family} · ${result.grids} grids · ${result.rows} rows`);
   } catch (error) { say(error.message, true); }
 }
 
@@ -10393,7 +10415,7 @@ function timelineChart() {
   }
   context.fillStyle = "#444";
   context.font = "11px sans-serif";
-  context.fillText(`${utcLabel(hist.start)} → ${utcLabel(hist.end)}`, 20, height - 10);
+  context.fillText(`${instantLabel(hist.start)} → ${instantLabel(hist.end)}`, 20, height - 10);
   const kinds = { text: "Any text", user: "User", ip: "IP address", path: "Path", hash: "Hash" };
   let caption = "Visible view of the timeline, a snapshot after indexing. Correlation: "
     + (kinds[timelineState.kind] || "Any text") + " · " + (timelineState.text || "none");
@@ -10401,7 +10423,7 @@ function timelineChart() {
   if ($("timeline-bookmarks").checked) caption += " · bookmarks only";
   if ($("timeline-filters").checked) caption += " · the analyses' filters applied when the index was built";
   if (timelineState.start !== null && timelineState.end !== null) {
-    caption += ` · ${utcLabel(timelineState.start)} — ${utcLabel(timelineState.end)}`;
+    caption += ` · ${instantLabel(timelineState.start)} — ${instantLabel(timelineState.end)}`;
   }
   caption += " · The tracks outside the visible view are not drawn in this picture.";
   return { png: canvas.toDataURL("image/png").split(",")[1], caption };

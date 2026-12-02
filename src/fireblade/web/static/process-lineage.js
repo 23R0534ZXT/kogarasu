@@ -24,7 +24,7 @@ const processLineage = (() => {
   const currentId = () => trail.at(-1);
   const asProcess = (id) => id === anchorId() && result.summary.process_node_id || id;
   const displayName = (node) => String(node?.label || "Process identity unavailable");
-  const readableTime = (time) => String(time || "").replace("T", " ").replace(/Z$/, " UTC");
+  const readableTime = (time) => caseTime(time);
   const fileName = (path) => String(path || "").split(/[\\/]/).at(-1);
   const hasSource = (node) => Boolean((node?.reference?.record && node.reference.line > 0)
     || (node?.analysis != null && node.row > 0));

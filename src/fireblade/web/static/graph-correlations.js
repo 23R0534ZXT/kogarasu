@@ -123,7 +123,7 @@ const correlationGraph = (() => {
   }
 
   function sourceCard(record, index) {
-    const details = [record.machine, record.time?.replace("T", " ").replace(/Z$/, " UTC")].filter(Boolean);
+    const details = [record.machine, caseTime(record.time)].filter(Boolean);
     const hasReference = record.record && record.line > 0;
     const hasPosition = record.analysis != null && record.row > 0;
     const name = record.description || "Source record";

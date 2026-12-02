@@ -161,7 +161,10 @@ def build_report(
     timeline=None,
     coverage=None,
     collection_directories=(),
+    display_timezone="UTC",
 ):
+    from fireblade.core.timestamps import case_time
+
     if not isinstance(title, str) or not title.strip() or len(title) > 500:
         raise ValueError("Titre de rapport requis (500 caractères maximum)")
     if type(limit) is not int or not 1 <= limit <= 10000:
@@ -182,7 +185,7 @@ def build_report(
         ".note{background:#fff3c4;padding:10px}.warning{color:#8b320c}.muted{color:#4f6074}",
         "@media print{body{margin:0;padding:0}h2{page-break-before:auto}table{page-break-inside:avoid}}",
         "</style></head><body><h1>" + escape(title) + "</h1>",
-        "<p>Généré le " + escape(datetime.now(UTC).isoformat()) + " · UTC</p>",
+        "<p>Généré le " + escape(case_time(datetime.now(UTC), display_timezone)) + "</p>",
         "<pre>" + escape(description) + "</pre>",
         '<p class="muted">Les constats ci-dessous sont des éléments à examiner. Les empreintes sources sont celles enregistrées à l’import ; leur présence ne prouve pas une nouvelle vérification de la source.</p>',
         "<p>Périmètre : "
@@ -200,7 +203,7 @@ def build_report(
     else:
         result.append(
             "<p>Instantané du "
-            + escape(coverage.get("created", ""))
+            + escape(case_time(coverage.get("created"), display_timezone))
             + " · "
             + ("à actualiser" if coverage.get("stale") else "dernier contrôle réalisé")
             + "</p>"

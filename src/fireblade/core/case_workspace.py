@@ -342,6 +342,18 @@ def validate(data):
             _text(mark.get("file"), "Source file", 4096, allow_empty=True)
             _text(mark.get("machine", ""), "Machine", 200, allow_empty=True)
 
+    clocks = data.get("timeline_clocks", {})
+    if not isinstance(clocks, dict) or len(clocks) > 10000:
+        raise ValueError("Invalid timeline source clocks.")
+    from fireblade.core.timestamps import case_zone
+
+    for source, choice in clocks.items():
+        _text(source, "Clock source", 32768)
+        if not isinstance(choice, dict):
+            raise ValueError("Invalid timeline source clock.")
+        _text(choice.get("column"), "Clock column", 32768)
+        case_zone(choice.get("timezone"))
+
     client = data.get("client")
     if not isinstance(client, dict):
         raise ValueError("Invalid client record")

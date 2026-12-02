@@ -14,12 +14,14 @@ from fastapi.responses import FileResponse
 from fireblade.core import case_workspace as ws
 from fireblade.core.disk import image_segments
 from fireblade.core.disk_browser import browse, entry_info, image_entry, open_image
+from fireblade.core.timestamps import canonical_time
 from fireblade.web import (
     case_information,
     grid_review,
     incident_documents,
     row_tags,
     scenario,
+    timeline_views,
     tracking,
 )
 from fireblade.web.export_templates import selected
@@ -75,7 +77,10 @@ def register(app, library):
             for key, value in payload.items()
         }
         if context.get("discovered"):
-            ws._date(context["discovered"], "Incident discovery")
+            context["discovered"] = canonical_time(
+                ws._date(context["discovered"], "Incident discovery"),
+                library.library.read(identifier)["display_timezone"],
+            )
         ws.mutate(folder, lambda data: data.setdefault("incident_context", {}).update(context))
         return get_incident_context(identifier)
 
@@ -88,6 +93,7 @@ def register(app, library):
             library.library.read(identifier)["name"],
             data,
             template=selected(folder, "intake", template_token),
+            display_timezone=library.library.read(identifier)["display_timezone"],
         )
         return Response(
             content,
@@ -258,7 +264,12 @@ def register(app, library):
         evidence = [*tracking.inventory(folder), *data.get("disk_files", [])]
         if format == "xlsx":
             body = tracking.workbook(
-                tracking.tables(data, events, evidence),
+                tracking.tables(
+                    data,
+                    events,
+                    evidence,
+                    display_timezone=library.library.read(identifier)["display_timezone"],
+                ),
                 template=selected(folder, "tracking", template_token),
             )
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -301,7 +312,9 @@ def register(app, library):
     @operation
     def save_event(library, identifier: str, payload: dict):
         folder = library.library.folder(identifier)
-        fields = tracking.event_fields(payload)
+        fields = tracking.event_fields(
+            payload, library.library.read(identifier)["display_timezone"]
+        )
         existing = payload.get("id")
         if existing:
 
@@ -738,6 +751,8 @@ def source_record(library, identifier, index, row, column=None, *, case=None, va
             origin.update(
                 column=columns[column], value=str(value if value is not None else "")[:value_limit]
             )
+        clocks = timeline_views.saved_clocks(folder)
+        clock = clocks.get(record) or clocks.get(timeline_views.clock_path(folder, case.path))
         if case.sparse:
             info = dict(info, event_clock=columns[3])
         return (
@@ -745,7 +760,7 @@ def source_record(library, identifier, index, row, column=None, *, case=None, va
             values,
             dict(
                 info,
-                observation_clock=row_tags.observation_clock(case, row, info),
+                observation_clock=row_tags.observation_clock(case, row, info, clock),
                 derived=case.derived,
             ),
         )

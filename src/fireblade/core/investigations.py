@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fireblade.core.layout import write_json
 from fireblade.core.sessions import MAX_SESSION_BYTES, write_session
+from fireblade.core.timestamps import case_zone
 
 ENVIRONMENTS = {
     "unspecified": "Non précisé",
@@ -64,6 +65,7 @@ class InvestigationLibrary:
             or data.get("id") != identifier
         ):
             raise ValueError("Fiche de case invalide")
+        data.setdefault("display_timezone", "UTC")
         self.validate(data)
         return data
 
@@ -82,6 +84,7 @@ class InvestigationLibrary:
                 or not 0 < archive["bytes"] <= 4 * 1024**4
             ):
                 raise ValueError("Référence d’archive de case invalide")
+        case_zone(data.get("display_timezone", "UTC"))
         name, description = data.get("name"), data.get("description")
         if (
             not isinstance(name, str)
@@ -199,7 +202,15 @@ class InvestigationLibrary:
     def lease(self, identifier):
         return self.lock(identifier, _active=True)
 
-    def create(self, name, description="", environment="unspecified", status="open"):
+    def create(
+        self,
+        name,
+        description="",
+        environment="unspecified",
+        status="open",
+        *,
+        display_timezone="UTC",
+    ):
         identifier = uuid.uuid4().hex
         stamp = now()
         data = dict(
@@ -209,6 +220,7 @@ class InvestigationLibrary:
             name=name.strip() if isinstance(name, str) else name,
             description=description,
             environment=environment,
+            display_timezone=display_timezone,
             status=status,
             created=stamp,
             updated=stamp,
@@ -230,7 +242,14 @@ class InvestigationLibrary:
         return data
 
     def update(self, identifier, expected_revision=None, **fields):
-        if set(fields) - {"name", "description", "environment", "status", "last_opened"}:
+        if set(fields) - {
+            "name",
+            "description",
+            "environment",
+            "status",
+            "last_opened",
+            "display_timezone",
+        }:
             raise ValueError("Champs de case non modifiables")
         with self.lock(identifier):
             data = self.read(identifier)

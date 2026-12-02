@@ -2,7 +2,7 @@
 
 import calendar
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -31,7 +31,9 @@ def _clock_value(value, source_zone, display_zone, separator):
     if not re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", text):
         return text  # Calendar-only deadlines and source text keep their meaning.
     try:
-        instant = datetime.fromisoformat(text.strip().removesuffix(" UTC").replace("Z", "+00:00"))
+        instant = datetime.fromisoformat(
+            text.strip().replace(" UTC", "+00:00").replace("Z", "+00:00")
+        )
         if instant.tzinfo is None:
             zone = case_zone(source_zone)
             wall = instant.replace(tzinfo=zone)
@@ -56,6 +58,23 @@ def canonical_time(value, assumed_zone="UTC"):
 def case_time(value, zone="UTC"):
     """Display a canonical instant in the case zone, with its offset at that date."""
     return _clock_value(value, "UTC", zone, " ")
+
+
+def range_bound(value, zone, *, end=False):
+    """Inclusive UTC nanoseconds for a case-local ISO instant or a whole calendar day."""
+    if len(value) > 64:
+        raise ValueError("Invalid ISO date.")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        day = date.fromisoformat(value) + timedelta(days=int(end))
+        return range_bound(day.isoformat() + "T00:00:00", zone) - int(end)
+    stamp = canonical_time(value, zone)
+    if not stamp.endswith("Z"):
+        raise ValueError("Invalid ISO date.")
+    dt = datetime.fromisoformat(stamp)
+    delta = dt.replace(microsecond=0) - datetime(1970, 1, 1, tzinfo=UTC)
+    digits = re.search(r"\.(\d+)", stamp)
+    ns = int(digits[1].ljust(9, "0")[:9]) if digits else 0
+    return (delta.days * 86400 + delta.seconds) * 10**9 + ns
 
 
 def display_timestamp(value, mode="source"):

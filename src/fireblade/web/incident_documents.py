@@ -92,16 +92,21 @@ _INTAKE_GROUPS = (
 )
 
 
-def intake(name, data, *, template: bytes | None = None):
+def intake(name, data, *, template: bytes | None = None, display_timezone="UTC"):
     from docx import Document
 
+    from fireblade.core.timestamps import case_time
     from fireblade.web.tracking import event_summary, selected_events
     from fireblade.web.word_templates import WordLayout, clean
 
     client = data["client"]
-    context = data.get("incident_context", {})
+    context = dict(data.get("incident_context", {}))
+    context["discovered"] = case_time(context.get("discovered"), display_timezone)
     entities = [(e["label"], e["kind"], e.get("notes")) for e in data["entities"]]
-    events = [(e["time"], e["machine"], event_summary(e)) for e in selected_events(data)]
+    events = [
+        (case_time(e["time"], display_timezone), e["machine"], event_summary(e))
+        for e in selected_events(data)
+    ]
     groups = (
         [
             ("Organisation", client.get("name")),

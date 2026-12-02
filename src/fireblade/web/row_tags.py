@@ -8,7 +8,13 @@ from uuid import UUID
 
 from fireblade.core import case_workspace as ws
 from fireblade.core.engine import Case
-from fireblade.core.timeline import clock_choice_sql, clock_time_sql, time_candidates, utc_label
+from fireblade.core.timeline import (
+    clock_choice_sql,
+    clock_time_sql,
+    split_date_time,
+    time_candidates,
+    utc_label,
+)
 from fireblade.web import grid_review, tracking
 
 
@@ -20,39 +26,40 @@ MACHINE = ("machine", "computer", "computername", "hostname", "host", "devicenam
 DESCRIPTION = ("message", "description", "eventdescription", "summary", "commandline")
 
 
-def observation_clock(case, row, info):
-    """Use the timeline's per-row clock selection, retaining unzoned times as local."""
+def observation_clock(case, row, info, setting=None):
+    """Read the selected source clock exactly as the timeline reads it."""
+    setting = setting or {}
     headers = case.headers
     preferred = getattr(case, "review_timestamps", []) or (
         [headers.index(info["event_clock"])] if info.get("event_clock") in headers else []
     )
-    candidates = time_candidates(headers, preferred)
+    column = setting.get("column", "auto")
+    if column == "auto":
+        candidates = time_candidates(headers, preferred)
+    elif column == "split":
+        pair = split_date_time(headers)
+        candidates = [pair] if pair else []
+    else:
+        candidates = [headers.index(column)] if column != "none" and column in headers else []
     if not candidates:
-        return None, []
+        return None, [], ""
     choice, labels = clock_choice_sql(case, candidates)
-    key, naive = clock_time_sql()
+    source_zone = setting.get("timezone", "UTC")
+    key, naive = clock_time_sql(source_zone)
     clock, ns, unzoned = case.db.execute(
         f"SELECT __clock, {key}, {naive} FROM (SELECT {choice} AS __clock FROM events WHERE __row_id = ?)",
         [row],
     ).fetchone()
     if ns is None:
-        return None, []
+        return None, [], ""
     spec = candidates[labels.index(clock["field"])]
     columns = [headers[i] for i in spec] if isinstance(spec, tuple) else [headers[spec]]
     if isinstance(spec, tuple):
         zone = next((name for name in headers if normalized(name) == "timezone"), None)
         if zone:
             columns.append(zone)
-    raw = str(clock["raw"]).strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    parsed = tracking.event_time(raw) if clock["epoch"] is None else None
-    if parsed and len(raw) <= 40:
-        if clock["utc"] and parsed.tzinfo is None and len(raw) > 10:
-            raw += "+00:00"
-        return raw, columns
     stamp = utc_label(ns).removesuffix(" UTC").replace(" ", "T")
-    return stamp + ("" if unzoned else "+00:00"), columns
+    return tracking.observation_time(stamp + "Z"), columns, source_zone if unzoned else ""
 
 
 def local_fields(origin, values, info):
@@ -79,7 +86,7 @@ def local_fields(origin, values, info):
     text = [origin["column"]] if origin.get("value") else first(DESCRIPTION)
     if text:
         add("description", text, str(values[text[0]])[:4000])
-    stamp, cols = info["observation_clock"]
+    stamp, cols, assumed_zone = info["observation_clock"]
     if stamp:
         definition = next(
             (d for d in info["derived"] if d["name"] == cols[0] and d["operation"] == "timestamp"),
@@ -91,6 +98,9 @@ def local_fields(origin, values, info):
                 inputs.append(definition["timezone_column"])
             cols = list(dict.fromkeys([*cols, *inputs]))
         add("time", cols, stamp)
+        sources["time"]["inputs"] = {name: str(values.get(name) or "")[:4000] for name in cols}
+        if assumed_zone:
+            sources["time"]["assumed_timezone"] = assumed_zone
         if definition:
             sources["time"]["conversion"] = {
                 "column": definition["name"],

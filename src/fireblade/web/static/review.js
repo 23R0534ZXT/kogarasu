@@ -1219,7 +1219,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ? { index: state.analysis, header: state.columns[column + 1] }
         : node.reviewDateContext && { index: node.reviewDateContext.analysis, header: node.reviewDateContext.columns[column] };
       if (!context?.header) return;
-      selectTimelineClock(context.index, context.header);
+      selectTimelineClock(context);
     });
   }
   $("table-group-apply").onclick = () => {
@@ -1315,20 +1315,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 });
 
-function selectTimelineClock(index, header) {
-  const choice = timelineState.dates[index];
-  const selected = {
-    ...timelineState.dates,
-    [index]: typeof choice === "object" ? { ...choice, column: header } : header,
-  };
+function selectTimelineClock({ index, header }) {
+  // "Use in timeline" is a one-off pivot from this grid. The Source clocks
+  // panel explicitly saves a clock for subsequent case sessions and exports.
+  timelineState.dates = { ...timelineState.dates, [index]: header };
   closeModals();
   rememberReviewPlace();
-  timelineState.dates = selected;
-  const selector = $("timeline-dates").querySelector(`select[data-source="${index}"]`);
-  if (selector && ![...selector.options].some(option => option.value === header)) {
-    selector.add(new Option(header, header));
-  }
-  if (selector) selector.value = header;
   if ($("tab-timeline").classList.contains("active")) loadTimeline(true);
   else showTab("timeline");
 }

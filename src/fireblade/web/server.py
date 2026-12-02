@@ -267,6 +267,7 @@ def create_app(
                 payload.get("name") or "Untitled case",
                 payload.get("description", ""),
                 payload.get("environment", "unspecified"),
+                payload.get("display_timezone", "UTC"),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -281,6 +282,7 @@ def create_app(
                 payload.get("description"),
                 payload.get("environment"),
                 payload.get("status"),
+                payload.get("display_timezone"),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1047,6 +1049,28 @@ def create_app(
                 identifier, index, finding, note=(payload or {}).get("note") or None
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cases/{identifier}/timeline/range")
+    def timeline_range(identifier: str, start: str, end: str):
+        from fireblade.core.timestamps import range_bound
+
+        try:
+            zone = library.library.read(identifier)["display_timezone"]
+            return {
+                "start": str(range_bound(start, zone)),
+                "end": str(range_bound(end, zone, end=True)),
+            }
+        except (ValueError, KeyError, OSError, OverflowError) as exc:
+            raise HTTPException(
+                status_code=400, detail="Choose a valid ISO date or date and time."
+            ) from exc
+
+    @app.put("/api/cases/{identifier}/timeline/clock")
+    def set_source_clock(identifier: str, payload: dict):
+        try:
+            return library.set_source_clock(identifier, payload)
+        except (ValueError, KeyError, OSError, ServiceError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/timeline/row/{index}/{row_id}")

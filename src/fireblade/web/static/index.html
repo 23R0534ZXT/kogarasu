@@ -520,8 +520,8 @@
                     <th scope="col"><button type="button" class="disk-sort" data-image-sort="name" aria-label="Sort by Name">Name</button></th>
                     <th scope="col"><button type="button" class="disk-sort" data-image-sort="kind" aria-label="Sort by Type">Type</button></th>
                     <th scope="col"><button type="button" class="disk-sort" data-image-sort="size" aria-label="Sort by Bytes">Bytes</button></th>
-                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="created" aria-label="Sort by Created">Created (UTC)</button></th>
-                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="modified" aria-label="Sort by Modified">Modified (UTC)</button></th>
+                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="created" aria-label="Sort by Created">Created</button></th>
+                    <th scope="col"><button type="button" class="disk-sort" data-image-sort="modified" aria-label="Sort by Modified">Modified</button></th>
                     <th scope="col">File actions</th>
                   </tr></thead>
                   <tbody id="image-entries"></tbody>
@@ -842,7 +842,7 @@
           </div>
           <div class="timeline-chart-toolbar">
             <div class="timeline-range-tools" role="group" aria-label="Time range">
-              <button class="btn" data-act="timeline-duration" title="Filter events between two UTC dates">Time range…</button>
+              <button class="btn" data-act="timeline-duration" title="Filter events between two dates in the case time zone">Time range…</button>
               <select class="select" id="timeline-preset" aria-label="Centred time range" title="Filter a duration centred on the selected event, or the middle of the extent">
                 <option value="0">Centred range…</option><option value="900">15 minutes</option><option value="3600">1 hour</option>
                 <option value="86400">24 hours</option><option value="604800">7 days</option>
@@ -2255,6 +2255,8 @@
           <option value="mixed">Mixed</option>
         </select>
       </div>
+      <div class="row"><label for="case-zone">Display time zone</label>
+        <input id="case-zone" list="timeline-zones" value="UTC" required></div>
       <div class="row" id="case-status-row"><label for="case-status">Status</label>
         <select id="case-status">
           <option value="open">In progress</option>

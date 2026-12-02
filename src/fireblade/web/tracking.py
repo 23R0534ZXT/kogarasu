@@ -35,7 +35,14 @@ TAGGED_GRAPH_PAGE_SIZE = 60
 TAGGED_GRAPH_WINDOW = timedelta(minutes=30)
 
 
-def event_fields(payload):
+def observation_time(value, assumed_zone="UTC"):
+    """UTC ISO instant for the observation API; retain its established +00:00 suffix."""
+    from fireblade.core.timestamps import canonical_time
+
+    return canonical_time(value, assumed_zone).replace("Z", "+00:00") if value else None
+
+
+def event_fields(payload, assumed_zone="UTC"):
     fields = {}
     for key, size in (
         ("description", 4000),
@@ -47,7 +54,7 @@ def event_fields(payload):
     ):
         fields[key] = ws._text(payload.get(key, ""), key, size, allow_empty=True)
     fields["tags"] = ws._tags(payload.get("tags"))
-    fields["time"] = ws._date(payload.get("time"), "Event time")
+    fields["time"] = observation_time(ws._date(payload.get("time"), "Event time"), assumed_zone)
     for key, allowed, default in (
         ("level", LEVELS, "medium"),
         ("confidence", CONFIDENCE, "medium"),
@@ -354,15 +361,20 @@ def origin_text(origin):
     )
 
 
-def tables(data, events, evidence):
+def tables(data, events, evidence, *, display_timezone=None):
     """Use the six sheets and field order of the supplied follow-up model."""
+    from fireblade.core.timestamps import case_time
+
+    def when(value):
+        return case_time(value, display_timezone) if value and display_timezone else value
+
     return [
         (
             "Actions",
             ("Date", "Priorité", "Etat de l'action", "Type d'action", "Intervenant", "Détails"),
             [
                 (
-                    a.get("date"),
+                    when(a.get("date")),
                     a["priority"],
                     a["status"],
                     a["type"],
@@ -385,7 +397,7 @@ def tables(data, events, evidence):
             ),
             [
                 (
-                    e["time"],
+                    when(e["time"]),
                     e["level"],
                     e["confidence"],
                     event_summary(e),
@@ -401,7 +413,7 @@ def tables(data, events, evidence):
             ("Date", "Disque", "Nom", "Contenu", "Hash", "Type", "Commentaires"),
             [
                 (
-                    e.get("collected"),
+                    when(e.get("collected")),
                     e.get("disk"),
                     e["name"],
                     e.get("file"),
@@ -411,8 +423,8 @@ def tables(data, events, evidence):
                         filter(
                             None,
                             (
-                                e.get("created") and "Créé " + e["created"],
-                                e.get("modified") and "Modifié " + e["modified"],
+                                e.get("created") and "Créé " + when(e["created"]),
+                                e.get("modified") and "Modifié " + when(e["modified"]),
                             ),
                         )
                     ),

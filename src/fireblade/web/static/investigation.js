@@ -61,7 +61,7 @@ async function refreshTracking() {
     $("tracking-tags").replaceChildren(...tags.map(tag => new Option(tag, tag, false, selected.has(tag))));
     displayedEvents = new Map(events.map(event => [event.id, event]));
     $("tracking-rows").innerHTML = events.length ? events.map(event =>
-      `<tr><td>${escapeHtml(event.time || "Undated")}</td>
+      `<tr><td>${escapeHtml(caseTime(event.time) || "Undated")}</td>
         <td><button class="btn" data-edit-observation="${escapeHtml(event.id)}">${escapeHtml(event.description || event.kind)}</button></td>
         <td>${escapeHtml([event.machine, observationSource(event.origin)].filter(Boolean).join(" · "))}</td>
         <td>${escapeHtml(event.tags.join(", "))}</td>
@@ -76,7 +76,7 @@ async function refreshTracking() {
     }
     $("tracking-sequences").innerHTML = hostEvents.size ? [...hostEvents.values()].map(items => {
       const nodes = items.map(event => `<button class="btn" data-edit-observation="${escapeHtml(event.id)}">
-        <time>${escapeHtml(event.time)}</time><b>${escapeHtml(event.description || event.kind)}</b>
+        <time>${escapeHtml(caseTime(event.time))}</time><b>${escapeHtml(event.description || event.kind)}</b>
         <span>${escapeHtml(event.tags.join(", "))}</span></button>`);
       return `<div class="observation-sequence"><b>${escapeHtml(items[0].machine)}</b>
         <div>${nodes.join('<span aria-hidden="true">→</span>')}</div></div>`;
@@ -104,7 +104,7 @@ function showObservation(context, record) {
     source_ip: "", destination_ip: "", file: "", comment: "",
   })) {
     const value = event.id ? event[name] ?? "" : record.suggestions?.[name] ?? fallback;
-    fields[name].value = name === "tags" ? observationTagText(value) : value;
+    fields[name].value = name === "time" ? caseTime(value) : name === "tags" ? observationTagText(value) : value;
   }
   const sources = event.id ? event.field_sources || {} : record.field_sources || {};
   const labels = {time: "Event time", machine: "Machine", description: "Description",
@@ -114,7 +114,7 @@ function showObservation(context, record) {
   for (const [name, label] of Object.entries(labels)) {
     const input = fields[name], ref = sources[name];
     if (input.tagName !== "SELECT") input.placeholder = "No supporting evidence found";
-    if (!ref?.columns?.length || String(ref.value) !== input.value) continue;
+    if (!ref?.columns?.length || (name === "time" ? caseTime(ref.value) : String(ref.value)) !== input.value) continue;
     const link = document.createElement("a");
     link.className = "btn track-proof";
     link.href = evidenceHref(context.caseId, ref);
@@ -123,7 +123,8 @@ function showObservation(context, record) {
     link.textContent = "Source";
     link.setAttribute("aria-label", `Source for ${label}`);
     const conversion = ref.conversion && `${ref.conversion.column}: ${ref.conversion.format}, timezone ${ref.conversion.timezone}`;
-    link.title = [ref.columns.join(" + "), ref.file, `row ${ref.line}`, ref.match, conversion,
+    const assumption = ref.assumed_timezone && `Clock read in ${ref.assumed_timezone}`;
+    link.title = [ref.columns.join(" + "), ref.file, `row ${ref.line}`, ref.match, conversion, assumption,
       ...Object.entries(ref.inputs || {}).map(([column, raw]) => `${column} = ${raw}`)].filter(Boolean).join(" · ");
     link.dataset.value = input.value;
     input.after(link);
@@ -365,7 +366,7 @@ function renderHypothesisEvidence() {
   const select = $("hypothesis-observation");
   const linked = new Set(draft.links.map(link => link.event));
   select.replaceChildren(...[...observations.values()].filter(event => !linked.has(event.id)).map(event =>
-    new Option([event.description || "Observation", event.machine, event.time].filter(Boolean).join(" · "), event.id)));
+    new Option([event.description || "Observation", event.machine, caseTime(event.time)].filter(Boolean).join(" · "), event.id)));
   $("hypothesis-link").disabled = !select.options.length;
   $("hypothesis-links").innerHTML = draft.links.map((link, index) => {
     const event = observations.get(link.event);
@@ -586,7 +587,7 @@ async function showScenario() {
     const nodes = new Map(result.nodes.map(node => [node.id, node]));
     const card = node => `<div class="gitem"><button class="btn scenario-record" data-analysis="${node.analysis}" data-row="${node.row}">
       <b>${escapeHtml(node.kind)}</b> ${escapeHtml(node.detail)}
-      <small>${escapeHtml([node.host, node.time, node.source].filter(Boolean).join(" · "))}</small>
+      <small>${escapeHtml([node.host, caseTime(node.time), node.source].filter(Boolean).join(" · "))}</small>
       </button><div class="gslot"></div></div>`;
     $("scenario-edges").innerHTML = result.edges.map(edge => `<div class="scenario-edge">
       ${card(nodes.get(edge.source))}<span>${escapeHtml(edge.reason)} →</span>${card(nodes.get(edge.target))}
@@ -622,7 +623,7 @@ document.addEventListener("DOMContentLoaded", () => {
         input.name = key;
         input.maxLength = key === "discovered" ? 40 : 4000;
         if (input.tagName === "TEXTAREA") input.rows = 2;
-        input.value = result.values[key] || "";
+        input.value = key === "discovered" ? caseTime(result.values[key]) : result.values[key] || "";
         row.append(name, input);
         return row;
       }));
