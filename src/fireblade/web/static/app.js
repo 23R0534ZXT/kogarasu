@@ -8186,7 +8186,7 @@ let columnWindowWidth = $("gridbody").clientWidth;
 function refreshColumnViewport() {
   const current = () => state.openCase && state.columns.length > 128 && !state.grouped
     && $("gridbody").clientWidth > 0
-    && state.columnContext === `${state.openCase.id}/${state.analysis}`;
+    && state.columnContext === gridSourceKey();
   if (!current()) return;
   if (columnWindowFrame === null) columnWindowFrame = requestAnimationFrame(() => {
     columnWindowFrame = null;

@@ -541,7 +541,7 @@ const RECMD_FIELD_LABELS = {
 };
 
 function currentRecmdColumns() {
-  if (!state.openCase || state.columnContext !== `${state.openCase.id}/${state.analysis}`) return {};
+  if (!state.openCase || state.columnContext !== gridSourceKey()) return {};
   return state.payload?.recmd_columns || {};
 }
 
