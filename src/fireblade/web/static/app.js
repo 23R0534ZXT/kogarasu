@@ -705,6 +705,27 @@ function parseFilterValue(raw, fallback = "contains") {
   return { operator: fallback, value: text.trim() };
 }
 
+function columnFilterValue(column, raw) {
+  // A comparison chosen in the menu treats prefixes such as "^" as part of the value.
+  const operator = state.filterOps[column];
+  return operator ? { operator, value: raw.trim() } : parseFilterValue(raw);
+}
+
+function restoreFilterEditor(previous) {
+  const column = Number(previous.dataset.filter);
+  const input = $("head").querySelector(`input[data-filter="${column}"]`);
+  if (!input) return;
+  const applied = state.filters.find(item => item.column === column);
+  const edit = columnFilterValue(column, previous.value);
+  // Preserve the literal being edited (including an operator prefix or trailing space)
+  // while still allowing a command that replaced the filter to show its new value.
+  if (applied ? applied.operator === edit.operator && applied.value === edit.value : !previous.value.trim()) {
+    input.value = previous.value;
+  }
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+}
+
 /* The small list under a filter's icon: choosing a comparison re-filters at once. */
 function openFilterOperators(button) {
   const column = Number(button.dataset.fop);
@@ -8454,9 +8475,12 @@ function renderGrid(deferColumns = false, announce = true) {
       + `<input data-filter="${index - 1}" aria-label="Filter ${escapeHtml(state.columns[index])}" placeholder="${valueFilter || "Filter…"}" value="${escapeHtml(current && !valueFilter ? current.value : "")}"></div></th>`);
   });
   head.push("</tr>");
+  const filterEditor = document.activeElement?.closest("#head input[data-filter]");
   const headerButton = document.activeElement?.closest("#head th[data-column] button");
   $("head").innerHTML = head.join("");
-  if (headerButton) {
+  if (filterEditor) {
+    restoreFilterEditor(filterEditor);
+  } else if (headerButton) {
     const column = headerButton.closest("th").dataset.column;
     const control = headerButton.matches(".column-sort") ? ".column-sort" : ".column-values";
     $("head").querySelector(`th[data-column="${column}"] ${control}`)?.focus({ preventScroll: true });
@@ -9002,14 +9026,21 @@ async function scanEmptyColumns(signal) {
   const scope = emptyColumnScope();
   const scopeKey = () => JSON.stringify([activeAnalysisPath(), currentAnalysis()?.recorded_path, state.columns.length, emptyColumnScope()]);
   const key = scopeKey();
+  const current = () => !signal?.aborted && state.hideEmpty && key === scopeKey();
   let scan = state.emptyScan;
   const markedScope = scope.bookmarks_only || scope.groups.slice(0, scope.path.length).some(column => column < 0);
   if (markedScope || scan?.key !== key) {
-    const { columns } = await apiAbortable(`${path}/empty-columns`, signal, scope);
-    if (signal?.aborted || !state.hideEmpty || key !== scopeKey()) return;
-    scan = state.emptyScan = { key, columns };
+    try {
+      const { columns } = await apiAbortable(`${path}/empty-columns`, signal, scope);
+      if (!current()) return false;
+      scan = state.emptyScan = { key, columns };
+    } catch (error) {
+      if (current()) throw error;
+      return false;
+    }
   }
   state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !state.shownEmpty.has(column)));
+  return true;
 }
 
 async function hideEmptyColumns() {
@@ -9029,8 +9060,7 @@ async function hideEmptyColumns() {
       state.hideEmpty = true;
       saveLayoutSoon();
       say("Checking this view for empty columns…");
-      await scanEmptyColumns();
-      if (path !== activeAnalysisPath() || !state.hideEmpty) return;
+      if (!await scanEmptyColumns()) return;
       message = state.hiddenEmpty.size ? `${state.hiddenEmpty.size} empty column(s) hidden` : "No visible empty columns";
     }
     renderGrid();
@@ -9790,27 +9820,13 @@ function wire() {
     // Cancel that rendering before waiting to submit the new filter.
     rowsRequest?.abort();
     const column = Number(input.dataset.filter);
-    // A comparison chosen with the icon is taken as it is ("^abc$" is then a pattern); the typed
-    // prefixes (=, !=, ^, $…) only speak while no comparison has been chosen for the column.
-    const parsed = state.filterOps[column]
-      ? { operator: state.filterOps[column], value: input.value.trim() }
-      : parseFilterValue(input.value);
+    const parsed = columnFilterValue(column, input.value);
     state.filters = state.filters.filter((item) => item.column !== column);
     if (input.value.trim() || parsed.operator === "empty" || parsed.operator === "not_empty") {
       state.filters.push({ column, ...parsed });
     }
-    // The desktop filters while the analyst types; this window used to wait for
-    // Enter. Every render rebuilds the filter row, so the caret is put back.
-    const caret = input.selectionStart;
     clearTimeout(filterTimer);
-    filterTimer = setTimeout(async () => {
-      if (!await loadRows(true)) return;
-      const again = document.querySelector(`#head input[data-filter="${column}"]`);
-      if (!again) return;
-      again.focus();
-      const at = Math.min(caret === null ? again.value.length : caret, again.value.length);
-      again.setSelectionRange(at, at);
-    }, 320);
+    filterTimer = setTimeout(() => loadRows(true), 320);
   });
 
   $("grid").addEventListener("contextmenu", (event) => {

@@ -121,13 +121,23 @@ def test_add_indicator_accepts_a_domain_and_keeps_each_source(server):
 
 def test_hide_empty_tracks_filters_and_group_scope_without_unhiding_manual_columns(server):
     name = "View-specific empty columns"
-    make_case(server, name, "Kind,Early,Late,Private\na,seen,,x\nb,,found,y\n")
+    identifier = make_case(server, name, "Kind,Early,Late,Private\na,seen,,x\nb,,found,y\n")
     with browser_page(server[0], name) as page:
         page.get_by_role("button", name="Sort by Private", exact=True).click(button="right")
         page.locator('#row-menu [data-act="hide-column"]').click()
+        scan = f"{server[0]}/api/cases/{identifier}/analyses/0/empty-columns"
+        held = []
+        page.route(scan, lambda route: held.append(route), times=1)
         page.click("#grid-tools")
-        page.click("#grid-hide-empty")
-        page.get_by_role("textbox", name="Filter Kind", exact=True).fill("a")
+        with page.expect_request(scan):
+            page.click("#grid-hide-empty")
+        kind = page.get_by_role("textbox", name="Filter Kind", exact=True)
+        kind.click()
+        # The initial scan redraws the headers between focusing the field and typing.
+        route = held.pop()
+        route.fulfill(response=route.fetch())
+        expect(page.locator("#grid-hide-empty")).to_be_enabled()
+        page.keyboard.insert_text("a")
         expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_have_count(
             0, timeout=3000
         )
@@ -143,6 +153,58 @@ def test_hide_empty_tracks_filters_and_group_scope_without_unhiding_manual_colum
         page.click("#group-clear")
         expect(page.get_by_role("button", name="Sort by Early", exact=True)).to_be_visible()
         expect(page.get_by_role("button", name="Sort by Private", exact=True)).to_have_count(0)
+
+
+def test_a_superseded_empty_column_scan_cannot_disable_the_current_filtered_view(server):
+    name = "Empty columns after a slow scan"
+    identifier = make_case(server, name, "Kind,Early,Late\na,seen,\nb,,found\n")
+    with browser_page(server[0], name) as page:
+        scan = f"{server[0]}/api/cases/{identifier}/analyses/0/empty-columns"
+        held = []
+        page.route(scan, lambda route: held.append(route), times=1)
+        page.click("#grid-tools")
+        with page.expect_request(scan):
+            page.click("#grid-hide-empty")
+        kind = page.get_by_role("textbox", name="Filter Kind", exact=True)
+        kind.fill("a")
+        expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_have_count(0)
+        # Only the original, unfiltered request fails after the current scan succeeds.
+        held.pop().fulfill(status=503, json={"detail": "Earlier scan unavailable"})
+        expect(page.locator("#grid-hide-empty")).to_be_enabled()
+        kind.fill("b")
+        expect(page.get_by_role("button", name="Sort by Early", exact=True)).to_have_count(0)
+        expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_be_visible()
+
+
+def test_filter_refresh_preserves_the_live_edit_and_respects_new_keyboard_focus(server):
+    name = "Keep editing across header refresh"
+    identifier = make_case(server, name, "Kind,Host\nalpha,right\nbeta,left\nalphabeta,right\n")
+    with browser_page(server[0], name) as page:
+        rows = f"{server[0]}/api/cases/{identifier}/analyses/0/rows?**filter=**"
+        held = []
+        page.route(rows, lambda route: held.append(route), times=2)
+        kind = page.get_by_role("textbox", name="Filter Kind", exact=True)
+        host = page.get_by_role("textbox", name="Filter Host", exact=True)
+        with page.expect_request(rows):
+            kind.fill("=alpha")
+        kind.press("ControlOrMeta+a")
+        route = held.pop()
+        route.fulfill(response=route.fetch())
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        expect(kind).to_be_focused()
+        expect(kind).to_have_value("=alpha")
+        assert kind.evaluate("node => [node.selectionStart, node.selectionEnd]") == [0, 6]
+
+        with page.expect_request(rows):
+            page.keyboard.insert_text("=beta")
+        host.click()
+        route = held.pop()
+        route.fulfill(response=route.fetch())
+        expect(page.locator("#body tr[data-row]")).to_contain_text("beta")
+        expect(host).to_be_focused()
+        page.keyboard.insert_text("absent")
+        expect(host).to_have_value("absent")
+        expect(page.locator("#body tr[data-row]")).to_have_count(0)
 
 
 def test_drag_headers_and_pin_keeps_header_filter_and_value_at_viewport_edge(server):
