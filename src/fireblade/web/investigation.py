@@ -263,7 +263,7 @@ def register(app, library):
             )
             media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         elif format in ("html", "docx"):
-            from fireblade.web import client_documents
+            from fireblade.web import case_information, client_documents
 
             case = library.library.read(identifier)
             name = case["name"]
@@ -274,6 +274,7 @@ def register(app, library):
                 evidence,
                 language=language,
                 display_timezone=case.get("display_timezone", "UTC"),
+                case_information=case_information.details(library, identifier),
             )
             body = (
                 client_documents.word(

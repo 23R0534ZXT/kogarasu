@@ -3458,7 +3458,7 @@ class Library:
     ) -> dict:
         """Build or export a reviewed client report from the case's recorded evidence."""
         from fireblade.core import case_workspace
-        from fireblade.web import client_documents, tracking
+        from fireblade.web import case_information, client_documents, tracking
         from fireblade.web.export_templates import selected
         from fireblade.web.report_redaction import redact
 
@@ -3516,6 +3516,7 @@ class Library:
             analyst=analyst,
             anonymous=bool(redactions),
             display_timezone=data.get("display_timezone", "UTC"),
+            case_information=case_information.details(self, identifier),
         )
         markup, safe_title, replacements = redact(
             markup,

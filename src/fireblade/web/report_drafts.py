@@ -278,7 +278,7 @@ def _export_markup(draft, rules):
     for group in _text_groups(body):
         _replace_text(group, pattern, replacement)
     for node in body.iter(*HEADINGS):
-        for key in SECTIONS & node.attrib.keys():
+        for key in SECTIONS.intersection(node.attrib):
             if pattern.search(node.get(key)):
                 del node.attrib[key]
     return _markup({**draft, "title": title}, _body(body), anonymous=True), title, masked

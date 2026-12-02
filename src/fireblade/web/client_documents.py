@@ -47,6 +47,7 @@ def report(
     coverage=None,
     anonymous=False,
     display_timezone="UTC",
+    case_information=None,
 ):
     if language not in ("en", "fr"):
         raise ValueError("Choose English or French for the report.")
@@ -90,6 +91,9 @@ def report(
     body = _Parts()
     contents = []
     client, mission = data["client"], data["engagement"]
+    info = case_information or {}
+    case_name = info.get("case_name") or case_name
+    not_recorded = tr("Not recorded", "Non renseigné")
     context = data.get("incident_context", {})
     actions, _timeline, collected, _indicators, hosts, accounts = tracking.tables(
         data, events, evidence
@@ -118,6 +122,18 @@ def report(
         "inconclusive": "Indéterminée",
         **PRIORITY_LABELS,
     }
+
+    def evidence_file(item, source):
+        # The member label identifies the original evidence across machines.
+        # The extraction directory only identifies this server's working copy.
+        if item.get("container"):
+            archive, separator, member = (item.get("label") or "").partition("!/")
+            if separator:
+                return evidence_name(archive) + separator + member
+            return " · ".join(
+                filter(None, (evidence_name(item["container"]), evidence_name(source)))
+            )
+        return evidence_name(source) if item.get("kind") == "archive" else source
 
     def observation(event):
         origin = event["origin"]
@@ -186,14 +202,20 @@ def report(
             by_host.setdefault(entity.get("hostname") or entity["label"], [])
 
     heading("About the investigation team", "À propos de l’équipe d’investigation", 2)
-    table(
-        (tr("Role", "Fonction"), tr("Name", "Nom")),
+    if case_information is None:
+        team = [(tr("Investigator", "Analyste"), analyst)]
+    else:
+        case_analyst = info.get("analyst") or ""
+        team = [(tr("Case analyst", "Analyste du dossier"), case_analyst or not_recorded)]
+        if analyst and analyst != case_analyst:
+            team.append((tr("Report author", "Auteur du rapport"), analyst))
+    team.extend(
         [
-            (tr("Investigator", "Analyste"), analyst),
             (tr("Case lead", "Responsable de la mission"), mission.get("lead")),
             (tr("Client contact", "Contact client"), client.get("contact")),
-        ],
+        ]
     )
+    table((tr("Role", "Fonction"), tr("Name", "Nom")), team)
     heading("Executive summary", "Résumé exécutif", 2)
     heading("About this report", "À propos de ce rapport")
     paragraph(
@@ -365,7 +387,9 @@ def report(
         [
             (
                 local_time(row[0]),
-                *row[1:6],
+                *row[1:3],
+                evidence_file(item, row[3]),
+                *row[4:6],
                 " · ".join(
                     filter(
                         None,
@@ -399,6 +423,25 @@ def report(
                     Path(d.path).name,
                 )
                 for d in documents
+            ],
+        )
+    if archives := info.get("archives"):
+        heading("Source archives", "Archives sources", 4)
+        table(
+            (
+                tr("Archive name", "Nom de l’archive"),
+                tr("Size (bytes)", "Taille (octets)"),
+                "SHA-256",
+                tr("Content description", "Description du contenu"),
+            ),
+            [
+                (
+                    evidence_name(archive.get("name")) or not_recorded,
+                    archive["size"] if archive.get("size") is not None else not_recorded,
+                    archive.get("sha256") or not_recorded,
+                    archive.get("description") or not_recorded,
+                )
+                for archive in archives
             ],
         )
     if context.get("requested"):
