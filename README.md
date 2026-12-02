@@ -1,4 +1,4 @@
-# [![Kogarasu Host 0.16.2 · The morning inventory run · Watch the case walkthrough](docs/assets/host/kogarasu-video-cover.webp)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4)
+# [![Kogarasu Host 0.16.2 · The morning inventory run · Watch the case walkthrough](docs/assets/host/kogarasu-video-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
 **[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.16.2](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.2)
 
@@ -18,9 +18,9 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 ## Workflow preview
 
 Follow the inventory run on workstation `LAB-07` from intake to an edited client report, then try the case with the two synthetic source files.
-[Watch the 1:27 walkthrough (MP4)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4) · [Workstation records](media/demo/fixtures/inventory.csv) · [Shift notes](media/demo/fixtures/shift-notes.txt)
+[Watch the 87-second walkthrough](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the MP4](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4) · [Workstation records](media/demo/fixtures/inventory.csv) · [Shift notes](media/demo/fixtures/shift-notes.txt)
 
-[![The 0.16.2 case walkthrough shows the checklist, shift notes, bookmark, source clock, graph and client report](docs/assets/host/kogarasu-workflow-preview.gif)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4)
+[![The 0.16.2 case walkthrough shows the checklist, shift notes, bookmark, source clock, graph and client report](docs/assets/host/kogarasu-workflow-preview.gif)](https://23r0534zxt.github.io/kogarasu/demo/)
 
 ## Discord community
 
