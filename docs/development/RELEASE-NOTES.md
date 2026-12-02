@@ -1,3 +1,29 @@
+# Kogarasu 0.16.2 — Case review and evidence handoff
+
+Open **Help** to find a feature by its name, a synonym or a task in English or French. From the same menu, view available commands and assign your own keyboard shortcuts. The public catalog groups features by workspace or purpose. [Explore Kogarasu](https://23r0534zxt.github.io/kogarasu/) · [Watch the walkthrough](https://23r0534zxt.github.io/kogarasu/demo/)
+
+## From a source to a finding
+
+Review all bookmarked records from Analyses, add a note beside a row's tag and use a cell's contents as an indicator. A source reference travels with the indicator. Reorder columns with the visual controls, pin a column during horizontal scrolling, or hide columns empty in the current selection. Filters and groups recalculate empty columns. The import inventory also supports column resizing.
+
+Choose an IANA time zone when creating a case. UTC is the default. The timeline preserves the original evidence time and the recorded UTC instant under the selected display zone. Use Source clocks to review how a time was interpreted. Double-click a timeline note to edit it. Splitting an artifact family retains its existing timeline index.
+
+Open the graph canvas to create a named diagram, position nodes, connect them and reopen the saved layout. Evidence correlations explain what links two records and give access to both sources. **What launched this process?** follows recorded process identifiers and shows the evidence available for each relationship.
+
+## Case information, actions and reports
+
+Open **Cases → Case information** to record the analyst and describe the contents of each imported archive. The receipt includes the original name, measured size in bytes and SHA-256 when recorded. These fields survive a portable handoff. New reports include them. Previously saved drafts keep their recorded content.
+
+Open **Actions & tracking** for the case's artifact checklist, including Prefetch, Amcache, event logs and other evidence families. Record what you checked and keep the review status with the case. Edit a client report by section, preview it and export the saved version as HTML, Word or PDF.
+
+## Collection and detection
+
+Supply a BitLocker recovery password to explore and collect supported encrypted volumes read-only. Structured plain-text imports retain their source lines. Add a validated custom Hayabusa rule through the rules window. Run Chainsaw's native rules on verified EVTX inputs as a separate case analysis.
+
+## Verification
+
+The qualification record lists the exercised platforms, test results and coverage limits. [Read the 0.16.2 qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.2/docs/validation/reports/0.16.2.md)
+
 # Kogarasu 0.16.1 — Evidence review and client reporting
 
 The 11:45 walkthrough uses synthetic case evidence and templates, with English
