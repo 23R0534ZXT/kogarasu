@@ -3,12 +3,12 @@
 import re
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from heapq import nlargest, nsmallest
 from itertools import islice
 from pathlib import Path
 
 from fireblade.core.disk import image_segments, open_device
+from fireblade.core.timestamps import stat_time
 
 BITLOCKER_LOCKED = "This BitLocker volume requires its 48-digit recovery key."
 BITLOCKER_REJECTED = "The recovery key did not unlock this BitLocker volume."
@@ -187,16 +187,12 @@ def entry_info(node):
         return {"name": node.name, "kind": "link"}
     info = node.stat()
 
-    def date(field):
-        value = getattr(info, field, None)
-        return datetime.fromtimestamp(value, UTC).isoformat() if value is not None else None
-
     return {
         "name": node.name,
         "kind": "directory" if node.is_dir() else "file" if node.is_file() else "special",
         "size": info.st_size,
-        "created": date("st_birthtime"),
-        "modified": date("st_mtime"),
+        "created": stat_time(info, "st_birthtime"),
+        "modified": stat_time(info, "st_mtime"),
     }
 
 

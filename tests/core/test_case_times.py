@@ -26,3 +26,19 @@ def test_canonical_clock_only_assumes_a_zone_when_the_value_has_no_offset():
     )
     assert canonical("2026-01-02T09:00:00-03:30", "Europe/Paris") == "2026-01-02T12:30:00Z"
     assert canonical("2026-05-01") == "2026-05-01"
+
+
+def test_import_records_keep_host_filesystem_nanoseconds(tmp_path):
+    import os
+
+    from fireblade.core.collection import evidence_times
+
+    source = tmp_path / "source.txt"
+    source.write_text("Acquired")
+    stamp = 1_767_225_600_123_456_789
+    os.utime(source, ns=(stamp, stamp))
+    # A host filesystem can have coarser clock resolution than the requested time.
+    assert (
+        timestamps.range_bound(evidence_times(source)["modified"], "UTC")
+        == source.stat().st_mtime_ns
+    )

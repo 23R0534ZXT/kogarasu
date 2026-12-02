@@ -60,6 +60,19 @@ def case_time(value, zone="UTC"):
     return _clock_value(value, "UTC", zone, " ")
 
 
+def stat_time(info, field):
+    """UTC ISO timestamp with the precision recorded by the host or image reader."""
+    ns = getattr(info, field + "_ns", None)
+    if ns is None:
+        value = getattr(info, field, None)
+        return datetime.fromtimestamp(value, UTC).isoformat() if value is not None else None
+    seconds, fraction = divmod(ns, 1_000_000_000)
+    instant = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)
+    if fraction % 1000:
+        return instant.replace(tzinfo=None).isoformat() + f".{fraction:09d}+00:00"
+    return instant.replace(microsecond=fraction // 1000).isoformat()
+
+
 def range_bound(value, zone, *, end=False):
     """Inclusive UTC nanoseconds for a case-local ISO instant or a whole calendar day."""
     if len(value) > 64:

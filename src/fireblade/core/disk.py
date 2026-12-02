@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from fireblade.core.collection import Collection, atomic_json, check_cancel
 from fireblade.core.errors import OperationCancelled
+from fireblade.core.timestamps import stat_time
 
 
 def candidate(path):
@@ -272,12 +273,8 @@ class DiskCollection(Collection):
                 sha256=digest.hexdigest(),
                 size=after.st_size,
                 collected=datetime.now(UTC).isoformat(),
-                modified=datetime.fromtimestamp(before.st_mtime, UTC).isoformat(),
-                created=(
-                    datetime.fromtimestamp(before.st_birthtime, UTC).isoformat()
-                    if getattr(before, "st_birthtime", None) is not None
-                    else None
-                ),
+                modified=stat_time(before, "st_mtime"),
+                created=stat_time(before, "st_birthtime"),
             )
         )
         return target

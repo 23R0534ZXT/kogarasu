@@ -32,15 +32,15 @@ from fireblade.core.import_index import update as update_index
 from fireblade.core.import_journal import ImportJournal
 from fireblade.core.models import View
 from fireblade.core.settings import Settings, auto_threads, grown_memory, physical_memory_mb
+from fireblade.core.timestamps import stat_time
 
 
 def evidence_times(source, *, follow_symlinks=True):
     stat = source.stat(follow_symlinks=follow_symlinks)
-    birth = getattr(stat, "st_birthtime", None)
     return dict(
         collected=datetime.now(UTC).isoformat(),
-        modified=datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
-        created=datetime.fromtimestamp(birth, UTC).isoformat() if birth is not None else None,
+        modified=stat_time(stat, "st_mtime"),
+        created=stat_time(stat, "st_birthtime"),
     )
 
 

@@ -77,7 +77,11 @@ def test_ntfs_extend_journal_stream_is_browsed_and_extracted(tmp_path):
         with image_entry(target, 1, "/" + journal).open("rb") as stream:
             expected = stream.read()
     entries = browse(image, 1, "/$Extend")["entries"]
-    assert any(item["name"] == "$UsnJrnl:$J" and item["size"] == len(expected) for item in entries)
+    entry = next(item for item in entries if item["name"] == "$UsnJrnl:$J")
+    assert entry["size"] == len(expected)
+    # The fixture records 100 ns NTFS precision even though its float stat loses a digit.
+    instant = "2026-11-27T14:12:03.011505900+00:00"
+    assert entry["modified"] == entry["created"] == instant
     collection = DiskCollection(
         image, tmp_path / "case", ToolPack(tmp_path / "tools"), source_kind="image"
     )
@@ -88,5 +92,6 @@ def test_ntfs_extend_journal_stream_is_browsed_and_extracted(tmp_path):
         [record] = UsnJrnl(stream).records()
         assert record.filename == "synthetic-file.txt"
         assert int(record.record.Reason) == 0x100
+    assert extracted["modified"] == extracted["created"] == instant
     assert extracted["sha256"] == hashlib.sha256(expected).hexdigest()
     assert hashlib.sha256(image.read_bytes()).hexdigest() == original
