@@ -1,13 +1,61 @@
-"""Presentation only. Source precision and timezone text are never rewritten."""
+"""Forensic clock formatting. Source precision and timezone text are never rewritten."""
 
 import calendar
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import pytz
 
 _ISO = re.compile(
     r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?((?:Z|[+-]\d{2}:?\d{2})?)$"
 )
+
+
+def case_zone(name):
+    if not isinstance(name, str) or name not in pytz.all_timezones_set:
+        raise ValueError("Choose a valid IANA time zone, such as Europe/Paris.")
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        # Windows may have no system tzdb. pytz ships IANA TZif files with the app.
+        with pytz.open_resource(name) as source:
+            return ZoneInfo.from_file(source, key=name)
+
+
+def _clock_value(value, source_zone, display_zone, separator):
+    if value is None or value == "":
+        return ""
+    text = value.isoformat() if hasattr(value, "isoformat") else str(value)
+    if not re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", text):
+        return text  # Calendar-only deadlines and source text keep their meaning.
+    try:
+        instant = datetime.fromisoformat(text.strip().removesuffix(" UTC").replace("Z", "+00:00"))
+        if instant.tzinfo is None:
+            zone = case_zone(source_zone)
+            wall = instant.replace(tzinfo=zone)
+            other = wall.replace(fold=1)
+            # ICU/DuckDB chooses the later instant at a repeated or missing local hour.
+            instant = min((wall, other), key=lambda dt: dt.utcoffset())
+        local = instant.astimezone(case_zone(display_zone))
+    except (ValueError, OverflowError):
+        return text
+    fraction = re.search(r"[.,](\d+)", text)
+    digits = fraction.group(1).rstrip("0") if fraction else ""
+    local_iso = local.replace(microsecond=0).isoformat(sep=separator)
+    suffix = "Z" if display_zone == "UTC" else local_iso[19:]
+    return local_iso[:19] + ("." + digits if digits else "") + suffix
+
+
+def canonical_time(value, assumed_zone="UTC"):
+    """Read an instant as UTC, retaining fractional digits beyond Python's microseconds."""
+    return _clock_value(value, assumed_zone, "UTC", "T")
+
+
+def case_time(value, zone="UTC"):
+    """Display a canonical instant in the case zone, with its offset at that date."""
+    return _clock_value(value, "UTC", zone, " ")
 
 
 def display_timestamp(value, mode="source"):
