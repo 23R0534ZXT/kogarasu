@@ -12,6 +12,7 @@ right click): ``scripts/audit/controls.py`` compares it with every control the c
 import hashlib
 import json
 import os
+import time
 import uuid
 from pathlib import Path
 
@@ -179,10 +180,15 @@ def make_case(server, name, csv_text=None, organization="files"):
         )
         assert started.status_code == 200, started.text
         job = started.json()["job"]
-        for _ in range(240):
-            state = httpx.get(f"{base}/api/import-jobs/{job}").json()
-            if state.get("status") not in ("running", "pending", "queued"):
-                break
+        deadline = time.monotonic() + 60
+        with httpx.Client(base_url=base, timeout=30) as client:
+            while True:
+                state = client.get(f"/api/import-jobs/{job}").raise_for_status().json()
+                if state.get("status") not in ("running", "pending", "queued"):
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.1)
         assert state.get("status") == "complete", state
     return identifier
 
