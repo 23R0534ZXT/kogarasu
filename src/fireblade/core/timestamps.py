@@ -24,7 +24,7 @@ def case_zone(name):
             return ZoneInfo.from_file(source, key=name)
 
 
-def _clock_value(value, source_zone, display_zone, separator):
+def _clock_value(value, source_zone, display_zone, separator, *, preserve_format=False):
     if value is None or value == "":
         return ""
     text = value.isoformat() if hasattr(value, "isoformat") else str(value)
@@ -44,7 +44,11 @@ def _clock_value(value, source_zone, display_zone, separator):
     except (ValueError, OverflowError):
         return text
     fraction = re.search(r"[.,](\d+)", text)
-    digits = fraction.group(1).rstrip("0") if fraction else ""
+    digits = fraction.group(1) if fraction else ""
+    if preserve_format:
+        separator = text[10]
+    else:
+        digits = digits.rstrip("0")
     local_iso = local.replace(microsecond=0).isoformat(sep=separator)
     suffix = "Z" if display_zone == "UTC" else local_iso[19:]
     return local_iso[:19] + ("." + digits if digits else "") + suffix
@@ -55,9 +59,9 @@ def canonical_time(value, assumed_zone="UTC"):
     return _clock_value(value, assumed_zone, "UTC", "T")
 
 
-def case_time(value, zone="UTC"):
-    """Display a canonical instant in the case zone, with its offset at that date."""
-    return _clock_value(value, "UTC", zone, " ")
+def case_time(value, zone="UTC", *, preserve_format=False):
+    """Display an instant in the case zone, optionally keeping its separator and fractional width."""
+    return _clock_value(value, "UTC", zone, " ", preserve_format=preserve_format)
 
 
 def stat_time(info, field):

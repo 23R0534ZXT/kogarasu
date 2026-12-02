@@ -7756,8 +7756,10 @@ class Library:
                     ):
                         continue
                     value = row[cell_index]
-                    if column in derived_dates:
-                        value = case_time(value, case_data["display_timezone"])
+                    if column in derived_dates and case_data["display_timezone"] != "UTC":
+                        value = case_time(
+                            value, case_data["display_timezone"], preserve_format=True
+                        )
                     if date_format == "custom":
                         value = format_timestamp(value, date_pattern)
                     elif date_format in ("iso", "iso7"):

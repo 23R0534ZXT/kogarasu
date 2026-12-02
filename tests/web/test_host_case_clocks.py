@@ -366,7 +366,7 @@ def test_grid_displays_derived_clocks_in_case_time_and_preserves_input_evidence(
     try:
         case = lib.create_case("Clock projection", display_timezone="Asia/Kathmandu")["id"]
         path = tmp_path / "clock.csv"
-        path.write_text("Timestamp,Description\n2026-07-02T00:01:02Z,Audit\n")
+        path.write_text("Timestamp,Description\n2026-07-02T00:01:02.123456789Z,Audit\n")
         lib.import_source(case, path, organization="files")
         lib.add_derived(
             case,
@@ -381,10 +381,19 @@ def test_grid_displays_derived_clocks_in_case_time_and_preserves_input_evidence(
         )
         grid = lib.rows(case, 0)
         row = dict(zip(grid["columns"], grid["rows"][0], strict=True))
-        assert row["Timestamp"] == "2026-07-02T00:01:02Z"
-        assert row["Converted"] == "2026-07-02 05:46:02+05:45"
+        assert row["Timestamp"] == "2026-07-02T00:01:02.123456789Z"
+        assert row["Converted"] == "2026-07-02T05:46:02.123456789+05:45"
+        for mode, expected in (
+            ("iso", "2026-07-02 05:46:02.123456789+05:45"),
+            ("iso7", "2026-07-02 05:46:02.123456789+05:45"),
+            ("custom", "02/07/2026 05:46:02.123456789 +05:45"),
+        ):
+            page = lib.rows(
+                case, 0, date_format=mode, date_pattern="dd/MM/yyyy HH:mm:ss.fffffffff zzz"
+            )
+            assert dict(zip(page["columns"], page["rows"][0], strict=True))["Converted"] == expected
         source = lib.timeline_source_row(case, 0, 1)
-        assert source["values"][0] == "2026-07-02T00:01:02Z"
+        assert source["values"][0] == "2026-07-02T00:01:02.123456789Z"
     finally:
         lib.close()
 
