@@ -12,7 +12,8 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Review case-wide bookmarks in Analyses, edit notes beside row tags, and create an indicator from a cell with its evidence reference. Move, resize and pin columns. Empty-column detection follows the active filter and group.
 - Choose the case time zone in Host or Driver. Inspect the UTC instant and the source clock, edit a timeline note directly, and keep the timeline available when splitting artifact families.
 - Build named graphs on a visual canvas, move nodes and save layouts. Evidence correlations explain which records support a link. Process lineage follows evidence across more import layouts.
-- Track an editable artifact checklist in each case. Record the analyst and describe imported archives alongside their measured size and SHA-256. Include those details in editable, exportable client reports.
+- Open case evidence for persistence, execution and impact from the artifact checklist. Inspect the reason for each match, open its source row and record your review.
+- Record the analyst and describe imported archives alongside their measured size and SHA-256. Include those details in editable, exportable client reports.
 - Unlock supported BitLocker volumes using a recovery password for read-only collection. Resize Imports columns and parse additional structured text exports with source-line attribution.
 - Find features through Help, configure keyboard shortcuts, use a custom Hayabusa rule, and run Chainsaw's native rules against recorded Windows event logs.
 - Explore the feature catalog and watch the new synthetic-case walkthrough on GitHub Pages.

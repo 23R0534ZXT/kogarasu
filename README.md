@@ -101,6 +101,9 @@ for the Compose configuration, mounts and release tags.
    Investigation log**. Enable **False positives** there to review FP tags. Open **Source** beside
    a suggested field to inspect the supporting record. Enter tags separated by commas or reuse a case tag.
    From an IP cell, hunt across the case or declare an indicator with its source record.
+   In **Actions & tracking**, open the artifact checklist and choose **Persistence**,
+   **Execution** or **Impact**. Each result explains why it appears and opens the
+   corresponding source row. Update the artifact's review status when you finish checking it.
    Save a session to reopen its analysis tabs, active grid, filters and column display.
 3. **Reconstruct the sequence.** Use the **Timeline** for cross-analysis chronology,
    **IOC hunting** for indicator matches, and the **Attack graph** for Hayabusa findings,

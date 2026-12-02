@@ -14,7 +14,9 @@ Open the graph canvas to create a named diagram, position nodes, connect them an
 
 Open **Cases → Case information** to record the analyst and describe the contents of each imported archive. The receipt includes the original name, measured size in bytes and SHA-256 when recorded. These fields survive a portable handoff. New reports include them. Previously saved drafts keep their recorded content.
 
-Open **Actions & tracking** for the case's artifact checklist, including Prefetch, Amcache, event logs and other evidence families. Record what you checked and keep the review status with the case. Edit a client report by section, preview it and export the saved version as HTML, Word or PDF.
+Open the artifact checklist in **Actions & tracking** and choose an investigation area such as **Persistence**, **Execution** or **Impact**. Tactic-tagged findings and relevant source records each explain why they appear. Open a match to inspect its evidence in Analyses. Record your conclusions and review status when you finish checking an artifact.
+
+Edit a client report by section, preview it and export the saved version as HTML, Word or PDF.
 
 ## Collection and detection
 
