@@ -1497,7 +1497,9 @@ class Library:
         try:
             fields = self._grid_session_fields(session).get(index, {}) if session else {}
         except FileNotFoundError:
-            fields = {}
+            return {}
+        if not fields:
+            return {}
         return {**fields, "display_timezone": case_data.get("display_timezone", "UTC")}
 
     @_case_operation
