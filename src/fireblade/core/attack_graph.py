@@ -65,6 +65,25 @@ _SHORT_NAMES = {
     "c2": "Command and Control",
     "exfil": "Exfiltration",
 }
+# Enterprise technique reports also use the tactic identifiers instead of their display names.
+_SHORT_NAMES.update(
+    {
+        "ta0043": "Reconnaissance",
+        "ta0042": "Resource Development",
+        "ta0001": "Initial Access",
+        "ta0002": "Execution",
+        "ta0003": "Persistence",
+        "ta0004": "Privilege Escalation",
+        "ta0005": "Defense Evasion",
+        "ta0006": "Credential Access",
+        "ta0007": "Discovery",
+        "ta0008": "Lateral Movement",
+        "ta0009": "Collection",
+        "ta0011": "Command and Control",
+        "ta0010": "Exfiltration",
+        "ta0040": "Impact",
+    }
+)
 for _short, _full in _SHORT_NAMES.items():
     _TACTIC_KEYS[_short] = TACTICS.index(_full)
 _TECHNIQUE = re.compile(r"\bT\d{4}(?:\.\d{3})?\b")
@@ -78,6 +97,12 @@ def tactic_index(text):
         if key in _TACTIC_KEYS:
             return _TACTIC_KEYS[key]
     return None
+
+
+def tactic_keys(name):
+    """Normalized spellings of a tactic in detection exports."""
+    index = TACTICS.index(name)
+    return [key for key, value in _TACTIC_KEYS.items() if value == index]
 
 
 def tactic_name(text):

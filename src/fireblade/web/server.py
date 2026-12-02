@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fireblade.web import english, erasure_jobs, feature_catalog, report_drafts
+from fireblade.web import checklist_evidence, english, erasure_jobs, feature_catalog, report_drafts
 from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
@@ -317,6 +317,7 @@ def create_app(
     erasure_jobs.register(app, erase_case)
     feature_catalog.register(app)
     report_drafts.register(app, library)
+    checklist_evidence.register(app, library)
 
     @app.post("/api/cases/{identifier}/destroy")
     def destroy(identifier: str, payload: dict):
@@ -834,10 +835,18 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cases/{identifier}/closed/{position}/reopen")
-    def reopen_analysis(identifier: str, position: int):
+    def reopen_analysis(identifier: str, position: int, payload: dict | None = None):
         try:
-            return library.reopen_analysis(identifier, position)
-        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            if payload is not None and (
+                payload.keys() != {"recorded_path"} or not isinstance(payload["recorded_path"], str)
+            ):
+                raise ValueError("Invalid source identity.")
+            return library.reopen_analysis(
+                identifier, position, payload.get("recorded_path") if payload else None
+            )
+        except ServiceError as exc:
+            raise HTTPException(status_code=409 if payload else 400, detail=str(exc)) from exc
+        except (ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cases/{identifier}/entities")

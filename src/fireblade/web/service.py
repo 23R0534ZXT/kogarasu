@@ -5866,13 +5866,19 @@ class Library:
         }
 
     @_case_operation
-    def reopen_analysis(self, identifier: str, position: int) -> dict:
+    def reopen_analysis(
+        self, identifier: str, position: int, recorded_path: str | None = None
+    ) -> dict:
         """Open a closed analysis again: it goes back to the end of the tabs."""
         data = self.library.read(identifier)
         snapshots, active, closed = self._session_snapshots(identifier, with_closed=True)
         if not 0 <= position < len(closed):
             raise ServiceError("This closed analysis does not exist in the case.")
         moved = closed[position]
+        if recorded_path is not None and str(moved.path) != recorded_path:
+            raise ServiceError(
+                "The closed analysis changed. Refresh the source before reopening it."
+            )
         remaining = [item for offset, item in enumerate(closed) if offset != position]
         opened = list(snapshots) + [moved]
         collections = [
@@ -7267,7 +7273,14 @@ class Library:
             # Writable: the analyst books rows and writes notes from the grid, and
             # DuckDB refuses two connections with different configurations on the
             # same file, so one handle serves reads and writes.
+            previous = path.stat()
             case = Case(path, settings=self._settings(), read_only=False)
+            if not os.path.samestat(previous, path.stat()):
+                case.close()
+                raise ServiceError(
+                    "The source file changed while opening the grid. Refresh the case."
+                )
+            case.review_source_identity = (previous.st_dev, previous.st_ino)
             case.review_folder = self.library.folder(identifier)
             case.review_recorded_path = entry["recorded_path"]
             case.review_timestamps = (entry.get("view") or {}).get("timestamp_columns") or []
@@ -7856,6 +7869,7 @@ class Library:
             "limit": limit,
             "located_position": position,
             "located_row": located_row,
+            **({"recorded_path": session["recorded_path"]} if source_row is not None else {}),
             "grouped": grouped,
             "outline": outline,
             "outline_total": outline_total,
