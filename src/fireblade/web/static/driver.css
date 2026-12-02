@@ -80,6 +80,8 @@
 .driver-library .statusbar { height: auto; min-height: 22px; flex-wrap: wrap; }
 @media (max-width: 600px) {
   .driver-library .brand { width: 100%; }
+  .driver-library .topline .rowform { max-width: 100%; flex-wrap: wrap; }
+  .driver-library .topline .rowform label { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
   .driver-library .caseswrap { margin-inline: 7px; }
   .driver-library .caseswrap table, .driver-library .caseswrap tbody { display: block; }
   .driver-library .caseswrap colgroup { display: none; }
