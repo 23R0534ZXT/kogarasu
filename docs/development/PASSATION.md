@@ -6,10 +6,7 @@ skill `fireblade-verification`.
 
 ## 1. Où vit le travail
 
-**Tout se fait depuis Proxmox, sur la VM Windows 11** `fb@192.168.1.80` (VM 300,
-`win11-dfir`, 4 cœurs / 8 Go, `C:\Users\fb\dev\fireblade`). La tour n'est plus utilisée.
-Git de la VM : `C:\Users\fb\tools\git\cmd\git.exe`. Interpréteur :
-`C:\Users\fb\dev\fireblade\.venv\Scripts\python.exe` (3.12.10).
+La validation se faisait sur une VM Windows 11 de 4 cœurs et 8 Go, avec Git et Python 3.12.10.
 
 ## 2. État à l'instant
 
@@ -112,14 +109,10 @@ maintenant, et qui a été mesuré par les tests et par la recette :
   `SOFTWARE`/`SYSTEM`/`NTUSER.DAT`/`UsrClass.dat`/`WebCache` (identité machine, profil
   réseau, fichiers récents), `Security.evtx`/`SRUDB.dat` et les canaux NTLM, SMB, OpenSSH,
   LiveId, PushNotification (adressage du labo, jeton de notification).
-- Balayage avant zip : motifs de clés, clés privées, jetons cloud, `192.168.1` — aucun hit
-  dans ce qui reste. Le zip a été retéléchargé depuis l'URL publique et son empreinte
+- Balayage avant zip des motifs de clés privées, jetons cloud et adresses du labo.
+  Aucun motif détecté dans le pack. Le zip a été retéléchargé depuis l'URL publique et son empreinte
   comparée avant d'être annoncé.
-- Publié depuis la **tour** (`gh` y est authentifié, scope `repo`), asset par asset, en
-  prerelease comme les packs v1. Le README de `main` le cite en tête des jeux de données.
-- **Aucune clé GitHub utilisable ailleurs** : ce que `~/.hermes` contient est un motif de
-  test (API 401), la VM n'a qu'une clé SSH de dépôt, et `git@github.com` est refusé depuis
-  le conteneur. Toute publication passe par la tour, réveillée par WoL.
+- Le pack a été publié en prerelease, comme les packs v1. Le README de `main` le cite parmi les jeux de données.
 
 ## 4. Décisions prises, à ne pas rouvrir sans raison
 
@@ -140,9 +133,7 @@ maintenant, et qui a été mesuré par les tests et par la recette :
 
 ## 4 bis. Publier (fait pour la 0.5.0, à refaire à l'identique)
 
-- La VM **pousse en SSH** : clé `C:\Users\fb\.ssh\id_ed25519` (`fireblade-vm@proxmox`, type
-  authentification), remote `git@github.com:23R0534ZXT/kogarasu.git`. Aucun jeton n'est
-  stocké sur la VM ; `GIT_SSH_COMMAND='ssh -o BatchMode=yes -o StrictHostKeyChecking=no'`.
+- La publication nécessite un accès au dépôt configuré par la personne responsable.
 - La CI construit l'exe et publie la release **sous `github-actions[bot]`** : la recréer depuis
   la tour (`gh` y est authentifié) — `gh release download`, `gh release delete`, `gh release
   create` avec le même exe et le même corps. Le corps contient déjà `Commit:` et
@@ -188,9 +179,9 @@ maintenant, et qui a été mesuré par les tests et par la recette :
   docstring en `r"""…"""` ou éviter le chemin en dur.
 
 - **Construire le dossier sur la VM demande trois réglages d'environnement** : le SDK .NET
-  10 décompressé dans `C:\Users\fb\tools\dotnet` avec `FIREBLADE_DOTNET`, son dossier
+  10 décompressé dans `%USERPROFILE%\tools\dotnet` avec `FIREBLADE_DOTNET`, son dossier
   ajouté au `PATH` (car `build_forensic_tools` appelle `dotnet` par son nom), et
-  `C:\Users\fb\tools\git\cmd` au `PATH` (une session SSH n'a pas git). Sans l'un des
+  `%USERPROFILE%\tools\git\cmd` au `PATH` (une session SSH n'a pas git). Sans l'un des
   trois, le build meurt en `WinError 2` après avoir déjà construit les hôtes .NET.
 - **L'auto-test du produit exigeait un exe seul dans son dossier** : la vérification d'un
   bundle `--onedir` échouait sur « Le programme a besoin de fichiers à côté du .exe. ».
@@ -200,13 +191,13 @@ maintenant, et qui a été mesuré par les tests et par la recette :
 ## 6. Vérifier
 
 ```powershell
-# sur la VM, dans C:\Users\fb\dev\fireblade
-powershell -File C:\Users\fb\vm_gate.ps1                    # ~16 min, doit finir TOUT EST VERT
-powershell -File C:\Users\fb\vm_section.ps1 -Name s1_import
-powershell -File C:\Users\fb\vm_section.ps1 -Name s17_import_051
+# Depuis le dépôt sur la VM Windows de validation
+powershell -File "$env:USERPROFILE\vm_gate.ps1"
+powershell -File "$env:USERPROFILE\vm_section.ps1" -Name s1_import
+powershell -File "$env:USERPROFILE\vm_section.ps1" -Name s17_import_051
 ```
 
-Recette complète : `tools/recette.sh` depuis Proxmox enchaîne `s0` à `s17` et écrit
+Recette complète : `tools/recette.sh` enchaîne `s0` à `s17` et écrit
 `recette-report.txt`. Journal détaillé et captures : `C:\fireblade-test\harness\journal.json`,
 `C:\fireblade-test\shots\`.
 

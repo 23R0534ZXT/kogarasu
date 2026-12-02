@@ -1,23 +1,34 @@
 #!/bin/bash
-# Timeline Explorer, one file at a time, inside the console session.
-# Each measurement is appended as soon as it ends, so stopping the loop loses nothing.
+# Measure Timeline Explorer on the analyst's Windows benchmark host.
 set -u
-HOST=23R@192.168.1.167
-OUT=/root/fb/bench/tle-results.jsonl
-: > "$OUT"
+host=${FIREBLADE_BENCH_HOST:?Set FIREBLADE_BENCH_HOST to the SSH destination for the Windows benchmark machine}
+remote_dir=${FIREBLADE_BENCH_REMOTE_DIR:-}
+if [[ -z $remote_dir ]]; then
+  profile=$(ssh -o BatchMode=yes -- "$host" 'cmd.exe /c "echo %USERPROFILE%"') || exit 1
+  profile=${profile%$'\r'}
+  remote_dir="${profile//\\//}/fb-bench"
+fi
+# The remote PowerShell command quotes each path. Accept ordinary Windows drive paths.
+if [[ ! $remote_dir =~ ^[[:alpha:]]:[/][[:alnum:][:blank:]/_.-]+$ ]]; then
+  echo 'Set FIREBLADE_BENCH_REMOTE_DIR to an absolute Windows path using forward slashes.' >&2
+  exit 1
+fi
+out_file=${FIREBLADE_BENCH_RESULTS:-"$(dirname -- "$0")/tle-results.jsonl"}
+shots=${FIREBLADE_BENCH_SCREENSHOTS:-"$(dirname -- "$out_file")/shots"}
+mkdir -p -- "$shots" || exit 1
+: > "$out_file"
 run_one() {
   local rows="$1" limit="$2" csv out
-  csv="C:\\Users\\23R\\fb-bench\\size-${rows}-1\\auth.log.csv"
-  out="C:\\Users\\23R\\fb-bench\\tle-${rows}.json"
+  csv="$remote_dir/size-${rows}-1/auth.log.csv"
+  out="$remote_dir/tle-${rows}.json"
   echo "=== $rows rows (limit ${limit}s) ==="
-  timeout $((limit + 200)) ssh -o BatchMode=yes "$HOST" \
-    "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\23R\\fb-bench\\te_drive.ps1 -Csv \"$csv\" -Limit $limit -Out \"$out\""
-  # Keep the picture of what the tool displayed, for the report.
-  timeout 120 scp -q -o BatchMode=yes "$HOST:C:/Users/23R/fb-bench/tle-${rows}.png" "/root/shots/tle-${rows}.png"
+  timeout $((limit + 200)) ssh -o BatchMode=yes -- "$host" \
+    "powershell -NoProfile -ExecutionPolicy Bypass -File \"$remote_dir/te_drive.ps1\" -Csv \"$csv\" -Limit $limit -Out \"$out\""
+  timeout 120 scp -q -o BatchMode=yes -- "$host:$remote_dir/tle-${rows}.png" "$shots/tle-${rows}.png"
   echo
 }
-run_one 1000000 900   | tee -a "$OUT"
-run_one 4000000 900   | tee -a "$OUT"
-run_one 16000000 1800 | tee -a "$OUT"
-run_one 32000000 1800 | tee -a "$OUT"
+run_one 1000000 900   | tee -a "$out_file"
+run_one 4000000 900   | tee -a "$out_file"
+run_one 16000000 1800 | tee -a "$out_file"
+run_one 32000000 1800 | tee -a "$out_file"
 echo "DONE"

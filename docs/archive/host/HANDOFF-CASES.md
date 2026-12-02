@@ -98,7 +98,7 @@ La page du pilote (`/`) est une petite page serveur : la liste des cases, créer
 
 ## Où en est le lot (23 novembre, fin de session)
 
-Le lot est **écrit, testé et joué sur docker01** ; il attend le commit et la revue visuelle.
+Le lot est **écrit, testé et joué sur validation-host** ; il attend le commit et la revue visuelle.
 
 - Lot « résidus » **gardé** : `outside_entries()`, `destroy_case(..., extras=...)`,
   `GET /api/cases/{id}/residue`, le dialogue qui annonce ce qui vit hors du dossier.
@@ -111,8 +111,8 @@ Le lot est **écrit, testé et joué sur docker01** ; il attend le commit et la 
   le test de contrat `test_every_request_carries_the_case_prefix` interdit un `fetch` nu.
 - Images : `deploy/host/Dockerfile.driver` (docker CLI statique + FastAPI + httpx + le core
   qui détruit, ~320 Mo) et `deploy/host/docker-compose.driver.yml` (socket, volumes,
-  certificats). `bash /root/build_driver.sh --run` sur CT102 construit et lance le pilote
-  sur docker01:8096.
+  certificats). Le script de déploiement construit et lance le pilote
+  sur validation-host:8096.
 - Tests : 11 dans `tests/web/test_agency.py` (faux binaire docker), 129 tests web au total.
 - Recette faite : deux cases = deux conteneurs, isolation vérifiée, effacement DoD d'un case =
   conteneur + volume + dossier + paquet portable + archive disparus, certificat dans
@@ -127,9 +127,9 @@ Le lot est **écrit, testé et joué sur docker01** ; il attend le commit et la 
    `Volumes`, `Agency`, page du pilote, proxy, interception de l'effacement.
 3. Préfixe côté client — **fait**, avec le test de contrat `test_every_request_carries_the_case_prefix`.
 4. `deploy/host/Dockerfile.driver` et `docker-compose.driver.yml` — **faits**, image construite
-   et pilote lancé sur docker01:8096.
+   et pilote lancé sur validation-host:8096.
 5. Destruction — **faite**, `core.case_destruction` réutilisé tel quel, certificat hors volume.
-6. Recette — **faite** (voir plus haut), captures dans `/root/recette-cases/`.
+6. Recette — **faite** (voir plus haut), captures conservées lors de la validation.
 7. Notes de version (0.8.0) + `HOST-EDITION.md` + README de `deploy/host` — **faits**.
 8. Reste : porte complète sur l'arbre final, commit sur `feat/cases-per-container`, regard
    de l'utilisateur sur la fenêtre et sur la page du pilote, puis fusion en 0.8.0.
@@ -142,7 +142,7 @@ Le lot est **écrit, testé et joué sur docker01** ; il attend le commit et la 
 - **`scp` conserve le mode du fichier** : une couche web copiée en `600` rend l'image
   inutilisable pour l'uid 10001 (`PermissionError: /app/src/fireblade/web/__init__.py`).
   `build_host.sh` fait maintenant `chmod -R a+rX` sur le contexte.
-- **Un seul exemplaire des sources** : `build_host.sh` prenait la couche web sur CT102 et
+- **Un seul exemplaire des sources** : `build_host.sh` prenait la couche web sur la machine de construction et
   le noyau sur la VM ; il prend désormais tout sur la VM. Deux copies = un correctif qui
   n'arrive jamais dans l'image.
 - **Le DoD n'efface pas un SSD.** Il réécrit les blocs logiques ; le wear levelling et les
@@ -173,14 +173,9 @@ Le lot est **écrit, testé et joué sur docker01** ; il attend le commit et la 
 
 ## Repères
 
-- Dépôt : VM `fb@192.168.1.80`, `C:\Users\fb\dev\fireblade` ; git dans
-  `C:\Users\fb\tools\git\cmd\git.exe` ; portaile : `python -m scripts.dev_check`.
-- Host actuel : docker01 `192.168.1.201`, conteneur `fireblade-host`, port 8095,
-  `/srv/fbcases` ↔ `/data/cases`, 9 cases, version 0.7.9.
-- Image : 1,13 Go ; reconstruction ~4 min avec le cache ; `bash /root/build_host.sh` sur
-  CT102 (source unique : la VM).
-- Rapports et captures de la recette Desktop/Host : `/root/recette/`,
-  archive `/root/recette-fireblade.tgz`.
+- Porte de validation : `python -m scripts.dev_check`, depuis la copie du dépôt.
+- Host testé : version 0.7.9, neuf dossiers, stockage persistant.
+- Image : 1,13 Go. Reconstruction avec cache en environ 4 min.
 - Documents de l'édition : `docs/host/` (EDITION, AUDIT, PARITY, LINUX-READERS, BETA,
   HANDOFF-DOCKER, HANDOFF-HOST).
 

@@ -27,7 +27,7 @@ import fireblade.ui.collection as uic  # noqa: E402
 from fireblade.core.collection import ToolPack  # noqa: E402
 from fireblade.ui.app import Window  # noqa: E402
 
-BUILT_PACK = Path(r"C:\Users\fb\dev\fireblade\build\windows\resources\forensic-tools")
+BUILT_PACK = Path.home() / "dev/fireblade/build/windows/resources/forensic-tools"
 ROOT = Path(r"C:\fireblade-test\artefacts079")
 LOGS = ROOT / "logs"
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -39,7 +39,7 @@ SOURCES = []
 for pf in sorted(Path(r"C:\Windows\Prefetch").glob("*.pf"))[:2]:
     shutil.copy2(pf, LOGS/pf.name)
     SOURCES.append(pf.name)
-for lnk in sorted(Path(r"C:\Users\fb\AppData\Roaming\Microsoft\Windows\Recent").glob("*.lnk"))[:2]:
+for lnk in sorted((Path.home() / "AppData/Roaming/Microsoft/Windows/Recent").glob("*.lnk"))[:2]:
     destination = LOGS/lnk.name
     shutil.copy2(lnk, destination)
     SOURCES.append(lnk.name)

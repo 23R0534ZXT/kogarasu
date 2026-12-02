@@ -27,7 +27,7 @@ the Windows run.
 | rows | 1 327 | 1 327 |
 | columns | 28 | 28 |
 | header | identical | identical |
-| cells differing | — | `SourceFile` only (the input path, `/ez/samples/System.evtx` instead of `C:\Users\fb\samples\System.evtx`) |
+| cells differing | — | `SourceFile` only (the input path, `/ez/samples/System.evtx` instead of `%USERPROFILE%\samples\System.evtx`) |
 
 Byte-level note: same CRLF, same UTF-8 BOM. The 10 616-byte difference between
 the two files is exactly the longer Windows path repeated on every row.

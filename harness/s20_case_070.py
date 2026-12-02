@@ -2,7 +2,7 @@
 
 Run with:
 
-    powershell -File C:\\Users\\fb\\vm_section.ps1 -Name s20_case_070
+    powershell -File $env:USERPROFILE\\vm_section.ps1 -Name s20_case_070
 
 What it proves, on the real window and with captures at every step:
 

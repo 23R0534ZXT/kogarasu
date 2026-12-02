@@ -1,11 +1,11 @@
-param([string]$Csv, [string]$Out = 'C:\Users\23R\fb-bench\tle_one.json', [int]$Limit = 900)
+param([string]$Csv, [string]$Out = "$env:USERPROFILE\fb-bench\tle_one.json", [int]$Limit = 900)
 # Runs INSIDE the console session (scheduled task with interactive logon). A process started
 # from the SSH session cannot see another session's windows: MainWindowHandle stays 0 and a
 # screen capture comes back white - that is a measurement defect, not a locked desktop.
 #
 # The window is captured with PrintWindow, never the whole screen: this desktop belongs to
 # its user and the only pixels this benchmark needs are the ones of the tool under test.
-$exe = 'C:\Users\23R\TimelineExplorer\TimelineExplorer\TimelineExplorer.exe'
+$exe = "$env:USERPROFILE\TimelineExplorer\TimelineExplorer\TimelineExplorer.exe"
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
 using System;

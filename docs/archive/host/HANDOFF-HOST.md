@@ -35,7 +35,7 @@ plan (architecture, phases, décisions) est dans `HANDOFF-DOCKER.md`.
 | Arbre de travail | propre — les trois documents non suivis sont hors sujet |
 | Porte complète | **verte** : `1821 passed, 28 skipped` au dernier relevé complet, ruff propre, `TOUT EST VERT` |
 | Tests web | **97**, dont la garde anti-doublon (ids et déclarations) et la garde de parité |
-| Image | `fireblade:host`, saine sur `http://192.168.1.201:8095` |
+| Image | `fireblade:host`, contrôle de santé réussi |
 | Cases ouverts sur le service | 8, plus `poste-fr.csv` importé pour la recette d'encodage |
 
 La commande qui répond à « est-ce que tout tient encore » :
@@ -232,9 +232,9 @@ AppCompatCacheParser, LECmd, JLECmd. Non encore validés : MFT, SRUM, corbeille,
 Amcache (WxTCmd, SQLECmd, RECmd exigent que `core/collection.py` construise la
 ligne de commande — ne jamais la taper à la main).
 
-**Piège de build** : le contexte `/root/fbctx` est un miroir ; il doit contenir
+**Piège de build** : le contexte de construction est un miroir ; il doit contenir
 aussi la version courante de `core/collection.py`, du `Dockerfile` et du
-`docker-compose.yml`. `/root/build_host.sh` les récupère par `scp` à chaque build,
+`docker-compose.yml`. Le script de construction les récupère par `scp` à chaque build,
 en plus du dossier `web` — un `Dockerfile` périmé construit une image sans
 `--plugins` et le dialogue affiche `/home/fireblade/…` au lieu de `/data/plugins`.
 
@@ -247,19 +247,11 @@ l'uid 10001.
 
 ## 9. Environnement de travail
 
-- **Copie locale** : `/root/fireblade-web` — miroir de travail (web, tests, docs),
-  ce n'est **pas** un dépôt git. Le vrai git est sur la VM.
-- **Dépôt** : `fb@192.168.1.80`, `C:/Users/fb/dev/fireblade`, git dans
-  `C:/Users/fb/tools/git/cmd/git.exe`.
-- **Porte complète** : sur la VM,
-  `.\\.venv\\Scripts\\python.exe -m scripts.dev_check`, ~17 min.
-- **Docker** : `root@192.168.1.201`, image `fireblade:host`, conteneur
-  `fireblade-host`, port `8095:8080`, volume `/srv/fbcases:/data/cases`.
-- **Cases de test** : `e3253c49ca6848458e28d07642fa9423` (démo),
-  `2a7afd0b938e4f53a9be2018bab5e16b` (EVTX, 1 327 lignes),
-  `3993410bbd4d45338f932f4554afaa93` (Security.evtx 31 574 lignes + pivot).
-- **Build** : `/root/build_host.sh` (copie `web` + `collection.py`, tar, scp,
-  `docker build`, redémarrage, attente de `/health`). 4 à 5 minutes.
+- **Dépôt** : copie de travail sur la VM Windows de validation.
+- **Porte complète** : `.\.venv\Scripts\python.exe -m scripts.dev_check`, ~17 min.
+- **Docker** : image `fireblade:host` et volume persistant pour les dossiers.
+- **Cases de test** : démo, EVTX (1 327 lignes) et Security.evtx (31 574 lignes avec pivot).
+- **Build** : reconstruction de l’image, puis contrôle de `/health`. Durée de 4 à 5 minutes.
 
 Après un build, **appeler la route touchée**, pas seulement `/health`.
 
@@ -351,7 +343,7 @@ f1d95d4 Host: the graph as a PNG
   avec `;`, ou mettre la commande dans un `.ps1`.
 - **Un `ssh` coupé par le timeout de l'outil ne tue pas la commande distante.**
   La porte a continué et a fini verte ; avant de relancer, lire le journal
-  (`C:\Users\fb\devcheck.log`) et compter les `python.exe`. Ne jamais lancer une
+  (`%USERPROFILE%\devcheck.log`) et compter les `python.exe`. Ne jamais lancer une
   deuxième suite pendant ce temps : DuckDB verrouille.
 - **`cmd /c "… > log 2>&1"`** est la bonne redirection pour la porte ; un pipe
   PowerShell transforme les avertissements Qt de stderr en erreurs.

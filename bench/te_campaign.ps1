@@ -7,17 +7,17 @@ $plan = @(
     @{ rows = 16000000;  limit = 1500 },
     @{ rows = 32000000;  limit = 1800 }
 )
-$jsonl = 'C:\Users\23R\fb-bench\tleops-all.jsonl'
+$jsonl = "$env:USERPROFILE\fb-bench\tleops-all.jsonl"
 if (Test-Path $jsonl) { Remove-Item $jsonl -Force }
 foreach ($item in $plan) {
     $s = $item.rows
-    $csv = 'C:\Users\23R\fb-bench\size-' + $s + '-1\auth.log.csv'
-    $out = 'C:\Users\23R\fb-bench\tleops_size-' + $s + '.json'
+    $csv = "$env:USERPROFILE\fb-bench\size-" + $s + '-1\auth.log.csv'
+    $out = "$env:USERPROFILE\fb-bench\tleops_size-" + $s + '.json'
     if (-not (Test-Path $csv)) { Write-Output ("missing " + $csv); continue }
     $payload = '-Csv "' + $csv + '" -Tag size-' + $s + ' -Out "' + $out + '"'
     Write-Output ("=== " + $s + " rows (" + [math]::Round((Get-Item $csv).Length / 1MB, 0) + " MiB) ===")
     if (Test-Path $out) { Remove-Item $out -Force }
-    & powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\Users\23R\session_run.ps1' -Script 'C:\Users\23R\te_ops.ps1' -Payload $payload -Out $out -Limit $item.limit | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\session_run.ps1" -Script "$env:USERPROFILE\te_ops.ps1" -Payload $payload -Out $out -Limit $item.limit | Out-Null
     if (Test-Path $out) {
         $raw = Get-Content $out -Raw
         $j = $raw | ConvertFrom-Json

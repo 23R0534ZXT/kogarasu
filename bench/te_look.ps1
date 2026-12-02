@@ -1,8 +1,8 @@
-param([string]$Csv = 'C:\Users\23R\fb-bench\size-250000-1\auth.log.csv',
-      [string]$Out = 'C:\Users\23R\fb-bench\tle_look.json', [int]$Limit = 300)
+param([string]$Csv = "$env:USERPROFILE\fb-bench\size-250000-1\auth.log.csv",
+      [string]$Out = "$env:USERPROFILE\fb-bench\tle_look.json", [int]$Limit = 300)
 # Capture the application window only. Never the screen: that desktop belongs to its user,
 # and a full-screen grab once captured his game instead of the tool under test.
-$exe = 'C:\Users\23R\TimelineExplorer\TimelineExplorer\TimelineExplorer.exe'
+$exe = "$env:USERPROFILE\TimelineExplorer\TimelineExplorer\TimelineExplorer.exe"
 Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @'
 using System;

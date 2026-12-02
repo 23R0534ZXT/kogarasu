@@ -49,7 +49,7 @@ print("PICKED", picked)
 # The dev tree has no forensic pack: point the run at the built one, as the EXE would.
 from fireblade.core.collection import ToolPack  # noqa: E402
 
-BUILT_PACK = Path(r"C:\Users\fb\dev\fireblade\build\windows\resources\forensic-tools")
+BUILT_PACK = Path.home() / "dev/fireblade/build/windows/resources/forensic-tools"
 assert (BUILT_PACK/'EvtxECmd').is_dir(), BUILT_PACK
 
 screen = fb.work_screen(app)

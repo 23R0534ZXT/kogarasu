@@ -1,4 +1,4 @@
-param([int]$IntervalMs = 200, [string]$Out = 'C:\Users\23R\fb-bench\fb_peak_memory.txt', [int]$MaxMinutes = 25)
+param([int]$IntervalMs = 200, [string]$Out = "$env:USERPROFILE\fb-bench\fb_peak_memory.txt", [int]$MaxMinutes = 25)
 # Sampled from another session on purpose: the process cannot read its own peak on this
 # build, and an external sampler sees the same working set Task Manager would show.
 $peak = 0

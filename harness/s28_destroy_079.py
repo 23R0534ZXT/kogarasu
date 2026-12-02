@@ -26,7 +26,7 @@ import fireblade.ui.collection as uic  # noqa: E402
 from fireblade.core.collection import ToolPack  # noqa: E402
 from fireblade.ui.app import Window  # noqa: E402
 
-BUILT_PACK = Path(r"C:\Users\fb\dev\fireblade\build\windows\resources\forensic-tools")
+BUILT_PACK = Path.home() / "dev/fireblade/build/windows/resources/forensic-tools"
 ROOT = Path(r"C:\fireblade-test\destroy079")
 LOGS = ROOT / "logs"
 LOGS.mkdir(parents=True, exist_ok=True)

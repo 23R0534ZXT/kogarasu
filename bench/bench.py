@@ -15,15 +15,18 @@ needs an interactive desktop. Its numbers appear only when a session is availabl
 
 import csv
 import json
-import os
 import random
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-ROOT = Path(r"C:\Users\23R\fb-bench")
-WORK = Path(r"C:\Users\23R\fb-bench-work")
+checkout = Path(__file__).resolve().parents[1]
+if not (checkout / "src" / "fireblade").is_dir():
+    checkout = Path.home() / "dev" / "fireblade"
+sys.path[:0] = [str(checkout / "src"), str(checkout / ".venv" / "Lib" / "site-packages")]
+
+ROOT = Path.home() / "fb-bench"
+WORK = Path.home() / "fb-bench-work"
 PYTHON = sys.executable
 
 HEADER = ["Timestamp", "Host", "User", "Process", "EventID", "Source", "Message", "Path"]
@@ -62,8 +65,6 @@ def write_csv(path, check):
 
 def verify(case_path, check):
     """Every row, read back from the analysis, compared with what was written."""
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\src")
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\.venv\Lib\site-packages")
     from fireblade.core.engine import Case
 
     started = time.monotonic()
@@ -106,8 +107,6 @@ def verify(case_path, check):
 
 
 def fireblade_import(path, work, budget, threads):
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\src")
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\.venv\Lib\site-packages")
     from fireblade.core.collection import Collection, ToolPack
     from fireblade.core.settings import Settings
 
@@ -161,8 +160,6 @@ def fireblade_import(path, work, budget, threads):
 
 
 def fireblade_search(case_path, pattern, value):
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\src")
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\.venv\Lib\site-packages")
     from fireblade.core.engine import Case
 
     case = Case(case_path)
@@ -190,8 +187,6 @@ def fireblade_operations(case_path, total):
     Each operation is timed and returns the result a person reads, so a fast number
     that answers the wrong thing is caught here instead of in review.
     """
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\src")
-    sys.path.insert(0, r"C:\Users\23R\dev\fireblade\.venv\Lib\site-packages")
     from fireblade.core.engine import Case
 
     case = Case(case_path)

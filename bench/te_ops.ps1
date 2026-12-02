@@ -1,12 +1,12 @@
-param([string]$Csv = 'C:\Users\23R\fb-bench\size-250000-1\auth.log.csv',
+param([string]$Csv = "$env:USERPROFILE\fb-bench\size-250000-1\auth.log.csv",
       [string]$Tag = 'size-250000',
       [string]$Out = '', [int]$Limit = 900)
 # Timeline Explorer has no automation tree and its search box is a ToolStrip item, so the
 # only way in is the foreground window: click, type, wait for the CPU to go quiet, capture.
 # Every step re-checks that Timeline Explorer really owns the foreground first; a stray
 # window (a browser, a user click) silently eats the keystrokes otherwise.
-if (-not $Out) { $Out = "C:\Users\23R\fb-bench\tleops_$Tag.json" }
-$exe = 'C:\Users\23R\TimelineExplorer\TimelineExplorer\TimelineExplorer.exe'
+if (-not $Out) { $Out = "$env:USERPROFILE\fb-bench\tleops_$Tag.json" }
+$exe = "$env:USERPROFILE\TimelineExplorer\TimelineExplorer\TimelineExplorer.exe"
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'

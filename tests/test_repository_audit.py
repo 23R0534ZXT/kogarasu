@@ -50,3 +50,21 @@ def test_inventory_covers_only_committed_blobs_and_redacts_values(tmp_path: Path
     assert "python-ast" in rows["read.py"]["format_checks"]
     assert "staff@example" not in output.read_text()
     assert str(tmp_path) not in output.read_text()
+
+
+def test_published_handoffs_and_bench_scripts_keep_workstation_settings_local():
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    files = [root / 'docs/development/PASSATION.md', root / 'docs/archive/host/HANDOFF-HOST.md',
+             root / 'docs/archive/host/HANDOFF-CASES.md', *sorted((root / 'bench').glob('*'))]
+    profile = re.compile(r'(?i)\b[A-Z]:[/\\]+users[/\\]+[A-Z0-9._-]+[/\\]+')
+    address = re.compile(r'\b(?:10\.\d+|192\.168|172\.(?:1[6-9]|2[0-9]|3[01]))\.\d+\.\d+\b')
+    for path in files:
+        if path.is_file():
+            value = path.read_text(encoding='utf-8')
+            assert not profile.search(value), path.name
+            if path.suffix == '.md':
+                assert not address.search(value), path.name
+    shell = (root / 'bench/run_tle_all.sh').read_text()
+    assert not re.search(r'^HOST=[\w.-]+@[\w.-]+', shell, re.MULTILINE)

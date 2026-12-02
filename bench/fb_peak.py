@@ -13,14 +13,16 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, r"C:\Users\23R\dev\fireblade\src")
-sys.path.insert(0, r"C:\Users\23R\dev\fireblade\.venv\Lib\site-packages")
+checkout = Path(__file__).resolve().parents[1]
+if not (checkout / "src" / "fireblade").is_dir():
+    checkout = Path.home() / "dev" / "fireblade"
+sys.path[:0] = [str(checkout / "src"), str(checkout / ".venv" / "Lib" / "site-packages")]
 
-from fireblade.core.collection import Collection, ToolPack
-from fireblade.core.settings import Settings
+from fireblade.core.collection import Collection, ToolPack  # noqa: E402
+from fireblade.core.settings import Settings  # noqa: E402
 
-CSV = Path(r"C:\Users\23R\fb-bench\size-32000000-1\auth.log.csv")
-WORK = Path(r"C:\Users\23R\fb-bench-work\peak-32000000")
+CSV = Path.home() / "fb-bench" / "size-32000000-1" / "auth.log.csv"
+WORK = Path.home() / "fb-bench-work" / "peak-32000000"
 if WORK.exists():
     shutil.rmtree(WORK, ignore_errors=True)
 WORK.parent.mkdir(parents=True, exist_ok=True)
@@ -85,7 +87,7 @@ print(
     flush=True,
 )
 
-Path(r"C:\Users\23R\fb-bench\peak.json").write_text(
+(Path.home() / "fb-bench" / "peak.json").write_text(
     json.dumps(
         dict(
             file_mb=round(size_mb, 1),
