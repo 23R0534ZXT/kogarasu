@@ -25,6 +25,8 @@ from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+from fireblade.core import textreader
+
 TEXT_BYTES = (
     4 * 1024 * 1024
 )  # a text file is read to here; the rest is counted, not dropped silently
@@ -71,7 +73,10 @@ def classify(path):
         return "mozlz4"
     if head[:2] == b"MZ":
         return "pe"
-    if head.startswith(b"\xef\xbb\xbf") or head.startswith((b"\xff\xfe", b"\xfe\xff")):
+    if textreader.bom_encoding(head) or (
+        path.suffix.casefold() in textreader.STRUCTURED_SUFFIXES
+        and textreader.utf16_without_bom(head)
+    ):
         return "text"
     if b"\x00" in head[:2048]:
         return "binary"
@@ -239,7 +244,7 @@ def _sqlite_connection(source, output):
         yield connection
 
 
-def parse(source, output, progress=lambda _: None, kind=None):
+def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None, encoding=None):
     """Read one file as what it is. Returns {"outputs": [{"csv", "rows", "table"}], "warnings"}."""
     source, output = Path(source), Path(output)
     kind = kind or classify(source)
@@ -304,6 +309,19 @@ def parse(source, output, progress=lambda _: None, kind=None):
             header or ["Value"],
             ([record.get(key, "") for key in header] for record in flat),
         )
+        outputs.append(dict(csv=str(target), rows=count, table=name))
+    elif kind == "text" and source.suffix.casefold() in textreader.STRUCTURED_SUFFIXES:
+        table = textreader.text_table(
+            source,
+            headers=textreader.HOST_HEADERS,
+            limit_bytes=TEXT_BYTES,
+            delimiter=delimiter,
+            encoding=encoding,
+        )
+        target = output / "lines.csv"
+        count = _write_rows(target, table.headers, table.rows)
+        if table.truncated:
+            warnings.append(f"Text read in part: {count} lines within the {TEXT_BYTES}-byte limit.")
         outputs.append(dict(csv=str(target), rows=count, table=name))
     elif kind == "text":
         with source.open("rb") as stream:

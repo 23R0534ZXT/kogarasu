@@ -2476,6 +2476,39 @@ class Library:
                 note="The import reads files inside this archive and asks for a password when needed.",
             )
             return preview
+        from fireblade.core import generic_files, textreader
+
+        if (
+            not tools
+            and path.suffix.casefold() in textreader.STRUCTURED_SUFFIXES
+            and generic_files.classify(path) == "text"
+        ):
+            from itertools import islice
+
+            table = textreader.text_table(
+                path,
+                headers=textreader.HOST_HEADERS,
+                limit_bytes=self.PREVIEW_BYTES,
+                limit_lines=textreader.LAYOUT_LINES,
+                delimiter=delimiter,
+                encoding=encoding if encoding in self.CSV_ENCODINGS else None,
+            )
+            preview.update(
+                kind="table",
+                readers=["Files"],
+                encoding=table.encoding,
+                delimiter=table.delimiter or "",
+                columns=[
+                    {"index": i, "name": name, "role": "column"}
+                    for i, name in enumerate(table.headers)
+                ],
+                rows=[
+                    [str(cell)[:400] for cell in row]
+                    for row in islice(table.rows, self.PREVIEW_ROWS)
+                ],
+                note="Each row keeps the source path, line number and original text.",
+            )
+            return preview
         if not tools:
             preview["note"] = (
                 "No reader recognises this file: it would be recorded as not imported, with its reason."

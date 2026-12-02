@@ -7,17 +7,28 @@ the examiner has to open another tool and remember what was inside.
 
 This reader turns them into the same shape as every other source: one row per line,
 with the file it came from, so the timeline, the search and the report keep working.
-It reads, it never interprets: no dates are invented, and a line that cannot be
-decoded is kept with its replacement characters rather than dropped.
+Structured text exports keep the raw lines beside their detected table, log or
+key/value fields. Timestamps come from the source text.
 """
 
 import codecs
+import csv
 import html
+import io
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 from html.parser import HTMLParser
+from itertools import islice
 from pathlib import Path
 
 HEADERS = ("Source", "Ligne", "Horodatage", "Texte", "Lien")
+HOST_HEADERS = ("Source", "Line", "Timestamp", "Text", "Link")
+STRUCTURED_SUFFIXES = {".txt", ".text"}
+DELIMITERS = ("\t", ";", "|", ",")
+LAYOUT_LINES = 32
+MAX_FIELDS = 64
+MAX_STRUCTURED_LINE = 64 * 1024
 
 TEXT_SUFFIXES = (
     ".txt",
@@ -61,9 +72,21 @@ CHARSET = re.compile(rb'charset\s*=\s*["\']?([\w-]+)', re.IGNORECASE)
 # A leading date is worth keeping as a column, but only when it is unambiguous:
 # the reader never guesses a year, and never fills a timestamp from the file name.
 LEADING_DATE = re.compile(
-    r"^\s*\[?(?P<stamp>(?:\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?"
+    r"^\s*\[?(?P<stamp>(?:\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?"
+    r"(?:Z|[+-]\d{2}:?\d{2})?"
     r"|\d{2}/\d{2}/\d{4} \d{2}:\d{2}(?::\d{2})?"
     r"|\d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2}))"
+)
+
+KEY_VALUE = re.compile(r"^\s*([^\W\d][\w .()/\-]{0,63}?)\s*(?:=|:(?=\s|$))\s*(.*)$")
+LOG_LEVEL = re.compile(
+    r"^\s*\]?\s*\[?(TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|CRITICAL|FATAL)\b"
+    r"\]?\s*(?:[-:]\s*)?(.*)$",
+    re.I,
+)
+
+SYSLOG_MESSAGE = re.compile(
+    r"^\s+(?P<Host>[\w.-]+)\s+(?P<Process>[\w./-]+)(?:\[(?P<PID>\d+)\])?:\s*(?P<Message>.*)$"
 )
 
 
@@ -125,7 +148,7 @@ def sniff(path):
     except OSError:
         return None
     probe = head
-    declared = bom_encoding(head)
+    declared = bom_encoding(head) or utf16_without_bom(head)
     if declared:
         text, _ = decode_bytes(head, declared)
         probe = text.encode("utf-8", "ignore")
@@ -145,6 +168,25 @@ def bom_encoding(data):
     return None
 
 
+def utf16_without_bom(data):
+    """Recognize alternating zero bytes only when the decoded sample looks printable."""
+    sample = data[:4096]
+    sample = sample[: len(sample) // 2 * 2]
+    if len(sample) < 8 or b"\0" not in sample:
+        return None
+    for encoding, high, low in (("utf-16-le", 1, 0), ("utf-16-be", 0, 1)):
+        high_bytes, low_bytes = sample[high::2], sample[low::2]
+        if (
+            high_bytes.count(0) < len(high_bytes) * 0.55
+            or low_bytes.count(0) > len(low_bytes) * 0.05
+        ):
+            continue
+        decoded = sample.decode(encoding, errors="replace")
+        if sum(ch.isprintable() or ch in "\r\n\t" for ch in decoded) >= len(decoded) * 0.95:
+            return encoding
+    return None
+
+
 def page_encoding(data):
     """The charset a saved page declares, when it declares a usable one."""
     match = CHARSET.search(data[:4096])
@@ -158,16 +200,20 @@ def page_encoding(data):
     return name
 
 
-def decode_bytes(data, encoding=None):
+def decode_bytes(data, encoding=None, *, partial=False):
     """Text and the encoding it took: BOM, then the declared one, UTF-8, cp1252."""
-    for candidate in [encoding, bom_encoding(data), "utf-8", "cp1252"]:
-        if not candidate:
-            continue
+    declared = bom_encoding(data) or encoding or utf16_without_bom(data)
+    if declared and declared != "auto":
         try:
-            return data.decode(candidate), candidate
-        except (UnicodeDecodeError, LookupError):
-            continue
-    return data.decode("utf-8", "replace"), "utf-8/replace"
+            return data.decode(declared, errors="replace"), declared
+        except (UnicodeError, LookupError):
+            pass
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError as exc:
+        if partial and exc.end == len(data) and exc.reason == "unexpected end of data":
+            return data.decode("utf-8", errors="replace"), "utf-8"
+        return data.decode("cp1252", errors="replace"), "cp1252"
 
 
 def decodes(data):
@@ -183,13 +229,132 @@ def decodes(data):
     return False
 
 
-def read_text(path, encoding=None, limit_bytes=None):
-    """Lines of a text file, decoded for real: bad bytes stay visible as bad bytes."""
+def read_text(path, encoding=None, limit_bytes=None, limit_lines=None):
+    """Bound bytes and physical lines before materializing the decoded evidence."""
+    byte_cap = LIMIT_BYTES if limit_bytes is None else limit_bytes
+    with Path(path).open("rb") as stream:
+        raw = stream.read(byte_cap + 1)
+    partial = len(raw) > byte_cap
+    raw = raw[:byte_cap]
+    text, used = decode_bytes(raw, encoding if encoding != "auto" else None, partial=partial)
+    with io.StringIO(text, newline=None) as incoming:
+        lines = [line.removesuffix("\n") for line in islice(incoming, limit_lines)]
+    return lines, used, len(raw)
+
+
+def _fields(line, delimiter):
+    if len(line) > MAX_STRUCTURED_LINE:
+        return []
+    try:
+        return next(csv.reader([line], delimiter=delimiter, strict=True))
+    except csv.Error:
+        return []
+
+
+def _table_layout(lines, forced):
+    sample = [(i, line) for i, line in enumerate(lines[:LAYOUT_LINES]) if line.strip()]
+    if len(sample) < 2:
+        return None, None, []
+    header_line, first = sample[0]
+    if LEADING_DATE.match(first) or KEY_VALUE.match(first):
+        return None, None, []
+    best, layout = (0, 0), (None, None, [])
+    for delimiter in (forced,) if forced in DELIMITERS else DELIMITERS:
+        names = [name.strip() for name in _fields(first, delimiter)]
+        if not 2 <= len(names) <= MAX_FIELDS or any(
+            not name or len(name) > 80 or not any(ch.isalpha() for ch in name) for name in names
+        ):
+            continue
+        matches = sum(len(_fields(line, delimiter)) == len(names) for _, line in sample[1:])
+        if matches * 2 >= len(sample) - 1 and (matches, len(names)) > best:
+            best, layout = (matches, len(names)), (header_line, delimiter, names)
+    return layout
+
+
+def _column_names(names, reserved):
+    used = {name.casefold() for name in reserved}
+    result = []
+    for name in names:
+        label = name
+        number = 1
+        while label.casefold() in used:
+            number += 1
+            label = f"{name} ({number})"
+        result.append(label)
+        used.add(label.casefold())
+    return result
+
+
+@dataclass
+class TextTable:
+    headers: tuple
+    rows: Iterator[tuple]
+    encoding: str
+    delimiter: str | None
+    count: int
+    truncated: bool
+
+
+def _line_fields(line, stamp):
+    if len(line) > MAX_STRUCTURED_LINE:
+        return {}
+    if stamp:
+        message = line[stamp.end() :]
+        if level := LOG_LEVEL.match(message):
+            return {"Level": level[1], "Message": level[2]}
+        if event := SYSLOG_MESSAGE.match(message):
+            return event.groupdict(default="")
+    elif pair := KEY_VALUE.match(line):
+        return {"Key": pair[1], "Value": pair[2]}
+    return {}
+
+
+def text_table(
+    path, *, headers=HEADERS, limit_bytes=None, limit_lines=None, delimiter=None, encoding=None
+):
+    """Keep the original physical line next to fields derived from its contents."""
     path = Path(path)
-    with path.open("rb") as stream:
-        data = stream.read(LIMIT_BYTES if limit_bytes is None else limit_bytes)
-    text, used = decode_bytes(data, encoding)
-    return text.splitlines(), used, len(data)
+    line_cap = LIMIT_LINES if limit_lines is None else limit_lines
+    lines, used, read = read_text(path, encoding, limit_bytes, line_cap + 1)
+    truncated = path.stat().st_size > read or len(lines) > line_cap
+    del lines[line_cap:]
+    header_line, delimiter, names = _table_layout(lines, delimiter)
+    if names:
+        extra = _column_names(names, headers)
+    else:
+        observed = set()
+        for line in lines[:LAYOUT_LINES]:
+            observed.update(_line_fields(line, LEADING_DATE.match(line)))
+        extra = [
+            key
+            for key in ("Key", "Value", "Host", "Process", "PID", "Level", "Message")
+            if key in observed
+        ]
+
+    source = str(path)
+    blanks = ("",) * len(extra)
+
+    def records():
+        for index, line in enumerate(lines):
+            stamp = LEADING_DATE.match(line)
+            values = blanks
+            if names and index > header_line:
+                record = _fields(line, delimiter)
+                if len(record) == len(names):
+                    values = record
+            elif extra and not names:
+                data = _line_fields(line, stamp)
+                values = [data.get(key, "") for key in extra]
+            yield (
+                source,
+                index + 1,
+                stamp.group("stamp") if stamp else "",
+                line,
+                "",
+                *values,
+            )
+
+    return TextTable((*headers, *extra), records(), used, delimiter, len(lines), truncated)
 
 
 def rows(path, kind=None, limit_lines=None):
@@ -219,7 +384,9 @@ def rows(path, kind=None, limit_lines=None):
         for link in parser.links[:limit_lines]:
             produced.append((source, "", "", "", link))
         return produced
-    lines, _, _ = read_text(path)
+    if path.suffix.casefold() in STRUCTURED_SUFFIXES:
+        return list(text_table(path, limit_lines=limit_lines).rows)
+    lines, _, _ = read_text(path, limit_lines=limit_lines)
     for index, line in enumerate(lines[:limit_lines], start=1):
         produced.append((source, index, stamp_of(line), line, ""))
     return produced
@@ -232,22 +399,28 @@ def stamp_of(line):
 
 def write_csv(path, target, kind=None):
     """Write the reader's rows to a CSV the importer accepts, and report the counts."""
-    import csv
-
     resolved = kind or sniff(path)
-    produced = rows(path, resolved)
+    size = Path(path).stat().st_size
+    if resolved == "text" and Path(path).suffix.casefold() in STRUCTURED_SUFFIXES:
+        table = text_table(path)
+        headers, produced, count, truncated = (
+            table.headers,
+            table.rows,
+            table.count,
+            table.truncated,
+        )
+    else:
+        headers, produced = HEADERS, rows(path, resolved)
+        count = len(produced)
+        limit = LIMIT_PAGE_BYTES if resolved == "html" else LIMIT_BYTES
+        truncated = size > limit or count >= LIMIT_LINES
     target = Path(target)
     with target.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
-        writer.writerow(HEADERS)
+        writer.writerow(headers)
         writer.writerows(produced)
-    size = Path(path).stat().st_size
-    limit = LIMIT_PAGE_BYTES if resolved == "html" else LIMIT_BYTES
-    # A file bigger than a limit is read in part: the analyst has to be told,
-    # otherwise the analysis looks complete when half the file is missing.
-    truncated = size > limit or len(produced) >= LIMIT_LINES
     return {
-        "rows": len(produced),
+        "rows": count,
         "csv": str(target),
         "kind": resolved,
         "size": size,

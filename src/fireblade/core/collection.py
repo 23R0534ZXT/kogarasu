@@ -813,10 +813,11 @@ class Collection:
             if evidence:
                 provenance = dict(evidence)
                 provenance["working_path"] = str(csv)
+            generated_csv = kind in ("organized", "Files", "TextReader")
             case.import_csv(
                 csv,
-                delimiter="," if kind == "organized" else self.delimiter,
-                encoding="utf-8" if kind == "organized" else self.encoding,
+                delimiter="," if generated_csv else self.delimiter,
+                encoding="utf-8" if generated_csv else self.encoding,
                 progress=self.progress,
                 provenance=provenance,
             )
@@ -1374,7 +1375,13 @@ class Collection:
                     ):
                         from fireblade.core.generic_files import parse as parse_generic
 
-                        result = parse_generic(source, output, self.progress)
+                        result = parse_generic(
+                            source,
+                            output,
+                            self.progress,
+                            delimiter=self.delimiter,
+                            encoding=self.encoding,
+                        )
                         run["files"] = result
                         run["warnings"] = result["warnings"]
                         csvs = [Path(item["csv"]) for item in result["outputs"]]
