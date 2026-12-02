@@ -1,0 +1,67 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from fireblade.core.investigations import InvestigationLibrary
+from fireblade.web.service import Library
+
+
+def test_verified_chainsaw_result_is_a_separate_persistent_analysis(tmp_path, monkeypatch):
+    from fireblade.web import chainsaw
+
+    root = tmp_path / "cases"
+    identifier = InvestigationLibrary(root).create("Event review")["id"]
+    pack = tmp_path / "tools" / "Chainsaw"
+    (pack / "rules").mkdir(parents=True)
+    (pack / "rules" / "test.yml").touch()
+    (pack / "chainsaw").touch(mode=0o700)
+    library = Library(root, tools_root=pack.parent)
+    folder = library.library.folder(identifier)
+    evidence = folder / "sample.evtx"
+    evidence.write_bytes(b"ElfFile\x00" + b"\x00" * 64)
+    item = {
+        "path": str(evidence),
+        "sha256": hashlib.sha256(evidence.read_bytes()).hexdigest(),
+        "tools": ["EvtxECmd"],
+    }
+    collection = folder / "collections" / "import-training"
+    collection.mkdir(parents=True)
+    (collection / "collection.json").write_text(json.dumps({"files": [item]}))
+
+    def detector(command, cwd, log):
+        folder = Path(command[command.index("hunt") + 1])
+        original = next(folder.glob("*.evtx"))
+        assert original.read_bytes() == evidence.read_bytes()
+        hit = {
+            "name": "Training rule",
+            "group": "Review",
+            "level": "high",
+            "kind": "individual",
+            "timestamp": "2026-01-02T03:04:05Z",
+            "document": {
+                "path": str(original),
+                "data": {
+                    "Event": {"System": {"Computer": "LAB-01", "EventID": 104, "EventRecordID": 25}}
+                },
+            },
+        }
+        Path(command[command.index("--output") + 1]).write_text(json.dumps(hit) + "\n")
+
+    monkeypatch.setattr(chainsaw, "execute", detector)
+    try:
+        result = library.run_chainsaw(identifier)
+        assert result["rows"] == result["files"] == 1
+        table = library.rows(identifier, result["analysis"])
+        row = dict(zip(table["columns"], table["rows"][0]))
+        assert (row["Chainsaw rule"], row["Source SHA-256"]) == ("Training rule", item["sha256"])
+        assert row["Source file"] == str(evidence)
+        assert "Training rule" in (folder / result["run"] / "results.jsonl").read_text()
+        assert not (folder / result["run"] / "inputs").exists()
+        evidence.write_bytes(evidence.read_bytes() + b"changed")
+        with pytest.raises(ValueError, match="changed"):
+            library.run_chainsaw(identifier)
+        assert len(library.case(identifier)["analyses"]) == 1
+    finally:
+        library.close()

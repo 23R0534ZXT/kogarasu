@@ -21,9 +21,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import tempfile
+import threading
 from pathlib import Path
 
+_write_lock = threading.RLock()
+MAX_RULE_BYTES = 256 * 1024
 RULE_SUFFIXES = (".yml", ".yaml")
 REQUIRED_KEYS = ("title", "logsource", "detection")
 KNOWN_KEYS = (
@@ -95,12 +100,30 @@ def validate(text):
     text = str(text or "")
     if not text.strip():
         raise ValueError("Une règle vide ne peut pas être enregistrée")
+    if len(text.encode("utf-8")) > MAX_RULE_BYTES:
+        raise ValueError("A detection rule can contain at most 256 KiB.")
     header = header_of(text)
     missing = [key for key in REQUIRED_KEYS if key not in header]
     if missing:
         raise ValueError("Règle incomplète : " + ", ".join(missing))
     if "\t" in text.split("\n", 1)[0]:
         raise ValueError("Indentation par tabulation en tête de fichier")
+    import yaml
+
+    try:
+        body = yaml.safe_load(text)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ValueError("Invalid detection rule YAML.") from exc
+    if (
+        not isinstance(body, dict)
+        or not isinstance(body.get("title"), str)
+        or not body["title"].strip()
+    ):
+        raise ValueError("Give the detection rule a title.")
+    if not isinstance(body.get("logsource"), dict) or not isinstance(body.get("detection"), dict):
+        raise ValueError("The logsource and detection fields must be mappings.")
+    if not body["detection"].get("condition"):
+        raise ValueError("Specify a detection condition.")
     return header
 
 
@@ -145,6 +168,7 @@ def inventory(pack_rules, base=None):
                 name=name,
                 path=str(target),
                 source=source,
+                custom=False,
                 title=header.get("title") or path.stem,
                 level=(header.get("level") or "").casefold(),
                 status=(header.get("status") or "").casefold(),
@@ -163,6 +187,7 @@ def inventory(pack_rules, base=None):
                 name=path.name,
                 path=str(path),
                 source="user",
+                custom=True,
                 title=header.get("title") or path.stem,
                 level=(header.get("level") or "").casefold(),
                 status=(header.get("status") or "").casefold(),
@@ -184,19 +209,57 @@ def read_rule(pack_rules, name, base=None):
     raise ValueError("Règle introuvable : " + name)
 
 
-def save_rule(pack_rules, name, text, base=None):
-    """Store an override, keeping the pack intact and validating before writing."""
-    name = Path(str(name)).name
-    if Path(name).suffix.casefold() not in RULE_SUFFIXES:
-        raise ValueError("Une règle doit être un fichier .yml")
+def _store(name, text, base, *, exclusive=False):
     validate(text)
     folder = overrides_dir(base)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / name
-    temporary = target.with_suffix(target.suffix + ".partial")
-    temporary.write_text(text, encoding="utf-8", newline="")
-    os.replace(temporary, target)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="", dir=folder, suffix=".partial", delete=False
+    ) as out:
+        temporary = Path(out.name)
+        try:
+            out.write(text)
+        except BaseException:
+            out.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        if exclusive:
+            try:
+                os.link(temporary, target)
+            except FileExistsError as exc:
+                raise ValueError("A rule already uses this file name.") from exc
+        else:
+            os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
     return target
+
+
+def create_rule(pack_rules, name, text, base=None):
+    """Create an independent rule without replacing an installed rule or an edit."""
+    if not isinstance(name, str) or not re.fullmatch(
+        r"[a-z0-9][a-z0-9._-]{0,80}\.ya?ml", name, re.I
+    ):
+        raise ValueError(
+            "Use a .yml or .yaml file name with letters, digits, dots, dashes or underscores."
+        )
+    key = name.casefold()
+    with _write_lock:
+        if any(path.name.casefold() == key for path in rule_files(pack_rules)) or any(
+            path.name.casefold() == key for path in overrides_dir(base).glob("*")
+        ):
+            raise ValueError("A rule already uses this file name.")
+        return _store(key, text, base, exclusive=True)
+
+
+def save_rule(pack_rules, name, text, base=None):
+    """Save an edit beside the tool pack."""
+    name = Path(str(name)).name
+    if Path(name).suffix.casefold() not in RULE_SUFFIXES:
+        raise ValueError("Une règle doit être un fichier .yml")
+    return _store(name, text, base)
 
 
 def reset_rule(name, base=None):
@@ -241,14 +304,24 @@ def effective_rules(pack_rules, target, base=None):
     )
     disabled = {name.casefold() for name in _state(base)["disabled"]}
     linked = copied = skipped = 0
-    for path in rule_files(pack_rules):
+    applied = set()
+    for path in sorted(pack_rules.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.relative_to(pack_rules)
+        config = "config" in relative.parts[:-1]
+        if not config and path.suffix.casefold() not in RULE_SUFFIXES:
+            continue
         key = path.name.casefold()
-        if key in disabled:
+        if not config and key in disabled:
             skipped += 1
             continue
-        if key in overrides:
-            continue  # written below, once, from the override
-        destination = target / path.name
+        destination = target / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if not config and key in overrides:
+            shutil.copy2(overrides[key], destination)
+            applied.add(key)
+            continue
         try:
             os.link(path, destination)
             linked += 1
@@ -256,10 +329,8 @@ def effective_rules(pack_rules, target, base=None):
             shutil.copy2(path, destination)
             copied += 1
     for key, path in overrides.items():
-        if key in disabled:
-            skipped += 1
-            continue
-        shutil.copy2(path, target / path.name)
+        if key not in disabled and key not in applied:
+            shutil.copy2(path, target / path.name)
     return dict(
         path=str(target),
         linked=linked,

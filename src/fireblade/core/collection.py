@@ -1026,6 +1026,8 @@ class Collection:
                 pending.append((source, entry))
         for walker in self.walk_roots(on_error):
             for directory, dirs, names in walker:
+                # Preserve merged row positions across filesystems and worker counts.
+                dirs.sort()
                 for name in list(dirs):
                     path = Path(directory) / name
                     if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
@@ -1975,7 +1977,7 @@ class Collection:
                 if hayabusa_rules.has_changes(rules_base):
                     # The analyst edited or switched off rules: Hayabusa reads a folder built
                     # for this run, and the delivered pack stays untouched.
-                    merged = Path(self.output) / "hayabusa-rules"
+                    merged = folder / "effective-rules"
                     receipt = hayabusa_rules.effective_rules(rules, merged, rules_base)
                     self.progress(
                         "Règles Hayabusa : {} utilisateur · {} désactivées · {} liées".format(
@@ -1983,8 +1985,8 @@ class Collection:
                         )
                     )
                     rules = Path(receipt["path"])
-            except Exception as exc:  # noqa: BLE001 - a rule folder must not stop a run
-                self.progress("Règles Hayabusa non chargées : " + str(exc))
+            except (OSError, ValueError) as exc:
+                raise ValueError("Could not prepare the selected detection rules.") from exc
             command = self.pack.command("Hayabusa") + [
                 "dfir-timeline",
                 "-d",

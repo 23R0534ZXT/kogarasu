@@ -17,10 +17,8 @@ and receives none.
 ## What the Host is, and is not, designed to resist
 
 The Host is for one analyst on their own machine. It has no accounts and no access control, and
-it must not be exposed to a network: start it with `-p 127.0.0.1:8080:8080`. Today it does not
-defend itself against a hostile page open in the same browser, or against another user of the
-same machine; both are known limits, tracked for a later release, and reports about them are
-welcome as improvements rather than as vulnerabilities.
+it must not be exposed to a network: start it with `-p 127.0.0.1:8080:8080`. The Host and Driver check browser origins on write requests and restrict framing. Local
+processes and users with access to the listening port remain inside the trust boundary.
 
 Within that scope these are vulnerabilities and are taken seriously:
 

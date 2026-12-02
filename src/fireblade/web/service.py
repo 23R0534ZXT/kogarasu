@@ -727,6 +727,12 @@ class Library:
     # -- Hayabusa ----------------------------------------------------------
 
     @_case_operation
+    def run_chainsaw(self, identifier: str, progress=None) -> dict:
+        from fireblade.web import chainsaw
+
+        return chainsaw.run(self, identifier, progress)
+
+    @_case_operation
     def detect(self, identifier: str, min_level: str = "low", progress=None) -> dict:
         """Run the detection engine over the case's verified EVTX copies.
 
@@ -1200,6 +1206,14 @@ class Library:
 
         text = hayabusa_rules.read_rule(self._hayabusa_rules_dir(), name, self._rules_base())
         return {"name": Path(str(name)).name, "text": text, "bytes": len(text.encode("utf-8"))}
+
+    def create_detection_rule(self, name: str, text: str) -> dict:
+        from fireblade.core import hayabusa_rules
+
+        target = hayabusa_rules.create_rule(
+            self._hayabusa_rules_dir(), name, text, self._rules_base()
+        )
+        return {"name": target.name, "custom": True}
 
     def save_rule(self, name: str, text: str) -> dict:
         """Keep an override; the delivered pack is never touched."""
@@ -6548,7 +6562,8 @@ class Library:
         def run():
             started = clock.monotonic()
             try:
-                job["result"] = work(note)
+                with cancellation_scope(job["cancel"]):
+                    job["result"] = work(note)
                 with self._lock:
                     job["status"] = "done"
                     job["progress"]["percent"] = 100.0
@@ -6637,6 +6652,8 @@ class Library:
                 descending=bool(payload.get("descending")),
                 rows_only=bool(payload.get("rows_only")),
             )
+        if kind == "chainsaw":
+            return lambda note: self.run_chainsaw(identifier, progress=note)
         if kind == "detect":
             return lambda note: self.detect(
                 identifier, payload.get("min_level") or "low", progress=note
@@ -7453,9 +7470,13 @@ class Library:
             projection = list(dict.fromkeys([0, *requested]))
             rows = [[row[i] for i in projection] for row in rows]
         recmd = grid_review.recmd_columns(case.headers)
+        visible_ids = [] if grouped else [row[0] for row in page]
         row_marks, has_row_tags = grid_review.marks(
-            self, self.library.folder(identifier), case, [] if grouped else [row[0] for row in page]
+            self, self.library.folder(identifier), case, visible_ids
         )
+        cell_notes: dict[str, dict[str, str]] = {}
+        for (row_id, column), note in case.cell_notes(visible_ids).items():
+            cell_notes.setdefault(str(row_id), {})[str(column)] = note
         if recmd and grid_review.organized(case):
             recmd["file"] = 1  # the collection's source-file column
         return {
@@ -7476,6 +7497,7 @@ class Library:
             "outline_total": outline_total,
             "page_total": outline_total if outline is not None else int(page_total),
             "row_marks": row_marks,
+            "cell_notes": cell_notes,
             "has_row_tags": has_row_tags,
             "path": list(depth),
             "timestamps": timestamps,

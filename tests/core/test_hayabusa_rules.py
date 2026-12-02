@@ -104,3 +104,25 @@ def test_changes_are_detected_only_when_there_are_some(tmp_path):
     rules.set_enabled("ps.yml", False, base)
     assert rules.has_changes(base) is True
     json.loads(rules.state_path(base).read_text(encoding="utf-8"))
+
+
+def test_custom_rule_creation_is_exclusive_and_keeps_effective_pack_structure(tmp_path):
+    import pytest
+
+    base, folder = tmp_path / "overrides", pack(tmp_path)
+    config = folder / "config"
+    config.mkdir()
+    (config / "channel_abbreviations.txt").write_text("Channel,Abbreviation\nSystem,Sys\n")
+    for name in ("ps.yml", "PS.YML", "folder/local.yml", "../local.yml", ".hidden.yml"):
+        with pytest.raises(ValueError):
+            rules.create_rule(folder, name, RULE, base)
+    local_rule = RULE.replace("11111111", "22222222")
+    made = rules.create_rule(folder, "local.yml", local_rule, base)
+    assert made.read_text() == local_rule
+    with pytest.raises(ValueError):
+        rules.create_rule(folder, "LOCAL.yml", "title: Other\n" + local_rule, base)
+    target = tmp_path / "effective"
+    rules.effective_rules(folder, target, base)
+    assert (target / "local.yml").read_text() == local_rule
+    assert (target / "config" / "channel_abbreviations.txt").is_file()
+    assert not (folder / "local.yml").exists()

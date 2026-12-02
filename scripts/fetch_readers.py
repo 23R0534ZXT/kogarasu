@@ -6,15 +6,15 @@ the container runs exactly the same tools with the distribution runtime.
 
     python scripts/fetch_readers.py --dest /opt/fireblade/tools
 
-Downloads are pinned by the toolchain manifest's tool names; the versions come
-from the publisher, one directory per tool, and the manifest is copied next to
-them so the case records which toolchain read the evidence.
+Downloads are verified against the release's Linux distribution manifest.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
+import json
 import shutil
 import sys
 import tempfile
@@ -22,16 +22,6 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-BASE = "https://download.ericzimmermanstools.com/net10/{tool}.zip"
-RECMD_BATCH = (
-    "https://raw.githubusercontent.com/EricZimmerman/RECmd/master/BatchExamples/Kroll_Batch.reb"
-)
-# Hayabusa ships its rules inside the release archive, one folder below the binary.
-HAYABUSA_VERSION = "4.3.1"
-HAYABUSA_URL = (
-    "https://github.com/Yamato-Security/hayabusa/releases/download/"
-    f"v{HAYABUSA_VERSION}/hayabusa-{HAYABUSA_VERSION}-lin-x64-gnu.zip"
-)
 DEFAULT_TOOLS = (
     "EvtxECmd",
     "AmcacheParser",
@@ -49,15 +39,18 @@ DEFAULT_TOOLS = (
 )
 
 
-def fetch(url: str, timeout: int = 120) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "fireblade-readers"})
+def fetch(entry: dict, timeout: int = 120) -> bytes:
+    request = urllib.request.Request(entry["url"], headers={"User-Agent": "kogarasu-readers"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+        payload = response.read(entry["bytes"] + 1)
+    if len(payload) != entry["bytes"] or hashlib.sha256(payload).hexdigest() != entry["sha256"]:
+        raise ValueError(f"Archive differs from the release manifest: {entry['url']}")
+    return payload
 
 
-def install(tool: str, dest: Path) -> Path:
-    """Extract one tool and keep the folder that holds its dll."""
-    payload = fetch(BASE.format(tool=tool))
+def install(tool: str, dest: Path, entry: dict) -> Path:
+    """Extract one verified archive and keep the folder that holds its DLL."""
+    payload = fetch(entry)
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
@@ -79,9 +72,9 @@ def install(tool: str, dest: Path) -> Path:
     return target
 
 
-def install_hayabusa(dest: Path) -> Path:
+def install_hayabusa(dest: Path, entry: dict) -> Path:
     """The Linux detection engine, with its rules, in the layout ToolPack expects."""
-    payload = fetch(HAYABUSA_URL, timeout=600)
+    payload = fetch(entry, timeout=600)
     target = dest / "Hayabusa"
     if target.exists():
         shutil.rmtree(target)
@@ -109,6 +102,30 @@ def install_hayabusa(dest: Path) -> Path:
     return target
 
 
+def install_chainsaw(dest: Path, entries: dict) -> Path:
+    """Ship upstream's Linux executable, native EVTX rules, licence and corresponding source."""
+    target = dest / "Chainsaw"
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(fetch(entries["Chainsaw"], timeout=600))) as archive:
+        files = {
+            "chainsaw/chainsaw_x86_64-unknown-linux-gnu": "chainsaw",
+            "chainsaw/LICENCE": "LICENCE",
+        }
+        for path in archive.namelist():
+            if path.startswith("chainsaw/rules/evtx/") and path.endswith((".yml", ".yaml")):
+                files[path] = path.removeprefix("chainsaw/")
+        for source, name in files.items():
+            output = target / name
+            if not output.resolve().is_relative_to(target.resolve()):
+                raise ValueError("Invalid archive member")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(source) as incoming, output.open("wb") as stream:
+                shutil.copyfileobj(incoming, stream)
+    (target / "chainsaw").chmod(0o755)
+    (target / "source.tar.gz").write_bytes(fetch(entries["Chainsaw source"], timeout=600))
+    return target
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", type=Path, required=True)
@@ -117,16 +134,20 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--hayabusa", action="store_true", help="also fetch the Hayabusa Linux build and its rules"
     )
+    parser.add_argument(
+        "--chainsaw", action="store_true", help="include Chainsaw and its native EVTX rules"
+    )
     args = parser.parse_args(argv)
+    entries = json.loads(args.manifest.read_text(encoding="utf-8"))["linux_distribution"]
 
     args.dest.mkdir(parents=True, exist_ok=True)
     for tool in args.tools:
-        target = install(tool, args.dest)
+        target = install(tool, args.dest, entries[tool])
         print(f"{tool}: {len(list(target.glob('*')))} file(s) in {target}", flush=True)
 
     batch = args.dest / "RECmd" / "BatchExamples"
     batch.mkdir(parents=True, exist_ok=True)
-    (batch / "Kroll_Batch.reb").write_bytes(fetch(RECMD_BATCH))
+    (batch / "Kroll_Batch.reb").write_bytes(fetch(entries["Kroll_Batch.reb"]))
     print(f"RECmd batch: {(batch / 'Kroll_Batch.reb').stat().st_size} bytes", flush=True)
 
     missing = [tool for tool in args.tools if not (args.dest / tool / f"{tool}.dll").is_file()]
@@ -134,11 +155,14 @@ def main(argv=None) -> int:
         raise SystemExit("incomplete pack, dll missing for: " + ", ".join(missing))
 
     if args.hayabusa:
-        target = install_hayabusa(args.dest)
+        target = install_hayabusa(args.dest, entries["Hayabusa"])
         print(
             f"Hayabusa: {target} ({len(list((target / 'rules').rglob('*.yml')))} rule file(s))",
             flush=True,
         )
+
+    if args.chainsaw:
+        print(f"Chainsaw: {install_chainsaw(args.dest, entries)}", flush=True)
 
     if args.manifest.is_file():
         shutil.copyfile(args.manifest, args.dest / "manifest.json")

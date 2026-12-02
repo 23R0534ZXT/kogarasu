@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from fireblade.web import english, erasure_jobs, report_drafts
+from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
 
@@ -89,6 +90,8 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
     of files that lost their path on the way.
     """
     evidence = folder / "evidence"
+    if evidence.is_symlink() or not evidence.resolve().is_relative_to(folder.resolve()):
+        raise HTTPException(status_code=400, detail="Invalid evidence directory.")
     evidence.mkdir(parents=True, exist_ok=True)
     raw = Path(relative.replace("\\", "/")).parts if relative else ()
     if any(part == ".." for part in raw):
@@ -214,6 +217,8 @@ def create_app(
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
     )
+
+    app.add_middleware(BrowserOrigin)
 
     @app.exception_handler(ServiceError)
     async def _service_error(_request, exc: ServiceError):
@@ -1478,6 +1483,13 @@ def create_app(
         try:
             return library.rules_inventory(changed_only=changed)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/rules", status_code=201)
+    def create_rule(payload: dict):
+        try:
+            return library.create_detection_rule(payload.get("name", ""), payload.get("text", ""))
+        except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/rules/{name}")

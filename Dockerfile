@@ -38,19 +38,19 @@ RUN pip install --no-cache-dir -r requirements-core.txt
 COPY --from=mcr.microsoft.com/dotnet/runtime:10.0 /usr/share/dotnet /usr/share/dotnet
 RUN ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet
 
+# One folder per tool, plus the RECmd batch and the toolchain manifest.
+COPY config/forensic-toolchain.json ./config/forensic-toolchain.json
+COPY scripts/fetch_readers.py ./scripts/fetch_readers.py
+RUN python scripts/fetch_readers.py --dest /opt/fireblade/tools \
+        --manifest config/forensic-toolchain.json --hayabusa --chainsaw
+COPY --from=shellbags /out/Shellbags /opt/fireblade/tools/Shellbags
+
 COPY pyproject.toml README.md ./
 # Only what the service imports. plugin_host (129 MB) and ui (Qt) stay out.
 COPY src/fireblade/__init__.py ./src/fireblade/
 COPY src/fireblade/core ./src/fireblade/core
 COPY src/fireblade/runtime ./src/fireblade/runtime
 COPY src/fireblade/web ./src/fireblade/web
-
-# One folder per tool, plus the RECmd batch and the toolchain manifest.
-COPY config/forensic-toolchain.json ./config/forensic-toolchain.json
-COPY scripts/fetch_readers.py ./scripts/fetch_readers.py
-RUN python scripts/fetch_readers.py --dest /opt/fireblade/tools \
-        --manifest config/forensic-toolchain.json --hayabusa
-COPY --from=shellbags /out/Shellbags /opt/fireblade/tools/Shellbags
 
 RUN useradd --create-home --uid 10001 fireblade \
     && mkdir -p /data/cases \
@@ -60,8 +60,7 @@ RUN useradd --create-home --uid 10001 fireblade \
 RUN chmod -R a+rX /app/src
 # The pack is downloaded as root: the service reads it as the fireblade user, and a
 # dll it cannot stat is a reader it reports missing.
-RUN chown -R fireblade:fireblade /opt/fireblade/tools \
-    && chmod -R a+rX /opt/fireblade/tools
+RUN chmod -R a+rX,go-w /opt/fireblade/tools
 
 # A cases folder mounted from the host arrives owned by whoever created it — usually
 # root — and a case could not be created there. The entrypoint hands it to the service's

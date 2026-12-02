@@ -1992,14 +1992,14 @@ function currentDisplay() {
   };
 }
 
-async function loadLayout(signal) {
+async function loadLayout(signal, fetched) {
   if (!state.openCase) return;
   const { id } = state.openCase;
   const analysis = state.analysis;
   try {
     const path = `/api/cases/${id}/analyses/${analysis}/display`;
     const stored = pendingLayouts.get(path)?.display
-      || (signal ? await apiAbortable(path, signal) : await api(path));
+      || fetched || (signal ? await apiAbortable(path, signal) : await api(path));
     if (signal?.aborted || state.openCase?.id !== id || state.analysis !== analysis) return;
     const payload = familyDisplay(stored);
     state.widths = payload.widths || {};
@@ -4670,11 +4670,14 @@ async function runCoverage() {
 
 /* ---------- detection rules ---------- */
 
-const rulesState = { rules: [], selected: null, filter: "" };
+const rulesState = { rules: [], selected: null, creating: false, filter: "", read: 0 };
 const RULES_SHOWN = 400;   // 5 000 rules in a table is a scrollbar, not a list
 
 async function openDetectionRules() {
+  rulesState.read++;
+  rulesState.creating = false;
   rulesState.selected = null;
+  $("detrules-filename-row").hidden = true;
   $("detrules-text").value = "";
   $("detrules-name").textContent = "No rule selected";
   for (const id of ["detrules-toggle", "detrules-reset", "detrules-save"]) $(id).disabled = true;
@@ -4709,7 +4712,7 @@ function renderRules() {
         class="${rulesState.selected === rule.name ? "sel" : ""}">
         <td title="${escapeHtml(rule.name)}">${escapeHtml(rule.title || rule.name)}</td>
         <td>${escapeHtml(rule.level || "")}</td>
-        <td>${escapeHtml(rule.source === "user" ? "edited" : "pack")}</td>
+        <td>${escapeHtml(rule.custom ? "custom" : rule.source === "user" ? "edited" : "pack")}</td>
         <td>${rule.enabled ? "✔" : "✖"}</td></tr>`).join("")
     : '<tr><td colspan="4" class="cellnull">No rule matches this filter.</td></tr>';
   $("detrules-summary").textContent = `${matching.length} of ${rulesState.total} rule(s), `
@@ -4722,12 +4725,17 @@ function renderRules() {
 }
 
 async function selectDetectionRule(name) {
+  const read = ++rulesState.read;
   try {
     const payload = await api(`/api/rules/${encodeURIComponent(name)}`);
+    if (read !== rulesState.read) return;
+    rulesState.creating = false;
+    $("detrules-filename-row").hidden = true;
     rulesState.selected = payload.name;
     $("detrules-name").textContent = payload.name;
     $("detrules-text").value = payload.text;
     const rule = rulesState.rules.find((item) => item.name === payload.name);
+    $("detrules-reset").textContent = rule?.custom ? "Delete custom rule" : "Reset to the pack";
     $("detrules-toggle").textContent = rule && rule.enabled === false ? "Enable" : "Disable";
     for (const id of ["detrules-toggle", "detrules-reset", "detrules-save"]) $(id).disabled = false;
     $("detrules-rows").querySelectorAll("tr[data-rule]").forEach((row) =>
@@ -4737,9 +4745,35 @@ async function selectDetectionRule(name) {
   }
 }
 
+function newDetectionRule() {
+  rulesState.read++;
+  rulesState.creating = true;
+  rulesState.selected = null;
+  $("detrules-name").textContent = "New custom rule";
+  $("detrules-filename-row").hidden = false;
+  $("detrules-filename").value = "";
+  $("detrules-save").disabled = false;
+  $("detrules-reset").disabled = $("detrules-toggle").disabled = true;
+  const uuid = crypto.randomUUID ? crypto.randomUUID() : null;
+  $("detrules-text").value = ["title: Local service installation", ...(uuid ? ["id: " + uuid] : []),
+    "status: test", "level: informational", "logsource:", "  product: windows", "  service: system",
+    "detection:", "  selection:", "    EventID: 7045", "  condition: selection", ""].join("\n");
+  $("detrules-note").textContent = "Name the file and edit the YAML. Enabled rules are included in the next Hayabusa run.";
+  $("detrules-filename").focus();
+}
+
 async function saveDetectionRule() {
-  if (!rulesState.selected) return;
+  if (!rulesState.selected && !rulesState.creating) return;
   try {
+    if (rulesState.creating) {
+      const result = await apiPost("/api/rules", { name: $("detrules-filename").value.trim(),
+        text: $("detrules-text").value });
+      $("detrules-filter").value = rulesState.filter = result.name;
+      await loadDetectionRules();
+      await selectDetectionRule(result.name);
+      $("detrules-note").textContent = "Custom rule created and enabled for the next Hayabusa run.";
+      return;
+    }
     await apiPut(`/api/rules/${encodeURIComponent(rulesState.selected)}`,
       { text: $("detrules-text").value });
     $("detrules-note").textContent = "Saved beside the tool pack: the next detection uses this version.";
@@ -4754,7 +4788,14 @@ async function saveDetectionRule() {
 async function resetDetectionRule() {
   if (!rulesState.selected) return;
   try {
+    const custom = rulesState.rules.find(rule => rule.name === rulesState.selected)?.custom;
+    if (custom && !window.confirm("Delete this custom detection rule?")) return;
     await apiPost(`/api/rules/${encodeURIComponent(rulesState.selected)}/reset`, {});
+    if (custom) {
+      await openDetectionRules();
+      $("detrules-note").textContent = "Custom rule deleted.";
+      return;
+    }
     await loadDetectionRules();
     await selectDetectionRule(rulesState.selected);
     say("Rule reset to the pack's version");
@@ -5068,26 +5109,33 @@ async function loadRuleValues() {
   }
 }
 
-async function loadRules() {
-  if (!state.openCase) return;
-  try {
-    const payload = await api(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/rules`);
-    rulesCache = payload.rules || [];
-    renderGrid();
-    renderRulesList();  // the list follows the grid at once, not after the shared rules are read
-  } catch (_) {
-    rulesCache = [];
-  }
-  await loadGlobalRules();
+async function loadRules(signal) {
+  const path = activeAnalysisPath();
+  if (!path) return;
+  await Promise.all([
+    (async () => {
+      try {
+        const payload = await apiAbortable(path + "/rules", signal);
+        if (signal?.aborted || activeAnalysisPath() !== path) return;
+        rulesCache = payload.rules || [];
+        renderRulesList();
+      } catch (_) {
+        if (!signal?.aborted && activeAnalysisPath() === path) rulesCache = [];
+      }
+    })(),
+    loadGlobalRules(signal),
+  ]);
 }
 
-async function loadGlobalRules() {
-  if (!state.openCase) return;
+async function loadGlobalRules(signal) {
+  const path = activeAnalysisPath();
+  if (!path) return;
   try {
-    globalRules = await api(
-      `/api/global-rules?identifier=${encodeURIComponent(state.openCase.id)}&index=${state.analysis}`);
+    const payload = await apiAbortable(
+      `/api/global-rules?identifier=${encodeURIComponent(state.openCase.id)}&index=${state.analysis}`, signal);
+    if (!signal?.aborted && activeAnalysisPath() === path) globalRules = payload;
   } catch (_) {
-    globalRules = null;
+    if (!signal?.aborted && activeAnalysisPath() === path) globalRules = null;
   }
 }
 
@@ -7648,7 +7696,13 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
   const controller = new AbortController();
   rowsRequest = controller;
   try {
-    const payload = await readGridPage(controller.signal, locate, viewport?.offset);
+    const path = activeAnalysisPath();
+    const [payload, marks, display] = await Promise.all([
+      readGridPage(controller.signal, locate, viewport?.offset),
+      viewport ? null : apiAbortable(path + "/bookmarks", controller.signal),
+      viewport ? null : pendingLayouts.get(path + "/display")?.display
+        || apiAbortable(path + "/display", controller.signal).catch(() => ({})),
+    ]);
     if (controller.signal.aborted) return false;
     if (locate) {
       state.path = payload.path;
@@ -7661,10 +7715,7 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       payload.projection.forEach((column, position) => { row[column] = values[position]; });
       return row;
     }) : payload.rows;
-    // Keep the old DOM and its row data together while notes for the new
-    // window load. The analyst can still scroll or select the old window.
-    const notes = viewport ? await readCellNotes(rows) : null;
-    if (controller.signal.aborted) return false;
+    state.cellNotes = new Map(Object.entries(payload.cell_notes || {}));
     const previousWindow = viewport && gridWindowGeometry();
     const anchorTop = previousWindow ? previousWindow.rowTop(previousWindow.firstVisible) : null;
     state.columns = payload.columns;
@@ -7678,7 +7729,6 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
     state.styles = payload.styles || {};
     state.ruleSet = payload.rule_set || [];
     if (viewport) {
-      state.cellNotes = notes;
       const visibleIds = new Set(rows.map(row => String(row[0])));
       state.selection = new Set([...state.selection].filter(id => visibleIds.has(id)));
       if (!visibleIds.has(String(state.anchor))) state.anchor = null;
@@ -7693,15 +7743,13 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       }
       return true;
     }
-    await loadBookmarks(controller.signal);
-    if (controller.signal.aborted) return false;
-    await loadCellNotes();
-    if (controller.signal.aborted) return false;
-    await loadRules();
-    if (controller.signal.aborted) return false;
-    await loadLayout(controller.signal);
+    state.bookmarks = new Map(marks.bookmarks.map(item => [String(item.row_id), item.note]));
+    await loadLayout(controller.signal, display);
     if (controller.signal.aborted) return false;
     renderPaneTabs();
+    // Row paint uses the rules returned with the page. Editor metadata can finish afterwards.
+    await loadRules(controller.signal);
+    if (controller.signal.aborted) return false;
     const analysis = currentAnalysis();
     if (analysis?.path) rememberInvestigationAnalysis(analysis.path);
     return true;
@@ -7719,13 +7767,6 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
         scrollReviewRows();
       }
     }
-  }
-}
-
-async function loadBookmarks(signal) {
-  const payload = await apiAbortable(`${activeAnalysisPath()}/bookmarks`, signal);
-  if (!signal.aborted) {
-    state.bookmarks = new Map(payload.bookmarks.map(item => [String(item.row_id), item.note]));
   }
 }
 
@@ -8993,6 +9034,7 @@ function wire() {
   wireReportDrafts();
   alertEvidence.wire();
   wireDialogAccessibility();
+  keyboardShortcuts.wire();
   window.addEventListener("resize", syncArtifacts);
   document.querySelectorAll("[data-menu]").forEach((node) => {
     if (!node.matches("button")) {
@@ -9710,6 +9752,16 @@ function wire() {
   $("ioc-history").addEventListener("focus", loadHuntHistory);
   $("derived-operation").addEventListener("change", derivedOperationChanged);
   $("hayabusa-run").addEventListener("click", runHayabusa);
+  $("chainsaw-run").addEventListener("click", async () => {
+    const id = state.openCase?.id;
+    if (!id) { say("Open a case first", true); return; }
+    try {
+      const result = await runTask("chainsaw", {}, "Chainsaw", id);
+      if (!result || state.openCase?.id !== id) return;
+      await openCase(id, result.analysis);
+      commandResult(`Chainsaw · ${result.rows} match(es) in ${result.files} verified event log(s)`);
+    } catch (error) { say(error.message, true); }
+  });
   $("detrules-open").addEventListener("click", openDetectionRules);
   $("detrules-reload").addEventListener("click", loadDetectionRules);
   $("detrules-changed").addEventListener("change", loadDetectionRules);
@@ -9717,6 +9769,7 @@ function wire() {
     rulesState.filter = event.target.value;
     renderRules();
   });
+  $("detrules-new").addEventListener("click", newDetectionRule);
   $("detrules-save").addEventListener("click", saveDetectionRule);
   $("detrules-reset").addEventListener("click", resetDetectionRule);
   $("detrules-toggle").addEventListener("click", toggleDetectionRule);
@@ -9899,26 +9952,16 @@ function wire() {
     if (event.target.id === "about-modal") closeModals();
   });
 
-  // The shortcuts announced next to the commands, and no others.
-  // Only combinations a page may own are used; the browser keeps Ctrl+R, Ctrl+L, Ctrl+Tab...
-  const SHORTCUTS = [
-    { key: "o", act: "import-file" },
-    { key: "i", shift: true, act: "import-folder" },
-    { key: "s", act: "case-save" },
-    { key: "e", shift: true, act: "export-csv" },
-    { key: "f", act: "global-search" },
-    { key: "k", act: "palette" },
-    { key: "b", alt: true, act: "mark-selection" },
-  ];
   document.addEventListener("keydown", (event) => {
     const command = event.ctrlKey || event.metaKey;
+    const shortcut = keyboardShortcuts.match(event);
     if (command) {
       const key = event.key.toLowerCase();
       const onTimeline = !document.querySelector(".modal.show") &&
         (event.target.closest?.("#timeline-view") || ($("tab-timeline").classList.contains("active") &&
           !event.target.closest?.("#analysis-view")));
       const editing = event.target.closest?.("input, textarea, select, [contenteditable]");
-      if (onTimeline && !editing && !event.shiftKey && key === "b" && event.altKey) {
+      if (onTimeline && !editing && shortcut === "mark-selection") {
         event.preventDefault();
         const record = selectedTimelineEvidence();
         if (record && !record.bookmarked) writeTimelineBookmark(record, "", "mark", "bookmarked");
@@ -9939,13 +9982,6 @@ function wire() {
         if (key === "m") expandEveryGroup(); else collapseEveryGroup();
         return;
       }
-      const shortcut = SHORTCUTS.find((item) => item.key === event.key.toLowerCase()
-        && !!item.shift === event.shiftKey && !!item.alt === event.altKey);
-      if (shortcut) {
-        event.preventDefault();
-        act(shortcut.act).catch((error) => say(error.message, true));
-        return;
-      }
       // Ctrl+C copies the selected rows, unless the analyst is copying text they selected.
       if (event.key.toLowerCase() === "c" && !event.shiftKey && !event.altKey
           && !(window.getSelection && String(window.getSelection())) && !/^(INPUT|TEXTAREA|SELECT)$/.test(
@@ -9954,6 +9990,12 @@ function wire() {
         act("copy-row").catch((error) => say(error.message, true));
         return;
       }
+    }
+    if (shortcut) {
+      event.preventDefault();
+      if (shortcut.startsWith("view:")) showTab(shortcut.slice(5));
+      else act(shortcut).catch((error) => say(error.message, true));
+      return;
     }
     if (event.key === "F5") { event.preventDefault(); loadCases(); }
     if (event.key === "Escape") {
@@ -10411,6 +10453,7 @@ async function act(name, node) {
     case "summaries": openSummaries(); break;
     case "sort-priority": openSortPriority(); break;
     case "palette": openPalette(); break;
+    case "shortcuts": keyboardShortcuts.open(); break;
     case "messages": openMessages(); break;
     case "open-analyses": await openAnalysesDialog(); break;
     case "tracking-open": closeModals(); showTab("actions"); showWorkspaceSub("tracking"); break;

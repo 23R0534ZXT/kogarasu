@@ -47,3 +47,11 @@ celle des fichiers propres à Fireblade. Les versions sont
 épinglées dans requirements/runtime.txt. Les notices des distributions installées
 sont collectées par scripts/windows/bundle.py et intégrées au menu Aide → Licences.
 Sources : https://github.com/fox-it/dissect.target et https://github.com/fox-it.
+
+### Chainsaw in the Host image
+
+The separate Chainsaw 2.18.1 command and its native Windows event rules are distributed
+under GPL-3.0. The image includes the upstream licence and corresponding source at
+`/opt/fireblade/tools/Chainsaw/LICENCE` and `/opt/fireblade/tools/Chainsaw/source.tar.gz`.
+The release manifest records SHA-256 digests of both upstream distributions.
+[Upstream source](https://github.com/WithSecureOpenSource/chainsaw/tree/a9501263afe05c6ecc7bb9d04e492f9492dfadb4)

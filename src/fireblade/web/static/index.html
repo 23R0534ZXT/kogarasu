@@ -92,7 +92,6 @@
       <div class="item" data-act="messages">Messages…</div>
       <div class="item" data-act="preferences">Preferences…</div>
       <div class="sep"></div>
-      <div class="item" data-act="palette">Commands…<span class="key">Ctrl+K</span></div>
       <div class="item" data-act="next-tab">Next analysis</div>
       <div class="item" data-act="previous-tab">Previous analysis</div>
       <div class="item" data-act="display-settings">Workspace…</div>
@@ -139,6 +138,9 @@
     </div>
 
     <div class="menu" data-for="help">
+      <div class="item" data-act="palette">Commands…<span class="key">Ctrl+K</span></div>
+      <div class="item" data-act="shortcuts">Keyboard shortcuts…</div>
+      <div class="sep"></div>
       <div class="item" data-act="help-coverage">Collection coverage and diagnostics</div>
       <div class="item" data-act="help-ioc">IOC hunting</div>
       <div class="item" data-act="help-timeline">Timeline, backups and reports</div>
@@ -376,6 +378,7 @@
             <option value="critical">critical</option>
           </select>
           <button class="btn" id="hayabusa-run">Run the detection</button>
+          <button class="btn" id="chainsaw-run" title="Check verified EVTX logs with Chainsaw and open its results in Analyses">Run Chainsaw</button>
           <button class="btn" id="detrules-open" title="Enable, disable or edit the detection rules">Detection rules…</button>
           <div class="info" id="hayabusa-summary">No detection run yet.</div>
           <div class="note" style="margin-left:auto">The detection runs locally, in this container: nothing leaves the machine.</div>
@@ -1424,6 +1427,26 @@
   </div>
 </div>
 
+<div class="modal" id="shortcuts-modal">
+  <div class="dialog" style="--dialog-width:520px">
+    <h3>Keyboard shortcuts</h3>
+    <div class="body">
+      <label for="shortcut-command">Command to bind</label>
+      <select class="select" id="shortcut-command"></select>
+      <label for="shortcut-keys">Key combination</label>
+      <input class="search" id="shortcut-keys" readonly placeholder="Press Ctrl or Alt with a letter or number">
+      <span class="note">On macOS, Command also works as Ctrl. Shortcuts are saved in this browser.</span>
+      <div id="shortcut-feedback" role="status" aria-live="polite"></div>
+    </div>
+    <div class="foot">
+      <button class="btn" id="shortcut-default">Use default</button>
+      <button class="btn" id="shortcut-clear">Clear shortcut</button>
+      <button class="btn pri" id="shortcut-save">Save shortcut</button>
+      <button class="btn" data-act="settings-close">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="messages-modal">
   <div class="dialog" style="--dialog-width:640px">
     <h3>Messages</h3>
@@ -1583,6 +1606,7 @@
           <input class="search" id="detrules-filter" placeholder="Filter by name or title…">
           <label><input type="checkbox" id="detrules-changed"> Changed only</label>
           <button class="btn" id="detrules-reload">Reload</button>
+          <button class="btn pri" id="detrules-new">New rule</button>
         </div>
         <div class="gridwrap" style="flex:1;min-height:260px">
           <div class="gridbody">
@@ -1602,6 +1626,10 @@
           <button class="btn" id="detrules-toggle" disabled>Disable</button>
           <button class="btn" id="detrules-reset" disabled>Reset to the pack</button>
           <button class="btn" id="detrules-save" disabled>Save</button>
+        </div>
+        <div class="row" id="detrules-filename-row" hidden>
+          <label for="detrules-filename">Rule file name</label>
+          <input class="search" id="detrules-filename" maxlength="86" placeholder="local-service.yml">
         </div>
         <textarea id="detrules-text" aria-label="Detection rule source" spellcheck="false"
           style="flex:1;min-height:320px;font-family:ui-monospace,Consolas,monospace;font-size:11px"></textarea>
@@ -2505,6 +2533,7 @@
 
 <script src="static/erasure.js"></script>
 <script src="static/export-templates.js"></script>
+<script src="static/shortcuts.js"></script>
 <script src="static/app.js"></script>
 <script src="static/graph-correlations.js"></script>
 <script src="static/process-lineage.js"></script>

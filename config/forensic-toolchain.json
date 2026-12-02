@@ -140,5 +140,92 @@
   "evtx_fixture": {
     "url": "https://raw.githubusercontent.com/Yamato-Security/hayabusa-sample-evtx/0845333ecb4afcf64c55c6e10946383f168f308c/DeepBlueCLI/disablestop-eventlog.evtx",
     "sha256": "7645e96c6d778f96d60ce2a6f209cc4202385c9d87cc077139921270a8e9bb23"
+  },
+  "linux_distribution": {
+    "EvtxECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/EvtxECmd.zip",
+      "sha256": "3a631f5466b5e9d8c4a75c1f967dd9429fd7b4e935bc6c3bdef3ba58b0fc9d20",
+      "bytes": 3452008
+    },
+    "AmcacheParser": {
+      "url": "https://download.ericzimmermanstools.com/net10/AmcacheParser.zip",
+      "sha256": "4ef9cbc349f86d9e7931bf009d9095f9fc369b00acdc87b5b8df32133fd79c8f",
+      "bytes": 5203804
+    },
+    "AppCompatCacheParser": {
+      "url": "https://download.ericzimmermanstools.com/net10/AppCompatCacheParser.zip",
+      "sha256": "edd05745d3cb42d628a90ed6c04e2cfdf60df4fbf4ed749c07e6dc7039e647e1",
+      "bytes": 2312524
+    },
+    "PECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/PECmd.zip",
+      "sha256": "d5a7c0bfb45c854076829bbb11ad73eb68cf977328ffad64b833aeacdcec50ea",
+      "bytes": 2387448
+    },
+    "MFTECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/MFTECmd.zip",
+      "sha256": "71449ed16c9c5c048a64f77f53535056fdfa660077be34b1305cce0c58a278c7",
+      "bytes": 2508149
+    },
+    "RECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/RECmd.zip",
+      "sha256": "415d9aa9256d57ac5fa227e4e36f9f71fc674f7fbfadc5ce42c896bbd9c2d631",
+      "bytes": 4840869
+    },
+    "LECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/LECmd.zip",
+      "sha256": "629efb8851444e1f027cf50fb4267adb58152d0ca0cef34f35d2a14fa078df92",
+      "bytes": 2697509
+    },
+    "JLECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/JLECmd.zip",
+      "sha256": "cb36bda2bb2a254b2b886c4a31dfa481fec20ae41a68a5744a9522dedaef54cd",
+      "bytes": 2648150
+    },
+    "SrumECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/SrumECmd.zip",
+      "sha256": "6ff9bbd99b29933eb37e06b6a74edd7f68cf4a8df49656d4c62792daed808d02",
+      "bytes": 2146540
+    },
+    "WxTCmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/WxTCmd.zip",
+      "sha256": "99084980339677b2dd393ea818c1d1eaf62cc8490fd423406e187fab2df5d124",
+      "bytes": 3905890
+    },
+    "RBCmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/RBCmd.zip",
+      "sha256": "556acae3b192bddc4b320245112d3fa1c06492e6e9b23d1391b80347bf26bac5",
+      "bytes": 1786849
+    },
+    "RecentFileCacheParser": {
+      "url": "https://download.ericzimmermanstools.com/net10/RecentFileCacheParser.zip",
+      "sha256": "cf21246d966852d6b4f168612c964540f07972d9f8781341c830087ef727ed95",
+      "bytes": 1693458
+    },
+    "SQLECmd": {
+      "url": "https://download.ericzimmermanstools.com/net10/SQLECmd.zip",
+      "sha256": "5268c883fdc98aefb461792607893280f17960ca6d07d6c229fb52f5f2534b1a",
+      "bytes": 8539442
+    },
+    "Kroll_Batch.reb": {
+      "url": "https://raw.githubusercontent.com/EricZimmerman/RECmd/8d1955910964209500b6f74f169e3e52554838d7/BatchExamples/Kroll_Batch.reb",
+      "sha256": "e535024e0b48998a8d9b0d2d909618cf83c89c7b6ec7d7d8eb0285dadb93b1d2",
+      "bytes": 131840
+    },
+    "Hayabusa": {
+      "url": "https://github.com/Yamato-Security/hayabusa/releases/download/v4.3.1/hayabusa-4.3.1-lin-x64-gnu.zip",
+      "sha256": "a4fbdae9b13a5fe0f3b3d98981dd18775f50e5402cf3dee3ba85d4ecd252370e",
+      "bytes": 48806738
+    },
+    "Chainsaw": {
+      "url": "https://github.com/WithSecureOpenSource/chainsaw/releases/download/v2.18.1/chainsaw_all_platforms%2Brules.zip",
+      "sha256": "d6626cef5f48e93f1b7f93b5e7eccdf39098c07bc1e555553f4e870bb6a4adf8",
+      "bytes": 40374244
+    },
+    "Chainsaw source": {
+      "url": "https://codeload.github.com/WithSecureOpenSource/chainsaw/tar.gz/a9501263afe05c6ecc7bb9d04e492f9492dfadb4",
+      "sha256": "f776aa9a2c311d8e31b45a44debfea45876a4f71785bd9be8db5e6d8ce971989",
+      "bytes": 16142067
+    }
   }
 }

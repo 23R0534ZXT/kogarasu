@@ -21,6 +21,7 @@ ARG DOCKER_CLI_VERSION=29.0.0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" -o /tmp/docker.tgz \
+    && echo "1695ef94a692a985f64a006f55119bdee4f3e263f916d79366e6e5e70cd46590  /tmp/docker.tgz" | sha256sum -c - \
     && tar -xzf /tmp/docker.tgz -C /tmp \
     && mv /tmp/docker/docker /usr/local/bin/docker \
     && rm -rf /tmp/docker /tmp/docker.tgz /var/lib/apt/lists/*
@@ -33,7 +34,7 @@ COPY pyproject.toml README.md ./
 COPY src/fireblade/__init__.py ./src/fireblade/
 COPY src/fireblade/core ./src/fireblade/core
 COPY src/fireblade/web/__init__.py ./src/fireblade/web/
-COPY src/fireblade/web/agency.py ./src/fireblade/web/
+COPY src/fireblade/web/agency.py src/fireblade/web/browser_origin.py ./src/fireblade/web/
 COPY src/fireblade/web/erasure_jobs.py ./src/fireblade/web/
 # What agency.py imports from the web package: the release check behind the update band, and the
 # door that words the destruction certificate in English. Missing, the driver does not start.

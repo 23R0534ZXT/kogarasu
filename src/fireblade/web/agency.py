@@ -38,6 +38,7 @@ from starlette.background import BackgroundTask
 from fireblade.core.case_destruction import destroy_case, outside_entries
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web import english, erasure_jobs
+from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.updates import HOST_IMAGE, Checker
 
 STATIC = Path(__file__).with_name("static")
@@ -291,11 +292,11 @@ def _chown_tree(root, uid, gid):
     for current, folders, names in os.walk(root):
         for name in [*folders, *names]:
             try:
-                os.chown(Path(current) / name, uid, gid)
+                os.chown(Path(current) / name, uid, gid, follow_symlinks=False)
             except OSError:
                 pass
     try:
-        os.chown(root, uid, gid)
+        os.chown(root, uid, gid, follow_symlinks=False)
     except OSError:
         pass
 
@@ -419,7 +420,7 @@ class Agency:
         # The case image's user: the volume it mounts has to belong to it.
         self.case_uid = case_uid
         self.case_gid = case_gid
-        self.docker = docker if isinstance(docker, Docker) else Docker(docker)
+        self.docker = docker if isinstance(docker, Docker) else Docker(docker or "docker")
         self.image = image
         self.network = network
         self.max_open = max(1, int(max_open))
@@ -779,6 +780,7 @@ def create_app(
             await client.aclose()
 
     app = FastAPI(title="Kogarasu Host driver", version=version or "0", lifespan=lifespan)
+    app.add_middleware(BrowserOrigin)
     app.state.agency = agency
     erasure_jobs.register(app, agency.destroy, driver=True)
     if STATIC.is_dir():
@@ -909,7 +911,9 @@ def create_app(
         except DockerError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         headers = [
-            (key, value) for key, value in request.headers.items() if key.lower() not in HOP_BY_HOP
+            (key, value)
+            for key, value in request.headers.items()
+            if key.lower() not in HOP_BY_HOP | {"origin", "cookie", "authorization", "referer"}
         ]
         target = f"{case.url}/{path}"
         try:

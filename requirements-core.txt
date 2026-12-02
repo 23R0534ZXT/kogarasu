@@ -5,7 +5,8 @@ duckdb>=1.4,<2
 pytz>=2024.1
 openpyxl>=3.1.5,<4
 python-docx>=1.2,<2
-pypdf==5.9.0
+pypdf==7.2.0
+PyYAML==6.0.4
 xlrd>=2.0.2,<3
 numpy>=2.3.5,<3
 idna==3.15
