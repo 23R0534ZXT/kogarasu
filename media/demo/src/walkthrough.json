@@ -1,0 +1,35 @@
+[
+  {"title":"The inventory run","shots":[
+    {"id":"opening","seconds":5,"caption":"Which program launched the inventory run on LAB-07?"}
+  ]},
+  {"title":"Set up the case","shots":[
+    {"id":"case","seconds":5,"caption":"Create a case and set the time zone used to display its events."},
+    {"id":"checklist","seconds":5,"caption":"Open the pinned checklist and review the Windows artifacts for this case."}
+  ]},
+  {"title":"Bring in the evidence","shots":[
+    {"id":"text","seconds":5,"caption":"Open the pipe-delimited shift notes and inspect their fields."},
+    {"id":"disk","seconds":5,"caption":"Supply the training disk’s recovery password to inspect its log read-only."},
+    {"id":"grid","seconds":5,"caption":"Open inventory.csv and locate the creation of inventory.exe."}
+  ]},
+  {"title":"Mark a lead","shots":[
+    {"id":"bookmark","seconds":5,"caption":"Bookmark the process row and keep the reason next to it."},
+    {"id":"indicator","seconds":5,"caption":"Save the destination address as an indicator linked to its source row."}
+  ]},
+  {"title":"Read the clock","shots":[
+    {"id":"timeline","seconds":5,"caption":"Place the workstation records in order on the case Timeline."},
+    {"id":"clock","seconds":5,"caption":"Read 10:14 in the Paris shift notes as 08:14 UTC."}
+  ]},
+  {"title":"Follow the evidence","shots":[
+    {"id":"lineage","seconds":6,"caption":"The parent process recorded for inventory.exe is collector.exe."},
+    {"id":"correlations","seconds":5,"caption":"Select a relationship to inspect the records that support it."},
+    {"id":"canvas","seconds":6,"caption":"Arrange the evidence on a case canvas and save the connection."}
+  ]},
+  {"title":"Hand off the finding","shots":[
+    {"id":"tracking","seconds":5,"caption":"Assign the clock check to an analyst and record its status."},
+    {"id":"draft","seconds":5,"caption":"Write the verified launch into the client report and save the draft."},
+    {"id":"export","seconds":5,"caption":"Export the reviewed draft as an HTML document."}
+  ]},
+  {"title":"Try the case","shots":[
+    {"id":"closing","seconds":5,"caption":"Import the two synthetic fixtures linked in the README and follow the same launch."}
+  ]}
+]

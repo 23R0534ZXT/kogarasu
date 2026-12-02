@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "studio": "remotion studio src/index.tsx --no-open",
-    "render": "remotion render src/index.tsx KogarasuDemo out/kogarasu-demo.mp4 --codec=h264 --crf=19"
+    "render": "node scripts/render-walkthrough.mjs",
+    "preview:gif": "node scripts/workflow-preview.mjs"
   },
   "dependencies": {
     "@fontsource/barlow-condensed": "5.2.8",

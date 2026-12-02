@@ -8,13 +8,16 @@ import '@fontsource/instrument-sans/latin-500.css';
 import '@fontsource/instrument-sans/latin-600.css';
 import './style.css';
 import {Roadmap} from './Roadmap';
+import {Walkthrough, WalkthroughPoster, walkthroughSeconds} from './Walkthrough';
 
 const Root = () => (
   <>
-    <Composition id="KogarasuDemo" component={FullGuide} width={1920} height={1080} fps={fps} durationInFrames={Math.round(fullDuration * fps)} />
+    <Composition id="KogarasuDemo" component={Walkthrough} width={1920} height={1080} fps={24} durationInFrames={walkthroughSeconds * 24} />
+    <Composition id="KogarasuReferenceGuide" component={FullGuide} width={1920} height={1080} fps={fps} durationInFrames={Math.round(fullDuration * fps)} />
     <Composition id="KogarasuHighlights" component={Demo} width={1920} height={1080} fps={fps} durationInFrames={Math.round(duration * fps)} />
     <Composition id="KogarasuGuideCards" component={GuideCards} width={1920} height={1080} fps={fps} durationInFrames={Math.round(cardDuration * fps)} />
-    <Still id="KogarasuPoster" component={Poster} width={1600} height={750} />
+    <Still id="KogarasuPoster" component={WalkthroughPoster} width={1600} height={750} />
+    <Still id="KogarasuReferencePoster" component={Poster} width={1600} height={750} />
     <Still id="KogarasuRoadmap" component={Roadmap} width={1600} height={700} />
   </>
 );

@@ -1,0 +1,146 @@
+{
+  "case": {
+    "left": 47.868,
+    "top": 56.565,
+    "width": 13.656,
+    "height": 3.472
+  },
+  "checklist-before": {
+    "left": 0.65,
+    "top": 21.111,
+    "width": 83.165,
+    "height": 4.748
+  },
+  "checklist": {
+    "left": 1.373,
+    "top": 44.158,
+    "width": 81.72,
+    "height": 4.332
+  },
+  "text-before": {
+    "left": 73.932,
+    "top": 95.171,
+    "width": 4.228,
+    "height": 3.75
+  },
+  "text": {
+    "left": 72.471,
+    "top": 31.97,
+    "width": 8.237,
+    "height": 3.333
+  },
+  "disk-before": {
+    "left": 68.653,
+    "top": 12.5,
+    "width": 13.656,
+    "height": 3.472
+  },
+  "disk": {
+    "left": 18.425,
+    "top": 85.061,
+    "width": 81.214,
+    "height": 3.915
+  },
+  "grid": {
+    "left": 34.321,
+    "top": 34.748,
+    "width": 6.792,
+    "height": 3.333
+  },
+  "bookmark-before": {
+    "left": 2.926,
+    "top": 34.967,
+    "width": 7.587,
+    "height": 2.895
+  },
+  "bookmark": {
+    "left": 1.517,
+    "top": 50.836,
+    "width": 96.929,
+    "height": 6.402
+  },
+  "indicator-before": {
+    "left": 61.561,
+    "top": 65.421,
+    "width": 16.546,
+    "height": 3.75
+  },
+  "indicator": {
+    "left": 0.361,
+    "top": 27.5,
+    "width": 83.562,
+    "height": 3.333
+  },
+  "timeline": {
+    "left": 72.138,
+    "top": 93.483,
+    "width": 11.894,
+    "height": 2.617
+  },
+  "clock": {
+    "left": 36.344,
+    "top": 26.645,
+    "width": 46.243,
+    "height": 8.481
+  },
+  "lineage-before": {
+    "left": 3.179,
+    "top": 54.759,
+    "width": 20.893,
+    "height": 5.278
+  },
+  "lineage": {
+    "left": 74.277,
+    "top": 26.087,
+    "width": 7.073,
+    "height": 3.264
+  },
+  "correlations": {
+    "left": 65.185,
+    "top": 87.63,
+    "width": 9.061,
+    "height": 3.75
+  },
+  "canvas-before": {
+    "left": 63.566,
+    "top": 79.24,
+    "width": 19.527,
+    "height": 4.028
+  },
+  "canvas": {
+    "left": 36.633,
+    "top": 60.89,
+    "width": 11.416,
+    "height": 6.667
+  },
+  "tracking-before": {
+    "left": 28.625,
+    "top": 38.138,
+    "width": 11.561,
+    "height": 3.611
+  },
+  "tracking": {
+    "left": 0.361,
+    "top": 46.693,
+    "width": 83.562,
+    "height": 4.583
+  },
+  "draft-before": {
+    "left": 1.373,
+    "top": 61.725,
+    "width": 14.668,
+    "height": 4.193
+  },
+  "draft": {
+    "left": 33.092,
+    "top": 39.047,
+    "width": 49.422,
+    "height": 3.741
+  },
+  "export": {
+    "left": 29.813,
+    "top": 61.079,
+    "width": 18.666,
+    "height": 2.361
+  }
+}

@@ -1,0 +1,7 @@
+TimeCreated,Computer,Image,User,EventID,DestinationIp,TargetFilename,ParentImage,ProcessId,ParentProcessId,ProcessGuid,ParentProcessGuid,Provider
+2026-04-14T08:13:46Z,LAB-07,explorer.exe,LAB\casey,1,,,,880,,{00000000-0000-4000-8000-000000000001},,Microsoft-Windows-Sysmon
+2026-04-14T08:14:03Z,LAB-07,collector.exe,LAB\casey,1,,,explorer.exe,2412,880,{00000000-0000-4000-8000-000000000002},{00000000-0000-4000-8000-000000000001},Microsoft-Windows-Sysmon
+2026-04-14T08:14:18Z,LAB-07,inventory.exe,LAB\casey,1,,,collector.exe,3196,2412,{00000000-0000-4000-8000-000000000003},{00000000-0000-4000-8000-000000000002},Microsoft-Windows-Sysmon
+2026-04-14T08:14:27Z,LAB-07,inventory.exe,LAB\casey,11,,inventory.json,,3196,,{00000000-0000-4000-8000-000000000003},,Microsoft-Windows-Sysmon
+2026-04-14T08:14:49Z,LAB-07,inventory.exe,LAB\casey,3,192.0.2.24,,,3196,,{00000000-0000-4000-8000-000000000003},,Microsoft-Windows-Sysmon
+2026-04-14T08:15:12Z,LAB-07,inventory.exe,LAB\casey,5,,,,3196,,{00000000-0000-4000-8000-000000000003},,Microsoft-Windows-Sysmon
