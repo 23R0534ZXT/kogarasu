@@ -4,3 +4,5 @@ fastapi>=0.115,<1
 uvicorn[standard]>=0.32,<1
 httpx>=0.27,<1
 python-docx>=1.2,<2
+# Validate the selected case time zone against the same IANA database as Host.
+pytz==2026.6
