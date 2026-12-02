@@ -6266,6 +6266,7 @@ class Library:
         parsing_threads: int | None = None,
         *,
         image_id: str = "",
+        recovery_key: str = "",
     ) -> dict:
         """Walk a volume or an image the way the desktop's "Analyser un disque…" does.
 
@@ -6274,6 +6275,7 @@ class Library:
         other import, and the walk's own report (visited, extracted, errors) comes
         back with the job.
         """
+        from fireblade.core.disk_browser import recovery_password
         from fireblade.web.investigation import (
             IMAGE_EXTENSIONS,
             DiskError,
@@ -6285,6 +6287,7 @@ class Library:
         )
 
         folder = self.library.folder(identifier)
+        recovery_key = recovery_password(recovery_key)
         registered = None
         if image_id:
             if kind != "image":
@@ -6299,7 +6302,6 @@ class Library:
         image_source = Path(source).expanduser().resolve() if kind == "image" else None
         if image_source is not None:
             source = str(image_source)
-        recovery_key: str = "",
         can_register = (
             image_source is not None
             and image_source.suffix.casefold() in IMAGE_EXTENSIONS
@@ -6308,7 +6310,6 @@ class Library:
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         workspace = folder / "Disks" / (stamp + "-" + uuid.uuid4().hex[:8])
         job_id = uuid.uuid4().hex
-        from fireblade.core.disk_browser import recovery_password
         job = {
             "id": job_id,
             "status": "running",
@@ -6320,7 +6321,6 @@ class Library:
             "log": [],
             "kind": "disk",
             "collection": None,
-        recovery_key = recovery_password(recovery_key)
             "cancel": None,
         }
         with self._lock:
@@ -6364,6 +6364,7 @@ class Library:
                         settings=settings,
                         progress=progress,
                         source_kind=kind,
+                        recovery_key=recovery_key,
                     )
                     with self._lock:
                         job["collection"] = collection
@@ -6399,7 +6400,6 @@ class Library:
                     job["status"] = "complete"
                     job["message"] = "Disk analysis complete."
             except OperationCancelled:
-                        recovery_key=recovery_key,
                 with self._lock:
                     job["status"] = "cancelled"
                     job["message"] = "Disk analysis stopped: what was extracted stays in the case."
