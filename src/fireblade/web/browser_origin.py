@@ -6,6 +6,32 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 
 
+def matches_origin(origin, scheme, host):
+    """Compare browser and effective request origins, including default ports."""
+    if scheme not in ("http", "https") or not host:
+        return False
+    default_port = 443 if scheme == "https" else 80
+    try:
+        actual = urlsplit(origin)
+        expected = urlsplit(f"{scheme}://{host}")
+        if actual.scheme != scheme:
+            return False
+        for address in (actual, expected):
+            if (
+                not address.hostname
+                or address.username is not None
+                or address.path
+                or address.query
+                or address.fragment
+            ):
+                return False
+        actual_port = actual.port if actual.port is not None else default_port
+        expected_port = expected.port if expected.port is not None else default_port
+        return (actual.hostname, actual_port) == (expected.hostname, expected_port)
+    except ValueError:
+        return False
+
+
 class BrowserOrigin:
     def __init__(self, app):
         self.app = app
@@ -16,26 +42,11 @@ class BrowserOrigin:
         headers = Headers(scope=scope)
         if scope["method"] not in {"GET", "HEAD", "OPTIONS"}:
             origin = headers.get("origin")
-            same_origin = True
-            if origin is not None:
-                try:
-                    parsed = urlsplit(origin)
-                    port = parsed.port
-                    authority = parsed.netloc.lower()
-                    # Browsers omit default ports from Origin. Normalize an explicit Host port.
-                    host = headers.get("host", "").lower()
-                    default = ":443" if parsed.scheme == "https" else ":80"
-                    same_origin = (
-                        parsed.scheme in {"http", "https"}
-                        and parsed.username is None
-                        and not (parsed.path or parsed.query or parsed.fragment)
-                        and bool(parsed.hostname)
-                        and bool(host)
-                        and (authority == host or (port is None and authority + default == host))
-                    )
-                except ValueError:
-                    same_origin = False
-            if headers.get("sec-fetch-site") == "cross-site" or not same_origin:
+            # Uvicorn resolves the external scheme for trusted proxy peers in the ASGI scope.
+            if headers.get("sec-fetch-site") == "cross-site" or (
+                origin is not None
+                and not matches_origin(origin, scope["scheme"], headers.get("host"))
+            ):
                 reply = JSONResponse(
                     {"detail": "Open this command in the Kogarasu window."}, status_code=403
                 )
