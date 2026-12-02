@@ -17,6 +17,7 @@ Nothing is decoded that the file does not state, and the source is only ever rea
 import csv
 import hashlib
 import json
+import re
 import shutil
 import sqlite3
 import struct
@@ -30,6 +31,7 @@ from fireblade.core import textreader
 TEXT_BYTES = (
     4 * 1024 * 1024
 )  # a text file is read to here; the rest is counted, not dropped silently
+JSON_BYTES = 32 * 1024**2
 CELL = 32767
 
 INVENTORY_HEADER = [
@@ -244,6 +246,33 @@ def _sqlite_connection(source, output):
         yield connection
 
 
+def _json_text(source, compressed):
+    """Bound the in-memory JSON reader before asking LZ4 to allocate an output buffer."""
+    with source.open("rb") as stream:
+        if compressed:
+            import lz4.block
+
+            header = stream.read(12)
+            if len(header) != 12 or not header.startswith(b"mozLz40\0"):
+                raise ValueError("Invalid Firefox compressed JSON header.")
+            declared = int.from_bytes(header[8:12], "little")
+            if declared > JSON_BYTES:
+                raise ValueError("Firefox JSON exceeds the in-memory reader limit.")
+            # LZ4's maximum encoded block size includes overhead for incompressible data.
+            compressed_limit = declared + declared // 255 + 16
+            data = stream.read(compressed_limit + 1)
+            if len(data) > compressed_limit:
+                raise ValueError("Firefox JSON block exceeds its declared size limit.")
+            raw = lz4.block.decompress(data, uncompressed_size=declared)
+            if len(raw) != declared:
+                raise ValueError("Firefox JSON length differs from its declared size.")
+        else:
+            raw = stream.read(JSON_BYTES + 1)
+            if len(raw) > JSON_BYTES:
+                raise ValueError("JSON exceeds the in-memory reader limit.")
+    return _text(raw)
+
+
 def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None, encoding=None):
     """Read one file as what it is. Returns {"outputs": [{"csv", "rows", "table"}], "warnings"}."""
     source, output = Path(source), Path(output)
@@ -267,7 +296,10 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
                         f'SELECT * FROM "{table.replace(chr(34), chr(34) * 2)}"'
                     )
                     header = [item[0] for item in cursor.description]
-                    target = output / f"{number:03d}-{table}.csv"
+                    # The original identifier remains the table label. Only a portable
+                    # component may be used for a file in the case workspace.
+                    label = re.sub(r"[^a-zA-Z0-9_. -]", "_", table)[:100]
+                    target = output / f"{number:03d}-{label}.csv"
                     count = _write_rows(
                         target, header, ([_cell(value) for value in row] for row in cursor)
                     )
@@ -277,14 +309,7 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
                 if count:
                     outputs.append(dict(csv=str(target), rows=count, table=table))
     elif kind in ("mozlz4", "json"):
-        raw = source.read_bytes()
-        if kind == "mozlz4":
-            import lz4.block
-
-            raw = lz4.block.decompress(
-                raw[12:], uncompressed_size=struct.unpack_from("<I", raw, 8)[0]
-            )
-        text = _text(raw)
+        text = _json_text(source, kind == "mozlz4")
         try:
             documents = [json.loads(text)]
         except ValueError:
