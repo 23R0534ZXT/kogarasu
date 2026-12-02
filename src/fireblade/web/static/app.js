@@ -10149,6 +10149,7 @@ function wire() {
 }
 
 function closeModals() {
+  $("disk-recovery-key").value = "";
   if (askState.resolve) answerAsk(null);
   document.querySelectorAll(".modal").forEach((node) => node.classList.remove("show"));
   closeMenus();
@@ -10198,7 +10199,6 @@ function timelineChart() {
   const { start, end } = timelineRange(hist);
   const totals = new Map();
   for (const [sourceIndex, bucket, count] of hist.rows) {
-  $("disk-recovery-key").value = "";
     if (timelineState.hidden.has(sourceIndex) || bucket < start || bucket > end) continue;
     if (!totals.has(bucket)) totals.set(bucket, []);
     totals.get(bucket).push([sourceIndex, count]);
