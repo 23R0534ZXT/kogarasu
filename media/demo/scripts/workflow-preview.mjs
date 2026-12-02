@@ -3,12 +3,16 @@ import {fileURLToPath} from 'node:url';
 import chapters from '../src/walkthrough.json' with {type: 'json'};
 
 const demo = fileURLToPath(new URL('../', import.meta.url));
-const selected = new Set(['checklist', 'text', 'bookmark', 'clock', 'canvas', 'draft']);
+const selected = new Set(['text', 'checklist-evidence', 'bookmark', 'clock', 'canvas', 'draft']);
 const frames = [];
 let seconds = 0;
 for (const {shots} of chapters) {
   for (const shot of shots) {
-    if (selected.has(shot.id)) frames.push((seconds + shot.seconds - 1) * 24);
+    if (selected.has(shot.id)) {
+      // Show the evidence list while the candidate and its source-row control are visible.
+      const sample = shot.id === 'checklist-evidence' ? 2 : shot.seconds - 1;
+      frames.push((seconds + sample) * 24);
+    }
     seconds += shot.seconds;
   }
 }

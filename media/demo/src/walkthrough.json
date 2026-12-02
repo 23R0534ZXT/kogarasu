@@ -9,7 +9,8 @@
   {"title":"Bring in the evidence","shots":[
     {"id":"text","seconds":5,"caption":"Open the pipe-delimited shift notes and inspect their fields."},
     {"id":"disk","seconds":5,"caption":"Supply the training disk’s recovery password to inspect its log read-only."},
-    {"id":"grid","seconds":5,"caption":"Open inventory.csv and locate the creation of inventory.exe."}
+    {"id":"grid","seconds":5,"caption":"Import inventory.csv, then open Execution in the pinned checklist."},
+    {"id":"checklist-evidence","seconds":6,"caption":"Open the candidate event’s source row to verify the launch of inventory.exe."}
   ]},
   {"title":"Mark a lead","shots":[
     {"id":"bookmark","seconds":5,"caption":"Bookmark the process row and keep the reason next to it."},

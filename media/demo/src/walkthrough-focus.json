@@ -13,7 +13,7 @@
   },
   "checklist": {
     "left": 1.373,
-    "top": 44.158,
+    "top": 42.428,
     "width": 81.72,
     "height": 4.332
   },
@@ -41,7 +41,25 @@
     "width": 81.214,
     "height": 3.915
   },
+  "grid-before": {
+    "left": 34.321,
+    "top": 34.748,
+    "width": 6.792,
+    "height": 3.333
+  },
   "grid": {
+    "left": 27.387,
+    "top": 29.13,
+    "width": 5.49,
+    "height": 3.75
+  },
+  "checklist-evidence-before": {
+    "left": 24.35,
+    "top": 57.719,
+    "width": 51.301,
+    "height": 9.983
+  },
+  "checklist-evidence": {
     "left": 34.321,
     "top": 34.748,
     "width": 6.792,
@@ -57,7 +75,7 @@
     "left": 1.517,
     "top": 50.836,
     "width": 96.929,
-    "height": 6.402
+    "height": 4.683
   },
   "indicator-before": {
     "left": 61.561,
@@ -140,7 +158,7 @@
   "export": {
     "left": 29.813,
     "top": 61.079,
-    "width": 18.666,
+    "width": 18.896,
     "height": 2.361
   }
 }

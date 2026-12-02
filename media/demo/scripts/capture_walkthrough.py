@@ -1,5 +1,6 @@
 """Recreate the film's screen captures by operating a fresh local Kogarasu Host."""
 
+import argparse
 import json
 import os
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import httpx
@@ -21,6 +22,19 @@ NAME = "LAB-07 inventory review"
 ZONE = "Europe/Paris"
 NOTE = "Verify collector.exe as the launcher."
 FINDING = "The source record identifies collector.exe as the parent of inventory.exe on LAB-07."
+
+
+def wait_for_host(base, process=None):
+    with httpx.Client(timeout=2, trust_env=False) as client:
+        for _ in range(120):
+            if process and process.poll() is not None:
+                raise RuntimeError("The demo Host exited during startup")
+            try:
+                client.get(f"{base.rstrip('/')}/health").raise_for_status()
+                return
+            except httpx.TransportError:
+                time.sleep(0.15)
+    raise RuntimeError("The demo Host did not start")
 
 
 @contextmanager
@@ -48,17 +62,7 @@ def temporary_host(folder):
         env={**os.environ, "FIREBLADE_UPDATE_CHECK": "off"},
     )
     try:
-        with httpx.Client(timeout=2, trust_env=False) as client:
-            for _ in range(120):
-                if process.poll() is not None:
-                    raise RuntimeError("The demo Host exited during startup")
-                try:
-                    client.get(base + "/health").raise_for_status()
-                    break
-                except httpx.ConnectError:
-                    time.sleep(0.15)
-            else:
-                raise RuntimeError("The demo Host did not start")
+        wait_for_host(base, process)
         yield base
     finally:
         process.terminate()
@@ -151,7 +155,34 @@ def record_intake(page, capture):
     process = page.locator("#body tr[data-row='3'] [data-cell='2']")
     expect(process).to_have_text("inventory.exe", timeout=20000)
     process.click()
-    capture("grid", process)
+    capture("grid-before", process)
+
+
+def record_checklist_evidence(page, capture):
+    page.click("#tab-actions")
+    page.click('[data-sub="actions"]')
+    checklist = page.locator("#artifact-checklist")
+    checklist.locator("summary").click()
+    execution = button(checklist, "Execution")
+    capture("grid", execution)
+    execution.click()
+    dialog = page.get_by_role("dialog", name="Execution evidence")
+    candidates = dialog.get_by_role("region", name="Candidate artifact records")
+    event = (
+        candidates.get_by_role("article").filter(has_text="inventory.csv").filter(has_text="line 3")
+    )
+    expect(event).to_have_count(1)
+    expect(event).to_contain_text("inventory.exe")
+    source = button(event, "Open source row")
+    source.scroll_into_view_if_needed()
+    capture("checklist-evidence-before", event)
+    source.click()
+    expect(dialog).to_be_hidden()
+    expect(page.locator("#tab-analyses")).to_have_attribute("aria-selected", "true")
+    launch = page.locator("#body tr.sel[data-row='3']")
+    expect(launch.locator("[data-cell='2']")).to_have_text("inventory.exe")
+    expect(launch).to_contain_text("collector.exe")
+    capture("checklist-evidence", launch.locator("[data-cell='2']"))
 
 
 def record_marks(page, capture):
@@ -255,6 +286,9 @@ def record_graphs(page, capture):
 def record_handoff(page, capture):
     page.click("#tab-actions")
     page.click('[data-sub="actions"]')
+    open_checklist = page.locator("#artifact-checklist[open]")
+    if open_checklist.count():
+        open_checklist.locator("summary").click()
     title = "Confirm the LAB-07 collection time"
     page.fill("#action-title", title)
     page.click("#action-add")
@@ -348,11 +382,22 @@ def capture_film(base, destination, steps):
     return boxes
 
 
-def record_complete(repo=REPO):
+def record_complete(repo=REPO, host_url=None):
     with tempfile.TemporaryDirectory(prefix="kogarasu-demo-") as tmp:
         folder = Path(tmp)
-        shutil.copyfile(repo / "tests/fixtures/disks/bitlocker-fat.E01", folder / "lab-volume.E01")
-        with temporary_host(folder) as host:
+        if host_url:
+            wait_for_host(host_url)
+            response = httpx.get(f"{host_url.rstrip('/')}/api/cases", trust_env=False)
+            response.raise_for_status()
+            library = response.json()
+            if library["cases"] or library["errors"]:
+                raise ValueError("Record the demo in a fresh Host with an empty case library.")
+        else:
+            shutil.copyfile(
+                repo / "tests/fixtures/disks/bitlocker-fat.E01", folder / "lab-volume.E01"
+            )
+        host_context = nullcontext(host_url) if host_url else temporary_host(folder)
+        with host_context as host:
             bounds = capture_film(
                 host,
                 folder / "frames",
@@ -360,6 +405,7 @@ def record_complete(repo=REPO):
                     record_case,
                     record_checklist,
                     record_intake,
+                    record_checklist_evidence,
                     record_marks,
                     record_time,
                     record_graphs,
@@ -381,4 +427,8 @@ def record_complete(repo=REPO):
 
 
 if __name__ == "__main__":
-    record_complete()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--host-url", help="URL of an empty Host with the training disk at lab-volume.E01"
+    )
+    record_complete(host_url=parser.parse_args().host_url)

@@ -17,10 +17,11 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 ## Workflow preview
 
-Follow the inventory run on workstation `LAB-07` from intake to an edited client report, then try the case with the two synthetic source files.
-[Watch the 87-second walkthrough](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the MP4](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4) · [Workstation records](media/demo/fixtures/inventory.csv) · [Shift notes](media/demo/fixtures/shift-notes.txt)
+Open an Execution checklist candidate on `LAB-07`, trace `inventory.exe` to its recorded parent and write the finding into a client report. Use both synthetic source files to try the case.
 
-[![The 0.16.2 case walkthrough shows the checklist, shift notes, bookmark, source clock, graph and client report](docs/assets/host/kogarasu-workflow-preview.gif)](https://23r0534zxt.github.io/kogarasu/demo/)
+[Watch the 93-second walkthrough](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the MP4](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4) · [Workstation records](media/demo/fixtures/inventory.csv) · [Shift notes](media/demo/fixtures/shift-notes.txt)
+
+[![The 0.16.2 walkthrough follows shift notes, an Execution checklist candidate, a bookmark, the source clock, a graph and a client report](docs/assets/host/kogarasu-workflow-preview.gif)](https://23r0534zxt.github.io/kogarasu/demo/)
 
 ## Discord community
 
