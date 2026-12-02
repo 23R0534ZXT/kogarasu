@@ -26,7 +26,7 @@ def test_verified_chainsaw_result_is_a_separate_persistent_analysis(tmp_path, mo
         "sha256": hashlib.sha256(evidence.read_bytes()).hexdigest(),
         "tools": ["EvtxECmd"],
     }
-    collection = folder / "collections" / "import-training"
+    collection = folder / "collections" / "0000"  # portable archives number their collections
     collection.mkdir(parents=True)
     (collection / "collection.json").write_text(json.dumps({"files": [item]}))
 
@@ -59,6 +59,11 @@ def test_verified_chainsaw_result_is_a_separate_persistent_analysis(tmp_path, mo
         assert row["Source file"] == str(evidence)
         assert "Training rule" in (folder / result["run"] / "results.jsonl").read_text()
         assert not (folder / result["run"] / "inputs").exists()
+        import zipfile
+
+        exported = library.export_package(identifier)
+        with zipfile.ZipFile(library.root / "exports" / exported["name"]) as archive:
+            assert any(name.endswith("/results.jsonl") for name in archive.namelist())
         evidence.write_bytes(evidence.read_bytes() + b"changed")
         with pytest.raises(ValueError, match="changed"):
             library.run_chainsaw(identifier)

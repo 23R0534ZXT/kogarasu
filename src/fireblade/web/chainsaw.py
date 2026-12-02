@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fireblade.core.collection import check_cancel, execute
 from fireblade.core.engine import Case
+from fireblade.core.layout import write_json
 from fireblade.core.models import AnalysisSnapshot, View
 from fireblade.core.sessions import write_session
 
@@ -41,7 +42,9 @@ def available(root):
 def verified_inputs(case_folder, inputs, progress):
     origins = {}
     seen = set()
-    for report in sorted((case_folder / "collections").glob("import-*/collection.json")):
+    for report in sorted((case_folder / "collections").glob("*/collection.json")):
+        if report.is_symlink() or report.parent.is_symlink() or report.parent.parent.is_symlink():
+            continue
         for record in json.loads(report.read_bytes()).get("files", []):
             if "EvtxECmd" not in (record.get("tools") or []) or not record.get("sha256"):
                 continue
@@ -140,7 +143,7 @@ def run(library, identifier, progress=None):
             shutil.rmtree(inputs, ignore_errors=True)
         csv_path = run_dir / "Chainsaw findings.csv"
         count = result_table(raw, csv_path, origins)
-        database = run_dir / "findings.duckdb"
+        database = run_dir / "findings.timeline"
         case = Case(database)
         try:
             case.import_csv(csv_path, provenance={"label": "Chainsaw findings"})
@@ -158,6 +161,26 @@ def run(library, identifier, progress=None):
                 )
             ],
             0,
+        )
+        # Collection packages retain the native JSONL, including the result-line citations.
+        sources = [entry[0] for entry in origins.values()]
+        write_json(
+            run_dir / "collection.json",
+            dict(
+                format="fireblade-collection",
+                version=1,
+                organization="files",
+                status="complete",
+                source=sources[0],
+                sources=sources,
+                output=str(run_dir),
+                documents=[],
+                detection=None,
+                files=[
+                    dict(path=path, sha256=digest, tools=["Chainsaw"], status="complete")
+                    for path, digest in origins.values()
+                ],
+            ),
         )
         check_cancel()
         index, _ = library._publish_import(identifier, run_dir)
