@@ -174,7 +174,7 @@ SYSTEM_PATHS = {
     "timecreated_attributes.systemtime": "timecreatedutc",
 }
 EXPORT_PATHS = {
-    "hôte": "host",
+    "Hôte".casefold(): "host",
     "horodatage": "timestamp",
     "commande": "command",
     "processus": "process",
