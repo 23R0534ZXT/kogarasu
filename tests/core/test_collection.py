@@ -89,6 +89,24 @@ def test_collect_parse_session_and_alerts(collection, monkeypatch):
     assert restored.report == json.loads((collection.output / "collection.json").read_text())
 
 
+def test_hayabusa_diagnostics_are_kept_in_the_detection_run(collection, monkeypatch):
+    def diagnosing_engine(command, cwd, log, timeout=3600):
+        fake_execute(command, cwd, log, timeout)
+        if "dfir-timeline" in command:
+            assert Path(cwd) == log.parent
+            diagnostics = Path(cwd) / "logs"
+            diagnostics.mkdir()
+            (diagnostics / "errorlog-example.log").write_text(
+                "user input: command\n[WARN] Invalid rule. Missing: author (legacy.yml)\n"
+            )
+
+    monkeypatch.setattr("fireblade.core.collection.execute", diagnosing_engine)
+    collection.parse()
+    run = collection.analyze()["detection"]
+    assert run["status"] == "complete_with_warnings", run
+    assert "[WARN] Invalid rule. Missing: author (legacy.yml)" in run["warnings"]
+
+
 def test_missing_parser_is_reported_without_losing_native_results(collection):
     (Path(collection.pack.root) / "EvtxECmd" / "EvtxECmd.dll").unlink()
     report = collection.parse()

@@ -4572,8 +4572,11 @@ async function runHayabusa() {
     const runs = hayabusaState.runs.map((run) => {
       const collection = escapeHtml(run.collection);
       if (run.status === "error") return `${collection}: ${escapeHtml(run.error || "Detection failed")}`;
+      const warnings = run.warnings || [];
+      const diagnostics = warnings.length ? `<details><summary>${warnings.length} engine warning(s)</summary><ul>`
+        + warnings.map(message => `<li>${escapeHtml(message)}</li>`).join("") + "</ul></details>" : "";
       return `${collection}: ${run.summary?.detections ?? 0} detection(s)` +
-        (run.sources ? ` · <a href="#" class="lnk" data-sources="${collection}">export the sources</a>` : "");
+        (run.sources ? ` · <a href="#" class="lnk" data-sources="${collection}">export the sources</a>` : "") + diagnostics;
     }).join(" · ");
     $("hayabusa-summary").innerHTML = `${payload.total} finding(s) — ${runs}`;
     // The run adds its alert analysis to the case: refresh the tree without
@@ -4827,8 +4830,14 @@ function newDetectionRule() {
   $("detrules-filename").value = "";
   $("detrules-save").disabled = false;
   $("detrules-reset").disabled = $("detrules-toggle").disabled = true;
-  const uuid = crypto.randomUUID ? crypto.randomUUID() : null;
-  $("detrules-text").value = ["title: Local service installation", ...(uuid ? ["id: " + uuid] : []),
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const uuid = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  const date = new Date().toISOString().slice(0, 10);
+  $("detrules-text").value = ["title: Local service installation", "id: " + uuid,
+    "author: Local analyst", "date: " + date,
     "status: test", "level: informational", "logsource:", "  product: windows", "  service: system",
     "detection:", "  selection:", "    EventID: 7045", "  condition: selection", ""].join("\n");
   $("detrules-note").textContent = "Name the file and edit the YAML. Enabled rules are included in the next Hayabusa run.";

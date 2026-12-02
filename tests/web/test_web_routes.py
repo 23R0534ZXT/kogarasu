@@ -1002,6 +1002,8 @@ def test_indicators_are_tracked_and_removed(service):
 
 RULE_TEXT = """title: Suspicious Service Path
 id: 11111111-2222-3333-4444-555555555555
+author: Test analyst
+date: 2026-06-01
 status: test
 level: high
 logsource:

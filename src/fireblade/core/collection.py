@@ -2025,7 +2025,9 @@ class Collection:
             ]
             detection["command"] = command
             self.progress("Hayabusa : analyse de tous les EVTX vérifiés…")
-            execute(command, str(Path(self.pack.root) / "Hayabusa"), folder / "hayabusa.log")
+            # Hayabusa writes ./logs/errorlog-*.log when it rejects a rule or event.
+            # Keep those diagnostics inside this run; the tool pack can be read-only.
+            execute(command, str(folder), folder / "hayabusa.log")
             if not target.exists():
                 raise ValueError("Hayabusa n’a pas produit de CSV ; vérifier le journal")
             summary, warnings = {}, []
@@ -2042,6 +2044,13 @@ class Collection:
                         and len(warnings) < 100
                     ):
                         warnings.append(line.strip())
+            for diagnostic in sorted((folder / "logs").glob("errorlog-*.log")):
+                with diagnostic.open(encoding="utf-8", errors="replace") as stream:
+                    for line in stream:
+                        if len(warnings) >= 100:
+                            break
+                        if line.startswith(("[WARN]", "[ERROR]")):
+                            warnings.append(line.strip())
             detection["summary"], detection["warnings"] = summary, warnings
             if target.stat().st_size == 0:
                 if summary.get("detections") != 0:

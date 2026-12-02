@@ -30,7 +30,7 @@ from pathlib import Path
 _write_lock = threading.RLock()
 MAX_RULE_BYTES = 256 * 1024
 RULE_SUFFIXES = (".yml", ".yaml")
-REQUIRED_KEYS = ("title", "logsource", "detection")
+REQUIRED_KEYS = ("title", "author", "date", "id", "status", "level")
 KNOWN_KEYS = (
     "title",
     "id",
@@ -104,29 +104,39 @@ def validate(text):
         raise ValueError("Une règle vide ne peut pas être enregistrée")
     if len(text.encode("utf-8")) > MAX_RULE_BYTES:
         raise ValueError("A detection rule can contain at most 256 KiB.")
-    header = header_of(text)
-    missing = [key for key in REQUIRED_KEYS if key not in header]
-    if missing:
-        raise ValueError("Règle incomplète : " + ", ".join(missing))
     if "\t" in text.split("\n", 1)[0]:
         raise ValueError("Indentation par tabulation en tête de fichier")
     import yaml
 
     try:
         body = yaml.safe_load(text)
-    except (yaml.YAMLError, RecursionError) as exc:
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:
         raise ValueError("Invalid detection rule YAML.") from exc
-    if (
-        not isinstance(body, dict)
-        or not isinstance(body.get("title"), str)
-        or not body["title"].strip()
-    ):
+    if not isinstance(body, dict):
+        raise ValueError("The detection rule must be a YAML mapping.")
+    correlation = isinstance(body.get("correlation"), dict)
+    required = REQUIRED_KEYS if correlation else (*REQUIRED_KEYS, "logsource", "detection")
+    missing = [key for key in required if key not in body]
+    if missing:
+        raise ValueError("Missing required detection rule fields: " + ", ".join(missing))
+    if not isinstance(body["title"], str) or not body["title"].strip():
         raise ValueError("Give the detection rule a title.")
-    if not isinstance(body.get("logsource"), dict) or not isinstance(body.get("detection"), dict):
-        raise ValueError("The logsource and detection fields must be mappings.")
-    if not body["detection"].get("condition"):
-        raise ValueError("Specify a detection condition.")
-    return header
+    if body["level"] not in ("informational", "low", "medium", "high", "critical"):
+        raise ValueError(
+            "Invalid detection rule level. Use informational, low, medium, high or critical."
+        )
+    if body["status"] not in ("stable", "test", "experimental", "deprecated", "unsupported"):
+        raise ValueError(
+            "Invalid detection rule status. Use stable, test, experimental, deprecated or unsupported."
+        )
+    if not re.fullmatch(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}", str(body["date"])):
+        raise ValueError("Enter the rule date in YYYY-MM-DD or YYYY/MM/DD format.")
+    if not correlation:
+        if not isinstance(body["logsource"], dict) or not isinstance(body["detection"], dict):
+            raise ValueError("The logsource and detection fields must be mappings.")
+        if not body["detection"].get("condition"):
+            raise ValueError("Specify a detection condition.")
+    return header_of(text)
 
 
 def rule_files(pack_rules):

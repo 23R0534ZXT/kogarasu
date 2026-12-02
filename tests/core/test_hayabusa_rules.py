@@ -6,6 +6,8 @@ from fireblade.core import hayabusa_rules as rules
 
 RULE = """title: Suspicious PowerShell Encoded Command
 id: 11111111-2222-3333-4444-555555555555
+author: Test analyst
+date: 2026-06-01
 status: test
 level: high
 logsource:
@@ -58,7 +60,7 @@ def test_a_rule_missing_what_hayabusa_needs_is_refused(tmp_path):
         try:
             rules.save_rule(folder, "ps.yml", broken, base)
         except ValueError as exc:
-            assert "incomplète" in str(exc) or "vide" in str(exc), exc
+            assert "Missing required" in str(exc) or "vide" in str(exc), exc
         else:
             raise AssertionError("a broken rule was accepted: " + repr(broken))
 
@@ -137,3 +139,23 @@ def test_recreating_a_deleted_custom_rule_enables_the_new_rule(tmp_path):
     target = tmp_path / "effective"
     rules.effective_rules(folder, target, base)
     assert (target / "local.yml").is_file()
+
+
+def test_custom_rule_validation_matches_the_shipped_engine_metadata(tmp_path):
+    import pytest
+
+    base, folder = tmp_path / "user", pack(tmp_path)
+    for key in ("author", "date", "id", "status", "level"):
+        incomplete = "\n".join(line for line in RULE.splitlines() if not line.startswith(key + ":"))
+        with pytest.raises(ValueError, match=key):
+            rules.create_rule(folder, "local.yml", incomplete, base)
+    for key, old in (("date", "2026-06-01"), ("status", "test"), ("level", "high")):
+        with pytest.raises(ValueError, match=key):
+            rules.create_rule(
+                folder, "local.yml", RULE.replace(key + ": " + old, key + ": invalid"), base
+            )
+    assert not (rules.overrides_dir(base) / "local.yml").exists()
+    long_description = "description: |\n" + "  explanatory line\n" * 50
+    assert rules.create_rule(
+        folder, "local.yml", long_description + RULE.replace("2026-06-01", "2026/6/1"), base
+    ).is_file()

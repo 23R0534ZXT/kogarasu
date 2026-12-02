@@ -10,8 +10,18 @@ def test_new_rule_can_be_reviewed_disabled_reopened_and_removed(page, tmp_path, 
     folder.mkdir()
     monkeypatch.setattr(Library, "_hayabusa_rules_dir", lambda self: folder)
     monkeypatch.setattr(Library, "_rules_base", lambda self: tmp_path / "local")
+    page.evaluate(
+        "Object.defineProperty(crypto, 'randomUUID', {value: undefined, configurable: true})"
+    )
     command(page, "detrules-open")
     page.get_by_role("button", name="New rule").click()
+    import uuid
+
+    import yaml
+
+    template = yaml.safe_load(page.get_by_label("Detection rule source").input_value())
+    assert template["author"] and template["date"]
+    assert uuid.UUID(template["id"]).version == 4
     page.get_by_label("Rule file name").fill("training.yml")
     page.locator("#detrules-save").click()
     page.wait_for_function(
