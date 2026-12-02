@@ -836,7 +836,10 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 /* The disk workspace follows the same Fusion surfaces and selection as Analyses. */
 #disks-view { flex: 1; min-height: 0; min-width: 0; flex-direction: column; overflow: auto; }
 .disk-open-bar, .disk-navigation { border-bottom: 1px solid var(--border); }
-.disk-open-bar .search { max-width: 44rem; }
+.disk-open-bar { flex-wrap: wrap; }
+.disk-open-bar .search { min-width: 11rem; max-width: 44rem; }
+#image-recovery-key { max-width: 13rem; min-width: 6rem; }
+#disk-key-row[hidden] { display: none; }
 .disk-pickers select { max-width: min(45vw, 29rem); text-overflow: ellipsis; }
 .disk-pickers .info { margin-inline-start: auto; }
 #image-breadcrumb { display: flex; flex: 1; min-width: 8rem; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: thin; }

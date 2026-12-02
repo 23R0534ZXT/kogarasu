@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from dissect.evidence.exception import EWFError
 from dissect.target.exceptions import Error as DiskError
-from fastapi import HTTPException, Query, Response
+from fastapi import Header, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 
 from fireblade.core import case_workspace as ws
@@ -434,7 +434,11 @@ def register(app, library):
     @operation
     def register_image(library, identifier: str, payload: dict):
         folder = library.library.folder(identifier)
-        return public_image(register_case_image(folder, payload.get("source")))
+        return public_image(
+            register_case_image(
+                folder, payload.get("source"), recovery_key=payload.get("recovery_key")
+            )
+        )
 
     @app.get(base + "/disk-files/{record_id}")
     @operation
@@ -462,14 +466,17 @@ def register(app, library):
         identifier: str,
         image_id: str,
         partition: int,
+        response: Response,
         path: str = "/",
         offset: int = 0,
         q: Annotated[str, Query(max_length=255)] = "",
         kind: Literal["", "directory", "file"] = "",
         sort: Literal["", "name", "kind", "size", "created", "modified"] = "",
         descending: bool = False,
+        recovery_key: Annotated[str, Header(alias="X-BitLocker-Recovery-Key")] = "",
     ):
         image = get_image(library.library.folder(identifier), image_id)
+        response.headers["Cache-Control"] = "no-store"
         result = browse(
             image["source"],
             partition,
@@ -479,15 +486,25 @@ def register(app, library):
             kind=kind,
             sort=sort,
             descending=descending,
+            recovery_key=recovery_key,
         )
         verify_image(image)
         return result
 
     @app.get(base + "/disk-images/{image_id}/preview")
     @operation
-    def preview_image_file(library, identifier: str, image_id: str, partition: int, path: str):
+    def preview_image_file(
+        library,
+        identifier: str,
+        image_id: str,
+        partition: int,
+        path: str,
+        response: Response,
+        recovery_key: Annotated[str, Header(alias="X-BitLocker-Recovery-Key")] = "",
+    ):
+        response.headers["Cache-Control"] = "no-store"
         image = get_image(library.library.folder(identifier), image_id)
-        with open_image(image["source"]) as target:
+        with open_image(image["source"], recovery_key=recovery_key) as target:
             node = image_entry(target, partition, path)
             if not node.is_file():
                 raise ValueError("Select a regular file.")
@@ -520,7 +537,7 @@ def register(app, library):
         destination = folder / "Disks" / "explorer" / record_id
         destination.mkdir(parents=True)
         try:
-            with open_image(image["source"]) as target:
+            with open_image(image["source"], recovery_key=payload.get("recovery_key")) as target:
                 node = image_entry(target, partition, path)
                 meta = entry_info(node)
                 if meta["kind"] != "file":
@@ -667,7 +684,7 @@ def source_record(library, identifier, index, row, column=None, *, case=None, va
 IMAGE_EXTENSIONS = {".e01", ".raw", ".dd", ".img"}
 
 
-def register_case_image(folder, given, *, expected_segments=None):
+def register_case_image(folder, given, *, expected_segments=None, recovery_key=""):
     given = ws._text(given, "Image path", 4096)
     source = Path(given).expanduser().resolve()
     if source == folder or folder in source.parents:
@@ -677,7 +694,7 @@ def register_case_image(folder, given, *, expected_segments=None):
     segments = image_state(source)
     if expected_segments is not None and segments != expected_segments:
         raise ValueError("The disk image or its segments changed. Register the image again.")
-    partitions = browse(source)["partitions"]
+    partitions = browse(source, recovery_key=recovery_key)["partitions"]
     if image_state(source) != segments:
         raise ValueError("The disk image changed while opening it.")
     image = {
@@ -696,6 +713,7 @@ def register_case_image(folder, given, *, expected_segments=None):
             None,
         )
         if existing:
+            existing["partitions"] = partitions
             return existing
         images.append(image)
         return image

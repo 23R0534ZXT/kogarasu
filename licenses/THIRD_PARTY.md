@@ -55,3 +55,6 @@ under GPL-3.0. The image includes the upstream licence and corresponding source 
 `/opt/fireblade/tools/Chainsaw/LICENCE` and `/opt/fireblade/tools/Chainsaw/source.tar.gz`.
 The release manifest records SHA-256 digests of both upstream distributions.
 [Upstream source](https://github.com/WithSecureOpenSource/chainsaw/tree/a9501263afe05c6ecc7bb9d04e492f9492dfadb4)
+
+Read-only BitLocker volumes use [Dissect FVE 4.6](https://github.com/fox-it/dissect.fve/tree/4.6)
+(AGPL-3.0-or-later) and [PyCryptodome](https://www.pycryptodome.org/) (BSD-2-Clause, Unlicense and MIT).

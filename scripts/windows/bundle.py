@@ -27,6 +27,8 @@ DISTRIBUTIONS = (
     "zstandard",
     "pyinstaller",
     "dissect.target",
+    "dissect.fve",
+    "pycryptodome",
     "dissect.database",
     "dissect.eventlog",
     "dissect.evidence",

@@ -105,6 +105,7 @@ function openDiskDialog(source = "", kind = "mounted", imageId = "") {
   $("disk-source").value = source;
   $("disk-source").readOnly = Boolean(imageId);
   $("disk-kind").value = kind;
+  updateDiskKeyField();
   $("disk-kind").disabled = Boolean(imageId);
   $("disk-modal").classList.add("show");
   $("disk-start").disabled = true;
@@ -115,6 +116,13 @@ function openDiskDialog(source = "", kind = "mounted", imageId = "") {
   refreshDiskSpace(0);
 }
 
+function updateDiskKeyField() {
+  const mounted = $("disk-kind").value === "mounted";
+  $("disk-key-row").hidden = mounted;
+  $("disk-mounted-note").hidden = !mounted;
+  $("disk-recovery-key").value = "";
+}
+
 async function startDiskAnalysis() {
   const caseId = state.openCase?.id;
   if (!caseId || diskCapacity?.loading) return;
@@ -122,11 +130,16 @@ async function startDiskAnalysis() {
   if (!source) { say("Give the volume or image to analyse", true); return; }
   const kind = $("disk-kind").value;
   const options = diskCapacity?.imageId ? { image_id: diskCapacity.imageId, kind } : { source, kind };
+  if (kind !== "mounted") {
+    const key = $("disk-recovery-key").value || diskExplorer?.keys.get(diskCapacity?.imageId);
+    if (key) options.recovery_key = key;
+  }
   if (diskCapacity?.available) options.parsing_threads = $("disk-threads").valueAsNumber;
   closeModals();
   say("Preparing the disk walk…");
   try {
     const started = await apiPost(`/api/cases/${caseId}/disk-jobs`, options);
+    delete options.recovery_key;
     const outcome = await followImportJob(started.job);
     if (state.openCase?.id !== caseId) return;
     addAnalysedDisk(caseId, outcome.result?.image);
@@ -600,8 +613,8 @@ async function restoreHistory(identifier, name) {
 
 /* ---------- small helpers ---------- */
 
-async function api(path) {
-  const response = await fetch(url(path), { headers: { Accept: "application/json" } });
+async function api(path, options = {}) {
+  const response = await fetch(url(path), { ...options, headers: { Accept: "application/json", ...options.headers } });
   if (!response.ok) {
     let detail = response.statusText;
     try {
@@ -9183,7 +9196,7 @@ function wire() {
   $("disk-source").addEventListener("keydown", (event) => {
     if (event.key === "Enter") refreshDiskSpace();
   });
-  $("disk-kind").addEventListener("change", () => refreshDiskSpace());
+  $("disk-kind").addEventListener("change", () => { updateDiskKeyField(); refreshDiskSpace(); });
   $("import-progress-stop").addEventListener("click", stopImportJob);
   $("retry-open").addEventListener("click", openRetry);
   $("coverage-open").addEventListener("click", openCoverage);
@@ -10185,6 +10198,7 @@ function timelineChart() {
   const { start, end } = timelineRange(hist);
   const totals = new Map();
   for (const [sourceIndex, bucket, count] of hist.rows) {
+  $("disk-recovery-key").value = "";
     if (timelineState.hidden.has(sourceIndex) || bucket < start || bucket > end) continue;
     if (!totals.has(bucket)) totals.set(bucket, []);
     totals.get(bucket).push([sourceIndex, count]);

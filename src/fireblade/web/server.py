@@ -1214,6 +1214,7 @@ def create_app(
                 str(payload.get("kind") or ("image" if image_id else "mounted")),
                 parsing_threads=payload.get("parsing_threads"),
                 image_id=image_id,
+                recovery_key=payload.get("recovery_key"),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

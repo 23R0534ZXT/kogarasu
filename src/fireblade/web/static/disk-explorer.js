@@ -14,6 +14,16 @@ function diskExplorerCurrent(session) {
   return diskExplorer === session && state.openCase?.id === session.caseId;
 }
 
+function imageReadOptions(session) {
+  const key = session.keys.get($("image-list").value);
+  return key ? { cache: "no-store", headers: { "X-BitLocker-Recovery-Key": key } } : {};
+}
+
+function diskPartitionLocked(session) {
+  const partition = diskImage()?.partitions.find(p => p.index === Number($("image-partition").value));
+  return partition?.bitlocker && (partition.locked || !session.keys.has(diskImage().id));
+}
+
 function diskImageURL(session) {
   return `/api/cases/${session.caseId}/disk-images/${$("image-list").value}`;
 }
@@ -26,6 +36,7 @@ function diskFilesURL(session, path, options = {}) {
 function resetDiskExplorer() {
   diskExplorer = null;
   $("image-source").value = "";
+  $("image-recovery-key").value = "";
   $("image-list").replaceChildren(new Option("No image open", ""));
   $("image-partition").replaceChildren(new Option("No file system", ""));
   $("image-open").disabled = !state.openCase;
@@ -50,7 +61,7 @@ async function loadDiskExplorer() {
   let session = diskExplorer?.caseId === caseId ? diskExplorer : null;
   if (session?.loading || session?.catalogueLoaded) return;
   session ??= diskExplorer = {
-    caseId, images: [], tree: new Map(), history: ["/"], position: 0,
+    caseId, images: [], keys: new Map(), tree: new Map(), history: ["/"], position: 0,
     entries: [], path: "/", offset: 0, next: null, sort: "", descending: false,
   };
   session.loading = true;
@@ -164,7 +175,7 @@ function loadDiskFolder(path) {
   updateDiskNavigation(path);
   const partition = $("image-partition").value;
   readDiskDirectory();
-  if (partition) {
+  if (partition && !diskPartitionLocked(diskExplorer)) {
     const parts = path.split("/").filter(Boolean);
     for (let depth = 0; depth <= parts.length; depth++) {
       const parent = "/" + parts.slice(0, depth).join("/");
@@ -198,7 +209,7 @@ async function loadDiskBranch(path, append = false) {
   renderDiskTree();
   try {
     const offset = append ? branch.next : 0;
-    const result = await api(diskFilesURL(session, path, { offset, kind: "directory" }));
+    const result = await api(diskFilesURL(session, path, { offset, kind: "directory" }), imageReadOptions(session));
     if (!diskExplorerCurrent(session) || session.tree !== tree) return;
     branch.entries = append ? branch.entries.concat(result.entries) : result.entries;
     branch.next = result.next;
@@ -254,7 +265,8 @@ async function readDiskDirectory(offset = 0) {
   const session = diskExplorer;
   if (!session) return;
   const { path, sort, descending } = session;
-  const available = Boolean(diskImage() && $("image-partition").value);
+  const locked = diskPartitionLocked(session);
+  const available = Boolean(diskImage() && $("image-partition").value && !locked);
   const request = session.directoryRequest = {};
   session.entries = [];
   session.offset = offset;
@@ -264,14 +276,16 @@ async function readDiskDirectory(offset = 0) {
   selectDiskEntry(null);
   updateDiskGridControls(available);
   if (!available) {
-    $("image-status").textContent = "Open an E01 or raw image mounted on Host.";
+    if (locked) $("image-source").value = diskImage().source;
+    $("image-status").textContent = locked ? "Enter the BitLocker recovery key and select Open image."
+      : "Open an E01 or raw image mounted on Host.";
     return;
   }
   const q = $("image-filter").value.trim();
   const kind = $("image-kind").value;
   $("image-status").textContent = "Reading the directory…";
   try {
-    const result = await api(diskFilesURL(session, path, { offset, q, kind, sort, descending }));
+    const result = await api(diskFilesURL(session, path, { offset, q, kind, sort, descending }), imageReadOptions(session));
     if (!diskExplorerCurrent(session) || session.directoryRequest !== request) return;
     session.next = result.next;
     session.entries = result.entries;
@@ -351,7 +365,7 @@ async function previewDiskEntry(session, selection) {
   const current = () => diskExplorerCurrent(session) && session.selected === selection;
   try {
     const params = new URLSearchParams({ partition: $("image-partition").value, path: selection.path });
-    const sample = await api(`${diskImageURL(session)}/preview?${params}`);
+    const sample = await api(`${diskImageURL(session)}/preview?${params}`, imageReadOptions(session));
     if (!current()) return;
     panel.textContent = (sample.binary ? imageHexDump(sample.content) : sample.content) + (sample.truncated ? "\n[…]" : "");
     panel.classList.toggle("binary-preview", sample.binary);
@@ -369,7 +383,7 @@ async function collectDiskEntry(session, selection, button) {
   const current = () => diskExplorerCurrent(session) && session.selected === selection;
   try {
     const result = await apiPost(`${diskImageURL(session)}/files`,
-      { partition: Number($("image-partition").value), path: selection.path });
+      { partition: Number($("image-partition").value), path: selection.path, recovery_key: session.keys.get($("image-list").value) });
     if (!current()) return;
     const link = document.createElement("a");
     link.textContent = "Download case copy";
@@ -395,12 +409,18 @@ async function registerDiskImage(event) {
   const session = diskExplorer;
   const source = $("image-source").value.trim();
   if (!source || !session) return;
+  const key = $("image-recovery-key").value;
+  $("image-recovery-key").value = "";
   $("image-open").disabled = true;
   $("image-status").textContent = "Opening the image read-only…";
   try {
-    const image = await apiPost(`/api/cases/${session.caseId}/disk-images`, { source });
+    const image = await apiPost(`/api/cases/${session.caseId}/disk-images`, { source, recovery_key: key });
     if (!diskExplorerCurrent(session)) return;
-    if (!session.images.some(item => item.id === image.id)) session.images.push(image);
+    if (key && image.partitions.some(p => p.bitlocker && !p.locked)) session.keys.set(image.id, key);
+    else session.keys.delete(image.id);
+    const index = session.images.findIndex(item => item.id === image.id);
+    if (index >= 0) session.images[index] = image;
+    else session.images.push(image);
     $("image-source").value = "";
     updateDiskImages(image.id);
   } catch (error) {

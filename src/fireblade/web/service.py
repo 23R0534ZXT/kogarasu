@@ -5275,11 +5275,11 @@ class Library:
         from dissect.evidence.exception import EWFError
         from dissect.target.exceptions import Error as DiskError
 
-        from fireblade.core.disk_browser import open_image
+        from fireblade.core.disk_browser import open_ewf_disk
 
         try:
-            with open_image(path) as target:
-                return sum(int(disk.size) for disk in target.disks), "image-logical"
+            with open_ewf_disk(path) as disk:
+                return int(disk.size), "image-logical"
         except (OSError, ValueError, DiskError, EWFError, AttributeError):
             return size, "image-segments"
 
@@ -6299,6 +6299,7 @@ class Library:
         image_source = Path(source).expanduser().resolve() if kind == "image" else None
         if image_source is not None:
             source = str(image_source)
+        recovery_key: str = "",
         can_register = (
             image_source is not None
             and image_source.suffix.casefold() in IMAGE_EXTENSIONS
@@ -6307,6 +6308,7 @@ class Library:
         stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         workspace = folder / "Disks" / (stamp + "-" + uuid.uuid4().hex[:8])
         job_id = uuid.uuid4().hex
+        from fireblade.core.disk_browser import recovery_password
         job = {
             "id": job_id,
             "status": "running",
@@ -6318,6 +6320,7 @@ class Library:
             "log": [],
             "kind": "disk",
             "collection": None,
+        recovery_key = recovery_password(recovery_key)
             "cancel": None,
         }
         with self._lock:
@@ -6374,7 +6377,9 @@ class Library:
                 image = public_image(registered) if registered else None
                 if can_register and not registered:
                     try:
-                        image = self._publish_disk_image(identifier, snapshot)
+                        image = self._publish_disk_image(
+                            identifier, snapshot, recovery_key=recovery_key
+                        )
                     except (OSError, ValueError, DiskError, EWFError) as exc:
                         progress(f"Disk explorer: {exc}")
                 errors = []
@@ -6394,6 +6399,7 @@ class Library:
                     job["status"] = "complete"
                     job["message"] = "Disk analysis complete."
             except OperationCancelled:
+                        recovery_key=recovery_key,
                 with self._lock:
                     job["status"] = "cancelled"
                     job["message"] = "Disk analysis stopped: what was extracted stays in the case."
@@ -6412,12 +6418,17 @@ class Library:
         return {"job": job_id, "status": "running", "workspace": str(workspace)}
 
     @_case_operation
-    def _publish_disk_image(self, identifier, snapshot):
+    def _publish_disk_image(self, identifier, snapshot, *, recovery_key=""):
         from fireblade.web.investigation import public_image, register_case_image
 
         folder = self.library.folder(identifier)
         return public_image(
-            register_case_image(folder, snapshot["source"], expected_segments=snapshot["segments"])
+            register_case_image(
+                folder,
+                snapshot["source"],
+                expected_segments=snapshot["segments"],
+                recovery_key=recovery_key,
+            )
         )
 
     def import_job(self, job_id: str) -> dict:

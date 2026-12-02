@@ -220,6 +220,13 @@ first `.E01` segment and leave the other segments beside it. Use the folder tree
 or Back, Forward and Up to navigate. Filter a folder by file name or entry type,
 or sort its grid by clicking a column heading.
 
+For a BitLocker image, enter its 48-digit recovery key beside the image path. In
+**Analyse a disk or image…**, the same field is available for disk images and raw
+device paths. A mounted directory uses the filesystem already exposed by the OS.
+Kogarasu reads the source in place and hashes each file it copies into the case.
+The key is held in memory for the operation or the open explorer and must be
+entered again when the case is reopened.
+
 Select a file to see its path, size and available timestamps. **Preview** reads
 the first 4 KiB as text or hexadecimal. **Collect** copies a file of up to 2 GiB
 into the case and records the image, file system, original path and SHA-256.

@@ -167,7 +167,16 @@ class DiskCollection(Collection):
         progress=lambda _: None,
         ready=lambda _: None,
         source_kind="mounted",
+        *,
+        recovery_key="",
     ):
+        from fireblade.core.disk_browser import recovery_password
+
+        self._recovery_key = recovery_password(recovery_key)
+        if self._recovery_key and source_kind == "mounted":
+            raise ValueError(
+                "Use the raw device or image for a locked BitLocker volume. Mounted folders use the filesystem already exposed by the operating system."
+            )
         if source_kind not in ("mounted", "image", "physical"):
             raise ValueError("Type de source disque inconnu")
         self.disk_source = str(source)
@@ -343,48 +352,26 @@ class DiskCollection(Collection):
                     raise ValueError("Le case doit être stocké hors du volume analysé")
                 roots = [("volume", root)]
             else:
-                from dissect.target import Target
+                from fireblade.core.disk_browser import BITLOCKER_LOCKED, open_image
 
                 self.progress("Ouverture du disque et détection des partitions…")
-                if self.source_kind == "physical":
-                    from dissect.target.containers.raw import RawContainer
-
-                    target = Target()
-                    try:
-                        handle = open_device(self.disk_source)
-                    except PermissionError as exc:
-                        raise ValueError(
-                            "Lecture refusée par Windows sur ce disque physique : elle exige des droits "
-                            "administrateur. Relancez Fireblade en tant qu’administrateur, ou analysez une "
-                            "image acquise (.raw / .E01) avec les droits courants."
-                        ) from exc
-                    resources.callback(handle.close)
-                    disk = RawContainer(handle)
-                    target.disks.add(disk)
-                    target.apply()
-                else:
-                    if Path(self.disk_source).suffix.casefold() == ".e01":
-                        from fireblade.core.disk_browser import open_image
-
-                        target = resources.enter_context(
-                            open_image(
-                                self.disk_source,
-                                empty_error="Aucun système de fichiers lisible : image sans partition exploitable.",
-                            )
+                target = resources.enter_context(
+                    open_image(
+                        self.disk_source,
+                        recovery_key=self._recovery_key,
+                        physical=self.source_kind == "physical",
+                        empty_error="Aucun système de fichiers lisible : image sans partition exploitable.",
+                    )
+                )
+                roots = []
+                for index, fs in enumerate(target.filesystems, 1):
+                    partition = f"partition-{index}"
+                    if fs is None:
+                        self.disk["errors"].append(
+                            dict(partition=partition, path="/", reason=BITLOCKER_LOCKED)
                         )
                     else:
-                        target = Target.open(self.disk_source)
-                        for disk in target.disks:
-                            resources.callback(disk.close)
-                roots = [
-                    (f"partition-{i + 1}", fs.path("/")) for i, fs in enumerate(target.filesystems)
-                ]
-                if not roots:
-                    raise ValueError(
-                        "Aucun système de fichiers lisible : le conteneur est reconnu mais aucune "
-                        "partition exploitable n’en a été extraite (image sans table de partitions, "
-                        "volume chiffré ou format non pris en charge)."
-                    )
+                        roots.append((partition, fs.path("/")))
             for partition, root in roots:
 
                 def failed(error, partition=partition):
@@ -490,5 +477,6 @@ class DiskCollection(Collection):
                                 )
                             )
         finally:
+            self._recovery_key = ""
             resources.close()
             atomic_json(self.output / "disk-source.json", self.disk)

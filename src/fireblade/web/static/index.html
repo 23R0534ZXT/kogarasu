@@ -431,6 +431,8 @@
         <form class="filterbar disk-open-bar" id="image-open-form">
           <label for="image-source">Image on Host</label>
           <input class="search" id="image-source" placeholder="/evidence/disk.E01" maxlength="4096" required>
+          <label for="image-recovery-key">BitLocker recovery key</label>
+          <input type="password" id="image-recovery-key" autocomplete="off" maxlength="80" placeholder="Optional · 48 digits" spellcheck="false">
           <button type="submit" class="btn" id="image-open">Open image</button>
           <button type="button" class="btn" id="image-analyse" disabled>Analyse image…</button>
         </form>
@@ -1187,6 +1189,9 @@
           <option value="physical">A physical device (needs privileges)</option>
         </select>
       </div>
+      <div class="row" id="disk-key-row" hidden><label for="disk-recovery-key">BitLocker recovery key</label>
+        <input type="password" id="disk-recovery-key" autocomplete="off" maxlength="80" placeholder="Optional · 48 digits" spellcheck="false"></div>
+      <div class="note" id="disk-mounted-note">For a locked BitLocker volume, select its physical device or disk image.</div>
       <div class="note">The walk copies the artifacts it recognises out of the source, then the
         ordinary collection reads them. The case must live outside the analysed volume.</div>
       <div class="import-capacity">

@@ -117,6 +117,8 @@ def main():
     ]
     for package in (
         "dissect.target",
+        "dissect.fve",
+        "Crypto",
         "dissect.database",
         "dissect.eventlog",
         "dissect.evidence",
