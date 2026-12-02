@@ -67,6 +67,13 @@ def test_wide_rows_are_projected_without_losing_far_fields(wide_case):
             page["columns"].index("field2_797"),
             page["columns"].index("field2_798"),
         }
+        filtered_empty = httpx.post(
+            endpoint.rsplit("/", 1)[0] + "/empty-columns",
+            json={"filters": [[far - 1, "eq", "value-3-799"]]},
+        )
+        assert filtered_empty.is_success, filtered_empty.text
+        assert page["columns"].index("field0_0") in filtered_empty.json()["columns"]
+        assert far not in filtered_empty.json()["columns"]
         exported = httpx.post(
             endpoint.rsplit("/", 1)[0] + "/export",
             json={

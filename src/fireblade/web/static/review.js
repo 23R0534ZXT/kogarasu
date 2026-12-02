@@ -5,6 +5,73 @@ function currentAnalysis() {
   return state.openCase?.analyses.find(item => item.index === state.analysis);
 }
 
+let bookmarkPageRequest = 0;
+async function showCaseBookmarks(offset = 0) {
+  const caseId = state.openCase?.id;
+  if (!caseId) return;
+  const revision = ++bookmarkPageRequest;
+  const modal = $("case-bookmarks-modal"), body = $("case-bookmark-rows");
+  const status = $("case-bookmark-status"), prev = $("case-bookmark-prev"), next = $("case-bookmark-next");
+  const current = () => revision === bookmarkPageRequest && state.openCase?.id === caseId && modal.classList.contains("show");
+  modal.classList.add("show");
+  body.replaceChildren();
+  prev.disabled = next.disabled = true;
+  status.textContent = "Reading bookmarks…";
+  try {
+    const page = await api(`/api/cases/${caseId}/bookmarks?offset=${offset}`);
+    if (!current()) return;
+    if (offset > 0 && !page.rows.length) {
+      return showCaseBookmarks(Math.max(0, Math.floor((page.total - 1) / page.limit) * page.limit));
+    }
+    for (const entry of page.rows) {
+      const row = body.insertRow();
+      const source = row.insertCell();
+      source.textContent = entry.analysis;
+      const file = document.createElement("small");
+      file.textContent = entry.file || entry.record;
+      file.title = file.textContent;
+      source.append(file);
+      row.insertCell().textContent = entry.line;
+      const note = document.createElement("button");
+      note.type = "button";
+      note.className = "grid-note-button";
+      note.textContent = bookmarkNoteText(entry.note) || "Add note…";
+      note.title = "Edit note in source analysis";
+      row.insertCell().append(note);
+      row.insertCell().textContent = entry.excerpt;
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "btn";
+      open.textContent = "Open in analysis";
+      row.insertCell().append(open);
+      const reveal = async (edit) => {
+        open.disabled = note.disabled = true;
+        try {
+          const found = await apiPost(`/api/cases/${caseId}/bookmarks/open`, { record: entry.record, line: entry.line });
+          if (!current()) return;
+          closeModals();
+          if (found.reopened || state.openCase.analyses.find(item => item.index === found.analysis)?.recorded_path !== found.recorded_path) {
+            if (!await openCase(caseId, found.analysis)) return;
+          }
+          const target = await openGridRecord(found.analysis, found.row, "Case bookmarks");
+          if (edit && target) await editGridRowNote(target);
+        } catch (error) {
+          if (current()) status.textContent = error.message;
+        } finally { open.disabled = note.disabled = false; }
+      };
+      open.onclick = () => reveal(false);
+      note.onclick = () => reveal(true);
+    }
+    prev.disabled = offset === 0;
+    next.disabled = offset + page.rows.length >= page.total;
+    prev.onclick = () => showCaseBookmarks(Math.max(0, offset - page.limit));
+    next.onclick = () => showCaseBookmarks(offset + page.limit);
+    status.textContent = page.total
+      ? `${offset + 1}–${offset + page.rows.length} of ${page.total} bookmarked rows`
+      : "No bookmarked rows in this case.";
+  } catch (error) { if (current()) status.textContent = error.message; }
+}
+
 function reviewSetting(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
   catch (_) { return fallback; }
@@ -142,12 +209,13 @@ function updateGridPager() {
   $("grid-tools").disabled = !continuous;
   $("grid-go-to").disabled = !continuous;
   for (const id of ["grid-hide-empty", "hide-empty-columns"]) {
-    $(id).textContent = state.hiddenEmpty.size ? "Show empty columns" : "Hide empty columns";
+    $(id).textContent = state.hideEmpty ? "Show empty columns" : "Hide empty columns";
   }
   const parent = $("grid-group-back");
   parent.hidden = !state.path.length;
-  $("grid-hidden-columns").hidden = !state.hidden.size;
-  $("grid-hidden-columns").textContent = `Hidden columns (${state.hidden.size})`;
+  const hidden = allHiddenColumns().size;
+  $("grid-hidden-columns").hidden = !hidden;
+  $("grid-hidden-columns").textContent = `Hidden columns (${hidden})`;
 }
 
 function syncGridGoMode() {
@@ -1064,6 +1132,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("columns-hidden-only").checked = true;
     updateColumnList();
   };
+  $("case-bookmarks").onclick = () => showCaseBookmarks();
   $("grid-group-back").onclick = () => returnToGridGroup(state.path.length - 1);
   $("grid-go-mode").onchange = syncGridGoMode;
   $("grid-go-form").onsubmit = goToGridResult;

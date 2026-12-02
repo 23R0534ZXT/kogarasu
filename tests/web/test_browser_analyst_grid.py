@@ -1,0 +1,174 @@
+"""Analyst actions on the grid use the original evidence row and the current view."""
+
+import httpx
+import pytest
+from _browser import browser_page
+from conftest import make_case
+from playwright.sync_api import expect
+
+from fireblade.core.investigations import InvestigationLibrary
+
+
+def test_case_bookmarks_open_the_original_row_after_paging_and_layout_change(server):
+    base, root, evidence = server
+    name = "Review bookmarks from two files"
+    identifier = InvestigationLibrary(root).create(name, "", "windows")["id"]
+    folder = evidence / identifier
+    folder.mkdir()
+    (folder / "alpha.csv").write_text("Event,Host\n" + "first,WK-A\n" * 250)
+    (folder / "bravo.csv").write_text("Event,Host\nsecond,WK-B\n")
+    api = f"{base}/api/cases/{identifier}"
+    job = httpx.post(api + "/import-jobs", data={"source": str(folder), "organization": "files"})
+    for _ in range(240):
+        progress = httpx.get(f"{base}/api/import-jobs/{job.json()['job']}").json()
+        if progress["status"] == "complete":
+            break
+    assert progress["status"] == "complete", progress
+    analyses = httpx.get(api).json()["analyses"]
+    alpha, bravo = sorted(analyses, key=lambda a: a["source"])
+    for entry, row, note in [(alpha, 248, "Review A"), (bravo, 1, "Review B")]:
+        result = httpx.post(
+            api + f"/analyses/{entry['index']}/bookmark", json={"row_id": row, "note": note}
+        )
+        assert result.is_success, result.text
+
+    with browser_page(base, name) as page:
+        page.get_by_role("button", name="Case bookmarks", exact=True).click(timeout=2500)
+        bookmarks = page.get_by_role("dialog", name="Case bookmarks")
+        bookmarked_row = bookmarks.get_by_role("row").filter(has_text="Review A")
+        expect(bookmarked_row).to_contain_text("alpha.csv")
+        expect(bookmarks.get_by_role("row").filter(has_text="Review B")).to_contain_text(
+            "bravo.csv"
+        )
+        bookmarked_row.get_by_role("button", name="Open in analysis").click()
+        selected = page.locator("#body tr.sel")
+        expect(selected).to_have_attribute("data-row", "248")
+        expect(selected).to_contain_text("WK-A")
+        page.select_option("#import-layout", "combined")
+        page.wait_for_function("state.openCase?.layout === 'combined' && rowsRequest === null")
+        page.get_by_role("button", name="Case bookmarks", exact=True).click()
+        bookmarks.get_by_role("row").filter(has_text="Review B").get_by_role(
+            "button", name="Open in analysis"
+        ).click()
+        expect(selected).to_contain_text("WK-B")
+        note = selected.get_by_role("button", name="Edit row note")
+        note.click()
+        page.get_by_role("textbox", name="Bookmark note", exact=True).fill(
+            "Reviewed in combined layout"
+        )
+        page.get_by_role("button", name="Save note", exact=True).click()
+        expect(note).to_have_text("Reviewed in combined layout")
+        page.select_option("#import-layout", "files")
+        page.wait_for_function("state.openCase?.layout === 'files' && rowsRequest === null")
+        page.get_by_role("button", name="Case bookmarks", exact=True).click()
+        expect(
+            bookmarks.get_by_role("row").filter(has_text="Reviewed in combined layout")
+        ).to_contain_text("bravo.csv")
+        expect(bookmarks.get_by_role("row").filter(has_text="Review A")).to_contain_text(
+            "alpha.csv"
+        )
+
+
+def test_row_note_column_is_next_to_quick_tag_and_editable_with_details_closed(page):
+    expect(page.locator("#head tr").first.locator("th").nth(1)).to_have_text("Note", timeout=2500)
+    row = page.locator("#body tr[data-row='1']")
+    page.click("#details-toggle")
+    note = row.locator("td").nth(1).get_by_role("button", name="Edit row note")
+    note.click()
+    page.get_by_role("textbox", name="Bookmark note", exact=True).fill("Reviewed\nSecond line")
+    page.get_by_role("button", name="Save note", exact=True).click()
+    expect(note).to_have_text("Reviewed\nSecond line")
+    page.click("#clear")
+    expect(note).to_have_text("Reviewed\nSecond line")
+    note.click()
+    page.get_by_role("button", name="Clear note", exact=True).click()
+    expect(row.locator(".markcell .marked")).to_be_visible()
+    expect(note).not_to_contain_text("Reviewed")
+
+
+def test_add_indicator_accepts_a_domain_and_keeps_each_source(server):
+    base = server[0]
+    # Use the same non-IP evidence value on two rows.
+    name = "Indicators from cell values"
+    case_id = make_case(
+        server, name, "Host,Value\nWK-1,Example[.]org\nWK-2,example.org\nWK-3,unstructured words\n"
+    )
+    with browser_page(base, name) as grid:
+        for index in (1, 2, 1):
+            grid.locator(f"#body tr[data-row='{index}'] [data-cell='1']").click(button="right")
+            grid.get_by_role("button", name="Add as indicator", exact=True).click(timeout=2500)
+            expect(grid.locator("#status")).to_contain_text("example.org")
+        grid.locator("#body tr[data-row='3'] [data-cell='1']").click(button="right")
+        grid.get_by_role("button", name="Add as indicator", exact=True).click()
+        expect(grid.locator("#status.err")).to_contain_text("indicator")
+        grid.click("#tab-actions")
+        grid.click('[data-sub="indicators"]')
+        expect(grid.locator("#indicator-rows tr")).to_have_count(1)
+        expect(grid.locator("#indicator-rows")).to_contain_text("example.org")
+    from fireblade.core import case_workspace
+
+    saved = case_workspace.load(InvestigationLibrary(server[1]).folder(case_id))["iocs"]
+    assert [(ioc["kind"], ioc["value"]) for ioc in saved] == [("domain", "example.org")]
+    assert [(o["line"], o["machine"], o["column"]) for o in saved[0]["observations"]] == [
+        (1, "WK-1", "Value"),
+        (2, "WK-2", "Value"),
+    ]
+
+
+def test_hide_empty_tracks_filters_and_group_scope_without_unhiding_manual_columns(server):
+    name = "View-specific empty columns"
+    make_case(server, name, "Kind,Early,Late,Private\na,seen,,x\nb,,found,y\n")
+    with browser_page(server[0], name) as page:
+        page.get_by_role("button", name="Sort by Private", exact=True).click(button="right")
+        page.locator('#row-menu [data-act="hide-column"]').click()
+        page.click("#grid-tools")
+        page.click("#grid-hide-empty")
+        page.get_by_role("textbox", name="Filter Kind", exact=True).fill("a")
+        expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_have_count(
+            0, timeout=3000
+        )
+        expect(page.get_by_role("button", name="Sort by Early", exact=True)).to_be_visible()
+        page.click("#clear")
+        expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Sort by Private", exact=True)).to_have_count(0)
+        page.get_by_role("button", name="Sort by Kind", exact=True).click(button="right")
+        page.locator('#row-menu [data-act="group-by-column"]').click()
+        page.get_by_role("button", name="Focus b", exact=True).click()
+        expect(page.get_by_role("button", name="Sort by Early", exact=True)).to_have_count(0)
+        expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_be_visible()
+        page.click("#group-clear")
+        expect(page.get_by_role("button", name="Sort by Early", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Sort by Private", exact=True)).to_have_count(0)
+
+
+def test_drag_headers_and_pin_keeps_header_filter_and_value_at_viewport_edge(server):
+    name = "Move and freeze grid columns"
+    make_case(
+        server,
+        name,
+        ",".join(f"Field{i}" for i in range(25))
+        + "\n"
+        + ",".join(f"value{i}" for i in range(25))
+        + "\n",
+    )
+    with browser_page(server[0], name) as page:
+        fields = page.locator("#head th[data-column]")
+        header = page.locator("#head th[data-column='3']")
+        target = page.locator("#head th[data-column='1']")
+        header.drag_to(target, target_position={"x": 8, "y": 8})
+        expect(fields.nth(1)).to_have_attribute("data-column", "3", timeout=2500)
+        # Freeze a column still further right and check physical positions, including its values.
+        pin = page.locator("#head th[data-column='7']")
+        pin.click(button="right")
+        page.locator('#row-menu [data-act="pin-column"]').click()
+        page.locator("#gridbody").evaluate("box => { box.scrollLeft = 0 }")
+        before = pin.bounding_box()["x"]
+        page.locator("#gridbody").evaluate("box => { box.scrollLeft = box.scrollWidth }")
+        assert page.locator("#gridbody").evaluate("box => box.scrollLeft") > 500
+        for cell in (
+            pin,
+            page.locator("#head th[data-filter-column='7']"),
+            page.locator("#body [data-cell='6']"),
+        ):
+            assert cell.bounding_box()["x"] == pytest.approx(before, abs=1)
+        expect(page.locator("#body [data-cell='6']")).to_have_text("value6")

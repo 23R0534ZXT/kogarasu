@@ -192,25 +192,21 @@ function looksLikeIP(value) {
   return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(text) || /^[\da-f:]+:[\da-f:.]+$/i.test(text);
 }
 
-async function useGridIP(declare) {
+async function useGridIndicator(declare) {
   try {
     const { caseId, analysis, row, column } = gridContext();
-    const path = `/api/cases/${caseId}/tracking/indicator`;
-    const context = { analysis, row, column };
+    if (column === null || column < 0) throw new Error("Choose an evidence cell.");
+    const result = await apiPost(`/api/cases/${caseId}/tracking/indicator`, {
+      analysis, row, column, recorded_path: currentAnalysis()?.recorded_path,
+      declare, kind: declare ? undefined : "ip",
+    });
+    if (state.openCase?.id !== caseId) return;
     if (declare) {
-      const record = await api(`/api/cases/${caseId}/tracking/row?` + new URLSearchParams(context));
-      if (state.openCase?.id !== caseId || state.analysis !== analysis) return;
-      const machine = record.origin.machine || window.prompt("Machine where this IP was found (optional)", "");
-      if (machine === null) return;
-      const result = await apiPost(path, { ...context, machine, declare });
-      if (state.openCase?.id === caseId) say(`Tracking ${result.value} with source provenance`);
+      say(`Tracking ${result.kind.toUpperCase()} ${result.value} with source provenance`);
     } else {
-      const result = await apiPost(path, context);
-      if (state.openCase?.id !== caseId) return;
       showTab("ioc");
       $("ioc-input").value = result.value;
-      const all = $("ioc-all");
-      if (all) all.checked = true;
+      $("ioc-all").checked = true;
       await runIocScan();
     }
   } catch (error) { say(error.message, true); }

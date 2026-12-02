@@ -240,11 +240,12 @@
           <input class="search" id="search" aria-label="Search records" placeholder="Text, IP, path, hash…  Enter to search">
           <button class="btn" id="search-submit">Search</button>
           <button class="btn" id="clear">Clear the filters</button>
-          <button class="btn" id="bookmarks-only" title="Show bookmarked rows only">Bookmarks</button>
+          <button class="btn" id="bookmarks-only" title="Filter this analysis to bookmarked rows">Bookmarks</button>
+          <button class="btn" id="case-bookmarks" title="Review bookmarked evidence from every analysis in this case">Case bookmarks</button>
           <button class="btn" id="details-toggle" aria-controls="details" aria-expanded="true">Row details</button>
         </div>
         <div class="groupbar" id="groupbar">
-          <div class="hint" id="group-label">Drag a header here to group the results</div>
+          <div class="hint" id="group-label">Drag headers to reorder, or drop one here to group</div>
           <div class="chips" id="group-chips"></div>
           <div class="hint group-trail" id="group-path" aria-live="polite"></div>
           <button class="btn" id="grid-group-back" hidden>← Parent group</button>
@@ -994,6 +995,7 @@
       <button type="button" class="item" data-act="filter-value">Filter on this value</button>
       <button type="button" class="item" data-act="exclude-value">Exclude this value</button>
       <button type="button" class="item" data-act="cell-note">Cell note…</button>
+      <button type="button" class="item" data-act="track-indicator">Add as indicator</button>
       <button type="button" class="item" data-act="rule-from-cell">Colour rule for this value…</button>
     </section>
     <section data-context="column" aria-label="Column">
@@ -1021,7 +1023,6 @@
       <button type="button" class="item" data-act="search-value">Find value across analyses</button>
       <button type="button" class="item" data-act="correlate-value">Correlate value in case</button>
       <button type="button" class="item" data-act="pivot">What launched this process?</button>
-      <button type="button" class="item" data-act="track-ip">Declare this IP…</button>
       <button type="button" class="item" data-act="hunt-ip">Hunt this IP in the case</button>
       <button type="button" class="item" data-act="alert-context">Show the EVTX context of this alert</button>
       <button type="button" class="item" data-act="alert-source">Compare with original EVTX record</button>
@@ -1696,6 +1697,25 @@
     <div class="foot">
       <button class="btn" data-act="cell-copy">Copy</button>
       <button class="btn" data-act="settings-close">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="case-bookmarks-modal">
+  <div class="dialog" style="--dialog-width:940px">
+    <h3>Case bookmarks</h3>
+    <div class="body">
+      <div class="gridbody case-bookmark-list">
+        <table aria-label="Bookmarked evidence"><thead><tr>
+          <th>Analysis and source</th><th>Source row</th><th>Note</th><th>Evidence</th><th>Action</th>
+        </tr></thead><tbody id="case-bookmark-rows"></tbody></table>
+      </div>
+    </div>
+    <div class="foot">
+      <span class="note" role="status" id="case-bookmark-status"></span>
+      <button type="button" class="btn" id="case-bookmark-prev">Previous</button>
+      <button type="button" class="btn" id="case-bookmark-next">Next</button>
+      <button type="button" class="btn" data-act="settings-close">Close</button>
     </div>
   </div>
 </div>

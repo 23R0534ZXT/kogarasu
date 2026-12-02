@@ -1092,3 +1092,25 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .merged-source-list summary { cursor: pointer; }
 .merged-source-list dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; }
 .merged-source-list dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+
+#grid { min-width: 100%; }
+#grid th[data-column][draggable="true"], #grid th[data-column][draggable="true"] .column-sort { cursor: grab; }
+#grid th[data-drop-side="before"] { box-shadow: inset 3px 0 var(--accent-dark); }
+#grid th[data-drop-side="after"] { box-shadow: inset -3px 0 var(--accent-dark); }
+#grid .grid-note-column { position: sticky; left: 30px; background: var(--window); z-index: 2; }
+#grid thead .grid-note-column { background: var(--header); z-index: 5; }
+#grid tbody tr:nth-child(even) .grid-note-column { background: var(--alt); }
+#grid tbody tr.sel .grid-note-column { background: var(--sel); }
+.grid-note-button { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 1px 0; color: inherit; font: inherit; cursor: pointer; }
+#grid th[draggable="true"] .column-sort::before {
+  content: ""; flex: 0 0 6px; height: 11px; margin-right: 4px; color: var(--muted);
+  background: radial-gradient(circle, currentColor 1px, transparent 1.2px) 0 0 / 3px 4px;
+}
+.grid-note-empty { color: var(--muted); }
+.grid-note-button:hover { text-decoration: underline; }
+.case-bookmark-list { max-height: 55vh; }
+.case-bookmark-list td { white-space: normal; overflow-wrap: anywhere; }
+.case-bookmark-list small { display: block; color: var(--muted); }
+.case-bookmark-list th:nth-child(2) { width: 68px; }
+.case-bookmark-list th:last-child { width: 108px; }
+#case-bookmark-status { margin-right: auto; }

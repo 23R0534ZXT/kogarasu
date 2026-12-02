@@ -1513,6 +1513,10 @@ class Library:
             },
             "hidden": hidden,
             "hidden_empty": [column for column in hidden if column in empty],
+            "hide_empty": bool(layout.get("hide_empty", empty)),
+            "shown_empty": [
+                int(value) for value in layout.get("shown_empty") or [] if int(value) > 0
+            ],
             "pinned": [int(value) for value in layout.get("pinned") or [] if int(value) >= 0],
             "pinned_right": [
                 int(value) for value in layout.get("pinned_right") or [] if int(value) >= 0
@@ -6947,6 +6951,18 @@ class Library:
             case.condition(expression)
         return {"expression": expression}
 
+    def _recorded_case(self, identifier: str, index: int, recorded_path: str | None):
+        """Guard a pending grid edit against a changed layout or a closed analysis."""
+        entry = None
+        if recorded_path is not None:
+            data = self.library.read(identifier)
+            entry = next((item for item in self._analyses(data) if item["index"] == index), None)
+            if not entry or not entry["found"] or entry["recorded_path"] != recorded_path:
+                raise ServiceError(
+                    "The source analysis changed. Refresh the view before editing this record."
+                )
+        return self._case_for(identifier, index, entry)
+
     def _case_for(self, identifier: str, index: int, entry: dict | None = None) -> Case:
         """The open analysis. A caller that walks every analysis already holds each `entry`:
         passing it spares re-reading the whole session (and testing every file) per analysis."""
@@ -7060,6 +7076,87 @@ class Library:
         return {"record": key[0], "line": key[1]} if key else None
 
     @_case_operation
+    def case_bookmarks(self, identifier, offset=0, limit=50):
+        """One page of row bookmarks across open and closed analyses in session order."""
+        from itertools import islice
+
+        from fireblade.web.row_tags import indexed_cases
+
+        folder = self.library.folder(identifier)
+        seen = set()
+        rows = []
+        total = 0
+        for entry, case in indexed_cases(self, identifier):
+            if case is None or case.path in seen:
+                continue
+            seen.add(case.path)
+            with case.lock, case.operation():
+                relation = grid_review.row_bookmarks_relation(case, entry["closed"])
+                count = case.db.execute("SELECT count(*) FROM " + relation).fetchone()[0]
+                start = max(0, offset - total)
+                total += count
+                if start >= count or len(rows) >= limit:
+                    continue
+                notes = case.db.execute(
+                    f"SELECT row_id,note FROM {relation} ORDER BY row_id LIMIT ? OFFSET ?",
+                    [limit - len(rows), start],
+                ).fetchall()
+                ids = [row for row, _ in notes]
+                keys = grid_review.record_keys(self, folder, case, ids)
+                values = case.rows_by_ids(ids)
+                merged = grid_review.organized(case)
+                for row, note in notes:
+                    record, line = keys[row]
+                    fields = values[row][1:]
+                    source = fields[1] if merged else case.info.get("path")
+                    evidence = (
+                        str(value)[:100]
+                        for value in fields[3 if merged else 0 :]
+                        if value is not None and value != ""
+                    )
+                    excerpt = " · ".join(islice(evidence, 4))[:240]
+                    rows.append(
+                        {
+                            "record": record,
+                            "line": line,
+                            "analysis": entry["label"],
+                            "file": source,
+                            "note": note or "",
+                            "excerpt": excerpt,
+                        }
+                    )
+        return {"rows": rows, "total": total, "offset": offset, "limit": limit}
+
+    @_case_operation
+    def open_case_bookmark(self, identifier, record, line):
+        from fireblade.web.row_tags import read_reference
+
+        if not isinstance(record, str):
+            raise ServiceError("Invalid evidence link.")
+
+        def locate(index, row, case, _label):
+            with case.lock, case.operation():
+                relation = grid_review.row_bookmarks_relation(case, index is None)
+                if not case.db.execute(
+                    f"SELECT 1 FROM {relation} WHERE row_id=?", [row]
+                ).fetchone():
+                    raise ServiceError("This row is no longer bookmarked in this case.")
+            return index, row, str(case.path)
+
+        index, row, path = read_reference(self, identifier, record, line, locate)
+        closed = index is None
+        entries = self._analyses(self.library.read(identifier), closed=closed)
+        entry = next(item for item in entries if item["path"] == path)
+        if closed:
+            index = self.reopen_analysis(identifier, entry["index"])["index"]
+        return {
+            "analysis": index,
+            "row": row,
+            "recorded_path": entry["recorded_path"],
+            "reopened": closed,
+        }
+
+    @_case_operation
     def evidence_row(self, identifier, record, line, *, strict=True):
         if not record or len(record) > 4096 or not 1 <= line < 2**63:
             raise ServiceError("Invalid evidence link.")
@@ -7103,46 +7200,44 @@ class Library:
         return self.evidence_row(identifier, record, line, strict=False)
 
     @_case_operation
-    def empty_columns(self, identifier: str, index: int) -> list[int]:
-        """Grid positions whose source column contains no non-whitespace value."""
+    def empty_columns(self, identifier: str, index: int, context: dict | None = None) -> list[int]:
+        """Grid positions empty across all evidence rows in the current filter and group path."""
         case = self._case_for(identifier, index)
-        if case.sparse:
-            from fireblade.core.sparse_union import FIELD_COLUMN, PREFIX
+        context = context or {}
+        fields = ("search", "filters", "expression", "bookmarks_only", "groups", "interval")
+        view = self._view_from(case, **{key: context[key] for key in fields if key in context})
+        path = context.get("path") or []
+        if not isinstance(path, list) or len(path) > len(view.groups):
+            raise ServiceError("Invalid grouping path.")
+        where, args = case.where(view, path)
+        whitespace = "' ' || chr(9) || chr(10) || chr(13)"
+        with case.lock, case.operation():
+            if case.sparse:
+                from fireblade.core.sparse_union import FIELD_COLUMN, PREFIX
 
-            whitespace = "' ' || chr(9) || chr(10) || chr(13)"
-            with case.operation():
-                if not case.count(View()):
-                    return []
                 present = {
                     row[0]
                     for row in case.db.execute(
                         f'SELECT DISTINCT unnest(list_transform(list_filter(map_entries("{FIELD_COLUMN}"), '
-                        f"entry -> trim(entry.value, {whitespace}) <> ''), entry -> entry.key)) FROM events"
+                        f"entry -> trim(entry.value, {whitespace}) <> ''), entry -> entry.key)) FROM events{where}",
+                        args,
                     ).fetchall()
                 }
-                fixed = list(range(PREFIX)) + list(
-                    range(len(case.info["headers"]), len(case.headers))
-                )
-                checks = [f"bool_or(trim({case.column(i)}, {whitespace}) <> '')" for i in fixed]
-                values = case.db.execute("SELECT " + ",".join(checks) + " FROM events").fetchone()
-                present.update(i for i, value in zip(fixed, values) if value)
-            return [i + 1 for i in range(len(case.headers)) if i not in present]
-        checks = [
-            f"bool_or(trim(CAST({case.column(position)} AS VARCHAR), "
-            "' ' || chr(9) || chr(10) || chr(13)) <> '')"
-            for position in range(len(case.headers))
-        ]
-        if not checks:
-            return []
-        with case.operation():
-            has_rows, *has_values = case.db.execute(
-                "SELECT count(*) > 0, " + ", ".join(checks) + " FROM events"
+                check = [*range(PREFIX), *range(len(case.info["headers"]), len(case.headers))]
+            else:
+                present = set()
+                check = range(len(case.headers))
+            checks = [
+                f"bool_or(trim(CAST({case.column(i)} AS VARCHAR), {whitespace}) <> '')"
+                for i in check
+            ]
+            if not checks:
+                return []
+            has_rows, *values = case.db.execute(
+                "SELECT count(*) > 0, " + ", ".join(checks) + " FROM events" + where, args
             ).fetchone()
-        return (
-            [position for position, has_value in enumerate(has_values, 1) if not has_value]
-            if has_rows
-            else []
-        )
+            present.update(i for i, value in zip(check, values) if value)
+        return [i + 1 for i in range(len(case.headers)) if i not in present] if has_rows else []
 
     def _view_from(
         self,
@@ -7601,15 +7696,7 @@ class Library:
 
         In the note path an empty string removes the existing bookmark or cell note.
         """
-        entry = None
-        if recorded_path is not None:
-            data = self.library.read(identifier)
-            entry = next((item for item in self._analyses(data) if item["index"] == index), None)
-            if not entry or not entry["found"] or entry["recorded_path"] != recorded_path:
-                raise ServiceError(
-                    "The source analysis changed. Refresh Timeline before editing this record."
-                )
-        case = self._case_for(identifier, index, entry)
+        case = self._recorded_case(identifier, index, recorded_path)
         row_id = int(row_id)
         with case.lock:
             if mode is None:

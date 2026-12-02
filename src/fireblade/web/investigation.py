@@ -396,43 +396,29 @@ def register(app, library):
         from fireblade.core.ioc_hunt import indicator
 
         folder = library.library.folder(identifier)
+        index = int(payload["analysis"])
+        case = library._recorded_case(identifier, index, payload.get("recorded_path"))
         origin, _, _ = source_record(
             library,
             identifier,
-            int(payload["analysis"]),
+            index,
             int(payload["row"]),
             int(payload["column"]),
+            case=case,
+            value_limit=None,
         )
-        parsed = indicator(str(origin.pop("value")), "ip", "")
-        if parsed.kind != "ip":
-            raise ValueError("Choose a cell containing an IP address.")
+        raw = origin["value"]
+        try:
+            parsed = indicator(raw, payload.get("kind") or "")
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError(
+                "This cell is not a supported indicator. Choose an IP address, domain, HTTP(S) URL or file hash."
+            ) from exc
         if not payload.get("declare"):
-            return {"value": parsed.value}
+            return {"value": parsed.value, "kind": parsed.kind}
         if payload.get("machine"):
             origin["machine"] = ws._text(payload["machine"], "Machine", 200)
-        entry = {
-            "id": ws.identifier(),
-            "kind": "ip",
-            "value": parsed.value,
-            "label": "",
-            "status": "new",
-            "added": ws.stamp(),
-            "source": "Analysis grid",
-        }
-
-        def save(data):
-            found = next(
-                (i for i in data["iocs"] if i["kind"] == "ip" and i["value"] == parsed.value), None
-            )
-            if found is None:
-                data["iocs"].append(entry)
-                found = entry
-            observations = found.setdefault("observations", [])
-            if origin not in observations:
-                observations.append(origin)
-            return found
-
-        return update_workspace(folder, save)
+        return ws.add_ioc(folder, raw, parsed.kind, source="Analysis grid", observation=origin)
 
     @app.get(base + "/disk-images")
     @operation
@@ -593,7 +579,7 @@ def update_workspace(folder, change):
     return result
 
 
-def source_record(library, identifier, index, row, column=None, *, case=None):
+def source_record(library, identifier, index, row, column=None, *, case=None, value_limit=4000):
     case = case if case is not None else library._case_for(identifier, index)
     folder = library.library.folder(identifier)
     with case.lock, case.operation():
@@ -663,7 +649,7 @@ def source_record(library, identifier, index, row, column=None, *, case=None):
                 raise ServiceError("Choose an evidence cell.")
             value = result[column + 1]
             origin.update(
-                column=columns[column], value=str(value if value is not None else "")[:4000]
+                column=columns[column], value=str(value if value is not None else "")[:value_limit]
             )
         if case.sparse:
             info = dict(info, event_clock=columns[3])

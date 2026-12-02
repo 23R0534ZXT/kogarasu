@@ -41,7 +41,10 @@ const state = {
   multiSort: [],       // [{column, descending, kind}] in application order
   sortType: "text",    // how a click on a header compares: text, number or timestamp
   hidden: new Set(),    // column indexes hidden by the analyst
-  hiddenEmpty: new Set(), // hidden by the last empty-column scan
+  hiddenEmpty: new Set(), // automatically hidden in the current filter and group scope
+  shownEmpty: new Set(),  // explicitly shown while automatic hiding is enabled
+  hideEmpty: false,
+  emptyScan: null,
   pinned: new Set(),    // column indexes frozen on the left
   pinnedRight: new Set(), // column indexes frozen on the right
   colOrder: [],         // the order the analyst gave the columns (header indexes; the row id stays first)
@@ -1985,9 +1988,37 @@ function closeCase() {
 const pendingLayouts = new Map();
 let layoutWrite = Promise.resolve();
 
+function allHiddenColumns() {
+  return new Set([...state.hidden, ...state.hiddenEmpty]);
+}
+
+function restoreHiddenColumns(layout) {
+  const hidden = layout.hidden || [];
+  const automatic = new Set(layout.hidden_empty || []);
+  state.hidden = new Set(hidden.filter(index => !automatic.has(index)));
+  state.hideEmpty = layout.hide_empty ?? (automatic.size > 0);
+  state.shownEmpty = new Set(layout.shown_empty || []);
+  state.hiddenEmpty = new Set();
+}
+
+function showGridColumn(index) {
+  state.hidden.delete(index);
+  state.hiddenEmpty.delete(index);
+  if (state.hideEmpty) state.shownEmpty.add(index);
+}
+
+function resetHiddenColumns() {
+  state.hidden.clear();
+  state.hiddenEmpty.clear();
+  state.shownEmpty.clear();
+  state.hideEmpty = false;
+  state.emptyScan = null;
+}
+
 function currentDisplay() {
   return {
-    widths: { ...state.widths }, hidden: [...state.hidden], hidden_empty: [...state.hiddenEmpty], pinned: [...state.pinned],
+    widths: { ...state.widths }, hidden: [...allHiddenColumns()], hidden_empty: [...state.hiddenEmpty],
+    hide_empty: state.hideEmpty, shown_empty: [...state.shownEmpty], pinned: [...state.pinned],
     pinned_right: [...state.pinnedRight], order: [...state.colOrder],
   };
 }
@@ -2003,14 +2034,18 @@ async function loadLayout(signal, fetched) {
     if (signal?.aborted || state.openCase?.id !== id || state.analysis !== analysis) return;
     const payload = familyDisplay(stored);
     state.widths = payload.widths || {};
-    state.hidden = new Set(payload.hidden || []);
-    state.hiddenEmpty = new Set((payload.hidden_empty || []).filter(column => state.hidden.has(column)));
+    restoreHiddenColumns(payload);
     state.pinned = new Set(payload.pinned || []);
     state.pinnedRight = new Set(payload.pinned_right || []);
     state.colOrder = Array.isArray(payload.order) ? payload.order : [];
     if (!state.pinned.size && !state.pinnedRight.size && copyPrefs.pins.length) {
       // Preferences > default pinning: the named columns start frozen on the left of an analysis nobody has laid out.
       state.columns.slice(1).forEach((name, index) => { if (copyPrefs.pins.includes(name)) state.pinned.add(index); });
+    }
+    if (state.hideEmpty) {
+      try { await scanEmptyColumns(signal); }
+      catch (error) { if (!signal?.aborted) say(error.message, true); }
+      if (signal?.aborted || state.openCase?.id !== id || state.analysis !== analysis) return;
     }
     renderGrid();
   } catch (_) { /* no saved layout is not an error */ }
@@ -2051,10 +2086,7 @@ function layoutDocument() {
     format: "fireblade-layout",
     version: 1,
     analysis: state.openCase ? state.openCase.analyses[state.analysis]?.label || "" : "",
-    widths: state.widths,
-    hidden: [...state.hidden], hidden_empty: [...state.hiddenEmpty],
-    pinned: [...state.pinned],
-    pinned_right: [...state.pinnedRight],
+    ...currentDisplay(),
     sort: state.sort,
     descending: state.descending,
     multiSort: state.multiSort,
@@ -2089,8 +2121,7 @@ async function importLayout(file) {
     return;
   }
   state.widths = document_.widths || {};
-  state.hidden = new Set(document_.hidden || []);
-  state.hiddenEmpty = new Set((document_.hidden_empty || []).filter(column => state.hidden.has(column)));
+  restoreHiddenColumns(document_);
   state.pinned = new Set(document_.pinned || []);
   state.pinnedRight = new Set(document_.pinned_right || []);
   state.colOrder = Array.isArray(document_.order) ? document_.order.filter(Number.isInteger) : [];
@@ -2103,7 +2134,7 @@ async function importLayout(file) {
   await saveDisplayNow();
   await loadRows(true);
   say(`Layout imported: ${Object.keys(state.widths).length} column width(s), `
-    + `${state.hidden.size} hidden, ${state.pinned.size + state.pinnedRight.size} pinned`);
+    + `${allHiddenColumns().size} hidden, ${state.pinned.size + state.pinnedRight.size} pinned`);
 }
 
 async function saveDisplayNow() {
@@ -2319,6 +2350,7 @@ function resetAnalysisQuery() {
   clearTimeout(filterTimer);
   showDetails(null);
   state.columnContext = null;
+  state.emptyScan = null;
   resetGridReview();
   $("gridbody").scrollLeft = 0;
   state.filters = []; state.search = ""; state.expression = null; state.bookmarksOnly = false;
@@ -2337,8 +2369,8 @@ function resetAnalysisQuery() {
 function resetView() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
   resetAnalysisQuery();
-  state.hiddenEmpty.clear();
-  state.hidden = new Set(); state.pinned = new Set(); state.pinnedRight = new Set(); state.widths = {}; state.colOrder = [];
+  resetHiddenColumns();
+  state.pinned = new Set(); state.pinnedRight = new Set(); state.widths = {}; state.colOrder = [];
   saveLayoutSoon();
   loadRows(true);
   say("View reset");
@@ -2650,6 +2682,7 @@ async function noteSelection(mode) {
   if (!ids.length) { say("Select a row first", true); return; }
   const limited = ids.slice(0, 200);
   const path = activeAnalysisPath();
+  const recordedPath = currentAnalysis()?.recorded_path;
   const bookmarks = state.bookmarks;
   const text = await ask({
     title: mode === "replace" ? "Replace bookmark notes" : "Add to bookmark notes",
@@ -2660,7 +2693,7 @@ async function noteSelection(mode) {
     const before = bookmarkNoteText(bookmarks.get(String(id)));
     return [id, mode === "append" && before ? `${before}\n${text.trim()}` : text.trim()];
   });
-  await saveBookmarkEdits(path, edits, "saved with a bookmark note");
+  await saveBookmarkEdits(path, edits, "saved with a bookmark note", undefined, recordedPath);
 }
 
 /* Next and previous analysis, the way the desktop walks its tabs. */
@@ -3570,8 +3603,15 @@ function selectRow(tr, event) {
   }
   state.selected = row ? row[0] : null;
   paintSelection();
-  showDetails(row);
+  const details = showDetails(row);
   say(state.selection.size > 1 ? `${state.selection.size} rows selected` : "1 row selected");
+  return details;
+}
+
+async function editGridRowNote(tr) {
+  if (!copyPrefs.detailsVisible) toggleDetails();
+  await selectRow(tr, {});
+  if (String(state.selected) === tr.dataset.row) $("note-input")?.focus({ preventScroll: true });
 }
 
 function selectedIds() {
@@ -3619,7 +3659,8 @@ async function postBookmark(path, rowId, note, mode, recordedPath) {
   const saved = await apiPost(`${path}/bookmark`, {
     row_id: Number(rowId), note, mode, recorded_path: recordedPath,
   });
-  if (path === activeAnalysisPath()) {
+  if (path === activeAnalysisPath() && (!recordedPath || recordedPath === currentAnalysis()?.recorded_path)) {
+    state.emptyScan = null;
     if (saved.bookmarked || saved.note) state.bookmarks.set(String(rowId), saved.note);
     else state.bookmarks.delete(String(rowId));
   }
@@ -3628,12 +3669,12 @@ async function postBookmark(path, rowId, note, mode, recordedPath) {
 
 /* A selection belongs to the analysis in which the analyst made it, even if
    they open another grid while the writes are in flight. */
-async function saveBookmarkEdits(path, edits, action, mode) {
+async function saveBookmarkEdits(path, edits, action, mode, recordedPath = currentAnalysis()?.recorded_path) {
   let written = 0;
   let failure = "";
   try {
     for (const [id, note] of edits) {
-      await postBookmark(path, id, note, mode);
+      await postBookmark(path, id, note, mode, recordedPath);
       written++;
     }
   } catch (error) {
@@ -7150,6 +7191,7 @@ async function openGridRecord(index, rowId, origin = "Timeline") {
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     say(`${origin} → ${currentAnalysis()?.label} · row ${rowId}${cleared ? " · filters cleared to reveal this record" : ""}`);
+    return target;
   } catch (error) {
     if (current()) say(error.message, true);
   }
@@ -7868,8 +7910,19 @@ function ruleCss(rule) {
   return parts.join(";");
 }
 
+const GRID_MARK_WIDTH = 30;
+const GRID_NOTE_WIDTH = 112;
+const GRID_LEADING_WIDTH = GRID_MARK_WIDTH + GRID_NOTE_WIDTH;
+
+function pinSide(column) {
+  return state.pinned.has(column) ? "left" : state.pinnedRight.has(column) ? "right" : "";
+}
+
 function visibleColumns() {
-  return orderedColumns().filter((item) => !state.hidden.has(item.index));
+  const columns = orderedColumns().filter(item => !state.hidden.has(item.index) && !state.hiddenEmpty.has(item.index));
+  const bands = { left: [], right: [], "": [] };
+  for (const item of columns) bands[pinSide(item.index - 1)].push(item);
+  return [...bands.left, ...bands[""], ...bands.right];
 }
 
 /* Keep the real column order and scroll width, but create cells only around the
@@ -7879,7 +7932,7 @@ function columnWindow(columns) {
   const wrap = $("gridbody");
   const low = Math.max(0, wrap.scrollLeft - 400);
   const high = wrap.scrollLeft + wrap.clientWidth + 400;
-  let left = 30;
+  let left = GRID_LEADING_WIDTH;
   const result = [];
   for (const item of columns) {
     const width = state.widths[item.index] || defaultWidth(item.name, item.index);
@@ -7998,7 +8051,7 @@ function renderGroupBar() {
   chips.innerHTML = "";
   if (!state.groups.length) {
     hint.hidden = false;
-    hint.textContent = "Drag a header here to group the results";
+    hint.textContent = "Drag headers to reorder, or drop one here to group";
     clear.hidden = true;
     return;
   }
@@ -8104,12 +8157,12 @@ function renderGrid(deferColumns = false, announce = true) {
 
   // The header follows `shown`, like the body: a hidden column must not leave its
   // title behind. An absolute index keeps the filters, sorts and widths addressed.
-  $("grid").style.width = state.columns.length > 128
-    ? `${30 + shown.reduce((total, item) => total + item.width, 0)}px` : "";
-  $("cols").innerHTML = '<col style="width:30px">' + shown.map(({ index, width }) =>
+  const widths = shown.map(item => item.width || state.widths[item.index] || defaultWidth(state.columns[item.index], item.index));
+  $("grid").style.width = `${GRID_LEADING_WIDTH + widths.reduce((total, width) => total + width, 0)}px`;
+  $("cols").innerHTML = `<col style="width:${GRID_MARK_WIDTH}px"><col style="width:${GRID_NOTE_WIDTH}px">` + shown.map(({ index, width }) =>
     `<col style="width:${width || state.widths[index] || defaultWidth(state.columns[index], index)}px">`).join("");
 
-  const head = ['<tr>', markGroupHeader()];
+  const head = ['<tr>', markGroupHeader(), '<th scope="col" class="grid-note-column">Note</th>'];
   shown.forEach(({ index }) => {
     if (index === undefined) { head.push('<th class="column-spacer"></th>'); return; }
     const name = state.columns[index];
@@ -8120,14 +8173,14 @@ function renderGrid(deferColumns = false, announce = true) {
     const arrow = sorted ? (flag ? "▼" : "▲") + (multi >= 0 ? String(multi + 1) : "") : "";
     const sortOrder = sorted && multi <= 0 ? ` aria-sort="${flag ? "descending" : "ascending"}"` : "";
     const label = escapeHtml(name);
-    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}">
+    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}${index ? " · Drag to move this column or group its values" : ""}">
       ${index ? `<button type="button" class="column-sort" aria-label="Sort by ${label}" title="Sort by ${label}"><span class="column-name">${label}</span><span class="sort" aria-hidden="true">${arrow}</span></button>` : '<span class="column-name">Row</span>'}
       ${index ? `<button type="button" class="column-values" data-column-values="${index - 1}" aria-label="Values in ${escapeHtml(name)}" title="View values or hide this column"></button>` : ""}
       <span class="grip" data-grip="${index}"></span></th>`);
   });
   head.push("</tr>");
   // One leading cell for the checkbox column, then one per column.
-  head.push('<tr class="colfilter"><th></th>');
+  head.push('<tr class="colfilter"><th></th><th class="grid-note-column"></th>');
   shown.forEach(({ index }) => {
     if (index === undefined) { head.push('<th class="column-spacer"></th>'); return; }
     if (index === 0) { head.push("<th></th>"); return; }
@@ -8200,15 +8253,17 @@ function renderGrid(deferColumns = false, announce = true) {
     return `<tr data-row="${escapeHtml(String(id))}" class="${rowSelected(id) ? "sel" : ""}${quick ? " tagged-row" : ""}"${style}>
       <td class="markcell"><button class="cb${quick ? " quick-mark" : ""}${bookmark ? " marked" : ""}" type="button"
         title="${escapeHtml(note || [quick?.label, bookmark && "Bookmarked", markHelp].filter(Boolean).join(" · "))}"
-        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark, tagPalette.size))}" aria-description="${markHelp}">${quick ? escapeHtml(quick.code || "●") : ""}</button></td>${cells}</tr>`;
+        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark, tagPalette.size))}" aria-description="${markHelp}">${quick ? escapeHtml(quick.code || "●") : ""}</button></td>
+      <td class="grid-note-column"><button type="button" class="grid-note-button" data-row-note aria-label="Edit row note"
+        title="${escapeHtml(note || "Edit row note")}">${escapeHtml(note) || '<span class="grid-note-empty" aria-hidden="true">✎</span>'}</button></td>${cells}</tr>`;
   });
   let nextRow = 0;
   const rendered = outline
-    ? outline.map((record) => record ? outlineRow(record, shown.length + 1) : dataRows[nextRow++])
+    ? outline.map((record) => record ? outlineRow(record, shown.length + 2) : dataRows[nextRow++])
     : dataRows;
-  $("body").innerHTML = gridVirtualSpacer(shown.length + 1, state.offset) + rendered.join("")
-    + gridVirtualSpacer(shown.length + 1, gridPageTotal() - state.offset - rendered.length)
-    + footerRowsHtml(shown, 0);
+  $("body").innerHTML = gridVirtualSpacer(shown.length + 2, state.offset) + rendered.join("")
+    + gridVirtualSpacer(shown.length + 2, gridPageTotal() - state.offset - rendered.length)
+    + footerRowsHtml(shown, 1);
 
   const total = gridPageTotal();
   const from = total ? state.offset + 1 : 0;
@@ -8294,20 +8349,20 @@ function renderGroupedGrid(announce = true) {
   empty.textContent = "No group at this level.";
 
   const summaries = (state.payload && state.payload.summaries) || [];
-  $("cols").innerHTML = '<col style="width:30px"><col style="width:44px"><col style="width:72px"><col>'
+  $("cols").innerHTML = `<col style="width:${GRID_MARK_WIDTH}px"><col style="width:${GRID_NOTE_WIDTH}px"><col style="width:44px"><col style="width:72px"><col>`
     + summaries.map(() => '<col style="width:130px">').join("");
-  $("head").innerHTML = `<tr>${markGroupHeader()}<th>#</th><th>Rows</th><th>${escapeHtml(name)}</th>`
+  $("head").innerHTML = `<tr>${markGroupHeader()}<th class="grid-note-column">Note</th><th>#</th><th>Rows</th><th>${escapeHtml(name)}</th>`
     + summaries.map((item) => `<th title="${escapeHtml(item.name)}">`
       + `${escapeHtml(item.operation)} ${escapeHtml(item.name)}</th>`).join("") + "</tr>";
 
-  const colspan = 4 + summaries.length;
+  const colspan = 5 + summaries.length;
   $("head").insertAdjacentHTML("beforeend", sourceGroupHeaders(colspan));
   $("body").innerHTML = gridVirtualSpacer(colspan, state.offset) + state.rows.map((row, position) => {
     const value = row[0];
     const count = row[1];
     const text = value === null || value === "" ? "(empty)" : String(value);
     return `<tr data-group="${escapeHtml(text)}" data-group-depth="${state.path.length}" data-value="${escapeHtml(String(value ?? ""))}"${value === null ? " data-group-null" : ""}>
-      <td><span class="cb"></span></td>
+      <td><span class="cb"></span></td><td class="grid-note-column"></td>
       <td class="rowid">${state.offset + position + 1}</td>
       <td class="group-count">${count}</td>
       <td title="${escapeHtml(text)}">${groupControls([...state.path, value], false)} ${escapeHtml(text)}</td>
@@ -8316,7 +8371,7 @@ function renderGroupedGrid(announce = true) {
         return `<td class="group-summary">${value === null || value === undefined ? "" : escapeHtml(String(value))}</td>`;
       }).join("")}</tr>`;
   }).join("") + gridVirtualSpacer(colspan, gridPageTotal() - state.offset - state.rows.length)
-    + footerRowsHtml([], 3 + summaries.length);
+    + footerRowsHtml([], 4 + summaries.length);
 
   const count = gridPageTotal();
   const from = count ? state.offset + 1 : 0;
@@ -8345,7 +8400,7 @@ function footerRowsHtml(columns, leading) {
       if (column >= 0) placed.set(column, (placed.get(column) ? placed.get(column) + " · " : "") + summaryText(item, payload.footer[offset]));
     });
     if (placed.size) {
-      html += `<tr class="gfooter" title="The summaries of this group"><td></td>${columns.map(({ index }) =>
+      html += `<tr class="gfooter" title="The summaries of this group"><td></td><td></td>${columns.map(({ index }) =>
         `<td>${index === 0 ? "Σ" : escapeHtml(placed.get(index - 1) || "")}</td>`).join("")}</tr>`;
     }
   }
@@ -8573,8 +8628,9 @@ function openColumnManager() {
   const list = $("columns-list");
   const query = $("column-search").value.trim().toLocaleLowerCase();
   const hiddenOnly = $("columns-hidden-only").checked;
+  const hidden = allHiddenColumns();
   const matches = orderedColumns().filter(({ name, index }) =>
-    (!hiddenOnly || state.hidden.has(index)) && (index === 0 ? "Row number" : name).toLocaleLowerCase().includes(query));
+    (!hiddenOnly || hidden.has(index)) && (index === 0 ? "Row number" : name).toLocaleLowerCase().includes(query));
   columnManagerOffset = Math.min(columnManagerOffset, Math.max(0, Math.floor((matches.length - 1) / 100) * 100));
   const page = matches.slice(columnManagerOffset, columnManagerOffset + 100);
   const pager = matches.length > 100 ? `<div class="row"><button class="btn" data-column-page="-1" ${columnManagerOffset ? "" : "disabled"}>Previous</button>
@@ -8582,7 +8638,7 @@ function openColumnManager() {
     <button class="btn" data-column-page="1" ${columnManagerOffset + 100 < matches.length ? "" : "disabled"}>Next</button></div>` : "";
   list.innerHTML = pager + page.map(({ name, index }) => `
     <label>
-      <input type="checkbox" data-col="${index}" ${state.hidden.has(index) ? "" : "checked"}>
+      <input type="checkbox" data-col="${index}" ${hidden.has(index) ? "" : "checked"}>
       <span data-column-label>${escapeHtml(index === 0 ? "Row number" : name)}</span>
       ${index ? `<span class="pin"><button class="btn" data-jump-column="${index}" title="Show this column in the grid">Go to</button><button class="btn" data-move="${index - 1}" data-dir="-1" title="Move this column earlier">↑</button>
         <button class="btn" data-move="${index - 1}" data-dir="1" title="Move this column later">↓</button>
@@ -8599,17 +8655,16 @@ function openColumnManager() {
   list.querySelectorAll("[data-jump-column]").forEach((button) => button.addEventListener("click", async (event) => {
     event.preventDefault();
     const index = Number(button.dataset.jumpColumn);
-    state.hidden.delete(index);
-    state.hiddenEmpty.delete(index);
+    showGridColumn(index);
     closeModals();
     if (state.grouped) { state.groups = []; state.path = []; state.expandAll = false; await loadRows(true); }
     renderGrid();
-    let left = 30;
+    let left = GRID_LEADING_WIDTH;
     for (const item of visibleColumns()) {
       if (item.index === index) break;
       left += state.widths[item.index] || defaultWidth(item.name, item.index);
     }
-    $("gridbody").scrollLeft = Math.max(0, left - 30);
+    $("gridbody").scrollLeft = Math.max(0, left - GRID_LEADING_WIDTH);
     renderGrid();
     saveLayoutSoon();
   }));
@@ -8628,8 +8683,8 @@ function openColumnManager() {
   list.querySelectorAll("input[data-col]").forEach((box) => {
     box.addEventListener("change", () => {
       const index = Number(box.dataset.col);
-      if (box.checked) { state.hidden.delete(index); state.hiddenEmpty.delete(index); }
-      else state.hidden.add(index);
+      if (box.checked) showGridColumn(index);
+      else { state.hidden.add(index); state.shownEmpty.delete(index); }
       updateColumnList();
       renderGrid();
       saveLayoutSoon();
@@ -8650,7 +8705,7 @@ function openColumnManager() {
       if (box.checked) { state.pinned.add(column); state.pinnedRight.delete(column); }
       else state.pinned.delete(column);
       openColumnManager();
-      applyPinning();
+      renderGrid();
       saveLayoutSoon();
     });
   });
@@ -8660,12 +8715,12 @@ function openColumnManager() {
       if (box.checked) { state.pinnedRight.add(column); state.pinned.delete(column); }
       else state.pinnedRight.delete(column);
       openColumnManager();
-      applyPinning();
+      renderGrid();
       saveLayoutSoon();
     });
   });
   $("columns-no-match").hidden = matches.length > 0;
-  $("column-visibility").textContent = `${state.hidden.size} hidden`;
+  $("column-visibility").textContent = `${hidden.size} hidden`;
   $("columns-modal").classList.add("show");
 }
 
@@ -8674,25 +8729,48 @@ function updateColumnList() {
   openColumnManager();
 }
 
+function emptyColumnScope() {
+  return {
+    search: state.search, expression: state.expression, bookmarks_only: state.bookmarksOnly,
+    filters: state.filters.map(({ column, operator, value }) => [column, operator, value]),
+    groups: state.groups, interval: state.interval, path: state.path,
+  };
+}
+
+async function scanEmptyColumns(signal) {
+  const path = activeAnalysisPath();
+  const scope = emptyColumnScope();
+  const scopeKey = () => JSON.stringify([activeAnalysisPath(), currentAnalysis()?.recorded_path, state.columns.length, emptyColumnScope()]);
+  const key = scopeKey();
+  let scan = state.emptyScan;
+  const markedScope = scope.bookmarks_only || scope.groups.slice(0, scope.path.length).some(column => column < 0);
+  if (markedScope || scan?.key !== key) {
+    const { columns } = await apiAbortable(`${path}/empty-columns`, signal, scope);
+    if (signal?.aborted || !state.hideEmpty || key !== scopeKey()) return;
+    scan = state.emptyScan = { key, columns };
+  }
+  state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !state.shownEmpty.has(column)));
+}
+
 async function hideEmptyColumns() {
   if (!state.openCase || !currentAnalysis()) return;
-  const { id } = state.openCase;
-  const analysis = state.analysis;
+  const path = activeAnalysisPath();
   const buttons = [$("hide-empty-columns"), $("grid-hide-empty")];
   buttons.forEach(button => { button.disabled = true; });
   try {
     let message;
-    if (state.hiddenEmpty.size) {
-      const count = state.hiddenEmpty.size;
-      for (const column of state.hiddenEmpty) state.hidden.delete(column);
+    if (state.hideEmpty) {
+      message = `${state.hiddenEmpty.size} empty column(s) shown`;
+      state.hideEmpty = false;
       state.hiddenEmpty.clear();
-      message = `${count} empty column(s) shown`;
+      state.shownEmpty.clear();
+      state.emptyScan = null;
     } else {
-      say("Checking all rows for empty columns…");
-      const { columns } = await api(`/api/cases/${id}/analyses/${analysis}/empty-columns`);
-      if (state.openCase?.id !== id || state.analysis !== analysis) return;
-      state.hiddenEmpty = new Set(columns.filter(column => !state.hidden.has(column)));
-      for (const column of state.hiddenEmpty) state.hidden.add(column);
+      state.hideEmpty = true;
+      saveLayoutSoon();
+      say("Checking this view for empty columns…");
+      await scanEmptyColumns();
+      if (path !== activeAnalysisPath() || !state.hideEmpty) return;
       message = state.hiddenEmpty.size ? `${state.hiddenEmpty.size} empty column(s) hidden` : "No visible empty columns";
     }
     renderGrid();
@@ -8700,31 +8778,34 @@ async function hideEmptyColumns() {
     saveLayoutSoon();
     say(message);
   } catch (error) {
-    if (state.openCase?.id === id && state.analysis === analysis) say(error.message, true);
-  } finally {
-    buttons.forEach(button => { button.disabled = false; });
-  }
+    if (activeAnalysisPath() === path) {
+      state.hideEmpty = false;
+      saveLayoutSoon();
+      say(error.message, true);
+    }
+  } finally { buttons.forEach(button => { button.disabled = false; }); }
 }
 
 /* A pinned column freezes on its edge. The offsets accumulate the real widths, so
    two pinned columns sit side by side instead of on top of each other. */
 function pinOffsets() {
-  const shown = visibleColumns();
-  const widthOf = (index) => state.widths[index] || defaultWidth(state.columns[index], index);
-  const left = new Map();
-  const right = new Map();
-  let offset = 30;                       // the mark cell, which stays on the left
-  for (const { index } of shown) {
-    if (!state.pinned.has(index - 1)) continue;
-    left.set(index - 1, offset);
-    offset += widthOf(index);
+  const left = new Map(), right = new Map();
+  if (!state.pinned.size && !state.pinnedRight.size) return { left, right };
+  const headers = [...$("head").querySelectorAll("tr:first-child th[data-column]")];
+  const leading = $("head").querySelector("tr:first-child");
+  let offset = leading.cells[0].offsetWidth + leading.cells[1].offsetWidth;
+  for (const header of headers) {
+    const column = Number(header.dataset.column) - 1;
+    if (!state.pinned.has(column)) continue;
+    left.set(column, offset);
+    offset += header.offsetWidth;
   }
   offset = 0;
-  for (let position = shown.length - 1; position >= 0; position -= 1) {
-    const index = shown[position].index;
-    if (!state.pinnedRight.has(index - 1)) continue;
-    right.set(index - 1, offset);
-    offset += widthOf(index);
+  for (const header of headers.reverse()) {
+    const column = Number(header.dataset.column) - 1;
+    if (!state.pinnedRight.has(column)) continue;
+    right.set(column, offset);
+    offset += header.offsetWidth;
   }
   return { left, right };
 }
@@ -9258,6 +9339,7 @@ function wire() {
     if (!resizing) return;
     resizing = null;
     document.body.style.cursor = "";
+    renderGrid();
     saveLayoutSoon();
   });
 
@@ -9288,6 +9370,8 @@ function wire() {
       renderGroupedGrid();
     }
   });
+  let draggedColumn = null;
+  const clearColumnDrop = () => $("head").querySelector("[data-drop-side]")?.removeAttribute("data-drop-side");
   $("head").addEventListener("dragstart", (event) => {
     const field = event.target.closest("[data-group-field]");
     if (field) {
@@ -9301,8 +9385,43 @@ function wire() {
       ? markGroupColumn() : Number(th.dataset.column) - 1;
     if (column === -1) return;
     event.dataTransfer.setData(GROUP_MIME, String(column));
-    event.dataTransfer.effectAllowed = "copy";
+    draggedColumn = column >= 0 ? column : null;
+    event.dataTransfer.effectAllowed = "copyMove";
   });
+
+  const columnTarget = event => {
+    const header = event.target.closest("th[data-column]");
+    const target = Number(header?.dataset.column) - 1;
+    if (!header || target < 0 || draggedColumn === null || draggedColumn === target || pinSide(target) !== pinSide(draggedColumn)) return null;
+    const rect = header.getBoundingClientRect();
+    return { header, target, after: event.clientX > rect.left + rect.width / 2 };
+  };
+  $("head").addEventListener("dragover", event => {
+    const drop = columnTarget(event);
+    clearColumnDrop();
+    if (!drop) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    drop.header.dataset.dropSide = drop.after ? "after" : "before";
+  });
+  $("head").addEventListener("dragleave", event => {
+    if (!$("head").contains(event.relatedTarget)) clearColumnDrop();
+  });
+  $("head").addEventListener("drop", event => {
+    const drop = columnTarget(event);
+    clearColumnDrop();
+    if (!drop) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const order = orderedColumns().filter(item => item.index > 0).map(item => item.index - 1)
+      .filter(column => column !== draggedColumn);
+    order.splice(order.indexOf(drop.target) + Number(drop.after), 0, draggedColumn);
+    state.colOrder = order;
+    draggedColumn = null;
+    renderGrid();
+    saveLayoutSoon();
+  });
+  $("head").addEventListener("dragend", () => { draggedColumn = null; clearColumnDrop(); });
 
   $("head").addEventListener("dblclick", (event) => {
     const grip = event.target.closest("[data-grip]");
@@ -9454,9 +9573,7 @@ function wire() {
     menu.querySelector('[data-act="pin-column"]').textContent = state.pinned.has(column) ? "Unpin left" : "Pin left";
     menu.querySelector('[data-act="pin-column-right"]').textContent = state.pinnedRight.has(column) ? "Unpin right" : "Pin right";
     // The two EVTX actions only mean something in an alert analysis.
-    for (const action of ["track-ip", "hunt-ip"]) {
-      menu.querySelector(`[data-act="${action}"]`).hidden = !cell || !looksLikeIP(cell.textContent);
-    }
+    menu.querySelector('[data-act="hunt-ip"]').hidden = !cell || !looksLikeIP(cell.textContent);
     const alerts = isAlertAnalysis(tr?.dataset.row);
     for (const action of ["alert-context", "alert-source"]) {
       const item = menu.querySelector(`[data-act="${action}"]`);
@@ -9504,6 +9621,10 @@ function wire() {
     }
     const tr = event.target.closest("tr[data-row]");
     if (!tr) return;
+    if (event.target.closest("[data-row-note]")) {
+      await editGridRowNote(tr);
+      return;
+    }
     if (event.target.closest(".markcell")) {
       const id = tr.dataset.row;
       cycleRowMark(id, event.shiftKey).catch((error) => say(error.message, true));
@@ -10459,8 +10580,8 @@ async function act(name, node) {
     case "tracking-open": closeModals(); showTab("actions"); showWorkspaceSub("tracking"); break;
     case "track-bookmarks": await importGridBookmarks(); break;
     case "track-row": await openTaggedRow(); break;
-    case "track-ip": await useGridIP(true); break;
-    case "hunt-ip": await useGridIP(false); break;
+    case "track-indicator": await useGridIndicator(true); break;
+    case "hunt-ip": await useGridIndicator(false); break;
     case "disk-open": openDiskDialog(); break;
     case "disk-explorer": await openDiskExplorer(); break;
     case "profile-apply": await applyDetectedProfile(); break;
@@ -10480,7 +10601,7 @@ async function act(name, node) {
     case "derived": openDerivedDialog(); break;
     case "derived-add": await addDerived(); break;
     case "hide-empty-columns": await hideEmptyColumns(); break;
-    case "columns-reset": state.hidden.clear(); state.hiddenEmpty.clear(); renderGrid(); openColumnManager(); saveLayoutSoon(); break;
+    case "columns-reset": resetHiddenColumns(); renderGrid(); openColumnManager(); saveLayoutSoon(); break;
     case "group-apply": applyGrouping(); break;
     case "group-remove":
       clearGrouping();

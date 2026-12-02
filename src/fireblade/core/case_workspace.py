@@ -556,7 +556,7 @@ def remove_action(folder, action_id):
     return mutate(folder, change)
 
 
-def add_ioc(folder, value, kind=None, label="", **fields):
+def add_ioc(folder, value, kind=None, label="", *, observation=None, **fields):
     """A tracked indicator, normalised by the same code the hunt uses."""
     from fireblade.core.ioc_hunt import indicator
 
@@ -583,14 +583,31 @@ def add_ioc(folder, value, kind=None, label="", **fields):
     entry["tags"] = _tags(entry.get("tags"))
 
     def change(data):
-        if len(data["iocs"]) >= LIMITS["iocs"]:
-            raise ValueError("Too many indicators in this case")
-        if any(
-            item["kind"] == entry["kind"] and item["value"] == entry["value"]
-            for item in data["iocs"]
-        ):
-            raise ValueError("This indicator is already tracked in the case")
-        data["iocs"].append(entry)
+        nonlocal entry
+        existing = next(
+            (
+                item
+                for item in data["iocs"]
+                if (item["kind"], item["value"]) == (parsed.kind, parsed.value)
+            ),
+            None,
+        )
+        if existing is not None:
+            if observation is None:
+                raise ValueError("This indicator is already tracked in the case")
+            entry = existing
+        else:
+            if len(data["iocs"]) >= LIMITS["iocs"]:
+                raise ValueError("Too many indicators in this case")
+            data["iocs"].append(entry)
+        if observation is not None:
+            observations = entry.setdefault("observations", [])
+            identity = ("record", "line", "column")
+            if not any(
+                all(old.get(key) == observation.get(key) for key in identity)
+                for old in observations
+            ):
+                observations.append(observation)
 
     mutate(folder, change)
     return entry

@@ -209,6 +209,22 @@ def locate_event(case, view, path, column, value, *, expanded=False):
     return position, row, tuple(branch)
 
 
+def row_bookmarks_relation(case, closed):
+    """Closed grids are read without migrating old row-only bookmark tables."""
+    if closed:
+        columns = {
+            row[0]
+            for row in case.db.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name='bookmarks'"
+            ).fetchall()
+        }
+        if not columns:
+            return "(SELECT NULL::BIGINT AS row_id, NULL::VARCHAR AS note WHERE FALSE)"
+        if "column_id" not in columns:
+            return "bookmarks"
+    return f"(SELECT row_id,note FROM bookmarks WHERE column_id={case.ROW_NOTE})"
+
+
 def marks(library, folder, case, row_ids):
     if not ws.path_of(folder).is_file():
         return {}, False

@@ -1677,6 +1677,20 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/bookmarks")
+    def case_bookmarks(
+        identifier: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)
+    ):
+        return library.case_bookmarks(identifier, offset, limit)
+
+    @app.post("/api/cases/{identifier}/bookmarks/open")
+    def open_case_bookmark(identifier: str, payload: dict):
+        try:
+            line = _whole(payload.get("line"), "source row")
+            return library.open_case_bookmark(identifier, payload.get("record"), line)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/cases/{identifier}/analyses/{index}/bookmarks")
     def bookmarks(identifier: str, index: int):
         return library.bookmarks(identifier, index)
@@ -1709,9 +1723,10 @@ def create_app(
         return {"columns": library.columns(identifier, index)}
 
     @app.get("/api/cases/{identifier}/analyses/{index}/empty-columns")
-    def empty_columns(identifier: str, index: int):
+    @app.post("/api/cases/{identifier}/analyses/{index}/empty-columns")
+    def empty_columns(identifier: str, index: int, context: dict | None = None):
         try:
-            return {"columns": library.empty_columns(identifier, index)}
+            return {"columns": library.empty_columns(identifier, index, context)}
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 

@@ -2524,3 +2524,55 @@ def test_saved_profile_clock_dates_custom_exports_without_applying_grid_filters(
     library.library.save(identifier, docs, active, [], None, data["revision"])
     indexed = library.timeline(identifier)["sources"][-1]
     assert (indexed["dated"], indexed["column_name"]) == (1, "ParserClock")
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_case_bookmark_pages_include_closed_sources_and_resolve_before_reopening(
+    case_with_analysis,
+    legacy,
+):
+    import shutil
+    from dataclasses import replace
+
+    import duckdb
+    from fastapi.testclient import TestClient
+
+    from fireblade.core.sessions import read_session
+    from fireblade.web.server import create_app
+
+    root, identifier = case_with_analysis
+    investigations = InvestigationLibrary(root)
+    data = investigations.read(identifier)
+    analyses, _ = read_session(investigations.session_path(data))
+    second_file = investigations.folder(identifier) / "other.duckdb"
+    shutil.copyfile(analyses[0].path, second_file)
+    analyses.append(replace(analyses[0], path=str(second_file)))
+    investigations.save(identifier, analyses, 0, [], None, data["revision"])
+    path = f"/api/cases/{identifier}"
+    with TestClient(create_app(root)) as client:
+        for row in (1, 2):
+            assert client.post(
+                f"{path}/analyses/0/bookmark", json={"row_id": row, "mode": "mark"}
+            ).is_success
+        assert client.delete(f"{path}/analyses/0").is_success
+        closed_file = Path(analyses[0].path)
+        if legacy:
+            with duckdb.connect(str(closed_file)) as db:
+                db.execute("ALTER TABLE bookmarks RENAME TO recent_bookmarks")
+                db.execute("CREATE TABLE bookmarks AS SELECT row_id, note FROM recent_bookmarks")
+                db.execute("DROP TABLE recent_bookmarks")
+        digest = hashlib.sha256(closed_file.read_bytes()).digest()
+        first = client.get(f"{path}/bookmarks", params={"limit": 1})
+        assert first.is_success, first.text
+        assert first.json()["total"] == 2
+        assert hashlib.sha256(closed_file.read_bytes()).digest() == digest
+        second = client.get(f"{path}/bookmarks", params={"offset": 1, "limit": 1}).json()["rows"][0]
+        assert second["line"] == 2 and second["record"] == "analysis-1.duckdb"
+        assert len(client.get(path).json()["analyses"]) == 1
+        action = client.post(f"{path}/bookmarks/open", json={"record": second["record"], "line": 2})
+        assert action.is_success, action.text
+        assert (action.json()["analysis"], action.json()["row"]) == (1, 2)
+        assert (
+            client.post(f"{path}/bookmarks/open", json={"record": "", "line": 0}).status_code == 400
+        )
+        assert len(client.get(path).json()["analyses"]) == 2

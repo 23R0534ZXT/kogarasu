@@ -121,15 +121,15 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.fill("#palette-input", "hide empty")
         assert page.get_by_role("option", name="Hide empty columns", exact=False).count() == 1
         page.press("#palette-input", "Enter")
-        page.wait_for_function("state.hidden.has(4)")
+        page.locator("#head th[data-column='4']").wait_for(state="hidden")
         page.click("#grid-tools")
         assert page.locator("#grid-hide-empty").inner_text() == "Show empty columns"
         page.click("#grid-hide-empty")
-        page.wait_for_function("!state.hidden.has(4)")
+        page.locator("#head th[data-column='4']").wait_for()
         page.click("#grid-tools")
         assert page.locator("#grid-hide-empty").inner_text() == "Hide empty columns"
         page.click("#grid-hide-empty")
-        page.wait_for_function("state.hidden.has(4)")
+        page.locator("#head th[data-column='4']").wait_for(state="hidden")
         page.click("#grid-hidden-columns")
         assert page.locator("#columns-hidden-only").is_checked()
         page.locator("#columns-list input[data-col='4']").click()
