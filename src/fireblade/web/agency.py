@@ -842,7 +842,9 @@ def create_app(
                 version=version or _version(),
                 error=error,
                 update=updates.info(refresh=False),
-            )
+            ),
+            # Native form navigations need their same-origin Origin header for BrowserOrigin.
+            headers={"Referrer-Policy": "same-origin"},
         )
 
     @app.get("/api/version")

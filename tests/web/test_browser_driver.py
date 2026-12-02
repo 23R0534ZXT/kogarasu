@@ -331,3 +331,18 @@ def test_feature_help_in_the_library_and_under_its_case_prefix(page, driver):
         page.get_by_role("searchbox", name="Search all features").press("Enter")
     assert response.value.ok
     expect(dialog.get_by_role("heading", name="Case bookmarks", exact=True)).to_be_visible()
+
+
+def test_library_form_creates_a_case_in_its_display_zone(page, driver):
+    base, live, _, _ = driver
+    page.goto(base)
+    page.get_by_role("textbox", name="New case name").fill("Paris response")
+    page.get_by_label("Display time zone").fill("Europe/Paris")
+    with page.expect_response(lambda response: response.url == f"{base}/new") as created:
+        page.get_by_role("button", name="Create case").click()
+    assert created.value.status == 303
+    link = page.get_by_role("link", name="Paris response")
+    expect(link).to_be_visible()
+    case = next(item for item in live.cases()["cases"] if item["name"] == "Paris response")
+    assert case["display_timezone"] == "Europe/Paris"
+    expect(link).to_have_attribute("href", f"/case/{case['id']}/")
