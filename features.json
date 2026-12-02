@@ -1,0 +1,7265 @@
+{
+  "features": [
+    {
+      "name": "Action",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Action"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Title",
+        "Status",
+        "To do",
+        "In progress",
+        "Waiting for the client",
+        "Waiting on our side",
+        "Blocked",
+        "Done",
+        "Cancelled",
+        "Priority",
+        "Low",
+        "Medium",
+        "High",
+        "Critical",
+        "Type",
+        "Collection",
+        "Analysis",
+        "Remediation",
+        "Coordination",
+        "Meeting",
+        "Report",
+        "Destruction",
+        "Legal",
+        "Other",
+        "Owner",
+        "Our team",
+        "Client",
+        "Third party",
+        "Vendor",
+        "Unassigned",
+        "Person",
+        "Machine",
+        "Date",
+        "Due",
+        "Reference",
+        "Details"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Action owner",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Action owner"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Our team",
+        "Client",
+        "Third party",
+        "Vendor",
+        "Unassigned"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Action priority",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Action priority"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Medium",
+        "Low",
+        "High",
+        "Critical"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Action type",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Action type"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Collection",
+        "Analysis",
+        "Remediation",
+        "Coordination",
+        "Meeting",
+        "Report",
+        "Destruction",
+        "Legal",
+        "Other"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Actions",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Actions & tracking",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Workspace tabs › Actions & tracking"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Machines & accounts › Add"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add action",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Add action"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Artifact investigation checklist",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Artifact investigation checklist"
+      ],
+      "description": "Filter the case checklist by platform and record progress against artifact review tasks.",
+      "aliases": [
+        "check-list",
+        "todo",
+        "liste de contrôle",
+        "artefacts",
+        "tâches d'investigation",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": "actions"
+    },
+    {
+      "name": "Artifact review",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Artifact review"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Review status",
+        "Evidence or notes",
+        "Save review"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Clear filters",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Clear filters"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Client and mission",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Client and mission"
+      ],
+      "description": "Who the case is for, and the engagement: the client report reads them",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Client report drafts",
+      "workspace": "Actions & tracking",
+      "purpose": "Report and hand off",
+      "where": [
+        "Actions & tracking › Actions › Client report drafts"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Compromised",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Machines & accounts › Compromised"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Connection graph",
+      "workspace": "Actions & tracking",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Actions & tracking › Investigation log › Connection graph"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Correlate process, network and file records",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › Correlate process, network and file records"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Correlation window min",
+      "workspace": "Actions & tracking",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Actions & tracking › Investigation log › Correlation window min"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Delete",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Delete"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Edit",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Edit"
+      ],
+      "description": "Every field of the selected action: status, dates, person, machine, reference, details",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export CSV",
+      "workspace": "Actions & tracking",
+      "purpose": "Report and hand off",
+      "where": [
+        "Actions & tracking › Actions › Export CSV"
+      ],
+      "description": "Download the tracking as a spreadsheet",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "False positives",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › False positives"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter by owner",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Filter by owner"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [
+        "All owners"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Filter by status",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Filter by status"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [
+        "All statuses"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Filter by tags",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › Filter by tags"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Follow-up XLSX",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › Follow-up XLSX"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Graph of tagged rows",
+      "workspace": "Actions & tracking",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Actions & tracking › Investigation log › Graph of tagged rows"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "étiquette",
+        "annotation",
+        "observation",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Hypotheses",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › Hypotheses"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Incident intake",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › Incident intake"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Indicators",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Indicators"
+      ],
+      "description": "",
+      "aliases": [
+        "indicateur",
+        "observable"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Investigation hypotheses",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › Investigation hypotheses",
+        "Actions & tracking › Investigation hypotheses"
+      ],
+      "description": "Follow working hypotheses against case observations and supporting evidence.",
+      "aliases": [
+        "hypothèse",
+        "scénario",
+        "theory",
+        "scenario"
+      ],
+      "includes": [
+        "New hypothesis",
+        "Question",
+        "Verdict",
+        "Open",
+        "Supported",
+        "Refuted",
+        "Inconclusive",
+        "Reasoning",
+        "Observation to link",
+        "Evidence stance",
+        "Supports",
+        "Contradicts",
+        "Link observation",
+        "New check",
+        "Add check",
+        "Save hypothesis",
+        "Back to hypotheses",
+        "Remove hypothesis"
+      ],
+      "action": "actions"
+    },
+    {
+      "name": "Investigation log",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log"
+      ],
+      "description": "Record observations, tags and assessments, with source rows for follow-up.",
+      "aliases": [
+        "carnet",
+        "journal d'investigation",
+        "observations",
+        "tracking",
+        "notes d'enquête",
+        "journal",
+        "événement"
+      ],
+      "includes": [],
+      "action": "actions"
+    },
+    {
+      "name": "Investigation report (Word)",
+      "workspace": "Actions & tracking",
+      "purpose": "Report and hand off",
+      "where": [
+        "Actions & tracking › Investigation log › Investigation report (Word)"
+      ],
+      "description": "",
+      "aliases": [
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Machines & accounts",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Machines & accounts"
+      ],
+      "description": "",
+      "aliases": [
+        "hôte",
+        "machine",
+        "compte"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "New action title",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › New action title"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Observed sequence by machine",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Investigation log › Observed sequence by machine"
+      ],
+      "description": "",
+      "aliases": [
+        "hôte",
+        "machine",
+        "compte"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Open investigation log",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Open investigation log"
+      ],
+      "description": "",
+      "aliases": [
+        "journal",
+        "événement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Open only",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Open only"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Overdue",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Overdue"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Platform",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Platform"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "All platforms",
+        "Windows",
+        "Linux",
+        "Case"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Refresh",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Refresh"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Remove selected",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Indicators › Remove selected"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Report language",
+      "workspace": "Actions & tracking",
+      "purpose": "Report and hand off",
+      "where": [
+        "Actions & tracking › Investigation log › Report language"
+      ],
+      "description": "",
+      "aliases": [
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [
+        "English",
+        "Français"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Scope",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Scope"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Open case",
+        "Same client",
+        "Case library"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Search actions",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Search actions"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Tag observation",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Tag observation"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [
+        "Event time (ISO 8601)",
+        "Machine",
+        "Tags (comma separated)",
+        "Reuse a case tag",
+        "Choose a saved tag",
+        "Description",
+        "Suggest rewrite",
+        "Suggested description",
+        "Use suggestion",
+        "Interest",
+        "Low",
+        "Medium",
+        "High",
+        "Critical",
+        "Confidence",
+        "Confirmed",
+        "Verdict",
+        "Open",
+        "False positive",
+        "Event type",
+        "Observation",
+        "Network connection",
+        "File creation",
+        "Process",
+        "Authentication",
+        "Direction",
+        "Unknown",
+        "Inbound",
+        "Outbound",
+        "Source IP",
+        "Destination IP",
+        "File path",
+        "Comments",
+        "Remove",
+        "Save observation"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Track",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Indicators › Track"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Track case actions",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions"
+      ],
+      "description": "Record client requests and investigation tasks, assign their status and review open or waiting actions.",
+      "aliases": [
+        "pending requests",
+        "waiting on client",
+        "follow-up",
+        "tâches",
+        "demandes en attente",
+        "suivi",
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": "actions"
+    },
+    {
+      "name": "Add a filter",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Filters menu › Add a filter"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add as indicator",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Right-click a cell › Add as indicator",
+        "Analyses › right-click a row or cell › Add as indicator"
+      ],
+      "description": "Take a value from the active cell into the case indicator register.",
+      "aliases": [
+        "cell as indicator",
+        "observable",
+        "IOC",
+        "indicateur",
+        "ajouter un indicateur"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "Add bookmarked rows to the investigation log",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Edit menu › Add bookmarked rows to the investigation log",
+        "Analyses › right-click a row or cell › Add bookmarked rows to the investigation log"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "ligne",
+        "enregistrement",
+        "journal",
+        "événement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add selected cell as indicator",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Edit menu › Add selected cell as indicator"
+      ],
+      "description": "",
+      "aliases": [
+        "indicateur",
+        "observable"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add to bookmark notes",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Edit menu › Add to bookmark notes",
+        "Analyses › right-click a row or cell › Add to bookmark notes"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Advanced filter",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Advanced filter"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [
+        "Clear"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Advanced filter (AND / OR / NOT)",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Filters menu › Advanced filter (AND / OR / NOT)"
+      ],
+      "description": "Build a filter expression for the active grid using boolean conditions.",
+      "aliases": [
+        "filtre avancé",
+        "conditions",
+        "requête",
+        "boolean",
+        "query builder",
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "Analyses",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Workspace tabs › Analyses"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Analysis layout",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Analysis layout"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Apply the detected profile",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Apply the detected profile"
+      ],
+      "description": "Apply the recognised artifact's dates, sort order and colours to this grid",
+      "aliases": [],
+      "includes": [
+        "Activity",
+        "ActivityOperation",
+        "ActivityPackage",
+        "AmcacheParserDeviceCensus",
+        "AmcacheParserDeviceContainer",
+        "AmcacheParserDriverBinary",
+        "AmcacheParserDriverPackage",
+        "AmcacheParserFiles",
+        "AmcacheParserInventoryAcpiPhatHealthRecord",
+        "AmcacheParserInventoryAcpiPhatVersionElement",
+        "AmcacheParserInventoryApplicationAppV",
+        "AmcacheParserInventoryApplicationFramework",
+        "AmcacheParserInventoryDeviceInterface",
+        "AmcacheParserInventoryDeviceMediaClass",
+        "AmcacheParserInventoryDevicePci",
+        "AmcacheParserInventoryDeviceSensor",
+        "AmcacheParserInventoryDeviceUsbHubClass",
+        "AmcacheParserInventoryInstaller",
+        "AmcacheParserInventoryInstallerApplication",
+        "AmcacheParserInventoryInstallerApplicationFile",
+        "AmcacheParserInventoryMiscellaneous",
+        "AmcacheParserInventoryMiscellaneousMemorySlotArrayInfo",
+        "AmcacheParserInventoryMiscellaneousUUPInfo",
+        "AmcacheParserInventoryMiscellaneousUser",
+        "AmcacheParserMare",
+        "AmcacheParserMareBackupApps",
+        "AmcacheParserMetadata",
+        "AmcacheParserNewDevicePnP",
+        "AmcacheParserNewFiles",
+        "AmcacheParserNewProgram",
+        "AmcacheParserNewShortcut",
+        "AmcacheParserPrograms",
+        "AnalyzeMft",
+        "AppCompatCache",
+        "AppResourceUseInfo",
+        "Autoruns",
+        "Boot",
+        "BrowsingHistoryView250AndOlder",
+        "BrowsingHistoryView251AndNewer",
+        "ChainsawAccountTampering",
+        "ChainsawAntivirus",
+        "ChainsawAppLocker",
+        "ChainsawCredentialAccess",
+        "ChainsawDefenseEvasion",
+        "ChainsawIndicatorRemoval",
+        "ChainsawLateralMovement",
+        "ChainsawLateralMovementOld",
+        "ChainsawLogTampering",
+        "ChainsawLoginAttacks",
+        "ChainsawMFT",
+        "ChainsawMFTDataStreams",
+        "ChainsawPersistence",
+        "ChainsawPowerShellEngineState",
+        "ChainsawRDPAttacks",
+        "ChainsawRDSPowerShellScript",
+        "ChainsawRDSWebAccess",
+        "ChainsawRasVPN",
+        "ChainsawServiceInstallation",
+        "ChainsawServiceTampering",
+        "ChainsawSigma",
+        "ConvertPSHistoryToCSV",
+        "CrowdStrikeEvent",
+        "DensityScout",
+        "EVTXETWResources",
+        "EnergyUsage",
+        "EvtxECmd",
+        "ForensicTimeline",
+        "Hayabusa",
+        "HayabusaMinimal",
+        "HayabusaStandard",
+        "HayabusaSuperVerbose",
+        "HayabusaVerbose",
+        "I30",
+        "IisGeolocate",
+        "J",
+        "JLECmdAuto",
+        "JLECmdCustom",
+        "KapeCopyLog",
+        "KapeMiniTimeline",
+        "KapeSkipLog",
+        "KapeTriage",
+        "LECmd",
+        "LogFile",
+        "MFT",
+        "MFTECmd",
+        "MFTFileListing",
+        "MFTSourceFile",
+        "MFTSourceFileResident",
+        "MacTime",
+        "MsftMft",
+        "NetworkConnection",
+        "NetworkUsage",
+        "PECmd",
+        "PECmdTimeline",
+        "PeScan",
+        "Plaso L2T CSV",
+        "PsortTimeline",
+        "PushNotification",
+        "RBCmd",
+        "RecentFileCache",
+        "RecmdAdobe",
+        "RecmdAdobeTrustManager",
+        "RecmdAppCompat",
+        "RecmdAppCompatFlags",
+        "RecmdAppCompatFlags2WinRAR",
+        "RecmdAppPaths",
+        "RecmdApplicationSettingsContainer",
+        "RecmdAres",
+        "RecmdBamDam",
+        "RecmdBatch",
+        "RecmdBluetoothBthPort",
+        "RecmdCIDSizeMRU",
+        "RecmdDHCPNetworkHint",
+        "RecmdDeviceClasses",
+        "RecmdDsrmAdminLogonBehaviour",
+        "RecmdETW",
+        "RecmdFeatureUsage",
+        "RecmdFileExts",
+        "RecmdFirewallRules",
+        "RecmdFirstFolder",
+        "RecmdIconLayouts",
+        "RecmdInventoryApplication",
+        "RecmdInventoryApplicationFile",
+        "RecmdInventoryApplicationShortcut",
+        "RecmdInventoryDeviceContainer",
+        "RecmdInventoryDevicePnp",
+        "RecmdInventoryDriverBinary",
+        "RecmdJumplistData",
+        "RecmdKnownNetworks",
+        "RecmdLastVisitedMRU",
+        "RecmdLastVisitedPidlMRU",
+        "RecmdMare",
+        "RecmdMountedDevices",
+        "RecmdNetworkAdapters",
+        "RecmdNetworkSettings",
+        "RecmdNetworkSetup2",
+        "RecmdOfficeMRU",
+        "RecmdOpenSaveMRU",
+        "RecmdOpenSavePidlMRU",
+        "RecmdProducts",
+        "RecmdProfileList",
+        "RecmdRADAR",
+        "RecmdRecentApps",
+        "RecmdRecentDocs",
+        "RecmdRunMRU",
+        "RecmdSAMBuiltin",
+        "RecmdSCSI",
+        "RecmdSWD",
+        "RecmdServices",
+        "RecmdSevenZip",
+        "RecmdSevenZipCopyHistory",
+        "RecmdSevenZipFolderHistory",
+        "RecmdSevenZipPathHistory",
+        "RecmdSyscacheObjectTable",
+        "RecmdTaskCache",
+        "RecmdTaskFlowShellActivities",
+        "RecmdTaskband",
+        "RecmdTerminalServerClient",
+        "RecmdTimeZoneInfo",
+        "RecmdTrustedDocuments",
+        "RecmdTypedURLs",
+        "RecmdUSB",
+        "RecmdUSBSTOR",
+        "RecmdUnInstall",
+        "RecmdUserAccounts",
+        "RecmdUserAssist",
+        "RecmdVolumeInfoCache",
+        "RecmdWindowsApp",
+        "RecmdWindowsPortableDevices",
+        "RecmdWordWheelQuery",
+        "SBECmd",
+        "Sds",
+        "ShimcacheParser",
+        "ShimcacheVolatility",
+        "Sigcheck",
+        "SigcheckTroy",
+        "SqleActivitiesCache",
+        "SqleActivityOperation",
+        "SqleActivityPackageId",
+        "SrumNetworkBytes",
+        "SrumProcessorTime",
+        "SrumSizeInBytes",
+        "SrumTotalUsed",
+        "SumChainedDb",
+        "SumClient",
+        "SumClientDetailed",
+        "SumDnsInfo",
+        "SumRoleAccess",
+        "SumRoleInfo",
+        "SumSystemIdentInfo",
+        "SumVmInfo",
+        "SuperTimeline",
+        "Unknown312",
+        "UnknownD8F",
+        "VanillaWindowsReference",
+        "Wisp"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Bookmark selected rows",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Edit menu › Bookmark selected rows",
+        "Analyses › right-click a row or cell › Bookmark selected rows"
+      ],
+      "description": "",
+      "aliases": [
+        "Ctrl+Alt+B",
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Bookmarks",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Analyses › Bookmarks"
+      ],
+      "description": "Filter this analysis to bookmarked rows",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Case bookmarks",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Analyses › Case bookmarks"
+      ],
+      "description": "Open a case to review bookmarked evidence across its analyses, read notes and return to the original row.",
+      "aliases": [
+        "signet",
+        "signets",
+        "favori",
+        "favoris",
+        "marque-page",
+        "bookmark list",
+        "starred rows",
+        "dossier",
+        "enquête"
+      ],
+      "includes": [
+        "Previous",
+        "Next"
+      ],
+      "action": "analyses"
+    },
+    {
+      "name": "Cell",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Cell"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Full cell value",
+        "Copy"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Cell note",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Cell note"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Check derived columns",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Check derived columns"
+      ],
+      "description": "See how each added column was calculated",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Clear",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Clear"
+      ],
+      "description": "Remove every grouping level",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Clear the filters",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Filters menu › Clear the filters",
+        "Analyses › Clear the filters"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Collection coverage",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Collection coverage"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Colour rule for this value",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Colour rule for this value"
+      ],
+      "description": "",
+      "aliases": [
+        "couleur",
+        "surligner",
+        "color",
+        "alerte",
+        "détection",
+        "règle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Colour rules",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Colour rules",
+        "Analyses › Colour rules"
+      ],
+      "description": "",
+      "aliases": [
+        "couleur",
+        "surligner",
+        "color",
+        "alerte",
+        "détection",
+        "règle"
+      ],
+      "includes": [
+        "This analysis",
+        "Every analysis",
+        "Apply these rules to this analysis",
+        "Export",
+        "Import",
+        "Column",
+        "Operator",
+        "Value",
+        "Combine with",
+        "this condition alone",
+        "all of the conditions (AND)",
+        "at least one of them (OR)",
+        "none of them (NOT)",
+        "Add a subgroup condition",
+        "Background",
+        "Text",
+        "Bold",
+        "Applies to",
+        "the whole row",
+        "this cell only",
+        "Italic",
+        "Underline",
+        "Strike out",
+        "the background",
+        "the text colour",
+        "the font",
+        "Stop at the first rule that matches",
+        "Visual",
+        "the colours only",
+        "data bar",
+        "colour scale (two colours)",
+        "colour scale (three colours)",
+        "icons",
+        "Bounds",
+        "fixed",
+        "automatic (the data)",
+        "percent of the span",
+        "percentile",
+        "Minimum",
+        "Maximum",
+        "Middle at",
+        "Middle",
+        "Negative",
+        "Icon thresholds",
+        "read as",
+        "percent",
+        "numbers",
+        "Colours",
+        "Statistic",
+        "the condition only",
+        "the highest values (see rank)",
+        "the lowest values (see rank)",
+        "values above the average",
+        "values below the average",
+        "values that appear once",
+        "values that repeat",
+        "Rank",
+        "Rank in percent",
+        "Count the empty values",
+        "Over every source row (not only the filtered ones)",
+        "Draw the axis",
+        "Axis colour",
+        "Add the rule"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Column values",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Column values"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [
+        "Find a column value",
+        "Previous",
+        "Next values",
+        "Hide column",
+        "Apply selection"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Compare with original EVTX record",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Compare with original EVTX record"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Copy evidence link",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Copy evidence link"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Copy selected rows",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Copy selected rows"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Copy the rows",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Edit menu › Copy the rows"
+      ],
+      "description": "",
+      "aliases": [
+        "Ctrl+C",
+        "ligne",
+        "enregistrement",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Copy this value",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Copy this value"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Correlate value in case",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Correlate value in case"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Date conversions and computed columns",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Date conversions and computed columns"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ",
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Derived column",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Derived column"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [
+        "Name",
+        "Transformation",
+        "Convert a date",
+        "Expression",
+        "Source column",
+        "Separate time",
+        "Source format",
+        "Time zone of dates without an offset",
+        "Add"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Derived columns",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Derived columns"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Edit observation tags",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Edit menu › Edit observation tags",
+        "Analyses › right-click a row or cell › Edit observation tags"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Evidence links",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Right-click a row › Copy evidence link"
+      ],
+      "description": "Give a reviewable row a stable link back to its source in this case.",
+      "aliases": [
+        "permalink",
+        "deep link",
+        "source row",
+        "lien de preuve",
+        "référence",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "Exclude this value",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Exclude this value"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export the layout",
+      "workspace": "Analyses",
+      "purpose": "Report and hand off",
+      "where": [
+        "Analysis menu › Export the layout"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter a date",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Filter a date"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter on the active cell",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Filters menu › Filter on the active cell"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter on this value",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Filter on this value"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Find value across analyses",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Find value across analyses"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Global search",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Global search"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [
+        "Text",
+        "Search scope",
+        "In this case",
+        "Across cases",
+        "Search"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Go to",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Grid menu › Go to"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Go to a result",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Go to a result"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Find by",
+        "Position in this view",
+        "Exact event identifier",
+        "Identifier column",
+        "Position",
+        "Go"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Grid preferences",
+      "workspace": "Analyses",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Analysis menu › Grid preferences",
+        "Analyses › Grid menu › Grid preferences",
+        "Analyses › Grid preferences"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [
+        "Find a column",
+        "Hidden only",
+        "Hide empty columns",
+        "Show all",
+        "Save for this family",
+        "Add a derived column"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Group by",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Group by",
+        "Analyses › Grid menu › Group by"
+      ],
+      "description": "Group rows by one or more fields. View contains the order and summary controls for groups.",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement",
+        "field grouping",
+        "agréger",
+        "group counts"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "Group by this column",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Group by this column"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ",
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Group rows",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Group rows"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [
+        "Apply grouping"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Group summaries",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Group summaries"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [
+        "Add a global summary",
+        "Group footer",
+        "hidden",
+        "under an expanded group",
+        "always",
+        "Show the global summaries",
+        "Add a summary",
+        "Order the groups by",
+        "the number of rows",
+        "the group value",
+        "a summary",
+        "Descending"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Group summaries and order",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Grid menu › Group summaries and order"
+      ],
+      "description": "",
+      "aliases": [
+        "trier",
+        "tri",
+        "ordre",
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Group the results",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Group the results"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [
+        "Date interval",
+        "whole value",
+        "year",
+        "quarter",
+        "month",
+        "week",
+        "day",
+        "hour",
+        "minute",
+        "second",
+        "Apply grouping",
+        "Remove grouping"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Hidden columns",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Hidden columns"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Hide empty columns",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Grid menu › Hide empty columns"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Hide this column",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Hide this column"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Highlight text",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Highlight text"
+      ],
+      "description": "",
+      "aliases": [
+        "couleur",
+        "surligner",
+        "color"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Hunt this IP in the case",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Edit menu › Hunt this IP in the case",
+        "Analyses › right-click a row or cell › Hunt this IP in the case"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import a layout",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Import a layout"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Imports",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Imports"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Multi-column sort",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Grid menu › Multi-column sort"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Open analyses",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Open analyses"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [
+        "Save the order"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Pin and reorder columns",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Right-click a column or open Grid preferences"
+      ],
+      "description": "Pin columns left or right and change their order to keep selected evidence fields in view.",
+      "aliases": [
+        "freeze column",
+        "frozen column",
+        "drag columns",
+        "épingler",
+        "figer",
+        "réorganiser",
+        "déplacer les colonnes",
+        "colonne",
+        "colonnes",
+        "field",
+        "champ",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "Pin left",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Pin left"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Pin right",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Pin right"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Preferences",
+      "workspace": "Analyses",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Analyses › Preferences"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Profiles and plugins",
+        "Include the headers when copying rows",
+        "Dates in the grid",
+        "As the source wrote them",
+        "ISO, normalised",
+        "ISO with 7 decimals",
+        "Custom pattern",
+        "Custom date format",
+        "Artifacts tree",
+        "On the right",
+        "On the left",
+        "At the top",
+        "At the bottom",
+        "Hidden",
+        "Row details",
+        "Copy the cell on right-click (Shift: menu)",
+        "Default pinning",
+        "Apply the recognised forensic profile when a table is imported",
+        "Memory per analysis (MB)",
+        "Threads · search and queries",
+        "Threads · import and parsing",
+        "Text size",
+        "100 %",
+        "110 %",
+        "125 %",
+        "150 %",
+        "175 %"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Provenance and SHA-256",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Provenance and SHA-256",
+        "Analyses › Provenance and SHA-256"
+      ],
+      "description": "Open an imported analysis to inspect the recorded source path and SHA-256 fingerprint.",
+      "aliases": [
+        "empreinte",
+        "empreintes",
+        "hachage",
+        "hash",
+        "checksum",
+        "fingerprint",
+        "integrity",
+        "chain of custody",
+        "intégrité",
+        "sha256",
+        "SHA2",
+        "file digest"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "Quick observation tags",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Analyses › Quick observation tags"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [
+        "One code and label per line. With no quick tags, the row button toggles its bookmark"
+      ],
+      "action": ""
+    },
+    {
+      "name": "RECmd",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › RECmd"
+      ],
+      "description": "Sort, group or filter RECmd results",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "RECmd batch results",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › RECmd batch results"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Reload the analysis",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Reload the analysis"
+      ],
+      "description": "Read the current grid again with its active filters",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Remove selected bookmarks",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Edit menu › Remove selected bookmarks",
+        "Analyses › right-click a row or cell › Remove selected bookmarks"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Replace bookmark notes",
+      "workspace": "Analyses",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Edit menu › Replace bookmark notes",
+        "Analyses › right-click a row or cell › Replace bookmark notes"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Row details",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Row details"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Row height",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Row height"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [
+        "Wrap the text by default",
+        "Fit the height to the displayed text",
+        "Rows (pixels)",
+        "Group headers (pixels)",
+        "Column headers (pixels)"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Saved views",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Saved views",
+        "Analyses › Saved views"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [
+        "Save as",
+        "Save the current view",
+        "Apply the detected profile",
+        "Activity",
+        "ActivityOperation",
+        "ActivityPackage",
+        "AmcacheParserDeviceCensus",
+        "AmcacheParserDeviceContainer",
+        "AmcacheParserDriverBinary",
+        "AmcacheParserDriverPackage",
+        "AmcacheParserFiles",
+        "AmcacheParserInventoryAcpiPhatHealthRecord",
+        "AmcacheParserInventoryAcpiPhatVersionElement",
+        "AmcacheParserInventoryApplicationAppV",
+        "AmcacheParserInventoryApplicationFramework",
+        "AmcacheParserInventoryDeviceInterface",
+        "AmcacheParserInventoryDeviceMediaClass",
+        "AmcacheParserInventoryDevicePci",
+        "AmcacheParserInventoryDeviceSensor",
+        "AmcacheParserInventoryDeviceUsbHubClass",
+        "AmcacheParserInventoryInstaller",
+        "AmcacheParserInventoryInstallerApplication",
+        "AmcacheParserInventoryInstallerApplicationFile",
+        "AmcacheParserInventoryMiscellaneous",
+        "AmcacheParserInventoryMiscellaneousMemorySlotArrayInfo",
+        "AmcacheParserInventoryMiscellaneousUUPInfo",
+        "AmcacheParserInventoryMiscellaneousUser",
+        "AmcacheParserMare",
+        "AmcacheParserMareBackupApps",
+        "AmcacheParserMetadata",
+        "AmcacheParserNewDevicePnP",
+        "AmcacheParserNewFiles",
+        "AmcacheParserNewProgram",
+        "AmcacheParserNewShortcut",
+        "AmcacheParserPrograms",
+        "AnalyzeMft",
+        "AppCompatCache",
+        "AppResourceUseInfo",
+        "Autoruns",
+        "Boot",
+        "BrowsingHistoryView250AndOlder",
+        "BrowsingHistoryView251AndNewer",
+        "ChainsawAccountTampering",
+        "ChainsawAntivirus",
+        "ChainsawAppLocker",
+        "ChainsawCredentialAccess",
+        "ChainsawDefenseEvasion",
+        "ChainsawIndicatorRemoval",
+        "ChainsawLateralMovement",
+        "ChainsawLateralMovementOld",
+        "ChainsawLogTampering",
+        "ChainsawLoginAttacks",
+        "ChainsawMFT",
+        "ChainsawMFTDataStreams",
+        "ChainsawPersistence",
+        "ChainsawPowerShellEngineState",
+        "ChainsawRDPAttacks",
+        "ChainsawRDSPowerShellScript",
+        "ChainsawRDSWebAccess",
+        "ChainsawRasVPN",
+        "ChainsawServiceInstallation",
+        "ChainsawServiceTampering",
+        "ChainsawSigma",
+        "ConvertPSHistoryToCSV",
+        "CrowdStrikeEvent",
+        "DensityScout",
+        "EVTXETWResources",
+        "EnergyUsage",
+        "EvtxECmd",
+        "ForensicTimeline",
+        "Hayabusa",
+        "HayabusaMinimal",
+        "HayabusaStandard",
+        "HayabusaSuperVerbose",
+        "HayabusaVerbose",
+        "I30",
+        "IisGeolocate",
+        "J",
+        "JLECmdAuto",
+        "JLECmdCustom",
+        "KapeCopyLog",
+        "KapeMiniTimeline",
+        "KapeSkipLog",
+        "KapeTriage",
+        "LECmd",
+        "LogFile",
+        "MFT",
+        "MFTECmd",
+        "MFTFileListing",
+        "MFTSourceFile",
+        "MFTSourceFileResident",
+        "MacTime",
+        "MsftMft",
+        "NetworkConnection",
+        "NetworkUsage",
+        "PECmd",
+        "PECmdTimeline",
+        "PeScan",
+        "Plaso L2T CSV",
+        "PsortTimeline",
+        "PushNotification",
+        "RBCmd",
+        "RecentFileCache",
+        "RecmdAdobe",
+        "RecmdAdobeTrustManager",
+        "RecmdAppCompat",
+        "RecmdAppCompatFlags",
+        "RecmdAppCompatFlags2WinRAR",
+        "RecmdAppPaths",
+        "RecmdApplicationSettingsContainer",
+        "RecmdAres",
+        "RecmdBamDam",
+        "RecmdBatch",
+        "RecmdBluetoothBthPort",
+        "RecmdCIDSizeMRU",
+        "RecmdDHCPNetworkHint",
+        "RecmdDeviceClasses",
+        "RecmdDsrmAdminLogonBehaviour",
+        "RecmdETW",
+        "RecmdFeatureUsage",
+        "RecmdFileExts",
+        "RecmdFirewallRules",
+        "RecmdFirstFolder",
+        "RecmdIconLayouts",
+        "RecmdInventoryApplication",
+        "RecmdInventoryApplicationFile",
+        "RecmdInventoryApplicationShortcut",
+        "RecmdInventoryDeviceContainer",
+        "RecmdInventoryDevicePnp",
+        "RecmdInventoryDriverBinary",
+        "RecmdJumplistData",
+        "RecmdKnownNetworks",
+        "RecmdLastVisitedMRU",
+        "RecmdLastVisitedPidlMRU",
+        "RecmdMare",
+        "RecmdMountedDevices",
+        "RecmdNetworkAdapters",
+        "RecmdNetworkSettings",
+        "RecmdNetworkSetup2",
+        "RecmdOfficeMRU",
+        "RecmdOpenSaveMRU",
+        "RecmdOpenSavePidlMRU",
+        "RecmdProducts",
+        "RecmdProfileList",
+        "RecmdRADAR",
+        "RecmdRecentApps",
+        "RecmdRecentDocs",
+        "RecmdRunMRU",
+        "RecmdSAMBuiltin",
+        "RecmdSCSI",
+        "RecmdSWD",
+        "RecmdServices",
+        "RecmdSevenZip",
+        "RecmdSevenZipCopyHistory",
+        "RecmdSevenZipFolderHistory",
+        "RecmdSevenZipPathHistory",
+        "RecmdSyscacheObjectTable",
+        "RecmdTaskCache",
+        "RecmdTaskFlowShellActivities",
+        "RecmdTaskband",
+        "RecmdTerminalServerClient",
+        "RecmdTimeZoneInfo",
+        "RecmdTrustedDocuments",
+        "RecmdTypedURLs",
+        "RecmdUSB",
+        "RecmdUSBSTOR",
+        "RecmdUnInstall",
+        "RecmdUserAccounts",
+        "RecmdUserAssist",
+        "RecmdVolumeInfoCache",
+        "RecmdWindowsApp",
+        "RecmdWindowsPortableDevices",
+        "RecmdWordWheelQuery",
+        "SBECmd",
+        "Sds",
+        "ShimcacheParser",
+        "ShimcacheVolatility",
+        "Sigcheck",
+        "SigcheckTroy",
+        "SqleActivitiesCache",
+        "SqleActivityOperation",
+        "SqleActivityPackageId",
+        "SrumNetworkBytes",
+        "SrumProcessorTime",
+        "SrumSizeInBytes",
+        "SrumTotalUsed",
+        "SumChainedDb",
+        "SumClient",
+        "SumClientDetailed",
+        "SumDnsInfo",
+        "SumRoleAccess",
+        "SumRoleInfo",
+        "SumSystemIdentInfo",
+        "SumVmInfo",
+        "SuperTimeline",
+        "Unknown312",
+        "UnknownD8F",
+        "VanillaWindowsReference",
+        "Wisp"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Search",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Search"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Search across every analysis",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Filters menu › Search across every analysis"
+      ],
+      "description": "Search across open case analyses and follow a result back to its evidence row.",
+      "aliases": [
+        "Ctrl+F",
+        "recherche globale",
+        "global search",
+        "chercher partout",
+        "mots clés",
+        "chercher",
+        "rechercher",
+        "recherche",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "Search records",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Search records"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Search scope",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Search scope"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [
+        "This grid",
+        "In this case",
+        "Across cases"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Show the cell / JSON",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Show the cell / JSON"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Show the EVTX context of this alert",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Show the EVTX context of this alert"
+      ],
+      "description": "",
+      "aliases": [
+        "alerte",
+        "détection",
+        "règle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Show the whole cell",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Show the whole cell"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort ascending",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Sort ascending"
+      ],
+      "description": "",
+      "aliases": [
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort descending",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › right-click a row or cell › Sort descending"
+      ],
+      "description": "",
+      "aliases": [
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort priority",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › Sort priority"
+      ],
+      "description": "",
+      "aliases": [
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [
+        "A click on a header compares as",
+        "Text",
+        "Number",
+        "ISO date",
+        "Add a key"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Stop the query",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analysis menu › Stop the query"
+      ],
+      "description": "Cancel the current grid request",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Text expression",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Filters menu › Text expression"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Timeline and correlations",
+      "workspace": "Analyses",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Analysis menu › Timeline and correlations"
+      ],
+      "description": "",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "What launched this process?",
+      "workspace": "Analyses",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Analyses › Right-click a process row › What launched this process?",
+        "Analyses › right-click a row or cell › What launched this process?"
+      ],
+      "description": "Inspect recorded parent fields, supported process-start records and same-host PID candidates. The evidence panel explains missing or ambiguous links.",
+      "aliases": [
+        "process tree",
+        "parent process",
+        "process lineage",
+        "PPID",
+        "PID",
+        "processguid",
+        "arbre des processus",
+        "processus parent",
+        "ascendance",
+        "4688",
+        "Sysmon"
+      ],
+      "includes": [],
+      "action": "analyses"
+    },
+    {
+      "name": "← Parent group",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › ← Parent group"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Archive",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Archive"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Archive and free the space",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Archive and free the space"
+      ],
+      "description": "Pack the case into an archive outside its folder, then free the folder",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Case autosave",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Case autosave"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Case erasure and certificate",
+      "workspace": "Cases",
+      "purpose": "Report and hand off",
+      "where": [
+        "Cases › Select a case › Erase"
+      ],
+      "description": "Review the available erasure methods and the destruction certificate for a case.",
+      "aliases": [
+        "wipe",
+        "purge",
+        "delete",
+        "effacement",
+        "certificat de destruction",
+        "DoD",
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Case information",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Select a case › Case information",
+        "Case menu › Case information",
+        "Cases › Case information"
+      ],
+      "description": "Record the analyst and content notes for reports. Review source archive names, sizes in bytes and SHA-256 fingerprints.",
+      "aliases": [
+        "case metadata",
+        "dossier",
+        "informations du dossier",
+        "inventaire des archives",
+        "empreinte archive",
+        "investigator",
+        "enquête"
+      ],
+      "includes": [
+        "Analyst",
+        "Save case information"
+      ],
+      "action": "case-information"
+    },
+    {
+      "name": "Cases",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Cases",
+        "Workspace tabs › Cases"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Client and mission",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Client and mission"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [
+        "Client",
+        "File reference",
+        "Sector",
+        "Client contact",
+        "Contract",
+        "Mission lead",
+        "Start",
+        "End",
+        "Scope and mission notes"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Client report drafts",
+      "workspace": "Cases",
+      "purpose": "Report and hand off",
+      "where": [
+        "Case menu › Client report drafts"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Close the case",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Close the case"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Edit",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Edit"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Erase the case",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Erase the case",
+        "Cases › Erase the case"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Erase this case",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Erase this case"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [
+        "Method",
+        "DoD 5220.22-M — 3 passes",
+        "DoD 5220.22-M — 7 passes",
+        "Quick erase (delete only)",
+        "Operator",
+        "Witness",
+        "Reason",
+        "Photos for the certificate",
+        "Certificate folder",
+        "Type the case name",
+        "Erase"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Export the portable case",
+      "workspace": "Cases",
+      "purpose": "Report and hand off",
+      "where": [
+        "Cases › Export the portable case"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "History / recovery",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › History / recovery"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "History and recovery",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › History and recovery",
+        "Cases › History and recovery"
+      ],
+      "description": "Open the recovery history for a case and review its available snapshots.",
+      "aliases": [
+        "snapshot",
+        "previous version",
+        "historique",
+        "restaurer",
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import a portable case",
+      "workspace": "Cases",
+      "purpose": "Report and hand off",
+      "where": [
+        "Cases › Import a portable case"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import evidence",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Import evidence"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Include archived",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Include archived"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "New case",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › New case",
+        "Cases › New case"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [
+        "Name",
+        "Description",
+        "Environment",
+        "Unspecified",
+        "Windows",
+        "Linux",
+        "Mixed",
+        "Display time zone",
+        "Status",
+        "In progress",
+        "Finished",
+        "Archived",
+        "Create"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Open",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Open"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Refresh cases",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Refresh cases"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Reports",
+      "workspace": "Cases",
+      "purpose": "Report and hand off",
+      "where": [
+        "Case menu › Reports"
+      ],
+      "description": "",
+      "aliases": [
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Restore",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Restore"
+      ],
+      "description": "Bring the archived case back as a working case",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Resume investigation",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Resume investigation",
+        "Cases › Resume investigation"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Save case",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Case menu › Save case"
+      ],
+      "description": "",
+      "aliases": [
+        "Ctrl+S",
+        "dossier",
+        "enquête",
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Search the case library",
+      "workspace": "Cases",
+      "purpose": "Manage cases",
+      "where": [
+        "Cases › Search the case library"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Analyse a disk",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Analyse a disk"
+      ],
+      "description": "",
+      "aliases": [
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [
+        "Source",
+        "What it is",
+        "A volume or folder mounted in this container",
+        "A disk image (E01, raw)",
+        "A physical device (needs privileges)",
+        "BitLocker recovery key",
+        "Import threads",
+        "Explore disk images",
+        "Start the analysis"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Analyse image",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Analyse image"
+      ],
+      "description": "",
+      "aliases": [
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "BitLocker recovery key",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › BitLocker recovery key"
+      ],
+      "description": "Supply the recovery password when opening an encrypted image or physical volume. Disk analysis also accepts a key at intake.",
+      "aliases": [
+        "cle de recuperation",
+        "clé de récupération",
+        "volume chiffré",
+        "48 digit password",
+        "encrypted disk",
+        "unlock",
+        "dislocker",
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": "disks"
+    },
+    {
+      "name": "Browse a disk image",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Open image"
+      ],
+      "description": "Browse folders and files in a mounted image. Filter the current folder and inspect an entry before collecting it.",
+      "aliases": [
+        "explorateur de disque",
+        "image disque",
+        "E01",
+        "EWF",
+        "raw image",
+        "forensic image",
+        "filesystem",
+        "ligne",
+        "enregistrement",
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": "disks"
+    },
+    {
+      "name": "Case images",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Case images"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "disque",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Disk explorer",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Workspace tabs › Disk explorer"
+      ],
+      "description": "",
+      "aliases": [
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Entry type",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Entry type"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "All entries",
+        "Folders",
+        "Files"
+      ],
+      "action": ""
+    },
+    {
+      "name": "File system",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › File system"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter this folder by name",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Filter this folder by name"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Folders",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Folders"
+      ],
+      "description": "",
+      "aliases": [
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Forward →",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Forward →"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Image on Host",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Image on Host"
+      ],
+      "description": "",
+      "aliases": [
+        "disque",
+        "dossier",
+        "répertoire",
+        "hôte",
+        "machine",
+        "compte"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Next page",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Next page"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Open image",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Open image"
+      ],
+      "description": "",
+      "aliases": [
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Previous page",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Previous page"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Bytes",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Sort by Bytes"
+      ],
+      "description": "",
+      "aliases": [
+        "Bytes",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Created",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Sort by Created"
+      ],
+      "description": "",
+      "aliases": [
+        "Created",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Modified",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Sort by Modified"
+      ],
+      "description": "",
+      "aliases": [
+        "Modified",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Name",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Sort by Name"
+      ],
+      "description": "",
+      "aliases": [
+        "Name",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Type",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › Sort by Type"
+      ],
+      "description": "",
+      "aliases": [
+        "Type",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "← Back",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › ← Back"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "↑ Up",
+      "workspace": "Disk explorer",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Disk explorer › ↑ Up"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add a node",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Add a node"
+      ],
+      "description": "A node the data does not carry: it records your own reading and says so",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add node",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Add node"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "All IOCs",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › All IOCs"
+      ],
+      "description": "Show the details of every indicator again",
+      "aliases": [
+        "indicateur",
+        "observable"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Analyze the collection with Hayabusa",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Detection menu › Analyze the collection with Hayabusa"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "ATT&CK layer",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › ATT&CK layer"
+      ],
+      "description": "Export the techniques as an ATT&CK Navigator layer",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Attach selected analysis row",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Attach selected analysis row"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Attack graph",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings menu › Attack graph"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Choose a row in Analyses",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Choose a row in Analyses"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Clear focus",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Clear focus"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Compare the alert with its original EVTX record",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Detection menu › Compare the alert with its original EVTX record"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "alerte",
+        "détection",
+        "règle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Confidence",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Confidence"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "All relationships",
+        "Observed relationships",
+        "Timeline candidates"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Connect nodes",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Connect nodes"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Connect to",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Connect to"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Detection rules",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Detection menu › Detection rules",
+        "Findings › Hayabusa findings › Detection rules",
+        "Findings › Detection rules"
+      ],
+      "description": "Review and manage external detection-rule sources for supported tools.",
+      "aliases": [
+        "custom rules",
+        "règles personnalisées",
+        "ruleset",
+        "Sigma",
+        "Hayabusa",
+        "Chainsaw",
+        "alerte",
+        "détection",
+        "règle"
+      ],
+      "includes": [
+        "Changed only",
+        "Reload",
+        "New rule",
+        "Disable",
+        "Reset to the pack",
+        "Rule file name",
+        "Detection rule source"
+      ],
+      "action": "hayabusa"
+    },
+    {
+      "name": "Evidence correlations",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › Graph scope › Evidence correlations"
+      ],
+      "description": "Inspect records that explicitly connect entities. Review time-window candidates separately and open the supporting rows.",
+      "aliases": [
+        "corrélation",
+        "correlations",
+        "rapprochement",
+        "liaisons",
+        "relations",
+        "relationships",
+        "source provenance",
+        "collecte",
+        "preuve",
+        "artefact",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": "correlations"
+    },
+    {
+      "name": "Export JSON",
+      "workspace": "Findings",
+      "purpose": "Report and hand off",
+      "where": [
+        "Findings › Attack graph › Export JSON"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export PNG",
+      "workspace": "Findings",
+      "purpose": "Report and hand off",
+      "where": [
+        "Findings › Attack graph › Export PNG"
+      ],
+      "description": "Export the graph as an image",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export the matches",
+      "workspace": "Findings",
+      "purpose": "Report and hand off",
+      "where": [
+        "Findings › IOC hunting › Export the matches"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export the summary",
+      "workspace": "Findings",
+      "purpose": "Report and hand off",
+      "where": [
+        "Findings › IOC hunting › Export the summary"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter tagged rows",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Filter tagged rows"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [
+        "All tagged rows"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Filter the graph by saved tag",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › Filter the graph by saved tag"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "sauvegarde",
+        "enregistrer",
+        "récupération",
+        "étiquette",
+        "annotation",
+        "observation",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [
+        "All saved tags"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Find an entity",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Find an entity"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Findings",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Workspace tabs › Findings"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Free node",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Free node"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [
+        "Name",
+        "Tags",
+        "Add the node"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Graph name",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › Graph name"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Graph scope",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › Graph scope"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [
+        "Attack graph",
+        "Tagged rows",
+        "Evidence correlations",
+        "My graphs"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Group matches",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Group matches"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Group table",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings › Group table"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Grouped by",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings › Grouped by"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [
+        "level",
+        "computer",
+        "rule",
+        "channel"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Hayabusa event evidence",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa event evidence"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact",
+        "journal",
+        "événement"
+      ],
+      "includes": [
+        "Alert",
+        "Open surrounding context",
+        "Open in Analyses"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Hayabusa findings",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings",
+        "Findings menu › Hayabusa findings"
+      ],
+      "description": "Review detections, narrow them by level or host, and compare alerts with the collected source EVTX when available.",
+      "aliases": [
+        "Sigma",
+        "détections",
+        "alertes",
+        "events",
+        "Windows Event Log",
+        "règles Hayabusa",
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": "hayabusa"
+    },
+    {
+      "name": "Hunt",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Hunt"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Hunt across every open analysis",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Hunt across every open analysis"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Hunt IOCs",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Detection menu › Hunt IOCs"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "indicateur",
+        "observable"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import TXT / CSV / TSV",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Import TXT / CSV / TSV"
+      ],
+      "description": "TXT, CSV or TSV",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Include false positives",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Include false positives"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Include sub-domains",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Include sub-domains"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Interrupt",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Interrupt"
+      ],
+      "description": "Interrupt the hunt that is running",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "IOC hunting",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting",
+        "Findings menu › IOC hunting"
+      ],
+      "description": "Search case analyses for indicators such as addresses, domains and hashes, then open the matched evidence.",
+      "aliases": [
+        "indicator of compromise",
+        "indicateur de compromission",
+        "chasse aux IOC",
+        "IP",
+        "domain hunt",
+        "chercher",
+        "rechercher",
+        "recherche",
+        "indicateur",
+        "observable"
+      ],
+      "includes": [],
+      "action": "ioc"
+    },
+    {
+      "name": "Max details",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Max details"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Minimum severity",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings › Minimum severity"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "informational",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ],
+      "action": ""
+    },
+    {
+      "name": "My graphs",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › Graph scope › My graphs"
+      ],
+      "description": "Build a named case graph. Add or edit nodes, attach source rows, connect nodes and save their positions after dragging or using the arrow keys.",
+      "aliases": [
+        "custom graph",
+        "named graphs",
+        "analyst diagram",
+        "graphe personnalisé",
+        "graphes",
+        "diagramme",
+        "réseau",
+        "drag node",
+        "node layout",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": "analyst"
+    },
+    {
+      "name": "New graph",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › New graph"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "New node name",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › New node name"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Next",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Next"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Next page of tagged rows",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Next page of tagged rows"
+      ],
+      "description": "",
+      "aliases": [
+        "Next",
+        "ligne",
+        "enregistrement",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Open source row",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Open source row"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Previous",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Previous"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Previous page of tagged rows",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Previous page of tagged rows"
+      ],
+      "description": "",
+      "aliases": [
+        "Previous",
+        "ligne",
+        "enregistrement",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Rebuild",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Rebuild"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Recentre",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Recentre"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Relationship label",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Relationship label"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Remove node",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Remove node"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Rename node",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Rename node"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Respect the analysis filters",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Respect the analysis filters"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Run Chainsaw",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings › Run Chainsaw"
+      ],
+      "description": "Open a case with verified EVTX logs, run Chainsaw and inspect its matches in Analyses.",
+      "aliases": [
+        "hunt EVTX",
+        "Sigma rules",
+        "détection Chainsaw",
+        "journaux Windows"
+      ],
+      "includes": [],
+      "action": "hayabusa"
+    },
+    {
+      "name": "Run the detection",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings › Run the detection"
+      ],
+      "description": "",
+      "aliases": [
+        "alerte",
+        "détection",
+        "règle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Save graph",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › Save graph"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Saved graphs",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › Attack graph › Saved graphs"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Saved hunts of this case",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › IOC hunting › Saved hunts of this case"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "dossier",
+        "enquête",
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [
+        "History"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Selected node name",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Selected node name"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Show",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings › Show"
+      ],
+      "description": "Only the findings at this level or above",
+      "aliases": [],
+      "includes": [
+        "All levels",
+        "Critical only",
+        "High and above",
+        "Medium and above"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Show the alert's EVTX context",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Detection menu › Show the alert's EVTX context"
+      ],
+      "description": "",
+      "aliases": [
+        "alerte",
+        "détection",
+        "règle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Tagged connections",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Tagged connections"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Tagged rows",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Graph scope › Tagged rows"
+      ],
+      "description": "Explore source rows that share saved investigation tags and open their supporting evidence.",
+      "aliases": [
+        "graphe des étiquettes",
+        "tags",
+        "tagged graph",
+        "ligne",
+        "enregistrement",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": "tagged"
+    },
+    {
+      "name": "Time window",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Time window"
+      ],
+      "description": "",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [
+        "5 minutes",
+        "15 minutes",
+        "30 minutes",
+        "1 hour",
+        "2 hours"
+      ],
+      "action": ""
+    },
+    {
+      "name": "View",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Hayabusa findings › View"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Table",
+        "Clock",
+        "Heat map",
+        "Chain"
+      ],
+      "action": ""
+    },
+    {
+      "name": "What launched this process?",
+      "workspace": "Findings",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Findings › What launched this process?"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Return to selected record"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Which levels of the chain to show",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Which levels of the chain to show"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "All levels",
+        "Hosts",
+        "Techniques",
+        "Indicators"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Artifact tree arrangement",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Artifacts panel › Artifact tree arrangement"
+      ],
+      "description": "How the tree groups the analyses",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Collection → artifact family",
+        "Analysis list by collection",
+        "Disk → partition → folders"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Close artifacts panel",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Artifacts panel › Close artifacts panel"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Collapse",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Artifacts panel › Collapse"
+      ],
+      "description": "Collapse the whole tree",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Collection coverage",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Collection coverage"
+      ],
+      "description": "Inspect which artifacts were found and parsed, review reader diagnostics and export coverage.",
+      "aliases": [
+        "couverture",
+        "missing evidence",
+        "parser",
+        "artifact inventory",
+        "artefacts manquants",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": "imports"
+    },
+    {
+      "name": "Copy unprocessed files",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Copy unprocessed files"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Delete",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Delete"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Expand",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Artifacts panel › Expand"
+      ],
+      "description": "Expand the whole tree",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Expected families",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Expected families"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export list",
+      "workspace": "Imports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Imports › Export list"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter artifact names",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Artifacts panel › Filter artifact names"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Full report",
+      "workspace": "Imports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Imports › Full report"
+      ],
+      "description": "Reopen every analysis and check what could not be attested",
+      "aliases": [
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "History",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › History"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import a file",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Import a file"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Choose a file",
+        "Server path",
+        "Preview the path",
+        "CSV delimiter",
+        "CSV encoding",
+        "Import threads",
+        "Sheet",
+        "Import"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Import evidence",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Case menu › Import evidence",
+        "Imports › Import evidence"
+      ],
+      "description": "Open a case and choose the evidence type. Imports shows reader output, diagnostics and recorded sources.",
+      "aliases": [
+        "ingest",
+        "intake",
+        "ajouter une preuve",
+        "collecte",
+        "archive",
+        "triage",
+        "CSV",
+        "JSONL",
+        "Parquet",
+        "EVTX",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Import a file",
+        "Parse a folder",
+        "Analyse a disk or image"
+      ],
+      "action": "imports"
+    },
+    {
+      "name": "Import report",
+      "workspace": "Imports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Imports › Import report"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [
+        "Show",
+        "the files that could not be read",
+        "every collected file",
+        "the files set aside",
+        "the files imported",
+        "the duplicates",
+        "Tick all",
+        "Tick none",
+        "The reader the ticked files are read with",
+        "Read the ticked files with this reader"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Import status",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Import status"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "All files",
+        "Needs review",
+        "Imported",
+        "With warnings",
+        "Not imported",
+        "Duplicate",
+        "Error",
+        "Parked from the report"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Import verification and diagnostics",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Import verification and diagnostics"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Expected families",
+        "Only what was observed",
+        "Windows collection expected",
+        "Linux collection expected",
+        "Linux /var/log expected",
+        "Adjust the expected families",
+        "Recheck the SHA-256",
+        "Empty columns and identifiers",
+        "Check the coverage",
+        "Export JSON",
+        "Export CSV",
+        "Coverage severity",
+        "Every severity",
+        "Errors",
+        "To verify",
+        "Information"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Importing",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Importing"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Stop"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Imports",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Workspace tabs › Imports"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Park from the report",
+      "workspace": "Imports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Imports › Park from the report"
+      ],
+      "description": "",
+      "aliases": [
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Preview of a collected file",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Preview of a collected file"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Read again with a reader",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Read again with a reader"
+      ],
+      "description": "A file that could not be read: try another reader",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Refresh",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › Refresh"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Show source files",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Artifacts panel › Show source files"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "View file",
+      "workspace": "Imports",
+      "purpose": "Collect and verify evidence",
+      "where": [
+        "Imports › View file"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Client report drafts",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Case menu › Client report drafts",
+        "Reports & exports › Client report drafts"
+      ],
+      "description": "Prepare and revise a client report with evidence references before exporting a shareable document.",
+      "aliases": [
+        "rapport client",
+        "brouillon",
+        "client document",
+        "DOCX",
+        "dossier",
+        "enquête",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [
+        "Title",
+        "Autosave",
+        "Drafts and sections",
+        "Preview",
+        "Export",
+        "New draft",
+        "Find a report section",
+        "Full document",
+        "Add section",
+        "Undo",
+        "Redo",
+        "Paragraph style",
+        "Paragraph",
+        "Heading 1",
+        "Heading 2",
+        "Heading 3",
+        "Heading 4",
+        "Quote",
+        "Font size",
+        "Size",
+        "Small",
+        "Normal",
+        "Large",
+        "Larger",
+        "Display",
+        "Bold",
+        "Italic",
+        "Underline",
+        "Alignment",
+        "Align left",
+        "Center",
+        "Align right",
+        "Justify",
+        "Bullets",
+        "Numbering",
+        "Link",
+        "Table",
+        "Find",
+        "More formatting",
+        "Font family",
+        "Font",
+        "Arial",
+        "Georgia",
+        "Times New Roman",
+        "Courier New",
+        "Strikethrough",
+        "Clear style",
+        "Text color",
+        "Highlight color",
+        "− Indent",
+        "+ Indent",
+        "Rows",
+        "Columns",
+        "Header row",
+        "Insert table",
+        "Add row",
+        "Add column",
+        "Delete row",
+        "Delete column",
+        "Delete table",
+        "Find in draft",
+        "Previous",
+        "Next",
+        "Close find",
+        "Reload saved version",
+        "Copy edits",
+        "Zoom",
+        "75%",
+        "90%",
+        "100%",
+        "115%",
+        "125%"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Create an HTML / PDF report",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Create an HTML / PDF report"
+      ],
+      "description": "Generate an investigation or client report from the current case.",
+      "aliases": [
+        "rapport technique",
+        "rapport PDF",
+        "incident report",
+        "print report",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Export"
+      ],
+      "description": "",
+      "aliases": [
+        "Ctrl+Shift+E",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export as Excel (.xlsx)",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Export as Excel (.xlsx)"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export bookmarks and their notes",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Export bookmarks and their notes"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "exporter",
+        "copier",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export templates",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export dialogs › Import a template"
+      ],
+      "description": "Use a supported template in the corresponding export dialog and choose the generic format when needed.",
+      "aliases": [
+        "modèle",
+        "gabarit",
+        "template",
+        "DOCX",
+        "XLSX",
+        "rapport",
+        "document",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export the group counts",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Export the group counts"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export the portable case",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Export the portable case"
+      ],
+      "description": "Create a portable case archive that can be imported into another Kogarasu workspace.",
+      "aliases": [
+        "portable archive",
+        "handoff",
+        "dossier portable",
+        "transfert",
+        "backup",
+        "sauvegarde",
+        "dossier",
+        "enquête",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Incident intake",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Reports & exports › Incident intake"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Save and download Word"
+      ],
+      "action": ""
+    },
+    {
+      "name": "New client report draft",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Reports & exports › New client report draft"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [
+        "Title",
+        "Report author",
+        "Description",
+        "Language",
+        "English",
+        "Français",
+        "Include findings",
+        "Include coverage check",
+        "Create draft"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Open a session",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Open a session"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Preview and export draft",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Reports & exports › Preview and export draft"
+      ],
+      "description": "",
+      "aliases": [
+        "rapport",
+        "document",
+        "modèle",
+        "exporter",
+        "copier"
+      ],
+      "includes": [
+        "Text to mask",
+        "Preview",
+        "Export HTML",
+        "Export Word",
+        "Export PDF"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Reports",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Reports & exports › Reports"
+      ],
+      "description": "",
+      "aliases": [
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [
+        "Report",
+        "Investigation report — the evidence rows, for a technical reader",
+        "Client report — scope, findings, actions, indicators, destruction",
+        "Title",
+        "Description",
+        "Selection",
+        "Bookmarked findings only",
+        "Every row (bounded)",
+        "Respect the filters of each analysis",
+        "Only the rows selected in the active grid",
+        "Add the timeline's current chart",
+        "Maximum findings",
+        "Report language",
+        "English",
+        "Français",
+        "Report author",
+        "The grouped findings of the detection",
+        "The last coverage check",
+        "Text to mask",
+        "Create editable draft",
+        "Preview client report",
+        "Generate (Word)",
+        "Client report drafts",
+        "Word report from tagged evidence",
+        "Generate (HTML)",
+        "Generate (PDF)"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Save the session",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Export menu › Save the session"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Add bookmark note",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › record menu › Add bookmark note"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Back",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Back"
+      ],
+      "description": "Back to the previous chart window; the time filter is kept",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Bookmark row",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › record menu › Bookmark row"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Bookmarks",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › Bookmarks"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Build / refresh",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Build / refresh"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Centred time range",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Centred time range"
+      ],
+      "description": "Filter a duration centred on the selected event, or the middle of the extent",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [
+        "Centred range",
+        "15 minutes",
+        "1 hour",
+        "24 hours",
+        "7 days"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Clear bookmark note",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › record menu › Clear bookmark note"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Clear column filters",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Clear column filters"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ",
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Clear grouping",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Clear grouping"
+      ],
+      "description": "",
+      "aliases": [
+        "Clear",
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Clear time range",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Clear time range"
+      ],
+      "description": "Remove the time filter and show events at all dates",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Copy this cell",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › record menu › Copy this cell"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Copy Timeline row",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › record menu › Copy Timeline row"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "temps",
+        "heure",
+        "horodatage",
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Correlate",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Correlate"
+      ],
+      "description": "Look for the entity in every analysis",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Correlation field",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Correlation field"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [
+        "Any text",
+        "User",
+        "IP address",
+        "Path",
+        "Hash"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Display time zone",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Cases › New case or edit case › Display time zone"
+      ],
+      "description": "Choose the case time zone for displayed dates and review events in UTC or another IANA zone.",
+      "aliases": [
+        "fuseau horaire",
+        "heure locale",
+        "timezone",
+        "horodatage",
+        "summer time",
+        "DST",
+        "UTC",
+        "temps",
+        "heure"
+      ],
+      "includes": [],
+      "action": "timeline"
+    },
+    {
+      "name": "Edit observation tags",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › Edit observation tags"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Exact value",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Exact value"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export CSV",
+      "workspace": "Timeline",
+      "purpose": "Report and hand off",
+      "where": [
+        "Timeline › Export CSV"
+      ],
+      "description": "Verified CSV with a receipt",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter a date",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Filter a date"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [
+        "Column",
+        "Window",
+        "A named window (today, this week…)",
+        "One day",
+        "One month",
+        "One year",
+        "Date",
+        "Add the condition"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Filter Analysis",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Filter Analysis"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter Date UTC",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Filter Date UTC"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter Note",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Filter Note"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter Source row",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Filter Source row"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Filter Summary",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Filter Summary"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Fit chart",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Fit chart"
+      ],
+      "description": "Fit the chart to the whole extent; the time filter is kept",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Group by",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Group by"
+      ],
+      "description": "",
+      "aliases": [
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Include rows without a date",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Include rows without a date"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement",
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Lanes",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Lanes"
+      ],
+      "description": "Show one source alone, or all of them",
+      "aliases": [],
+      "includes": [
+        "All lanes"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Open the source row",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Open the source row"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Pan chart left",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Pan chart left"
+      ],
+      "description": "Slide the window back by half its width",
+      "aliases": [
+        "Slide the window back by half its width"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Pan chart right",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Pan chart right"
+      ],
+      "description": "Slide the window forward by half its width",
+      "aliases": [
+        "Slide the window forward by half its width"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Record actions",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Record actions"
+      ],
+      "description": "",
+      "aliases": [
+        "Record actions ▾",
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Respect the analyses' filters",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Respect the analyses' filters"
+      ],
+      "description": "Read each analysis through its own filters, as the desktop does",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Show all sources",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Show all sources"
+      ],
+      "description": "Show every source again",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Show whole cell",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › record menu › Show whole cell"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Analysis",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Sort by Analysis"
+      ],
+      "description": "Drag to Group by to group by analysis",
+      "aliases": [
+        "Analysis",
+        "trier",
+        "tri",
+        "ordre",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Date UTC",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Sort by Date UTC"
+      ],
+      "description": "Drag to Group by to group by UTC day",
+      "aliases": [
+        "Date UTC ▴",
+        "trier",
+        "tri",
+        "ordre",
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Note",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Sort by Note"
+      ],
+      "description": "",
+      "aliases": [
+        "Note",
+        "trier",
+        "tri",
+        "ordre",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Source row",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Sort by Source row"
+      ],
+      "description": "",
+      "aliases": [
+        "Source row",
+        "ligne",
+        "enregistrement",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Sort by Summary",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Sort by Summary"
+      ],
+      "description": "",
+      "aliases": [
+        "Summary",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Source clocks",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Source clocks"
+      ],
+      "description": "",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Tagged observations",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › Tagged observations"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "The source line",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › The source line"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Evidence link",
+        "Show in Analyses",
+        "Copy evidence link"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Time range",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Time range"
+      ],
+      "description": "Filter events between two dates in the case time zone",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Timeline",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Workspace tabs › Timeline"
+      ],
+      "description": "",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Timeline and correlations",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline tab"
+      ],
+      "description": "Review dated evidence across a case, narrow the time range and open the original source row.",
+      "aliases": [
+        "chronologie",
+        "frise",
+        "timeline",
+        "events",
+        "super timeline",
+        "événements",
+        "temps",
+        "heure",
+        "horodatage",
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": "timeline"
+    },
+    {
+      "name": "Timeline bookmark note",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › Timeline bookmark note"
+      ],
+      "description": "",
+      "aliases": [
+        "signet",
+        "signets",
+        "favoris",
+        "marque-page",
+        "temps",
+        "heure",
+        "horodatage",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [
+        "Bookmark note",
+        "Save note"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Timeline row notes",
+      "workspace": "Timeline",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Timeline › Select a record › Record menu"
+      ],
+      "description": "Bookmark a timeline record and add a note for the corresponding source row.",
+      "aliases": [
+        "signet chronologie",
+        "annoter",
+        "commentaire",
+        "timestamp note",
+        "ligne",
+        "enregistrement",
+        "temps",
+        "heure",
+        "horodatage",
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": "timeline"
+    },
+    {
+      "name": "Zoom +",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Zoom +"
+      ],
+      "description": "Zoom in",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Zoom −",
+      "workspace": "Timeline",
+      "purpose": "Trace events and relationships",
+      "where": [
+        "Timeline › Zoom −"
+      ],
+      "description": "Zoom out",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "About Kogarasu Host",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › About Kogarasu Host",
+        "Workspace & help › About Kogarasu Host"
+      ],
+      "description": "",
+      "aliases": [
+        "hôte",
+        "machine",
+        "compte"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Analysis layout",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Analysis layout"
+      ],
+      "description": "How the results are laid out",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [
+        "one grid per file",
+        "one grid per artifact family",
+        "combined view"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Artifacts",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Artifacts"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Artifacts panel",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Artifacts panel"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Browse all features",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › Browse all features"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Collapse every group",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Collapse every group"
+      ],
+      "description": "",
+      "aliases": [
+        "Ctrl+K in grid",
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Collection coverage and diagnostics",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › Collection coverage and diagnostics"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Commands",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › Commands",
+        "Workspace & help › Commands"
+      ],
+      "description": "Open the command palette with Ctrl+K and run a command available in the current context.",
+      "aliases": [
+        "Ctrl+K",
+        "command palette",
+        "palette de commandes",
+        "commande",
+        "launcher"
+      ],
+      "includes": [
+        "Find a command"
+      ],
+      "action": "palette"
+    },
+    {
+      "name": "Copy the command",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Copy the command"
+      ],
+      "description": "",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Dismiss",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Dismiss"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Display settings",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace & help › Display settings"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Artifact tree",
+        "Row details",
+        "Timeline",
+        "Separate tab",
+        "Beside analyses, on the left",
+        "Beside analyses, on the right",
+        "Palette",
+        "Light (as the desktop)",
+        "Dark",
+        "Custom colours",
+        "Reset to the preset",
+        "window",
+        "text",
+        "grid",
+        "alternate rows",
+        "selection",
+        "selected text",
+        "Text size",
+        "100 % — same as the desktop window",
+        "110 %",
+        "125 %",
+        "150 %",
+        "175 %"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Expand every group",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Expand every group"
+      ],
+      "description": "",
+      "aliases": [
+        "Ctrl+M in grid",
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Feature directory",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › Search all features"
+      ],
+      "description": "Search the full feature inventory by name, alternative wording and workflow, including features that require a case.",
+      "aliases": [
+        "aide",
+        "annuaire",
+        "documentation",
+        "recherche de fonctionnalités",
+        "features",
+        "what can I do"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Grid",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Grid"
+      ],
+      "description": "",
+      "aliases": [
+        "Grid ▾",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Group summaries and order",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Group summaries and order"
+      ],
+      "description": "",
+      "aliases": [
+        "trier",
+        "tri",
+        "ordre",
+        "regrouper",
+        "grouper",
+        "groupement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Hayabusa sources",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › Hayabusa sources"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import a template",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Import a template"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import evidence",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Import evidence"
+      ],
+      "description": "Import a file, folder or disk",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "IOC hunting",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › IOC hunting"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "indicateur",
+        "observable"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Keyboard shortcuts",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › Keyboard shortcuts",
+        "Workspace & help › Keyboard shortcuts"
+      ],
+      "description": "Look up bindings, change a command's key combination or restore its default in this browser.",
+      "aliases": [
+        "raccourci",
+        "raccourcis",
+        "raccourci clavier",
+        "clavier",
+        "hotkey",
+        "keybinding",
+        "keyboard mapping"
+      ],
+      "includes": [
+        "Command to bind",
+        "Key combination",
+        "Use default",
+        "Clear shortcut",
+        "Save shortcut"
+      ],
+      "action": "shortcuts"
+    },
+    {
+      "name": "Licences",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Help menu › Licences"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Messages",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Messages",
+        "Workspace & help › Messages"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Clear"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Multi-column sort",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Multi-column sort"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ",
+        "trier",
+        "tri",
+        "ordre"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Next analysis",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Next analysis"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Open analyses",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Open analyses"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Open case list",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Open case list"
+      ],
+      "description": "",
+      "aliases": [
+        "No case open ›",
+        "dossier",
+        "enquête"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Organize the workspace",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Organize the workspace"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Preferences",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Preferences"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Previous analysis",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Previous analysis"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Profiles and compatibility",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace & help › Profiles and compatibility"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "New profile",
+        "Create from this analysis",
+        "Install a JSON plugin",
+        "Reload"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Profiles and plugins",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Profiles and plugins"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Release notes",
+      "workspace": "Workspace & help",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Workspace › Release notes"
+      ],
+      "description": "",
+      "aliases": [
+        "étiquette",
+        "annotation",
+        "observation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Reset the view",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Reset the view"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Reset the widths",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Reset the widths"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Row details",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Row details"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Row height",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Row height"
+      ],
+      "description": "",
+      "aliases": [
+        "ligne",
+        "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Supertimeline legend",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Supertimeline legend"
+      ],
+      "description": "",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Timeline, backups and reports",
+      "workspace": "Workspace & help",
+      "purpose": "Report and hand off",
+      "where": [
+        "Help menu › Timeline, backups and reports"
+      ],
+      "description": "",
+      "aliases": [
+        "temps",
+        "heure",
+        "horodatage",
+        "sauvegarde",
+        "enregistrer",
+        "récupération",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Use generic",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Use generic"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "User guide",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace & help › User guide"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Workspace",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "View menu › Workspace"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "← Back",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › ← Back"
+      ],
+      "description": "Return to the previous workspace view (Alt+Left)",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    }
+  ]
+}
