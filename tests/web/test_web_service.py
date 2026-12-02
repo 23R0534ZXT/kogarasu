@@ -74,6 +74,106 @@ def test_analysis_columns_and_rows(case_with_analysis):
         service.close()
 
 
+def test_grid_page_reads_only_its_bookmarks_and_requested_display(case_with_analysis, monkeypatch):
+    root, identifier = case_with_analysis
+    service = Library(root)
+    try:
+        service.bookmark(identifier, 0, 1, mode="mark")
+        service.bookmark(identifier, 0, 3, "Far row")
+        service.bookmark(identifier, 0, 2, "Cell only", column=1)
+        service.save_display(identifier, 0, {"hidden": [2]})
+        case = service._case_for(identifier, 0)
+        read = case.bookmarks
+
+        def page_bookmarks(row_ids=None):
+            assert row_ids is not None, "A grid page must never read every bookmark"
+            return read(row_ids)
+
+        monkeypatch.setattr(case, "bookmarks", page_bookmarks)
+
+        def unrelated_metadata(*args, **kwargs):
+            pytest.fail("A page fetched every saved view or resolved unrelated source files")
+
+        monkeypatch.setattr(case, "views", unrelated_metadata)
+        monkeypatch.setattr(service, "_analyses", unrelated_metadata)
+        first = service.rows(identifier, 0, limit=1, include_display=True)
+        assert first["row_bookmarks"] == {"1": ""}
+        assert first["bookmark_count"] == 2
+        assert first["display"]["hidden"] == [2]
+        filtered = service.rows(identifier, 0, search="bob")
+        assert filtered["row_bookmarks"] == {}
+        assert filtered["cell_notes"] == {"2": {"1": "Cell only"}}
+        assert filtered["bookmark_count"] == 2
+        assert "display" not in filtered
+        late = service.rows(identifier, 0, offset=1, limit=1, bookmarks_only=True)
+        assert late["row_bookmarks"] == {"3": "Far row"}
+        assert service.rows(identifier, 0, groups=[1])["row_bookmarks"] == {}
+        assert service.bookmark(identifier, 0, 3, "")["bookmark_count"] == 1
+        assert service.bookmark(identifier, 0, 1, "")["bookmark_count"] == 0
+    finally:
+        service.close()
+
+
+def test_delayed_cell_and_layout_edits_verify_the_original_source(case_with_analysis):
+    root, identifier = case_with_analysis
+    service = Library(root)
+    try:
+        with pytest.raises(ServiceError, match="source analysis changed"):
+            service.cell_note(
+                identifier, 0, 1, 0, "Wrong source", recorded_path="old/source.duckdb"
+            )
+        with pytest.raises(ServiceError, match="source analysis changed"):
+            service.save_display(
+                identifier, 0, {"hidden": [2], "recorded_path": "old/source.duckdb"}
+            )
+        with pytest.raises(ServiceError, match="source analysis changed"):
+            service.row_mark(identifier, 0, 1, "H", "High", "", recorded_path="old/source.duckdb")
+        assert service.cell_notes(identifier, 0)["notes"] == {}
+        assert service.display(identifier, 0)["hidden"] == []
+    finally:
+        service.close()
+
+
+def test_rule_prefetch_skips_full_source_statistics(case_with_analysis, monkeypatch):
+    root, identifier = case_with_analysis
+    service = Library(root)
+    try:
+        service.save_rules(
+            identifier,
+            0,
+            [
+                {
+                    "column": 1,
+                    "operator": "eq",
+                    "value": "EVTX",
+                    "statistic": "top",
+                    "stat_rank": "1",
+                }
+            ],
+        )
+        monkeypatch.setattr(service, "_resolve_statistic", lambda *args: pytest.fail("full scan"))
+        rules = service.rules(identifier, 0, resolve=False)["rules"]
+        assert rules[0]["statistic"] == "top"
+        assert "resolved" not in rules[0]
+    finally:
+        service.close()
+
+
+def test_opening_one_source_does_not_resolve_other_analysis_files(case_with_analysis, monkeypatch):
+    root, identifier = case_with_analysis
+    service = Library(root)
+    try:
+        recorded = service.case(identifier)["analyses"][0]["recorded_path"]
+        monkeypatch.setattr(service, "_analyses", lambda *args: pytest.fail("unrelated sources"))
+        page = service.rows(identifier, 0, limit=1, include_display=True)
+        assert page["total"] == 3
+        assert (
+            service.bookmark(identifier, 0, 1, "Saved", recorded_path=recorded)["note"] == "Saved"
+        )
+    finally:
+        service.close()
+
+
 def test_search_and_column_filter(case_with_analysis):
     root, identifier = case_with_analysis
     service = Library(root)

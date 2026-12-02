@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from _audit import command
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
@@ -94,10 +95,13 @@ def test_add_indicator_accepts_a_domain_and_keeps_each_source(server):
         server, name, "Host,Value\nWK-1,Example[.]org\nWK-2,example.org\nWK-3,unstructured words\n"
     )
     with browser_page(base, name) as grid:
-        for index in (1, 2, 1):
+        for index in (1, 2):
             grid.locator(f"#body tr[data-row='{index}'] [data-cell='1']").click(button="right")
             grid.get_by_role("button", name="Add as indicator", exact=True).click(timeout=2500)
             expect(grid.locator("#status")).to_contain_text("example.org")
+        grid.locator("#body tr[data-row='1'] [data-cell='1']").click()
+        command(grid, "track-indicator", menu="edit")
+        expect(grid.locator("#status")).to_contain_text("example.org")
         grid.locator("#body tr[data-row='3'] [data-cell='1']").click(button="right")
         grid.get_by_role("button", name="Add as indicator", exact=True).click()
         expect(grid.locator("#status.err")).to_contain_text("indicator")

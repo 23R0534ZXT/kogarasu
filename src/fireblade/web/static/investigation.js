@@ -179,7 +179,7 @@ async function openTaggedRow() {
 async function importGridBookmarks() {
   try {
     const caseId = state.openCase?.id, analysis = state.analysis;
-    if (!caseId || !state.bookmarks.size) throw new Error("Bookmark a row in this analysis first.");
+    if (!caseId || !state.bookmarkCount) throw new Error("Bookmark a row in this analysis first.");
     const result = await apiPost(`/api/cases/${caseId}/tracking/bookmarks`, { analysis });
     if (state.openCase?.id !== caseId || state.analysis !== analysis) return;
     say(`${result.added} observation(s) added from bookmarks · ${result.already_tagged} already in the log`);

@@ -46,23 +46,22 @@ def test_the_grid_scrolls_both_directions_without_paging(big_page):
 
 def test_the_pages_follow_a_sort_and_a_filter(big_page):
     page = big_page
-    # Hold the sorted response's layout while entering a filter. A late layout
-    # response must not replace the input being edited.
+    # A late sorted page must not replace the header while the analyst enters a filter.
     page.evaluate("""() => {
       const original = window.fetch;
       window.fetch = async (path, options) => {
-        if (String(path).endsWith("/display") && !window.releaseSortLayout) {
-          window.sortLayoutSignal = options?.signal;
-          await new Promise(resolve => { window.releaseSortLayout = resolve; });
+        if (String(path).includes("/rows?") && new URL(path, location.href).searchParams.has("sort") && !window.releaseSortedPage) {
+          window.sortedPageSignal = options?.signal;
+          await new Promise(resolve => { window.releaseSortedPage = resolve; });
         }
         return original(path, options);
       };
     }""")
     page.click("#head tr:first-child th >> text=Host")
-    page.wait_for_function("Boolean(window.releaseSortLayout)")
+    page.wait_for_function("Boolean(window.releaseSortedPage)")
     page.fill('#head input[data-filter="1"]', "PC3")
-    assert page.evaluate("window.sortLayoutSignal.aborted")
-    page.evaluate("window.releaseSortLayout()")
+    assert page.evaluate("window.sortedPageSignal.aborted")
+    page.evaluate("window.releaseSortedPage()")
     page.wait_for_function(
         f"document.getElementById('pageinfo').innerText.includes('/ {len([i for i in range(BIG) if i % 7 == 3])}')"
     )

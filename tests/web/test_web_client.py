@@ -91,7 +91,7 @@ def test_a_column_can_be_frozen_on_either_edge():
     assert "function pinOffsets(" in js
     assert "state.pinnedRight" in js
     # The offsets accumulate real widths, or two pinned columns overlap.
-    assert "offset += widthOf(index);" in js
+    assert "offset += header.offsetWidth;" in js
     assert "applyPinning();" in js
 
 

@@ -4,6 +4,7 @@ import json
 import re
 from bisect import bisect_right
 from collections import defaultdict
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
@@ -225,16 +226,36 @@ def row_bookmarks_relation(case, closed):
     return f"(SELECT row_id,note FROM bookmarks WHERE column_id={case.ROW_NOTE})"
 
 
-def marks(library, folder, case, row_ids):
-    if not ws.path_of(folder).is_file():
-        return {}, False
+def _read_grid_tags(folder):
     from fireblade.web.row_tags import row_labels
     from fireblade.web.tracking import restore_observation_rows
 
     data = ws.load(folder)
     restore_observation_rows(folder, data)
-    saved = data.get("row_marks", {})
-    labels = row_labels(data)
+    return data.get("row_marks", {}), row_labels(data)
+
+
+@lru_cache(maxsize=4)
+def _cached_grid_tags(folder, signature):
+    return _read_grid_tags(folder)
+
+
+def grid_tags(folder):
+    """Reuse validated row labels across pages and tag groups until the workspace changes."""
+    path = ws.path_of(folder)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None, {}, {}
+    if (folder / "package-provenance.json").is_file():
+        # Legacy portable observations also depend on which original evidence files exist.
+        return object(), *_read_grid_tags(folder)
+    signature = (path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return signature, *_cached_grid_tags(folder, signature)
+
+
+def marks(library, folder, case, row_ids):
+    _, saved, labels = grid_tags(folder)
     if not labels or not row_ids:
         return {}, bool(labels)
     window = {

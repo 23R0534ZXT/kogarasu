@@ -69,6 +69,38 @@ def test_mark_is_a_counted_group_and_source_backed_observation(evidence):
         assert lib.rows(case, index, groups=[-3])["rows"][0] == ["Investigate", 1]
 
 
+def test_pages_share_validated_tag_index_until_the_workspace_is_replaced(evidence, monkeypatch):
+    import os
+
+    _, lib, case, index = evidence
+    folder = lib.library.folder(case)
+    lib.row_mark(case, index, 1, "H", "High", "")
+    reads = []
+    load = ws.load
+
+    def counted(folder):
+        reads.append(folder)
+        return load(folder)
+
+    monkeypatch.setattr(ws, "load", counted)
+    assert lib.rows(case, index)["row_marks"][1]["code"] == "H"
+    assert lib.rows(case, index, groups=[-3])["rows"] == [["H", 1], ["Untagged", 1]]
+    assert lib.rows(case, index, limit=1, offset=1)["row_marks"] == {}
+    assert len(reads) == 1
+
+    path = ws.path_of(folder)
+    original = path.stat()
+    lib.row_mark(case, index, 1, "V", "View", "H")
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    reads.clear()
+    assert lib.rows(case, index)["row_marks"][1]["code"] == "V"
+    assert lib.rows(case, index, groups=[-3])["rows"] == [["Untagged", 1], ["V", 1]]
+    assert len(reads) == 1
+    path.unlink()
+    assert lib.rows(case, index)["row_marks"] == {}
+    assert lib.rows(case, index, groups=[-3])["rows"] == [["Untagged", 2]]
+
+
 def test_an_old_quick_mark_is_in_the_tagged_graph(evidence):
     root, lib, case, index = evidence
     folder = lib.library.folder(case)

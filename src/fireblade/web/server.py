@@ -628,7 +628,12 @@ def create_app(
             raise HTTPException(status_code=400, detail="row_id and column are required.") from exc
         try:
             return library.cell_note(
-                identifier, index, row_id, column, (payload or {}).get("note", "")
+                identifier,
+                index,
+                row_id,
+                column,
+                (payload or {}).get("note", ""),
+                recorded_path=(payload or {}).get("recorded_path"),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -668,13 +673,18 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/analyses/{index}/rules")
-    def rules(identifier: str, index: int):
-        return library.rules(identifier, index)
+    def rules(identifier: str, index: int, resolve: bool = True):
+        return library.rules(identifier, index, resolve=resolve)
 
     @app.post("/api/cases/{identifier}/analyses/{index}/rules")
     def save_rules(identifier: str, index: int, payload: dict):
         try:
-            return library.save_rules(identifier, index, (payload or {}).get("rules", []))
+            return library.save_rules(
+                identifier,
+                index,
+                (payload or {}).get("rules", []),
+                recorded_path=(payload or {}).get("recorded_path"),
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1804,6 +1814,7 @@ def create_app(
                 payload.get("code", ""),
                 payload.get("label", ""),
                 payload.get("expected", ""),
+                recorded_path=payload.get("recorded_path"),
             )
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
@@ -1857,6 +1868,7 @@ def create_app(
         source_row: int | None = None,
         event_column: int | None = None,
         event_value: str = "",
+        include_display: bool = False,
     ):
         # sortkey=3:desc — several keys, applied in the order they are sent.
         sorts = _sort_keys(sortkey)
@@ -1903,6 +1915,7 @@ def create_app(
             source_row=source_row,
             event_column=event_column,
             event_value=event_value,
+            include_display=include_display,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/export")

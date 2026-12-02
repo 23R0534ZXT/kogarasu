@@ -29,7 +29,8 @@ const state = {
   descending: false,
   widths: {},
   selected: null,
-  bookmarks: new Map(),
+  bookmarks: new Map(), // row notes in the mounted grid window
+  bookmarkCount: 0,     // all row bookmarks in this analysis
   cellNotes: new Map(),
   bookmarksOnly: false,
   groups: [],          // column indexes, outer first
@@ -1905,14 +1906,11 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false) 
       say("This case is kept in an archive: press Restore… to bring it back", true);
       return;
     }
-    const [detail, closed] = await Promise.all([
-      api(`/api/cases/${identifier}`),
-      api(`/api/cases/${identifier}/closed`).catch(() => ({})),
-    ]);
+    const detail = await api(`/api/cases/${identifier}`);
     if (revision !== caseOpenRevision) return false;
     try { await migrateSourceClocks(detail); } catch (error) { say(error.message, true); }
     if (revision !== caseOpenRevision) return false;
-    detail.closed = closed.closed || [];
+    detail.closed = [];
     state.selectedCase = identifier;
     const changedCase = state.openCase?.id !== detail.id;
     const previousAnalyses = state.openCase?.analyses || [];
@@ -1966,6 +1964,12 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false) 
     if (keepTimeline && !timelineVisible) await loadTimeline(false, false, true);
     renderTree();
     renderCases();
+    // Closed analyses populate a secondary tree section after the active grid can open.
+    api(`/api/cases/${identifier}/closed`).then(({ closed }) => {
+      if (revision !== caseOpenRevision || state.openCase !== detail || !closed?.length) return;
+      detail.closed = closed;
+      renderTree();
+    }).catch(() => {});
     if (!detail.analyses.length) {
       clearGrid("Import the first evidence", [["Import evidence…", "import-evidence"]],
         "Choose a file, a collection folder or a disk image for this case.");
@@ -2051,7 +2055,7 @@ async function loadLayout(signal, fetched) {
   const analysis = state.analysis;
   try {
     const path = `/api/cases/${id}/analyses/${analysis}/display`;
-    const stored = pendingLayouts.get(path)?.display
+    const stored = pendingLayouts.get(gridSourceKey())?.display
       || fetched || (signal ? await apiAbortable(path, signal) : await api(path));
     if (signal?.aborted || state.openCase?.id !== id || state.analysis !== analysis) return;
     const payload = familyDisplay(stored);
@@ -2074,31 +2078,32 @@ async function loadLayout(signal, fetched) {
 }
 
 function flushLayouts() {
-  for (const [path, entry] of pendingLayouts) {
+  for (const [key, entry] of pendingLayouts) {
     if (!entry.timer) continue;
     clearTimeout(entry.timer);
-    queueLayoutWrite(path, entry);
+    queueLayoutWrite(key, entry);
   }
   return layoutWrite;
 }
 
-function queueLayoutWrite(path, entry) {
+function queueLayoutWrite(key, entry) {
   entry.timer = null;
   layoutWrite = layoutWrite.then(async () => {
-    try { await apiPost(path, entry.display); }
+    try { await apiPost(entry.path, entry.display); }
     catch (error) { say(error.message, true); }
-    finally { if (pendingLayouts.get(path) === entry) pendingLayouts.delete(path); }
+    finally { if (pendingLayouts.get(key) === entry) pendingLayouts.delete(key); }
   });
 }
 
 function saveLayoutSoon() {
   if (!state.openCase) return;
   const path = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/display`;
-  const display = { ...currentDisplay(), configured: true };
-  clearTimeout(pendingLayouts.get(path)?.timer);
-  const entry = { display };
-  pendingLayouts.set(path, entry);
-  entry.timer = setTimeout(() => queueLayoutWrite(path, entry), 300);
+  const key = gridSourceKey();
+  const display = { ...currentDisplay(), configured: true, recorded_path: currentAnalysis()?.recorded_path };
+  clearTimeout(pendingLayouts.get(key)?.timer);
+  const entry = { path, display };
+  pendingLayouts.set(key, entry);
+  entry.timer = setTimeout(() => queueLayoutWrite(key, entry), 300);
 }
 
 /* A layout leaves as a file and comes back the same way: the desktop exports and
@@ -2161,7 +2166,7 @@ async function importLayout(file) {
 
 async function saveDisplayNow() {
   const path = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/display`;
-  const display = currentDisplay();
+  const display = { ...currentDisplay(), recorded_path: currentAnalysis()?.recorded_path };
   try {
     await flushLayouts();
     await apiPost(path, display);
@@ -2369,8 +2374,21 @@ function applyStoredRowHeight() {
 function resetAnalysisQuery() {
   groupHeaderPage = 0;
   rowsRequest?.abort();
+  gridRulesRequest?.abort();
+  if (state.columnContext !== gridSourceKey()) {
+    state.rows = [];
+    state.columns = [];
+    state.payload = null;
+    state.bookmarks.clear();
+    state.bookmarkCount = 0;
+    state.total = 0;
+    rulesCache = [];
+    globalRules = null;
+    clearGrid("Opening analysis…");
+  }
   clearTimeout(filterTimer);
   showDetails(null);
+  contextRow = contextCell = null;
   state.columnContext = null;
   state.emptyScan = null;
   resetGridReview();
@@ -3678,16 +3696,36 @@ function activeAnalysisPath() {
   return state.openCase && `/api/cases/${state.openCase.id}/analyses/${state.analysis}`;
 }
 
-async function postBookmark(path, rowId, note, mode, recordedPath) {
-  const saved = await apiPost(`${path}/bookmark`, {
-    row_id: Number(rowId), note, mode, recorded_path: recordedPath,
+function gridSourceKey() {
+  return `${activeAnalysisPath()}|${currentAnalysis()?.recorded_path || ""}`;
+}
+
+let annotationRevision = 0;
+let annotationWrites = Promise.resolve();
+
+function writeAnnotation(save) {
+  // Commit in click order even when the previous annotation is still in flight.
+  const result = annotationWrites.then(save);
+  annotationWrites = result.catch(() => {});
+  return result;
+}
+
+function postBookmark(path, rowId, note, mode, recordedPath) {
+  return writeAnnotation(async () => {
+    const saved = await apiPost(`${path}/bookmark`, {
+      row_id: Number(rowId), note, mode, recorded_path: recordedPath,
+    });
+    if (path === activeAnalysisPath() && (!recordedPath || recordedPath === currentAnalysis()?.recorded_path)) {
+      annotationRevision++;
+      state.emptyScan = null;
+      state.bookmarkCount = saved.bookmark_count;
+      if (!state.grouped && state.rows.some(row => String(row[0]) === String(rowId))) {
+        if (saved.bookmarked || saved.note) state.bookmarks.set(String(rowId), saved.note);
+        else state.bookmarks.delete(String(rowId));
+      }
+    }
+    return saved;
   });
-  if (path === activeAnalysisPath() && (!recordedPath || recordedPath === currentAnalysis()?.recorded_path)) {
-    state.emptyScan = null;
-    if (saved.bookmarked || saved.note) state.bookmarks.set(String(rowId), saved.note);
-    else state.bookmarks.delete(String(rowId));
-  }
-  return saved;
 }
 
 /* A selection belongs to the analysis in which the analyst made it, even if
@@ -3705,8 +3743,9 @@ async function saveBookmarkEdits(path, edits, action, mode, recordedPath = curre
   }
   const message = failure ? `${written} of ${edits.length} row(s) ${action}. ${failure}`
     : `${written} row(s) ${action}`;
-  if (path === activeAnalysisPath()) await refreshBookmarksView();
-  if (path === activeAnalysisPath()) say(message, Boolean(failure));
+  const stillHere = () => path === activeAnalysisPath() && recordedPath === currentAnalysis()?.recorded_path;
+  if (stillHere()) await refreshBookmarksView();
+  if (stillHere()) say(message, Boolean(failure));
   else rememberMessage(message, Boolean(failure));
 }
 
@@ -3792,15 +3831,23 @@ async function copyCellValue() {
 async function editCellNote(row = contextRow?.dataset.row, column = contextColumnIndex()) {
   const path = activeAnalysisPath();
   if (!path || !row || !Number.isInteger(column) || column < 0) { say("Choose a cell first", true); return; }
+  const source = gridSourceKey(), recordedPath = currentAnalysis()?.recorded_path;
   const current = notesForRow(row)[String(column)] || "";
   const note = await ask({ title: "Cell note", label: `Note for ${state.columns[column + 1] || "this cell"}`,
     value: current, note: "This note belongs to one cell. Clear the text to remove it." });
   if (note === null) return;
   try {
-    await apiPost(`${path}/cellnote`, { row_id: Number(row), column, note });
-    if (path !== activeAnalysisPath()) return;
-    await loadCellNotes();
-    if (path !== activeAnalysisPath()) return;
+    const saved = await writeAnnotation(() => apiPost(`${path}/cellnote`, {
+      row_id: Number(row), column, note, recorded_path: recordedPath,
+    }));
+    if (gridSourceKey() !== source) return;
+    annotationRevision++;
+    if (state.grouped || !state.rows.some(item => String(item[0]) === String(row))) return;
+    const notes = { ...notesForRow(row) };
+    if (saved.note) notes[String(column)] = saved.note;
+    else delete notes[String(column)];
+    if (Object.keys(notes).length) state.cellNotes.set(String(row), notes);
+    else state.cellNotes.delete(String(row));
     renderGrid();
     if (String(state.selected) === String(row)) {
       await showDetails(state.rows.find(item => String(item[0]) === String(row)) || null);
@@ -3921,6 +3968,11 @@ async function ruleFromCell() {
   const column = Number(contextCell || 0);
   const value = String(row[column + 1] ?? "");
   if (!value) { say("This cell is empty", true); return; }
+  const source = gridSourceKey();
+  if (!await loadRules(false) || gridSourceKey() !== source) {
+    if (gridSourceKey() === source) say("The saved colour rules could not be read.", true);
+    return;
+  }
   rulesCache.push({ column, operator: "eq", value, background: "#ffe08a", foreground: "#202020",
                     bold: false, enabled: true });
   try {
@@ -5191,22 +5243,28 @@ async function loadRuleValues() {
   }
 }
 
-async function loadRules(signal) {
+let gridRulesRequest = null;
+async function loadRules(editor = true) {
   const path = activeAnalysisPath();
-  if (!path) return;
-  await Promise.all([
-    (async () => {
-      try {
-        const payload = await apiAbortable(path + "/rules", signal);
-        if (signal?.aborted || activeAnalysisPath() !== path) return;
-        rulesCache = payload.rules || [];
-        renderRulesList();
-      } catch (_) {
-        if (!signal?.aborted && activeAnalysisPath() === path) rulesCache = [];
-      }
-    })(),
-    loadGlobalRules(signal),
-  ]);
+  if (!path) return false;
+  gridRulesRequest?.abort();
+  const controller = new AbortController();
+  gridRulesRequest = controller;
+  const { signal } = controller;
+  try {
+    const [payload] = await Promise.all([
+      apiAbortable(path + "/rules?resolve=false", signal),
+      editor ? loadGlobalRules(signal) : null,
+    ]);
+    if (signal.aborted || path !== activeAnalysisPath()) return false;
+    rulesCache = payload.rules || [];
+    if ($("rules-modal").classList.contains("show")) renderRulesList();
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    if (gridRulesRequest === controller) gridRulesRequest = null;
+  }
 }
 
 async function loadGlobalRules(signal) {
@@ -5226,14 +5284,15 @@ function analysisColumnOptions() {
     .map((name, index) => `<option value="${index}">${escapeHtml(name)}</option>`).join("");
 }
 
-function openRulesDialog() {
+async function openRulesDialog() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
+  const source = gridSourceKey();
+  if (!await loadRules() || source !== gridSourceKey()) {
+    if (source === gridSourceKey()) say("The saved colour rules could not be read.", true);
+    return;
+  }
   $("rules-modal").classList.add("show");
   showRulesScope("analysis");
-  loadGlobalRules().then(() => {
-    if (rulesScope === "global") showRulesScope("global");
-    else renderRulesList();
-  });
 }
 
 function showRulesScope(scope) {
@@ -5331,8 +5390,10 @@ async function persistGlobalRules(rules) {
    the notes and the page itself stay as they are. */
 async function refreshPaint() {
   if (!state.openCase || !state.columns.length || state.grouped) { renderGrid(); return; }
+  const source = gridSourceKey(), rows = state.rows;
   try {
     const payload = await readGridPage();
+    if (source !== gridSourceKey() || rows !== state.rows) return;
     state.styles = payload.styles || {};
     state.ruleSet = payload.rule_set || [];
     renderGrid();
@@ -5342,10 +5403,12 @@ async function refreshPaint() {
 }
 
 async function persistRules() {
+  const source = gridSourceKey();
   const response = await fetch(url(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/rules`),
     { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rules: rulesCache }) });
+      body: JSON.stringify({ rules: rulesCache, recorded_path: currentAnalysis()?.recorded_path }) });
   if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
+  if (source !== gridSourceKey()) return;
   // Read the rules back, then the page again: the server resolves a statistic and decides which
   // rule each row answers to, and the grid only paints what it is told.
   await loadRules();
@@ -7874,10 +7937,11 @@ function query(offset = state.offset) {
   return params;
 }
 
-function readGridPage(signal, locate, offset = state.offset) {
+function readGridPage(signal, locate, offset = state.offset, includeDisplay = false) {
   const base = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows`;
   const params = query(offset);
-  if (state.columns.length > 128 && state.columnContext === `${state.openCase.id}/${state.analysis}`) {
+  if (includeDisplay) params.set("include_display", "true");
+  if (state.columns.length > 128 && state.columnContext === gridSourceKey()) {
     for (const item of columnWindow(visibleColumns())) {
       if (item.index !== undefined) params.append("column", String(item.index));
     }
@@ -7923,14 +7987,15 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
   const controller = new AbortController();
   rowsRequest = controller;
   try {
-    const path = activeAnalysisPath();
-    const [payload, marks, display] = await Promise.all([
-      readGridPage(controller.signal, locate, viewport?.offset),
-      viewport ? null : apiAbortable(path + "/bookmarks", controller.signal),
-      viewport ? null : pendingLayouts.get(path + "/display")?.display
-        || apiAbortable(path + "/display", controller.signal).catch(() => ({})),
-    ]);
-    if (controller.signal.aborted) return false;
+    const source = gridSourceKey();
+    const needsLayout = state.columnContext !== source;
+    let payload, revision;
+    do {
+      // A note saved while this response was in transit must survive a sort, filter or scroll.
+      revision = annotationRevision;
+      payload = await readGridPage(controller.signal, locate, viewport?.offset, needsLayout);
+      if (controller.signal.aborted || gridSourceKey() !== source) return false;
+    } while (revision !== annotationRevision);
     if (locate) {
       state.path = payload.path;
       state.selection.clear();
@@ -7942,11 +8007,13 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       payload.projection.forEach((column, position) => { row[column] = values[position]; });
       return row;
     }) : payload.rows;
+    state.bookmarks = new Map(Object.entries(payload.row_bookmarks));
+    state.bookmarkCount = payload.bookmark_count;
     state.cellNotes = new Map(Object.entries(payload.cell_notes || {}));
     const previousWindow = viewport && gridWindowGeometry();
     const anchorTop = previousWindow ? previousWindow.rowTop(previousWindow.firstVisible) : null;
     state.columns = payload.columns;
-    state.columnContext = `${state.openCase.id}/${state.analysis}`;
+    state.columnContext = source;
     state.rows = rows;
     state.total = payload.total;
     state.offset = payload.offset;
@@ -7970,13 +8037,11 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       }
       return true;
     }
-    state.bookmarks = new Map(marks.bookmarks.map(item => [String(item.row_id), item.note]));
-    await loadLayout(controller.signal, display);
+    await loadLayout(controller.signal, payload.display || { ...currentDisplay(), configured: true });
     if (controller.signal.aborted) return false;
     renderPaneTabs();
     // Row paint uses the rules returned with the page. Editor metadata can finish afterwards.
-    await loadRules(controller.signal);
-    if (controller.signal.aborted) return false;
+    loadRules(false);
     const analysis = currentAnalysis();
     if (analysis?.path) rememberInvestigationAnalysis(analysis.path);
     return true;
@@ -7995,23 +8060,6 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       }
     }
   }
-}
-
-async function readCellNotes(rows) {
-  if (!rows.length) return new Map();
-  try {
-    const payload = await apiPost(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/cellnotes`,
-      { row_ids: rows.map((row) => Number(row[0])).filter(Number.isFinite) });
-    return new Map(Object.entries(payload.notes || {}));
-  } catch (_) {
-    return new Map();
-  }
-}
-
-async function loadCellNotes() {
-  const rows = state.rows;
-  const notes = await readCellNotes(rows);
-  if (state.rows === rows) state.cellNotes = notes;
 }
 
 function notesForRow(rowId) {
@@ -8209,7 +8257,7 @@ const BOOKMARK_GROUP_COLUMN = -2;
 const TAG_GROUP_COLUMN = -3;
 const BOOKMARK_GROUP_LABEL = "Bookmark status";
 function markGroupColumn() {
-  return state.bookmarks.size && !state.payload?.has_row_tags && !Object.keys(state.payload?.row_marks || {}).length
+  return state.bookmarkCount && !state.payload?.has_row_tags && !Object.keys(state.payload?.row_marks || {}).length
     ? BOOKMARK_GROUP_COLUMN : TAG_GROUP_COLUMN;
 }
 function markGroupHeader() {
@@ -8358,7 +8406,7 @@ function renderGrid(deferColumns = false, announce = true) {
     const arrow = sorted ? (flag ? "▼" : "▲") + (multi >= 0 ? String(multi + 1) : "") : "";
     const sortOrder = sorted && multi <= 0 ? ` aria-sort="${flag ? "descending" : "ascending"}"` : "";
     const label = escapeHtml(name);
-    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}${index ? " · Drag to move this column or group its values" : ""}">
+    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}"${index ? ' aria-description="Drag to move this column or group its values"' : ""}>
       ${index ? `<button type="button" class="column-sort" aria-label="Sort by ${label}" title="Sort by ${label}"><span class="column-name">${label}</span><span class="sort" aria-hidden="true">${arrow}</span></button>` : '<span class="column-name">Row</span>'}
       ${index ? `<button type="button" class="column-values" data-column-values="${index - 1}" aria-label="Values in ${escapeHtml(name)}" title="View values or hide this column"></button>` : ""}
       <span class="grip" data-grip="${index}"></span></th>`);
@@ -8996,7 +9044,8 @@ function pinOffsets() {
 }
 
 function applyPinning() {
-  if (!state.columns.length) return;
+  // The freshly mounted header and body are unpinned by default.
+  if (!state.pinned.size && !state.pinnedRight.size) return;
   const grid = $("grid");
   const { left, right } = pinOffsets();
   const place = (node, column) => {
@@ -9196,7 +9245,7 @@ function updateBookmarkActions(menu) {
     ["unmark-selection", bookmarked.length > 0],
     ["note-selection", ids.length > 0],
     ["note-replace", hasNotes],
-    ["track-bookmarks", state.bookmarks.size > 0],
+    ["track-bookmarks", state.bookmarkCount > 0],
   ]) {
     const item = menu.querySelector(`[data-act="${action}"]`);
     if (item) item.hidden = !enabled;

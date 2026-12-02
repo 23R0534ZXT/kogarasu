@@ -1420,6 +1420,18 @@ class Case:
                 args.append(list(row_ids))
             return dict(self.db.execute(sql, args).fetchall())
 
+    def bookmark_count(self):
+        """Count row bookmarks without loading their notes or counting cell annotations."""
+        with self.operation():
+            return self.db.execute(
+                "SELECT count(*) FROM bookmarks WHERE column_id = ?", [self.ROW_NOTE]
+            ).fetchone()[0]
+
+    def view(self, name):
+        with self.operation():
+            row = self.db.execute("SELECT value FROM views WHERE name = ?", [name]).fetchone()
+            return View.from_json(row[0]) if row else None
+
     def save_view(self, name, view):
         with self.operation(final_check=False):
             self.db.execute("INSERT OR REPLACE INTO views VALUES (?, ?)", [name, view.to_json()])

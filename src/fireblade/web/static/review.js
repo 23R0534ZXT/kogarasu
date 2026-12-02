@@ -862,16 +862,19 @@ async function cycleRowMark(id, bookmark) {
     return;
   }
   const caseId = state.openCase?.id, analysis = state.analysis;
-  const key = `${caseId}/${analysis}/${id}`;
+  const source = gridSourceKey(), recordedPath = currentAnalysis()?.recorded_path;
+  const key = `${source}/${id}`;
   if (!caseId || markRequests.has(key)) return;
   markRequests.add(key);
   const current = quick?.code || "";
   const next = marks[marks.findIndex(item => item.code === current) + 1] || {};
   try {
     const result = await apiPost(`/api/cases/${caseId}/analyses/${analysis}/row-mark`, {
-      row: Number(id), code: next.code || "", label: next.label || "", expected: current,
+      row: Number(id), code: next.code || "", label: next.label || "", expected: current, recorded_path: recordedPath,
     });
-    if (state.openCase?.id !== caseId || state.analysis !== analysis) return;
+    if (gridSourceKey() !== source) return;
+    annotationRevision++;
+    if (!state.payload || !state.rows.some(row => String(row[0]) === String(id))) return;
     const stored = state.payload.row_marks ||= {};
     if (result.code) stored[id] = result; else delete stored[id];
     renderGrid();

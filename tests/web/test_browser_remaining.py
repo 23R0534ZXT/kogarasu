@@ -189,12 +189,10 @@ FILTER_CASES = [
 
 @pytest.mark.parametrize(("operator", "value", "count"), FILTER_CASES)
 def test_the_icon_left_of_a_column_filter_chooses_the_comparison(page, operator, value, count):
-    names = headers(page)
-    column = names.index("User") - 2
-    button = page.locator(f'#head button[data-fop="{names.index("User") - 2}"]')
+    button = page.get_by_role("button", name="Filter comparison for User")
     button.click()
     page.click(f'#filter-operators [data-fop-choose="{operator}"]')
-    page.fill(f'#head input[data-filter="{names.index("User") - 2}"]', value)
+    page.get_by_role("textbox", name="Filter User", exact=True).fill(value)
     expected = f"/ {count} row" if count else "No row matches"
     page.wait_for_function(
         "(text) => document.getElementById('pageinfo').innerText.includes(text) || "
@@ -202,23 +200,21 @@ def test_the_icon_left_of_a_column_filter_chooses_the_comparison(page, operator,
         arg=expected,
         timeout=15000,
     )
-    assert column
     if count:
         assert total(page) == count
     # the icon shows the comparison now in force
-    assert page.locator(f'#head button[data-fop="{names.index("User") - 2}"]').inner_text() != ""
+    assert button.inner_text() != ""
 
 
 def test_the_empty_comparison_filters_without_a_value(page):
-    names = headers(page)
-    index = names.index("User") - 2
-    page.locator(f'#head button[data-fop="{index}"]').click()
+    button = page.get_by_role("button", name="Filter comparison for User")
+    button.click()
     page.click('#filter-operators [data-fop-choose="not_empty"]')
     page.wait_for_function(
         "document.getElementById('status').innerText.startsWith('Column filter')"
     )
     assert total(page) == 60
-    page.locator(f'#head button[data-fop="{index}"]').click()
+    button.click()
     page.click('#filter-operators [data-fop-choose="empty"]')
     page.wait_for_function(
         "document.getElementById('grid-empty').innerText.includes('No row matches')"

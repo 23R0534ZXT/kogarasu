@@ -36,9 +36,9 @@ def test_assign_a_shortcut_in_help_and_use_it_after_reload(page):
 def test_rows_appear_while_colour_rule_metadata_is_pending(page):
     page.wait_for_function("rowsRequest === null")
     pending = []
-    page.route("**/analyses/0/rules", lambda route: pending.append(route), times=1)
+    page.route("**/analyses/0/rules?resolve=false", lambda route: pending.append(route), times=1)
     page.locator("#search").fill("bob")
-    with page.expect_request("**/analyses/0/rules"):
+    with page.expect_request("**/analyses/0/rules?resolve=false"):
         page.locator("#search").press("Enter")
     try:
         page.wait_for_function(

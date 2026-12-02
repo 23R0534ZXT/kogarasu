@@ -405,11 +405,9 @@ def row_labels(data):
 
 def prepare_groups(library, case):
     folder = case.review_folder
-    data = ws.load(folder)
-    if getattr(case, "_tag_group_revision", None) == data["revision"]:
+    revision, _, labels = grid_review.grid_tags(folder)
+    if getattr(case, "_tag_group_revision", object()) == revision:
         return
-    tracking.restore_observation_rows(folder, data)
-    labels = row_labels(data)
     aliases = grid_review.portable_aliases(folder)
     rows = []
     for source in grid_review.source_ranges(case):
@@ -425,4 +423,4 @@ def prepare_groups(library, case):
             [[row for row, _ in rows], [tag for _, tag in rows]],
         )
         case._bookmark_revision += 1
-        case._tag_group_revision = data["revision"]
+        case._tag_group_revision = revision

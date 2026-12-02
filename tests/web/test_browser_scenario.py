@@ -96,15 +96,8 @@ def _total(page):
 
 def _column(page, label):
     """The data index of a column by the name on screen (filter inputs are keyed by it)."""
-    return page.evaluate(
-        """(label) => {
-        const heads = [...document.querySelectorAll('#head tr:first-child th')];
-        const at = heads.findIndex(th => th.innerText.replace(/[▲▼]/g, '').trim() === label);
-        const inputs = [...document.querySelectorAll('#head input[data-filter]')];
-        return at < 0 ? null : inputs[at - 2] ? inputs[at - 2].dataset.filter : null;
-    }""",
-        label,
-    )
+    field = page.get_by_role("textbox", name=f"Filter {label}", exact=True)
+    return field.get_attribute("data-filter")
 
 
 def test_the_grid_filters_searches_and_clears(page):

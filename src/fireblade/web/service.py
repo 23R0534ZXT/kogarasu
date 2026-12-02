@@ -1441,8 +1441,17 @@ class Library:
         return {"notes": grouped}
 
     @_case_operation
-    def cell_note(self, identifier: str, index: int, row_id: int, column: int, note: str) -> dict:
-        case = self._case_for(identifier, index)
+    def cell_note(
+        self,
+        identifier: str,
+        index: int,
+        row_id: int,
+        column: int,
+        note: str,
+        *,
+        recorded_path: str | None = None,
+    ) -> dict:
+        case = self._recorded_case(identifier, index, recorded_path)
         clean = (note or "").strip()
         with case.lock:
             case.set_cell_note(int(row_id), int(column), clean or None)
@@ -1454,29 +1463,49 @@ class Library:
 
     @staticmethod
     @lru_cache(maxsize=2)
-    def _restored_layouts(session: Path) -> dict:
-        # Each case revision names an immutable session file. Cache only the
-        # restored layouts so reading a grid page need not parse the metadata again.
+    def _grid_session_fields(session: Path) -> dict:
+        # Case revisions name immutable sessions. Retain the grid fields only.
         if session.stat().st_size > MAX_SESSION_BYTES:
             raise ServiceError("The session file is too large.")
-        documents = json.loads(session.read_bytes()).get("documents") or []
-        return {
-            i: layout
-            for i, doc in enumerate(documents)
-            if isinstance(layout := doc.get("web_display"), dict) and layout.get("restore_id")
-        }
+        payload = json.loads(session.read_bytes())
+        if payload.get("format") != "fireblade-session" or payload.get("version") != 1:
+            raise ServiceError("Unknown Kogarasu session format.")
+        documents = payload.get("documents") or []
+        if not isinstance(documents, list):
+            raise ServiceError("Invalid Kogarasu session.")
+        fields = {}
+        for index, doc in enumerate(documents):
+            if not isinstance(doc, dict) or "path" not in doc:
+                continue
+            layout = doc.get("web_display")
+            source, view = doc.get("source"), doc.get("view")
+            fields[index] = {
+                "recorded_path": str(doc["path"]),
+                "source": source.get("path", "") if isinstance(source, dict) else "",
+                "timestamps": (view.get("timestamp_columns") or [])
+                if isinstance(view, dict)
+                else [],
+                "display": layout
+                if isinstance(layout, dict) and layout.get("restore_id")
+                else None,
+            }
+        return fields
 
-    def _restored_layout(self, identifier, index):
-        session = self.library.session_path(self.library.read(identifier))
-        return self._restored_layouts(session).get(index) if session else None
+    def _grid_session(self, identifier, index):
+        case_data = self.library.read(identifier)
+        session = self.library.session_path(case_data)
+        fields = self._grid_session_fields(session).get(index, {}) if session else {}
+        return {**fields, "display_timezone": case_data.get("display_timezone", "UTC")}
 
     @_case_operation
     def display(self, identifier: str, index: int) -> dict:
         """Widths, hidden and pinned columns, kept in the analysis like a view."""
         case = self._case_for(identifier, index)
+        return self._grid_display(case, self._grid_session(identifier, index).get("display"))
+
+    def _grid_display(self, case, restored):
         with case.lock:
-            stored = case.views().get(self.DISPLAY_VIEW)
-        restored = self._restored_layout(identifier, index)
+            stored = case.view(self.DISPLAY_VIEW)
         try:
             layout = json.loads(stored.header_state) if stored and stored.header_state else {}
         except ValueError:
@@ -1492,12 +1521,12 @@ class Library:
 
     @_case_operation
     def save_display(self, identifier: str, index: int, layout: dict) -> dict:
+        case = self._recorded_case(identifier, index, layout.get("recorded_path"))
         clean = self._display_fields(layout)
-        restored = self._restored_layout(identifier, index)
+        restored = self._grid_session(identifier, index).get("display")
         if restored:
             clean["restore_id"] = restored["restore_id"]
             clean["session_view"] = True
-        case = self._case_for(identifier, index)
         with case.lock:
             case.save_view(self.DISPLAY_VIEW, View(header_state=json.dumps(clean)))
         return clean
@@ -1704,7 +1733,7 @@ class Library:
         }
 
     @_case_operation
-    def rules(self, identifier: str, index: int) -> dict:
+    def rules(self, identifier: str, index: int, *, resolve: bool = True) -> dict:
         """The colour rules of this analysis, kept in its own views table.
 
         A rule that carries a statistic (the ten most frequent values, the ones above
@@ -1713,9 +1742,9 @@ class Library:
         """
         case = self._case_for(identifier, index)
         with case.lock:
-            stored = case.views().get(self.RULES_VIEW)
+            stored = case.view(self.RULES_VIEW)
         source = list(stored.format_rules) if stored else []
-        if any(getattr(rule, "visual", "none") not in ("", "none") for rule in source):
+        if resolve and any(getattr(rule, "visual", "none") not in ("", "none") for rule in source):
             # A bound written as a percentage, a percentile or "the automatic one"
             # means nothing to a browser: the core resolves it over the analysis' own
             # rows, exactly as the desktop does before it paints a cell.
@@ -1733,7 +1762,7 @@ class Library:
             payload["stat_rank"] = str(getattr(rule, "stat_rank", "10") or "10")
             payload["stat_ignore_case"] = bool(getattr(rule, "stat_ignore_case", False))
             payload["value_column"] = getattr(rule, "value_column", None)
-            if payload["statistic"]:
+            if resolve and payload["statistic"]:
                 resolved = self._resolve_statistic(case, rule)
                 if resolved is not None:
                     payload["resolved"] = resolved
@@ -2035,7 +2064,9 @@ class Library:
         )
 
     @_case_operation
-    def save_rules(self, identifier: str, index: int, rules: list) -> dict:
+    def save_rules(
+        self, identifier: str, index: int, rules: list, *, recorded_path: str | None = None
+    ) -> dict:
         """Store the rules with the core's own FormatRule/FilterGroup objects."""
         cleaned = []
         for item in rules or []:
@@ -2043,7 +2074,7 @@ class Library:
             if not isinstance(column, int) or column < 0:
                 raise ServiceError("Invalid rule column.")
             cleaned.append(self._format_rule(item, column, item.get("target")))
-        case = self._case_for(identifier, index)
+        case = self._recorded_case(identifier, index, recorded_path)
         view = View(format_rules=cleaned)
         with case.lock:
             case.save_view(self.RULES_VIEW, view)
@@ -7164,12 +7195,25 @@ class Library:
             case.condition(expression)
         return {"expression": expression}
 
+    def _grid_entry(self, identifier, index):
+        """Resolve only the requested source when opening a grid or committing its edit."""
+        fields = self._grid_session(identifier, index)
+        if not fields:
+            return None
+        recorded = fields["recorded_path"]
+        path = self._resolve_analysis(self.library.folder(identifier), recorded)
+        return {
+            "recorded_path": recorded,
+            "path": str(path or ""),
+            "found": path is not None,
+            "view": {"timestamp_columns": fields["timestamps"]},
+        }
+
     def _recorded_case(self, identifier: str, index: int, recorded_path: str | None):
         """Guard a pending grid edit against a changed layout or a closed analysis."""
         entry = None
         if recorded_path is not None:
-            data = self.library.read(identifier)
-            entry = next((item for item in self._analyses(data) if item["index"] == index), None)
+            entry = self._grid_entry(identifier, index)
             if not entry or not entry["found"] or entry["recorded_path"] != recorded_path:
                 raise ServiceError(
                     "The source analysis changed. Refresh the view before editing this record."
@@ -7185,11 +7229,9 @@ class Library:
             if existing is not None:
                 return existing
             if entry is None:
-                data = self.library.read(identifier)
-                analyses = self._analyses(data)
-                if not 0 <= index < len(analyses):
+                entry = self._grid_entry(identifier, index)
+                if entry is None:
                     raise ServiceError("This analysis does not exist in the case.")
-                entry = analyses[index]
             if not entry["found"]:
                 raise ServiceError(
                     "The analysis file is missing from the case "
@@ -7272,8 +7314,8 @@ class Library:
         return result
 
     @_case_operation
-    def row_mark(self, identifier, index, row, code, label, expected):
-        case = self._case_for(identifier, index)
+    def row_mark(self, identifier, index, row, code, label, expected, *, recorded_path=None):
+        case = self._recorded_case(identifier, index, recorded_path)
         folder = self.library.folder(identifier)
         return grid_review.save_mark(
             self, identifier, index, folder, case, row, code, label, expected
@@ -7599,6 +7641,7 @@ class Library:
         event_column: int | None = None,
         event_value: str = "",
         branches: list[list[str | None]] | None = None,
+        include_display: bool = False,
     ) -> dict:
         case = self._case_for(identifier, index)
         view = self._view_from(
@@ -7621,14 +7664,8 @@ class Library:
             footer_mode=footer_mode,
             show_total=show_total,
         )
-        # The session's own view says which columns are dates; the grid reformats
-        # those and nothing else.
-        case_data = self.library.read(identifier)
-        entry = next(
-            (item for item in self._analyses(case_data) if item["index"] == index),
-            {},
-        )
-        timestamps = list((entry.get("view") or {}).get("timestamp_columns") or [])
+        session = self._grid_session(identifier, index)
+        timestamps = list(session.get("timestamps") or [])
         limit = max(1, min(int(limit), 1000))
         offset = max(0, int(offset))
         depth = tuple(path or ())
@@ -7756,9 +7793,9 @@ class Library:
                     ):
                         continue
                     value = row[cell_index]
-                    if column in derived_dates and case_data["display_timezone"] != "UTC":
+                    if column in derived_dates and session["display_timezone"] != "UTC":
                         value = case_time(
-                            value, case_data["display_timezone"], preserve_format=True
+                            value, session["display_timezone"], preserve_format=True
                         )
                     if date_format == "custom":
                         value = format_timestamp(value, date_pattern)
@@ -7766,7 +7803,7 @@ class Library:
                         value = display_timestamp(value, date_format)
                     row[cell_index] = value
         labels = META_COLUMNS + column_labels(case)
-        if not grouped and "/results/organisation-" in str(entry.get("source") or "").replace(
+        if not grouped and "/results/organisation-" in str(session.get("source") or "").replace(
             "\\", "/"
         ):
             # The family a row belongs to is a name Kogarasu chose, in the core's language.
@@ -7816,6 +7853,15 @@ class Library:
             "page_total": outline_total if outline is not None else int(page_total),
             "row_marks": row_marks,
             "cell_notes": cell_notes,
+            "row_bookmarks": {
+                str(row): note or "" for row, note in case.bookmarks(visible_ids).items()
+            },
+            "bookmark_count": case.bookmark_count(),
+            **(
+                {"display": self._grid_display(case, session.get("display"))}
+                if include_display
+                else {}
+            ),
             "has_row_tags": has_row_tags,
             "path": list(depth),
             "timestamps": timestamps,
@@ -7858,7 +7904,7 @@ class Library:
         from fireblade.core.visual_bounds import resolve_rules
 
         with case.lock:
-            stored = case.views().get(self.RULES_VIEW)
+            stored = case.view(self.RULES_VIEW)
         local = list(stored.format_rules) if stored else []
         shared = []
         if self._global_rules_enabled():
@@ -7938,6 +7984,8 @@ class Library:
                     "note": bookmarks.get(row_id, ""),
                     "bookmarked": row_id in bookmarks,
                 }
+            if column is None:
+                result["bookmark_count"] = case.bookmark_count()
         if column is None:
             self._update_timeline_bookmarks(identifier, index, case, [row_id])
         return result
