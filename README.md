@@ -1,6 +1,6 @@
 # [![Kogarasu Host · 小烏丸 — Watch the 11:45 product demo](docs/assets/host/kogarasu-video-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [What's new in 0.16.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.1)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.16.2](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.2)
 
 [![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
 [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
