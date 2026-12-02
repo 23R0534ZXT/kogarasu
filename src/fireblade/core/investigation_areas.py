@@ -277,10 +277,10 @@ def classify(area, row, parser):
             "1": ("execution", "Sysmon recorded a process creation"),
             "3": (
                 "command-and-control",
-                "Sysmon recorded a network connection; inspect the peer and process",
+                "Inspect the process and peer associated with the network connection Sysmon recorded",
             ),
-            "23": ("impact", "Sysmon recorded an archived file deletion; assess what was removed"),
-            "26": ("impact", "Sysmon recorded a file deletion; assess what was removed"),
+            "23": ("impact", "Use the Sysmon file deletion archive to identify what was removed"),
+            "26": ("impact", "Inspect the deleted file path recorded by Sysmon"),
         }
         if eid in ("12", "13", "14") and re.search(r"\\currentversion\\run(?:once)?(?:\\|$)", key):
             checks[eid] = (
@@ -301,7 +301,7 @@ def classify(area, row, parser):
             "4702": ("persistence", "Windows Security recorded an updated scheduled task"),
             "4672": (
                 "privilege-escalation",
-                "Windows Security assigned special privileges to this logon; assess the account and session",
+                "Review the account and session to explain the special privileges assigned to this logon",
             ),
         }
         if (
@@ -311,7 +311,7 @@ def classify(area, row, parser):
         ):
             checks[eid] = (
                 area,
-                "Windows Security recorded a network or remote interactive sign-in; verify the source and account",
+                "Verify the source and account of the remote or network sign-in recorded by Windows Security",
             )
         if eid == "1102" and area in ("defense-evasion", "defense-impairment"):
             checks[eid] = (area, "Windows Security recorded that the audit log was cleared")
