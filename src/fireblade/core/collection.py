@@ -437,7 +437,53 @@ def _duplicate_key(entry):
     if entry.get("tools") == ["CatScale"]:
         # Identical exports can refer to different paths, hosts or collection dates.
         return digest, entry["path"]
+    if entry.get("tools") == ["EvtxECmd"]:
+        # Empty EVTX files do not record a channel in their bytes: different
+        # channel filenames can have identical contents. Only use the digest
+        # alone if the file contains evidence of at least one event record.
+        if "evtx_channel_scoped" not in entry:
+            entry["evtx_channel_scoped"] = not _evtx_has_records(entry["path"])
+        if entry["evtx_channel_scoped"]:
+            return f"{digest}:evtx:{Path(entry['path']).name.casefold()}"
     return digest
+
+
+def _evtx_has_records(path):
+    """Probe chunk headers, not event payloads; uncertainty keeps the filename.
+
+    This is a de-duplication guard, not an EVTX parser or a verdict that a log
+    is empty. In particular a truncated or unreadable log must not hide another
+    channel with the same bytes.
+    """
+    try:
+        with Path(path).open("rb") as stream:
+            header = stream.read(128)
+            if len(header) < 128 or header[:8] != b"ElfFile\0":
+                return False
+            offset = int.from_bytes(header[40:42], "little")
+            if offset < len(header):
+                return False
+            size = os.fstat(stream.fileno()).st_size
+            # The declared chunk count may be stale in an unclean file.
+            for position in range(offset, size, 65536):
+                check_cancel()
+                stream.seek(position)
+                chunk = stream.read(520)
+                if len(chunk) == 520 and chunk[:8] == b"ElfChnk\0":
+                    # Only allocated records count. A cleared chunk may retain
+                    # the signature of a previous record beyond its free offset.
+                    last = int.from_bytes(chunk[44:48], "little")
+                    free = int.from_bytes(chunk[48:52], "little")
+                    record_size = int.from_bytes(chunk[516:520], "little")
+                    if (
+                        512 <= last < free <= min(65536, size - position)
+                        and 28 <= record_size <= free - 512
+                        and chunk[512:516] == b"\x2a\x2a\x00\x00"
+                    ):
+                        return True
+    except OSError:
+        pass
+    return False
 
 
 def entry_reason(entry):
@@ -485,6 +531,107 @@ def settle_empty_runs(report):
         if repaired:
             entry["reason"] = entry_reason(entry)
     return changed
+
+
+def legacy_evtx_receipts(reports):
+    """Snapshot unambiguous empty-log verdicts by recorded path and digest.
+
+    Multiple receipts for an identical path/digest are ambiguous because the
+    legacy duplicate row recorded neither the particular report nor its run.
+    Keep only a verdict, not an entry that settling a report could later mutate.
+    """
+    receipts = {}
+    for report in reports:
+        for item in report.get("files") or []:
+            if not isinstance(item, dict):
+                continue
+            path, digest = item.get("path"), item.get("sha256")
+            if (
+                not isinstance(path, str)
+                or not path.lower().endswith(".evtx")
+                or not isinstance(digest, str)
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", digest)
+            ):
+                continue
+            key = (path, digest)
+            if key in receipts:
+                receipts[key] = None
+                continue
+            runs = item.get("runs") or []
+            receipts[key] = (
+                item.get("status") == "attention"
+                and item.get("tools") == ["EvtxECmd"]
+                and bool(runs)
+                and all(
+                    isinstance(run, dict)
+                    and run.get("tool") == "EvtxECmd"
+                    and run.get("status") == "no_output"
+                    and not run.get("outputs")
+                    and not run.get("error")
+                    and not run.get("exit_error")
+                    and run.get("reason") in ("Empty log: no entry", "Journal vide : aucune entrée")
+                    for run in runs
+                )
+            )
+    return receipts
+
+
+def legacy_evtx_reviews(report, receipts=None):
+    """Read-only display corrections for documented cross-channel empty-log duplicates.
+
+    Older imports skipped different EVTX filenames on identical content alone.
+    A recorded empty result in the referenced row establishes that the reader
+    wrote no events; it does not establish that the skipped source was read.
+    Never reopen evidence to reinterpret a historical receipt, and never
+    claim an empty result when the original read was unavailable or failed.
+    """
+    entries = [item for item in report.get("files") or [] if isinstance(item, dict)]
+    if receipts is None:
+        receipts = legacy_evtx_receipts([report])
+    paths = {}
+    for item in entries:
+        path = item.get("path")
+        if isinstance(path, str):
+            paths[path] = paths.get(path, 0) + 1
+    reviews = {}
+
+    def name(path):
+        return str(path or "").replace("\\", "/").rsplit("/", 1)[-1]
+
+    for item in entries:
+        if (
+            item.get("status") != "duplicate"
+            or item.get("tools") != ["EvtxECmd"]
+            or "evtx_channel_scoped" in item
+        ):
+            continue
+        path, reference = item.get("path"), item.get("duplicate_of")
+        if not isinstance(path, str) or not isinstance(reference, str):
+            continue
+        digest = item.get("sha256")
+        source_name, other_name = name(path), name(reference)
+        if (
+            not source_name.lower().endswith(".evtx")
+            or not other_name.lower().endswith(".evtx")
+            or source_name.casefold() == other_name.casefold()
+            or paths[path] != 1
+            or not isinstance(digest, str)
+            or receipts.get((reference, digest)) is not True
+        ):
+            continue
+        reviews[path] = {
+            "status": "attention",
+            "recorded_status": "duplicate",
+            "recorded_reason": str(item.get("reason") or item.get("error") or ""),
+            "duplicate_of": reference,
+            "needs_separate_review": True,
+            "reason": (
+                f"Historically skipped as a duplicate of {other_name}; "
+                "the referenced reader reported no events. "
+                "This different log filename may represent a separate channel and needs review."
+            ),
+        }
+    return reviews
 
 
 class CollectionProgress:
@@ -871,7 +1018,7 @@ class Collection:
         self.report["files"].append(entry)
         return entry
 
-    def analyse_single(self, path, reader="text"):
+    def analyse_single(self, path, reader="text", *, encoding=None):
         """Read one file with a chosen reader, at the examiner's request.
 
         The collection does not guess twice. A file whose format was not recognised
@@ -881,6 +1028,8 @@ class Collection:
         """
         if reader not in ("text", "html", "csv", "pdf"):
             raise ValueError("Lecteur inconnu : " + str(reader))
+        if encoding and reader == "pdf":
+            raise ValueError("A PDF has its own text encoding; select a text or CSV reader.")
         path = Path(path).resolve()
         if not path.is_file():
             raise ValueError("Fichier introuvable : " + str(path))
@@ -897,11 +1046,16 @@ class Collection:
             reader
         ]
         run = dict(tool=tool, status="running", outputs=[], reader=reader)
+        if encoding:
+            run["encoding"] = encoding
         entry.setdefault("runs", []).append(run)
         folder = self.output / "results" / uuid.uuid4().hex
         folder.mkdir(parents=True, exist_ok=True)
+        previous_encoding = self.encoding
         try:
             if reader == "csv":
+                if encoding:
+                    self.encoding = encoding
                 csvs = [path]
             elif reader == "pdf":
                 from fireblade.core import pdfreader
@@ -933,7 +1087,7 @@ class Collection:
                 target = folder / (uuid.uuid4().hex + ".csv")
                 # "text" leaves the decision to the bytes: a binary file stays refused.
                 result = textreader.write_csv(
-                    path, target, kind="html" if reader == "html" else None
+                    path, target, kind="html" if reader == "html" else None, encoding=encoding
                 )
                 run["textreader"] = result
                 if not result["rows"]:
@@ -959,6 +1113,10 @@ class Collection:
                         parser=tool,
                     )
                 )
+                if encoding:
+                    # Keep the original analysis/annotations and give this interpretation
+                    # its own identity; the source fingerprint still describes the evidence.
+                    evidence = dict(evidence or {}, encoding_override=encoding)
                 run["outputs"].append(
                     dict(
                         csv=str(csv_path),
@@ -981,6 +1139,7 @@ class Collection:
             if not healthy:
                 entry["reason"] = entry_reason(entry)
         finally:
+            self.encoding = previous_encoding
             self.save()
         return entry
 
@@ -1581,11 +1740,12 @@ class Collection:
             return None
         path = str(entry.get("path", ""))
         signature = (Path(path).name.casefold(), entry.get("size"))
+        key = _duplicate_key(entry)
         with self._seen_lock:
             # setdefault is the whole decision: the first row to arrive owns the
             # content, and a row that finds itself already registered is reading
             # its own file again (a resume), not a second copy of it.
-            first = self._seen.setdefault(_duplicate_key(entry), entry)
+            first = self._seen.setdefault(key, entry)
             twin = self._similar.get(signature)
             if twin is None:
                 self._similar[signature] = (digest, path)
@@ -1598,7 +1758,13 @@ class Collection:
             entry.update(status="duplicate", reason=reason, duplicate_of=first.get("path"))
             self.event("file.duplicate", path=path, sha256=digest, duplicate_of=first.get("path"))
             return entry
-        known = self.known.get(digest)
+        known = self.known.get(key if isinstance(key, str) else digest)
+        if known is None and entry.get("evtx_channel_scoped"):
+            # Older indexes keyed every EVTX by the bare digest. Reuse a
+            # previous read only if it actually names this same channel.
+            legacy = self.known.get(digest)
+            if legacy and Path(str(legacy.get("path", ""))).name.casefold() == signature[0]:
+                known = legacy
         # The index excludes this collection's own output, so a hit means another
         # import in this case already read this content — same path or a copy of it.
         if known and (entry.get("tools") != ["CatScale"] or known.get("path") == path):
@@ -1641,7 +1807,19 @@ class Collection:
             digest = entry.get("sha256")
             if not digest or entry.get("status") not in ("complete", "attention", "duplicate"):
                 continue
-            records[digest] = dict(
+            # Indexing is not a new read or a new deduplication decision.
+            # In particular, stamping an older skipped receipt with a new
+            # scope marker would erase its historical review warning.
+            indexed = dict(entry)
+            key = _duplicate_key(indexed)
+            if indexed.get("evtx_channel_scoped") and entry.get("status") == "duplicate":
+                # An older report may have skipped this channel in favour of
+                # a different empty log. Never turn that into a new scoped
+                # index record, which would prevent a corrected re-import.
+                read_name = Path(str(entry.get("duplicate_of", ""))).name.casefold()
+                if read_name != Path(entry["path"]).name.casefold():
+                    continue
+            records[key if isinstance(key, str) else digest] = dict(
                 path=str(entry.get("duplicate_of") or entry.get("path")),
                 import_path=str(entry.get("path")),
                 collection=str(self.output),
@@ -1917,9 +2095,10 @@ class Collection:
                 pending.append((Path(entry["path"]), entry))
                 missing += 1
         # Seed de-duplication from durable outputs. A file being reread must not
-        # be mistaken for a duplicate of its own earlier result.
+        # be mistaken for a duplicate of its own earlier result. The key is
+        # computed on a copy: seeding does not constitute a new historical read.
         self._seen = {
-            _duplicate_key(entry): entry
+            _duplicate_key(dict(entry)): entry
             for entry in self.report["files"]
             if entry.get("sha256") and entry.get("status") in ("complete", "attention")
         }

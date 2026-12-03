@@ -54,6 +54,7 @@ HYPOTHESIS_VERDICTS = ("open", "supported", "refuted", "inconclusive")
 EVIDENCE_STANCES = ("supports", "contradicts")
 NODE_KINDS = ("host", "account", "technique", "stage", "ioc", "custom")
 DIAGRAM_KINDS = (
+    "attacker",
     "generic",
     "workstation",
     "server",
@@ -659,7 +660,8 @@ def add_entity(folder, kind, label, **fields):
     return entry
 
 
-def add_action(folder, title, **fields):
+def action_entry(title, **fields):
+    """Build a validated action for a workspace mutation."""
     entry = dict(
         id=identifier(),
         title=_text(title, "Action title", 200),
@@ -708,6 +710,12 @@ def add_action(folder, title, **fields):
     entry["tags"] = _tags(entry.get("tags"))
     if not isinstance(entry.get("iocs", []), list):
         raise ValueError("Action indicators must be a list")
+
+    return entry
+
+
+def add_action(folder, title, **fields):
+    entry = action_entry(title, **fields)
 
     def change(data):
         if len(data["actions"]) >= LIMITS["actions"]:

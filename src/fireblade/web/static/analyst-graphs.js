@@ -54,6 +54,7 @@ const analystGraphs = (() => {
     ? {w:node.width || 420,h:node.height || 250} : {w:width,h:height};
   const icon = (type,componentId) => type==="custom"&&componentImage(componentId)?'<img src="'+escapeHtml(componentImage(componentId))+'" alt="" draggable="false">':'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+stencils[type][2]+'</svg>';
   let owner = null, saved = [], draft = null, selected = "", dirty = false, epoch = 0, drag = null;
+  let selectedIds = new Set(), marquee = null;
   let zoom = 1, pan = false, snapped = false, linking = "", edgeIndex = -1;
   let past = [], future = [], baseline = "", panDrag = null, portDrag = null;
 
@@ -78,7 +79,8 @@ const analystGraphs = (() => {
     if (!draft || !from.length) return;
     to.push(snapshot());
     Object.assign(draft,JSON.parse(from.pop()));
-    if (!point()) selected="";
+    selectedIds=new Set([...selectedIds].filter(id=>draft.nodes.some(node=>node.id===id)));
+    selected=selectedIds.has(selected)?selected:[...selectedIds].at(-1)||"";
     linking=""; edgeIndex=-1;
     $("diagram-name").value=draft.name;
     updateHistory(); changed(); render();
@@ -90,7 +92,7 @@ const analystGraphs = (() => {
   }
   function use(item) {
     draft=item?structuredClone(item):fresh();
-    selected=linking=""; edgeIndex=-1; dirty=false; drag=null; clearPortDrag();
+    selected=linking=""; selectedIds.clear(); clearMarquee(); edgeIndex=-1; dirty=false; drag=null; clearPortDrag();
     past=[];future=[];baseline=snapshot();updateHistory();
     $("diagram-name").value=draft.name;
     $("diagram-new-label").value="";
@@ -220,11 +222,13 @@ const analystGraphs = (() => {
   }
   function selection() {
     const node=point();
-    $("diagram-inspector").hidden=!node;
-    $("diagram-selection-title").textContent=node?node.label:"No selection";
-    for(const button of panel.querySelectorAll(".diagram-node"))button.setAttribute("aria-pressed",String(button.dataset.point===selected));
+    const multiple=selectedIds.size>1;
+    $("diagram-inspector").hidden=!node||multiple;
+    $("diagram-group-selection").hidden=!multiple;
+    $("diagram-selection-title").textContent=multiple?`${selectedIds.size} components selected`:node?node.label:"No selection";
+    for(const button of panel.querySelectorAll(".diagram-node"))button.setAttribute("aria-pressed",String(selectedIds.has(button.dataset.point)));
     connectionButton();
-    if(!node)return;
+    if(!node||multiple)return;
     $("diagram-label").value=node.label;
     $("diagram-kind").value=kind(node)==="custom"?customChoice(node.component_id):kind(node);
     $("diagram-accent").value=accent(node);
@@ -265,10 +269,10 @@ const analystGraphs = (() => {
   }
   function renderPalette(query="") {
     const term=query.trim().toLowerCase();
-    const imported=components.filter(item=>item.name.toLowerCase().includes(term));
+    const imported=components.filter(item=>item.name.toLowerCase().includes(term)).sort((a,b)=>a.name.localeCompare(b.name));
     const custom=imported.length?`<section class="diagram-stencil-group"><h4>My components</h4><div class="diagram-stencil-grid">${imported.map(item=>`<div class="diagram-custom-tile"><button type="button" class="diagram-stencil" data-stencil="${customChoice(item.id)}" draggable="true" style="--node-colour:var(--diagram-slate)">${icon("custom",item.id)}<span>${escapeHtml(item.name)}</span></button><button type="button" class="diagram-component-remove" data-remove-component="${item.id}" title="Remove unused component" aria-label="Remove component ${escapeHtml(item.name)}">×</button></div>`).join("")}</div></section>`:"";
     $("diagram-stencils").innerHTML=custom+stencilGroups.map(([title,types])=>{
-      const visible=types.filter(type=>stencils[type][0].toLowerCase().includes(term));
+      const visible=types.filter(type=>stencils[type][0].toLowerCase().includes(term)).sort((a,b)=>stencils[a][0].localeCompare(stencils[b][0]));
       if(!visible.length)return "";
       return `<section class="diagram-stencil-group"><h4>${title}</h4><div class="diagram-stencil-grid">${visible.map(type=>`<button type="button" class="diagram-stencil" data-stencil="${type}" draggable="true" style="--node-colour:var(--diagram-${stencils[type][1]})">${icon(type)}<span>${stencils[type][0]}</span></button>`).join("")}</div></section>`;
     }).join("");
@@ -277,7 +281,7 @@ const analystGraphs = (() => {
     const builtins=Object.entries(stencils).filter(([type])=>type!=="custom")
       .map(([type,info])=>new Option(info[0],type));
     const options=components.map(item=>new Option(item.name+" (custom)",customChoice(item.id)));
-    $("diagram-kind").replaceChildren(...builtins,...options);
+    $("diagram-kind").replaceChildren(...[...builtins,...options].sort((a,b)=>a.text.localeCompare(b.text)));
     renderPalette($("diagram-component-search").value);
   }
   function componentStatus(message,error=false) {
@@ -331,7 +335,7 @@ const analystGraphs = (() => {
       y:position(y??(canvas.scrollTop/zoom+30+Math.floor(index/3)*98))};
     if(type==="zone")Object.assign(node,{width:420,height:250});
     if(type==="custom")node.component_id=componentId;
-    draft.nodes.push(node);selected=node.id;edgeIndex=-1;connectionMode();changed();render();
+    draft.nodes.push(node);selected=node.id;selectedIds=new Set([selected]);edgeIndex=-1;connectionMode();changed();render();
   }
   function addChoice(value,x,y) {
     const info=choiceInfo(value);
@@ -383,6 +387,80 @@ const analystGraphs = (() => {
     const box=stage.getBoundingClientRect();
     addChoice(type,(event.clientX-box.x)/zoom-40,(event.clientY-box.y)/zoom-20);
   });
+  // These are empty review frameworks, not assertions about a real case.
+  const reviewTemplates = {
+    custody: {
+      name:"Evidence custody", description:"Original, working copy and review record",
+      nodes:[
+        ["disk","Original evidence",35,75,"Original source · add acquisition reference"],
+        ["document","Acquisition record",310,75,"Record custodian and date"],
+        ["storage","Working copy",35,235,"Record integrity verification"],
+        ["log","Handling log",310,235,"Document access and transfers"],
+        ["document","Review record",585,235,"Cite original evidence"]
+      ],
+      edges:[[0,1,"Document"],[0,2,"Verify copy"],[2,3,"Record handling"],[3,4,"Cite"]]
+    },
+    chronology: {
+      name:"Event chronology", description:"Source-linked observations and gaps",
+      nodes:[
+        ["log","Earlier observation",30,125,"Time and source required"],
+        ["log","Later observation",305,125,"Time and source required"],
+        ["generic","Unresolved interval",580,125,"Unknown until corroborated"],
+        ["document","Chronology notes",305,280,"Record timezone and uncertainty"]
+      ],
+      edges:[[0,1,"Compare times"],[1,2,"Review gap"],[1,3,"Document"]]
+    },
+    identity: {
+      name:"Identity review", description:"Compare account, host and source records",
+      nodes:[
+        ["identity","Account under review",300,45,"Identity not yet attributed"],
+        ["workstation","Observed endpoint",30,225,"Add source reference"],
+        ["log","Authentication record",300,225,"Add time and source reference"],
+        ["document","Corroborating record",570,225,"Identity evidence"]
+      ],
+      edges:[[1,0,"Review"],[2,0,"Compare"],[3,0,"Corroborate"]]
+    },
+    provenance: {
+      name:"Process provenance", description:"Parentage and source corroboration",
+      nodes:[
+        ["process","Process under review",305,35,"Record host, process ID and time"],
+        ["process","Parent candidate",30,205,"Unconfirmed parentage"],
+        ["log","Creation record",305,205,"Add original record"],
+        ["file","Image metadata",580,205,"Record source and identity"]
+      ],
+      edges:[[1,0,"Unconfirmed",{dashed:true}],[2,0,"Corroborate"],[3,0,"Compare"]]
+    },
+    hypotheses: {
+      name:"Hypothesis review", description:"Separate interpretation from supporting or conflicting evidence",
+      nodes:[
+        ["generic","Working hypothesis",305,40,"Analyst interpretation · unverified"],
+        ["document","Supporting observation",30,210,"Link a source row"],
+        ["document","Conflicting observation",305,210,"Link a source row"],
+        ["generic","Open question",580,210,"Specify missing evidence"]
+      ],
+      edges:[[1,0,"Review support"],[2,0,"Review conflict"],[3,0,"Unresolved",{dashed:true}]]
+    },
+    inventory: {
+      name:"Asset inventory", description:"Document devices, services and inventory sources",
+      nodes:[
+        ["network","Asset register",305,40,"Scope and collection date"],
+        ["server","System under review",30,210,"Record identifiers"],
+        ["application","Application inventory",305,210,"Record versions and source"],
+        ["document","Inventory source",580,210,"Link source record"]
+      ],
+      edges:[[1,0,"Inventory"],[2,0,"Inventory"],[3,0,"Cite"]]
+    }
+  };
+  const moreTemplates=$("diagram-more-templates");
+  for(const [key,item] of Object.entries(reviewTemplates)){
+    const button=document.createElement("button");
+    button.type="button";button.className="diagram-template";
+    button.setAttribute("aria-label",item.name+" template");
+    const heading=document.createElement("strong"),description=document.createElement("small");
+    heading.textContent=item.name;description.textContent=item.description;
+    button.append(heading,description);button.addEventListener("click",()=>template(key));
+    moreTemplates.append(button);
+  }
   function template(type) {
     if(!draft)return;
     if(draft.nodes.length&&!window.confirm("Replace this diagram with the template? You can undo this."))return;
@@ -403,6 +481,11 @@ const analystGraphs = (() => {
       const database=node("database","Data store",611,475,"Inventory records");
       connect(cloud,firewall,"WAN");connect(firewall,sw,"LAN");connect(sw,workstation,"Access");connect(sw,server,"Service");connect(sw,database,"Data");
       draft.name="Network topology";
+    } else if(reviewTemplates[type]){
+      const item=reviewTemplates[type];
+      const ids=item.nodes.map(values=>node(...values));
+      for(const [source,target,label,extra={}] of item.edges)connect(ids[source],ids[target],label,{direction:"none",...extra});
+      draft.name=item.name;
     } else {
       const data=node("storage","Evidence",35,155,"Original collection");
       const review=node("document","Source review",260,155,"Relevant records");
@@ -411,7 +494,7 @@ const analystGraphs = (() => {
       connect(data,review,"Import",{direction:"forward"});connect(review,note,"Review",{direction:"forward"});connect(note,report,"Cite",{direction:"forward"});
       draft.name="Investigation flow";
     }
-    draft.nodes=nodes;draft.edges=edges;selected="";edgeIndex=-1;connectionMode();
+    draft.nodes=nodes;draft.edges=edges;selected="";selectedIds.clear();edgeIndex=-1;connectionMode();
     $("diagram-name").value=draft.name;changed();render();fit();
   }
   $("diagram-network-template").addEventListener("click",()=>template("network"));
@@ -456,13 +539,14 @@ const analystGraphs = (() => {
   }
   function reset() {
     epoch++;owner=null;saved=[];components=[];draft=drag=null;
-    selected="";dirty=false;panel.inert=false;edgeIndex=-1;
+    selected="";selectedIds.clear();clearMarquee();dirty=false;panel.inert=false;edgeIndex=-1;
     past=[];future=[];baseline="";updateHistory();
     clearComponentForm();$("diagram-component-search").value="";
     refreshComponentOptions();
     $("diagram-picker").replaceChildren(new Option("New diagram",""));
     for(const id of ["diagram-name","diagram-new-label","diagram-label","diagram-details"])$(id).value="";
     $("diagram-inspector").hidden=true;
+    $("diagram-group-selection").hidden=true;
     $("diagram-selection-title").textContent="No selection";
     $("diagram-source-hint").textContent="";
     $("diagram-source").hidden=true;
@@ -529,14 +613,16 @@ const analystGraphs = (() => {
   $("diagram-duplicate").addEventListener("click",()=>{
     const node=point();if(!node||draft.nodes.length>=250)return;
     remember();const copy={...structuredClone(node),id:uuid(),x:position(node.x+36),y:position(node.y+36)};
-    draft.nodes.push(copy);selected=copy.id;connectionMode();changed();render();
+    draft.nodes.push(copy);selected=copy.id;selectedIds=new Set([selected]);connectionMode();changed();render();
   });
-  $("diagram-remove").addEventListener("click",()=>{
-    if(!point())return;
-    remember();draft.nodes=draft.nodes.filter(item=>item.id!==selected);
-    draft.edges=draft.edges.filter(edge=>edge.source!==selected&&edge.target!==selected);
-    selected="";edgeIndex=-1;connectionMode();changed();render();$("diagram-new-label").focus();
-  });
+  function removeSelection(){
+    if(!draft||!selectedIds.size)return;
+    remember();draft.nodes=draft.nodes.filter(item=>!selectedIds.has(item.id));
+    draft.edges=draft.edges.filter(edge=>!selectedIds.has(edge.source)&&!selectedIds.has(edge.target));
+    selected="";selectedIds.clear();edgeIndex=-1;connectionMode();changed();render();canvas.focus({preventScroll:true});
+  }
+  $("diagram-remove").addEventListener("click",removeSelection);
+  $("diagram-remove-selection").addEventListener("click",removeSelection);
   function connect(source,target) {
     if(!source||!target||target===source)return;
     const editing=draft.edges[edgeIndex];
@@ -554,7 +640,7 @@ const analystGraphs = (() => {
   $("diagram-connect-canvas").addEventListener("click",()=>connectionMode(linking?"":selected));
   function editEdge(index) {
     const edge=draft.edges[index];if(!edge)return;
-    selected=edge.source;edgeIndex=index;connectionMode();selection();
+    selected=edge.source;selectedIds=new Set([selected]);edgeIndex=index;connectionMode();selection();
     $("diagram-target").value=edge.target;configureEdge(edge);draw();
     $("diagram-connect").scrollIntoView({block:"nearest"});
   }
@@ -567,10 +653,61 @@ const analystGraphs = (() => {
     const button=event.target.closest("[data-disconnect]");
     if(button){remember();draft.edges.splice(Number(button.dataset.disconnect),1);edgeIndex=-1;changed();render();}
   });
-  function select(button) {
-    if(selected!==button.dataset.point||edgeIndex>=0)configureEdge(null);
-    selected=button.dataset.point;edgeIndex=-1;selection();draw();
+  function setSelection(ids,primary="") {
+    selectedIds=new Set(ids);
+    const next=selectedIds.has(primary)?primary:[...selectedIds].at(-1)||"";
+    if(selected!==next||edgeIndex>=0)configureEdge(null);
+    selected=next;edgeIndex=-1;selection();draw();
   }
+  function select(button) {setSelection([button.dataset.point],button.dataset.point);}
+  function modifySelection(button,event,base=selectedIds) {
+    const id=button.dataset.point;
+    const toggle=event.ctrlKey||event.metaKey, additive=toggle||event.shiftKey;
+    const ids=additive?new Set(base):new Set();
+    if(toggle&&ids.has(id))ids.delete(id);else ids.add(id);
+    setSelection(ids,id);
+  }
+  function clearMarquee(){
+    marquee=null;$("diagram-marquee").hidden=true;
+  }
+  function canvasPoint(event) {
+    const box=stage.getBoundingClientRect();
+    return {x:(event.clientX-box.x)/zoom,y:(event.clientY-box.y)/zoom};
+  }
+  // Full containment avoids selecting a large zone merely because it overlaps the box.
+  function updateMarquee(event){
+    const end=canvasPoint(event),start=marquee.start;
+    const x=Math.min(start.x,end.x),y=Math.min(start.y,end.y);
+    const w=Math.abs(end.x-start.x),h=Math.abs(end.y-start.y);
+    if(Math.hypot(w,h)*zoom<3&&!marquee.started)return;
+    marquee.started=true;
+    const box=$("diagram-marquee");
+    box.hidden=false;Object.assign(box.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
+    const ids=new Set(marquee.base);
+    for(const node of draft.nodes){
+      const size=dimension(node);
+      if(node.x<x||node.y<y||node.x+size.w>x+w||node.y+size.h>y+h)continue;
+      if(marquee.toggle&&ids.has(node.id))ids.delete(node.id);else ids.add(node.id);
+    }
+    setSelection(ids);
+  }
+  canvas.addEventListener("pointerdown",event=>{
+    if(!draft||pan||linking||event.button!==0||!event.isPrimary||event.target.closest(".diagram-node,.diagram-wire-hit"))return;
+    const toggle=event.ctrlKey||event.metaKey;
+    // Commit an inspector edit on blur before selecting a different node/group.
+    canvas.focus({preventScroll:true});
+    marquee={id:event.pointerId,start:canvasPoint(event),base:toggle||event.shiftKey?new Set(selectedIds):new Set(),toggle,started:false};
+    canvas.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  canvas.addEventListener("pointermove",event=>{if(marquee?.id===event.pointerId)updateMarquee(event);});
+  canvas.addEventListener("pointerup",event=>{
+    if(marquee?.id!==event.pointerId)return;
+    updateMarquee(event);
+    if(!marquee.started)setSelection(marquee.base);
+    clearMarquee();
+  });
+  canvas.addEventListener("lostpointercapture",event=>{if(marquee?.id===event.pointerId)clearMarquee();});
   function clearPortDrag() {
     portDrag=null;
     $("diagram-link-preview").setAttribute("hidden","");
@@ -604,7 +741,7 @@ const analystGraphs = (() => {
       const button=event.target.closest(".diagram-node");
       if(!button||event.target.closest(".node-port"))return;
       if(linking&&linking!==button.dataset.point){connect(linking,button.dataset.point);return;}
-      select(button);
+      if(event.detail===0)modifySelection(button,event);
     });
     layer.addEventListener("pointerdown",event=>{
       let button=event.target.closest(".diagram-node");
@@ -620,9 +757,13 @@ const analystGraphs = (() => {
         startPortDrag(button,event);
         return;
       }
-      select(button);button.focus({preventScroll:true});
+      const before=new Set(selectedIds);
+      // Preserve a group on pointerdown to let the analyst drag any selected member.
+      if(!before.has(id))modifySelection(button,event);
+      else setSelection(before,id);
+      button.focus({preventScroll:true});
       const node=point();
-      drag={button,id:event.pointerId,x:node.x,y:node.y,px:event.clientX,py:event.clientY,scale:button.getBoundingClientRect().width/button.offsetWidth,started:false,members:zoneMembers(node)};
+      drag={button,id:event.pointerId,x:node.x,y:node.y,px:event.clientX,py:event.clientY,scale:button.getBoundingClientRect().width/button.offsetWidth,started:false,members:movementGroup(),before};
       button.setPointerCapture(event.pointerId);
     });
     layer.addEventListener("pointermove",event=>{
@@ -633,13 +774,18 @@ const analystGraphs = (() => {
       const snap=value=>position(snapped?Math.round(value/20)*20:value);
       move(drag.button,snap(drag.x+(event.clientX-drag.px)/drag.scale),snap(drag.y+(event.clientY-drag.py)/drag.scale),drag.members);
     });
-    layer.addEventListener("pointerup",finishPortDrag);
+    layer.addEventListener("pointerup",event=>{
+      finishPortDrag(event);
+      if(drag?.id===event.pointerId&&!drag.started)modifySelection(drag.button,event,drag.before);
+    });
     layer.addEventListener("lostpointercapture",()=>{drag=null;clearPortDrag();});
     layer.addEventListener("keydown",event=>{
       const button=event.target.closest(".diagram-node");
       const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
       if(!button||!direction)return;
-      event.preventDefault();select(button);remember();const step=event.shiftKey?40:10;
+      event.preventDefault();
+      if(selectedIds.has(button.dataset.point))setSelection(selectedIds,button.dataset.point);else select(button);
+      remember();const step=event.shiftKey?40:10;
       move(button,position(point().x+direction[0]*step),position(point().y+direction[1]*step));
       button.scrollIntoView({block:"nearest",inline:"nearest"});
     });
@@ -653,9 +799,12 @@ const analystGraphs = (() => {
       return other.x>=node.x&&other.y>=node.y&&other.x+size.w<=node.x+w&&other.y+size.h<=node.y+h;
     });
   }
-  function move(button,x,y,members=zoneMembers(point())) {
+  function movementGroup(){
+    const nodes=draft.nodes.filter(node=>selectedIds.has(node.id));
+    return [...new Set(nodes.flatMap(node=>[node,...zoneMembers(node)]))];
+  }
+  function move(button,x,y,group=movementGroup()) {
     const node=point();if(!node||node.x===x&&node.y===y)return;
-    const group=[node,...members];
     const dx=Math.max(-Math.min(...group.map(n=>n.x)),Math.min(8000-Math.max(...group.map(n=>n.x)),x-node.x));
     const dy=Math.max(-Math.min(...group.map(n=>n.y)),Math.min(8000-Math.max(...group.map(n=>n.y)),y-node.y));
     for(const item of group){
@@ -666,8 +815,15 @@ const analystGraphs = (() => {
     changed();draw();
   }
   panel.addEventListener("keydown",event=>{
-    if(event.key==="Escape"){connectionMode();clearPortDrag();return;}
     if(event.target.matches("input,textarea,select"))return;
+    if(event.key==="Escape"){
+      if(linking||portDrag){connectionMode();clearPortDrag();}
+      else{clearMarquee();setSelection([]);}
+      return;
+    }
+    if(event.key==="Delete"&&selectedIds.size){
+      event.preventDefault();event.stopPropagation();removeSelection();return;
+    }
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="z"){
       event.preventDefault();event.stopPropagation();event.shiftKey?history(future,past):history(past,future);
     }

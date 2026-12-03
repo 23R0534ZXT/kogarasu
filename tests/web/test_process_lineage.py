@@ -1014,3 +1014,467 @@ def test_conflicting_full_paths_on_different_volumes_veto_a_pid_candidate(worksp
     )
     result = task(client, case, analysis=index, row_id=2)["result"]
     assert result["edges"] == result["candidates"] == []
+
+
+def test_snapshot_recovers_reported_launcher_from_an_independent_audit_row(workspace, tmp_path):
+    client, library, case, add = workspace
+    index = add(
+        "processes.csv",
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName",
+        [
+            ("2026-10-12T10:00:00Z", "WK-01", "Security", 4688, 77, "shell.exe", 4, ""),
+            ("2026-10-12T10:01:00Z", "WK-01", "Security", 4688, 42, "child.exe", 77, "shell.exe"),
+        ],
+    )
+    source = tmp_path / "volatile.txt"
+    source.write_text(
+        "CSName\tCaptureTimeUtc\tProcessId\tExecutablePath\tParentProcessId\n"
+        "wk-01\t2026-10-12T10:02:00\t0x2a\tC:\\Tools\\CHILD.EXE\t\n"
+    )
+    library.import_source(case, source)
+    snapshot = next(item for item in library.case(case)["analyses"] if item["index"] != index)
+    result = task(client, case, analysis=snapshot["index"], row_id=2)["result"]
+    assert result["anchor"]["parent_pid"] == ""
+    assert result["anchor"]["image"] == r"C:\Tools\CHILD.EXE"
+    assert result["edges"] == []
+    [report] = result["parent_reports"]
+    assert report["confidence"] == "correlated"
+    assert report["record"]["analysis"] == index and report["record"]["reference"]["line"] == 2
+    [candidate] = result["candidates"]
+    assert candidate["record"]["image"] == "shell.exe"
+    assert [row["reference"]["line"] for row in candidate["records"]] == [1, 2, 2]
+    assert source.read_text().endswith("CHILD.EXE\t\n")
+
+
+@pytest.mark.parametrize(
+    "obstacle", ["reused", "ended", "wrong_host", "naive", "different_path", "late"]
+)
+def test_snapshot_parent_report_requires_one_compatible_lifetime(workspace, obstacle):
+    client, _, case, add = workspace
+    stamp = "2026-10-12T10:01:00Z"
+    rows = [(stamp, "WK-01", "Security", 4688, 42, r"C:\Tools\child.exe", 77, "shell.exe")]
+    if obstacle == "reused":
+        rows.insert(
+            0, ("2026-10-12T10:00:00Z", "WK-01", "Security", 4688, 42, "older.exe", 4, "system")
+        )
+    if obstacle == "ended":
+        rows.append(("2026-10-12T10:01:30Z", "WK-01", "Security", 4689, "", "", 42, ""))
+    add(
+        "audit.csv",
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName",
+        rows,
+    )
+    snapshot = add(
+        "snapshot.csv",
+        "CaptureTimeUtc,Timestamp,Computer,ProcessName,ProcessId,ParentProcessId",
+        [
+            (
+                "",
+                "2026-10-12T10:02:00"
+                if obstacle == "naive"
+                else "2026-10-12T10:00:00Z"
+                if obstacle == "late"
+                else "2026-10-12T10:02:00Z",
+                "WK-02" if obstacle == "wrong_host" else "WK-01",
+                r"D:\Temp\child.exe" if obstacle == "different_path" else "child.exe",
+                42,
+                "",
+            )
+        ],
+    )
+    result = task(client, case, analysis=snapshot, row_id=1)["result"]
+    assert result.get("parent_reports", []) == result["edges"] == result["candidates"] == []
+
+
+def test_creation_with_empty_parent_recovers_only_a_matching_start_report(workspace):
+    client, _, case, add = workspace
+    anchor = add("sysmon.csv", CREATION, [create(CHILD, "", r"C:\BIN\run.exe", 1)])
+    audit = add(
+        "audit.csv",
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName",
+        [
+            (
+                "2026-10-12T11:01:00+01:00",
+                "node-01",
+                "Security",
+                4688,
+                "0x2a",
+                r"c:\bin\RUN.exe",
+                77,
+                "shell.exe",
+            )
+        ],
+    )
+    result = task(client, case, analysis=anchor, row_id=1)["result"]
+    [report] = result["parent_reports"]
+    assert report["record"]["parent_image"] == "shell.exe"
+    assert report["record"]["analysis"] == audit and report["record"]["reference"]["line"] == 1
+    assert result["anchor"]["parent_image"] == ""
+    assert result["edges"] == []
+
+
+def test_activity_and_configurations_provide_cited_image_context_only(workspace):
+    client, _, case, add = workspace
+    selected = add(
+        "launch.csv", CREATION, [create(CHILD, "", r"C:\Program Files\Agent\agent.exe", 1)]
+    )
+    srum = add(
+        "srum.csv",
+        "Timestamp,ExeInfo,AppId,Sid",
+        [("2026-10-12T11:00:00Z", r"C:\Program Files\Agent\agent.exe", 42, "S-1-5-18")],
+    )
+    service = add(
+        "services.csv",
+        "Computer,ServiceName,PathName,Description",
+        [
+            (
+                "NODE-01",
+                "Example",
+                r'"C:\Program Files\Agent\agent.exe" --service',
+                "Inventory service",
+            ),
+            ("NODE-02", "OtherHost", r'"C:\Program Files\Agent\agent.exe" --service', ""),
+            ("NODE-01", "OtherVolume", r'"D:\Program Files\Agent\agent.exe" --service', ""),
+        ],
+    )
+    schedule = add(
+        "scheduled.csv",
+        "HostName,TaskName,Task To Run",
+        [
+            ("node-01", "Nightly", r'"C:\Program Files\Agent\agent.exe" --daily'),
+            ("node-01", "Report", r'cmd.exe /c echo "C:\Program Files\Agent\agent.exe"'),
+        ],
+    )
+    result = task(client, case, analysis=selected, row_id=1)["result"]
+    assert result["edges"] == result["candidates"] == []
+    contexts = {
+        (row["family"], row["record"]["analysis"], row["record"]["reference"]["line"]): row
+        for row in result["context"]
+    }
+    assert set(contexts) == {
+        ("SRUM", srum, 1),
+        ("Windows service", service, 1),
+        ("Scheduled task", schedule, 1),
+    }
+    assert contexts["SRUM", srum, 1]["host_status"] == "unknown"
+    assert all(record["confidence"] == "context" for record in contexts.values())
+
+
+def test_snapshot_parent_pid_can_be_located_in_the_same_capture(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "ps.csv",
+        "Host,CaptureTimeUtc,PID,PPID,ProcessName",
+        [
+            ("PC", "2026-10-12T10:02:00", 77, 4, "shell.exe"),
+            ("PC", "2026-10-12T10:02:00", 42, 77, "child.exe"),
+        ],
+    )
+    add(
+        "other-capture.csv",
+        "Host,CaptureTimeUtc,PID,PPID,ProcessName",
+        [
+            ("PC", "2026-10-12T10:03:00", 77, 4, "other.exe"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    [lead] = result["candidates"]
+    assert lead["basis"] == "same_snapshot"
+    assert lead["record"]["analysis"] == index and lead["record"]["reference"]["line"] == 1
+    assert result["edges"] == []
+
+
+def test_endpoint_ids_keep_the_creating_and_initiating_pids_distinct(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "device.csv",
+        "Timestamp,DeviceName,DeviceId,ActionType,ProcessUniqueId,FileName,ProcessId,InitiatingProcessUniqueId,InitiatingProcessFileName,InitiatingProcessId,EPID",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "pc",
+                "device1",
+                "ProcessCreated",
+                "start-1",
+                "shell.exe",
+                77,
+                "",
+                "",
+                4,
+                "sensor-1",
+            ),
+            (
+                "2026-10-12T10:01:00Z",
+                "pc",
+                "device1",
+                "ProcessCreated",
+                "start-2",
+                "child.exe",
+                42,
+                "start-1",
+                "shell.exe",
+                77,
+                "sensor-2",
+            ),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["anchor"]["pid"] == "42" and result["anchor"]["parent_pid"] == "77"
+    assert result["anchor"]["epid"] == "sensor-2"
+    assert result["summary"]["parent_status"] == "observed"
+    assert result["edges"][0]["records"][0]["reference"]["line"] == 1
+
+
+def test_wmi_property_blocks_preserve_the_original_parent_field_line(workspace, tmp_path):
+    client, library, case, add = workspace
+    index = add("event.csv", CREATION, [create(CHILD, "", r"C:\Tools\child.exe", 1)])
+    source = tmp_path / "process-list.txt"
+    source.write_text(
+        "CSName=NODE-01\nCreationDate=20261012110100.000000+060\n"
+        "ExecutablePath=C:\\Tools\\child.exe\nProcessId=42\nParentProcessId=77\n\n"
+        "CSName=NODE-02\nExecutablePath=C:\\Tools\\other.exe\nProcessId=42\nParentProcessId=88\n"
+    )
+    library.import_source(case, source)
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    [report] = result["parent_reports"]
+    record = report["record"]
+    assert record["parent_pid"] == "77" and record["source_span"] == [1, 5]
+    assert record["reference"]["line"] == 4 and record["parent_reference"]["line"] == 5
+    proof = client.get(
+        f"/api/cases/{case}/tracking/source", params=record["parent_reference"]
+    ).json()
+    assert proof["row_id"] == 5
+    raw = task(client, case, reference=record["parent_reference"])["result"]
+    assert (
+        raw["anchor"]["reference"]["line"] == 5 and raw["anchor"]["image"] == r"C:\Tools\child.exe"
+    )
+    assert raw["anchor"]["host"] == "NODE-01"
+    assert result["edges"] == []
+
+
+def test_srum_anchor_can_inspect_full_path_launches_without_claiming_an_instance(workspace):
+    client, _, case, add = workspace
+    launch = add(
+        "starts.csv",
+        CREATION,
+        [
+            create(CHILD, "", r"C:\Tools\child.exe", 1),
+            create(ROOT, "", r"D:\Temp\child.exe", 1),
+        ],
+    )
+    selected = add(
+        "srum.csv",
+        "SRUM_Table,Timestamp,Application,User",
+        [
+            ("AppResourceUseInfo", "2026-10-12T10:15:00Z", r"C:\Tools\CHILD.EXE", "LOCAL SYSTEM"),
+        ],
+    )
+    result = task(client, case, analysis=selected, row_id=1)["result"]
+    [context] = result["context"]
+    assert (context["family"], context["confidence"], context["host_status"]) == (
+        "Process creation",
+        "context",
+        "unknown",
+    )
+    assert context["record"]["analysis"] == launch and context["record"]["reference"]["line"] == 1
+    assert result["edges"] == result["parent_reports"] == result["candidates"] == []
+
+
+def test_snapshot_start_must_agree_with_the_pid_history_at_capture(workspace):
+    client, _, case, add = workspace
+    add(
+        "audit.csv",
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName",
+        [
+            ("2026-10-12T10:00:00Z", "pc", "Security", 4688, 42, "child.exe", 77, "shell.exe"),
+            ("2026-10-12T10:01:00Z", "pc", "Security", 4688, 42, "new.exe", 88, "other.exe"),
+        ],
+    )
+    selected = add(
+        "snapshot.csv",
+        "Host,CaptureTimeUtc,StartTimeUtc,ProcessId,ProcessName",
+        [("pc", "2026-10-12T10:02:00", "2026-10-12T10:00:00", 42, "child.exe")],
+    )
+    result = task(client, case, analysis=selected, row_id=1)["result"]
+    assert result["parent_reports"] == result["candidates"] == result["edges"] == []
+
+
+def test_correlated_childs_parent_guid_resolves_the_launchers_source(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "sysmon.csv",
+        CREATION,
+        [
+            (*create(PARENT, "", r"C:\Windows\shell.exe", 0)[:-1], 77),
+            create(CHILD, PARENT, r"C:\Tools\child.exe", 1),
+        ],
+    )
+    selected = add(
+        "snapshot.csv",
+        "Host,CaptureTimeUtc,PID,ProcessName",
+        [("NODE-01", "2026-10-12T10:02:00", 42, "child.exe")],
+    )
+    result = task(client, case, analysis=selected, row_id=1)["result"]
+    [lead] = result["candidates"]
+    assert lead["basis"] == "reported_identity" and lead["confidence"] == "candidate"
+    assert lead["record"]["image"] == r"C:\Windows\shell.exe"
+    assert [(row["analysis"], row["reference"]["line"]) for row in lead["records"]] == [
+        (index, 1),
+        (index, 2),
+        (selected, 1),
+    ]
+    assert result["edges"] == []
+
+
+def test_generic_filename_and_pid_do_not_identify_a_process_snapshot(workspace):
+    client, _, case, add = workspace
+    add(
+        "audit.csv",
+        "Timestamp,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName",
+        [("2026-10-12T10:00:00Z", "pc", "Security", 4688, 42, "child.exe", 77, "shell.exe")],
+    )
+    index = add(
+        "files.csv",
+        "Timestamp,Host,PID,FileName",
+        [("2026-10-12T10:01:00Z", "pc", 42, "child.exe")],
+    )
+    result = task(client, case, analysis=index, row_id=1)["result"]
+    assert result["edges"] == result["parent_reports"] == result["candidates"] == []
+
+
+def test_windows_installation_events_keep_configuration_separate_from_launches(workspace):
+    client, _, case, add = workspace
+    exe = r"C:\Program Files\Example\agent.exe"
+    selected = add("launches.csv", CREATION, [create(CHILD, "", exe, 1)])
+    schedule = f'<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Actions><Exec><Command>{exe}</Command></Exec></Actions></Task>'
+    index = add(
+        "configuration-events.csv",
+        "TimeCreated,Computer,Provider,Channel,EventID,EventData",
+        [
+            (
+                "2026-10-12T10:00:00Z",
+                "NODE-01",
+                "Service Control Manager",
+                "System",
+                7045,
+                json.dumps({"ServiceName": "Inventory", "ImagePath": f'"{exe}" --service'}),
+            ),
+            (
+                "2026-10-12T10:00:00Z",
+                "NODE-01",
+                "Microsoft-Windows-Security-Auditing",
+                "Security",
+                4698,
+                json.dumps({"TaskName": "Inventory task", "TaskContent": schedule}),
+            ),
+            (
+                "2026-10-12T10:00:00Z",
+                "NODE-01",
+                "Other provider",
+                "Other channel",
+                4698,
+                json.dumps({"TaskName": "Untrusted", "TaskContent": schedule}),
+            ),
+        ],
+    )
+    result = task(client, case, analysis=selected, row_id=1)["result"]
+    assert {
+        (item["family"], item["record"]["analysis"], item["record"]["reference"]["line"])
+        for item in result["context"]
+    } == {("Windows service", index, 1), ("Scheduled task", index, 2)}
+    assert result["edges"] == result["candidates"] == []
+
+
+def test_snapshot_parent_must_record_a_capture_clock_to_place_it_in_same_snapshot(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "ps.csv",
+        "Host,CaptureTimeUtc,StartTimeUtc,PID,PPID,ProcessName",
+        [
+            ("PC", "", "2026-10-12T10:02:00", 77, 4, "shell.exe"),
+            ("PC", "2026-10-12T10:02:00", "", 42, 77, "child.exe"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["candidates"] == result["edges"] == []
+
+
+@pytest.mark.parametrize("alias_source", ["column", "eventdata"])
+def test_disagreeing_parent_paths_veto_exact_guid_even_with_the_same_basename(
+    workspace, alias_source
+):
+    client, _, case, add = workspace
+    first = r"C:\Windows\parent.exe"
+    second = r"D:\Temp\PARENT.exe"
+    field = "ParentProcessName" if alias_source == "column" else "EventData"
+    alias = second if alias_source == "column" else json.dumps({"ParentImage": second})
+    index = add(
+        "aliases.csv",
+        CREATION + ",ParentImage," + field,
+        [
+            (*create(PARENT, "", first, 0), "", ""),
+            (*create(CHILD, PARENT, "child.exe", 1), first, alias),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "ambiguous"
+    assert result["edges"] == result["candidates"] == []
+
+
+@pytest.mark.parametrize(
+    "creator_image,expected",
+    [(r"C:\Windows\parent.exe", "observed"), (r"D:\Temp\parent.exe", "ambiguous")],
+)
+def test_parent_basename_alias_cannot_hide_a_more_specific_child_path(
+    workspace, creator_image, expected
+):
+    client, _, case, add = workspace
+    index = add(
+        "aliases.csv",
+        CREATION + ",ParentImage,ParentProcessName",
+        [
+            (*create(PARENT, "", creator_image, 0), "", ""),
+            (*create(CHILD, PARENT, "child.exe", 1), "PARENT.EXE", r"c:\windows\Parent.exe"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == expected
+    assert bool(result["edges"]) is (expected == "observed")
+
+
+def test_conflicting_image_aliases_in_a_creator_record_cannot_support_an_edge(workspace):
+    client, _, case, add = workspace
+    index = add(
+        "aliases.csv",
+        CREATION + ",ExecutablePath,ParentImage",
+        [
+            (*create(PARENT, "", r"C:\Windows\parent.exe", 0), r"D:\Temp\parent.exe", ""),
+            (*create(CHILD, PARENT, "child.exe", 1), "", r"C:\Windows\parent.exe"),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["edges"] == result["candidates"] == []
+
+
+@pytest.mark.parametrize(
+    "aliases,first,second",
+    [
+        ("ParentImage,Parent", r"C:\Windows\parent.exe", r"D:\Temp\parent.exe"),
+        ("ParentProcessId,PPID", "0x2a", "96"),
+    ],
+)
+def test_export_parent_aliases_cannot_contradict_a_recorded_launch(
+    workspace, aliases, first, second
+):
+    client, _, case, add = workspace
+    index = add(
+        "aliases.csv",
+        CREATION + "," + aliases,
+        [
+            (*create(PARENT, "", r"C:\Windows\parent.exe", 0), "", ""),
+            (*create(CHILD, PARENT, "child.exe", 1), first, second),
+        ],
+    )
+    result = task(client, case, analysis=index, row_id=2)["result"]
+    assert result["summary"]["parent_status"] == "ambiguous"
+    assert result["edges"] == result["candidates"] == []

@@ -1,5 +1,29 @@
 # Kogarasu 0.16.3 — Client report studio, network diagrams and artifact reviews
 
+## Docker revision 3 (application version 0.16.3)
+
+### A faster, more flexible investigation grid
+
+- Navigate through Analyses while queries are running: the previous completed grid is explicitly labelled and read-only until the selected grid is ready. Late responses and stale analysis indexes cannot replace that grid with unrelated records.
+- In **Grid preferences**, drag fields to reorder them, change visibility and width, and pin on either side. Right-click a header to move it near the row number or fit its content; the command palette also offers left/right pinning. Empty-column detection follows the selected group branch and restores on exit. The case-wide switch remembers the preference between grids and portable cases.
+- Read important artifact fields with understated visual emphasis and context, not an automatic finding verdict. Delayed header tooltips report values, empties and distinct counts in the active view.
+- Click a record number for row selection; click a data cell for cell selection. Ctrl toggles a selection and Shift extends it. Ctrl+C copies the selected cells (or rows in row mode). The Note column can be unpinned. The row detail panel offers full-cell content, including long, wrapped values, and the artifact tree can be dragged to any workspace edge.
+
+### Find and follow evidence
+
+- **In this case** and **Across cases** create a separate **Search results** grid, with pagination, source selection and recent searches. A bounded cache reuses an identical search while the case's evidence remains the same; changed imports and derived fields invalidate the result. Search hits refer to original records, not just transient analysis indexes.
+- Tree searches show matching original files within split and reassembled layouts. **Change text encoding…** in Imports and the tree's file menu reads a recorded text source with the selected codec, creating a separate labelled analysis. This is a new interpretation of the same evidence, never a rewrite of the original.
+- Process lineage compares the host, process identifiers, image paths and available capture/start clocks across creation events and process snapshots. Tabular and multi-line WMI text can supply a missing parent link. SRUM usage, services and scheduled tasks can supply related executable context, but they do not on their own establish a particular parent process. Contradictory identities remain ambiguous and the supporting records are cited.
+- Native SRUM reads additional provider fields, resolves application and user mappings independently and reports partial database reads. Distinct empty Windows event-log channels are not interchangeable, even when their bytes are identical. Confirmed historical skips are called out for review; their original import receipts remain intact.
+
+### Checklist, actions and diagrams
+
+The Checklist lists imported artifact families alongside the investigation guide. Review notes keep their source references, and starting a review creates or resumes a single linked action. Open the family's analyses or tagged records directly. The chronology uses the six investigation fields: Date/Time, Interest level, Description, Information source, Impacted machine and Comments; tags and assessment remain available.
+
+**My graphs** adds the descriptive Attacker component, alphabetical component types, box and modifier selection, multi-component movement and Delete/undo. Six new editable diagram templates cover custody, chronology, identity, process provenance, hypothesis review and asset inventory.
+
+The application version and historical release tag remain `0.16.3`; the revision uses the matching Host/Driver container tag `0.16.3-r3`.
+
 ## Docker revision 2 (application version 0.16.3)
 
 The Quick Start image `:latest` includes the corrective revisions. In Analyses, **Bookmarks** opens a review grid for either the current analysis or the whole case, with evidence, source and note filters and direct note editing. Open a row in its original grid for tagging, indicators and column operations.

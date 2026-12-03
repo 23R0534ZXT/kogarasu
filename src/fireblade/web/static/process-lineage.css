@@ -297,3 +297,4 @@
 .lineage-reported, .lineage-pid-lead { border:1px solid var(--border); border-radius:5px; background:var(--base); padding:9px; margin-bottom:8px; overflow-wrap:anywhere; }
 .lineage-pid-lead { border-style:dashed; }
 .lineage-pid-lead p { margin:5px 0; color:var(--muted); }
+#lineage-artifact-context .btn { display: block; max-width: 100%; margin: 5px 8px; overflow-wrap: anywhere; white-space: normal; }

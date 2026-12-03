@@ -183,7 +183,8 @@ def rebind_row_references(destination, members):
         if (ref := node.get("reference")) and not ref.get("unavailable")
     ]
     clocks = data.get("timeline_clocks", {})
-    if not (marks or clocks or data.get("evidence_events") or graph_refs):
+    reviews = [r for r in data.get("artifact_reviews", {}).values() if r.get("source_records")]
+    if not (marks or clocks or data.get("evidence_events") or graph_refs or reviews):
         return
     destinations = portable_row_relocations(destination)
     prior = portable_row_relocations(destination / "case-extra")
@@ -194,6 +195,11 @@ def rebind_row_references(destination, members):
         if old not in destinations and moved in destinations
     }
     changed = rebind_observation_rows(data, destinations | carried, uncertain)
+    for review in reviews:
+        records = [destinations.get(record, record) for record in review["source_records"]]
+        if records != review["source_records"]:
+            review["source_records"] = records
+            changed = True
     for ref in graph_refs:
         if ref["record"] in destinations:
             ref["record"] = destinations[ref["record"]]
@@ -690,6 +696,7 @@ def import_package(library, source, *, max_bytes=None):
                 original["environment"],
                 original["status"],
                 display_timezone=original.get("display_timezone", "UTC"),
+                hide_empty_columns=original.get("hide_empty_columns"),
             )
             destination = library.folder(created["id"])
             mapping = {}

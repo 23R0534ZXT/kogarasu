@@ -247,11 +247,20 @@ def _fields(value):
 
 
 def validate(reviews):
-    if not isinstance(reviews, dict) or len(reviews) > 100:
+    if not isinstance(reviews, dict) or len(reviews) > 10000:
         raise ValueError("Invalid artifact checklist.")
     for key, review in reviews.items():
         ws._text(key, "Artifact check", 80)
         _fields(review)
+        if "family_label" in review:
+            ws._text(review["family_label"], "Artifact family", 4096)
+        if review.get("action_id"):
+            ws._key({"id": review["action_id"]})
+        if "source_records" in review:
+            if not isinstance(review["source_records"], list):
+                raise ValueError("Invalid artifact review sources.")
+            for record in review["source_records"]:
+                ws._text(record, "Review source", 4096)
 
 
 def entry(key, progress):
@@ -263,6 +272,7 @@ def entry(key, progress):
         "prompt": prompt,
         "areas": list(RELATED_AREAS.get(key, ())),
         **_fields(progress),
+        "action_id": progress.get("action_id"),
     }
 
 
@@ -271,8 +281,8 @@ def checklist(data):
     return [entry(key, progress.get(key, DEFAULT)) for key in CHECKS]
 
 
-def update(folder, key, payload):
-    if key not in CHECKS:
+def update(folder, key, payload, family=None):
+    if key not in CHECKS and family is None:
         raise KeyError(key)
     if not payload.keys() <= {*DEFAULT, "previous"} or not DEFAULT.keys() & payload.keys():
         raise ValueError("Choose a review status, enter a note or set the follow-up flag.")
@@ -291,7 +301,47 @@ def update(folder, key, payload):
             and any(current[field] != value for field, value in previous.items())
         ):
             raise ReviewConflict("This review changed elsewhere. Reopen it before saving.")
-        reviews[key] = edited
+        saved = reviews.setdefault(key, {})
+        saved.update(edited)
+        if family:
+            saved["family_label"] = family["label"]
+        if (
+            family
+            and family["sources"]
+            and edited["note"]
+            and (edited["note"] != current["note"] or "source_records" not in saved)
+        ):
+            saved["source_records"] = [source["record"] for source in family["sources"]]
+        if not edited["note"]:
+            saved.pop("source_records", None)
+        if edited["status"] == "in_progress":
+            label = family["label"] if family else CHECKS[key][1]
+            prompt = family["prompt"] if family else CHECKS[key][2]
+            action = next((a for a in data["actions"] if a["id"] == saved.get("action_id")), None)
+            if action is None:
+                action = ws.action_entry(
+                    "Review " + label[:190],
+                    status="in_progress",
+                    type="analysis",
+                    detail=edited["note"] or prompt,
+                    reference="Checklist · " + label[:180],
+                )
+                data["actions"].append(action)
+                saved["action_id"] = action["id"]
+            elif current["status"] != "in_progress" or edited["note"] != current["note"]:
+                if current["status"] != "in_progress":
+                    action.update(status="in_progress", closed=None)
+                if action["detail"] in {current["note"], prompt}:
+                    action["detail"] = edited["note"] or prompt
+                action["updated"] = ws.stamp()
 
     saved = ws.mutate(folder, change)
-    return entry(key, saved["artifact_reviews"][key])
+    progress = saved["artifact_reviews"][key]
+    if family:
+        return {
+            **family,
+            **_fields(progress),
+            "action_id": progress.get("action_id"),
+            "source_records": progress.get("source_records", []),
+        }
+    return entry(key, progress)

@@ -174,3 +174,7 @@
 .diagram-custom-tile .diagram-stencil { width:100%; }
 .diagram-component-remove { position:absolute; top:2px; right:2px; border:0; border-radius:3px; background:var(--base); color:var(--muted); cursor:pointer; font:inherit; font-size:14px; line-height:16px; padding:0 4px; }
 .diagram-component-remove:hover,.diagram-component-remove:focus-visible { color:var(--diagram-red); outline:1px solid var(--diagram-red); }
+#diagram-marquee { position:absolute; z-index:4; border:1px solid var(--diagram-blue); background:color-mix(in srgb,var(--diagram-blue) 15%,transparent); pointer-events:none; box-sizing:border-box; }
+.diagram-scroll:not(.is-panning) #diagram-stage { cursor:crosshair; }
+#diagram-more-templates .diagram-template { display:block; }
+#diagram-more-templates .diagram-template small { margin-top:3px; }

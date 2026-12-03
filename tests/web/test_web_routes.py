@@ -2618,3 +2618,161 @@ def test_case_bookmark_pages_include_closed_sources_and_resolve_before_reopening
         )
         assert cleared.is_success
         assert client.get(f"{path}/bookmarks").json()["total"] == 2
+
+
+def test_legacy_empty_evtx_duplicate_is_presented_for_review_without_rewriting_report(service):
+    lib, identifier = service
+    folder = lib.library.folder(identifier) / "collections" / "import-legacy-evtx"
+    folder.mkdir(parents=True)
+    # Only historical receipts, not live source paths. Windows-style evidence paths
+    # remain interpretable on a Linux Host and no source needs to be reopened.
+    first = r"C:\evidence\Internet Explorer.evtx"
+    second = r"C:\evidence\Microsoft-Windows-WMI-Activity%4Operational.evtx"
+    copy = r"C:\backup\internet explorer.evtx"
+    digest = hashlib.sha256(b"synthetic empty EVTX").hexdigest()
+    prior = {
+        "path": first,
+        "sha256": digest,
+        "status": "attention",
+        "tools": ["EvtxECmd"],
+        "runs": [
+            {
+                "tool": "EvtxECmd",
+                "status": "no_output",
+                "outputs": [],
+                "reason": "Journal vide : aucune entrée",
+            }
+        ],
+    }
+    skipped = {
+        "path": second,
+        "sha256": digest,
+        "status": "duplicate",
+        "tools": ["EvtxECmd"],
+        "duplicate_of": first,
+        "reason": "Same content as Internet Explorer.evtx ; read once",
+    }
+    populated = dict(
+        prior,
+        path=r"C:\evidence\Security.evtx",
+        status="complete",
+        runs=[
+            {"tool": "EvtxECmd", "status": "complete", "outputs": [{"analysis": "already-read"}]}
+        ],
+    )
+    unknown = dict(
+        prior,
+        path=r"C:\evidence\System.evtx",
+        runs=[{"tool": "EvtxECmd", "status": "error", "error": "Reader unavailable"}],
+    )
+    uncertain = [
+        dict(skipped, path=copy),
+        dict(skipped, path=r"C:\evidence\Other.evtx", sha256="b" * 64),
+        dict(skipped, path=r"C:\backup\Security-renamed.evtx", duplicate_of=populated["path"]),
+        dict(skipped, path=r"C:\backup\System-renamed.evtx", duplicate_of=unknown["path"]),
+        dict(skipped, path=r"C:\backup\Missing.evtx", duplicate_of=r"C:\missing.evtx"),
+    ]
+    entries = [prior, skipped, populated, unknown, *uncertain]
+    report = folder / "collection.json"
+    report.write_text(json.dumps({"files": entries}), encoding="utf-8")
+    before = report.read_bytes()
+    for files in (
+        lib.collection_files(identifier)["files"],
+        lib.imports(identifier)["collections"][0]["files"],
+        lib.unread_files(identifier)["files"],
+    ):
+        by_path = {row["path"]: row for row in files}
+        row = by_path[second]
+        assert row["status"] == "attention"
+        assert row["recorded_status"] == "duplicate"
+        assert row["needs_separate_review"] is True
+        assert row["recorded_reason"] == skipped["reason"]
+        assert row["duplicate_of"] == first
+        assert "historically skipped" in row["reason"].lower()
+        assert "no events" in row["reason"].lower()
+        assert all(by_path[item["path"]]["status"] == "duplicate" for item in uncertain)
+    assert report.read_bytes() == before
+
+
+def test_cross_collection_legacy_evtx_review_requires_unambiguous_recorded_receipt(service):
+    lib, identifier = service
+    base = lib.library.folder(identifier) / "collections"
+    first = base / "import-01"
+    second = base / "import-02"
+    third = base / "import-03"
+    app = "/historical/Application.evtx"
+    system = "/historical/System.evtx"
+    digest = hashlib.sha256(b"synthetic empty logs").hexdigest()
+    prior = {
+        "path": app,
+        "sha256": digest,
+        "status": "attention",
+        "tools": ["EvtxECmd"],
+        "runs": [
+            {
+                "tool": "EvtxECmd",
+                "status": "no_output",
+                "outputs": [],
+                "reason": "Empty log: no entry",
+            }
+        ],
+    }
+    skipped = {
+        "path": system,
+        "sha256": digest,
+        "status": "duplicate",
+        "tools": ["EvtxECmd"],
+        "duplicate_of": app,
+        "reason": "Already imported from Application.evtx",
+    }
+    # A receipt for another digest at the same path is irrelevant.
+    other_version = dict(prior, sha256="c" * 64, status="complete")
+    for folder, items in ((first, [prior, other_version]), (second, [skipped])):
+        folder.mkdir(parents=True)
+        (folder / "collection.json").write_text(json.dumps({"files": items}), encoding="utf-8")
+    before = {folder: (folder / "collection.json").read_bytes() for folder in (first, second)}
+
+    def projected():
+        selected = lib.collection_files(identifier, collection=second.name)["files"]
+        assert [row["path"] for row in selected] == [system]
+        imports = lib.imports(identifier)["collections"]
+        return [
+            selected[0],
+            next(item for item in imports if item["name"] == second.name)["files"][0],
+            next(row for row in lib.unread_files(identifier)["files"] if row["path"] == system),
+        ]
+
+    for item in projected():
+        assert item["status"] == "attention"
+        assert item["recorded_status"] == "duplicate"
+        assert item["duplicate_of"] == app
+
+    # A second receipt with the same exact recorded path/digest but a conflicting
+    # read outcome is not evidence of which receipt the old skip pointed to.
+    third.mkdir()
+    (third / "collection.json").write_text(
+        json.dumps(
+            {
+                "files": [
+                    dict(
+                        prior,
+                        status="complete",
+                        runs=[
+                            {
+                                "tool": "EvtxECmd",
+                                "status": "complete",
+                                "outputs": [{"analysis": "other"}],
+                            }
+                        ],
+                    )
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    for item in projected():
+        assert item["status"] == "duplicate"
+        assert not item.get("needs_separate_review")
+    assert all(
+        (folder / "collection.json").read_bytes() == value for folder, value in before.items()
+    )

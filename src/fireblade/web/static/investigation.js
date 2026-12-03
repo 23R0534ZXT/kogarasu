@@ -61,12 +61,14 @@ async function refreshTracking() {
     $("tracking-tags").replaceChildren(...tags.map(tag => new Option(tag, tag, false, selected.has(tag))));
     displayedEvents = new Map(events.map(event => [event.id, event]));
     $("tracking-rows").innerHTML = events.length ? events.map(event =>
-      `<tr><td>${escapeHtml(caseTime(event.time) || "Undated")}</td>
-        <td><button class="btn" data-edit-observation="${escapeHtml(event.id)}">${escapeHtml(event.description || event.kind)}</button></td>
-        <td>${escapeHtml([event.machine, observationSource(event.origin)].filter(Boolean).join(" · "))}</td>
-        <td>${escapeHtml(event.tags.join(", "))}</td>
-        <td>${escapeHtml([event.level, event.confidence, event.verdict.replaceAll("_", " ")].join(" · "))}</td></tr>`
-    ).join("") : '<tr><td colspan="5">Right-click an analysis row to tag an observation.</td></tr>';
+      `<tr data-tags="${escapeHtml(event.tags.join(", "))}" data-confidence="${escapeHtml(event.confidence)}" data-verdict="${escapeHtml(event.verdict)}">
+        <td>${escapeHtml(caseTime(event.time) || "Undated")}</td>
+        <td>${escapeHtml(event.level)}</td>
+        <td><button class="btn" data-edit-observation="${escapeHtml(event.id)}" title="${escapeHtml([...event.tags, event.confidence, event.verdict].join(" · "))}">${escapeHtml(event.description || event.kind)}</button>
+          ${event.tags.length ? `<div class="note">${escapeHtml(event.tags.join(", "))}</div>` : ""}</td>
+        <td>${escapeHtml(observationSource(event.origin))}</td>
+        <td>${escapeHtml(event.machine)}</td><td>${escapeHtml(event.comment)}</td></tr>`
+    ).join("") : '<tr><td colspan="6">Right-click an analysis row to tag an observation.</td></tr>';
     const hostEvents = new Map();
     for (const event of events) {
       if (!event.machine || !event.time) continue;

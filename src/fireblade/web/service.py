@@ -36,7 +36,14 @@ from pytz import all_timezones_set
 
 from fireblade.core.case_destruction import case_output_path, case_outputs
 from fireblade.core.catscale import unread_members
-from fireblade.core.collection import Collection, ToolPack, atomic_json, settle_empty_runs
+from fireblade.core.collection import (
+    Collection,
+    ToolPack,
+    atomic_json,
+    legacy_evtx_receipts,
+    legacy_evtx_reviews,
+    settle_empty_runs,
+)
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, cancellation_scope, job_cancelled
 from fireblade.core.investigations import InvestigationLibrary
@@ -47,6 +54,7 @@ from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN, TAG_GROUP_COLUMN
 from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore, timeline_column_options
 from fireblade.core.workspace_reader import WorkspaceReader
 from fireblade.web import english, family_layout, grid_review, timeline_views
+from fireblade.web.search_cache import SearchCache, search_identity
 
 # Columns the grid always shows before the analysis own columns, in display order.
 META_COLUMNS = ["__row_id"]
@@ -120,6 +128,7 @@ class Library:
         self._jobs: dict[str, dict] = {}
         self._case_operations: dict[str, threading.RLock] = {}
         self._client_previews: dict[str, tuple] = {}
+        self._search_cache = SearchCache()
 
     # -- preferences -------------------------------------------------------
 
@@ -248,6 +257,7 @@ class Library:
     def case(self, identifier: str) -> dict:
         data = self.library.read(identifier)
         summary = self._summary(data)
+        summary["hide_empty_columns"] = data.get("hide_empty_columns")
         summary["analyses"] = self._analyses(data)
         summary["collections"] = [
             {"name": Path(entry.get("path", "")).name, "path": entry.get("path", "")}
@@ -287,6 +297,10 @@ class Library:
                 item["family"] = "Supporting files" if label == "Files" else label
             if item["family"] == "Supporting files":
                 self._supporting_tree_name(item, collection_cache)
+            if files := owner.get("tree_sources", {}).get(item["recorded_path"]):
+                item["tree_source_files"] = files
+                # Retain the human-facing source names for ordinary tree searches too.
+                item["tree_sources"] = [file["label"] for file in files]
         layouts = {info["layout"] for info in collection_cache.values()}
         summary["layout"] = next(iter(layouts)) if len(layouts) == 1 else None
         return summary
@@ -300,6 +314,7 @@ class Library:
         layout = None
         supporting = {}
         family_controls = {}
+        tree_sources = {}
         documents = []
         try:
             metadata = json.loads(report.read_text(encoding="utf-8"))
@@ -313,6 +328,7 @@ class Library:
             source = metadata.get("source")
             layout = metadata.get("organization")
             family_controls = family_layout.controls(metadata, key)
+            tree_sources = family_layout.tree_sources(metadata)
             if layout not in ("files", "artifacts", "combined", "schemas"):
                 layout = None
             if source:
@@ -325,12 +341,17 @@ class Library:
             "layout": layout,
             "supporting": supporting,
             "family_controls": family_controls,
+            "tree_sources": tree_sources,
             "documents": documents,
         }
 
     @staticmethod
     def _supporting_tree_name(item: dict, cache: dict) -> None:
         info = item.get("source_info") or {}
+        if info.get("encoding_override"):
+            item["tree_label"] = item["label"]
+            item["tree_sources"] = [str(info.get("path") or item.get("source") or "")]
+            return
         headers = list(info.get("headers") or [])
         organized = "/results/organisation-" in str(item.get("source") or "").replace("\\", "/")
         if organized:
@@ -532,7 +553,10 @@ class Library:
                     stem = name.rpartition(".")[0]
                     name = english.english_text(stem or name)
                 if name:
-                    return f"{name} — {sheet}" if sheet else name
+                    label = f"{name} — {sheet}" if sheet else name
+                    if source.get("encoding_override"):
+                        label += f" · {source['encoding_override']}"
+                    return label
         return Path(str(fallback).replace("\\", "/")).stem or "analysis"
 
     @staticmethod
@@ -2226,6 +2250,7 @@ class Library:
         clean = validate_definition(definition)
         with case.lock:
             case.add_derived_columns([clean])
+        self._search_cache.invalidate_case(identifier)
         return {"columns": META_COLUMNS + column_labels(case), "added": clean.get("name")}
 
     def derived_options(self) -> dict:
@@ -2267,6 +2292,24 @@ class Library:
             "outputs": ("1 analysis" if count == 1 else f"{count} analyses") if count else "",
         }
 
+    @staticmethod
+    def _recorded_import_reports(folder, selected=""):
+        """Case-local receipts only, before any presentation-only repairs."""
+        base = folder / "collections"
+        directories = set(base.glob("import-*"))
+        if selected:
+            directories.add(base / Path(selected).name)
+        reports = []
+        for directory in sorted(directories):
+            try:
+                payload = json.loads((directory / "collection.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(payload, dict):
+                reports.append((directory, payload))
+        receipts = legacy_evtx_receipts(payload for _, payload in reports)
+        return reports, receipts
+
     def imports(self, identifier: str) -> dict:
         """Every import of the case, file by file, with its verdict and its reason.
 
@@ -2276,18 +2319,9 @@ class Library:
         folder = self.library.folder(identifier)
         collections = []
         running = self._running_imports()
-        for entry in (
-            sorted((folder / "collections").glob("import-*"))
-            if (folder / "collections").is_dir()
-            else []
-        ):
-            report = entry / "collection.json"
-            if not report.is_file():
-                continue
-            try:
-                data = json.loads(report.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
+        reports, receipts = self._recorded_import_reports(folder)
+        for entry, data in reports:
+            legacy_reviews = legacy_evtx_reviews(data, receipts)
             settle_empty_runs(data)
             files = []
             for item in data.get("files") or []:
@@ -2303,6 +2337,7 @@ class Library:
                         ),
                         "tools": list(item.get("tools") or []),
                         **self._import_output_info(item),
+                        **legacy_reviews.get(str(item.get("path", "")), {}),
                     }
                 )
             counts = {}
@@ -2347,6 +2382,18 @@ class Library:
     # What the desktop's import dialog offers, and in the same order: the analyst
     # may override what the reader detects. `auto` and `None` keep the detection.
     CSV_ENCODINGS = ("auto", "utf-8", "utf-16", "utf-32", "cp1252", "latin-1")
+    RETRY_ENCODINGS = (
+        "utf-8",
+        "utf-8-sig",
+        "utf-16",
+        "utf-16-le",
+        "utf-16-be",
+        "utf-32",
+        "utf-32-le",
+        "utf-32-be",
+        "cp1252",
+        "latin-1",
+    )
     CSV_DELIMITERS = (",", "\t", ";", "|")
 
     @staticmethod
@@ -2687,6 +2734,45 @@ class Library:
 
     # -- global search -----------------------------------------------------
 
+    def _search_key(self, record, entries, needle, limit, index, offset):
+        return (search_identity(record, entries), needle, limit, index, offset)
+
+    @_case_operation
+    def _cached_case_search(self, identifier, text):
+        record = self.library.read(identifier)
+        entries = self._analyses(record)
+        return self._search_cache.get(self._search_key(record, entries, text, 8, None, 0))
+
+    def cached_search(self, identifier, text, scope="case"):
+        """Return a previous complete search only while its evidence still matches."""
+        text = (text or "").strip()
+        if not text:
+            return None
+        if scope == "case":
+            return self._cached_case_search(identifier, text)
+        if scope != "library":
+            raise ServiceError("Unknown search scope.")
+        cases = [item for item in self.cases()["cases"] if not item["storage_archive"]]
+        cases.sort(key=lambda item: item["id"] != identifier)
+        results = []
+        for item in cases:
+            try:
+                found = self._cached_case_search(item["id"], text)
+            except (ServiceError, OSError, ValueError, KeyError):
+                return None
+            if found is None:
+                return None  # Run the normal search job; unaffected cases use their cache.
+            if found["total"]:
+                found["analyses"] = [row for row in found["analyses"] if row["count"]]
+                results.append(found)
+        return {
+            "text": text,
+            "total": sum(case["total"] for case in results),
+            "cases": results,
+            "skipped": [],
+            "searched": len(cases),
+        }
+
     @_case_operation
     def search(
         self,
@@ -2704,7 +2790,8 @@ class Library:
         results = []
         total = 0
         case_record = self.library.read(identifier)
-        entries = [item for item in self._analyses(case_record) if item["found"]]
+        all_entries = self._analyses(case_record)
+        entries = [item for item in all_entries if item["found"]]
         offset = max(0, int(offset))
         if index is not None:
             entries = [item for item in entries if item["index"] == index]
@@ -2712,6 +2799,10 @@ class Library:
                 raise ServiceError("This analysis is unavailable.")
         previews = 200
         limit = max(0, min(int(limit), 50))
+        key = self._search_key(case_record, all_entries, needle, limit, index, offset)
+        cached = self._search_cache.get(key)
+        if cached is not None:
+            return cached
         for position, entry in enumerate(entries, start=1):
             if progress:
                 progress(f"Searching · analysis {position}/{len(entries)} — {entry['label']}")
@@ -2741,17 +2832,44 @@ class Library:
                                 "file": grid_review.provenance(case, values)["file"],
                             }
                         )
+                    try:
+                        references = grid_review.record_keys(
+                            self,
+                            self.library.folder(identifier),
+                            case,
+                            [row["row_id"] for row in rows],
+                        )
+                    except (OSError, KeyError, ValueError):
+                        references = {}
+                    for row in rows:
+                        if reference := references.get(row["row_id"]):
+                            row["reference"] = {"record": reference[0], "line": reference[1]}
                     previews -= len(rows)
             results.append(
-                {"index": entry["index"], "label": entry["label"], "count": count, "rows": rows}
+                {
+                    "index": entry["index"],
+                    "label": entry["label"],
+                    "recorded_path": entry["recorded_path"],
+                    "count": count,
+                    "rows": rows,
+                }
             )
-        return {
+        result = {
             "text": needle,
             "total": total,
             "analyses": results,
             "case": identifier,
             "case_name": case_record.get("name", ""),
         }
+        # Opening an analysis can create/checkpoint its WAL. The case gate keeps the session
+        # stable while searching; take the on-disk signature once more after all reads.
+        key = self._search_key(case_record, all_entries, needle, limit, index, offset)
+        # The browser may retain pages from this exact result. A newly executed
+        # search gets a new identity, including a derived-field invalidation that
+        # has not yet checkpointed its DuckDB file.
+        result["cache_id"] = uuid.uuid4().hex
+        self._search_cache.put(key, result)
+        return result
 
     def search_library(self, identifier, text, progress):
         """Search readable cases in the library, with a separate lock per case."""
@@ -3063,6 +3181,7 @@ class Library:
         environment: str | None = None,
         status: str | None = None,
         display_timezone: str | None = None,
+        hide_empty_columns: bool | None = None,
     ) -> dict:
         """Name, description, environment and status: the fields the desktop's dialog edits."""
         fields = {}
@@ -3072,6 +3191,7 @@ class Library:
             ("environment", environment),
             ("status", status),
             ("display_timezone", display_timezone),
+            ("hide_empty_columns", hide_empty_columns),
         ):
             if value is not None:
                 fields[key] = value
@@ -4824,9 +4944,11 @@ class Library:
         return list(zip(groups, path))
 
     @_case_operation
-    def timeline_source_row(self, identifier: str, index: int, row_id: int) -> dict:
+    def timeline_source_row(
+        self, identifier: str, index: int, row_id: int, *, recorded_path: str | None = None
+    ) -> dict:
         """The row a timeline entry came from, read in its own analysis."""
-        case = self._case_for(identifier, index)
+        case = self._recorded_case(identifier, index, recorded_path)
         entry = next(
             (
                 item
@@ -4846,6 +4968,7 @@ class Library:
         values = [json_value(value) for value in row[1:]]
         return {
             "analysis": index,
+            "recorded_path": getattr(case, "review_recorded_path", None),
             "label": label or f"analysis {index}",
             "row_id": json_value(row[0]),
             "columns": headers,
@@ -6099,14 +6222,9 @@ class Library:
         self.library.read(identifier)
         folder = self.library.folder(identifier)
         entries = []
-        for report in sorted((folder / "collections").glob("import-*")):
-            file = report / "collection.json"
-            if not file.is_file():
-                continue
-            try:
-                payload = json.loads(file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
+        reports, receipts = self._recorded_import_reports(folder)
+        for report, payload in reports:
+            legacy_reviews = legacy_evtx_reviews(payload, receipts)
             settle_empty_runs(payload)
             for item in payload.get("files") or []:
                 if not isinstance(item, dict):
@@ -6127,6 +6245,7 @@ class Library:
                         else (status or "unknown"),
                         "reason": _english(item.get("reason") or item.get("error") or ""),
                         "tools": list(item.get("tools") or []),
+                        **legacy_reviews.get(str(item.get("path", "")), {}),
                     }
                 )
         return {"files": entries, "count": len(entries), "readers": list(self.RETRY_READERS)}
@@ -6152,19 +6271,11 @@ class Library:
         """Every file a collection inventoried, with its verdict — the bilan, file by file."""
         folder = self.library.folder(identifier)
         entries = []
-        reports = (
-            [folder / "collections" / Path(collection).name]
-            if collection
-            else sorted((folder / "collections").glob("import-*"))
-        )
-        for report in reports:
-            file = report / "collection.json"
-            if not file.is_file():
+        reports, receipts = self._recorded_import_reports(folder, collection)
+        for report, payload in reports:
+            if collection and report.name != Path(collection).name:
                 continue
-            try:
-                payload = json.loads(file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
+            legacy_reviews = legacy_evtx_reviews(payload, receipts)
             settle_empty_runs(payload)
             for item in payload.get("files") or []:
                 if not isinstance(item, dict):
@@ -6183,6 +6294,7 @@ class Library:
                         "sha256": item.get("sha256") or "",
                         "ignored": bool(item.get("ignored")),
                         **self._import_output_info(item),
+                        **legacy_reviews.get(str(item.get("path", "")), {}),
                     }
                 )
         return {
@@ -6253,7 +6365,13 @@ class Library:
 
     @_case_operation
     def retry_file(
-        self, identifier: str, collection_name: str, path: str, reader: str = "text"
+        self,
+        identifier: str,
+        collection_name: str,
+        path: str,
+        reader: str = "text",
+        *,
+        encoding: str | None = None,
     ) -> dict:
         """Read one collected file again with the reader the analyst names.
 
@@ -6263,6 +6381,8 @@ class Library:
         """
         if reader not in self.RETRY_READERS:
             raise ServiceError(f"Unknown reader: {reader}")
+        if encoding is not None and (encoding not in self.RETRY_ENCODINGS or reader == "pdf"):
+            raise ServiceError("Choose a supported text encoding and reader.")
         folder = self.library.folder(identifier)
         report = folder / "collections" / Path(str(collection_name)).name
         if not (report / "collection.json").is_file():
@@ -6277,7 +6397,21 @@ class Library:
         )
         self.close_case(identifier)
         collection = Collection.reopen(report, pack)
-        collection.analyse_single(source, reader)
+        if encoding is not None:
+            # Encoding overrides apply only to evidence inventoried in this case. In
+            # particular, an arbitrary file on the Host is not a re-decode candidate.
+            source = source.resolve()
+            entry = next(
+                (
+                    item
+                    for item in collection.report.get("files", [])
+                    if item.get("path") == str(source) and item.get("sha256")
+                ),
+                None,
+            )
+            if entry is None or entry.get("status") == "deleted":
+                raise ServiceError("Choose an original file recorded in this collection.")
+        collection.analyse_single(source, reader, encoding=encoding)
         entry = collection.entry_for(source)
         first = None
         merged = 0
@@ -6288,6 +6422,7 @@ class Library:
         return {
             "path": str(source),
             "reader": reader,
+            **({"encoding": encoding} if encoding else {}),
             "status": entry.get("status"),
             "error": entry.get("error") or "",
             "runs": len(entry.get("runs") or []),
@@ -7638,17 +7773,28 @@ class Library:
     def marked_row(self, identifier, record, line):
         return self.evidence_row(identifier, record, line, strict=False)
 
-    @_case_operation
-    def empty_columns(self, identifier: str, index: int, context: dict | None = None) -> list[int]:
-        """Grid positions empty across all evidence rows in the current filter and group path."""
-        case = self._case_for(identifier, index)
+    def _column_scope(self, case, context):
         context = context or {}
         fields = ("search", "filters", "expression", "bookmarks_only", "groups", "interval")
         view = self._view_from(case, **{key: context[key] for key in fields if key in context})
         path = context.get("path") or []
         if not isinstance(path, list) or len(path) > len(view.groups):
             raise ServiceError("Invalid grouping path.")
-        where, args = case.where(view, path)
+        return case.where(view, path)
+
+    @_case_operation
+    def column_stats(self, identifier, index, column, context=None, recorded_path=None):
+        case = self._recorded_case(identifier, index, recorded_path)
+        if type(column) is not int or not 0 <= column < len(case.headers):
+            raise ServiceError("Choose a column in this analysis.")
+        where, args = self._column_scope(case, context)
+        return grid_review.column_stats(case, column, where, args)
+
+    @_case_operation
+    def empty_columns(self, identifier: str, index: int, context: dict | None = None) -> list[int]:
+        """Grid positions empty across all evidence rows in the current filter and group path."""
+        case = self._case_for(identifier, index)
+        where, args = self._column_scope(case, context)
         whitespace = "' ' || chr(9) || chr(10) || chr(13)"
         with case.lock, case.operation():
             if case.sparse:
@@ -7826,8 +7972,13 @@ class Library:
         event_value: str = "",
         branches: list[list[str | None]] | None = None,
         include_display: bool = False,
+        recorded_path: str | None = None,
     ) -> dict:
         session = self._grid_session(identifier, index)
+        if recorded_path is not None and session.get("recorded_path") != recorded_path:
+            raise ServiceError(
+                "The source analysis changed. Refresh the case before reading this grid."
+            )
         case = self._case_for(identifier, index, fields=session)
         view = self._view_from(
             case,
@@ -8029,7 +8180,7 @@ class Library:
             "limit": limit,
             "located_position": position,
             "located_row": located_row,
-            **({"recorded_path": session["recorded_path"]} if source_row is not None else {}),
+            "recorded_path": session["recorded_path"],
             "grouped": grouped,
             "outline": outline,
             "outline_total": outline_total,

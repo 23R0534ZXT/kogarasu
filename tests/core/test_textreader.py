@@ -134,3 +134,26 @@ def test_a_utf16_page_is_read_through_its_bom(tmp_path):
     assert textreader.sniff(path) == "html"
     text = " ".join(row[3] for row in textreader.rows(path))
     assert "Pièce jointe" in text
+
+
+def test_explicit_decoding_refuses_invalid_bytes_even_in_a_truncated_prefix():
+    import pytest
+
+    from fireblade.core import textreader
+
+    with pytest.raises(UnicodeDecodeError):
+        textreader.decode_bytes(b"a\xffb\n", "utf-8", partial=True, force_encoding=True)
+    decoded, used = textreader.decode_bytes(
+        b"valid\n\xe2\x82", "utf-8", partial=True, force_encoding=True
+    )
+    assert decoded == "valid\n" and used == "utf-8"
+
+
+def test_explicit_html_decoding_accepts_valid_prefix_at_byte_limit(tmp_path, monkeypatch):
+    from fireblade.core import textreader
+
+    path = tmp_path / "page.html"
+    path.write_bytes("<p>Retained</p><p>€</p>".encode())
+    monkeypatch.setattr(textreader, "LIMIT_PAGE_BYTES", len(b"<p>Retained</p><p>") + 2)
+    result = textreader.write_csv(path, tmp_path / "page.csv", kind="html", encoding="utf-8")
+    assert result["rows"] and result["truncated"]

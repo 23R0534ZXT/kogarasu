@@ -1,6 +1,6 @@
 """Read-only SRUM export for Linux, where SrumECmd cannot run.
 
-SrumECmd loads the Windows ESE library and refuses to start elsewhere. ``dissect.database`` reads the
+SrumECmd loads the Windows ESE library and refuses to start elsewhere. ``dissect.esedb`` reads the
 same ``SRUDB.dat`` without it: every table of the database becomes a CSV, with the application and
 the user resolved through ``SruDbIdMapTable`` and the timestamp read as a date. The columns are the
 database's own (nothing is decoded that the database does not say). The providers SrumECmd also
@@ -12,6 +12,7 @@ other tables keep the database's own columns, with the table named in a ``SRUM_T
 """
 
 import csv
+from datetime import datetime
 from pathlib import Path
 
 from fireblade.core.errors import OperationCancelled, job_cancelled
@@ -212,19 +213,93 @@ def srumecmd_header(layout):
     return COMMON + IDENTITY + layout[1]
 
 
+def _records(table, warn):
+    """A damaged page may end one table's iterator without invalidating other tables."""
+    try:
+        for number, record in enumerate(table.records(), 1):
+            if job_cancelled():
+                raise OperationCancelled()
+            yield number, record
+    except OperationCancelled:
+        raise
+    except Exception as exc:  # noqa: BLE001 - retain records already read
+        warn(f"{table.name}: {exc}")
+
+
+def _id_map(tables, warn):
+    # Read each mapping independently; a corrupt application mapping must not
+    # prevent us reading the remaining mappings or any provider records.
+    from dissect.util.sid import read_sid
+
+    identities = {}
+    table = next((table for table in tables if table.name == "SruDbIdMapTable"), None)
+    if table is None:
+        warn("SRUM identity map (SruDbIdMapTable) is missing")
+        return identities
+    for number, record in _records(table, warn):
+        try:
+            index = record.get("IdIndex")
+            blob = record.get("IdBlob")
+            kind = record.get("IdType")
+            if not blob:
+                identities[index] = ""
+            elif kind in (0, 1, 2):
+                identities[index] = blob.decode("utf-16-le").rstrip("\x00")
+            else:
+                identities[index] = read_sid(bytes(blob))
+        except Exception as exc:  # noqa: BLE001 - one identity can be unreadable
+            warn(f"{table.name} record {number}: {exc}")
+    return identities
+
+
+def _decoded_time(value, convert, warn, context):
+    if value is None or isinstance(value, datetime):
+        return value
+    try:
+        return convert(value)
+    except (ValueError, TypeError, OSError, ArithmeticError) as exc:
+        warn(f"{context}: {exc}")
+        return value  # retain the database's value when it cannot be interpreted
+
+
+def _resolve_identity(index, identities, warn, context):
+    if index is None:
+        return ""
+    try:
+        return identities[index]
+    except (KeyError, TypeError):
+        warn(f"{context}: unmapped identity {index}")
+        return ""
+
+
 def parse(source, output, progress=lambda _: None):
-    from dissect.database.ese.tools.sru import SKIP_TABLES, SRU
+    from dissect.esedb import EseDB
+    from dissect.esedb.tools.sru import NATIVE_TYPE_MAP, SKIP_TABLES
+    from dissect.util.ts import oatimestamp
 
     source, output = Path(source), Path(output)
     warnings, outputs = [], []
+    warning_count = 0
+
+    def warn(message):
+        nonlocal warning_count
+        warning_count += 1
+        if len(warnings) < 50:
+            warnings.append(message)
+
     with source.open("rb") as stream:
-        sru = SRU(stream)
-        for index, table in enumerate(sru.db.tables()):
+        db = EseDB(stream)
+        if int(db.header.dbstate) != 3:
+            warn("SRUM database was not cleanly closed; no transaction logs were replayed")
+        tables = db.tables()
+        identities = _id_map(tables, warn)
+        for index, table in enumerate(tables):
             if job_cancelled():
                 raise OperationCancelled()
             if table.name in SKIP_TABLES or table.name.startswith("MSys"):
                 continue
-            label = PROVIDERS.get(table.name, table.name)
+            provider = table.name.upper()
+            label = PROVIDERS.get(provider, table.name)
             progress("SRUM : " + label)
             columns = [column.name for column in table.columns]
             layout = srumecmd_layout(label, columns)
@@ -236,46 +311,61 @@ def parse(source, output, progress=lambda _: None):
                 writer = csv.writer(outgoing)
                 leading = ["SRUM_Table", "SRUM_Record", "Timestamp", "Application", "User"]
                 rest = [name for name in columns if name not in ("AppId", "UserId", "TimeStamp")]
+                extras = []
+                conversions = NATIVE_TYPE_MAP.get(provider, {})
                 if layout is not None:
-                    writer.writerow(srumecmd_header(layout))
+                    header = srumecmd_header(layout)
+                    _name, wanted, aliases = layout
+                    consumed = {"AutoIncId", "TimeStamp", "AppId", "UserId"}
+                    consumed.update(
+                        aliases.get(column, column) for column in wanted if column not in COMPUTED
+                    )
+                    # A newer provider can include extra fields not defined by
+                    # SrumECmd. Keep them after the compatible leading columns.
+                    extras = [name for name in columns if name not in consumed]
+                    extra_headers = []
+                    used_headers = {name.casefold() for name in header}
+                    for name in extras:
+                        extra_header = name
+                        while extra_header.casefold() in used_headers:
+                            extra_header = "SRUM_Raw_" + extra_header
+                        extra_headers.append(extra_header)
+                        used_headers.add(extra_header.casefold())
+                    writer.writerow(header + extra_headers)
                 else:
                     writer.writerow(
                         leading + rest + [name for name in ("AppId", "UserId") if name in columns]
                     )
-                for number, record in enumerate(table.records(), 1):
-                    if job_cancelled():
-                        raise OperationCancelled()
+                for number, record in _records(table, warn):
                     values = {}
                     for name in columns:
                         try:
                             values[name] = record.get(name)
                         except Exception as exc:  # noqa: BLE001 - a column that cannot be read
                             values[name] = None
-                            if len(warnings) < 50:
-                                warnings.append(f"{label} record {number}, {name}: {exc}")
-                    stamp = ""
-                    if values.get("TimeStamp") is not None:
-                        try:
-                            from dissect.util.ts import oatimestamp
+                            warn(f"{label} record {number}, {name}: {exc}")
 
-                            stamp = oatimestamp(values["TimeStamp"]).isoformat()
-                        except (ValueError, OverflowError, TypeError):
-                            stamp = _cell(values["TimeStamp"])
-                    application = user = ""
-                    try:
-                        application = (
-                            _cell(sru.resolve_id(values["AppId"]))
-                            if values.get("AppId") is not None
-                            else ""
+                    context = f"{label} record {number}"
+                    stamp = _cell(
+                        _decoded_time(
+                            values.get("TimeStamp"),
+                            oatimestamp,
+                            warn,
+                            f"{context}, TimeStamp",
                         )
-                        user = (
-                            _cell(sru.resolve_id(values["UserId"]))
-                            if values.get("UserId") is not None
-                            else ""
-                        )
-                    except Exception as exc:  # noqa: BLE001 - an id the map does not know
-                        if len(warnings) < 50:
-                            warnings.append(f"{label} record {number}: {exc}")
+                    )
+                    application, user = (
+                        _resolve_identity(values.get(name), identities, warn, f"{context}, {name}")
+                        for name in ("AppId", "UserId")
+                    )
+                    for name, convert in conversions.items():
+                        if name in values:
+                            values[name] = _decoded_time(
+                                values[name],
+                                convert,
+                                warn,
+                                f"{context}, {name}",
+                            )
                     if layout is not None:
                         writer.writerow(
                             srumecmd_row(
@@ -285,8 +375,9 @@ def parse(source, output, progress=lambda _: None):
                                 stamp,
                                 application,
                                 user,
-                                is_long_term=table.name.endswith("LT"),
+                                is_long_term=provider.endswith("LT"),
                             )
+                            + [_cell(values.get(name)) for name in extras]
                         )
                         rows += 1
                         continue
@@ -304,6 +395,9 @@ def parse(source, output, progress=lambda _: None):
                 outputs.append(dict(csv=str(target), table=label, rows=rows))
             else:
                 target.unlink()
+    if warning_count > len(warnings):
+        warnings.append(f"{warning_count - len(warnings)} additional warnings not shown")
     if not outputs:
-        raise ValueError("SRUM database without any record")
+        detail = "; " + "; ".join(warnings[:3]) if warnings else ""
+        raise ValueError("SRUM database without any record" + detail)
     return dict(warnings=warnings, outputs=outputs)

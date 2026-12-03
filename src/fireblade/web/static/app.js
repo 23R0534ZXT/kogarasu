@@ -45,6 +45,8 @@ const state = {
   hiddenEmpty: new Set(), // automatically hidden in the current filter and group scope
   shownEmpty: new Set(),  // explicitly shown while automatic hiding is enabled
   hideEmpty: false,
+  gridHideEmpty: false,
+  branchEmptyModes: [],
   emptyScan: null,
   pinned: new Set(),    // column indexes frozen on the left
   pinnedRight: new Set(), // column indexes frozen on the right
@@ -306,7 +308,7 @@ async function runRetry(path, reader) {
 
 /* Kept in the browser: they say how this analyst reads the data, not what the
    case contains. The desktop stores the same three choices in its profile. */
-const copyPrefs = { headers: true, dateFormat: "source", pattern: "", rightCopy: false, details: "bottom", tree: "right", detailsVisible: true, treeVisible: null, timeline: "tab", pins: [] };
+const copyPrefs = { headers: true, dateFormat: "source", pattern: "", rightCopy: false, details: "bottom", tree: "right", detailsVisible: true, treeVisible: null, timeline: "tab", pins: [], notePinned: true };
 
 function loadCopyPrefs() {
   try {
@@ -315,6 +317,7 @@ function loadCopyPrefs() {
     if (["source", "iso", "iso7", "custom"].includes(stored.dateFormat)) copyPrefs.dateFormat = stored.dateFormat;
     if (typeof stored.pattern === "string") copyPrefs.pattern = stored.pattern.slice(0, 120);
     if (typeof stored.rightCopy === "boolean") copyPrefs.rightCopy = stored.rightCopy;
+    if (typeof stored.notePinned === "boolean") copyPrefs.notePinned = stored.notePinned;
     for (const panel of ["details", "tree"]) {
       if (["left", "right", "top", "bottom"].includes(stored[panel])) copyPrefs[panel] = stored[panel];
       const visible = panel + "Visible";
@@ -355,6 +358,39 @@ function changeDock(panel, side) {
   saveCopyPrefs();
   if (panel === "tree") applyTreePosition();
   else applyDetailsPosition();
+}
+
+function wireTreeDockDrag() {
+  const handle = $("artifacts").querySelector(".head span");
+  const work = document.querySelector(".work");
+  let drag = null;
+  const edge = event => {
+    const bounds = work.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) return "";
+    return Object.entries({ left: event.clientX - bounds.left, right: bounds.right - event.clientX,
+      top: event.clientY - bounds.top, bottom: bounds.bottom - event.clientY })
+      .sort((a, b) => a[1] - b[1])[0][0];
+  };
+  handle.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    handle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  handle.addEventListener("pointermove", event => {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    drag.moved ||= Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 6;
+    if (drag.moved) work.dataset.treeDockPreview = edge(event);
+  });
+  const stop = event => {
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const side = event.type === "pointerup" && drag.moved ? edge(event) : "";
+    drag = null;
+    delete work.dataset.treeDockPreview;
+    if (side) changeDock("tree", side);
+  };
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) handle.addEventListener(type, stop);
 }
 
 function saveCopyPrefs() {
@@ -761,11 +797,12 @@ function openFilterOperators(button) {
 function defaultWidth(name, index) {
   if (index === 0) return 30;
   const lower = name.toLowerCase();
-  if (/(timestamp|date|time|created|modified)/.test(lower)) return 168;
-  if (/(description|message|path|command|target)/.test(lower)) return 260;
-  if (/(user|account|computer|host)/.test(lower)) return 130;
-  if (/(ip|address|port)/.test(lower)) return 120;
-  return Math.max(90, Math.min(200, name.length * 8 + 30));
+  const header = Math.min(380, name.length * 8 + 36);
+  if (/(timestamp|date|time|created|modified)/.test(lower)) return Math.max(header, 168);
+  if (/(description|message|path|command|target)/.test(lower)) return Math.max(header, 260);
+  if (/(user|account|computer|host)/.test(lower)) return Math.max(header, 130);
+  if (/(ip|address|port)/.test(lower)) return Math.max(header, 120);
+  return Math.max(90, header);
 }
 
 /* ---------- one bar for the long commands ---------- */
@@ -1982,6 +2019,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       || detail.analyses.some((item, index) => item.recorded_path !== previousAnalyses[index]?.recorded_path);
     if (changedCase) rememberReviewPlace();
     state.openCase = detail;
+    searchResults.setCase(detail.id, !changedCase && analysisPathsChanged);
     const summary = state.cases.find((item) => item.id === detail.id);
     if (summary) Object.assign(summary, {
       analysis_count: detail.analysis_count,
@@ -2050,7 +2088,10 @@ function closeCase({ discardConfirmed = false } = {}) {
   if (!discardConfirmed && !analystGraphs.confirmLeave()) return false;
   rememberReviewPlace();
   caseOpenRevision += 1;
+  const searchVisible = $("tab-search-results").classList.contains("active");
   state.openCase = null;
+  searchResults.setCase(null);
+  if (searchVisible) showTab("analyses");
   resetExportTemplate("tracking-template");
   resetExportTemplate("tracking-report-template");
   if ($("analysis-bar").parentElement.classList.contains("split-timeline")) showTab("analyses");
@@ -2088,29 +2129,46 @@ function restoreHiddenColumns(layout) {
   const hidden = layout.hidden || [];
   const automatic = new Set(layout.hidden_empty || []);
   state.hidden = new Set(hidden.filter(index => !automatic.has(index)));
-  state.hideEmpty = layout.hide_empty ?? (automatic.size > 0);
+  state.gridHideEmpty = layout.hide_empty ?? (automatic.size > 0);
+  state.branchEmptyModes = state.branchEmptyModes.filter(mode => mode.key === branchVisibilityKey(mode.depth));
+  state.hideEmpty = state.branchEmptyModes.at(-1)?.enabled ?? state.openCase?.hide_empty_columns ?? state.gridHideEmpty;
   state.shownEmpty = new Set(layout.shown_empty || []);
   state.hiddenEmpty = new Set();
+}
+
+function branchVisibilityKey(depth = state.path.length) {
+  return depth && depth <= state.path.length
+    ? JSON.stringify([gridSourceKey(), state.groups, state.interval, state.path.slice(0, depth)]) : null;
+}
+
+function shownEmptyColumns() {
+  return state.branchEmptyModes.at(-1)?.shown ?? state.shownEmpty;
 }
 
 function showGridColumn(index) {
   state.hidden.delete(index);
   state.hiddenEmpty.delete(index);
-  if (state.hideEmpty) state.shownEmpty.add(index);
+  if (state.hideEmpty) shownEmptyColumns().add(index);
 }
 
 function resetHiddenColumns() {
   state.hidden.clear();
   state.hiddenEmpty.clear();
   state.shownEmpty.clear();
-  state.hideEmpty = false;
+  state.branchEmptyModes = [];
+  state.gridHideEmpty = false;
+  state.hideEmpty = Boolean(state.openCase?.hide_empty_columns);
+  if (state.hideEmpty) {
+    // “Show all” restores this grid without changing the case default on other grids.
+    state.columns.slice(1).forEach((_, column) => state.shownEmpty.add(column + 1));
+  }
   state.emptyScan = null;
 }
 
 function currentDisplay() {
   return {
-    widths: { ...state.widths }, hidden: [...allHiddenColumns()], hidden_empty: [...state.hiddenEmpty],
-    hide_empty: state.hideEmpty, shown_empty: [...state.shownEmpty], pinned: [...state.pinned],
+    widths: { ...state.widths }, hidden: [...(state.path.length ? state.hidden : allHiddenColumns())], hidden_empty: state.path.length ? [] : [...state.hiddenEmpty],
+    hide_empty: state.gridHideEmpty, shown_empty: [...state.shownEmpty], pinned: [...state.pinned],
     pinned_right: [...state.pinnedRight], order: [...state.colOrder],
   };
 }
@@ -2437,11 +2495,42 @@ function applyStoredRowHeight() {
 }
 
 /* Query indexes only have meaning for the analysis that supplied the columns. */
+let paintedGrid = null;
+let gridTransitionSource = null;
+
+function endGridTransition(source = null) {
+  if (source !== null && gridTransitionSource !== source) return;
+  gridTransitionSource = null;
+  $("grid-loading").hidden = true;
+  $("gridbody").inert = false;
+  $("gridbody").removeAttribute("aria-busy");
+}
+
+function beginGridTransition(source) {
+  const label = currentAnalysis()?.label || "analysis";
+  const previous = paintedGrid?.caseId === state.openCase?.id && $("head").children.length;
+  // Do not show records belonging to another case. Within a case, retain the last
+  // complete paint behind a labelled, inert preview rather than flashing an empty table.
+  if (!previous) clearGrid("Opening analysis…");
+  gridTransitionSource = source;
+  $("gridbody").inert = true;
+  $("gridbody").setAttribute("aria-busy", "true");
+  $("grid-loading").textContent = `Opening ${label}…` + (previous
+    ? ` · Previous view: ${paintedGrid.label} (read-only preview)` : "");
+  $("grid-loading").hidden = false;
+  $("grid-tools").disabled = true;
+  $("grid-go-to").disabled = true;
+  $("pane-tabs").innerHTML = `<div class="ptab active" title="${escapeHtml(label)}">${escapeHtml(label)} · Opening…</div>`;
+}
+
 function resetAnalysisQuery() {
   groupHeaderPage = 0;
+  treeNavigationRevision++;
   rowsRequest?.abort();
   gridRulesRequest?.abort();
   if (state.columnContext !== gridSourceKey()) {
+    if (state.openCase && currentAnalysis()) beginGridTransition(gridSourceKey());
+    else clearGrid("No analysis open.");
     state.rows = [];
     state.columns = [];
     state.payload = null;
@@ -2450,13 +2539,13 @@ function resetAnalysisQuery() {
     state.total = 0;
     rulesCache = [];
     globalRules = null;
-    clearGrid("Opening analysis…");
   }
   clearTimeout(filterTimer);
   showDetails(null);
   contextRow = contextCell = null;
   state.columnContext = null;
   state.emptyScan = null;
+  state.branchEmptyModes = [];
   resetGridReview();
   $("gridbody").scrollLeft = 0;
   state.filters = []; state.search = ""; state.expression = null; state.bookmarksOnly = false;
@@ -2553,6 +2642,63 @@ function selectedCollectedFile() {
     }
   }
   return null;
+}
+
+let encodingCandidates = [], encodingCase = null;
+
+function encodingReader(path) {
+  if (/\.(?:csv|tsv)$/i.test(path)) return "csv";
+  if (/\.html?$/i.test(path)) return "html";
+  return "text";
+}
+
+function treeEncodingCandidates(node) {
+  if (!node || !state.openCase) return [];
+  const index = Number(node.dataset.treeMatchIndex ?? node.dataset.analysis);
+  const item = state.openCase.analyses.find(analysis => analysis.index === index);
+  if (!item?.collection?.key) return [];
+  const files = node.dataset.treeMatch
+    ? [{ path: node.dataset.treeMatch, label: node.dataset.treeMatch }]
+    : item.tree_source_files || [{ path: item.source_info?.path || item.source, label: item.label }];
+  return files.filter(file => file.path && !/\.(?:evtx?|dat|dll|exe|sqlite|db|zip|gz|e01|pdf|xls[xm]?|lnk|pf)$/i.test(file.path))
+    .map(file => ({ path: file.path, label: file.label || file.path, collection: item.collection.key }));
+}
+
+function openEncodingChooser(candidates) {
+  if (!state.openCase || !candidates.length) {
+    say("Select an original collected text file first", true);
+    return;
+  }
+  encodingCase = state.openCase.id;
+  encodingCandidates = candidates;
+  $("encoding-file").replaceChildren(...candidates.map((item, index) =>
+    new Option(item.label || item.path, index)));
+  $("encoding-reader").value = encodingReader(candidates[0].path);
+  $("encoding-status").textContent = "";
+  $("encoding-apply").disabled = false;
+  $("encoding-modal").classList.add("show");
+}
+
+async function applyFileEncoding() {
+  const item = encodingCandidates[Number($("encoding-file").value)], caseId = encodingCase;
+  if (!item || state.openCase?.id !== caseId) return;
+  const codec = $("encoding-codec").value, reader = $("encoding-reader").value;
+  const control = $("encoding-apply");
+  control.disabled = true;
+  $("encoding-status").textContent = `Reading with ${codec}…`;
+  try {
+    const result = await apiPost(
+      `/api/cases/${caseId}/collections/${encodeURIComponent(item.collection)}/retry`,
+      { path: item.path, reader, encoding: codec });
+    if (state.openCase?.id !== caseId || encodingCase !== caseId) return;
+    if (!result.analyses_added) throw new Error(result.error || "The selected decoding produced no new grid.");
+    closeModals();
+    await openCase(caseId, result.first_analysis);
+    say(`Opened a separate ${codec} grid; original evidence and annotations are unchanged.`);
+  } catch (error) {
+    if (state.openCase?.id === caseId && encodingCase === caseId)
+      $("encoding-status").textContent = error.message;
+  } finally { control.disabled = false; }
 }
 
 async function viewCollectedFile() {
@@ -3024,7 +3170,7 @@ function renderFindingView() {
   $("finding-summary").textContent = findingState.groups.length || findingState.source || findingState.analysis !== null
     ? `${findingState.groups.length} finding(s), ${hits} alert(s)`
       + (findingState.source ? ` — ${findingState.source}` : "")
-    : `${eventLogCount()} event log(s) in the case — no finding yet: run the detection, or open the alert analysis.`;
+    : `${eventLogCount()} event log(s) in the case — no finding yet: run Hayabusa, or open the alert analysis.`;
   // Findings kept in the case from an earlier run are not "no detection yet".
   const ran = $("hayabusa-summary");
   if ((findingState.source || findingState.analysis !== null) && ran.textContent.startsWith("No detection run yet")) {
@@ -3120,7 +3266,7 @@ function drawFindingMap(view, groups) {
       ? "No finding matches this filter."
       : findingState.source || findingState.analysis !== null
         ? "The alert analysis has no findings."
-        : "No finding to draw: run the detection first.";
+        : "No finding to draw: run Hayabusa first.";
     context.canvas.setAttribute("aria-label", message);
     context.fillStyle = "#666";
     context.fillText(message, 16, 24);
@@ -3671,6 +3817,30 @@ function countConditions(group) {
 /* ---------- row actions ---------- */
 
 let contextCell = null;
+// Data cells are a separate selection mode. Keys use source row IDs and
+// absolute column indexes, so a re-render never changes the selected evidence.
+const cellSelection = new Map();
+let cellAnchor = null, activeCell = null;
+
+function cellSelected(id, column) {
+  return cellSelection.get(String(id))?.has(Number(column)) || false;
+}
+
+function clearCellSelection() {
+  if (activeCell || cellSelection.size) state.selection.clear();
+  cellSelection.clear();
+  cellAnchor = activeCell = null;
+  $("selected-cell").hidden = true;
+}
+
+function pruneCellSelection(visibleIds) {
+  for (const id of cellSelection.keys()) if (!visibleIds.has(id)) cellSelection.delete(id);
+  if (cellAnchor && !visibleIds.has(cellAnchor.id)) cellAnchor = null;
+  if (activeCell && !visibleIds.has(activeCell.id)) {
+    activeCell = null;
+    $("selected-cell").hidden = true;
+  }
+}
 
 function selectedRowValues() {
   const id = contextRow ? contextRow.dataset.row : null;
@@ -3679,18 +3849,63 @@ function selectedRowValues() {
 }
 
 function rowSelected(id) {
-  return state.selection.has(String(id));
+  return !activeCell && !cellSelection.size && state.selection.has(String(id));
 }
 
 function paintSelection() {
   $("body").querySelectorAll("tr[data-row]").forEach((node) => {
     node.classList.toggle("sel", rowSelected(node.dataset.row));
+    node.querySelectorAll("td[data-cell]").forEach(cell => {
+      cell.classList.toggle("cell-selected", cellSelected(node.dataset.row, cell.dataset.cell));
+      cell.classList.toggle("activecell", activeCell?.id === node.dataset.row && activeCell.column === Number(cell.dataset.cell));
+    });
   });
+}
+
+function selectCell(tr, column, event) {
+  const id = String(tr.dataset.row);
+  const toggle = event.ctrlKey || event.metaKey;
+  const rows = state.rows.map(row => String(row[0]));
+  const columns = visibleColumns().filter(item => item.index > 0).map(item => item.index - 1);
+  const range = event.shiftKey && cellAnchor && rows.includes(cellAnchor.id) && columns.includes(cellAnchor.column);
+  if (!toggle || !activeCell) cellSelection.clear();
+  if (range) {
+    const first = rows.indexOf(cellAnchor.id), last = rows.indexOf(id);
+    const left = columns.indexOf(cellAnchor.column), right = columns.indexOf(column);
+    const span = columns.slice(Math.min(left, right), Math.max(left, right) + 1);
+    for (const row of rows.slice(Math.min(first, last), Math.max(first, last) + 1)) {
+      cellSelection.set(row, new Set([...(cellSelection.get(row) || []), ...span]));
+    }
+  } else {
+    const selected = cellSelection.get(id) || new Set();
+    if (toggle && selected.has(column)) selected.delete(column); else selected.add(column);
+    if (selected.size) cellSelection.set(id, selected); else cellSelection.delete(id);
+    cellAnchor = { id, column };
+  }
+  activeCell = { id, column };
+  state.anchor = null;
+  state.selection = new Set(cellSelection.keys());
+  const row = state.rows.find(item => String(item[0]) === id);
+  state.selected = row ? row[0] : null;
+  contextRow = tr;
+  contextCell = column;
+  paintSelection();
+  if (event.shiftKey || toggle) window.getSelection()?.removeAllRanges();
+  const count = [...cellSelection.values()].reduce((sum, cells) => sum + cells.size, 0);
+  say(`${count} cell(s) selected`);
+  return showDetails(row);
 }
 
 /* The desktop selects a range with Shift and adds one row with Ctrl; the actions
    that follow (copy, mark, note) apply to the whole selection. */
 function selectRow(tr, event) {
+  if (activeCell) {
+    state.selection.clear();
+    state.anchor = null;
+  }
+  clearCellSelection();
+  if (contextRow !== tr) contextCell = null;
+  contextRow = tr;
   const id = String(tr.dataset.row);
   const row = state.rows.find((item) => String(item[0]) === id);
   if (event.shiftKey && state.anchor !== null) {
@@ -3710,6 +3925,7 @@ function selectRow(tr, event) {
   }
   state.selected = row ? row[0] : null;
   paintSelection();
+  if (event.shiftKey || event.ctrlKey || event.metaKey) window.getSelection()?.removeAllRanges();
   const details = showDetails(row);
   say(state.selection.size > 1 ? `${state.selection.size} rows selected` : "1 row selected");
   return details;
@@ -3756,6 +3972,33 @@ async function copySelectedRows() {
   } catch (_) {
     say("The browser refused clipboard access", true);
   }
+}
+
+async function copySelectedCells() {
+  const source = gridSourceKey();
+  const chosen = new Map([...cellSelection].map(([id, cells]) => [id, new Set(cells)]));
+  const columns = visibleColumns().map(item => item.index - 1)
+    .filter(column => column >= 0 && [...chosen.values()].some(cells => cells.has(column)));
+  let count = 0, lastValue = "";
+  const lines = [];
+  for (let row of state.rows.filter(item => chosen.has(String(item[0])))) {
+    const selected = chosen.get(String(row[0]));
+    try { row = await completeRow(row); }
+    catch (error) { say(error.message, true); return; }
+    if (!row || gridSourceKey() !== source) return;
+    // Retain holes in a noncontiguous selection without copying unselected data.
+    lines.push(columns.map(column => {
+      if (!selected.has(column)) return "";
+      count++;
+      lastValue = row[column + 1] === null || row[column + 1] === undefined ? "" : String(row[column + 1]);
+      return tabularCell(lastValue);
+    }).join("\t"));
+  }
+  if (!count) return;
+  try {
+    await navigator.clipboard.writeText(count === 1 ? lastValue : lines.join("\n"));
+    say(`${count} cell(s) copied`);
+  } catch (_) { say("The browser refused clipboard access", true); }
 }
 
 function activeAnalysisPath() {
@@ -3994,12 +4237,12 @@ function groupFromCell() {
   loadRows(true);
 }
 
-function pinFromCell(side = "left") {
+function pinFromCell(side = "left", toggle = true) {
   const column = contextColumnIndex();
   if (column === null) { say("Right-click a cell first", true); return; }
   const set = side === "left" ? state.pinned : state.pinnedRight;
   const other = side === "left" ? state.pinnedRight : state.pinned;
-  const pinned = !set.has(column);
+  const pinned = !toggle || !set.has(column);
   if (pinned) { set.add(column); other.delete(column); } else set.delete(column);
   saveLayoutSoon();
   renderGrid();
@@ -4017,7 +4260,7 @@ function hideGridColumn(column) {
   if (!Number.isInteger(column) || column < 0 || index >= state.columns.length) return;
   state.hidden.add(index);
   state.hiddenEmpty.delete(index);
-  state.shownEmpty.delete(index);
+  shownEmptyColumns().delete(index);
   saveLayoutSoon();
   renderGrid();
   say(`${state.columns[index]} hidden. Use Hidden columns to restore it.`);
@@ -5954,10 +6197,15 @@ async function runGlobalSearch() {
   const caseId = state.openCase.id;
   const revision = ++reviewSearchRevision;
   $("global-results").replaceChildren();
+  $("global-show-grid").disabled = true;
   $("global-summary").textContent = "Searching…";
   try {
+    // The server checks the evidence/session identity, not just the string. A hit
+    // skips the costly case scan (and the progress-task polling) entirely.
+    const probe = await api(`/api/cases/${caseId}/search/cached?text=${encodeURIComponent(text)}&scope=${encodeURIComponent(scope)}`);
+    if (revision !== reviewSearchRevision || state.openCase?.id !== caseId) return;
     // A case of hundreds of analyses takes a while: it runs as a job, with progress and a Stop.
-    const payload = scope === "library"
+    const payload = probe.cached ? probe.result : scope === "library"
       ? await runTask("search-library", { text }, "Search across cases")
       : state.openCase.analyses.length > 40
         ? await runTask("search", { text }, "Search this case")
@@ -5966,6 +6214,7 @@ async function runGlobalSearch() {
     $("search-modal").classList.add("show");
     if (!payload) { $("global-summary").textContent = "Search stopped"; return; }
     renderReviewSearch(payload, scope);
+    await searchResults.register(caseId, scope, payload, probe.cached);
   } catch (error) {
     if (revision === reviewSearchRevision && state.openCase?.id === caseId) {
       $("global-summary").textContent = error.message;
@@ -6828,7 +7077,7 @@ async function applyTimelineDates(event) {
 }
 
 /* One timeline entry, opened in its own analysis: the value the evidence holds. */
-async function openSourceRow(index, rowId, copy = false, fields = [], resolved = null, reopen = null) {
+async function openSourceRow(index, rowId, copy = false, fields = [], resolved = null, reopen = null, openVerified = null) {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
   const request = ++sourceRowRequest;
@@ -6855,7 +7104,7 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
     const showGrid = $("source-row-grid");
     showGrid.disabled = index == null && !reopen;
     if (reopen) showGrid.textContent = "Reopen source in Analyses";
-    const show = () => {
+    const show = async () => {
       if (reopen) {
         const active = () => state.openCase?.id === caseId && showGrid.onclick === show &&
           $("source-row-modal").classList.contains("show");
@@ -6863,6 +7112,11 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
         return;
       }
       if (!current()) return;
+      if (openVerified) {
+        try { await openVerified(current); }
+        catch (error) { say(error.message, true); }
+        return;
+      }
       closeModals();
       openGridRecord(index, rowId);
     };
@@ -7789,11 +8043,23 @@ async function changeFamilyLayout(index) {
 }
 
 function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true) {
+  const term = ($("tree-search").value || "").trim().toLowerCase();
+  const matchedFiles = term ? (item.tree_source_files || []).filter(file =>
+    [file.path, file.label].some(value => String(value || "").toLowerCase().includes(term))) : [];
+  if (matchedFiles.length) {
+    // A reassembled grid can contain hundreds of sources. A filename search exposes only the
+    // matching original files, opening the merged grid with its exact source-file filter.
+    return matchedFiles.map(file => `<button type="button" class="node child tree-source"
+      data-tree-match="${escapeHtml(file.path)}" data-tree-match-index="${item.index}"
+      style="padding-left:${20 + depth * 12}px" title="${escapeHtml(file.label)}">
+      <span class="nlabel">${escapeHtml(file.label.split(/[\\\\/]/).at(-1) || file.path)}</span>
+      <small>${Number(file.rows).toLocaleString()}</small></button>`).join("");
+  }
   const title = [item.label, ...(item.tree_sources || []), item.source || item.path].filter(Boolean).join("\n");
   return `<div class="node child ${item.index === state.analysis ? "sel" : ""}" data-analysis="${item.index}"
        style="padding-left:${20 + depth * 12}px" title="${escapeHtml(title)}">
       <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${controls ? familyLayoutButton(item) : ""}</div>`
-    + treeSourceChildren(item, depth + 1);
+    + (term ? "" : treeSourceChildren(item, depth + 1));
 }
 
 function treeGroup(key, label, depth, open, active = false, action = "") {
@@ -7861,13 +8127,15 @@ function renderTree() {
   }
   const term = ($("tree-search").value || "").trim().toLowerCase();
   const analyses = state.openCase.analyses.filter((item) =>
-    !term || [item.label, item.tree_label, item.family, item.source, ...(item.tree_sources || [])]
+    !term || [item.label, item.tree_label, item.family, item.source, ...(item.tree_sources || []),
+      ...(item.tree_source_files || []).map(file => file.path)]
       .some((value) => String(value || "").toLowerCase().includes(term)));
-  if (!analyses.length) {
+  const closed = (state.openCase.closed || []).filter(item =>
+    !term || [item.label, item.source, item.path].some(value => String(value || "").toLowerCase().includes(term)));
+  if (!analyses.length && !closed.length) {
     tree.innerHTML = '<div class="empty">' + (state.openCase.analyses.length ? "No analysis matches this filter." : "No analysis in this case.") + "</div>";
     return;
   }
-  const closed = (state.openCase && state.openCase.closed) || [];
   tree.innerHTML = treeHtml(analyses) +
     (closed.length ? '<div class="node grp closed-group"><span class="caret">▷</span>Closed (kept in the case)</div>'
       + closed.map((item) => `
@@ -7878,6 +8146,35 @@ function renderTree() {
   tree.querySelectorAll("[data-reopen]").forEach((node) => {
     node.addEventListener("click", () => reopenAnalysis(Number(node.dataset.reopen)));
   });
+}
+
+let treeNavigationRevision = 0;
+
+async function selectTreeSource(index, path, revision) {
+  const caseId = state.openCase?.id;
+  const item = state.openCase?.analyses.find(analysis => analysis.index === index);
+  const file = item?.tree_source_files?.find(source => source.path === path);
+  if (!caseId || !item || !file) return;
+  const current = () => revision === treeNavigationRevision && state.openCase?.id === caseId
+    && state.openCase.analyses.some(analysis => analysis.recorded_path === item.recorded_path && analysis.index === index);
+  try {
+    const values = new Set();
+    // Report paths may have been rebound when the case was transferred. The File
+    // column deliberately keeps the original evidence spelling. Read one record
+    // per source range rather than using the relocated filesystem path as a filter.
+    for (const firstRow of file.first_rows || []) {
+      const params = new URLSearchParams({ recorded_path: item.recorded_path });
+      const proof = await api(`/api/cases/${caseId}/timeline/row/${index}/${firstRow}?${params}`);
+      if (!current()) return;
+      if (proof.recorded_path !== item.recorded_path || proof.values[1] == null)
+        throw new Error("Cannot verify this source file in the grid.");
+      values.add(String(proof.values[1]));
+    }
+    if (!current()) return;
+    showTab("analyses");
+    await selectReviewAnalysis(index, { column: 1, operator: "one_of",
+      value: JSON.stringify(values.size ? [...values] : [path]) });
+  } catch (error) { if (current()) say(error.message, true); }
 }
 
 /* "Expand the whole tree" / "Collapse the whole tree". */
@@ -7964,6 +8261,8 @@ function query(offset = state.offset) {
 function readGridPage(signal, locate, offset = state.offset, includeDisplay = false) {
   const base = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows`;
   const params = query(offset);
+  const recordedPath = currentAnalysis()?.recorded_path;
+  if (recordedPath) params.set("recorded_path", recordedPath);
   if (includeDisplay) params.set("include_display", "true");
   if (state.columns.length > 128 && state.columnContext === gridSourceKey()) {
     for (const item of columnWindow(visibleColumns())) {
@@ -7989,6 +8288,7 @@ function stopQuery() {
   if (!rowsRequest) { commandResult("No query is running"); return; }
   rowsRequest.abort();
   rowsRequest = null;
+  if (gridTransitionSource !== null) clearGrid("Opening stopped. Select an analysis to retry.");
   commandResult("Query stopped");
 }
 
@@ -8024,6 +8324,10 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
         if (payload.recorded_path !== verified.recordedPath) {
           throw new Error("The source grid changed. Refresh the investigation area.");
         }
+      }
+      if (currentAnalysis()?.recorded_path && payload.recorded_path !== currentAnalysis().recorded_path)
+        throw new Error("The source analysis changed. Refresh the case before reading this grid.");
+      if (verified) {
         await verified.confirm(controller.signal);
         if (controller.signal.aborted || gridSourceKey() !== source || !verified.current()) return false;
       }
@@ -8057,6 +8361,7 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
     if (viewport) {
       const visibleIds = new Set(rows.map(row => String(row[0])));
       state.selection = new Set([...state.selection].filter(id => visibleIds.has(id)));
+      pruneCellSelection(visibleIds);
       if (!visibleIds.has(String(state.anchor))) state.anchor = null;
       if (state.selected !== null && !visibleIds.has(String(state.selected))) {
         state.selected = null;
@@ -8070,7 +8375,9 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       return true;
     }
     await loadLayout(controller.signal, payload.display || { ...currentDisplay(), configured: true });
-    if (controller.signal.aborted) return false;
+    if (controller.signal.aborted || gridSourceKey() !== source) return false;
+    paintedGrid = { caseId: state.openCase.id, label: currentAnalysis()?.label || "Analysis" };
+    endGridTransition(source);
     renderPaneTabs();
     // Row paint uses the rules returned with the page. Editor metadata can finish afterwards.
     loadRules(false);
@@ -8079,6 +8386,11 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
     return true;
   } catch (error) {
     if (!controller.signal.aborted && error.name !== "AbortError") {
+      if (error.message.toLowerCase().includes("source analysis changed")) {
+        state.columns = []; state.rows = []; state.payload = null; state.columnContext = null;
+        state.selection.clear(); showDetails(null);
+        clearGrid("The source changed. Refresh the case before opening the analysis.");
+      } else if (gridTransitionSource === gridSourceKey()) clearGrid("Unable to open the analysis. Select it to retry.");
       if (locate) throw error;
       say(error.message, true);
     }
@@ -8119,6 +8431,8 @@ function showCaseStart() {
 }
 
 function clearGrid(message, actions = [], description = "") {
+  endGridTransition();
+  paintedGrid = null;
   $("head").innerHTML = "";
   $("body").innerHTML = "";
   $("cols").innerHTML = "";
@@ -8299,6 +8613,12 @@ function markGroupHeader() {
     title="Configure quick observation tags and their grid colours.">#</button></th>`;
 }
 
+function noteColumnHeader() {
+  $("grid").classList.toggle("note-unpinned", !copyPrefs.notePinned);
+  const label = copyPrefs.notePinned ? "Unpin note column" : "Pin note column";
+  return `<th scope="col" class="grid-note-column">Note<button type="button" class="note-pin" aria-label="${label}" title="${label}" aria-pressed="${copyPrefs.notePinned}"></button></th>`;
+}
+
 function groupColumnName(column) {
   if (column === TAG_GROUP_COLUMN) return "Row tags";
   return column === BOOKMARK_GROUP_COLUMN ? BOOKMARK_GROUP_LABEL : state.columns[column + 1];
@@ -8390,7 +8710,10 @@ function fitColumnToContent(column) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   ctx.font = getComputedStyle(document.body).font || "13px sans-serif";
-  let max = ctx.measureText(String(state.columns[column] || "")).width + 48;
+  const header = $("head").querySelector(`th[data-column="${column}"]`);
+  if (header) ctx.font = getComputedStyle(header).font;
+  let max = Math.ceil(ctx.measureText(String(state.columns[column] || "")).width) + 52;
+  ctx.font = getComputedStyle(document.body).font || "13px sans-serif";
   for (const row of state.rows) {
     const value = row[column];
     if (value === null || value === undefined || value === "") continue;
@@ -8402,7 +8725,79 @@ function fitColumnToContent(column) {
   saveLayoutSoon();
 }
 
+const artifactFieldLabels = new Map([
+  ["eventid", "Event identifier"], ["eventcode", "Event identifier"],
+  ["processid", "Process identifier"], ["parentprocessid", "Parent process identifier"],
+  ["executablepath", "Executable path"], ["executablename", "Executable name"],
+  ["executable", "Executable"], ["commandline", "Command line"], ["entrynumber", "Entry number"],
+  ["targetpath", "Target path"], ["keypath", "Registry key"], ["batchkeypath", "Registry key"],
+  ["url", "URL"], ["visiturl", "Visited URL"], ["downloadurl", "Download URL"],
+  ["remoteaddress", "Remote endpoint"], ["destinationip", "Destination address"],
+  ["appid", "Application identifier"], ["sha256", "SHA-256 digest"],
+]);
+const securityEventNames = new Map([
+  ["4624", "Successful logon"], ["4625", "Failed logon"], ["4648", "Explicit credentials"],
+  ["4672", "Special privileges assigned"], ["4688", "Process created"],
+  ["4697", "Service installed"], ["4698", "Scheduled task created"],
+  ["4720", "Account created"], ["4726", "Account deleted"], ["4740", "Account locked out"],
+]);
+
+function artifactValueLabel(role, value, provider) {
+  if (!role || value == null || value === "") return "";
+  if (role === "Event identifier" && String(provider).toLowerCase() === "microsoft-windows-security-auditing") {
+    const event = securityEventNames.get(String(value));
+    if (event) return "Windows Security · " + event;
+  }
+  return role;
+}
+
+let columnTipRequest;
+let columnTipTimer;
+let columnTipHeader;
+
+function dismissColumnTip() {
+  clearTimeout(columnTipTimer);
+  columnTipRequest?.abort();
+  columnTipRequest = null;
+  columnTipHeader?.removeAttribute("aria-describedby");
+  columnTipHeader = null;
+  $("grid-column-tip").hidden = true;
+}
+
+function scheduleColumnTip(event) {
+  const header = event.target.closest("th[data-column]");
+  if (!header || Number(header.dataset.column) <= 0 || columnTipHeader === header) return;
+  dismissColumnTip();
+  columnTipHeader = header;
+  const source = gridSourceKey(), column = Number(header.dataset.column) - 1;
+  const context = emptyColumnScope(), key = JSON.stringify(context);
+  const current = () => header.isConnected && columnTipHeader === header && gridSourceKey() === source
+    && key === JSON.stringify(emptyColumnScope());
+  columnTipTimer = setTimeout(async () => {
+    if (!current()) return;
+    const controller = new AbortController();
+    columnTipRequest = controller;
+    try {
+      const stats = await apiAbortable(`${activeAnalysisPath()}/column-stats`, controller.signal, {
+        column, context, recorded_path: currentAnalysis()?.recorded_path,
+      });
+      if (!current() || controller.signal.aborted) return;
+      const tip = $("grid-column-tip");
+      tip.textContent = `${state.columns[column + 1]} · ${stats.rows} rows · ${stats.filled} filled · ${stats.rows - stats.filled} empty · ${stats.distinct} distinct`;
+      tip.hidden = false;
+      header.setAttribute("aria-describedby", tip.id);
+      const rect = header.getBoundingClientRect();
+      placePopup(tip, rect.left, rect.bottom + 3);
+    } catch (error) {
+      if (!controller.signal.aborted && current()) say(error.message, true);
+    }
+  }, 650);
+}
+
 function renderGrid(deferColumns = false, announce = true) {
+  const loading = $("grid-loading");
+  if (loading && !loading.hidden && state.columnContext !== gridSourceKey()) return;
+  dismissColumnTip();
   const empty = $("grid-empty");
   renderGroupBar();
   if (!state.grouped) $("group-chart").hidden = true;
@@ -8427,7 +8822,7 @@ function renderGrid(deferColumns = false, announce = true) {
   $("cols").innerHTML = `<col style="width:${GRID_MARK_WIDTH}px"><col style="width:${GRID_NOTE_WIDTH}px">` + shown.map(({ index, width }) =>
     `<col style="width:${width || state.widths[index] || defaultWidth(state.columns[index], index)}px">`).join("");
 
-  const head = ['<tr>', markGroupHeader(), '<th scope="col" class="grid-note-column">Note</th>'];
+  const head = ['<tr>', markGroupHeader(), noteColumnHeader()];
   shown.forEach(({ index }) => {
     if (index === undefined) { head.push('<th class="column-spacer"></th>'); return; }
     const name = state.columns[index];
@@ -8438,7 +8833,7 @@ function renderGrid(deferColumns = false, announce = true) {
     const arrow = sorted ? (flag ? "▼" : "▲") + (multi >= 0 ? String(multi + 1) : "") : "";
     const sortOrder = sorted && multi <= 0 ? ` aria-sort="${flag ? "descending" : "ascending"}"` : "";
     const label = escapeHtml(name);
-    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}"${index ? ' aria-description="Drag to reorder, group, or hide at the top. The column values menu also offers Hide column."' : ""}>
+    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}"${name.length <= 4 ? " data-short-name" : ""} draggable="${index === 0 ? "false" : "true"}" title="${label}"${index ? ' aria-description="Drag to reorder, group, or hide at the top. The column values menu also offers Hide column."' : ""}>
       ${index ? `<button type="button" class="column-sort" aria-label="Sort by ${label}" title="Sort by ${label}"><span class="column-name">${label}</span><span class="sort" aria-hidden="true">${arrow}</span></button>` : '<span class="column-name">Row</span>'}
       ${index ? `<button type="button" class="column-values" data-column-values="${index - 1}" aria-label="Values in ${escapeHtml(name)}" title="View values or hide this column"></button>` : ""}
       <span class="grip" data-grip="${index}"></span></th>`);
@@ -8472,6 +8867,9 @@ function renderGrid(deferColumns = false, announce = true) {
 
   const clipped = document.documentElement.classList.contains("rowclip");
   const tagPalette = new Map(quickMarks().map(mark => [mark.code, markColours(mark)]));
+  const fieldKeys = state.columns.map(name => name.toLowerCase().replace(/[^a-z0-9]/g, ""));
+  const roles = fieldKeys.map(key => artifactFieldLabels.get(key));
+  const providerColumn = fieldKeys.findIndex(key => ["provider", "providername", "eventprovider"].includes(key));
   const dataRows = state.rows.map((row) => {
     const id = row[0];
     const evidence = alertEvidence.columnsForRow(id);
@@ -8492,7 +8890,10 @@ function renderGrid(deferColumns = false, announce = true) {
         : String(value); // the server has already written the date columns the way Preferences asked
       const noted = rowNotes[String(index - 1)];
       const cls = [value === null || value === "" ? "cellnull" : (index === 0 ? "rowid" : ""),
-                   noted ? "noted" : "", evidence?.has(index - 1) ? "alert-evidence-match" : ""].filter(Boolean).join(" ");
+                   noted ? "noted" : "", evidence?.has(index - 1) ? "alert-evidence-match" : "",
+                   cellSelected(id, index - 1) ? "cell-selected" : "",
+                   activeCell?.id === String(id) && activeCell.column === index - 1 ? "activecell" : ""
+      ].filter(Boolean).join(" ");
       const title = noted ? ` title="${escapeHtml(noted)}"` : "";
       const visual = rule ? visualCell(rule, index - 1, row[index]) : null;
       // A rule aimed at one cell colours that cell and leaves the row alone.
@@ -8502,9 +8903,11 @@ function renderGrid(deferColumns = false, announce = true) {
         : (cellRule ? ` style="${ruleCss(rule)}"` : "");
       // Wrapped but not fitted: the text lives in a box as tall as the row.
       const [open, close] = clipped ? ['<div class="clip">', "</div>"] : ["", ""];
+      const meaning = artifactValueLabel(roles[index], value, row[providerColumn]);
+      const content = (state.highlight || state.search) ? markText(text, [state.highlight, state.search]) : renderBoolean(index - 1, text);
       return `<td class="${cls}${visual ? ` ${visual.cls}` : ""}"${title}${painted} data-cell="${index - 1}">${open}`
         + (visual && visual.icon ? `<span class="vicon" style="color:${visual.ink}">${visual.icon}</span>` : "")
-        + `${(state.highlight || state.search) ? markText(text, [state.highlight, state.search]) : renderBoolean(index - 1, text)}`
+        + (meaning ? `<span class="artifact-value" title="${escapeHtml(meaning)}">${content}</span>` : content)
         + `${noted ? '<span class="notemark"></span>' : ""}${close}</td>`;
     }).join("");
     const bookmark = state.bookmarks.has(String(id));
@@ -8619,7 +9022,7 @@ function renderGroupedGrid(announce = true) {
   const summaries = (state.payload && state.payload.summaries) || [];
   $("cols").innerHTML = `<col style="width:${GRID_MARK_WIDTH}px"><col style="width:${GRID_NOTE_WIDTH}px"><col style="width:44px"><col style="width:72px"><col>`
     + summaries.map(() => '<col style="width:130px">').join("");
-  $("head").innerHTML = `<tr>${markGroupHeader()}<th class="grid-note-column">Note</th><th>#</th><th>Rows</th><th>${escapeHtml(name)}</th>`
+  $("head").innerHTML = `<tr>${markGroupHeader()}${noteColumnHeader()}<th>#</th><th>Rows</th><th>${escapeHtml(name)}</th>`
     + summaries.map((item) => `<th title="${escapeHtml(item.name)}">`
       + `${escapeHtml(item.operation)} ${escapeHtml(item.name)}</th>`).join("") + "</tr>";
 
@@ -8693,20 +9096,35 @@ async function completeRow(row, readProvenance = false) {
 }
 
 let detailsRequest = 0;
+function showSelectedCell(row, reading = false, error = "") {
+  const strip = $("selected-cell");
+  const selected = activeCell && row && activeCell.id === String(row[0]);
+  strip.hidden = !selected;
+  if (!selected) return;
+  $("selected-cell-label").textContent = `Row ${row[0]} · ${state.columns[activeCell.column + 1]}`;
+  const value = row[activeCell.column + 1];
+  $("selected-cell-content").textContent = error || (reading ? "Reading the complete value…" :
+    value === null ? "(null)" : value === "" ? "(empty)" : String(value ?? ""));
+  $("selected-cell-content").scrollTop = 0;
+}
+
 async function showDetails(row) {
   const request = ++detailsRequest;
   const box = $("details");
   if (!row) {
+    clearCellSelection();
     box.innerHTML = '<div class="ph">Details of the selected row</div>';
     return;
   }
   const recmd = Object.keys(currentRecmdColumns()).length > 0;
   if ((state.payload?.projection || recmd) && !row._complete) {
+    showSelectedCell(row, true);
     box.innerHTML = '<div class="ph">Reading all fields of the selected row…</div>';
     try { row = await completeRow(row, recmd); }
-    catch (error) { if (request === detailsRequest) box.textContent = error.message; return; }
+    catch (error) { if (request === detailsRequest) { box.textContent = error.message; showSelectedCell(row, false, error.message); } return; }
     if (request !== detailsRequest || !row) return;
   }
+  showSelectedCell(row);
   const rowNotes = notesForRow(row[0]);
   const dates = reviewDateRows(state.columns.slice(1), row.slice(1));
   const source = reviewRowProvenance(row);
@@ -8771,7 +9189,7 @@ function syncArtifacts() {
 }
 
 function workspaceTabs() {
-  return [...$("doctabs").querySelectorAll(".tab[data-tab]")];
+  return [...$("doctabs").querySelectorAll(".tab[data-tab]:not([hidden])")];
 }
 
 function moveWorkspaceTab(event, tabs = workspaceTabs()) {
@@ -8872,16 +9290,41 @@ function openGroupPicker() {
   $("group-modal").classList.add("show");
 }
 
-function moveColumn(header, direction) {
-  const order = orderedColumns().filter((item) => item.index > 0).map((item) => item.index - 1);
-  const at = order.indexOf(header);
-  const to = at + direction;
-  if (at < 0 || to < 0 || to >= order.length) return;
-  [order[at], order[to]] = [order[to], order[at]];
+function setColumnPosition(column, position) {
+  const order = orderedColumns().filter(item => item.index > 0).map(item => item.index - 1);
+  const from = order.indexOf(column);
+  if (from < 0 || position < 0 || position >= order.length) return;
+  order.splice(from, 1);
+  order.splice(position, 0, column);
   state.colOrder = order;
   renderGrid();
   saveLayoutSoon();
+}
+
+function moveColumn(header, direction) {
+  const at = orderedColumns().findIndex(item => item.index === header + 1) - 1;
+  setColumnPosition(header, at + direction);
   openColumnManager();
+}
+
+function pinActiveColumn(side) {
+  const column = contextColumnIndex();
+  if (column !== null && column >= 0 && column < state.columns.length - 1) {
+    pinFromCell(side, false);
+    return;
+  }
+  const select = $("pin-field");
+  select.replaceChildren(...visibleColumns().filter(item => item.index > 0)
+    .map(item => new Option(item.name, String(item.index - 1))));
+  if (!select.length) return;
+  $("pin-field-title").textContent = `Pin a column to the ${side}`;
+  $("pin-field-modal").classList.add("show");
+  $("pin-field-apply").onclick = () => {
+    contextCell = Number(select.value);
+    closeModals();
+    pinFromCell(side, false);
+  };
+  select.focus();
 }
 
 let columnManagerOffset = 0;
@@ -8893,6 +9336,7 @@ function openColumnManager() {
     columnManagerOffset = 0;
   }
   $("family-save").hidden = !reviewFamilyKey();
+  $("case-hide-empty").checked = Boolean(state.openCase?.hide_empty_columns);
   const list = $("columns-list");
   const query = $("column-search").value.trim().toLocaleLowerCase();
   const hiddenOnly = $("columns-hidden-only").checked;
@@ -8904,17 +9348,54 @@ function openColumnManager() {
   const pager = matches.length > 100 ? `<div class="row"><button class="btn" data-column-page="-1" ${columnManagerOffset ? "" : "disabled"}>Previous</button>
     <span>${columnManagerOffset + 1}–${columnManagerOffset + page.length} / ${matches.length} columns</span>
     <button class="btn" data-column-page="1" ${columnManagerOffset + 100 < matches.length ? "" : "disabled"}>Next</button></div>` : "";
-  list.innerHTML = pager + page.map(({ name, index }) => `
-    <label>
-      <input type="checkbox" data-col="${index}" ${hidden.has(index) ? "" : "checked"}>
-      <span data-column-label>${escapeHtml(index === 0 ? "Row number" : name)}</span>
-      ${index ? `<span class="pin"><button class="btn" data-jump-column="${index}" title="Show this column in the grid">Go to</button><button class="btn" data-move="${index - 1}" data-dir="-1" title="Move this column earlier">↑</button>
-        <button class="btn" data-move="${index - 1}" data-dir="1" title="Move this column later">↓</button>
-        width <input type="number" data-width="${index}" min="30" max="1200" style="width:64px" value="${state.widths[index] || ""}" placeholder="auto">
-        <input type="checkbox" data-bool="${index - 1}" ${booleanColumns().has(index - 1) ? "checked" : ""}> boolean
-        <input type="checkbox" data-pin="${index - 1}" ${state.pinned.has(index - 1) ? "checked" : ""}> pin left
-        <input type="checkbox" data-pinright="${index - 1}" ${state.pinnedRight.has(index - 1) ? "checked" : ""}> pin right</span>` : ""}
-    </label>`).join("");
+  list.innerHTML = pager + page.map(({ name, index }) => {
+    const title = escapeHtml(index === 0 ? "Row number" : name);
+    const column = index - 1;
+    return `<div class="column-setting" data-layout-column="${index}" draggable="${index > 0}">
+      <span class="column-handle" aria-hidden="true">${index ? "⠿" : ""}</span>
+      <label class="column-visibility"><input type="checkbox" data-col="${index}" aria-label="Show ${title}" ${hidden.has(index) ? "" : "checked"}>
+        <span data-column-label>${title}</span></label>
+      ${index ? `<div class="column-controls">
+        <button type="button" class="btn" data-move="${column}" data-dir="-1" aria-label="Move ${title} earlier">↑</button>
+        <button type="button" class="btn" data-move="${column}" data-dir="1" aria-label="Move ${title} later">↓</button>
+        <label>Width <input type="number" data-width="${index}" aria-label="Width of ${title}" min="30" max="1200" value="${state.widths[index] || ""}" placeholder="Auto"></label>
+        <select data-column-pin="${column}" aria-label="Pin ${title}">
+          <option value="">Unpinned</option><option value="left" ${pinSide(column) === "left" ? "selected" : ""}>Pin left</option>
+          <option value="right" ${pinSide(column) === "right" ? "selected" : ""}>Pin right</option></select>
+        <label><input type="checkbox" data-bool="${column}" ${booleanColumns().has(column) ? "checked" : ""}> Boolean</label>
+        <button type="button" class="btn" data-jump-column="${index}">Go to</button></div>` : ""}
+    </div>`;
+  }).join("");
+  const layoutRows = [...list.querySelectorAll("[draggable=true]")];
+  const order = orderedColumns().slice(1).map(item => item.index - 1);
+  let dragged = null;
+  const clearDrop = () => list.querySelector("[data-drop-side]")?.removeAttribute("data-drop-side");
+  for (const row of layoutRows) {
+    const column = Number(row.dataset.layoutColumn) - 1;
+    row.querySelector('[data-dir="-1"]').disabled = order[0] === column;
+    row.querySelector('[data-dir="1"]').disabled = order.at(-1) === column;
+    row.ondragstart = event => {
+      dragged = column;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", state.columns[column + 1]);
+      row.classList.add("dragging");
+    };
+    row.ondragover = event => {
+      if (dragged === null || dragged === column) return;
+      event.preventDefault();
+      clearDrop();
+      const bounds = row.getBoundingClientRect();
+      row.dataset.dropSide = event.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
+    };
+    row.ondrop = event => {
+      if (dragged === null || dragged === column) return;
+      event.preventDefault();
+      const others = order.filter(item => item !== dragged);
+      setColumnPosition(dragged, others.indexOf(column) + Number(row.dataset.dropSide === "after"));
+      openColumnManager();
+    };
+    row.ondragend = () => { dragged = null; row.classList.remove("dragging"); clearDrop(); };
+  }
   list.querySelectorAll("[data-column-page]").forEach((button) => button.addEventListener("click", () => {
     columnManagerOffset += Number(button.dataset.columnPage) * 100;
     openColumnManager();
@@ -8943,7 +9424,7 @@ function openColumnManager() {
     input.addEventListener("change", () => {
       const index = Number(input.dataset.width);
       const width = Math.round(Number(input.value));
-      if (width >= 30) state.widths[index] = width; else delete state.widths[index];
+      if (width >= 30) state.widths[index] = Math.min(1200, width); else delete state.widths[index];
       renderGrid();
       saveLayoutSoon();
     });
@@ -8952,7 +9433,7 @@ function openColumnManager() {
     box.addEventListener("change", () => {
       const index = Number(box.dataset.col);
       if (box.checked) showGridColumn(index);
-      else { state.hidden.add(index); state.shownEmpty.delete(index); }
+      else { state.hidden.add(index); shownEmptyColumns().delete(index); }
       updateColumnList();
       renderGrid();
       saveLayoutSoon();
@@ -8967,25 +9448,16 @@ function openColumnManager() {
       renderGrid();
     });
   });
-  list.querySelectorAll("input[data-pin]").forEach((box) => {
-    box.addEventListener("change", () => {
-      const column = Number(box.dataset.pin);
-      if (box.checked) { state.pinned.add(column); state.pinnedRight.delete(column); }
-      else state.pinned.delete(column);
-      openColumnManager();
+  list.querySelectorAll("[data-column-pin]").forEach(select => {
+    select.onchange = () => {
+      const column = Number(select.dataset.columnPin);
+      state.pinned.delete(column);
+      state.pinnedRight.delete(column);
+      if (select.value === "left") state.pinned.add(column);
+      if (select.value === "right") state.pinnedRight.add(column);
       renderGrid();
       saveLayoutSoon();
-    });
-  });
-  list.querySelectorAll("input[data-pinright]").forEach((box) => {
-    box.addEventListener("change", () => {
-      const column = Number(box.dataset.pinright);
-      if (box.checked) { state.pinnedRight.add(column); state.pinned.delete(column); }
-      else state.pinnedRight.delete(column);
-      openColumnManager();
-      renderGrid();
-      saveLayoutSoon();
-    });
+    };
   });
   $("columns-no-match").hidden = matches.length > 0;
   $("column-visibility").textContent = `${hidden.size} hidden`;
@@ -9023,41 +9495,70 @@ async function scanEmptyColumns(signal) {
       return false;
     }
   }
-  state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !state.shownEmpty.has(column)));
+  state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !shownEmptyColumns().has(column)));
   return true;
 }
 
-async function hideEmptyColumns() {
+async function hideEmptyColumns(caseWide = false) {
   if (!state.openCase || !currentAnalysis()) return;
   const path = activeAnalysisPath();
-  const buttons = [$("hide-empty-columns"), $("grid-hide-empty")];
+  const id = state.openCase.id;
+  const branch = branchVisibilityKey();
+  const option = $("case-hide-empty");
+  const buttons = [option, $("hide-empty-columns"), $("grid-hide-empty")];
+  const enabled = caseWide ? option.checked : !state.hideEmpty;
+  const previous = {
+    hideEmpty: state.hideEmpty, gridHideEmpty: state.gridHideEmpty, branchEmptyModes: state.branchEmptyModes,
+    hiddenEmpty: state.hiddenEmpty, shownEmpty: state.shownEmpty, emptyScan: state.emptyScan,
+  };
+  let savedForCase = false;
   buttons.forEach(button => { button.disabled = true; });
   try {
-    let message;
-    if (state.hideEmpty) {
-      message = `${state.hiddenEmpty.size} empty column(s) shown`;
-      state.hideEmpty = false;
-      state.hiddenEmpty.clear();
-      state.shownEmpty.clear();
-      state.emptyScan = null;
+    if (caseWide || (!branch && state.openCase.hide_empty_columns != null)) {
+      await apiPatch(`/api/cases/${id}`, { hide_empty_columns: enabled });
+      if (state.openCase?.id !== id) return;
+      state.openCase.hide_empty_columns = enabled;
+      savedForCase = true;
+      state.branchEmptyModes = [];
+      if (activeAnalysisPath() !== path || branch !== branchVisibilityKey()) {
+        await loadRows(false, true);
+        return;
+      }
+    } else if (branch) {
+      state.branchEmptyModes = state.branchEmptyModes.filter(mode => mode.key !== branch);
+      state.branchEmptyModes.push({ key: branch, depth: state.path.length, enabled, shown: new Set() });
     } else {
-      state.hideEmpty = true;
-      saveLayoutSoon();
+      state.gridHideEmpty = enabled;
+    }
+    const previouslyHidden = state.hiddenEmpty.size;
+    state.hideEmpty = enabled;
+    if (!branch || caseWide) state.shownEmpty = new Set();
+    state.hiddenEmpty = new Set();
+    state.emptyScan = null;
+    if (!branch) saveLayoutSoon();
+    if (enabled) {
       say("Checking this view for empty columns…");
       if (!await scanEmptyColumns()) return;
-      message = state.hiddenEmpty.size ? `${state.hiddenEmpty.size} empty column(s) hidden` : "No visible empty columns";
     }
     renderGrid();
     if ($("columns-modal").classList.contains("show")) openColumnManager();
-    saveLayoutSoon();
-    say(message);
+    if (!branch) saveLayoutSoon();
+    say(enabled ? (state.hiddenEmpty.size ? `${state.hiddenEmpty.size} empty column(s) hidden` : "No visible empty columns")
+      : `${previouslyHidden} empty column(s) shown`);
   } catch (error) {
-    if (activeAnalysisPath() === path) {
-      state.hideEmpty = false;
-      saveLayoutSoon();
-      say(error.message, true);
+    if (activeAnalysisPath() === path && branchVisibilityKey() === branch) {
+      if (!savedForCase) {
+        Object.assign(state, previous);
+        if (!branch) saveLayoutSoon();
+      }
+      renderGrid();
+      if ($("columns-modal").classList.contains("show")) openColumnManager();
+      say(savedForCase ? `Case preference saved. Column scan failed: ${error.message}` : error.message, true);
     }
-  } finally { buttons.forEach(button => { button.disabled = false; }); }
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+    option.checked = Boolean(state.openCase?.hide_empty_columns);
+  }
 }
 
 /* A pinned column freezes on its edge. The offsets accumulate the real widths, so
@@ -9067,7 +9568,7 @@ function pinOffsets() {
   if (!state.pinned.size && !state.pinnedRight.size) return { left, right };
   const headers = [...$("head").querySelectorAll("tr:first-child th[data-column]")];
   const leading = $("head").querySelector("tr:first-child");
-  let offset = leading.cells[0].offsetWidth + leading.cells[1].offsetWidth;
+  let offset = leading.cells[0].offsetWidth + (copyPrefs.notePinned === false ? 0 : leading.cells[1].offsetWidth);
   for (const header of headers) {
     const column = Number(header.dataset.column) - 1;
     if (!state.pinned.has(column)) continue;
@@ -9467,6 +9968,16 @@ function wire() {
   $("disk-kind").addEventListener("change", () => { updateDiskKeyField(); refreshDiskSpace(); });
   $("import-progress-stop").addEventListener("click", stopImportJob);
   $("retry-open").addEventListener("click", openRetry);
+  $("imports-encoding").onclick = () => {
+    const choice = selectedCollectedFile();
+    openEncodingChooser(choice ? [{ path: choice.file.path, label: choice.file.name,
+      collection: choice.collection.name }] : []);
+  };
+  $("encoding-file").onchange = () => {
+    const item = encodingCandidates[Number($("encoding-file").value)];
+    if (item) $("encoding-reader").value = encodingReader(item.path);
+  };
+  $("encoding-apply").onclick = applyFileEncoding;
   $("coverage-open").addEventListener("click", openCoverage);
   $("coverage-run").addEventListener("click", runCoverage);
   $("coverage-level").addEventListener("change", renderCoverage);
@@ -9558,6 +10069,12 @@ function wire() {
   $("package-input").addEventListener("change", uploadPortableCase);
 
   $("tree").addEventListener("click", (event) => {
+    const treeRevision = ++treeNavigationRevision;
+    const matchedFile = event.target.closest("[data-tree-match]");
+    if (matchedFile) {
+      selectTreeSource(Number(matchedFile.dataset.treeMatchIndex), matchedFile.dataset.treeMatch, treeRevision);
+      return;
+    }
     const action = event.target.closest("[data-family-layout]");
     if (action) { changeFamilyLayout(Number(action.dataset.familyLayout)); return; }
     const group = event.target.closest("[data-group-key]");
@@ -9569,6 +10086,7 @@ function wire() {
     }
     const node = event.target.closest("[data-analysis]");
     if (!node) return;
+    showTab("analyses");
     selectReviewAnalysis(Number(node.dataset.analysis));
   });
   $("tree-search").addEventListener("input", renderTree);
@@ -9592,30 +10110,48 @@ function wire() {
   // The toolbar button and the menu command are the same command: one function clears them.
   $("clear").addEventListener("click", clearEveryFilter);
 
+  for (const event of ["pointerover", "focusin"]) $("head").addEventListener(event, scheduleColumnTip);
+  for (const event of ["pointerout", "focusout"]) $("head").addEventListener(event, e => {
+    if (columnTipHeader && !columnTipHeader.contains(e.relatedTarget)) dismissColumnTip();
+  });
+  $("gridbody").addEventListener("scroll", dismissColumnTip, { passive: true });
+  $("head").addEventListener("contextmenu", dismissColumnTip);
+  $("head").addEventListener("focusin", event => {
+    const header = event.target.closest("th[data-column]");
+    if (header) contextCell = Number(header.dataset.column) - 1;
+  });
+  $("case-hide-empty").onchange = () => hideEmptyColumns(true);
   let resizing = null;
   $("head").addEventListener("mousedown", (event) => {
     const grip = event.target.closest("[data-grip]");
-    if (!grip) return;
+    if (!grip || event.button !== 0) return;
     event.preventDefault();
     const index = Number(grip.dataset.grip);
     const th = grip.closest("th");
     // The <col> of a header sits at the header's own position (the mark column comes first, and
     // a hidden column leaves a gap in the numbering): not at the column's absolute index.
     const position = [...th.parentNode.children].indexOf(th);
-    resizing = { index, position, startX: event.clientX, startWidth: th.getBoundingClientRect().width };
+    resizing = { index, position, startX: event.clientX, startWidth: th.getBoundingClientRect().width,
+      tableWidth: $("grid").getBoundingClientRect().width, moved: false };
     document.body.style.cursor = "col-resize";
   });
   document.addEventListener("mousemove", (event) => {
     if (!resizing) return;
-    const width = Math.max(24, Math.round(resizing.startWidth + event.clientX - resizing.startX));
+    const delta = event.clientX - resizing.startX;
+    if (!delta && !resizing.moved) return;
+    resizing.moved = true;
+    const width = Math.max(24, Math.round(resizing.startWidth + delta));
+    $("grid").style.width = `${resizing.tableWidth + width - resizing.startWidth}px`;
     state.widths[resizing.index] = width;
     const cols = $("cols").children;
     if (cols[resizing.position]) cols[resizing.position].style.width = width + "px";
   });
   document.addEventListener("mouseup", () => {
     if (!resizing) return;
+    const changed = resizing.moved;
     resizing = null;
     document.body.style.cursor = "";
+    if (!changed) return;
     renderGrid();
     saveLayoutSoon();
   });
@@ -9723,11 +10259,8 @@ function wire() {
     const draggedColumn = columnDrag.column;
     const order = orderedColumns().filter(item => item.index > 0).map(item => item.index - 1)
       .filter(column => column !== draggedColumn);
-    order.splice(order.indexOf(drop.target) + Number(drop.after), 0, draggedColumn);
-    state.colOrder = order;
     finishColumnDrag();
-    renderGrid();
-    saveLayoutSoon();
+    setColumnPosition(draggedColumn, order.indexOf(drop.target) + Number(drop.after));
   });
   document.addEventListener("dragend", finishColumnDrag);
   document.addEventListener("drop", finishColumnDrag);
@@ -9851,7 +10384,7 @@ function wire() {
     const cell = event.target.closest("td[data-cell]");
     contextCell = header ? Number(header.dataset.column) - 1 : cell?.dataset.cell ?? null;
     contextRow = tr;
-    if (tr && !rowSelected(tr.dataset.row)) selectRow(tr, {});
+    if (tr && !rowSelected(tr.dataset.row) && !cellSelected(tr.dataset.row, contextCell)) selectRow(tr, {});
     if (copyPrefs.rightCopy && !event.shiftKey && cell) {
       copyCellValue();
       return;
@@ -9859,6 +10392,7 @@ function wire() {
     const menu = $("row-menu");
     const hasValue = Boolean(cell && Number(contextCell) >= 0);
     menu.querySelector('[data-context="cell"]').hidden = !hasValue;
+    menu.querySelector('[data-act="copy-cells"]').hidden = !hasValue || !cellSelection.size;
     menu.querySelector('[data-context="related"]').hidden = !hasValue;
     menu.querySelector('[data-context="column"]').hidden = !header && !hasValue;
     menu.querySelector('[data-context="row"]').hidden = !tr;
@@ -9923,7 +10457,18 @@ function wire() {
     }
     if (event.target.closest(".markcell")) {
       const id = tr.dataset.row;
-      cycleRowMark(id, event.shiftKey).catch((error) => say(error.message, true));
+      contextRow = tr;
+      contextCell = null;
+      const range = event.shiftKey && state.anchor !== null &&
+        String(state.anchor) !== id && state.rows.some(row => String(row[0]) === String(state.anchor));
+      if (event.ctrlKey || event.metaKey || range) {
+        selectRow(tr, event);
+      } else {
+        // Keep the existing single-square bookmark gesture. From an anchored
+        // square, Shift to a different row selects a range; Alt always bookmarks.
+        selectRow(tr, {});
+        cycleRowMark(id, event.shiftKey || event.altKey).catch((error) => say(error.message, true));
+      }
       return;
     }
     // The cell clicked is the active cell, as in the desktop: the commands that act on "the
@@ -9932,8 +10477,11 @@ function wire() {
     if (cell) {
       contextCell = cell.dataset.cell;
       contextRow = tr;
-      $("body").querySelectorAll("td.activecell").forEach((node) => node.classList.remove("activecell"));
-      cell.classList.add("activecell");
+      const column = Number(cell.dataset.cell);
+      if (column >= 0) {
+        selectCell(tr, column, event);
+        return;
+      }
     }
     selectRow(tr, event);
   });
@@ -9950,6 +10498,13 @@ function wire() {
   });
 
   $("details-toggle").addEventListener("click", toggleDetails);
+  $("head").addEventListener("click", event => {
+    if (!event.target.closest(".note-pin")) return;
+    copyPrefs.notePinned = !copyPrefs.notePinned;
+    saveCopyPrefs();
+    renderGrid();
+    $("head").querySelector(".note-pin")?.focus({ preventScroll: true });
+  });
   $("column-search").addEventListener("input", updateColumnList);
 
   $("palette-theme").addEventListener("change", (event) => choosePalette(event.target.value));
@@ -10366,6 +10921,7 @@ function wire() {
   }
   applyTreePosition();
   applyDetailsPosition();
+  wireTreeDockDrag();
   $("workspace-timeline").value = copyPrefs.timeline;
   $("workspace-timeline").addEventListener("change", event => {
     copyPrefs.timeline = event.target.value;
@@ -10425,12 +10981,12 @@ function wire() {
         if (key === "m") expandEveryGroup(); else collapseEveryGroup();
         return;
       }
-      // Ctrl+C copies the selected rows, unless the analyst is copying text they selected.
+      // Ctrl+C copies selected cells or rows, unless the analyst selected text.
       if (event.key.toLowerCase() === "c" && !event.shiftKey && !event.altKey
           && !(window.getSelection && String(window.getSelection())) && !/^(INPUT|TEXTAREA|SELECT)$/.test(
             (document.activeElement || {}).tagName || "") && state.selection && state.selection.size) {
         event.preventDefault();
-        act("copy-row").catch((error) => say(error.message, true));
+        (cellSelection.size ? copySelectedCells() : act("copy-row")).catch((error) => say(error.message, true));
         return;
       }
     }
@@ -10798,6 +11354,17 @@ async function act(name, node) {
     case "sort-asc": sortFromCell(false); break;
     case "sort-desc": sortFromCell(true); break;
     case "group-by-column": groupFromCell(); break;
+    case "fit-column": fitColumnToContent(contextColumnIndex() + 1); break;
+    case "column-first": {
+      const column = contextColumnIndex();
+      if (column !== null) {
+        setColumnPosition(column, 0);
+        $("gridbody").scrollLeft = 0;
+      }
+      break;
+    }
+    case "pin-active-left": pinActiveColumn("left"); break;
+    case "pin-active-right": pinActiveColumn("right"); break;
     case "pin-column": pinFromCell("left"); break;
     case "graph-node-save": await saveGraphNode(); break;
     case "alert-context": await showAlertContext(state.analysis, selectedAlertRow(node)); break;
@@ -10921,6 +11488,7 @@ async function act(name, node) {
     case "rule-add": await addRule(); break;
     case "pivot": await runPivot(); break;
     case "copy-row": await copySelectedRows(); break;
+    case "copy-cells": await copySelectedCells(); break;
     case "cell-json": showCellJson(); break;
     case "rule-from-cell": await ruleFromCell(); break;
     case "copy-row-link": {

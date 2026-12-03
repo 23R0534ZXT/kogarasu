@@ -84,6 +84,8 @@ class InvestigationLibrary:
                 or not 0 < archive["bytes"] <= 4 * 1024**4
             ):
                 raise ValueError("Référence d’archive de case invalide")
+        if "hide_empty_columns" in data and type(data["hide_empty_columns"]) is not bool:
+            raise ValueError("Invalid column visibility preference.")
         case_zone(data.get("display_timezone", "UTC"))
         name, description = data.get("name"), data.get("description")
         if (
@@ -213,6 +215,7 @@ class InvestigationLibrary:
         status="open",
         *,
         display_timezone="UTC",
+        hide_empty_columns=None,
     ):
         identifier = uuid.uuid4().hex
         stamp = now()
@@ -234,6 +237,8 @@ class InvestigationLibrary:
             active_collection=None,
             revision=uuid.uuid4().hex,
         )
+        if hide_empty_columns is not None:
+            data["hide_empty_columns"] = hide_empty_columns
         self.validate(data)
         folder = self.folder(identifier)
         folder.mkdir(parents=True)
@@ -252,6 +257,7 @@ class InvestigationLibrary:
             "status",
             "last_opened",
             "display_timezone",
+            "hide_empty_columns",
         }:
             raise ValueError("Champs de case non modifiables")
         with self.lock(identifier):

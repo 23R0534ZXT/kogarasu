@@ -9,6 +9,17 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.3] — 2026-12-03
 
+### Container revision 3
+
+- Keep the last complete analysis visible as a labelled, read-only preview during a grid switch. Discard obsolete responses and validate the recorded analysis identity on every grid read. Search the tree for an original file, even inside a reassembled or transferred artifact grid, and open only that file's records.
+- Review case/library search hits in a dedicated paged grid with original source-row links, recent searches and an evidence-sensitive, bounded result cache. Re-read a tracked text or delimited file with an explicit encoding into a separate labelled grid, preserving its source bytes and previous annotations.
+- Reorder columns visually in **Grid preferences**, move fields beside the row number without pinning, fit headings and content at either edge, and inspect filtered value/row statistics on hover. Hide empty columns per group branch or remember the toggle for the case. Highlight meaningful artifact fields, including provider-qualified Windows event IDs.
+- Select rows using their record numbers and individual cells using click, Ctrl and Shift, copy selected cells, select quick-tag squares in ranges, and unpin the Note column. Read the complete selected cell in the expandable lower detail strip and drag the artifact tree to any edge of the workspace.
+- Review the artifact families actually present in the case from the Checklist. Persist family notes and source references; opening a review creates one linked action, and the tagged-record count opens the matching evidence. Unavailable sources do not hide saved reviews. The investigation log uses Date/Time, Interest level, Description, Information source, Impacted machine and Comments, with grouping and filtering.
+- Build and edit diagrams with an alphabetically ordered component picker, a descriptive **Attacker** component, group selection/movement/deletion, undo and six additional investigation diagram templates.
+- Follow recorded parent-process evidence across creation events and process snapshots, including tabular and multi-line WMI collection text. Show SRUM, service and scheduled-task evidence as context when it does not prove a parent relationship; conflicting absolute paths and reused process identities remain unresolved.
+- Improve native SRUM parsing and partial-read diagnostics, avoid conflating distinct empty EVTX channels with identical bytes, and expose confirmed historical across-channel skips as needing review without modifying the original import report. The Hayabusa control now reads **Run Hayabusa**.
+
 ### Container revision 2
 
 - Open the investigation checklist from every workspace using the persistent top-right control. The overlay preserves the active workspace and case-local progress. Review 35 acquisition, host, Windows, Linux, network and impact checks with direct evidence links.

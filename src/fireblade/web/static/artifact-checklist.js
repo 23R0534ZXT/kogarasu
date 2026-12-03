@@ -65,7 +65,115 @@ const artifactChecklist = (() => {
       areas.setAttribute("aria-label", "Evidence areas for " + check.label);
       item.append(areas);
     }
+    if (check.action_id) {
+      const action = node("button", "Open linked action", "checklist-area-link");
+      action.type = "button";
+      action.onclick = async () => {
+        const caseId = state.openCase?.id;
+        try {
+          const workspace = await api(`/api/cases/${caseId}/workspace`);
+          if (state.openCase?.id !== caseId || !action.isConnected) return;
+          const linked = workspace.actions.find(item => item.id === check.action_id);
+          if (!linked) throw new Error("The linked action was removed.");
+          setOpen(false, false);
+          showTab("actions");
+          showWorkspaceSub("actions");
+          openActionEditor({...linked, _caseId: caseId});
+        } catch (error) {
+          if (state.openCase?.id === caseId) say(error.message, true);
+        }
+      };
+      item.append(action);
+    }
+    if (check.sources && !check.sources.length) {
+      item.append(node("span", "Source unavailable", "checklist-excerpt"));
+    } else if (check.sources) {
+      const links = node("div", undefined, "checklist-source-links");
+      for (const source of check.sources) {
+        const go = node("button", "Go to " + source.label, "checklist-area-link");
+        go.type = "button";
+        go.title = source.record;
+        go.onclick = () => openFamilySource(source);
+        links.append(go);
+      }
+      const count = check.tagged_count;
+      const button = node("button", count + (count === 1 ? " tagged item" : " tagged items"), "checklist-area-link");
+      button.type = "button";
+      button.disabled = !count;
+      button.setAttribute("aria-expanded", "false");
+      const records = node("div", undefined, "checklist-tagged-rows");
+      const toggle = () => {
+        if (button.getAttribute("aria-expanded") === "true") {
+          button.setAttribute("aria-expanded", "false");
+          records.replaceChildren();
+        } else {
+          button.setAttribute("aria-expanded", "true");
+          showTagged(check, records);
+        }
+      };
+      button.onclick = toggle;
+      button.oncontextmenu = event => {
+        event.preventDefault();
+        if (button.getAttribute("aria-expanded") !== "true") toggle();
+      };
+      item.append(links, button, records);
+    }
     return item;
+  }
+
+  async function openFamilySource(source) {
+    const caseId = state.openCase?.id;
+    const current = () => Boolean(caseId) && state.openCase?.id === caseId;
+    if (!current()) return;
+    try {
+      if (source.analysis == null) {
+        await apiPost(`/api/cases/${caseId}/closed/${source.closed_index}/reopen`, {recorded_path: source.recorded_path});
+        if (!current() || !await openCase(caseId, source.recorded_path)) return;
+      }
+      const analysis = state.openCase.analyses.find(item => item.recorded_path === source.recorded_path);
+      if (!current() || !analysis) throw new Error("The analysis changed. Reopen the checklist.");
+      setOpen(false, false);
+      if (!source.rows) {
+        showTab("analyses");
+        await selectReviewAnalysis(analysis.index);
+        return;
+      }
+      const confirm = async signal => {
+        const params = new URLSearchParams({record: source.record, line: 1});
+        const proof = await apiAbortable(`/api/cases/${caseId}/tracking/source?${params}`, signal);
+        if (proof.analysis !== analysis.index || proof.row_id !== source.first_row)
+          throw new Error("The source moved. Reopen the checklist.");
+      };
+      await openGridRecord(analysis.index, source.first_row, source.label, {recordedPath: source.recorded_path, current, confirm});
+    } catch (error) {
+      if (current()) say(error.message, true);
+    }
+  }
+
+  async function showTagged(check, list, offset = 0) {
+    const caseId = state.openCase?.id;
+    const marker = node("span", "Reading tagged rows…", "note");
+    list.append(marker);
+    try {
+      const result = await api(`/api/cases/${caseId}/checklist/${encodeURIComponent(check.id)}/tagged?offset=${offset}`);
+      if (!marker.isConnected || state.openCase?.id !== caseId) return;
+      marker.remove();
+      for (const row of result.rows) {
+        const link = node("a", `${row.source} · row ${row.line} · ${row.tags}`);
+        link.href = evidenceHref(caseId, row);
+        link.target = "_blank";
+        link.rel = "noopener";
+        list.append(link);
+      }
+      if (result.next_offset != null) {
+        const more = node("button", "More tagged rows", "checklist-area-link");
+        more.type = "button";
+        more.onclick = () => { more.remove(); showTagged(check, list, result.next_offset); };
+        list.append(more);
+      } else if (!list.childElementCount) list.append(node("span", "No tagged rows.", "note"));
+    } catch (error) {
+      marker.textContent = error.message;
+    }
   }
 
   function renderQueue() {
@@ -104,8 +212,11 @@ const artifactChecklist = (() => {
     $("checklist-match-count").textContent = filtered.length + " of " + checks.length + " reviews shown";
     $("checklist-clear").hidden = !($("checklist-platform").value || $("checklist-search").value ||
       statusFilter || $("checklist-follow-only").checked);
-    $("artifact-checks").replaceChildren(...(filtered.length ? filtered.map(card) :
-      [node("p", checks.length ? "No artifact reviews match these filters." : "No artifact reviews available.", "note")]));
+    const present = filtered.filter(check => check.sources);
+    const guides = filtered.filter(check => !check.sources);
+    $("case-artifact-families").replaceChildren(...(present.length ? present.map(card) : [node("p",
+      checks.some(check => check.sources) ? "No case artifact families match these filters." : "No source families are registered in this case.", "note")]));
+    $("artifact-checks").replaceChildren(...(guides.length ? guides.map(card) : [node("p", "No other reviews match these filters.", "note")]));
   }
 
   function render() {
@@ -146,9 +257,11 @@ const artifactChecklist = (() => {
     try {
       const result = await api("/api/cases/" + encodeURIComponent(caseId) + "/checklist");
       if (revision !== loadRevision || state.openCase?.id !== caseId) return;
-      workspaceState.checklist = result.checklist || [];
+      const families = result.families || [];
+      const present = new Set(families.map(item => item.id));
+      workspaceState.checklist = [...families, ...(result.checklist || []).filter(item => !present.has(item.id))];
       loadedCase = caseId;
-      $("checklist-load-status").textContent = "";
+      $("checklist-load-status").textContent = (result.notes || []).join(" ");
       render();
     } catch (error) {
       if (revision === loadRevision && state.openCase?.id === caseId)
@@ -219,9 +332,10 @@ const artifactChecklist = (() => {
         edit(next.id);
       } else {
         $("artifact-review-modal").classList.remove("show");
-        const previous = $("artifact-checks").querySelector('[data-check="' + CSS.escape(check.id) + '"]');
+        const previous = $("artifact-checklist").querySelector('[data-check="' + CSS.escape(check.id) + '"]');
         (previous || $("checklist-search")).focus();
       }
+      if (saved.status === "in_progress" && $("tab-actions").classList.contains("active")) loadActions();
       say(check.label + " review saved");
     } catch (error) {
       if (current()) {
@@ -268,7 +382,7 @@ const artifactChecklist = (() => {
     $("checklist-next").addEventListener("click", () => edit(nextCheck(matchingChecks())?.id));
     $("checklist-jump-reviews").addEventListener("click", () => $("checklist-search").focus());
     $("checklist-jump-areas").addEventListener("click", () => $("checklist-area-search").focus());
-    $("artifact-checks").addEventListener("click", event => {
+    $("checklist-queue-heading").closest("section").addEventListener("click", event => {
       const button = event.target.closest("button");
       if (button?.dataset.check) edit(button.dataset.check);
       if (button?.dataset.checkAreas) checklistEvidence.relatedTo(button.dataset.checkAreas);

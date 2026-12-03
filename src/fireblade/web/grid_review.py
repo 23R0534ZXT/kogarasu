@@ -296,6 +296,19 @@ def save_mark(library, identifier, index, folder, case, row, code, label, expect
     return saved.get("row_marks", {}).get(record, {}).get(str(line), {})
 
 
+def column_stats(case, column, where, args):
+    value = f"CAST({case.column(column)} AS VARCHAR)"
+    with case.lock, case.operation():
+        rows, filled, distinct = case.db.execute(
+            "SELECT count(*), count(value) FILTER (WHERE present), "
+            "count(DISTINCT value) FILTER (WHERE present) FROM "
+            "(SELECT value, trim(value, ' ' || chr(9) || chr(10) || chr(13)) <> '' AS present "
+            f"FROM (SELECT {value} AS value FROM events{where}))",
+            args,
+        ).fetchone()
+    return {"rows": rows, "filled": filled, "distinct": distinct}
+
+
 def facets(case, column, view=None, path=(), text="", offset=0):
     if not 0 <= column < len(case.headers):
         raise ValueError("Choose a column in this analysis.")

@@ -199,6 +199,7 @@
     </div>
     <div class="tab-group" role="presentation">
       <button type="button" class="tab active" data-tab="analyses" id="tab-analyses" role="tab" aria-controls="analysis-view" aria-selected="true" tabindex="0">Analyses</button>
+      <button type="button" class="tab" data-tab="search-results" id="tab-search-results" role="tab" aria-controls="search-results-view" aria-selected="false" tabindex="-1" hidden>Search results</button>
       <button type="button" class="tab" data-tab="timeline" id="tab-timeline" role="tab" aria-controls="timeline-view" aria-selected="false" aria-label="Timeline &amp; correlations" tabindex="-1">Timeline</button>
     </div>
     <div class="tab-group" role="presentation">
@@ -228,6 +229,8 @@
     <div class="item" data-act="group-column">Group by…</div>
     <div class="item" data-act="columns">Grid preferences…</div>
     <button type="button" class="item" id="grid-hide-empty" data-act="hide-empty-columns">Hide empty columns</button>
+    <button type="button" class="item" data-act="pin-active-left">Pin left</button>
+    <button type="button" class="item" data-act="pin-active-right">Pin right</button>
     <button type="button" class="item" id="grid-go-to" data-act="grid-go">Go to…</button>
     <div class="sep"></div>
     <div class="item" data-act="sort-priority">Multi-column sort…</div>
@@ -280,15 +283,51 @@
             </table>
             <div class="emptygrid" id="grid-empty" hidden></div>
           </div>
+          <div class="grid-loading" id="grid-loading" role="status" aria-live="polite" hidden></div>
         </div>
 
         <div class="group-chart" id="group-chart" hidden></div>
 
         <div class="details" id="details"><div class="ph">Details of the selected row</div></div>
 
+        <section id="selected-cell" aria-labelledby="selected-cell-label" hidden>
+          <strong id="selected-cell-label"></strong>
+          <pre id="selected-cell-content" tabindex="0" aria-label="Complete selected cell value"></pre>
+        </section>
+
         <div class="pager">
           <div class="spacer"></div>
           <div class="info" id="pageinfo"></div>
+        </div>
+      </div>
+
+      <div id="search-results-view" role="tabpanel" aria-labelledby="tab-search-results" tabindex="0"
+           style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div class="panel-title"><h2>Search result grids</h2>
+          <p>Read-only matching records with links to their original evidence.</p></div>
+        <div class="filterbar search-result-controls">
+          <label for="search-result-history">Search</label>
+          <select id="search-result-history" class="select"></select>
+          <label for="search-result-source">Source</label>
+          <select id="search-result-source" class="select"></select>
+          <button class="btn" id="search-result-new">New search…</button>
+          <button class="btn" id="search-result-refresh">Refresh search</button>
+          <div class="grow"></div>
+          <span id="search-result-status" role="status"></span>
+        </div>
+        <div class="gridwrap"><div class="gridbody" id="search-result-body">
+          <table id="search-result-table">
+            <colgroup><col style="width:140px"><col style="width:160px"><col style="width:72px">
+              <col style="width:240px"><col><col style="width:130px"></colgroup>
+            <thead><tr><th>Case</th><th>Analysis</th><th>Row</th><th>Source file</th>
+              <th>Matching fields and values</th><th>Evidence</th></tr></thead>
+            <tbody id="search-result-rows"></tbody>
+          </table>
+        </div></div>
+        <div class="pager">
+          <button class="btn" id="search-result-prev" disabled>Previous</button>
+          <button class="btn" id="search-result-next" disabled>Next</button>
+          <span class="info" id="search-result-page"></span>
         </div>
       </div>
 
@@ -390,6 +429,7 @@
                   <span class="template-preview flow" aria-hidden="true"><i></i><i></i><i></i></span>
                   <strong>Investigation flow</strong><small>Evidence to client deliverable</small>
                 </button>
+                <div id="diagram-more-templates"></div>
               </div>
               <div id="diagram-stencils"></div>
             </section>
@@ -399,6 +439,7 @@
                 <div id="diagram-zones"></div>
                 <svg id="diagram-wires" aria-hidden="true"><defs></defs><g></g><path id="diagram-link-preview" hidden></path></svg>
                 <div id="diagram-nodes"></div>
+                <div id="diagram-marquee" hidden aria-hidden="true"></div>
                 <div id="diagram-empty">
                   <div class="diagram-empty-icon" aria-hidden="true">＋</div>
                   <strong>Add a node to begin your graph.</strong>
@@ -419,6 +460,10 @@
                 <div class="diagram-inline"><input id="diagram-new-label" maxlength="200" placeholder="Custom label" required>
                 <button type="submit" class="btn">Add node</button></div>
               </form>
+              <div id="diagram-group-selection" class="diagram-group" hidden>
+                <p>Drag a selected component to move the group. Edit properties by selecting one component.</p>
+                <button type="button" class="btn" id="diagram-remove-selection">Remove selected components</button>
+              </div>
               <div id="diagram-inspector" hidden>
                 <form id="diagram-edit">
                   <label for="diagram-label">Selected node name</label>
@@ -458,7 +503,7 @@
               <section id="diagram-links" hidden><h3>Connections</h3><ul></ul></section>
             </aside>
           </div>
-          <footer class="diagram-footer"><span id="diagram-count"></span><span>Drag components · Shift + arrow for larger moves · Esc to cancel a connection</span></footer>
+          <footer class="diagram-footer"><span id="diagram-count"></span><span>Drag to select or move · Ctrl/Shift + click to select more · Delete to remove · Esc to clear</span></footer>
         </section>
         <div id="correlation-workspace" hidden>
           <div class="correlation-toolbar">
@@ -516,7 +561,7 @@
             <option value="high">high</option>
             <option value="critical">critical</option>
           </select>
-          <button class="btn" id="hayabusa-run">Run the detection</button>
+          <button class="btn" id="hayabusa-run">Run Hayabusa</button>
           <button class="btn" id="chainsaw-run" title="Check verified EVTX logs with Chainsaw and open its results in Analyses">Run Chainsaw</button>
           <button class="btn" id="detrules-open" title="Enable, disable or edit the detection rules">Detection rules…</button>
           <div class="info" id="hayabusa-summary">No detection run yet.</div>
@@ -666,6 +711,7 @@
         </div>
         <div class="filterbar">
           <button class="btn" data-act="import-view-file">View file</button>
+          <button class="btn" id="imports-encoding" title="Re-read a collected text file without altering its original bytes">Change text encoding…</button>
           <button class="btn" data-act="import-copy-unread">Copy unprocessed files…</button>
           <button class="btn" data-act="import-export-list">Export list…</button>
           <button class="btn" data-act="import-park">Park from the report</button>
@@ -717,7 +763,7 @@
             </fieldset>
           </div>
           <div class="gridwrap"><div class="gridbody">
-            <table><thead><tr><th>Time</th><th>Observation</th><th>Machine / source</th><th>Tags</th><th>Assessment</th></tr></thead>
+            <table><thead><tr><th>Date/Time</th><th>Interest level</th><th>Description</th><th>Information source</th><th>Impacted machine</th><th>Comments</th></tr></thead>
             <tbody id="tracking-rows"></tbody></table>
           </div></div>
           <details id="scenario-panel"><summary>Correlate process, network and file records</summary>
@@ -1065,7 +1111,7 @@
       </div>
     </div>
     <div class="artifacts" id="artifacts">
-      <div class="head"><span>Artifacts</span><button type="button" class="x" id="artifacts-close"
+      <div class="head"><span title="Drag to a workspace edge to dock the artifact tree">Artifacts</span><button type="button" class="x" id="artifacts-close"
         data-act="toggle-artifacts" aria-label="Close artifacts panel">✕</button></div>
       <select class="select" id="tree-mode" aria-label="Artifact tree arrangement" title="How the tree groups the analyses">
         <option value="families">Collection → artifact family</option>
@@ -1160,6 +1206,11 @@
         <span class="note" role="status" id="checklist-match-count"></span>
         <button type="button" class="checklist-reset" id="checklist-clear">Reset review filters</button>
       </div>
+      <section aria-labelledby="case-artifact-families-heading">
+        <h3 id="case-artifact-families-heading">Case artifact families</h3>
+        <div id="case-artifact-families"></div>
+      </section>
+      <h3>Review guide</h3>
       <div id="artifact-checks"></div>
     </section>
     <section class="checklist-evidence-areas" aria-labelledby="checklist-evidence-heading">
@@ -1177,6 +1228,14 @@
   </div>
 </details>
 
+<div id="grid-column-tip" role="tooltip" hidden></div>
+<div class="modal" id="pin-field-modal">
+  <div class="dialog">
+    <h3 id="pin-field-title">Pin a column</h3>
+    <div class="body"><label>Column <select id="pin-field"></select></label></div>
+    <div class="foot"><button class="btn" data-act="settings-close">Cancel</button><button class="btn" id="pin-field-apply">Pin</button></div>
+  </div>
+</div>
 <div id="filter-operators" class="fmenu" hidden></div>
 <div id="row-menu" class="row-menu" role="group" aria-labelledby="grid-menu-target" hidden>
   <strong id="grid-menu-target"></strong>
@@ -1185,6 +1244,7 @@
       <h4>Cell value</h4>
       <button type="button" class="item" data-act="cell-json">Show the whole cell…</button>
       <button type="button" class="item" data-act="copy-value">Copy this value</button>
+      <button type="button" class="item" data-act="copy-cells" hidden>Copy selected cells</button>
       <button type="button" class="item" data-act="filter-value">Filter on this value</button>
       <button type="button" class="item" data-act="exclude-value">Exclude this value</button>
       <button type="button" class="item" data-act="cell-note">Cell note…</button>
@@ -1198,6 +1258,8 @@
       <button type="button" class="item" data-act="group-by-column">Group by this column</button>
       <button type="button" class="item" data-act="pin-column">Pin left</button>
       <button type="button" class="item" data-act="pin-column-right">Pin right</button>
+      <button type="button" class="item" data-act="column-first">Move next to row number</button>
+      <button type="button" class="item" data-act="fit-column">Fit column to contents</button>
       <button type="button" class="item" data-act="hide-column">Hide this column</button>
     </section>
     <section data-context="row" aria-label="Row and selection">
@@ -1329,6 +1391,32 @@
       <div id="collected-preview-body" class="preview-body"></div>
     </div>
     <div class="foot"><button class="btn" data-act="settings-close" data-initial-focus>Close</button></div>
+  </div>
+</div>
+
+<div class="modal" id="encoding-modal">
+  <div class="dialog" style="--dialog-width:580px">
+    <h3>Change file encoding</h3>
+    <div class="body">
+      <div class="row"><label for="encoding-file">Original file</label><select id="encoding-file"></select></div>
+      <div class="row"><label for="encoding-codec">Text encoding</label>
+        <select id="encoding-codec">
+          <option value="utf-8">UTF-8</option><option value="utf-8-sig">UTF-8 with BOM</option>
+          <option value="utf-16">UTF-16 with BOM</option><option value="utf-16-le">UTF-16 little endian</option>
+          <option value="utf-16-be">UTF-16 big endian</option><option value="utf-32">UTF-32 with BOM</option>
+          <option value="utf-32-le">UTF-32 little endian</option><option value="utf-32-be">UTF-32 big endian</option>
+          <option value="cp1252">Windows-1252</option><option value="latin-1">ISO-8859-1 (Latin-1)</option>
+        </select>
+      </div>
+      <div class="row"><label for="encoding-reader">Read as</label>
+        <select id="encoding-reader"><option value="text">Text / structured log</option>
+          <option value="csv">Delimited table (CSV / TSV)</option><option value="html">HTML text</option></select>
+      </div>
+      <p class="note">A new labelled grid will be created from the original file. The original bytes, existing grid and its annotations stay unchanged.</p>
+      <div id="encoding-status" class="note" role="status"></div>
+    </div>
+    <div class="foot"><button class="btn" id="encoding-apply">Open re-decoded grid</button>
+      <button class="btn" data-act="settings-close">Cancel</button></div>
   </div>
 </div>
 
@@ -2291,6 +2379,7 @@
     </div>
     <div class="foot">
       <button class="btn" data-act="global-run">Search</button>
+      <button class="btn" id="global-show-grid" type="button" disabled>View results grid</button>
       <button class="btn" data-act="settings-close">Close</button>
     </div>
   </div>
@@ -2815,6 +2904,7 @@
         <label><input type="checkbox" id="columns-hidden-only"> Hidden only</label>
         <span id="column-visibility" class="note" role="status"></span>
       </div>
+      <label class="case-column-option"><input type="checkbox" id="case-hide-empty"> Hide empty columns across this case</label>
       <div id="columns-list" class="columns-list"></div>
       <div id="columns-no-match" class="note" hidden>No column matches this search.</div>
     </div>
@@ -2886,6 +2976,7 @@
 
 <div class="row-menu" id="tree-menu" hidden>
   <button class="item" id="tree-expose-sources">Show source files</button>
+  <button class="item" id="tree-encoding">Change text encoding…</button>
 </div>
 
 <div class="modal" id="group-modal">
@@ -2953,5 +3044,6 @@
 <script src="static/report-studio.js"></script>
 <script src="static/disk-explorer.js"></script>
 <script src="static/review.js"></script>
+<script src="static/search-results.js"></script>
 </body>
 </html>

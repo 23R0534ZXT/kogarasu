@@ -307,3 +307,57 @@ def test_import_columns_resize_with_pointer_and_keyboard(page):
     assert file_header.bounding_box()["width"] < wide
     page.fill("#imports-search", "events")
     assert file_header.bounding_box()["width"] >= original + 60
+
+
+def test_legacy_empty_evtx_skip_is_visible_in_needs_review_without_rewriting_report(
+    empty_page, server
+):
+    import hashlib
+    import json
+
+    page = empty_page
+    identifier = page.evaluate("state.openCase.id")
+    collection = server[1] / identifier / "collections" / "import-legacy-evtx"
+    collection.mkdir(parents=True)
+    original = "/historical-evidence/Internet Explorer.evtx"
+    distinct = "/historical-evidence/System.evtx"
+    copy = "/historical-backup/Internet Explorer.evtx"
+    digest = hashlib.sha256(b"synthetic empty log").hexdigest()
+    recorded = {
+        "path": original,
+        "status": "attention",
+        "sha256": digest,
+        "tools": ["EvtxECmd"],
+        "reason": "Empty log: no entry",
+        "runs": [
+            {
+                "tool": "EvtxECmd",
+                "status": "no_output",
+                "reason": "Empty log: no entry",
+                "outputs": [],
+            }
+        ],
+    }
+    skipped = {
+        "path": distinct,
+        "status": "duplicate",
+        "sha256": digest,
+        "tools": ["EvtxECmd"],
+        "duplicate_of": original,
+        "reason": "Same content as Internet Explorer.evtx ; read once",
+    }
+    report = collection / "collection.json"
+    report.write_text(
+        json.dumps({"status": "complete", "files": [recorded, skipped, dict(skipped, path=copy)]})
+    )
+    before = report.read_bytes()
+    page.locator('[data-tab="imports"]').click()
+    row = page.locator("#imports-rows tr", has_text="System.evtx")
+    row.wait_for()
+    assert row.locator("td").first.inner_text() == "attention"
+    assert "Historically skipped" in row.inner_text()
+    assert "reported no events" in row.inner_text()
+    page.locator("#imports-status").select_option("needs-review")
+    assert row.is_visible()
+    assert page.locator("#imports-rows tr[data-import]").count() == 2
+    assert report.read_bytes() == before
