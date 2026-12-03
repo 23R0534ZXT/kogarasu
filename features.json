@@ -5964,15 +5964,38 @@
       "workspace": "Reports & exports",
       "purpose": "Report and hand off",
       "where": [
-        "Case menu › Client report drafts",
-        "Reports & exports › Client report drafts"
+        "Case menu › Client report drafts"
       ],
-      "description": "Prepare and revise a client report with evidence references before exporting a shareable document.",
+      "description": "Write a cited client report in Kogarasu. Reorder sections, insert page breaks, edit tables, preview masking and deliver PDF, HTML or DOCX. Exchange editable ODT copies as separate drafts.",
       "aliases": [
         "rapport client",
         "brouillon",
         "client document",
         "DOCX",
+        "report studio",
+        "report editor",
+        "OpenDocument",
+        "editable ODT",
+        "éditeur de rapport",
+        "révision ODT",
+        "dossier",
+        "enquête",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Client report studio",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Reports & exports › Client report studio"
+      ],
+      "description": "",
+      "aliases": [
         "dossier",
         "enquête",
         "rapport",
@@ -5980,14 +6003,22 @@
         "modèle"
       ],
       "includes": [
+        "Close report studio",
+        "1 Prepare",
+        "2 Edit",
+        "3 Review",
+        "4 Deliver",
         "Title",
         "Autosave",
         "Drafts and sections",
         "Preview",
         "Export",
+        "Review panel",
         "New draft",
         "Find a report section",
         "Full document",
+        "↑ Earlier",
+        "↓ Later",
         "Add section",
         "Undo",
         "Redo",
@@ -6015,6 +6046,7 @@
         "Justify",
         "Bullets",
         "Numbering",
+        "Page break",
         "Link",
         "Table",
         "Find",
@@ -6044,6 +6076,9 @@
         "Previous",
         "Next",
         "Close find",
+        "Prepare a report",
+        "Export editable copy",
+        "Import revised ODT",
         "Reload saved version",
         "Copy edits",
         "Zoom",
@@ -6206,34 +6241,6 @@
       "action": ""
     },
     {
-      "name": "New client report draft",
-      "workspace": "Reports & exports",
-      "purpose": "Report and hand off",
-      "where": [
-        "Reports & exports › New client report draft"
-      ],
-      "description": "",
-      "aliases": [
-        "dossier",
-        "enquête",
-        "rapport",
-        "document",
-        "modèle"
-      ],
-      "includes": [
-        "Title",
-        "Report author",
-        "Description",
-        "Language",
-        "English",
-        "Français",
-        "Include findings",
-        "Include coverage check",
-        "Create draft"
-      ],
-      "action": ""
-    },
-    {
       "name": "Open a session",
       "workspace": "Reports & exports",
       "purpose": "Report and hand off",
@@ -6250,26 +6257,32 @@
       "action": ""
     },
     {
-      "name": "Preview and export draft",
+      "name": "Prepare a client report",
       "workspace": "Reports & exports",
       "purpose": "Report and hand off",
       "where": [
-        "Reports & exports › Preview and export draft"
+        "Reports & exports › Prepare a client report"
       ],
       "description": "",
       "aliases": [
+        "dossier",
+        "enquête",
         "rapport",
         "document",
-        "modèle",
-        "exporter",
-        "copier"
+        "modèle"
       ],
       "includes": [
-        "Text to mask",
-        "Preview",
-        "Export HTML",
-        "Export Word",
-        "Export PDF"
+        "Report title",
+        "Report author",
+        "Language",
+        "English",
+        "Français",
+        "Context or mission description",
+        "Detection context (optional) Include aggregate detector totals with an explicit unvalidated label, never individual alerts or automatic attack conclusions",
+        "Coverage check Include a summarized collection coverage assessment",
+        "Back to settings",
+        "Review case data",
+        "Create draft"
       ],
       "action": ""
     },
@@ -6303,7 +6316,7 @@
         "English",
         "Français",
         "Report author",
-        "The grouped findings of the detection",
+        "Aggregate detection context (unvalidated, not individual alerts)",
         "The last coverage check",
         "Text to mask",
         "Create editable draft",
@@ -6313,6 +6326,27 @@
         "Word report from tagged evidence",
         "Generate (HTML)",
         "Generate (PDF)"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Review and deliver",
+      "workspace": "Reports & exports",
+      "purpose": "Report and hand off",
+      "where": [
+        "Reports & exports › Review and deliver"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Refresh preview",
+        "Text to mask",
+        "I reviewed the findings, source references, limitations and privacy of this preview",
+        "Export ODT",
+        "Export Word",
+        "Export PDF",
+        "Export HTML",
+        "Back to editor"
       ],
       "action": ""
     },
@@ -7508,6 +7542,26 @@
         "modèle"
       ],
       "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import an ODT revision",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace & help › Import an ODT revision"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "OpenDocument (.odt)",
+        "New draft title",
+        "Import as new draft"
+      ],
       "action": ""
     },
     {
