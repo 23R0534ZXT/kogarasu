@@ -76,7 +76,7 @@ jobs:
             selected+=("${files[index]}")
           done
           python -m pytest "${selected[@]}" -q --junitxml=artifacts/host-tests.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: Host-test-results-${{ matrix.suite }}
@@ -155,7 +155,7 @@ jobs:
           FIREBLADE_IMAGE_URL=http://127.0.0.1:8080 FIREBLADE_IMAGE_PACK=/pack \
           FIREBLADE_IMAGE_PACK_LOCAL="$PWD/artifacts/pack/Fireblade-Test-Pack-v1" \
             python -m pytest tests/image -q -p no:cacheprovider --confcutdir=tests/image
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: Recette-report
