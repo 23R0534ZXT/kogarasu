@@ -66,3 +66,12 @@ h2{font-size:clamp(48px,5vw,80px);line-height:.94;letter-spacing:-.035em;margin:
 @media(max-width:850px){.hero-grid{grid-template-columns:1fr;gap:34px;padding-top:47px}.intro{max-width:650px}.summary{max-width:49ch}.product-view{width:100%;max-width:760px}.directory-head{align-items:start;flex-wrap:wrap;gap:14px}.directory-head p{max-width:48ch}}
 @media(max-width:540px){.mast-inner{min-height:62px;gap:10px}.brand{gap:6px;font-size:19px}.brand img{width:27px;height:27px}.mast nav{gap:10px;font-size:12px}.brand span{display:none}.hero-grid{gap:30px;padding-top:39px;padding-bottom:39px}.lead{font-size:24px}.product-class{font-size:10px}.screenshot-tabs{min-height:37px}.screenshot-tabs button,figcaption{font-size:11px}.directory-head{padding-bottom:21px}.directory .fd-toolbar{grid-template-columns:1fr;gap:11px}.foot-inner{padding-top:21px;padding-bottom:22px;align-items:start;flex-direction:column}.foot-inner nav{gap:14px;font-size:13px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+.film-feature{padding:clamp(36px,5vw,72px) 0;border-bottom:1px solid #51423b;background:#211c1a}
+.film-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);align-items:center;gap:clamp(25px,4vw,65px)}
+.film-cover{display:block;border:1px solid #66574d;border-radius:7px;overflow:hidden;box-shadow:0 16px 50px #100c0b70}
+.film-cover img{display:block;width:100%;height:auto}.film-copy h2{font-size:clamp(42px,4.6vw,72px)}
+.film-copy>p:not(.product-class){color:#c5bdb4;max-width:40ch;margin:15px 0 24px}.film-copy .primary{display:inline-block;text-decoration:none;font-weight:600}.film-copy .film-archive-note{font-size:13px!important;margin:17px 0 0!important}
+@media(max-width:850px){.film-grid{grid-template-columns:1fr;gap:23px}.film-copy>p:not(.product-class){max-width:56ch}}
+
+.roadmap-section{padding:clamp(42px,6vw,84px) 0;border-top:1px solid #51423b}.roadmap-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:26px}.roadmap-grid article{padding:20px;border:1px solid #53483f;background:#24201e}.roadmap-grid small{color:var(--coral);font-size:12px;text-transform:uppercase;letter-spacing:.08em}.roadmap-grid h3{font-size:20px;line-height:1.2;margin:13px 0 9px}.roadmap-grid p,.roadmap-note{color:#c5bdb4;margin:0}.roadmap-note{margin-top:18px;font-size:14px}@media(max-width:850px){.roadmap-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:460px){.roadmap-grid{grid-template-columns:1fr}}

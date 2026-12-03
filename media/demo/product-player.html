@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#161616">
+  <meta name="description" content="Explore every major Kogarasu Host workspace, from evidence collection and analysis to network diagrams and the integrated client report studio.">
+  <title>Kogarasu · Every trace. One coherent case.</title>
+  <style>
+    :root {color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#141414;color:#f7efdf;--muted:#c5b9ac;--accent:#fa785a;--line:#59473c}
+    *{box-sizing:border-box} body{margin:0;background:radial-gradient(ellipse at 90% 0,#3b251e,transparent 48%)}
+    a{color:#ffae93;text-underline-offset:.2em} a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+    main{max-width:1540px;margin:auto;padding:clamp(18px,4vw,54px)}
+    header{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:18px}
+    .brand{display:flex;gap:12px;align-items:center;text-decoration:none;color:#f7efdf;font-weight:700;font-size:19px}.brand img{width:42px;height:42px}.brand span{color:var(--accent)}
+    .meta{color:var(--accent);text-transform:uppercase;font-size:12px;letter-spacing:.13em;font-weight:700}
+    h1{font-size:clamp(2.3rem,4.6vw,4rem);letter-spacing:-.055em;line-height:1.0;margin:.25em 0 .22em;max-width:1250px}
+    h2{font-size:1.45rem;line-height:1.2;margin:0 0 15px}.lead{font-size:clamp(1.02rem,1.7vw,1.25rem);max-width:850px;color:var(--muted);margin:0 0 25px}
+    .video-shell{background:#090909;border:1px solid var(--line);border-radius:13px;overflow:hidden;box-shadow:0 25px 65px #0007}
+    video{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#0b0b0b}
+    .video-meta{display:flex;justify-content:space-between;gap:15px;flex-wrap:wrap;align-items:center;padding:13px 18px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
+    .actions{display:flex;gap:12px 18px;flex-wrap:wrap;align-items:center;margin:20px 0 34px}.primary{background:var(--accent);color:#21130e;border-radius:6px;padding:11px 17px;font-weight:750;text-decoration:none}
+    .chapters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 44px}.chapters button{display:flex;align-items:center;gap:10px;min-width:0;border:1px solid var(--line);padding:12px;background:#22201f;color:#f7efdf;cursor:pointer;text-align:left;border-radius:5px;font:inherit}.chapters button:hover,.chapters button[aria-current=true]{border-color:var(--accent);background:#3a2822}.time{font:600 13px ui-monospace,monospace;color:var(--accent);flex-shrink:0}
+    .archive{border-top:1px solid var(--line);padding-top:25px;margin:0 0 30px}.archive p{color:var(--muted);margin:0 0 15px}.archive-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.archive-grid a{display:block;padding:16px;background:#242120;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:#f7efdf}.archive-grid a:hover{border-color:var(--accent)}.archive-grid strong,.archive-grid small{display:block}.archive-grid small{margin-top:7px;color:var(--muted)}.archive-grid .meta{display:block;margin-bottom:8px}
+    footer{border-top:1px solid var(--line);color:var(--muted);padding-top:18px;font-size:.875rem;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+    @media(max-width:860px){.chapters{grid-template-columns:repeat(2,minmax(0,1fr))}.archive-grid{grid-template-columns:1fr}}@media(max-width:460px){main{padding:17px}.chapters{grid-template-columns:1fr}.video-meta{padding:10px}.brand img{width:34px;height:34px}}
+  </style>
+</head>
+<body>
+<main>
+  <header><a class="brand" href="../"><img src="../site-assets/kogarasu-mark.png" alt="">Kogarasu <span>Host</span></a><a href="../#features">Feature directory</a></header>
+  <section aria-labelledby="film-title">
+    <p class="meta" style="margin:22px 0 0">Product film / 0.16.3</p>
+    <h1 id="film-title">Every trace. One coherent case.</h1>
+    <p class="lead">Explore the complete Kogarasu workspace: evidence collection, timeline and record-level analysis, verified findings, network diagrams, actions and client reporting. Real application views, synthetic evidence, original instrumental score.</p>
+    <div class="video-shell"><video id="film" controls playsinline preload="metadata" poster="../site-assets/product-player.webp" src="https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4" aria-label="Kogarasu Host 0.16.3 product film"><track kind="subtitles" src="product-film.en.vtt" srclang="en" label="English"><track kind="subtitles" src="product-film.fr.vtt" srclang="fr" label="Français"></video><div class="video-meta"><span>4:20 · Full HD · English / French subtitles · Original instrumental</span><span>Actual Host 0.16.3 views</span></div></div>
+    <div class="actions"><a class="primary" href="https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4">Download MP4</a><a href="https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.3">Release notes</a><a href="https://github.com/23R0534ZXT/kogarasu#quick-start">Run Kogarasu</a></div>
+    <h2>Jump to a chapter</h2>
+    <div class="chapters" aria-label="Video chapters"><button type="button" data-time="0"><span class="time">0:00</span> The full picture</button><button type="button" data-time="20"><span class="time">0:20</span> Collect &amp; organize</button><button type="button" data-time="60"><span class="time">1:00</span> Analyze &amp; navigate</button><button type="button" data-time="100"><span class="time">1:40</span> Review &amp; verify</button><button type="button" data-time="140"><span class="time">2:20</span> Connect &amp; coordinate</button><button type="button" data-time="190"><span class="time">3:10</span> Prepare &amp; deliver</button><button type="button" data-time="230"><span class="time">3:50</span> Your workspace</button></div>
+  </section>
+  <section class="archive" aria-labelledby="archive-title"><h2 id="archive-title">Film archive</h2><p>Earlier walkthroughs are preserved. They document the interface in their original release.</p><div class="archive-grid">
+    <a href="https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4"><span class="meta">0.16.1 · 11:45</span><strong>Original README product guide</strong><small>Full original presentation • 52 chapters</small></a>
+    <a href="https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-walkthrough.mp4"><span class="meta">0.16.1 · 11:45</span><strong>Original website walkthrough</strong><small>Earlier website edition • 42 chapters</small></a>
+    <a href="https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4"><span class="meta">0.16.2 · 1:33</span><strong>The morning inventory run</strong><small>Short synthetic case walkthrough • 8 chapters</small></a>
+  </div></section>
+  <footer><span>Open-source digital forensics · Kogarasu Host</span><a href="../">Back to Kogarasu</a></footer>
+</main>
+<script>
+  const film=document.getElementById('film');const buttons=[...document.querySelectorAll('[data-time]')];
+  const select=()=>{const current=buttons.findLast(b=>Number(b.dataset.time)<=film.currentTime)||buttons[0];buttons.forEach(b=>b.setAttribute('aria-current',String(b===current)));};
+  buttons.forEach(b=>b.addEventListener('click',()=>{const seek=()=>{film.currentTime=Number(b.dataset.time);select();film.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});};if(film.readyState)seek();else{film.addEventListener('loadedmetadata',seek,{once:true});film.load();}}));film.addEventListener('timeupdate',select);select();
+</script>
+</body>
+</html>

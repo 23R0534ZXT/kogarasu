@@ -1,3 +1,18 @@
+# Kogarasu product film — Every trace. One coherent case.
+
+The 0.16.3 product film runs **4:20** at 1920 × 1080, 24 fps; seven chapter markers and English/French subtitles accompany its original instrumental score, **Ink and Signal**. It explores the actual application with synthetic case records. The previous compositions and release assets remain unchanged.
+
+```bash
+npm ci
+npm run studio
+# The new product presentation:
+KOGARASU_CHROMIUM=/usr/bin/chromium npm run render
+```
+
+`src/product-film.json` defines the scene timeline; `src/product-focus.json` records normalized focus rectangles; `public/product/` contains the current captures, motion clips and original score. `product_score.py` synthesizes the instrumental without third-party recordings. See `public/product/capture-manifest.json` for attribution and capture details. The render script renders every changing frame at 24 fps and holds verified stationary frames for reading, then encodes a continuous 24 fps movie. The released output is `out/kogarasu-0.16.3-product-film.mp4`. `KogarasuProductPoster` renders the README/site cover. The new `product-player.html`, `product-film.en.vtt` and `product-film.fr.vtt` are copied to `demo/index.html` and the two corresponding subtitle files on GitHub Pages, alongside the rendered MP4; archive links point to their own release assets.
+
+---
+
 # The morning inventory run
 
 The README film follows one synthetic workstation investigation in Kogarasu Host 0.16.2. It runs **1 minute 33 seconds** at 1920 × 1080 and 24 fps. Each application view shows the full browser viewport. The English instructions appear on screen and in a selectable subtitle track. The MP4 also includes eight chapter markers.
@@ -23,10 +38,10 @@ npm run studio
 Render the complete release MP4 with its chapters and English subtitles.
 
 ```bash
-npm run render
+npm run render:archive
 ```
 
-The release asset is `out/kogarasu-0.16.2-walkthrough.mp4`. Set `KOGARASU_CHROMIUM` to use an installed Chromium executable. Extra Remotion CLI arguments can follow `npm run render --`. The published release should contain the file under this exact name. The README cover opens the Pages player, which loads the versioned release asset. Run `npm run preview:gif` after rendering to rebuild the six-frame README preview. Copy [player.html](player.html) to `demo/index.html` on the existing GitHub Pages site to refresh the web player.
+The release asset is `out/kogarasu-0.16.2-walkthrough.mp4`. Set `KOGARASU_CHROMIUM` to use an installed Chromium executable. Extra Remotion CLI arguments can follow `npm run render --`. The published release should contain the file under this exact name. The archived player loads the versioned release asset. Run `npm run preview:gif` after rendering to rebuild the six-frame README preview. [player.html](player.html) is retained as the archival player source; do not overwrite the current product film player.
 
 To regenerate the README cover, run the following from the same directory.
 

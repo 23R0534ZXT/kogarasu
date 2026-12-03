@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "studio": "remotion studio src/index.tsx --no-open",
-    "render": "node scripts/render-walkthrough.mjs",
+    "render": "node scripts/render-product-film.mjs",
+    "render:archive": "node scripts/render-walkthrough.mjs",
     "preview:gif": "node scripts/workflow-preview.mjs"
   },
   "dependencies": {

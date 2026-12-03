@@ -1,4 +1,4 @@
-# [![Kogarasu Host 0.16.2 · The morning inventory run · Watch the case walkthrough](docs/assets/host/kogarasu-video-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
+# [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
 **[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.16.3](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.3)
 
@@ -50,13 +50,13 @@ In **Actions & tracking → Investigation log**, review an observation against i
 | --- | --- |
 | [![A synthetic case review counts two cited observations and shows why other records stay in the investigation](docs/assets/host/report-studio-scope.webp)](docs/assets/host/report-studio-scope.webp) | [![Client preview with a synthetic client alias, the review acknowledgement and four export formats](docs/assets/host/report-studio-delivery.webp)](docs/assets/host/report-studio-delivery.webp) |
 
-## Workflow preview
+## Explore Kogarasu — the product film
 
-Open an Execution checklist candidate on `LAB-07`, trace `inventory.exe` to its recorded parent and write the finding into a client report. Use both synthetic source files to try the case.
+[**Watch the new 4:20 product film**](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the Full HD MP4](https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4)
 
-[Watch the 93-second 0.16.2 walkthrough](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the MP4](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4) · [Workstation records](media/demo/fixtures/inventory.csv) · [Shift notes](media/demo/fixtures/shift-notes.txt)
+Seven chapters explore the real Host 0.16.3 interface: evidence collection and disk inventory, record-level analysis and clocks, source-backed reviews, network diagrams, tracking, and the integrated client report studio. The film uses synthetic evidence, English and French subtitles and an original instrumental score.
 
-[![The 0.16.2 walkthrough follows shift notes, an Execution checklist candidate, a bookmark, the source clock, a graph and a client report](docs/assets/host/kogarasu-workflow-preview.gif)](https://23r0534zxt.github.io/kogarasu/demo/)
+**Video archive — the earlier films remain available:** [Original README guide (0.16.1, 11:45)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4) · [Original website walkthrough (0.16.1, 11:45)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-walkthrough.mp4) · [The morning inventory run (0.16.2, 1:33)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4).
 
 ## Discord community
 
@@ -395,7 +395,14 @@ the download against the SHA-256 in the release notes. See the [Desktop document
 
 ## Roadmap
 
-[![Kogarasu roadmap. Stabilize Kogarasu Host, deploy collaborative Kogarasu Server, then add the AI analyst assistant.](docs/assets/host/kogarasu-roadmap.webp)](CONTRIBUTING.md)
+[![Kogarasu roadmap. Stabilize Kogarasu Host, deploy collaborative Kogarasu Server, integrate VolWeb for memory analysis, then add the AI analyst assistant.](docs/assets/host/kogarasu-roadmap.webp)](CONTRIBUTING.md)
+
+1. Stabilize and validate Kogarasu Host.
+2. Deploy collaborative Kogarasu Server.
+3. Integrate **VolWeb** for memory forensics and analysis.
+4. Add the AI analyst assistant.
+
+These are planned milestones, not shipped features.
 
 **Help build Kogarasu.** Test the Host on a sample collection, report a reproducible
 bug, or contribute a reader improvement, test or documentation change.

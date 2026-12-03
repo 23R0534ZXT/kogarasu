@@ -35,6 +35,14 @@ def export(destination: Path):
         copyfile(SCREENSHOTS / source, assets / output)
     for name in ("my-graphs-network.webp", "report-studio.webp"):
         copyfile(ROOT / "docs" / "assets" / "host" / name, assets / name)
+    copyfile(
+        ROOT / "docs" / "assets" / "host" / "kogarasu-product-cover.webp",
+        assets / "product-cover.webp",
+    )
+    copyfile(
+        ROOT / "docs" / "assets" / "host" / "kogarasu-product-player.webp",
+        assets / "product-player.webp",
+    )
     data = catalogue()
     (destination / "features.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

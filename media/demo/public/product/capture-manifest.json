@@ -1,0 +1,410 @@
+{
+  "release": "0.16.3",
+  "commit": "04ca87cce98d992a21f9e87b688c417d41a49681",
+  "note": "Real product screens with invented evidence. Windows may be reframed for legibility and local capture paths excluded. Motion clips use actual application interactions. Roadmap is a future plan.",
+  "assets": [
+    {
+      "asset": "case-library.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 01-case-setup.webp",
+      "purpose": "Create the workstation case with its mission, environment and Paris display time zone.",
+      "sha256": "d189708db08b09f84c9fcdebd66f76e11f94088c3be460e29eca60e96161e66f",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "case-library-after.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 03-case-library.webp",
+      "purpose": "Cases lists the selected workstation investigation alongside two other synthetic library entries.",
+      "sha256": "6b727dedc03d410371c908f1544e932d0a9efb33f3ba95e049d18fa745e9c40a",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "import-review.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 02-import-review.webp",
+      "purpose": "Preview the fields parsed from the pipe-delimited handover before importing it.",
+      "sha256": "a74c0d67413f0ef07e85b763a80d6674d7c3ad7f57b9f73914a61b1d2ae608da",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "import-inventory.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 05-import-inventory.webp",
+      "purpose": "Imports records which collection files were read and which analyses they produced.",
+      "sha256": "2fb7f98aadacd122119b657d269ad91478e2e399b821d3ef6e4860fbfe9ac284",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "case-information.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 04-case-information.webp",
+      "purpose": "A real ZIP receipt shows its original name, measured size, SHA-256 and a description supplied by the analyst.",
+      "sha256": "60af0a2679fecd98b7f14f3f36fe3ad08e7b2aa04418b50a3aef0ac4fa0804c1",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "analysis-grid.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 06-analysis-grid.webp",
+      "purpose": "Select the recorded inventory process on LAB-WS-01 in the 90-row workstation grid.",
+      "sha256": "be0dfdd49b4973a42319cdb667b4fbef1c4303720f149cf05da37f7fe145e1a3",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "case-search.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 09-case-search.webp",
+      "purpose": "Case-wide search locates the same process in the workstation evidence and the handover notes.",
+      "sha256": "a2a2be3510a5b0235d0131be5884c9bb9acff9205a04ebfe9d37cc37076d4bda",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "grouped.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 07-grid-filter.webp",
+      "purpose": "A column filter isolates records from LAB-WS-01 while retaining their source row numbers.",
+      "sha256": "38e8122a97bd4b3e7aed8bd57af26dbcafb3398ad227cbb6bfb032880fc83192",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "bookmark-note.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 10-bookmark-note.webp",
+      "purpose": "Attach an analyst note to the source process row without changing its evidence.",
+      "sha256": "6b1a73c6bb53bb67b28b71a809006e2957e4f6dc7292cecba7fbba40de67d7ef",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "bookmarks.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 11-bookmarks.webp",
+      "purpose": "The case-wide bookmark register retains both notes and links to their original rows.",
+      "sha256": "8f4a83386f68750762549a4ed0f358a7c74476d482679e8117ab2ef737f5adcb",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "timeline.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 13-timeline.webp",
+      "purpose": "The multi-source timeline shows source lanes, histogram and ordered events in the case display time zone, Europe/Paris.",
+      "sha256": "9cccddfaa3e44797775319ad6d38a6b5613dac89b45b03daca6e3252e89188fa",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "source-clock.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 14-source-clock.webp",
+      "purpose": "Source clocks interprets the original handover value 09:40:00 in Europe/Paris, displays 07:40:00Z in UTC and 09:40:00+02:00 in the case zone.",
+      "sha256": "f6a9bc53e627664db2062bc65103283e810c54b4feb76f2a55dbb65c440045ed",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "checklist-evidence.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 17-checklist-evidence.webp",
+      "purpose": "An Execution candidate gives the precise source file, line and Sysmon process-creation reason.",
+      "sha256": "dcd7f0ccf3f18165061301d7a3e4cada22dd82509873453802d9ce0d4d14c8c4",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "lineage.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 19-lineage.webp",
+      "purpose": "The lineage view links the selected inventory process to its recorded launcher, collector.exe.",
+      "sha256": "655ccaafb2e61d589b425d96247db7674f819fdc2b8d34e5133756600e715f8a",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "correlation.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 21-correlation.webp",
+      "purpose": "The correlation view links observed activity and identifies the evidence from the source records.",
+      "sha256": "7696edab4184b466df33c7a387f43e113fc3687bd81600c695c867f50dc3dea3",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "tracking-editor.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 22-tracking-editor.webp",
+      "purpose": "Assign the workstation follow-up, document its basis and mark the action done.",
+      "sha256": "b5de90fd0f61198d9b0893a4873c5b00d92cf4c17f03f422120f91e0c8a44c4b",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "tracking.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 23-tracking.webp",
+      "purpose": "Actions persist the completed investigation task and two remaining client handoff tasks.",
+      "sha256": "d4ddefc4c8ccb913b4fc89dc906560dcae82eb1b793755ea66a656a423b16181",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "hypothesis.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 24-hypothesis.webp",
+      "purpose": "Link two confirmed observations, record the reasoning and check the evidence supporting a verdict.",
+      "sha256": "c0d729370879b6c67c6ef2308871720c0c343a12a5281d78053c5e5082ab0155",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "handoff.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 25-handoff.webp",
+      "purpose": "The selected case is exported as a portable package. The recorded action produced a real local case archive.",
+      "sha256": "e25511dbaedbe7e3a6a012794787a376e44ed8d6c706353dcacd379b5a979849",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "handoff-library.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 26-handoff-library.webp",
+      "purpose": "Reimporting the exported archive adds a second copy to the working library.",
+      "sha256": "341966d3f52d680376a3003f069798ac4005419a7171451f9a2b7b1b17576c2f",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "feature-search.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 27-feature-search.webp",
+      "purpose": "The built-in feature directory finds client report drafts from the term report studio and offers a direct route.",
+      "sha256": "7d05020be5e89ce2cf9da0dc1ed731ff0d52609b30e308db69f3b5473dd892d4",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "workspace.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 28-workspace-themes.webp",
+      "purpose": "The workspace settings show the genuine dark palette, text scale and panel positions.",
+      "sha256": "3bf2ac89907d2bba1821aaa801ef49feaeb0a6fe2099e68066e5ab36b4041fde",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "checklist-review-queue.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 16-checklist-queue.webp",
+      "purpose": "The artifact checklist preserves progress, flags and a platform-specific queue alongside investigation areas.",
+      "sha256": "d668c37e2e8e02ed1fafc2d2db94058e75c9da4cf6a424b4876ff4d420f875c9",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "ioc.webp",
+      "source": "Actual Host 0.16.3, synthetic Orchard Lab, 12b-indicator-matches.webp",
+      "purpose": "Match the same documentation-range address in the original workstation network row and the independently imported handover text. Every match retains its source.",
+      "sha256": "8925fae671d8540c24d42e2154d2b80f11fd93f95ac14970b4acaeb09fc423dd",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "my-graphs-network.webp",
+      "source": "Actual published Host 0.16.3, training network, 08-saved-layout.png",
+      "purpose": "Reopen the saved network inventory with ten components and seven connections.",
+      "sha256": "ba45649a0c9a7f01c4ca4abdae2ed713826eb4ec98526d3cbdba25dacdc246a9",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "graph-source.webp",
+      "source": "Actual published Host 0.16.3, training network, 07-source-provenance.png",
+      "purpose": "The workstation links to row 1 of the original asset inventory.",
+      "sha256": "cec7c37c4e764f670c4df2f7d4ffe18206938c435340cf87606790799368dadb",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "graph-library.webp",
+      "source": "Actual published Host 0.16.3, training network, 02-import-symbol.png",
+      "purpose": "Add the training team’s shield as a case-local component.",
+      "sha256": "77829a34282fcf18c6c519dbd9b787ff34d3df351b96fca73cd90a25b5800dc0",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "graph-connection.webp",
+      "source": "Actual published Host 0.16.3, training network, 05-connection-properties.png",
+      "purpose": "Edit the route, direction, colour and label of the Management connection.",
+      "sha256": "8cb0906e785e3edaad6000bce94ea75391db57051ad0a315b59af6d4fcd2aadb",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "graph-zone.webp",
+      "source": "Actual published Host 0.16.3, training network, 06-zone-layout.png",
+      "purpose": "A zone and its enclosed equipment move together while their connections follow.",
+      "sha256": "301225c7291e50b370703e005475b7ab0b74e9a2c3fb6ae23aa99e45d8e2dfd9",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "my-graphs-network-dark.webp",
+      "source": "Actual published Host 0.16.3, training network, 09-dark-overview.png",
+      "purpose": "Review the same saved graph in the dark display palette.",
+      "sha256": "ed7e40aed53d19befa2bd2196cd1b58c2a32e49a66aaee9a8ccbffc60c307b6e",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "motion-connect.mp4",
+      "source": "Actual Host 0.16.3 network editor",
+      "purpose": "Native browser UI drag capture",
+      "sha256": "f7a5bea9b7941191e8d779e16ff8c89d9a533c7654d3abd7d922bfcddfbea799"
+    },
+    {
+      "asset": "motion-zone.mp4",
+      "source": "Actual Host 0.16.3 network editor",
+      "purpose": "Native browser UI drag capture",
+      "sha256": "ffa2697b9faff0d992f758b00a42865b90deb7839f8079c1d3b4daa0d56b2859"
+    },
+    {
+      "asset": "network-inventory-export.png",
+      "source": "Actual Host 0.16.3 built-in export",
+      "purpose": "Real exported network diagram",
+      "sha256": "25b884db96c904fc4bd1c034d687bb742c6a6c84122960eaab0069ff876a3b2c",
+      "size": [
+        2472,
+        1476
+      ]
+    },
+    {
+      "asset": "disk-inventory.webp",
+      "source": "Actual published Host 0.16.3 synthetic intake case",
+      "purpose": "Read-only disk inventory",
+      "sha256": "ed1ab257e875227cb62559ca77c478a1eeaac8f716446f5563ff7cefc7f74092",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "file-verification.webp",
+      "source": "Actual published Host 0.16.3 synthetic intake case",
+      "purpose": "Collected file and fingerprint verification",
+      "sha256": "6a84bef04d91180d76ae7eac3ff4caee47c5a9df8159b3a2a9b6b40b55c67890",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "coverage.webp",
+      "source": "Actual published Host 0.16.3 synthetic intake case",
+      "purpose": "Import verification, collection coverage and limitations",
+      "sha256": "b42e4af22d3604ae89e263459ce955938757e24f840aefd16337a04f0a126475",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "finding-overview.webp",
+      "source": "Actual published Host 0.16.3 synthetic intake case",
+      "purpose": "Benign synthetic detection triage",
+      "sha256": "c3d42d805e1463d4f32ab12cba245b71967b7b2e4b7af4deb70e5dfb07a2222c",
+      "size": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "asset": "motion-group.mp4",
+      "source": "Actual Host 0.16.3 UI motion",
+      "purpose": "Native group drill and source grid transition",
+      "sha256": "3cf9e3da71f61e732e2ed46fa8422a7779875309001fbec1e47d23d4f82e1f8f"
+    },
+    {
+      "asset": "grid-drag-to-hide.webp",
+      "source": "Real tagged 0.16.3 grid hide target",
+      "sha256": "5616c941dabed7435ff75410608bf9a4f5363c78490d3110edb41f93efa5ecee"
+    },
+    {
+      "asset": "report-studio-scope.webp",
+      "source": "Real tagged 0.16.3 report scope",
+      "sha256": "818bf20ccdd3987de4dddb745f90be26b8e6214cc5d832a81e2ded0fa844e92c"
+    },
+    {
+      "asset": "report-studio.webp",
+      "source": "Real tagged 0.16.3 integrated report editor",
+      "sha256": "7a8fc54c82da640fe6fbf5710f6ec983bd18ade16d668386b48b0763f1c60ef6"
+    },
+    {
+      "asset": "report-studio-delivery.webp",
+      "source": "Real tagged 0.16.3 masked review and delivery",
+      "sha256": "f123756b3744410662b2f78eea3f8b238c83987369de54e77b4c2a7b807c7557"
+    },
+    {
+      "asset": "mark.png",
+      "source": "Kogarasu project mark",
+      "sha256": "749c66524307bf55749a618d13bc57756ccdc4932adcc2dbe42f449c12a6a92a"
+    },
+    {
+      "asset": "product-score.mp3",
+      "source": "Original Ink and Signal instrumental",
+      "sha256": "a5e556d2d11da242741da8fdc5768953b572ee2d8f69b7d6fff3911043aba3c6"
+    },
+    {
+      "asset": "product-roadmap.webp",
+      "source": "Current roadmap, planned milestones only",
+      "sha256": "6c4775deb9b8e55de6f9c9f55be63a6a306ade262d6750c04564ac985053da3d"
+    }
+  ]
+}

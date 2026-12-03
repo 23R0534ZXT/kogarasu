@@ -1,0 +1,152 @@
+{
+  "case-library": {
+    "left": 38.75,
+    "top": 37.5,
+    "width": 22.448,
+    "height": 28.519
+  },
+  "import-review": {
+    "left": 21.042,
+    "top": 52.87,
+    "width": 57.917,
+    "height": 44.352
+  },
+  "case-information": {
+    "left": 28.229,
+    "top": 34.907,
+    "width": 43.49,
+    "height": 50.463
+  },
+  "analysis-grid": {
+    "left": 0.469,
+    "top": 29.167,
+    "width": 85,
+    "height": 2.315
+  },
+  "case-search": {
+    "left": 25.26,
+    "top": 23.981,
+    "width": 49.479,
+    "height": 55.463
+  },
+  "grouped": {
+    "left": 0.469,
+    "top": 19.167,
+    "width": 99.531,
+    "height": 5.37
+  },
+  "bookmarks": {
+    "left": 6.719,
+    "top": 95.0,
+    "width": 67.865,
+    "height": 2.315
+  },
+  "timeline": {
+    "left": 0.0,
+    "top": 10.185,
+    "width": 85.885,
+    "height": 89.815
+  },
+  "source-clock": {
+    "left": 42.5,
+    "top": 16.111,
+    "width": 41.927,
+    "height": 13.796
+  },
+  "checklist-evidence": {
+    "left": 27.031,
+    "top": 45.093,
+    "width": 45.938,
+    "height": 7.87
+  },
+  "lineage": {
+    "left": 2.135,
+    "top": 9.444,
+    "width": 95.729,
+    "height": 84.444
+  },
+  "correlation": {
+    "left": 64.896,
+    "top": 28.981,
+    "width": 20.417,
+    "height": 71.019
+  },
+  "tracking": {
+    "left": 21.406,
+    "top": 32.963,
+    "width": 57.135,
+    "height": 37.5
+  },
+  "hypothesis": {
+    "left": 26.25,
+    "top": 46.574,
+    "width": 48.385,
+    "height": 37.222
+  },
+  "handoff": {
+    "left": 67.917,
+    "top": 94.537,
+    "width": 10.729,
+    "height": 2.685
+  },
+  "feature-search": {
+    "left": 25.26,
+    "top": 32.685,
+    "width": 49.479,
+    "height": 38.148
+  },
+  "workspace": {
+    "left": 35.208,
+    "top": 33.056,
+    "width": 29.635,
+    "height": 37.407
+  },
+  "checklist": {
+    "left": 0.521,
+    "top": 17.685,
+    "width": 84.844,
+    "height": 55.37
+  },
+  "ioc": {
+    "left": 0.469,
+    "top": 46.574,
+    "width": 84.948,
+    "height": 9.444
+  },
+  "graph-editor": {
+    "left": 11.094,
+    "top": 23.333,
+    "width": 73.229,
+    "height": 71.111
+  },
+  "graph-library": {
+    "left": 0.469,
+    "top": 23.333,
+    "width": 10.625,
+    "height": 71.111
+  },
+  "graph-dark": {
+    "left": 13.177,
+    "top": 54.444,
+    "width": 60.417,
+    "height": 28.704
+  },
+  "disk-inventory": {
+    "left": 20.625,
+    "top": 16.481,
+    "width": 78.75,
+    "height": 55.648
+  },
+  "coverage": {
+    "left": 6.771,
+    "top": 33.889,
+    "width": 86.406,
+    "height": 37.037
+  },
+  "finding-overview": {
+    "left": 0.625,
+    "top": 32.963,
+    "width": 79.896,
+    "height": 30.926
+  }
+}

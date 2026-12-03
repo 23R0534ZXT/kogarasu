@@ -4,7 +4,8 @@ import {Emblem, Label, Texture} from './Demo';
 const milestones = [
   {phase: '01 / Now', title: 'Stabilize Kogarasu Host', text: 'Patch, fix and validate the forensic workflow.'},
   {phase: '02 / Next', title: 'Deploy Kogarasu Server', text: 'Work together in shared investigations.'},
-  {phase: '03 / Later', title: 'Add the AI analyst assistant', text: 'Bring analyst assistance into the investigation.'},
+  {phase: '03 / Planned', title: 'Integrate VolWeb', text: 'Bring memory forensics into the investigation.'},
+  {phase: '04 / Later', title: 'Add the AI analyst assistant', text: 'Bring analyst assistance into the investigation.'},
 ];
 
 export function Roadmap() {
@@ -22,11 +23,11 @@ export function Roadmap() {
           <section aria-label={title} key={phase} style={{
             flex: 1, background: index === 0 ? '#ad402624' : '#12101567',
             border: `1px solid ${index === 0 ? '#f9866dad' : '#dfb7a448'}`, minWidth: 0,
-            padding: '25px 26px 26px', minHeight: 235, position: 'relative',
+            padding: '24px 21px 25px', minHeight: 258, position: 'relative',
           }}>
             <Label style={{color: '#fb795f', fontSize: 17}}>{phase}</Label>
-            <div style={{font: '800 52px/.96 var(--display)', margin: '19px 0 17px'}}>{title}</div>
-            <div style={{color: '#d7cebe', font: '500 24px/1.26 var(--body)'}}>{text}</div>
+            <div style={{font: '800 43px/.98 var(--display)', margin: '19px 0 17px'}}>{title}</div>
+            <div style={{color: '#d7cebe', font: '500 21px/1.33 var(--body)'}}>{text}</div>
           </section>
         ))}
       </div>

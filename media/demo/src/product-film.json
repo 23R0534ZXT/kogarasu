@@ -1,0 +1,325 @@
+[
+  {
+    "title": "The full picture",
+    "shots": [
+      {
+        "id": "opening",
+        "kind": "intro",
+        "seconds": 10,
+        "title": "Every trace. One case.",
+        "caption": "Kogarasu Host — an open-source digital forensics workspace."
+      },
+      {
+        "id": "teaser",
+        "kind": "montage",
+        "seconds": 10,
+        "title": "From evidence to understanding",
+        "caption": "Collect evidence. Connect observations. Deliver a report built on facts."
+      }
+    ]
+  },
+  {
+    "title": "01 / Collect & organize",
+    "shots": [
+      {
+        "id": "case-library",
+        "kind": "panel",
+        "seconds": 8,
+        "title": "Start with the case",
+        "caption": "Create a local investigation, choose its display time zone and organize the evidence.",
+        "file": "case-library.webp",
+        "eyebrow": "CASE WORKSPACE",
+        "detail": "One investigation • one context",
+        "after": "case-library-after.webp"
+      },
+      {
+        "id": "import-review",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Bring evidence together",
+        "caption": "Preview and import Windows artifacts, Linux logs, archives and structured files.",
+        "file": "import-review.webp",
+        "after": "import-inventory.webp"
+      },
+      {
+        "id": "disk-inventory",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Explore disk evidence",
+        "caption": "Browse collected volumes and files in a read-only evidence workflow.",
+        "file": "disk-inventory.webp",
+        "after": "file-verification.webp"
+      },
+      {
+        "id": "case-information",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Know your sources",
+        "caption": "Record analyst attribution and archive receipts, including source hashes when available.",
+        "file": "case-information.webp"
+      },
+      {
+        "id": "coverage",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Make collection gaps visible",
+        "caption": "Review available artifacts and collection limitations before drawing conclusions.",
+        "file": "coverage.webp"
+      }
+    ]
+  },
+  {
+    "title": "02 / Analyze & navigate",
+    "shots": [
+      {
+        "id": "analysis-grid",
+        "kind": "panel",
+        "seconds": 7,
+        "title": "Work at record level",
+        "caption": "Inspect original values, source references and analyst notes without losing the case context.",
+        "file": "analysis-grid.webp",
+        "eyebrow": "ANALYSES",
+        "detail": "From collection to individual record"
+      },
+      {
+        "id": "case-search",
+        "kind": "full",
+        "seconds": 6,
+        "title": "Search across sources",
+        "caption": "Search the case, compare matches and return to the record behind a result.",
+        "file": "case-search.webp"
+      },
+      {
+        "id": "grouped",
+        "kind": "full",
+        "seconds": 7,
+        "title": "Make the grid work for you",
+        "caption": "Search, filter and group records. Pin, reorder or hide columns to keep the relevant view.",
+        "file": "grouped.webp",
+        "after": "grid-drag-to-hide.webp",
+        "motion": "motion-group.mp4",
+        "motionStart": 1.75,
+        "motionSeconds": 4.0
+      },
+      {
+        "id": "bookmarks",
+        "kind": "full",
+        "seconds": 6,
+        "title": "Keep important records close",
+        "caption": "Bookmark observations across the case, annotate evidence and review it together.",
+        "file": "bookmark-note.webp",
+        "after": "bookmarks.webp"
+      },
+      {
+        "id": "timeline",
+        "kind": "full",
+        "seconds": 7,
+        "title": "Put events in sequence",
+        "caption": "Compare activity across sources on the timeline and jump back to supporting records.",
+        "file": "timeline.webp"
+      },
+      {
+        "id": "source-clock",
+        "kind": "full",
+        "seconds": 7,
+        "title": "Time you can explain",
+        "caption": "Preserve the source timestamp and verify its UTC interpretation and case display zone.",
+        "file": "source-clock.webp"
+      }
+    ]
+  },
+  {
+    "title": "03 / Review & verify",
+    "shots": [
+      {
+        "id": "finding-overview",
+        "kind": "panel",
+        "seconds": 7,
+        "title": "Review, not assume",
+        "caption": "Triage detector output as leads. Check the source evidence before deciding what is confirmed.",
+        "file": "finding-overview.webp",
+        "eyebrow": "FINDINGS",
+        "detail": "Detection is not a conclusion"
+      },
+      {
+        "id": "ioc",
+        "kind": "full",
+        "seconds": 6,
+        "title": "Review indicator matches",
+        "caption": "Compare indicator matches with original case records before making an assessment.",
+        "file": "ioc.webp"
+      },
+      {
+        "id": "checklist",
+        "kind": "full",
+        "seconds": 7,
+        "title": "A repeatable review method",
+        "caption": "A 22-task checklist helps analysts organize artifact reviews and follow-up work.",
+        "file": "checklist-review-queue.webp"
+      },
+      {
+        "id": "checklist-evidence",
+        "kind": "full",
+        "seconds": 7,
+        "title": "Evidence where it matters",
+        "caption": "Navigate related candidate and reviewed records directly from an investigation area.",
+        "file": "checklist-evidence.webp"
+      },
+      {
+        "id": "lineage",
+        "kind": "full",
+        "seconds": 7,
+        "title": "Understand recorded relationships",
+        "caption": "Inspect recorded process relationships and return to the original source row.",
+        "file": "lineage.webp"
+      },
+      {
+        "id": "correlation",
+        "kind": "full",
+        "seconds": 6,
+        "title": "Compare supporting observations",
+        "caption": "Correlate the case evidence while keeping the original records and uncertainty visible.",
+        "file": "correlation.webp"
+      }
+    ]
+  },
+  {
+    "title": "04 / Connect & coordinate",
+    "shots": [
+      {
+        "id": "graph-editor",
+        "kind": "panel",
+        "seconds": 10,
+        "title": "Draw the full picture",
+        "caption": "Build your own investigation diagrams and asset maps with 37 built-in components.",
+        "file": "my-graphs-network.webp",
+        "eyebrow": "MY GRAPHS",
+        "detail": "A visual canvas you control",
+        "after": "graph-source.webp"
+      },
+      {
+        "id": "graph-library",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Bring your own components",
+        "caption": "Import a reusable icon, arrange network zones and customize connections in your case.",
+        "file": "graph-library.webp",
+        "motion": "motion-connect.mp4",
+        "motionStart": 3.25,
+        "motionSeconds": 2.25,
+        "after": "graph-connection.webp"
+      },
+      {
+        "id": "graph-dark",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Save the visual reasoning",
+        "caption": "Keep your layout with the case; export a diagram as PNG or SVG when you need it.",
+        "file": "graph-zone.webp",
+        "after": "network-inventory-export.png",
+        "motion": "motion-zone.mp4",
+        "motionStart": 1.75,
+        "motionSeconds": 2.25
+      },
+      {
+        "id": "tracking",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Track the investigation",
+        "caption": "Record reviewed observations, ownership, actions, priorities and case notes together.",
+        "file": "tracking-editor.webp",
+        "after": "tracking.webp"
+      },
+      {
+        "id": "hypothesis",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Separate fact from hypothesis",
+        "caption": "Document the analyst's assessment and keep evidence references connected to decisions.",
+        "file": "hypothesis.webp"
+      },
+      {
+        "id": "handoff",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Keep the case portable",
+        "caption": "Preserve investigation context, evidence references and review progress for a case handoff.",
+        "file": "handoff.webp",
+        "after": "handoff-library.webp"
+      }
+    ]
+  },
+  {
+    "title": "05 / Prepare & deliver",
+    "shots": [
+      {
+        "id": "report-scope",
+        "kind": "panel",
+        "seconds": 10,
+        "title": "A report, not an alert dump",
+        "caption": "Create a reviewed snapshot of confirmed observations, assessment and scope — with reasons for exclusions.",
+        "file": "report-studio-scope.webp",
+        "eyebrow": "REPORT STUDIO",
+        "detail": "Prepare • Edit • Review • Deliver"
+      },
+      {
+        "id": "report-editor",
+        "kind": "full",
+        "seconds": 10,
+        "title": "Write inside Kogarasu",
+        "caption": "Use the integrated editor for sections, tables, formatting, source citations and page breaks.",
+        "file": "report-studio.webp"
+      },
+      {
+        "id": "report-delivery",
+        "kind": "full",
+        "seconds": 10,
+        "title": "Review before delivery",
+        "caption": "Check the client copy, mask sensitive values and export the saved revision as PDF, HTML, DOCX or ODT.",
+        "file": "report-studio-delivery.webp"
+      },
+      {
+        "id": "report-flow",
+        "kind": "report-flow",
+        "seconds": 10,
+        "title": "From confirmed records to a client narrative",
+        "caption": "Keep raw detector output in the technical case. The report explains facts, scope, impact and next steps."
+      }
+    ]
+  },
+  {
+    "title": "06 / Your workspace",
+    "shots": [
+      {
+        "id": "feature-search",
+        "kind": "full",
+        "seconds": 8,
+        "title": "Find any tool, anytime",
+        "caption": "Use Help to search the feature directory in English or French, and group by workspace or purpose.",
+        "file": "feature-search.webp"
+      },
+      {
+        "id": "workspace",
+        "kind": "full",
+        "seconds": 6,
+        "title": "Make Kogarasu yours",
+        "caption": "Adjust the case layout, choose themes and personalize your analyst workflow.",
+        "file": "workspace.webp"
+      },
+      {
+        "id": "roadmap",
+        "kind": "roadmap",
+        "seconds": 6,
+        "title": "What comes next",
+        "caption": "Planned roadmap: Host stability, collaborative Server, VolWeb memory analysis, then AI assistance."
+      },
+      {
+        "id": "closing",
+        "kind": "outro",
+        "seconds": 10,
+        "title": "Follow the evidence.",
+        "caption": "Kogarasu Host 0.16.3 • Explore the feature directory and open-source project."
+      }
+    ]
+  }
+]
