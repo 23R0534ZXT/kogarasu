@@ -67,13 +67,15 @@ The published image is `linux/amd64`. On Apple Silicon, add `--platform linux/am
 Host serves one local analyst. The loopback binding keeps the interface on that workstation.
 
 ```bash
-docker run --pull always -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins ghcr.io/23r0534zxt/kogarasu:latest
+docker run --pull always -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins ghcr.io/23r0534zxt/kogarasu:latest && echo "Kogarasu is starting at http://localhost:8080"
 ```
 
 Open <http://localhost:8080>. Case folders are under `$HOME/kogarasu-cases`. Docker keeps
 presentation plug-ins in the named volume `kogarasu-plugins`. On Linux, use `sudo docker`
 if your account requires it. On Windows PowerShell, use `"${HOME}/kogarasu-cases:/data/cases"`
-for the case mount. Check the running version and status at <http://localhost:8080/health>.
+for the case mount. On Windows PowerShell 5.1, omit the trailing `&& echo ...`
+(PowerShell 7 supports it). The startup message confirms the container was launched;
+check readiness and the running version at <http://localhost:8080/health>.
 
 ### Try a first case
 
