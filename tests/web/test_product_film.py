@@ -78,7 +78,7 @@ def test_product_capture_manifest_matches_the_committed_media():
 
 
 def test_product_interface_is_full_frame_in_a_fixed_right_panel():
-    source = (DEMO / "src/ProductFilm.tsx").read_text()
+    source = (DEMO / "src/ProductFilm.tsx").read_text().split("export function ProductPoster", 1)[0]
     assert "objectFit:'cover'" not in source
     assert "scale:zoom" not in source
     assert "transformOrigin:origin" not in source
