@@ -11,7 +11,7 @@ COPY src/fireblade/shellbags_host ./
 RUN dotnet publish Shellbags.csproj -c Release -r win-x64 --self-contained false \
         -p:UseAppHost=false -p:RestoreLockedMode=true -o /out/Shellbags
 
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     DOTNET_ROOT=/usr/share/dotnet \
