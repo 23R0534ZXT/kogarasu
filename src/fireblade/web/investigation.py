@@ -8,10 +8,11 @@ from typing import Annotated, Literal
 
 from dissect.evidence.exception import EWFError
 from dissect.target.exceptions import Error as DiskError
-from fastapi import Header, HTTPException, Query, Response
+from fastapi import Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
 from fireblade.core import case_workspace as ws
+from fireblade.core import graph_icons
 from fireblade.core.disk import image_segments
 from fireblade.core.disk_browser import browse, entry_info, image_entry, open_image
 from fireblade.core.timestamps import canonical_time
@@ -26,6 +27,26 @@ from fireblade.web import (
 )
 from fireblade.web.export_templates import selected
 from fireblade.web.service import ServiceError, _case_operation
+
+
+async def graph_component_payload(request: Request):
+    """Bound the upload before JSON parsing, including requests without Content-Length."""
+    limit = 1024 * 1024
+    content_length = request.headers.get("content-length", "")
+    if content_length.isdecimal() and int(content_length) > limit:
+        raise HTTPException(413, "A custom graph component request is limited to 1 MiB.")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise HTTPException(413, "A custom graph component request is limited to 1 MiB.")
+        body.extend(chunk)
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError) as error:
+        raise HTTPException(400, "Invalid custom graph component JSON.") from error
+    if not isinstance(payload, dict) or set(payload) != {"name", "image"}:
+        raise HTTPException(400, "A custom graph component needs a name and an image.")
+    return payload
 
 
 def register(app, library):
@@ -108,6 +129,53 @@ def register(app, library):
     def get_scenario(library, identifier: str):
         return scenario.correlate(library, identifier)
 
+    @app.get(base + "/graph/components")
+    @operation
+    def list_graph_components(library, identifier: str):
+        library.library.read(identifier)
+        return {
+            "components": ws.load(library.library.folder(identifier)).get("graph_components", [])
+        }
+
+    @app.post(base + "/graph/components")
+    @operation
+    def add_graph_component(
+        library, identifier: str, payload: Annotated[dict, Depends(graph_component_payload)]
+    ):
+        library.library.read(identifier)
+        item = {
+            "id": ws.identifier(),
+            "name": ws._text(payload["name"], "Component name", 80),
+            "image": graph_icons.normalize(payload["image"]),
+        }
+
+        def add(data):
+            data.setdefault("graph_components", []).append(item)
+            return item
+
+        return update_workspace(library.library.folder(identifier), add)
+
+    @app.delete(base + "/graph/components/{component_id}")
+    @operation
+    def remove_graph_component(library, identifier: str, component_id: str):
+        library.library.read(identifier)
+
+        def remove(data):
+            components = data.get("graph_components", [])
+            item = next((item for item in components if item["id"] == component_id), None)
+            if item is None:
+                raise HTTPException(404, "This custom component is missing from this case.")
+            if any(
+                node.get("component_id") == component_id
+                for graph in data.get("analyst_graphs", [])
+                for node in graph["nodes"]
+            ):
+                raise HTTPException(409, "A saved graph still uses this custom component.")
+            components.remove(item)
+            return {"deleted": True}
+
+        return update_workspace(library.library.folder(identifier), remove)
+
     @app.get(base + "/graph/diagrams")
     @operation
     def list_diagrams(library, identifier: str):
@@ -116,11 +184,13 @@ def register(app, library):
     @app.post(base + "/graph/diagrams")
     @operation
     def save_diagram(library, identifier: str, payload: dict):
-        fields = ws.diagram_fields(payload)
         key = ws._key(payload) if "id" in payload else ws.identifier()
         folder = library.library.folder(identifier)
 
         def change(data):
+            fields = ws.diagram_fields(
+                payload, {item["id"] for item in data.get("graph_components", [])}
+            )
             diagrams = data.setdefault("analyst_graphs", [])
             previous = next((graph for graph in diagrams if graph["id"] == key), None)
             if payload.get("revision") != (previous or {}).get("revision"):

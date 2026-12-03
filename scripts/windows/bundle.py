@@ -16,6 +16,7 @@ DISTRIBUTIONS = (
     "PySide6-Essentials",
     "shiboken6",
     "openpyxl",
+    "Pillow",
     "et-xmlfile",
     "xlrd",
     "numpy",

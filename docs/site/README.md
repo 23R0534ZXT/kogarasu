@@ -10,4 +10,4 @@ The exporter writes `index.html`, `features.json` and `site-assets/`. Keep the p
 
 The feature directory in Help and on GitHub Pages uses `src/fireblade/web/feature_catalog.py`. It reads the shipped Host menus, workspace controls, dialogs and built-in profile names. Edit `src/fireblade/web/static/feature-guide.json` for alternative names, contextual capabilities and navigation guidance. Local case contents and installed plugins are private to the workstation.
 
-The exporter selects real workspace screenshots from `media/demo/public/`. Font licenses ship alongside the fonts in `site-assets/`.
+The exporter uses the container walkthrough images in `media/demo/public/walkthrough/` and the README’s My graphs capture in `docs/assets/host/`. Font licenses ship alongside the fonts in `site-assets/`.

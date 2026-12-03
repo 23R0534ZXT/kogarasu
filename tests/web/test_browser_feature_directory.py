@@ -75,12 +75,26 @@ def test_public_directory_at_project_prefix_filters_and_reflows(browser, tmp_pat
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             page.goto(f"http://127.0.0.1:{site.server_port}/kogarasu/")
+            gallery = page.get_by_role("group", name="Workspace screenshots")
+            full_size = page.get_by_role("link", name="Open full-size workspace screenshot")
+            for name in ("Process lineage", "Analyses", "My graphs"):
+                choice = gallery.get_by_role("button", name=name, exact=True)
+                choice.click()
+                expect(choice).to_have_attribute("aria-pressed", "true")
+                image = full_size.get_by_role("img")
+                assert image.evaluate(
+                    "async image => { await image.decode(); return image.naturalWidth > 0; }"
+                )
+                assert full_size.get_attribute("href") == image.get_attribute("src")
+            expect(full_size).to_have_attribute("href", "site-assets/my-graphs-network.webp")
             page.get_by_role("link", name="Explore features").click()
             directory = page.get_by_role("region", name="Feature directory")
             search(directory, "signet", "Case bookmarks")
             directory.get_by_label("Group by").select_option("purpose")
             search(directory, "empreinte", "SHA-256")
+            search(directory, "drag to hide", "Hide and restore grid columns")
             page.set_viewport_size({"width": 390, "height": 844})
+            search(directory, "masquer une colonne", "Hide and restore grid columns")
             search(directory, "raccourci", "Keyboard shortcuts")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             images = page.locator("main img")

@@ -45,3 +45,6 @@ dissect.extfs==3.15
 # DuckDB needs pytz to convert a TIMESTAMPTZ: without it every grouping by time
 # fails with "Required module 'pytz' failed to import". MIT, pure Python.
 pytz==2026.6
+
+# Bounded raster decoding for custom investigation diagram components.
+Pillow==13.0.0

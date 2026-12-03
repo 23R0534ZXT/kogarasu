@@ -177,7 +177,7 @@ def test_invalid_styles_preserve_the_graph_and_its_revision(graph_case):
     saved = client.post(url, json=graph).raise_for_status().json()
     changes = {
         "nodes": [
-            {"kind": "printer"},
+            {"kind": "unknown-hardware"},
             {"kind": None},
             {"accent": "orange"},
             {"accent": ["blue"]},

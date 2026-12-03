@@ -7,7 +7,8 @@ const analystGraphs = (() => {
   const stencilGroups = [
     ["Infrastructure", ["workstation","server","router","switch","firewall","cloud","database","storage"]],
     ["People & evidence", ["user","document","generic"]],
-    ["Network areas", ["network","zone"]]
+    ["Network areas", ["network","zone"]],
+    ...additionalDiagramStencils.groups
   ];
   const stencils = {
     workstation:["Workstation","blue",'<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v4m-5 0h10"/>'],
@@ -22,18 +23,36 @@ const analystGraphs = (() => {
     document:["Document","slate",'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h8"/>'],
     generic:["Generic","slate",'<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 12h8m-4-4v8"/>'],
     network:["Network","cyan",'<rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/>'],
+    ...additionalDiagramStencils.stencils,
     zone:["Zone","slate",'<rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="3 3"/><rect x="7" y="7" width="10" height="4" rx="1"/>']
   };
+  stencils.custom=["Imported component","slate",stencils.generic[2]];
   const uuid = () => [...crypto.getRandomValues(new Uint8Array(16))]
     .map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const fresh = () => ({ id:uuid(), name:"", nodes:[], edges:[] });
   const point = () => draft?.nodes.find((node) => node.id === selected);
   const position = (value) => Math.max(0, Math.min(8000, Math.round(value)));
   const kind = node => Object.hasOwn(stencils,node.kind) ? node.kind : "generic";
+  let components=[];
+  const componentById=id=>components.find(item=>item.id===id);
+  const customChoice=id=>"custom:"+id;
+  function choiceInfo(value) {
+    if(value.startsWith("custom:")){
+      const component=componentById(value.slice(7));
+      return component?{kind:"custom",label:component.name,component_id:component.id,accent:"slate"}:null;
+    }
+    return Object.hasOwn(stencils,value)&&value!=="custom"
+      ? {kind:value,label:stencils[value][0],accent:stencils[value][1]}:null;
+  }
+  const componentImage=id=>{
+    const image=componentById(id)?.image;
+    return typeof image==="string"&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)?image:"";
+  };
+  const componentName=node=>kind(node)==="custom"?(componentById(node.component_id)?.name||stencils.custom[0]):stencils[kind(node)][0];
   const accent = node => Object.hasOwn(colours,node.accent) ? node.accent : stencils[kind(node)][1];
   const dimension = node => kind(node) === "zone"
     ? {w:node.width || 420,h:node.height || 250} : {w:width,h:height};
-  const icon = type => '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+stencils[type][2]+'</svg>';
+  const icon = (type,componentId) => type==="custom"&&componentImage(componentId)?'<img src="'+escapeHtml(componentImage(componentId))+'" alt="" draggable="false">':'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+stencils[type][2]+'</svg>';
   let owner = null, saved = [], draft = null, selected = "", dirty = false, epoch = 0, drag = null;
   let zoom = 1, pan = false, snapped = false, linking = "", edgeIndex = -1;
   let past = [], future = [], baseline = "", panDrag = null, portDrag = null;
@@ -207,7 +226,7 @@ const analystGraphs = (() => {
     connectionButton();
     if(!node)return;
     $("diagram-label").value=node.label;
-    $("diagram-kind").value=kind(node);
+    $("diagram-kind").value=kind(node)==="custom"?customChoice(node.component_id):kind(node);
     $("diagram-accent").value=accent(node);
     $("diagram-details").value=node.details||"";
     $("diagram-zone-size").hidden=kind(node)!=="zone";
@@ -228,7 +247,7 @@ const analystGraphs = (() => {
   }
   function nodeMarkup(node) {
     const label=escapeHtml(node.label),type=kind(node),{w,h}=dimension(node);
-    return `<button type="button" class="diagram-node" data-point="${node.id}" data-kind="${type}" aria-label="${label}" title="${label}" style="left:${node.x}px;top:${node.y}px;width:${w}px;height:${h}px;--node-colour:var(--diagram-${accent(node)})"><span class="node-icon">${icon(type)}</span><span class="node-copy"><span class="node-title">${label}</span><span class="node-subtitle">${escapeHtml(node.details||stencils[type][0])}</span>${node.reference?'<span class="node-citation">Source linked</span>':""}</span>${type!=="zone"?'<span class="node-port" aria-hidden="true" title="Drag to connect components"></span>':""}</button>`;
+    return `<button type="button" class="diagram-node" data-point="${node.id}" data-kind="${type}" aria-label="${label}" title="${label}" style="left:${node.x}px;top:${node.y}px;width:${w}px;height:${h}px;--node-colour:var(--diagram-${accent(node)})"><span class="node-icon">${icon(type,node.component_id)}</span><span class="node-copy"><span class="node-title">${label}</span><span class="node-subtitle">${escapeHtml(node.details||componentName(node))}</span>${node.reference?'<span class="node-citation">Source linked</span>':""}</span>${type!=="zone"?'<span class="node-port" aria-hidden="true" title="Drag to connect components"></span>':""}</button>`;
   }
   function render() {
     if(!draft)return;
@@ -246,19 +265,64 @@ const analystGraphs = (() => {
   }
   function renderPalette(query="") {
     const term=query.trim().toLowerCase();
-    $("diagram-stencils").innerHTML=stencilGroups.map(([title,types])=>{
+    const imported=components.filter(item=>item.name.toLowerCase().includes(term));
+    const custom=imported.length?`<section class="diagram-stencil-group"><h4>My components</h4><div class="diagram-stencil-grid">${imported.map(item=>`<div class="diagram-custom-tile"><button type="button" class="diagram-stencil" data-stencil="${customChoice(item.id)}" draggable="true" style="--node-colour:var(--diagram-slate)">${icon("custom",item.id)}<span>${escapeHtml(item.name)}</span></button><button type="button" class="diagram-component-remove" data-remove-component="${item.id}" title="Remove unused component" aria-label="Remove component ${escapeHtml(item.name)}">×</button></div>`).join("")}</div></section>`:"";
+    $("diagram-stencils").innerHTML=custom+stencilGroups.map(([title,types])=>{
       const visible=types.filter(type=>stencils[type][0].toLowerCase().includes(term));
       if(!visible.length)return "";
       return `<section class="diagram-stencil-group"><h4>${title}</h4><div class="diagram-stencil-grid">${visible.map(type=>`<button type="button" class="diagram-stencil" data-stencil="${type}" draggable="true" style="--node-colour:var(--diagram-${stencils[type][1]})">${icon(type)}<span>${stencils[type][0]}</span></button>`).join("")}</div></section>`;
     }).join("");
   }
+  function refreshComponentOptions() {
+    const builtins=Object.entries(stencils).filter(([type])=>type!=="custom")
+      .map(([type,info])=>new Option(info[0],type));
+    const options=components.map(item=>new Option(item.name+" (custom)",customChoice(item.id)));
+    $("diagram-kind").replaceChildren(...builtins,...options);
+    renderPalette($("diagram-component-search").value);
+  }
+  function componentStatus(message,error=false) {
+    const control=$("diagram-component-status");
+    control.textContent=message;control.classList.toggle("is-error",error);
+  }
+  function clearComponentForm() {
+    $("diagram-component-form").reset();
+    $("diagram-component-save").disabled=false;
+    $("diagram-component-import").open=false;
+    componentStatus("");
+  }
   const palette=$("diagram-stencils");
-  renderPalette();
-  $("diagram-kind").replaceChildren(...Object.entries(stencils).map(([type,info])=>new Option(info[0],type)));
+  refreshComponentOptions();
   for(const id of ["diagram-accent","diagram-edge-accent"])$(id).replaceChildren(...Object.keys(colours).map(name=>new Option(name[0].toUpperCase()+name.slice(1),name)));
   $("diagram-wires").querySelector("defs").innerHTML=markers("diagram-arrow");
   $("diagram-component-search").addEventListener("input",event=>renderPalette(event.target.value));
-  function add(type,label,x,y,details="") {
+  $("diagram-component-file").addEventListener("change",event=>{
+    const file=event.target.files[0];
+    if(file&&!$("diagram-component-name").value.trim())$("diagram-component-name").value=file.name.replace(/\.[^.]+$/,"").slice(0,80);
+  });
+  $("diagram-component-form").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const id=owner,token=epoch,file=$("diagram-component-file").files[0];
+    const name=$("diagram-component-name").value.trim();
+    if(!id||!file||!name){componentStatus("Choose an image and enter a component name.",true);return;}
+    $("diagram-component-save").disabled=true;
+    componentStatus("Importing component…");
+    try{
+      const image=await diagramComponentImport.prepare(file);
+      if(epoch!==token||owner!==id)return;
+      const item=await apiPost(`/api/cases/${id}/graph/components`,{name,image});
+      if(epoch!==token||owner!==id)return;
+      components.push(item);
+      clearComponentForm();
+      $("diagram-component-search").value="";
+      refreshComponentOptions();selection();
+      componentStatus(`Added ${item.name} to My components.`);
+    }catch(error){
+      if(epoch===token&&owner===id)componentStatus(error.message,true);
+    }finally{
+      if(epoch===token&&owner===id)$("diagram-component-save").disabled=false;
+    }
+  });
+  function add(type,label,x,y,details="",componentId=null) {
     if(!draft||draft.nodes.length>=250)return;
     remember();
     const index=draft.nodes.length;
@@ -266,11 +330,44 @@ const analystGraphs = (() => {
       x:position(x??(canvas.scrollLeft/zoom+24+(index%3)*224)),
       y:position(y??(canvas.scrollTop/zoom+30+Math.floor(index/3)*98))};
     if(type==="zone")Object.assign(node,{width:420,height:250});
+    if(type==="custom")node.component_id=componentId;
     draft.nodes.push(node);selected=node.id;edgeIndex=-1;connectionMode();changed();render();
   }
+  function addChoice(value,x,y) {
+    const info=choiceInfo(value);
+    if(info)add(info.kind,info.label,x,y,"",info.component_id);
+  }
+  async function removeComponent(button){
+    const id=owner,token=epoch,component=componentById(button.dataset.removeComponent);
+    if(!component||!id)return;
+    const uses=graph=>graph?.nodes.some(node=>node.component_id===component.id);
+    if(uses(draft)||saved.some(uses)){
+      componentStatus("This component is used in a diagram. Remove or replace those nodes first.",true);
+      return;
+    }
+    const hasCustom=snapshot=>uses(JSON.parse(snapshot));
+    const oldEdits=past.some(hasCustom)||future.some(hasCustom);
+    const warning=oldEdits?" Some undo/redo steps that used it will also be removed.":"";
+    if(!window.confirm(`Remove “${component.name}” from this case's component library?${warning}`))return;
+    button.disabled=true;panel.inert=true;
+    try{
+      await api(`/api/cases/${id}/graph/components/${component.id}`,{method:"DELETE"});
+      if(epoch!==token||owner!==id)return;
+      components=components.filter(item=>item.id!==component.id);
+      past=past.filter(item=>!hasCustom(item));future=future.filter(item=>!hasCustom(item));updateHistory();
+      refreshComponentOptions();selection();
+      componentStatus(`Removed ${component.name}.`);
+    }catch(error){
+      if(epoch===token&&owner===id)componentStatus(error.message,true);
+    }finally{
+      if(epoch===token&&owner===id){button.disabled=false;panel.inert=false;}
+    }
+  }
   palette.addEventListener("click",event=>{
+    const remove=event.target.closest("[data-remove-component]");
+    if(remove){removeComponent(remove);return;}
     const type=event.target.closest("[data-stencil]")?.dataset.stencil;
-    if(type)add(type,stencils[type][0]);
+    if(type)addChoice(type);
   });
   palette.addEventListener("dragstart",event=>{
     const type=event.target.closest("[data-stencil]")?.dataset.stencil;
@@ -281,10 +378,10 @@ const analystGraphs = (() => {
   });
   canvas.addEventListener("drop",event=>{
     const type=event.dataTransfer.getData("application/x-kogarasu-diagram");
-    if(!Object.hasOwn(stencils,type))return;
+    if(!choiceInfo(type))return;
     event.preventDefault();
     const box=stage.getBoundingClientRect();
-    add(type,stencils[type][0],(event.clientX-box.x)/zoom-40,(event.clientY-box.y)/zoom-20);
+    addChoice(type,(event.clientX-box.x)/zoom-40,(event.clientY-box.y)/zoom-20);
   });
   function template(type) {
     if(!draft)return;
@@ -346,17 +443,38 @@ const analystGraphs = (() => {
     if(!force&&owner===id&&draft){selection();draw();return;}
     const token=++epoch;owner=id;panel.inert=true;status("Reading saved graphs…");
     try {
-      const response=await api(`/api/cases/${id}/graph/diagrams`);
+      const [response,library]=await Promise.all([
+        api(`/api/cases/${id}/graph/diagrams`),api(`/api/cases/${id}/graph/components`)
+      ]);
       if(epoch!==token||state.openCase?.id!==id)return;
-      saved=response.graphs;
+      saved=response.graphs;components=library.components;
+      clearComponentForm();refreshComponentOptions();
       use(saved.find(item=>item.id===draft?.id)||saved[0]);
     } catch(error) {
       if(epoch===token){status(error.message);say(error.message,true);}
     } finally {if(epoch===token)panel.inert=false;}
   }
   function reset() {
-    epoch++;owner=null;saved=[];draft=drag=null;selected="";dirty=false;panel.inert=false;
-    past=[];future=[];connectionMode();clearPortDrag();$("diagram-nodes").replaceChildren();$("diagram-zones").replaceChildren();$("diagram-wires").querySelector("g").replaceChildren();
+    epoch++;owner=null;saved=[];components=[];draft=drag=null;
+    selected="";dirty=false;panel.inert=false;edgeIndex=-1;
+    past=[];future=[];baseline="";updateHistory();
+    clearComponentForm();$("diagram-component-search").value="";
+    refreshComponentOptions();
+    $("diagram-picker").replaceChildren(new Option("New diagram",""));
+    for(const id of ["diagram-name","diagram-new-label","diagram-label","diagram-details"])$(id).value="";
+    $("diagram-inspector").hidden=true;
+    $("diagram-selection-title").textContent="No selection";
+    $("diagram-source-hint").textContent="";
+    $("diagram-source").hidden=true;
+    $("diagram-target").replaceChildren();
+    configureEdge(null);connectionMode();clearPortDrag();
+    $("diagram-nodes").replaceChildren();$("diagram-zones").replaceChildren();
+    $("diagram-wires").querySelector("g").replaceChildren();
+    $("diagram-links").querySelector("ul").replaceChildren();$("diagram-links").hidden=true;
+    $("diagram-count").textContent="";
+    $("diagram-overview-map").replaceChildren();$("diagram-overview").hidden=true;
+    $("diagram-empty").hidden=false;status("");
+    stage.style.width="";stage.style.height="";setZoom(1,false);canvas.scrollTo(0,0);
   }
   function switchTo(item) {
     if(dirty&&!window.confirm("Discard unsaved changes to this graph?")){refreshPicker();return;}
@@ -393,12 +511,16 @@ const analystGraphs = (() => {
     const node=point();if(!node)return;
     remember();Object.assign(node,values);
     if(kind(node)!=="zone"){delete node.width;delete node.height;}
+    if(kind(node)!=="custom")delete node.component_id;
     changed();render();
   }
   $("diagram-edit").addEventListener("submit",event=>{
     event.preventDefault();const label=$("diagram-label").value.trim();if(label)editNode({label});
   });
-  $("diagram-kind").addEventListener("change",event=>editNode({kind:event.target.value}));
+  $("diagram-kind").addEventListener("change",event=>{
+    const info=choiceInfo(event.target.value);
+    if(info)editNode({kind:info.kind,accent:info.accent,component_id:info.component_id});
+  });
   $("diagram-accent").addEventListener("change",event=>editNode({accent:event.target.value}));
   $("diagram-details").addEventListener("change",event=>editNode({details:event.target.value.trim()}));
   for(const [id,key,min,max] of [["diagram-zone-width","width",160,2200],["diagram-zone-height","height",100,1800]]) {
@@ -609,9 +731,9 @@ const analystGraphs = (() => {
       const zone=type==="zone",number=legendNumbers.get(node.id);
       const shortened=node.label.length>(zone?70:23)?node.label.slice(0,zone?67:20)+"…":node.label;
       const label=xmlText((number?`#${number} `:"")+shortened);
-      const detail=node.details||stencils[type][0];
+      const detail=node.details||componentName(node);
       const details=xmlText(detail.length>(zone?80:23)?detail.slice(0,zone?77:20)+"…":detail);
-      return `<g transform="translate(${node.x} ${node.y+headingHeight})"><title>${xmlText(node.label)}</title><desc>${xmlText(node.details||"")}</desc><rect width="${w}" height="${h}" rx="8" fill="${zone?colour:"#fff"}" fill-opacity="${zone?.08:1}" stroke="${colour}" ${zone?'stroke-dasharray="7 4"':""}/><g transform="translate(10 11)" color="${colour}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${stencils[type][2]}</svg></g><text x="44" y="24" font-size="12" font-weight="700" fill="#263647">${label}</text><text x="44" y="42" font-size="10" fill="#526577">${details}</text>${node.reference?'<text x="44" y="56" font-size="9" fill="#2589ce">Source linked</text>':""}</g>`;
+      return `<g transform="translate(${node.x} ${node.y+headingHeight})"><title>${xmlText(node.label)}</title><desc>${xmlText(node.details||"")}</desc><rect width="${w}" height="${h}" rx="8" fill="${zone?colour:"#fff"}" fill-opacity="${zone?.08:1}" stroke="${colour}" ${zone?'stroke-dasharray="7 4"':""}/><g transform="translate(10 11)" color="${colour}">${type==="custom"&&componentImage(node.component_id)?`<image width="26" height="26" href="${escapeHtml(componentImage(node.component_id))}" preserveAspectRatio="xMidYMid meet"/>`:`<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${stencils[type][2]}</svg>`}</g><text x="44" y="24" font-size="12" font-weight="700" fill="#263647">${label}</text><text x="44" y="42" font-size="10" fill="#526577">${details}</text>${node.reference?'<text x="44" y="56" font-size="9" fill="#2589ce">Source linked</text>':""}</g>`;
     }
     const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="Arial,sans-serif"><defs>${markers("export-arrow")}</defs><rect width="100%" height="100%" fill="#ffffff"/><title>${xmlText(draft.name||"Untitled diagram")}</title>${heading}${draft.nodes.filter(n=>kind(n)==="zone").map(drawNode).join("")}<g transform="translate(0 ${headingHeight})">${wires("export-arrow",false)}</g>${draft.nodes.filter(n=>kind(n)!=="zone").map(drawNode).join("")}${key}${entries}</svg>`;
     return {svg,w,h};

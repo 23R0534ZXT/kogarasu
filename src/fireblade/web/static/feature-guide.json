@@ -175,6 +175,20 @@
       "action": "analyses"
     },
     {
+      "name": "Hide and restore grid columns",
+      "workspace": "Analyses",
+      "where": "Analyses › drag a data-column header to the top of the window, or use its column menu",
+      "description": "Hide a data column by dropping its header on the top strip. Use Hidden columns to restore it.",
+      "aliases": [
+        "drag to hide",
+        "restore a column",
+        "hidden columns",
+        "masquer une colonne",
+        "réafficher une colonne"
+      ],
+      "action": "analyses"
+    },
+    {
       "name": "Group by",
       "workspace": "Analyses",
       "where": "Analysis menu › Group by",
@@ -315,7 +329,7 @@
       "name": "My graphs",
       "workspace": "Findings",
       "where": "Findings › Attack graph › Graph scope › My graphs",
-      "description": "Build and save network topologies and investigation diagrams with typed components, movable zones, styled connections, templates, zoom, undo and redo, source-row links, and SVG or PNG export.",
+      "description": "Build and save network topologies and investigation diagrams with a library of network symbols, reusable imported components, movable zones, styled connections, templates, zoom, undo and redo, source-row links, and SVG or PNG export.",
       "aliases": [
         "custom graph",
         "named graphs",
@@ -334,6 +348,27 @@
         "network diagram",
         "network topology",
         "network stencil",
+        "import component",
+        "custom icon",
+        "composant personnalisé",
+        "importer une icône",
+        "bibliothèque de symboles",
+        "laptop",
+        "access point",
+        "vpn",
+        "load balancer",
+        "répartiteur de charge",
+        "proxy",
+        "virtual machine",
+        "machine virtuelle",
+        "container",
+        "conteneur",
+        "dns",
+        "certificate",
+        "certificat",
+        "endpoint",
+        "printer",
+        "imprimante",
         "export svg",
         "export png"
       ],

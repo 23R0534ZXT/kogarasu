@@ -7,6 +7,15 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.16.3] — 2026-12-03
+
+- Draw network and investigation diagrams with 37 built-in components, editable zones, labelled connections, source-row links and SVG or PNG export.
+- Import a named PNG, JPEG, WebP or simple SVG icon for reuse within a case. Portable cases carry the icon library. Remove a custom component once its placements have been removed or replaced in saved diagrams and the current draft.
+- Keep an unsaved diagram and its undo history when reorganizing evidence. Case changes, archive and erase actions check for an open graph draft before proceeding.
+- Hide a data column by dropping its header at the top of Analyses. Restore it from **Hidden columns** or use **Hide column** in the header menu.
+- Work through 22 artifact reviews with follow-up flags, search, filters and **Save and next**. Related evidence areas link a review to a finding or candidate and its source row.
+- Explore the new workflows in the README screenshots and the **My graphs** gallery on the project site. The 0.16.2 investigation walkthrough remains available.
+
 ## [0.16.2] — 2026-12-02
 
 - Review case-wide bookmarks in Analyses, edit notes beside row tags, and create an indicator from a cell with its evidence reference. Move, resize and pin columns. Empty-column detection follows the active filter and group.
@@ -490,7 +499,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.3...HEAD
+[0.16.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.6...v0.16.1
 [0.15.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.5...v0.15.6

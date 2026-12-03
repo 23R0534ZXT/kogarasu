@@ -8,7 +8,7 @@ from pathlib import Path
 from fireblade.core.models import View
 
 
-def write_json(path, payload):
+def write_json(path, payload, *, max_bytes=None):
     path = Path(path)
     temporary = None
     try:
@@ -17,6 +17,8 @@ def write_json(path, payload):
         ) as out:
             temporary = Path(out.name)
             json.dump(payload, out, ensure_ascii=False, indent=2)
+        if max_bytes is not None and temporary.stat().st_size > max_bytes:
+            raise ValueError(f"{path.name} is limited to {max_bytes:,} bytes.")
         os.replace(temporary, path)
     finally:
         if temporary:

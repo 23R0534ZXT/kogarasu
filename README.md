@@ -1,6 +1,6 @@
 # [![Kogarasu Host 0.16.2 · The morning inventory run · Watch the case walkthrough](docs/assets/host/kogarasu-video-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.16.2](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.2)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.16.3](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.3)
 
 [![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
 [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
@@ -15,11 +15,31 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 [Quick start](#quick-start) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
 
+## Network diagrams and artifact reviews in 0.16.3
+
+In **Findings → Attack graph**, choose **My graphs** from **Graph scope**. Start with **Network topology** or a blank canvas. Place components inside network zones, label the connections and attach an analysis row to the component it documents. Use **Import component** to name your own icon and reuse it across diagrams in the same case. Save the diagram with the case or export an SVG or PNG for a report.
+
+[![A segmented training network in My graphs, with a custom Team appliance symbol connected to its gateway](docs/assets/host/my-graphs-network.webp)](docs/assets/host/my-graphs-network.webp)
+
+The training diagram links a gateway to a custom appliance and a core switch to a laptop, workstation, application server and data store. [Open the exported network diagram (PNG)](docs/assets/host/network-inventory-export.png)
+
+<details>
+<summary>View the same saved diagram in the dark theme</summary>
+
+[![The segmented network in the dark theme, with the selected Team appliance and its component properties](docs/assets/host/my-graphs-network-dark.webp)](docs/assets/host/my-graphs-network-dark.webp)
+
+</details>
+
+| Hide a grid column | Resume an artifact review |
+| --- | --- |
+| Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open **Actions & tracking → Actions → Artifact investigation checklist**. Filter the 22 reviews by platform, status or follow-up, then use **Next review** and **Save and next** to record progress. |
+| [![Dragging the Collector column to the hide target above a synthetic process inventory](docs/assets/host/grid-drag-to-hide.webp)](docs/assets/host/grid-drag-to-hide.webp) | [![Synthetic case checklist showing flagged artifact reviews, status counts and related evidence areas](docs/assets/host/checklist-review-queue.webp)](docs/assets/host/checklist-review-queue.webp) |
+
 ## Workflow preview
 
 Open an Execution checklist candidate on `LAB-07`, trace `inventory.exe` to its recorded parent and write the finding into a client report. Use both synthetic source files to try the case.
 
-[Watch the 93-second walkthrough](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the MP4](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4) · [Workstation records](media/demo/fixtures/inventory.csv) · [Shift notes](media/demo/fixtures/shift-notes.txt)
+[Watch the 93-second 0.16.2 walkthrough](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the MP4](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4) · [Workstation records](media/demo/fixtures/inventory.csv) · [Shift notes](media/demo/fixtures/shift-notes.txt)
 
 [![The 0.16.2 walkthrough follows shift notes, an Execution checklist candidate, a bookmark, the source clock, a graph and a client report](docs/assets/host/kogarasu-workflow-preview.gif)](https://23r0534zxt.github.io/kogarasu/demo/)
 
@@ -291,7 +311,7 @@ check makes an outbound request. Disable it with `FIREBLADE_UPDATE_CHECK=off`.
 
 ## Qualification and scope
 
-The [0.16.2 qualification record](docs/validation/reports/0.16.2.md) describes the release tests and the defensive review.
+The [0.16.3 qualification record](docs/validation/reports/0.16.3.md) covers the diagram editor, grid and artifact review queue. The [0.16.2 record](docs/validation/reports/0.16.2.md) documents the previous release and its defensive review.
 
 The [0.15.0 GUI qualification report](docs/validation/reports/20261127-host-0150/README.md) records the browser workflows exercised before the 0.15.1 rename.
 

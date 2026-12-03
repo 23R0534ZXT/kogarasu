@@ -364,6 +364,18 @@
             <section class="diagram-library" aria-label="Diagram components">
               <header><h3>Components</h3><p>Click or drag onto the canvas</p></header>
               <input type="search" id="diagram-component-search" placeholder="Find a component" aria-label="Find a component">
+              <details id="diagram-component-import" class="diagram-custom-intake">
+                <summary>Import component</summary>
+                <form id="diagram-component-form">
+                  <label for="diagram-component-name">Component name</label>
+                  <input type="text" id="diagram-component-name" maxlength="80" placeholder="e.g. Security appliance">
+                  <label for="diagram-component-file">Component image</label>
+                  <input type="file" id="diagram-component-file" accept=".svg,.png,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/jpeg,image/webp">
+                  <p class="note">SVG, PNG, JPEG or WebP · up to 192 KiB</p>
+                  <button type="submit" class="btn diagram-primary" id="diagram-component-save">Save component</button>
+                </form>
+              </details>
+              <p id="diagram-component-status" role="status"></p>
               <div class="diagram-templates">
                 <h3>Start from a template</h3>
                 <button type="button" id="diagram-network-template" class="diagram-template" aria-label="Network topology template">
@@ -2824,6 +2836,8 @@
 <script src="static/feature-directory.js"></script>
 <script src="static/graph-correlations.js"></script>
 <script src="static/case-information.js"></script>
+<script src="static/diagram-stencils.js"></script>
+<script src="static/diagram-component-import.js"></script>
 <script src="static/analyst-graphs.js"></script>
 <script src="static/process-lineage.js"></script>
 <script src="static/alert-evidence.js"></script>

@@ -1,3 +1,23 @@
+# Kogarasu 0.16.3 — Network diagrams, grid columns and artifact reviews
+
+## Diagram a case network
+
+Open **Findings → Attack graph**, set **Graph scope** to **My graphs**, and start with a blank canvas, **Network topology** or **Investigation flow**. The palette contains 37 built-in components. Place workstations, network equipment and storage inside movable zones. Drag between component ports to connect them, then set the label, route, direction and colour of the connection. Attach a selected analysis row to a component to keep the source available from the saved diagram.
+
+Choose **Import component** to add a named icon to the case library. The editor accepts PNG, JPEG, WebP and simple SVG files up to 192 KiB. Each placement can have its own label, details, colour and source row. The library travels with a portable case. Replace or remove a symbol’s placements in the draft and saved diagrams before removing it from the library.
+
+Use the overview to navigate a large drawing and **Fit diagram** to bring it back into view. Undo and redo layout edits, reopen a saved graph with the case, or export the diagram as SVG or PNG. Changing cases, archiving or erasing an open case gives you a chance to keep an unsaved graph. [View the editor](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/assets/host/my-graphs-network.webp) · [Open the exported diagram](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/assets/host/network-inventory-export.png)
+
+## Adjust the analysis grid
+
+Drag a data-column header to the strip at the top of the window. It shows the name of the column that will be hidden. Press Escape to cancel or drop the header to hide it. The column’s menu offers **Hide column** for keyboard use. **Hidden columns** restores it to the grid. [View the drop target](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/assets/host/grid-drag-to-hide.webp)
+
+## Work through an artifact review queue
+
+The checklist in **Actions & tracking → Actions** now covers 22 review tasks, including BAM/DAM, Shellbags, SRUM, PowerShell and Linux package and audit records. Search the tasks and notes, or filter by platform, status or follow-up. **Next review** starts with flagged work and then work in progress. **Save and next** records the current review and advances to the next matching task.
+
+**Related evidence areas** opens the case records relevant to a task. Within an area, filter the loaded results by record type or search for a source, title or reason. Open the source line to check it, then record your conclusion in the checklist. Existing cases retain their review notes and statuses. [View the review queue](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/assets/host/checklist-review-queue.webp) · [Qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/validation/reports/0.16.3.md)
+
 # Kogarasu 0.16.2 — Case review and evidence handoff
 
 Open **Help** to find a feature by its name, a synonym or a task in English or French. From the same menu, view available commands and assign your own keyboard shortcuts. The public catalog groups features by workspace or purpose. [Explore Kogarasu](https://23r0534zxt.github.io/kogarasu/) · [Watch the walkthrough](https://23r0534zxt.github.io/kogarasu/demo/)

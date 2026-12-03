@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
 
+from fireblade.core import graph_icons
 from fireblade.core.layout import write_json
 
 FORMAT = "fireblade-workspace"
@@ -66,6 +67,31 @@ DIAGRAM_KINDS = (
     "document",
     "network",
     "zone",
+    "laptop",
+    "mobile",
+    "access-point",
+    "vpn",
+    "load-balancer",
+    "proxy",
+    "endpoint",
+    "identity",
+    "mail",
+    "printer",
+    "sensor",
+    "virtual-machine",
+    "container",
+    "internet",
+    "subnet",
+    "dns",
+    "certificate",
+    "file",
+    "log",
+    "alert",
+    "process",
+    "disk",
+    "application",
+    "repository",
+    "custom",
 )
 DIAGRAM_ACCENTS = ("slate", "blue", "cyan", "green", "amber", "red", "purple")
 DIAGRAM_ROUTES = ("straight", "orthogonal", "curved")
@@ -169,10 +195,42 @@ def hypothesis_fields(payload):
     }
 
 
-def _diagram_node_style(node):
+def _diagram_component_ids(components):
+    if not isinstance(components, list) or len(components) > graph_icons.MAX_COMPONENTS:
+        raise ValueError("A case can have up to 64 custom graph components.")
+    ids, names = set(), set()
+    total = 0
+    for item in components:
+        if not isinstance(item, dict) or set(item) != {"id", "name", "image"}:
+            raise ValueError("Invalid custom graph component.")
+        key = _key(item)
+        if key in ids:
+            raise ValueError("Duplicate custom graph component identifier.")
+        ids.add(key)
+        name = _text(item["name"], "Component name", 80)
+        if name != item["name"]:
+            raise ValueError("Invalid custom graph component name.")
+        if name.casefold() in names:
+            raise ValueError("A custom component already uses this name. Choose a different name.")
+        names.add(name.casefold())
+        graph_icons.validate_stored(item["image"])
+        total += len(item["image"])
+        if total > graph_icons.MAX_LIBRARY_BYTES:
+            raise ValueError("Custom graph component images in a case are limited to 2 MiB.")
+    return ids
+
+
+def _diagram_node_style(node, component_ids):
     style = {}
     if "kind" in node:
         style["kind"] = _choice(node["kind"], "Node kind", DIAGRAM_KINDS)
+    if style.get("kind") == "custom":
+        key = _key({"id": node.get("component_id")})
+        if key not in component_ids:
+            raise ValueError("This custom component is missing from this case.")
+        style["component_id"] = key
+    elif "component_id" in node:
+        raise ValueError("Only a custom node can reference a custom component.")
     if "accent" in node:
         style["accent"] = _choice(node["accent"], "Node accent", DIAGRAM_ACCENTS)
     if "details" in node:
@@ -189,7 +247,7 @@ def _diagram_node_style(node):
     return style
 
 
-def diagram_fields(payload):
+def diagram_fields(payload, component_ids=()):
     """Normalize an authored diagram; references point to original rows across case layouts."""
     name = _text(payload.get("name"), "Graph name", 120)
     nodes, edges = payload.get("nodes"), payload.get("edges")
@@ -224,7 +282,7 @@ def diagram_fields(payload):
             }
             if reference.get("unavailable") is True:
                 point["reference"]["unavailable"] = True
-        point.update(_diagram_node_style(node))
+        point.update(_diagram_node_style(node, component_ids))
         points.append(point)
     for edge in edges:
         if not isinstance(edge, dict):
@@ -365,6 +423,7 @@ def validate(data):
         _date(hypothesis.get("updated"), "Hypothesis updated")
         hypothesis_fields(hypothesis)
 
+    component_ids = _diagram_component_ids(data.get("graph_components", []))
     diagrams = data.get("analyst_graphs", [])
     if not isinstance(diagrams, list) or len(diagrams) > 100:
         raise ValueError("A case can have up to 100 analyst graphs.")
@@ -374,7 +433,7 @@ def validate(data):
             raise ValueError("Invalid analyst graph identifier.")
         graph_ids.add(diagram["id"])
         _key({"id": diagram.get("revision")})
-        diagram_fields(diagram)
+        diagram_fields(diagram, component_ids)
 
     marks = data.get("row_marks", {})
     if not isinstance(marks, dict):
@@ -551,7 +610,7 @@ def save(folder, data, expected_revision=None):
     data["revision"] = identifier()
     data["updated"] = stamp()
     validate(data)
-    write_json(path_of(folder), data)
+    write_json(path_of(folder), data, max_bytes=MAX_BYTES)
     return data
 
 

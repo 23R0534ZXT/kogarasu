@@ -158,3 +158,19 @@
 @media (max-height:550px) {
   .diagram-scroll { overscroll-behavior-y:auto; }
 }
+.diagram-custom-intake { margin:0 0 8px; border:1px solid var(--border); border-radius:6px; background:var(--base); }
+.diagram-custom-intake summary { padding:7px 8px; cursor:pointer; font-weight:650; color:var(--diagram-blue); }
+.diagram-custom-intake form { padding:0 8px 8px; display:flex; flex-direction:column; gap:4px; }
+.diagram-custom-intake input { width:100%; box-sizing:border-box; font:inherit; }
+.diagram-custom-intake label { font-size:11px; font-weight:650; }
+.diagram-custom-intake p { margin:1px 0; font-size:10px; color:var(--muted); }
+#diagram-component-status { margin:0 0 8px; font-size:10px; line-height:1.4; color:var(--muted); overflow-wrap:anywhere; }
+#diagram-component-status:empty { display:none; }
+#diagram-component-status.is-error { color:var(--diagram-red); }
+.diagram-stencil img { width:25px; height:25px; object-fit:contain; }
+.node-icon img { width:29px; height:29px; object-fit:contain; }
+.diagram-stencil span { overflow-wrap:anywhere; }
+.diagram-custom-tile { position:relative; min-width:0; }
+.diagram-custom-tile .diagram-stencil { width:100%; }
+.diagram-component-remove { position:absolute; top:2px; right:2px; border:0; border-radius:3px; background:var(--base); color:var(--muted); cursor:pointer; font:inherit; font-size:14px; line-height:16px; padding:0 4px; }
+.diagram-component-remove:hover,.diagram-component-remove:focus-visible { color:var(--diagram-red); outline:1px solid var(--diagram-red); }

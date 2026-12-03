@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from fireblade.web.feature_catalog import STATIC, catalogue  # noqa: E402
 
 SITE = ROOT / "docs" / "site"
-SCREENSHOTS = ROOT / "media" / "demo" / "public"
+SCREENSHOTS = ROOT / "media" / "demo" / "public" / "walkthrough"
 
 
 def export(destination: Path):
@@ -28,11 +28,13 @@ def export(destination: Path):
     for font in sorted((SITE / "fonts").iterdir()):
         copyfile(font, assets / font.name)
     for source, output in (
-        ("guide-timeline.png", "timeline.png"),
-        ("guide-process-lineage.png", "lineage.png"),
-        ("grid.png", "analyses.png"),
+        ("timeline.webp", "timeline.webp"),
+        ("lineage.webp", "lineage.webp"),
+        ("bookmark-before.webp", "analyses.webp"),
     ):
         copyfile(SCREENSHOTS / source, assets / output)
+    graph = ROOT / "docs" / "assets" / "host" / "my-graphs-network.webp"
+    copyfile(graph, assets / graph.name)
     data = catalogue()
     (destination / "features.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
