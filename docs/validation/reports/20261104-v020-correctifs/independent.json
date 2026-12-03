@@ -117,7 +117,7 @@
         "priority": "P1",
         "results": [
           {
-            "source": "/workspace/scratch/fireblade-disks/ext4.bin",
+            "source": "validation-work/fireblade-disks/ext4.bin",
             "root_entries": [
               [
                 "lost+found",
@@ -131,7 +131,7 @@
             "source_unchanged": true
           },
           {
-            "source": "/workspace/scratch/fireblade-disks/ntfs.bin",
+            "source": "validation-work/fireblade-disks/ntfs.bin",
             "root_entries": [
               [
                 "$AttrDef",
@@ -160,7 +160,7 @@
             "source_unchanged": true
           },
           {
-            "source": "/workspace/scratch/fireblade-disks/image.E01",
+            "source": "validation-work/fireblade-disks/image.E01",
             "status": "passed",
             "scope": "container decoding only; fixture has no filesystem"
           }

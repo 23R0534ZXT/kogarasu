@@ -1,6 +1,7 @@
 import hashlib
 import threading
 import time
+from pathlib import Path
 
 import duckdb
 import pytest
@@ -241,3 +242,22 @@ def test_native_csv_scan_can_be_cancelled_and_retried(tmp_path, source):
             thread.join(10)
         if not thread.is_alive():
             case.close()
+
+
+def test_header_only_import_checks_source_without_loading_the_whole_file(tmp_path, monkeypatch):
+    source = tmp_path / "header-only.csv"
+    source.write_bytes(b"Event,Time\n")
+    read_bytes = Path.read_bytes
+
+    def guarded_read(path):
+        assert path != source, "source must be inspected with a bounded stream"
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read)
+    case = Case(tmp_path / "header-only.timeline", memory_mb=256)
+    try:
+        result = case.import_csv(source)
+        assert result["rows"] == 0
+        assert result["headers"] == ["Event", "Time"]
+    finally:
+        case.close()

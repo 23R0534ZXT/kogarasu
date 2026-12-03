@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import io
+import json
 import subprocess
 import zipfile
 from pathlib import Path
@@ -60,7 +61,7 @@ def test_published_handoffs_and_bench_scripts_keep_workstation_settings_local():
         root / "docs/development/PASSATION.md",
         root / "docs/archive/host/HANDOFF-HOST.md",
         root / "docs/archive/host/HANDOFF-CASES.md",
-        *sorted((root / "bench").glob("*")),
+        *sorted((root / "docs/archive/measurements/benchmark-0.4.0").glob("*")),
     ]
     profile = re.compile(r"(?i)\b[A-Z]:[/\\]+users[/\\]+[A-Z0-9._-]+[/\\]+")
     address = re.compile(r"\b(?:10\.\d+|192\.168|172\.(?:1[6-9]|2[0-9]|3[01]))\.\d+\.\d+\b")
@@ -70,5 +71,60 @@ def test_published_handoffs_and_bench_scripts_keep_workstation_settings_local():
             assert not profile.search(value), path.name
             if path.suffix == ".md":
                 assert not address.search(value), path.name
-    shell = (root / "bench/run_tle_all.sh").read_text()
-    assert not re.search(r"^HOST=[\w.-]+@[\w.-]+", shell, re.MULTILINE)
+    archived = root / "docs/archive/measurements/benchmark-0.4.0"
+    records = [
+        json.loads(line)
+        for line in (archived / "tle-results.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert [record["rows"] for record in records] == [1_000_000, 4_000_000, 16_000_000, 32_000_000]
+    assert all(record["limit_seconds"] > 0 for record in records)
+
+
+def test_browser_fixture_provenance_matches_the_build_manifest():
+    root = Path(__file__).resolve().parents[1]
+    assert (root / "config/forensic-browser-qa-fixtures.json").read_bytes() == (
+        root / "tests/fixtures/browser-artifacts/SOURCES.json"
+    ).read_bytes()
+
+
+def test_local_evidence_and_developer_inputs_are_excluded_from_git_and_docker():
+    root = Path(__file__).resolve().parents[1]
+    local_paths = [
+        "cases/client-case/source.csv",
+        "plugins/private-profile.json",
+        ".env",
+        ".env.local",
+        ".agents/skills/local/SKILL.md",
+        "media/demo/node_modules/local/file.js",
+        ".ruff_cache/check",
+        "artifacts/validation.json",
+    ]
+    git = ["git", "-C", str(root), "check-ignore", "--no-index"]
+    for path in local_paths:
+        result = subprocess.run([*git, "--quiet", path], check=False)
+        assert result.returncode == 0, path
+
+    docker_ignore = set((root / ".dockerignore").read_text().splitlines())
+    assert {"cases", "plugins", ".env", ".env.*", ".agents", "artifacts"} <= docker_ignore
+
+
+def test_frozen_desktop_workflow_retains_qualification_without_publication_permissions():
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.load(
+        (root / ".github/workflows/windows.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    assert set(workflow["on"]) == {"workflow_dispatch"}
+    assert "publish_release" not in workflow["on"]["workflow_dispatch"]["inputs"]
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "publish" not in workflow["jobs"]
+    assert {"quality", "tests", "qualification", "visual", "native_storage"} <= set(
+        workflow["jobs"]
+    )
+    assert all(
+        job.get("permissions", {}).get("contents", "read") == "read"
+        for job in workflow["jobs"].values()
+    )
+    assert not (root / ".github/workflows/publish-qualified.yml").exists()

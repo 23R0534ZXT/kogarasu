@@ -952,21 +952,15 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="A case package carries the .fireblade extension."
             )
-        staging = Path(tempfile.mkdtemp(prefix="fireblade-import-"))
-        target = staging / name
-        with target.open("wb") as stream:
-            while chunk := file.file.read(1024 * 1024):
-                stream.write(chunk)
         try:
-            return library.import_package(target)
+            with tempfile.TemporaryDirectory(prefix="fireblade-import-") as staging:
+                target = Path(staging) / name
+                with target.open("wb") as stream:
+                    while chunk := file.file.read(1024 * 1024):
+                        stream.write(chunk)
+                return library.import_package(target)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
-        finally:
-            try:
-                target.unlink(missing_ok=True)
-                staging.rmdir()
-            except OSError:
-                pass
 
     @app.post("/api/cases/{identifier}/report")
     def report(identifier: str, payload: dict):
@@ -1541,8 +1535,10 @@ def create_app(
 
     @app.post("/api/global-rules/import")
     def import_global_rules(file: UploadFile = File(...)):
+        from fireblade.core.rule_store import MAX_BYTES
+
         try:
-            return library.import_global_rules(file.file.read())
+            return library.import_global_rules(file.file.read(MAX_BYTES + 1))
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1631,7 +1627,7 @@ def create_app(
     @app.post("/api/cases/{identifier}/ioc-list")
     def ioc_list(identifier: str, file: UploadFile = File(...)):
         """The desktop's "Import TXT / CSV / TSV": the list is read and put in the box, nothing is hunted yet."""
-        raw = file.file.read()
+        raw = file.file.read(8 * 1024 * 1024 + 1)
         if len(raw) > 8 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Indicator lists are limited to 8 MiB.")
         text = None
@@ -1661,7 +1657,7 @@ def create_app(
         live: str = Form(""),
     ):
         """A TXT, CSV or TSV list read as the desktop reads it: encoding, then format."""
-        raw = file.file.read()
+        raw = file.file.read(8 * 1024 * 1024 + 1)
         if len(raw) > 8 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="Indicator lists are limited to 8 MiB.")
         text = None

@@ -1885,7 +1885,7 @@ Fireblade stays at **its budget** (1.1 GB measured, 2.2 GB when set to 8 GB) and
 changing behaviour, which is the subject of this version.
 
 The detail, the method, the raw numbers and the limits of the comparison are in
-`docs/development/BENCHMARK-0.4.0.md`; the measurement scripts are in `bench/`.
+`docs/development/BENCHMARK-0.4.0.md`; the historical results are in `docs/archive/measurements/benchmark-0.4.0/`. The old workstation-specific scripts remain in the source history.
 
 ## Verification gate
 

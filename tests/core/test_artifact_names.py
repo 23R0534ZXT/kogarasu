@@ -2,18 +2,18 @@
 
 from fireblade.core.artifact_names import friendly_label, kind_of, unique_labels
 
-# Shaped like a real Magnet RESPONSE / KAPE export, which is where the trees are unreadable.
-ROOT = r"C:\Users\OCD\Desktop\Malware\OCD_artefacts_collection-MagnetRESPONSE-2025.06.02_16.25.52\FORENSIC_LAB_OCD_2025.06.02_16.25.52\Saved_Files"
+# Fictional Magnet RESPONSE / KAPE-shaped export; no workstation or case data.
+ROOT = r"C:\Users\ExampleAnalyst\Desktop\SyntheticEvidence\DEMO_artefacts_collection-MagnetRESPONSE-2024.01.02_03.04.05\FORENSIC_LAB_DEMO_2024.01.02_03.04.05\Saved_Files"
 
 
 def test_a_known_artefact_is_named_by_what_it_is():
     assert friendly_label(ROOT + r"\Amcache\C\Windows\AppCompat\Programs\Amcache.hve") == "Amcache"
     assert friendly_label(ROOT + r"\MFT\C\$MFT") == "MFT"
-    assert friendly_label(ROOT + r"\NTUSER.DAT\C\Users\OCD\NTUSER.DAT") == "NTUSER.DAT"
+    assert friendly_label(ROOT + r"\NTUSER.DAT\C\Users\ExampleAnalyst\NTUSER.DAT") == "NTUSER.DAT"
     assert (
         friendly_label(
             ROOT
-            + r"\Browser_History\C\Users\OCD\AppData\Local\Microsoft\Edge\User Data\Default\Top Sites"
+            + r"\Browser_History\C\Users\ExampleAnalyst\AppData\Local\Microsoft\Edge\User Data\Default\Top Sites"
         )
         == "Browser history"
     )
@@ -37,13 +37,16 @@ def test_two_event_logs_are_told_apart_by_their_file_names():
 
 
 def test_the_folder_name_is_used_when_nothing_is_recognised():
-    assert friendly_label(ROOT + r"\Unknown_Export\C\Users\OCD\notes.dat") == "Unknown_Export"
+    assert (
+        friendly_label(ROOT + r"\Unknown_Export\C\Users\ExampleAnalyst\notes.dat")
+        == "Unknown_Export"
+    )
     assert friendly_label(ROOT + r"\Unknown_Export\export.bin") == "Unknown_Export"
     # A known database keeps its own name, not the format it happens to use.
     assert (
         friendly_label(
             ROOT
-            + r"\Browser_History\C\Users\OCD\AppData\Roaming\Mozilla\Firefox\Profiles\9nxwbqjt.default-release\cookies.sqlite"
+            + r"\Browser_History\C\Users\ExampleAnalyst\AppData\Roaming\Mozilla\Firefox\Profiles\exampleprofile.default-release\cookies.sqlite"
         )
         == "Browser cookies"
     )
@@ -56,7 +59,7 @@ def test_a_folder_source_is_named_after_the_folder_itself():
 
 def test_the_saved_files_container_is_never_the_label():
     assert friendly_label(ROOT + r"\Saved_Files\Amcache") == "Amcache"
-    assert friendly_label(ROOT) == "FORENSIC_LAB_OCD_2025.06.02_16.25.52"
+    assert friendly_label(ROOT) == "FORENSIC_LAB_DEMO_2024.01.02_03.04.05"
 
 
 def test_two_unknown_files_in_the_same_folder_keep_their_own_names():
@@ -71,7 +74,8 @@ def test_kind_of_answers_only_for_known_evidence():
     assert kind_of(ROOT + r"\Prefetch_Files\C\Windows\Prefetch\CMD.EXE-1234.pf") == "Prefetch"
     assert (
         kind_of(
-            ROOT + r"\JumpLists-AutomaticDestinations\C\Users\OCD\1a2b.automaticdestinations-ms"
+            ROOT
+            + r"\JumpLists-AutomaticDestinations\C\Users\ExampleAnalyst\1a2b.automaticdestinations-ms"
         )
         == "Jump lists"
     )

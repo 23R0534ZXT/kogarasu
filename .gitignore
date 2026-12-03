@@ -20,3 +20,21 @@ devcheck.log
 .coverage.*
 htmlcov/
 coverage.xml
+
+# Local evidence, plugin settings and credentials. Never commit case data.
+/cases/
+/plugins/
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Developer-local tools, generated output and caches.
+/.agents/skills/
+node_modules/
+.ruff_cache/
+.mypy_cache/
+*.py[cod]
+*.log
+.DS_Store
+Thumbs.db

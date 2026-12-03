@@ -186,13 +186,14 @@ de ligne (`__row_id`) reste celui du fichier, aucune ligne décalée.
   pas deux implémentations identiques. Les états obtenus ont été comparés (lignes visibles,
   nombre de groupes) avant de publier les temps.
 
-## Reproduire
+## Archives et reproductibilité
 
-`bench/bench.py` (Fireblade : import, vérification, puis recherche, filtre, group by et tri),
-`bench/fb_peak.py` (le même import aux trois réglages d'effort, plus le coût du hachage seul),
-`bench/te_measure.ps1` (ouverture dans Timeline Explorer), `bench/te_ops.ps1` (recherche,
-tri et group by dans sa fenêtre) et `bench/te_campaign.ps1` (les cinq tailles, une session par
-fichier). Timeline Explorer n'a ni ligne de commande ni arbre d'automatisation : il est piloté
-au clavier et à la souris depuis la session interactive, via une tâche planifiée.
-Les résultats bruts sont dans `bench/results-full.json`, `bench/peak.json`,
-`bench/tle-results.jsonl` et `bench/tle-ops.jsonl`.
+Cette campagne décrit la version 0.4.0, sur un poste Windows dédié. Les anciens
+pilotes interactifs et recettes spécifiques à ce poste ne sont plus maintenus
+dans la branche courante ; leur code reste dans l’historique Git. Les outils de
+mesure maintenus se trouvent dans `scripts/benchmarks/`.
+
+Les quatre résultats historiques (inchangés quant aux mesures) sont conservés
+dans [docs/archive/measurements/benchmark-0.4.0](../archive/measurements/benchmark-0.4.0/).
+`tle-results.jsonl` utilise désormais un objet JSON par ligne, avec la taille
+et la limite de durée tirées des en-têtes de la campagne.

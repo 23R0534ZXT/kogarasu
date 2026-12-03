@@ -1,6 +1,6 @@
 # Validation Windows
 
-Le workflow `.github/workflows/windows.yml` est la référence des vérifications automatisées.
+Le workflow `.github/workflows/windows.yml` est la référence des vérifications manuelles. Le Desktop est gelé à la version 0.7.9 : ce workflow est limité à la qualification, et ne publie ni release ni modification du README. Les descriptions ci-dessous sont historiques.
 
 ## Sources
 

@@ -1,0 +1,84 @@
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def workflow(name):
+    path = ROOT / ".github" / "workflows" / f"{name}.yml"
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+@pytest.mark.parametrize(
+    ("version", "tag", "stable"),
+    [
+        ("1.2.3", "v1.2.3", True),
+        ("1.2.3-rc.1", "v1.2.3-rc.1", False),
+        ("1.2.3", "v1.2.2", None),
+        ("1.2.3", "v1.2.3-rc.1", None),
+        ("1.2.3-rc.1", "v1.2.3", None),
+        ("1.2.3", "vv1.2.3", None),
+        ("1.2.3", "1.2.3", None),
+        ("1.2.3", "v1.2.3\n", None),
+        ("1.02.3", "v1.02.3", None),
+        ("1.2.3-rc.01", "v1.2.3-rc.01", None),
+    ],
+)
+def test_tag_must_match_the_checkout_before_emitting_stable_metadata(
+    tmp_path, version, tag, stable
+):
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n')
+    helper = ROOT / "scripts" / "host_release.py"
+    assert helper.is_file(), "The Host workflows need a shared local version check"
+    result = subprocess.run(
+        [sys.executable, str(helper), tag], cwd=tmp_path, capture_output=True, text=True
+    )
+    if stable is None:
+        assert result.returncode != 0
+        assert not result.stdout
+    else:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines() == [f"stable={str(stable).lower()}"]
+
+
+def test_release_validates_manual_or_pushed_tag_before_creating_release():
+    job = workflow("release")["jobs"]["release"]
+    assert job["env"]["TAG"] == "${{ inputs.tag || github.ref_name }}"
+    steps = job["steps"]
+    guard = next((step for step in steps if step.get("id") == "release_tag"), None)
+    assert guard and 'python -m scripts.host_release "$TAG" >> "$GITHUB_OUTPUT"' in guard["run"]
+    publish = next(step for step in steps if "gh release create" in step.get("run", ""))
+    assert steps.index(guard) < steps.index(publish)
+    assert publish["env"]["PRERELEASE"] == "${{ steps.release_tag.outputs.stable != 'true' }}"
+    assert '--prerelease="$PRERELEASE"' in publish["run"]
+
+
+@pytest.mark.parametrize("image", ["host", "driver"])
+def test_tag_images_require_the_checkout_version_for_stable_aliases(image):
+    containers = workflow("containers")
+    assert "pyproject.toml" in containers["on"]["push"]["paths"]
+    steps = containers["jobs"][image]["steps"]
+    guard = next((step for step in steps if step.get("id") == "release_tag"), None)
+    assert guard and guard["if"] == "github.ref_type == 'tag'"
+    assert 'python -m scripts.host_release "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"' in guard["run"]
+    login = next(step for step in steps if step.get("uses", "").startswith("docker/login-action@"))
+    meta = next(
+        step for step in steps if step.get("uses", "").startswith("docker/metadata-action@")
+    )
+    build = next(
+        step for step in steps if step.get("uses", "").startswith("docker/build-push-action@")
+    )
+    assert steps.index(guard) < steps.index(login) < steps.index(meta) < steps.index(build)
+    assert meta["with"]["flavor"] == "latest=false"
+    aliases = meta["with"]["tags"].splitlines()
+    assert [rule for rule in aliases if "value=latest" in rule] == [
+        "type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}"
+    ]
+    assert [rule for rule in aliases if "{{major}}.{{minor}}" in rule] == [
+        "type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}"
+    ]
+    assert build["with"]["tags"] == "${{ steps.meta.outputs.tags }}"

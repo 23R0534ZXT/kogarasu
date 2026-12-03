@@ -108,9 +108,12 @@ def test_conflicting_readers_require_explicit_choice(tmp_path, installed, monkey
 
 
 def test_probe_reads_only_header_prefix(tmp_path, installed, monkeypatch):
-    source = Path("/workspace/scratch/existing-3gib/Fireblade-test-3GiB.csv")
-    if not source.is_file():
-        pytest.skip("Existing 3 GiB dataset not present")
+    # A deterministic local input well beyond the 64 KiB detection budget.
+    # No external dataset or workstation-specific path is needed for this assertion.
+    source = tmp_path / "large-unrelated.csv"
+    with source.open("wb") as stream:
+        stream.write(b"Unrelated,Timestamp\n")
+        stream.truncate(2 * 1024 * 1024)
     original = Path.open
 
     def checked_open(path, *args, **kwargs):

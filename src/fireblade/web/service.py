@@ -34,6 +34,7 @@ from pathlib import Path
 import duckdb
 from pytz import all_timezones_set
 
+from fireblade.core.case_destruction import case_output_path, case_outputs
 from fireblade.core.catscale import unread_members
 from fireblade.core.collection import Collection, ToolPack, atomic_json, settle_empty_runs
 from fireblade.core.engine import Case
@@ -390,7 +391,7 @@ class Library:
                 return family
         return name or "Other artifacts"
 
-    def _analyses(self, data: dict, *, closed=False) -> list[dict]:
+    def _analyses(self, data: dict, *, closed=False, include_header=False) -> list[dict]:
         """The session's analyses, with the recorded path repaired when the case moved.
 
         A session written on Windows stores absolute paths such as
@@ -432,6 +433,8 @@ class Library:
                     "active": index == active,
                 }
             )
+            if include_header:
+                entries[-1]["header"] = document.get("header", "")
         self._tell_apart(entries)
         return entries
 
@@ -1075,7 +1078,7 @@ class Library:
         """Pack the case into an archive outside its folder, then free the folder."""
         from fireblade.core.case_storage import archive_and_release
 
-        target = self.root / "archives" / (identifier[:8] + ".fireblade-archive.zip")
+        target = case_output_path(self.root, identifier, "archive")
         target.parent.mkdir(parents=True, exist_ok=True)
         self.close_case(identifier)
         result = archive_and_release(self.library, identifier, target)
@@ -1323,7 +1326,7 @@ class Library:
 
     # -- portable case -----------------------------------------------------
 
-    def _living_snapshots(self, identifier: str) -> tuple[list, list[dict]]:
+    def _living_snapshots(self, identifier: str, *, closed=False) -> tuple[list, list[dict]]:
         """The case's analyses with the fingerprint their files carry today.
 
         A session written before an analysis was imported again keeps the old
@@ -1333,8 +1336,10 @@ class Library:
         """
         data = self.library.read(identifier)
         snapshots, repaired = [], []
-        for entry in self._analyses(data):
+        for entry in self._analyses(data, closed=closed, include_header=closed):
             if not entry["found"]:
+                if closed:
+                    raise ServiceError("A closed analysis is missing; restore it before exporting.")
                 continue
             path = Path(entry["path"])
             try:
@@ -1363,7 +1368,12 @@ class Library:
                         "now": str(info.get("sha256", "")),
                     }
                 )
-            snapshots.append(AnalysisSnapshot(path, info, View(), b""))
+            if closed:
+                view = View.from_json(json.dumps(entry["view"]))
+                header = base64.b64decode(entry["header"], validate=True)
+                snapshots.append(AnalysisSnapshot(path, info, view, header, entry["web_display"]))
+            else:
+                snapshots.append(AnalysisSnapshot(path, info, View(), b""))
         return snapshots, repaired
 
     @_case_operation
@@ -1382,10 +1392,12 @@ class Library:
         # Windows packs here even though its session stores absolute paths), and
         # from the files themselves, so a stale session cannot block the export.
         documents, repaired = self._living_snapshots(identifier)
+        closed, closed_repaired = self._living_snapshots(identifier, closed=True)
+        repaired.extend(closed_repaired)
         active = 0 if documents else -1
         # The archive is written outside the case folder: a file inside it would
         # change while it is being packed, and the packer refuses that.
-        target = self.root / "exports" / (identifier[:8] + ".fireblade")
+        target = case_output_path(self.root, identifier, "package")
         target.parent.mkdir(parents=True, exist_ok=True)
         result = export_package(
             self.library,
@@ -1395,6 +1407,7 @@ class Library:
             target,
             include_sources=include_sources,
             include_case_files=True,
+            closed_documents=closed,
             max_bytes=4 * 1024**4,
         )
         return {
@@ -1406,8 +1419,12 @@ class Library:
         }
 
     def package_file(self, identifier: str) -> Path:
-        target = self.root / "exports" / (identifier[:8] + ".fireblade")
-        if not target.is_file():
+        try:
+            self.library.read(identifier)
+            target = next(case_outputs(self.root, identifier, "package"), None)
+        except (ValueError, OSError) as exc:
+            raise ServiceError("This case package is unavailable.") from exc
+        if target is None:
             raise ServiceError("No package has been exported for this case yet.")
         return target
 
@@ -3096,13 +3113,18 @@ class Library:
             certificates.mkdir(parents=True, exist_ok=True)
         # The generator writes HTML unless the target ends in .pdf.
         certificate = certificates / (
-            datetime.now(UTC).strftime("pv-%Y%m%d-%H%M%S-") + identifier[:8] + ".html"
+            datetime.now(UTC).strftime("pv-%Y%m%d-%H%M%S-") + identifier + ".html"
         )
         from fireblade.web.export_templates import selected
         from fireblade.web.incident_documents import destruction_writer
 
         template = selected(folder, "destruction", template_token)
         write_word = destruction_writer(certificate, certificate, folder, template=template)
+        from fireblade.core.destruction_certificate import verified_attachments
+
+        attachments = verified_attachments(
+            case_output_path(self.root, identifier, "annex"), attachments
+        )
         self.close_case(identifier)
         # A portable package or an archive of this case is the case: it goes too.
         extras = [str(path) for path in outside_entries(self.root, identifier)]
@@ -3115,7 +3137,7 @@ class Library:
             certificate_path=certificate,
             case_name=data.get("name", ""),
             case_id=identifier,
-            attachments=list(attachments or []),
+            attachments=attachments,
             extras=extras,
             on_certificate=write_word,
             on_progress=on_progress,
@@ -3324,7 +3346,8 @@ class Library:
 
         # Beside the certificates, never inside the case: the case is about to be
         # wiped, and a photo that disappears with it is no annex at all.
-        folder = self.root / "certificates" / ("annex-" + identifier[:8])
+        self.library.read(identifier)
+        folder = case_output_path(self.root, identifier, "annex")
         try:
             stored = store_attachments(folder, list(sources or []))
         except ValueError as exc:
@@ -5835,16 +5858,14 @@ class Library:
         if not 0 <= index < len(snapshots):
             raise ServiceError("This analysis does not exist in the case.")
         remaining = [item for position, item in enumerate(snapshots) if position != index]
-        # A case must keep one open analysis: its catalogue entry is the session,
-        # and a session with no open tab is refused when it is written back.
+        # Keep one open analysis for convenient Host workspace navigation.
+        # Imported Desktop sessions can also contain only closed analyses.
         if not remaining:
             raise ServiceError(
                 "This is the last open analysis: the case keeps it. "
                 "Open another analysis first, or close the case."
             )
-        if not remaining:
-            new_active = -1
-        elif active <= index:
+        if active <= index:
             new_active = max(0, min(active, len(remaining) - 1))
         else:
             new_active = active - 1

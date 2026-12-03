@@ -58,13 +58,45 @@ def source_member(number, source):
         return f"sources/{number:04}" + (f".{extension}" if extension else "")
 
 
+def _upload_evidence(relative):
+    """Portable imports can nest the original evidence directory under case-extra."""
+    for part in relative.parts:
+        if part != "case-extra":
+            return part == "evidence"
+    return False
+
+
+def _upload_member(path, case_folder):
+    if not path.is_relative_to(case_folder) or ".." in path.parts:
+        return None
+    relative = path.relative_to(case_folder)
+    if not _upload_evidence(relative):
+        return None
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError("A registered upload must be inside the case evidence directory")
+    return "case-extra/" + relative.as_posix()
+
+
+def _collection_inputs(report):
+    """Only recorded files are eligible. A directory is a relocation reference."""
+    yield report.get("source"), None
+    yield (report.get("disk") or {}).get("source"), None
+    for selected in report.get("sources") or ():
+        yield selected, None
+    for entry in report.get("files") or ():
+        yield entry.get("path"), entry.get("sha256")
+        yield from (entry.get("companions") or {}).items()
+
+
 def relocate(value, mapping, key=None):
     """Only rewrite known filesystem references, never imported evidence rows."""
     if key in ("view", "headers", "filters", "notes"):
         return copy.deepcopy(value)
     if isinstance(value, dict):
         return {
-            (mapping.get(name, name) if key == "columns" else name): relocate(item, mapping, name)
+            (mapping.get(name, name) if key in ("columns", "companions") else name): relocate(
+                item, mapping, name
+            )
             for name, item in value.items()
         }
     if isinstance(value, list):
@@ -194,8 +226,14 @@ def export_package(
     settings=None,
     include_case_files=False,
     include_extra_files=False,
+    closed_documents=(),
+    include_unregistered_evidence=False,
     max_bytes=None,
 ):
+    documents = list(documents)
+    open_count = len(documents)
+    documents.extend(closed_documents)
+    case_folder = library.folder(data["id"]).resolve()
     max_bytes = MAX_BYTES if max_bytes is None else max_bytes
     target = Path(target).resolve()
     ensure_export_destination(
@@ -220,10 +258,11 @@ def export_package(
     if target.is_relative_to(hunt_root.resolve()):
         raise ValueError("Enregistrez l’archive hors du dossier des chasses IOC")
     mapping, files, missing = {}, [], []
+    upload_directories, upload_parents, upload_hashes = {}, set(), {}
     temporary = None
     total_bytes = 0
 
-    def add(archive, source, member, expected=None):
+    def add(archive, source, member, expected=None, *, copy_to=None):
         nonlocal total_bytes
         source = Path(source)
         if source.is_symlink():
@@ -238,6 +277,8 @@ def export_package(
                 check_cancelled()
                 sha.update(block)
                 outgoing.write(block)
+                if copy_to is not None:
+                    copy_to.write(block)
         after = source.stat()
         if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
             raise ValueError("Un fichier a changé pendant la sauvegarde : " + str(source))
@@ -259,7 +300,27 @@ def export_package(
             packed = []
             for number, document in enumerate(documents):
                 check_cancelled()
-                if include_case_files:
+                member = f"analyses/{number:04}.timeline"
+                if number >= open_count:
+                    # The lease protects the closed file. Validate the exact bytes
+                    # being packed on a private copy without opening the original.
+                    wal = Path(str(document.path) + ".wal")
+                    if wal.exists():
+                        raise ValueError("Close the analysis before archiving its pending changes.")
+                    with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
+                        snapshot = Path(scratch) / "closed.timeline"
+                        with snapshot.open("wb") as copy_to:
+                            add(archive, document.path, member, copy_to=copy_to)
+                        if wal.exists():
+                            raise ValueError("The closed analysis changed during the archive.")
+                        case = Case(snapshot, settings=settings, read_only=True)
+                        try:
+                            if not case.matches_source_info(document.source_info):
+                                raise ValueError("Analyse remplacée : " + document.path)
+                            info = case.info
+                        finally:
+                            case.close()
+                elif include_case_files:
                     # Cold-storage cases are closed and leased. Stream the
                     # checkpointed database directly, without a second disk copy.
                     case = Case(document.path, settings=settings)
@@ -270,15 +331,7 @@ def export_package(
                         info = copy.deepcopy(case.info)
                     finally:
                         case.close()
-                    member = add(archive, document.path, f"analyses/{number:04}.timeline")
-                    packed.append(
-                        dict(
-                            database=member,
-                            source=info,
-                            view=json.loads(document.view.to_json()),
-                            header=base64.b64encode(document.header_state).decode("ascii"),
-                        )
-                    )
+                    add(archive, document.path, member)
                 else:
                     own = active_case is None or str(active_case.path) != document.path
                     case = Case(document.path, settings=settings) if own else active_case
@@ -310,27 +363,31 @@ def export_package(
                                     )
                                 finally:
                                     case.db.execute("DETACH __fireblade_portable_snapshot")
-                                member = add(archive, snapshot, f"analyses/{number:04}.timeline")
+                                add(archive, snapshot, member)
                                 mapping.pop(str(snapshot.resolve()))
                                 mapping[str(case.path.resolve())] = member
-                        packed.append(
-                            dict(
-                                database=member,
-                                source=copy.deepcopy(case.info),
-                                view=json.loads(document.view.to_json()),
-                                header=base64.b64encode(document.header_state).decode("ascii"),
-                            )
-                        )
+                        info = copy.deepcopy(case.info)
                     finally:
                         if own:
                             case.close()
+                entry = dict(
+                    database=member,
+                    source=info,
+                    view=json.loads(document.view.to_json()),
+                    header=base64.b64encode(document.header_state).decode("ascii"),
+                )
+                if number >= open_count:
+                    entry["closed"] = True
+                if document.web_display is not None:
+                    entry["web_display"] = document.web_display
+                packed.append(entry)
                 source = Path(document.source_info["path"])
                 if include_sources and source.is_file():
                     if str(source.resolve()) not in mapping:
                         add(
                             archive,
                             source,
-                            source_member(number, source),
+                            _upload_member(source, case_folder) or source_member(number, source),
                             document.source_info.get("sha256"),
                         )
                 else:
@@ -348,6 +405,29 @@ def export_package(
                 base = f"collections/{number:04}"
                 mapping[str(folder)] = base
                 collections.append(dict(path=base, name=entry["name"]))
+                if include_sources:
+                    report_path = folder / "collection.json"
+                    if report_path.stat().st_size > MAX_MANIFEST:
+                        raise ValueError("Collection metadata exceeds its memory budget")
+                    report = json.loads(report_path.read_text(encoding="utf-8"))
+                    for value, expected in _collection_inputs(report):
+                        if not isinstance(value, str) or not value:
+                            continue
+                        path = Path(value)
+                        member = _upload_member(path, case_folder)
+                        if member is None:
+                            continue
+                        if path.is_dir():
+                            upload_directories[path] = member
+                            continue
+                        if not path.is_file():
+                            missing.append(value)
+                            continue
+                        if str(path) not in mapping:
+                            add(archive, path, member, expected)
+                        upload_parents.update(path.parents)
+                        if expected and upload_hashes.setdefault(path, expected) != expected:
+                            raise ValueError("Conflicting fingerprints for a registered upload")
                 for directory, dirs, names in os.walk(folder, followlinks=False):
                     check_cancelled()
                     missing.extend(
@@ -431,19 +511,29 @@ def export_package(
                 collection_roots = [Path(entry["path"]).resolve() for entry in data["collections"]]
                 for extra in folder.rglob("*"):
                     check_cancelled()
-                    if extra.relative_to(folder).parts[0] == ".export-templates":
+                    relative = extra.relative_to(folder)
+                    upload = _upload_evidence(relative)
+                    if relative.parts[0] == ".export-templates" or (
+                        upload and not include_unregistered_evidence
+                    ):
                         continue
                     if extra.is_symlink() or (
                         hasattr(extra, "is_junction") and extra.is_junction()
                     ):
                         raise ValueError("Lien dans le dossier du case : " + str(extra))
-                    if not extra.is_file() or extra.name in (
+                    if not extra.is_file():
+                        continue
+                    resolved = extra.resolve()
+                    if upload:
+                        if str(resolved) not in mapping:
+                            add(archive, extra, "case-extra/" + relative.as_posix())
+                        continue
+                    if extra.name in (
                         "case.json",
                         "case.lock",
                         "case.active.lock",
                     ):
                         continue
-                    resolved = extra.resolve()
                     if resolved in already or any(
                         root in resolved.parents for root in collection_roots
                     ):
@@ -457,8 +547,14 @@ def export_package(
                     if resolved.suffix.lower() == ".timeline":
                         continue
                     if str(resolved) not in mapping:
-                        add(archive, extra, "case-extra/" + extra.relative_to(folder).as_posix())
+                        add(archive, extra, "case-extra/" + relative.as_posix())
             by_member = {item["path"]: item for item in files}
+            for path, member in upload_directories.items():
+                if path in upload_parents:
+                    mapping[str(path)] = member
+            for path, expected in upload_hashes.items():
+                if by_member[mapping[str(path)]]["sha256"] != expected:
+                    raise ValueError("Registered upload fingerprint changed: " + str(path))
             for document in documents:
                 member = mapping.get(str(Path(document.source_info["path"]).resolve()))
                 if (
@@ -576,8 +672,13 @@ def import_package(library, source, *, max_bytes=None):
                 raise ValueError("Nombre d’analyses invalide")
             if len({doc["database"] for doc in documents}) != len(documents):
                 raise ValueError("Analyses dupliquées dans l’archive")
+            if any(type(doc.get("closed", False)) is not bool for doc in documents):
+                raise ValueError("Invalid closed analysis state")
+            open_count = sum(not doc.get("closed") for doc in documents)
+            active = manifest["active"]
             if documents and (
-                type(manifest["active"]) is not int or not 0 <= manifest["active"] < len(documents)
+                type(active) is not int
+                or not (0 <= active < open_count or (open_count == 0 and active == -1))
             ):
                 raise ValueError("Onglet actif invalide")
             original = manifest["case"]
@@ -602,6 +703,8 @@ def import_package(library, source, *, max_bytes=None):
             # Rebind each copied database, including inactive collection outputs.
             original_infos = {}
             for path in destination.rglob("*.timeline"):
+                if _upload_evidence(path.relative_to(destination)):
+                    continue
                 connection = connect_analysis(path)
                 try:
                     info = json.loads(
@@ -672,6 +775,7 @@ def import_package(library, source, *, max_bytes=None):
 
                 write_json(state, relocate(json.loads(state.read_text(encoding="utf-8")), mapping))
             snapshots = []
+            closed = []
             for document in documents:
                 member = safe_member(document["database"])
                 if member not in members or not member.startswith("analyses/"):
@@ -688,12 +792,17 @@ def import_package(library, source, *, max_bytes=None):
                         raise ValueError("Métadonnées d’analyse incohérentes")
                 finally:
                     connection.close()
-                snapshots.append(
+                display = document.get("web_display")
+                if display is not None and not isinstance(display, dict):
+                    raise ValueError("Invalid analysis display settings")
+                target_tabs = closed if document.get("closed") else snapshots
+                target_tabs.append(
                     AnalysisSnapshot(
                         str(path),
                         info,
                         View.from_json(json.dumps(document["view"])),
                         base64.b64decode(document["header"], validate=True),
+                        display,
                     )
                 )
             collections = [
@@ -722,6 +831,7 @@ def import_package(library, source, *, max_bytes=None):
                 collections,
                 active_collection,
                 created["revision"],
+                closed=closed,
             )
             return dict(case=result, missing_sources=manifest["missing_sources"], files=len(files))
     except BaseException:

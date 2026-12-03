@@ -19,7 +19,9 @@ applies the selected method to them as well.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 from pathlib import Path
 
 from fireblade.core import destruction as basis
@@ -80,28 +82,80 @@ def collect(folder, *, limit=MAX_CASE_FILES):
     return files, folders, links
 
 
-def outside_entries(root, case_id):
-    """The library files that belong to this case but live outside its folder.
+def case_output_path(root, case_id, kind):
+    """The exact, case-owned location for a Host-managed output."""
+    if not isinstance(case_id, str) or not re.fullmatch(r"[0-9a-f]{32}", case_id):
+        raise ValueError("Invalid case identifier.")
+    directory, name = {
+        "package": ("exports", f"{case_id}.fireblade"),
+        "archive": ("archives", f"{case_id}.fireblade-archive.zip"),
+        "annex": ("certificates", f"annex-{case_id}"),
+    }[kind]
+    path = Path(root) / directory / name
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("The case output location cannot be a symbolic link.")
+    return path
 
-    Exports, archives and the certificate annex carry the case's eight-character
-    prefix, which is what the library uses to name what it writes on a case's behalf.
-    A name that does not start with that prefix is somebody else's: it is never
-    returned, so a mistyped identifier cannot reach another case's files.
-    """
-    root = Path(root)
-    prefix = (case_id or "").strip()
-    if len(prefix) < 8:
+
+def _legacy_package_belongs(path, case_id):
+    """Old eight-character package and archive names require an internal owner match."""
+    import zipfile
+    import zlib
+
+    from fireblade.core.linux_streams import validate_zip
+    from fireblade.core.sessions import MAX_SESSION_BYTES
+
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        with path.open("rb") as stream:
+            validate_zip(stream, MAX_CASE_FILES, MAX_SESSION_BYTES)
+            with zipfile.ZipFile(stream) as archive:
+                info = archive.getinfo("manifest.json")
+                if (
+                    info.file_size > MAX_SESSION_BYTES
+                    or info.flag_bits & 1
+                    or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or archive.namelist().count(info.filename) != 1
+                ):
+                    return False
+                with archive.open(info) as member:
+                    manifest = json.loads(member.read(MAX_SESSION_BYTES + 1))
+        return (
+            isinstance(manifest, dict)
+            and manifest.get("format") == "fireblade-case-package"
+            and manifest.get("version") == 1
+            and isinstance(manifest.get("case"), dict)
+            and manifest["case"].get("id") == case_id
+        )
+    except (OSError, ValueError, KeyError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+        return False
+
+
+def case_outputs(root, case_id, kind):
+    """Current output first, followed by any separately owned historical package."""
+    current = case_output_path(root, case_id, kind)
+    if kind == "annex":
+        # Old photo directories have no ownership record. Leave them undisturbed.
+        if current.is_dir():
+            yield current
+        return
+    if current.is_file():
+        yield current
+    legacy = current.with_name(current.name.replace(case_id, case_id[:8], 1))
+    if _legacy_package_belongs(legacy, case_id):
+        yield legacy
+
+
+def outside_entries(root, case_id):
+    """Managed output belonging to this case, including verifiable older copies."""
+    if not isinstance(case_id, str) or not re.fullmatch(r"[0-9a-f]{32}", case_id):
         return []
-    prefix = prefix[:8]
-    found = []
-    for name in ("exports", "archives"):
-        folder = root / name
-        if folder.is_dir():
-            found.extend(sorted(path for path in folder.iterdir() if path.name.startswith(prefix)))
-    annex = root / "certificates" / f"annex-{prefix}"
-    if annex.is_dir():
-        found.append(annex)
-    return found
+    return [
+        path
+        for kind in ("package", "archive", "annex")
+        for path in case_outputs(root, case_id, kind)
+    ]
 
 
 def _outside_files(paths):

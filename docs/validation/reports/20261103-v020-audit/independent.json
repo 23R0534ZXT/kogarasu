@@ -118,7 +118,7 @@
         "priority": "P1",
         "results": [
           {
-            "source": "/workspace/scratch/fireblade-disks/ext4.bin",
+            "source": "validation-work/fireblade-disks/ext4.bin",
             "root_entries": [
               [
                 "lost+found",
@@ -132,7 +132,7 @@
             "source_unchanged": true
           },
           {
-            "source": "/workspace/scratch/fireblade-disks/ntfs.bin",
+            "source": "validation-work/fireblade-disks/ntfs.bin",
             "root_entries": [
               [
                 "$AttrDef",
@@ -157,11 +157,11 @@
             ],
             "status": "failed",
             "error": "AttributeError(\"'NtfsFilesystemEntry' object has no attribute 'is_mount_point'\")",
-            "traceback": "Traceback (most recent call last):\n  File \"/workspace/fireblade/scripts/benchmarks/audit_v020.py\", line 275, in disk_matrix\n    report = collector.parse()\n             ^^^^^^^^^^^^^^^^^\n  File \"/workspace/fireblade/src/fireblade/core/collection.py\", line 283, in parse\n    for directory, dirs, names in self.walk_sources(walk_error):\n                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/fireblade/src/fireblade/core/disk.py\", line 181, in walk_sources\n    if child.is_symlink() or (hasattr(child, 'is_junction') and child.is_junction()):\n                                                                ^^^^^^^^^^^^^^^^^^^\n  File \"/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py\", line 928, in is_junction\n    return self._flavour.isjunction(self)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/fireblade/.venv/lib/python3.12/site-packages/dissect/target/helpers/compat/path_common.py\", line 100, in isjunction\n    return isinstance(entry, NtfsFilesystemEntry) and entry.is_mount_point()\n                                                      ^^^^^^^^^^^^^^^^^^^^\nAttributeError: 'NtfsFilesystemEntry' object has no attribute 'is_mount_point'\n",
+            "traceback": "Traceback (most recent call last):\n  File \"scripts/benchmarks/audit_v020.py\", line 275, in disk_matrix\n    report = collector.parse()\n             ^^^^^^^^^^^^^^^^^\n  File \"src/fireblade/core/collection.py\", line 283, in parse\n    for directory, dirs, names in self.walk_sources(walk_error):\n                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"src/fireblade/core/disk.py\", line 181, in walk_sources\n    if child.is_symlink() or (hasattr(child, 'is_junction') and child.is_junction()):\n                                                                ^^^^^^^^^^^^^^^^^^^\n  File \"/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py\", line 928, in is_junction\n    return self._flavour.isjunction(self)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \".venv/lib/python3.12/site-packages/dissect/target/helpers/compat/path_common.py\", line 100, in isjunction\n    return isinstance(entry, NtfsFilesystemEntry) and entry.is_mount_point()\n                                                      ^^^^^^^^^^^^^^^^^^^^\nAttributeError: 'NtfsFilesystemEntry' object has no attribute 'is_mount_point'\n",
             "source_unchanged": true
           },
           {
-            "source": "/workspace/scratch/fireblade-disks/image.E01",
+            "source": "validation-work/fireblade-disks/image.E01",
             "status": "passed",
             "scope": "container decoding only; fixture has no filesystem"
           }

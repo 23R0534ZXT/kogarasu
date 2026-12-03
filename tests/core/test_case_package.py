@@ -93,6 +93,126 @@ def test_changed_source_refuses_export_and_keeps_previous_archive(tmp_path):
         case.close()
 
 
+def test_portable_package_carries_confirmed_evidence_and_omits_upload_previews(tmp_path):
+    library = InvestigationLibrary(tmp_path / "cases")
+    data = library.create("Portable review")
+    folder = library.folder(data["id"])
+    evidence = folder / "evidence" / "batch"
+    evidence.mkdir(parents=True)
+    confirmed = evidence / "confirmed.csv"
+    confirmed.write_text("ID\nconfirmed\n")
+    preview = evidence / "pending.csv"
+    preview.write_text("ID\npreview only\n")
+    # Older portable cases may already carry an upload under case-extra.
+    legacy = folder / "case-extra" / "evidence" / "batch"
+    legacy.mkdir(parents=True)
+    (legacy / "older-preview.csv").write_text("ID\nolder preview\n")
+    case = Case(folder / "confirmed.timeline")
+    try:
+        info = case.import_csv(confirmed)
+        document = AnalysisSnapshot(str(case.path), info, View(), b"")
+    finally:
+        case.close()
+    data = library.save(data["id"], [document], 0, [], None, data["revision"])
+
+    archive = tmp_path / "share.fireblade"
+    export_package(
+        library, data, [document], 0, archive, include_sources=True, include_case_files=True
+    )
+    with zipfile.ZipFile(archive) as package:
+        names = {Path(member).name for member in package.namelist()}
+    assert "pending.csv" not in names and "older-preview.csv" not in names
+    restored = import_package(library, archive)["case"]
+    tabs, _ = read_session(library.session_path(restored))
+    restored_source = Path(tabs[0].source_info["path"])
+    assert restored_source != confirmed and restored_source.read_bytes() == confirmed.read_bytes()
+
+
+@pytest.mark.parametrize("include_sources", [True, False], ids=["carry-originals", "analyses-only"])
+def test_generated_collection_carries_only_registered_uploads(tmp_path, include_sources):
+    library = InvestigationLibrary(tmp_path / "cases")
+    data = library.create("Parsed collection")
+    folder = library.folder(data["id"])
+    inputs = folder / "evidence" / "batch"
+    inputs.mkdir(parents=True)
+    first, second, sidecar, loose, preview = [
+        inputs / name
+        for name in ("first.log", "second.log", "sidecar.log", "loose.log", "preview.log")
+    ]
+    for path in (first, second, sidecar, loose, preview):
+        path.write_text(path.name)
+    disk = inputs / "source.img"
+    disk.write_bytes(b"synthetic disk source")
+    collection = folder / "collections" / "parsed"
+    collection.mkdir(parents=True)
+    csv = collection / "parsed.csv"
+    csv.write_text("ID\nconfirmed\n")
+    case = Case(collection / "parsed.timeline")
+    try:
+        info = case.import_csv(csv)
+        document = AnalysisSnapshot(str(case.path), info, View(), b"")
+    finally:
+        case.close()
+    report = dict(
+        source=str(inputs),
+        sources=[str(inputs), str(loose)],
+        disk=dict(source=str(disk)),
+        output=str(collection),
+        files=[
+            dict(path=str(first), sha256=hashlib.sha256(first.read_bytes()).hexdigest()),
+            dict(
+                path=str(second),
+                companions={str(sidecar): hashlib.sha256(sidecar.read_bytes()).hexdigest()},
+            ),
+        ],
+    )
+    (collection / "collection.json").write_text(json.dumps(report))
+    data = library.save(
+        data["id"],
+        [document],
+        0,
+        [dict(path=str(collection), name="Parsed")],
+        str(collection),
+        data["revision"],
+    )
+    for generation in range(2):
+        archive = tmp_path / f"portable-{generation}.fireblade"
+        export_package(
+            library,
+            data,
+            [document],
+            0,
+            archive,
+            include_sources=include_sources,
+            include_case_files=True,
+        )
+        with zipfile.ZipFile(archive) as packed:
+            names = {Path(member).name for member in packed.namelist()}
+        carried = {first.name, second.name, sidecar.name, loose.name, disk.name}
+        assert names.intersection(carried) == (carried if include_sources else set())
+        assert preview.name not in names
+        data = import_package(library, archive)["case"]
+        (document,), _ = read_session(library.session_path(data))
+        if include_sources:
+            restored_root = library.folder(data["id"])
+            received = json.loads((Path(data["active_collection"]) / "collection.json").read_text())
+            claimed_folder, claimed_file = map(Path, received["sources"])
+            assert claimed_folder == Path(received["source"]) and claimed_folder.is_relative_to(
+                restored_root
+            )
+            assert claimed_file.read_text() == loose.name and claimed_file.parent == claimed_folder
+            restored_disk = Path(received["disk"]["source"])
+            assert (
+                restored_disk.parent == claimed_folder
+                and restored_disk.read_bytes() == disk.read_bytes()
+            )
+            for record in received["files"]:
+                path = Path(record["path"])
+                assert path.parent == claimed_folder and path.read_text() == path.name
+            (companion,) = received["files"][1]["companions"]
+            assert Path(companion) == claimed_folder / sidecar.name
+
+
 @pytest.mark.parametrize("release", [False, True], ids=["portable", "archive"])
 def test_legacy_workbook_can_round_trip_through_case_backup(tmp_path, release):
     from openpyxl import Workbook

@@ -278,9 +278,8 @@ def test_import_percentage_advances_during_merging(lib):
 def test_erasure_progress_includes_work_outside_case_and_certificate(lib):
     library, identifier, _tmp = lib
     updates = []
-    folder = library.root / "exports"
-    folder.mkdir(exist_ok=True)
-    (folder / (identifier[:8] + ".zip")).write_bytes(b"fixture")
+    library.export_package(identifier)
+    assert library.package_file(identifier).is_file()
     try:
         result = library.destroy(
             identifier,

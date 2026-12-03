@@ -93,7 +93,7 @@ maintenant, et qui a été mesuré par les tests et par la recette :
   lancement ne paie plus l'extraction. Chaîne touchée : `scripts/windows/build.py`,
   `verify.py` (copie le dossier, exige `packaging == 'onedir'`), `bundle.py` (l'étiquette),
   `validation/windows_check.py`, `scripts/release.py` (l'asset est le zip, empreinte dans le
-  corps de la release), `update_release_readme.py` (choisit l'archive), le workflow
+  corps de la release), `update_release_readme.py` (ancienne promotion du README, retirée avec la publication Desktop), le workflow
   (`--asset dist`, chemins `dist/Fireblade/Fireblade.exe`) et les deux tests de release.
 - **Assistant** : rien ne se télécharge sans un clic sur `Set up the local model…` (vérifié :
   `install_model`/`install_runtime` ne sont appelés que par ce bouton). Le texte d'un modèle

@@ -9,3 +9,17 @@ media/demo
 *.pyc
 __pycache__
 cases
+plugins
+.env
+.env.*
+**/.env
+**/.env.*
+.agents
+artifacts
+.venv-build
+.pytest_cache
+.ruff_cache
+.mypy_cache
+**/node_modules
+**/out
+*.log

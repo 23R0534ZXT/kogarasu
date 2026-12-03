@@ -77,7 +77,7 @@ def read_session(path, with_closed=False):
         raise ValueError("Liste des analyses invalide")
     snapshots, seen = _snapshots(path, documents, set())
     closed = []
-    if with_closed:
+    if with_closed or not snapshots:
         entries = payload.get("closed") or []
         if not isinstance(entries, list):
             raise ValueError("Liste des analyses fermées invalide")

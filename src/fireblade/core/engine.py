@@ -545,11 +545,16 @@ class Case:
                             )
                 headers = list(headers) + extra_names
                 count = self.db.execute("SELECT count(*) FROM events").fetchone()[0]
-                if count == 0 and not source.read_bytes().strip(b"\xef\xbb\xbf \t\r\n"):
-                    # A truly empty file is not evidence: it used to become an analysis
-                    # the case carried and every report had to skip. A single line read as
-                    # a header is a different matter and stays accepted.
-                    raise ValueError("Fichier vide : aucune donnée à importer")
+                if count == 0:
+                    # Distinguish an empty file from a valid header-only file without
+                    # loading a potentially large whitespace-only source into memory.
+                    with source.open("rb") as stream:
+                        for block in iter(lambda: stream.read(1024 * 1024), b""):
+                            self.check_cancelled()
+                            if block.strip(b"\xef\xbb\xbf \t\r\n"):
+                                break
+                        else:
+                            raise ValueError("Fichier vide : aucune donnée à importer")
                 progress("Vérification de l’intégrité de la source…")
                 after_sha = digest()
                 after = source.stat()

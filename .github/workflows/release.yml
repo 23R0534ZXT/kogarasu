@@ -30,6 +30,9 @@ jobs:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release tag against the checked-out project
+        id: release_tag
+        run: python -m scripts.host_release "$TAG" >> "$GITHUB_OUTPUT"
       - name: Write the notes of this version
         run: |
           python - <<'PY'
@@ -37,7 +40,7 @@ jobs:
           import re
           from pathlib import Path
 
-          tag = os.environ["TAG"].lstrip("v")
+          tag = os.environ["TAG"].removeprefix("v")
           repo = os.environ.get("GITHUB_REPOSITORY", "").lower()
           notes = Path("docs/development/RELEASE-NOTES.md").read_text(encoding="utf-8")
           sections = re.split(r"^# ", notes, flags=re.MULTILINE)
@@ -59,7 +62,9 @@ jobs:
           print(title.strip())
           PY
       - name: Create the release
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$(cat release-title.txt)" --notes-file release-body.md
+        env:
+          PRERELEASE: ${{ steps.release_tag.outputs.stable != 'true' }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
       - name: Build the images for the new tag
         if: github.event_name == 'workflow_dispatch'
         run: gh workflow run containers.yml --ref "$TAG"

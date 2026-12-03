@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from fireblade.core.case_package import verify_package
@@ -58,6 +60,116 @@ def test_failed_archive_never_removes_local_work(tmp_path, monkeypatch):
         archive_and_release(library, data["id"], tmp_path / "backup.fireblade-case")
     assert (folder / "analysis.timeline").is_file() and (folder / "manual-notes.txt").is_file()
     assert not library.read(data["id"]).get("storage_archive")
+
+
+def test_closed_standalone_analysis_reopens_with_its_source_notes_and_view(tmp_path, monkeypatch):
+    import duckdb
+
+    library, data, _ = prepared(tmp_path)
+    opened, active = read_session(library.session_path(data))
+    folder = library.folder(data["id"])
+    source = tmp_path / "clock.csv"
+    source.write_text("Timestamp\n2026-03-17T09:10:11.012345678Z\n")
+    database = folder / "clock.timeline"
+    case = Case(database)
+    try:
+        info = case.import_csv(source)
+        case.bookmark(1, "Clock reviewed")
+    finally:
+        case.close()
+    view = View(search="2026-03", pinned_columns=[0])
+    display = {"widths": {"0": 250}}
+    closed = AnalysisSnapshot(str(database), info, view, b"clock-header", display)
+    library.save(data["id"], opened, active, [], None, data["revision"], closed=[closed])
+
+    connect = duckdb.connect
+
+    def protect_closed_database(path, *args, **kwargs):
+        assert Path(path) != database, "Cold storage must leave the closed database untouched"
+        return connect(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(duckdb, "connect", protect_closed_database)
+        archive_and_release(library, data["id"], tmp_path / "cold.fireblade")
+    assert not database.exists()
+    restored = restore_archive(library, data["id"])["case"]
+    tabs, selected, kept = read_session(library.session_path(restored), with_closed=True)
+    assert len(tabs) == 1 and selected == 0
+    assert len(kept) == 1
+    snapshot = kept[0]
+    assert snapshot.view == view and snapshot.header_state == b"clock-header"
+    assert snapshot.web_display == display
+    assert snapshot.source_info["sha256"] == info["sha256"]
+    assert Path(snapshot.source_info["path"]).read_bytes() == source.read_bytes()
+    reopened = Case(snapshot.path)
+    try:
+        assert reopened.bookmarks() == {1: "Clock reviewed"}
+        assert reopened.page(view) == [(1, "2026-03-17T09:10:11.012345678Z")]
+    finally:
+        reopened.close()
+
+
+def test_cold_archive_keeps_unregistered_upload_originals(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    evidence = folder / "evidence" / "preview"
+    evidence.mkdir(parents=True)
+    (evidence / "pending.csv").write_bytes(b"ID\npreview only\n")
+    (evidence / "case.json").write_bytes(b'{"acquisition":"preview"}')
+    archive_and_release(library, data["id"], tmp_path / "cold.fireblade")
+    assert not evidence.exists()
+    restored = restore_archive(library, data["id"])["case"]
+    retained = library.folder(restored["id"]) / "case-extra/evidence/preview"
+    assert (retained / "pending.csv").read_bytes() == b"ID\npreview only\n"
+    assert (retained / "case.json").read_bytes() == b'{"acquisition":"preview"}'
+
+
+def test_closed_only_desktop_case_round_trips_as_a_closed_session(tmp_path):
+    library, data, _ = prepared(tmp_path)
+    tabs, _ = read_session(library.session_path(data))
+    data = library.save(data["id"], [], -1, [], None, data["revision"], closed=tabs)
+    assert data["analysis_count"] == 0
+    archive_and_release(library, data["id"], tmp_path / "closed-only.fireblade")
+    restored = restore_archive(library, data["id"])["case"]
+    assert restored["analysis_count"] == 0
+    session = library.session_path(restored)
+    assert read_session(session) == ([], -1)
+    opened, active, closed = read_session(session, with_closed=True)
+    assert opened == [] and active == -1 and len(closed) == 1
+    case = Case(closed[0].path)
+    try:
+        assert case.page(View()) == [(1, "001")]
+        assert case.bookmarks() == {1: "Keep this note"}
+    finally:
+        case.close()
+
+
+@pytest.mark.parametrize(
+    "source_in_case", [True, False], ids=["case-local-original", "stale-snapshot"]
+)
+def test_closed_analysis_preflight_keeps_originals_and_live_session(tmp_path, source_in_case):
+    library, data, _ = prepared(tmp_path)
+    folder = library.folder(data["id"])
+    source = (folder if source_in_case else tmp_path) / "extra.csv"
+    source.write_text("ID\nsource to retain\n")
+    case = Case(folder / "extra.timeline")
+    try:
+        info = case.import_csv(source)
+    finally:
+        case.close()
+    if not source_in_case:
+        info = dict(info, rows=42)
+    closed = AnalysisSnapshot(str(case.path), info, View(), b"")
+    tabs, active = read_session(library.session_path(data))
+    library.save(data["id"], tabs, active, [], None, data["revision"], closed=[closed])
+
+    archive = tmp_path / "cold.fireblade"
+    with pytest.raises(
+        ValueError, match="source originale" if source_in_case else "Analyse remplacée"
+    ):
+        archive_and_release(library, data["id"], archive)
+    assert not archive.exists() and not library.read(data["id"]).get("storage_archive")
+    assert case.path.is_file() and source.read_text() == "ID\nsource to retain\n"
 
 
 def test_archive_cannot_be_saved_inside_removed_case(tmp_path):

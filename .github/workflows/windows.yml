@@ -6,10 +6,6 @@ name: Windows tests and standalone EXE
 on:
   workflow_dispatch:
     inputs:
-      publish_release:
-        description: Publish an explicitly requested new application version after all checks
-        type: boolean
-        default: false
       full_validation:
         description: Run the full test suite on Python 3.11, 3.12 and 3.13
         type: boolean
@@ -86,35 +82,6 @@ jobs:
           name: Windows-tests-python-${{ matrix.python }}
           path: artifacts/
           retention-days: 14
-
-  publish:
-    name: Publish standalone prototype
-    needs: [quality, tests, qualification, visual, native_storage, many_documents, native_readers]
-    # The Windows edition is frozen at 0.7.9: a version tag publishes the Host edition
-    # (release.yml and the container images), never this executable. The manual
-    # dispatch stays as the only way to publish it again.
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release && !inputs.profile_only }}
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: Fireblade-exe
-          path: dist
-      - name: Publish the zipped application folder as the release asset
-        shell: pwsh
-        env:
-          # A personal token makes the maintainer the release author; without it
-          # the release is published by github-actions[bot].
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
-          REQUESTED_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: python -m scripts.release --asset dist
-      - name: Update README with the verified published release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python -m scripts.update_release_readme
 
   native_storage:
     name: Native Windows UNC and long paths

@@ -83,13 +83,13 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM",
+          "source": "validation-work/fireblade-real-parsers/evidence/SYSTEM",
           "error": null,
           "warnings": []
         },
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
           "error": null,
           "warnings": []
         }
@@ -101,19 +101,19 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM",
+          "source": "validation-work/fireblade-real-parsers/evidence/SYSTEM",
           "error": null,
           "warnings": []
         },
         {
           "status": "error",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
-          "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/19f1436c1bc943f1bba54cf61c6c3ca5/parser.log",
+          "source": "validation-work/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
+          "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/19f1436c1bc943f1bba54cf61c6c3ca5/parser.log",
           "warnings": []
         },
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
           "error": null,
           "warnings": []
         }
@@ -125,7 +125,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/System.evtx",
+          "source": "validation-work/fireblade-real-parsers/evidence/System.evtx",
           "error": null,
           "warnings": []
         }
@@ -137,7 +137,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/browser/WebCache/WebCacheV01.dat",
+          "source": "validation-work/fireblade-real-parsers/evidence/browser/WebCache/WebCacheV01.dat",
           "error": null,
           "warnings": []
         }
@@ -149,7 +149,7 @@
       "runs": [
         {
           "status": "complete_with_warnings",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
+          "source": "validation-work/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
           "error": null,
           "warnings": [
             "[WRN] Dirty hive or invalid checksum: Shellbags reflect the readable base; transaction recovery was unavailable or incomplete."
@@ -163,7 +163,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/LECmd/GameExplorer.lnk",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/LECmd/GameExplorer.lnk",
           "error": null,
           "warnings": []
         }
@@ -175,7 +175,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/PECmd/KAPE.pf",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/PECmd/KAPE.pf",
           "error": null,
           "warnings": []
         }
@@ -187,7 +187,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/JLECmd/573770283dc3d854.automaticDestinations-ms",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/JLECmd/573770283dc3d854.automaticDestinations-ms",
           "error": null,
           "warnings": []
         }
@@ -199,7 +199,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RecentFileCacheParser/RecentFileCache.bcf",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/RecentFileCacheParser/RecentFileCache.bcf",
           "error": null,
           "warnings": []
         }
@@ -211,8 +211,8 @@
       "runs": [
         {
           "status": "error",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/SQLECmd/CarsDB.db",
-          "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/34576bab329248048e08b18c2122e468/parser.log",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/SQLECmd/CarsDB.db",
+          "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/34576bab329248048e08b18c2122e468/parser.log",
           "warnings": []
         }
       ],
@@ -223,8 +223,8 @@
       "runs": [
         {
           "status": "error",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/WxTCmd/ActivitiesCache.db",
-          "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/504cbd9924ef4496a23e98e81d70b5fa/parser.log",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/WxTCmd/ActivitiesCache.db",
+          "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/504cbd9924ef4496a23e98e81d70b5fa/parser.log",
           "warnings": []
         }
       ],
@@ -235,8 +235,8 @@
       "runs": [
         {
           "status": "error",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/SrumECmd/SRUDB.dat",
-          "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/330e2c1248394c5289521e5cbd91cb83/parser.log",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/SrumECmd/SRUDB.dat",
+          "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/330e2c1248394c5289521e5cbd91cb83/parser.log",
           "warnings": []
         }
       ],
@@ -247,7 +247,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/AmcacheParser/Amcache.hve",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/AmcacheParser/Amcache.hve",
           "error": null,
           "warnings": []
         }
@@ -259,7 +259,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/MFTECmd/$MFT",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/MFTECmd/$MFT",
           "error": null,
           "warnings": []
         }
@@ -271,7 +271,7 @@
       "runs": [
         {
           "status": "complete",
-          "source": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RBCmd/$IRL4KYI.txt",
+          "source": "validation-work/fireblade-real-parsers/evidence/matrix/RBCmd/$IRL4KYI.txt",
           "error": null,
           "warnings": []
         }
@@ -283,13 +283,13 @@
   "collection": {
     "format": "fireblade-collection",
     "version": 1,
-    "source": "/workspace/scratch/fireblade-real-parsers/evidence",
-    "output": "/workspace/scratch/fireblade-real-parsers/collection",
+    "source": "validation-work/fireblade-real-parsers/evidence",
+    "output": "validation-work/fireblade-real-parsers/collection",
     "organization": "files",
     "status": "complete",
     "files": [
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM",
+        "path": "validation-work/fireblade-real-parsers/evidence/SYSTEM",
         "status": "complete",
         "tools": [
           "AppCompatCacheParser",
@@ -297,8 +297,8 @@
         ],
         "sha256": "d65c718c91e50d57fd549e9fa8782a5edad60c8cdcd597bb40481a81854496ee",
         "companions": {
-          "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM.LOG1": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
-          "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM.LOG2": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe"
+          "validation-work/fireblade-real-parsers/evidence/SYSTEM.LOG1": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
+          "validation-work/fireblade-real-parsers/evidence/SYSTEM.LOG2": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe"
         },
         "runs": [
           {
@@ -306,17 +306,17 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/7786ef51b2654fd6bae917ecf431fff4/20261104001603_Windows10C_11_SYSTEM_AppCompatCache.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6bcfd5c110884752b9e9651f7abf2fd4.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/7786ef51b2654fd6bae917ecf431fff4/20261104001603_Windows10C_11_SYSTEM_AppCompatCache.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/6bcfd5c110884752b9e9651f7abf2fd4.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/AppCompatCacheParser/AppCompatCacheParser.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/AppCompatCacheParser/AppCompatCacheParser.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM",
+              "validation-work/fireblade-real-parsers/evidence/SYSTEM",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/7786ef51b2654fd6bae917ecf431fff4"
+              "validation-work/fireblade-real-parsers/collection/results/7786ef51b2654fd6bae917ecf431fff4"
             ]
           },
           {
@@ -324,87 +324,87 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_AppCompat_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b74e39ce33eb4bb2a81fbee375b16382.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_AppCompat_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/b74e39ce33eb4bb2a81fbee375b16382.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_BamDam_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/61fe73993ee84032bfaee59e3da3ddbc.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_BamDam_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/61fe73993ee84032bfaee59e3da3ddbc.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_DeviceClasses_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5f772717753d415284a490ef9a324793.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_DeviceClasses_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/5f772717753d415284a490ef9a324793.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_ETW_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/77775360d6dc4c7b9664573bb448b371.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_ETW_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/77775360d6dc4c7b9664573bb448b371.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_FirewallRules_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6bd68c44d2bd4aa182958d3cf3f8a1c6.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_FirewallRules_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/6bd68c44d2bd4aa182958d3cf3f8a1c6.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_MountedDevices_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/faf66a4932454e2cb1ec7d17b46fa54e.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_MountedDevices_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/faf66a4932454e2cb1ec7d17b46fa54e.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkAdapters_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6c149b1bfcd64d42bd3bff06eab13416.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkAdapters_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/6c149b1bfcd64d42bd3bff06eab13416.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkSetup2_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5afeb9d02e6f474aa84eaf7a18178dfd.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkSetup2_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/5afeb9d02e6f474aa84eaf7a18178dfd.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_SCSI_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/7aca0ed8512c4a098bcefe7b817bde5c.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_SCSI_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/7aca0ed8512c4a098bcefe7b817bde5c.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_Services_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/bce335f4992f4c6c8cbb47fda3c82dba.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_Services_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/bce335f4992f4c6c8cbb47fda3c82dba.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_TimeZoneInfo_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d91d916cdee04b1488fedcc22188399b.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_TimeZoneInfo_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/d91d916cdee04b1488fedcc22188399b.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_USB_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5ad7f2c11df64e8b99bd62d72c4e654f.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_USB_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/5ad7f2c11df64e8b99bd62d72c4e654f.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604_RECmd_Batch_Kroll_Batch_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/524a21c9b6e945ecb7733685560a9f8c.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604_RECmd_Batch_Kroll_Batch_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/524a21c9b6e945ecb7733685560a9f8c.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/RECmd/RECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/RECmd/RECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM",
+              "validation-work/fireblade-real-parsers/evidence/SYSTEM",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877",
+              "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877",
               "--bn",
-              "/workspace/scratch/fireblade-extracted-tools/RECmd/BatchExamples/Kroll_Batch.reb"
+              "validation-work/fireblade-extracted-tools/RECmd/BatchExamples/Kroll_Batch.reb"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM.LOG1",
+        "path": "validation-work/fireblade-real-parsers/evidence/SYSTEM.LOG1",
         "status": "companion",
         "tools": [],
         "sha256": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
         "kind": "registry_transaction_log"
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/SYSTEM.LOG2",
+        "path": "validation-work/fireblade-real-parsers/evidence/SYSTEM.LOG2",
         "status": "companion",
         "tools": [],
         "sha256": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe",
         "kind": "registry_transaction_log"
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/System.evtx",
+        "path": "validation-work/fireblade-real-parsers/evidence/System.evtx",
         "status": "complete",
         "tools": [
           "EvtxECmd"
@@ -416,23 +416,23 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/f5824c1d71f54d5bbcd64ab1ef5d3d46/20261104001608_EvtxECmd_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5a9d8c58dc794fe3915b640f07d788af.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/f5824c1d71f54d5bbcd64ab1ef5d3d46/20261104001608_EvtxECmd_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/5a9d8c58dc794fe3915b640f07d788af.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/EvtxECmd/EvtxECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/EvtxECmd/EvtxECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/System.evtx",
+              "validation-work/fireblade-real-parsers/evidence/System.evtx",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/f5824c1d71f54d5bbcd64ab1ef5d3d46"
+              "validation-work/fireblade-real-parsers/collection/results/f5824c1d71f54d5bbcd64ab1ef5d3d46"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/browser/WebCache/WebCacheV01.dat",
+        "path": "validation-work/fireblade-real-parsers/evidence/browser/WebCache/WebCacheV01.dat",
         "status": "complete",
         "tools": [
           "WebCache"
@@ -444,212 +444,212 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0000.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/86a78be8d86648df95cc33d7aec57f2d.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0000.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/86a78be8d86648df95cc33d7aec57f2d.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0002.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/eae4543d7cf94f6a8edcaa7cfc6b0261.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0002.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/eae4543d7cf94f6a8edcaa7cfc6b0261.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0003.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/4e8b33946a33443087602e9e8a3c4519.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0003.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/4e8b33946a33443087602e9e8a3c4519.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0005.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/4af6558c2f6143c28bdb8db3a2f74f97.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0005.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/4af6558c2f6143c28bdb8db3a2f74f97.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0008.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/869c1ff6aeb24cedb101cda49979ede5.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0008.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/869c1ff6aeb24cedb101cda49979ede5.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0009.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/88d204b038094997bbf68569657fc41b.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0009.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/88d204b038094997bbf68569657fc41b.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0010.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/1ba8cb3d8e7e4eefa108e1699e6c6457.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0010.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/1ba8cb3d8e7e4eefa108e1699e6c6457.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0011.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/f35a2f3e36b346128909ab6c5ec67b10.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0011.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/f35a2f3e36b346128909ab6c5ec67b10.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0012.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/0099027063c140e9bd090b7b54cd0731.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0012.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/0099027063c140e9bd090b7b54cd0731.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0013.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d3b6cd7c37914892b4e277c30a8b7879.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0013.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/d3b6cd7c37914892b4e277c30a8b7879.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0014.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/722a74e54ffc45c5896ecad4ba4b423e.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0014.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/722a74e54ffc45c5896ecad4ba4b423e.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0015.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/f97b32f73c87437eb038a547ab55ceaa.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0015.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/f97b32f73c87437eb038a547ab55ceaa.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0016.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/00aefdf1935848f08e05d53040078508.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0016.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/00aefdf1935848f08e05d53040078508.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0017.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6af42a2b4266463cb33d7dd40b288e36.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0017.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/6af42a2b4266463cb33d7dd40b288e36.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0018.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/45413030667f4cc5872c362a90e6189c.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0018.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/45413030667f4cc5872c362a90e6189c.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0021.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/87033068eab74af8b9916e1ec4d6afb9.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0021.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/87033068eab74af8b9916e1ec4d6afb9.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0025.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/fc63ec4bdfd24d23b60683ab23560787.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0025.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/fc63ec4bdfd24d23b60683ab23560787.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0032.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6d25a756f0234c799da8f3d67b699b2a.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0032.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/6d25a756f0234c799da8f3d67b699b2a.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0033.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/3dd453ef384a4efe9778d07866afd3e2.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0033.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/3dd453ef384a4efe9778d07866afd3e2.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0034.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/aa1ade239d8b445ea69ffa77f7596fe9.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0034.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/aa1ade239d8b445ea69ffa77f7596fe9.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0035.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/3f5d3551d4444f65b8016b54383b964c.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0035.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/3f5d3551d4444f65b8016b54383b964c.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0036.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/333344883270416ababa5fdd49f09e72.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0036.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/333344883270416ababa5fdd49f09e72.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0041.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/0ef57fed1e5e45dfb1db46cb472f0306.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0041.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/0ef57fed1e5e45dfb1db46cb472f0306.timeline"
               }
             ],
             "webcache": {
               "outputs": [
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0000.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0000.csv",
                   "table": "Container_1",
                   "rows": 26
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0002.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0002.csv",
                   "table": "Container_11",
                   "rows": 28
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0003.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0003.csv",
                   "table": "Container_12",
                   "rows": 53
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0005.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0005.csv",
                   "table": "Container_14",
                   "rows": 2
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0008.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0008.csv",
                   "table": "Container_17",
                   "rows": 2
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0009.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0009.csv",
                   "table": "Container_19",
                   "rows": 7
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0010.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0010.csv",
                   "table": "Container_2",
                   "rows": 17
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0011.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0011.csv",
                   "table": "Container_20",
                   "rows": 23
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0012.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0012.csv",
                   "table": "Container_21",
                   "rows": 128
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0013.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0013.csv",
                   "table": "Container_22",
                   "rows": 4
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0014.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0014.csv",
                   "table": "Container_23",
                   "rows": 20
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0015.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0015.csv",
                   "table": "Container_3",
                   "rows": 3
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0016.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0016.csv",
                   "table": "Container_4",
                   "rows": 12
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0017.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0017.csv",
                   "table": "Container_5",
                   "rows": 1205
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0018.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0018.csv",
                   "table": "Container_6",
                   "rows": 19
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0021.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0021.csv",
                   "table": "AppCacheEntry_1",
                   "rows": 12
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0025.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0025.csv",
                   "table": "AppCache_1",
                   "rows": 1
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0032.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0032.csv",
                   "table": "Containers",
                   "rows": 21
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0033.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0033.csv",
                   "table": "DependencyEntry_3",
                   "rows": 1
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0034.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0034.csv",
                   "table": "DependencyEntry_5",
                   "rows": 1
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0035.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0035.csv",
                   "table": "DependencyEntry_7",
                   "rows": 19
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0036.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0036.csv",
                   "table": "LeakFiles",
                   "rows": 1
                 },
                 {
-                  "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0041.csv",
+                  "csv": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0041.csv",
                   "table": "Partitions",
                   "rows": 7
                 }
@@ -856,7 +856,7 @@
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
+        "path": "validation-work/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
         "status": "attention",
         "tools": [
           "RECmd",
@@ -870,33 +870,33 @@
             "status": "error",
             "outputs": [],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/RECmd/RECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/RECmd/RECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
+              "validation-work/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/19f1436c1bc943f1bba54cf61c6c3ca5",
+              "validation-work/fireblade-real-parsers/collection/results/19f1436c1bc943f1bba54cf61c6c3ca5",
               "--bn",
-              "/workspace/scratch/fireblade-extracted-tools/RECmd/BatchExamples/Kroll_Batch.reb"
+              "validation-work/fireblade-extracted-tools/RECmd/BatchExamples/Kroll_Batch.reb"
             ],
-            "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/19f1436c1bc943f1bba54cf61c6c3ca5/parser.log"
+            "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/19f1436c1bc943f1bba54cf61c6c3ca5/parser.log"
           },
           {
             "tool": "Shellbags",
             "status": "complete_with_warnings",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/918d666ce0044fb1bc86222d9608f25e/Shellbags.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/048eb098e15b40259617d6efc9873a3d.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/918d666ce0044fb1bc86222d9608f25e/Shellbags.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/048eb098e15b40259617d6efc9873a3d.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/Shellbags/Shellbags.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/Shellbags/Shellbags.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
+              "validation-work/fireblade-real-parsers/evidence/browser/Shellbags/UsrClass.dat",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/918d666ce0044fb1bc86222d9608f25e"
+              "validation-work/fireblade-real-parsers/collection/results/918d666ce0044fb1bc86222d9608f25e"
             ],
             "warnings": [
               "[WRN] Dirty hive or invalid checksum: Shellbags reflect the readable base; transaction recovery was unavailable or incomplete."
@@ -905,7 +905,7 @@
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/LECmd/GameExplorer.lnk",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/LECmd/GameExplorer.lnk",
         "status": "complete",
         "tools": [
           "LECmd"
@@ -917,23 +917,23 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/531e5a67bcb64e8eae72db9f1089ec6a/20261104001612_LECmd_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b6ec40fbde46430483911f22cb29b004.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/531e5a67bcb64e8eae72db9f1089ec6a/20261104001612_LECmd_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/b6ec40fbde46430483911f22cb29b004.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/LECmd/LECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/LECmd/LECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/LECmd/GameExplorer.lnk",
+              "validation-work/fireblade-real-parsers/evidence/matrix/LECmd/GameExplorer.lnk",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/531e5a67bcb64e8eae72db9f1089ec6a"
+              "validation-work/fireblade-real-parsers/collection/results/531e5a67bcb64e8eae72db9f1089ec6a"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/PECmd/KAPE.pf",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/PECmd/KAPE.pf",
         "status": "complete",
         "tools": [
           "PECmd"
@@ -945,27 +945,27 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/1bc8488613884790bc1c1ae8d64c26a3.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/1bc8488613884790bc1c1ae8d64c26a3.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output_Timeline.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/7bf7470c7bc3481a8babc820d777f8a8.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output_Timeline.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/7bf7470c7bc3481a8babc820d777f8a8.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/PECmd/PECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/PECmd/PECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/PECmd/KAPE.pf",
+              "validation-work/fireblade-real-parsers/evidence/matrix/PECmd/KAPE.pf",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42"
+              "validation-work/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/JLECmd/573770283dc3d854.automaticDestinations-ms",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/JLECmd/573770283dc3d854.automaticDestinations-ms",
         "status": "complete",
         "tools": [
           "JLECmd"
@@ -977,23 +977,23 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/047a9e9e227b44899772fe886eb04ffd/20261104001613_AutomaticDestinations.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/dba0e15b36f5431698e408b78a7b3518.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/047a9e9e227b44899772fe886eb04ffd/20261104001613_AutomaticDestinations.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/dba0e15b36f5431698e408b78a7b3518.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/JLECmd/JLECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/JLECmd/JLECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/JLECmd/573770283dc3d854.automaticDestinations-ms",
+              "validation-work/fireblade-real-parsers/evidence/matrix/JLECmd/573770283dc3d854.automaticDestinations-ms",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/047a9e9e227b44899772fe886eb04ffd"
+              "validation-work/fireblade-real-parsers/collection/results/047a9e9e227b44899772fe886eb04ffd"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RecentFileCacheParser/RecentFileCache.bcf",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/RecentFileCacheParser/RecentFileCache.bcf",
         "status": "complete",
         "tools": [
           "RecentFileCacheParser"
@@ -1005,23 +1005,23 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/8358412d2c6643f4942181f8b1fa6f46/20261104001613_RecentFileCacheParser_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/90e703346d034f09b362fa367d80b786.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/8358412d2c6643f4942181f8b1fa6f46/20261104001613_RecentFileCacheParser_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/90e703346d034f09b362fa367d80b786.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/RecentFileCacheParser/RecentFileCacheParser.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/RecentFileCacheParser/RecentFileCacheParser.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RecentFileCacheParser/RecentFileCache.bcf",
+              "validation-work/fireblade-real-parsers/evidence/matrix/RecentFileCacheParser/RecentFileCache.bcf",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/8358412d2c6643f4942181f8b1fa6f46"
+              "validation-work/fireblade-real-parsers/collection/results/8358412d2c6643f4942181f8b1fa6f46"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/SQLECmd/CarsDB.db",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/SQLECmd/CarsDB.db",
         "status": "attention",
         "tools": [
           "SQLECmd"
@@ -1033,19 +1033,19 @@
             "status": "error",
             "outputs": [],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/SQLECmd/SQLECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/SQLECmd/SQLECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/SQLECmd/CarsDB.db",
+              "validation-work/fireblade-real-parsers/evidence/matrix/SQLECmd/CarsDB.db",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/34576bab329248048e08b18c2122e468"
+              "validation-work/fireblade-real-parsers/collection/results/34576bab329248048e08b18c2122e468"
             ],
-            "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/34576bab329248048e08b18c2122e468/parser.log"
+            "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/34576bab329248048e08b18c2122e468/parser.log"
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/WxTCmd/ActivitiesCache.db",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/WxTCmd/ActivitiesCache.db",
         "status": "attention",
         "tools": [
           "WxTCmd"
@@ -1057,19 +1057,19 @@
             "status": "error",
             "outputs": [],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/WxTCmd/WxTCmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/WxTCmd/WxTCmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/WxTCmd/ActivitiesCache.db",
+              "validation-work/fireblade-real-parsers/evidence/matrix/WxTCmd/ActivitiesCache.db",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/504cbd9924ef4496a23e98e81d70b5fa"
+              "validation-work/fireblade-real-parsers/collection/results/504cbd9924ef4496a23e98e81d70b5fa"
             ],
-            "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/504cbd9924ef4496a23e98e81d70b5fa/parser.log"
+            "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/504cbd9924ef4496a23e98e81d70b5fa/parser.log"
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
         "status": "complete",
         "tools": [
           "AppCompatCacheParser",
@@ -1077,8 +1077,8 @@
         ],
         "sha256": "d65c718c91e50d57fd549e9fa8782a5edad60c8cdcd597bb40481a81854496ee",
         "companions": {
-          "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG1": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
-          "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG2": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe"
+          "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG1": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
+          "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG2": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe"
         },
         "runs": [
           {
@@ -1086,17 +1086,17 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/d86dd98a0b4541eb9ab74038f8e03416/20261104001614_Windows10C_11_SYSTEM_AppCompatCache.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/36162462efdb41c69523b4a5463f357b.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/d86dd98a0b4541eb9ab74038f8e03416/20261104001614_Windows10C_11_SYSTEM_AppCompatCache.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/36162462efdb41c69523b4a5463f357b.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/AppCompatCacheParser/AppCompatCacheParser.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/AppCompatCacheParser/AppCompatCacheParser.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
+              "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/d86dd98a0b4541eb9ab74038f8e03416"
+              "validation-work/fireblade-real-parsers/collection/results/d86dd98a0b4541eb9ab74038f8e03416"
             ]
           },
           {
@@ -1104,87 +1104,87 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_AppCompat_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/c8a3e1f04b344b6bbaa5cec32b3c59f1.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_AppCompat_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/c8a3e1f04b344b6bbaa5cec32b3c59f1.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_BamDam_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/50bc4ab3e3014fcdae6a5d3bb899e31f.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_BamDam_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/50bc4ab3e3014fcdae6a5d3bb899e31f.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_DeviceClasses_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/75cd2f42f91d49a1a09161f3199dce37.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_DeviceClasses_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/75cd2f42f91d49a1a09161f3199dce37.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_ETW_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/1ab74037265448a6996bb1905315bd08.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_ETW_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/1ab74037265448a6996bb1905315bd08.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_FirewallRules_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/a0333430eb66459986036cf862a1ad71.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_FirewallRules_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/a0333430eb66459986036cf862a1ad71.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_MountedDevices_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/cbe6e7bd68b24e7eba3a426e9f2feb4a.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_MountedDevices_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/cbe6e7bd68b24e7eba3a426e9f2feb4a.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkAdapters_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/cc4bd49779354efe913cea8c92a11a8e.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkAdapters_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/cc4bd49779354efe913cea8c92a11a8e.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkSetup2_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/361a53b3ccfb4f7fa489415831e4e887.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkSetup2_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/361a53b3ccfb4f7fa489415831e4e887.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_SCSI_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b47ceac73afb4725bf1de288cb305e4f.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_SCSI_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/b47ceac73afb4725bf1de288cb305e4f.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_Services_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/31ab18c683c44134922bb73b1fdacae3.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_Services_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/31ab18c683c44134922bb73b1fdacae3.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_TimeZoneInfo_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d5a90f08fe8f4984b4ae703c9dd29d1c.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_TimeZoneInfo_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/d5a90f08fe8f4984b4ae703c9dd29d1c.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_USB_/SYSTEM.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/bbc4cc57e6df4452abf22d8f07b5b978.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_USB_/SYSTEM.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/bbc4cc57e6df4452abf22d8f07b5b978.timeline"
               },
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615_RECmd_Batch_Kroll_Batch_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b62f46730c714f79bd68901bb951fd90.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615_RECmd_Batch_Kroll_Batch_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/b62f46730c714f79bd68901bb951fd90.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/RECmd/RECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/RECmd/RECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
+              "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0",
+              "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0",
               "--bn",
-              "/workspace/scratch/fireblade-extracted-tools/RECmd/BatchExamples/Kroll_Batch.reb"
+              "validation-work/fireblade-extracted-tools/RECmd/BatchExamples/Kroll_Batch.reb"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG1",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG1",
         "status": "companion",
         "tools": [],
         "sha256": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
         "kind": "registry_transaction_log"
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG2",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/RECmd/SYSTEM.LOG2",
         "status": "companion",
         "tools": [],
         "sha256": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe",
         "kind": "registry_transaction_log"
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/SrumECmd/SRUDB.dat",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/SrumECmd/SRUDB.dat",
         "status": "attention",
         "tools": [
           "SrumECmd"
@@ -1196,19 +1196,19 @@
             "status": "error",
             "outputs": [],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/SrumECmd/SrumECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/SrumECmd/SrumECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/SrumECmd/SRUDB.dat",
+              "validation-work/fireblade-real-parsers/evidence/matrix/SrumECmd/SRUDB.dat",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/330e2c1248394c5289521e5cbd91cb83"
+              "validation-work/fireblade-real-parsers/collection/results/330e2c1248394c5289521e5cbd91cb83"
             ],
-            "error": "Moteur terminé avec le code 1 ; journal : /workspace/scratch/fireblade-real-parsers/collection/results/330e2c1248394c5289521e5cbd91cb83/parser.log"
+            "error": "Moteur terminé avec le code 1 ; journal : validation-work/fireblade-real-parsers/collection/results/330e2c1248394c5289521e5cbd91cb83/parser.log"
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/AmcacheParser/Amcache.hve",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/AmcacheParser/Amcache.hve",
         "status": "complete",
         "tools": [
           "AmcacheParser"
@@ -1221,23 +1221,23 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/025d5bef3ba84c70be4de980760c7641/20261104001619_Amcache_UnassociatedFileEntries.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d6d781cf4c9648b09517c17934cd43b7.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/025d5bef3ba84c70be4de980760c7641/20261104001619_Amcache_UnassociatedFileEntries.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/d6d781cf4c9648b09517c17934cd43b7.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/AmcacheParser/AmcacheParser.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/AmcacheParser/AmcacheParser.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/AmcacheParser/Amcache.hve",
+              "validation-work/fireblade-real-parsers/evidence/matrix/AmcacheParser/Amcache.hve",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/025d5bef3ba84c70be4de980760c7641"
+              "validation-work/fireblade-real-parsers/collection/results/025d5bef3ba84c70be4de980760c7641"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/MFTECmd/$MFT",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/MFTECmd/$MFT",
         "status": "complete",
         "tools": [
           "MFTECmd"
@@ -1249,23 +1249,23 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/1ba0228f0c25468ba468425bfbbefc33/20261104001620_MFTECmd_$MFT_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/239d6e651c084fa6958e58627117c915.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/1ba0228f0c25468ba468425bfbbefc33/20261104001620_MFTECmd_$MFT_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/239d6e651c084fa6958e58627117c915.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/MFTECmd/MFTECmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/MFTECmd/MFTECmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/MFTECmd/$MFT",
+              "validation-work/fireblade-real-parsers/evidence/matrix/MFTECmd/$MFT",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/1ba0228f0c25468ba468425bfbbefc33"
+              "validation-work/fireblade-real-parsers/collection/results/1ba0228f0c25468ba468425bfbbefc33"
             ]
           }
         ]
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RBCmd/$IRL4KYI.txt",
+        "path": "validation-work/fireblade-real-parsers/evidence/matrix/RBCmd/$IRL4KYI.txt",
         "status": "complete",
         "tools": [
           "RBCmd"
@@ -1277,17 +1277,17 @@
             "status": "complete",
             "outputs": [
               {
-                "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/d9b93563c6cf4921b9a480b8aa19c968/20261104001620_RBCmd_Output.csv",
-                "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/8409353af8784230a12a421d07812750.timeline"
+                "csv": "validation-work/fireblade-real-parsers/collection/results/d9b93563c6cf4921b9a480b8aa19c968/20261104001620_RBCmd_Output.csv",
+                "analysis": "validation-work/fireblade-real-parsers/collection/analyses/8409353af8784230a12a421d07812750.timeline"
               }
             ],
             "command": [
-              "/workspace/scratch/fireblade-dotnet/dotnet",
-              "/workspace/scratch/fireblade-extracted-tools/RBCmd/RBCmd.dll",
+              "validation-work/fireblade-dotnet/dotnet",
+              "validation-work/fireblade-extracted-tools/RBCmd/RBCmd.dll",
               "-f",
-              "/workspace/scratch/fireblade-real-parsers/evidence/matrix/RBCmd/$IRL4KYI.txt",
+              "validation-work/fireblade-real-parsers/evidence/matrix/RBCmd/$IRL4KYI.txt",
               "--csv",
-              "/workspace/scratch/fireblade-real-parsers/collection/results/d9b93563c6cf4921b9a480b8aa19c968"
+              "validation-work/fireblade-real-parsers/collection/results/d9b93563c6cf4921b9a480b8aa19c968"
             ]
           }
         ]
@@ -1295,9 +1295,9 @@
     ],
     "documents": [
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6bcfd5c110884752b9e9651f7abf2fd4.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/6bcfd5c110884752b9e9651f7abf2fd4.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/7786ef51b2654fd6bae917ecf431fff4/20261104001603_Windows10C_11_SYSTEM_AppCompatCache-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/7786ef51b2654fd6bae917ecf431fff4/20261104001603_Windows10C_11_SYSTEM_AppCompatCache-fireblade.csv",
           "size": 87844,
           "sha256": "b6459d3693904b68b132e21d2ba40a178056eb1b81d59ebac88eedf00c38b23d",
           "headers": [
@@ -1357,9 +1357,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b74e39ce33eb4bb2a81fbee375b16382.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/b74e39ce33eb4bb2a81fbee375b16382.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_AppCompat_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_AppCompat_/SYSTEM-fireblade.csv",
           "size": 86632,
           "sha256": "20bdd39bd3ee9ab8a530b4fefe4b3c2b0702444d01c67fc9121364d4e810e883",
           "headers": [
@@ -1418,9 +1418,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/61fe73993ee84032bfaee59e3da3ddbc.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/61fe73993ee84032bfaee59e3da3ddbc.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_BamDam_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_BamDam_/SYSTEM-fireblade.csv",
           "size": 5697,
           "sha256": "436db3ad67869922b2cab5675562bdbeb988a857c9a7930e74dbf208b855d95d",
           "headers": [
@@ -1476,9 +1476,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5f772717753d415284a490ef9a324793.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/5f772717753d415284a490ef9a324793.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_DeviceClasses_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_DeviceClasses_/SYSTEM-fireblade.csv",
           "size": 3125,
           "sha256": "93810aeb3d7e75900682a9f8524e9a6e887260c9bb25c1f6e5288c287a9fd8d8",
           "headers": [
@@ -1537,9 +1537,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/77775360d6dc4c7b9664573bb448b371.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/77775360d6dc4c7b9664573bb448b371.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_ETW_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_ETW_/SYSTEM-fireblade.csv",
           "size": 125481,
           "sha256": "33f7bf4dbf5822192a86420ee3c8c85c8b22aaebd8668ce1508a3e8654f4c317",
           "headers": [
@@ -1598,9 +1598,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6bd68c44d2bd4aa182958d3cf3f8a1c6.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/6bd68c44d2bd4aa182958d3cf3f8a1c6.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_FirewallRules_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_FirewallRules_/SYSTEM-fireblade.csv",
           "size": 123921,
           "sha256": "741939f18dd298ac6a9a9c5df0aa1662b56d7045cb7763dc1c9959a6e689aef9",
           "headers": [
@@ -1663,9 +1663,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/faf66a4932454e2cb1ec7d17b46fa54e.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/faf66a4932454e2cb1ec7d17b46fa54e.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_MountedDevices_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_MountedDevices_/SYSTEM-fireblade.csv",
           "size": 663,
           "sha256": "05ec4fc5c791e41fdda7e211fd2dc780d96b14de9c6bb4286dbbd94c0a067262",
           "headers": [
@@ -1721,9 +1721,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6c149b1bfcd64d42bd3bff06eab13416.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/6c149b1bfcd64d42bd3bff06eab13416.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkAdapters_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkAdapters_/SYSTEM-fireblade.csv",
           "size": 1013,
           "sha256": "86a2c6d4361f2fe7ffcd79addabeb9b61323818c9b5b64ba47444c96b6e1f63e",
           "headers": [
@@ -1783,9 +1783,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5afeb9d02e6f474aa84eaf7a18178dfd.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/5afeb9d02e6f474aa84eaf7a18178dfd.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkSetup2_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_NetworkSetup2_/SYSTEM-fireblade.csv",
           "size": 1832,
           "sha256": "ac87b10c0a70a51d61a7be8f755e4ebe3ace91a12844b7c57a74f899248579ac",
           "headers": [
@@ -1845,9 +1845,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/7aca0ed8512c4a098bcefe7b817bde5c.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/7aca0ed8512c4a098bcefe7b817bde5c.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_SCSI_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_SCSI_/SYSTEM-fireblade.csv",
           "size": 963,
           "sha256": "45f2db61a7010fa2f24741d60455e142ae8c9cec601896d6b2fa5f6eb9123752",
           "headers": [
@@ -1912,9 +1912,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/bce335f4992f4c6c8cbb47fda3c82dba.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/bce335f4992f4c6c8cbb47fda3c82dba.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_Services_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_Services_/SYSTEM-fireblade.csv",
           "size": 239964,
           "sha256": "c7dd0b230a16d586cb1a6bf03788e583d53a1fc467cc13eba426bdc91eb5172e",
           "headers": [
@@ -1979,9 +1979,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d91d916cdee04b1488fedcc22188399b.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/d91d916cdee04b1488fedcc22188399b.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_TimeZoneInfo_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_TimeZoneInfo_/SYSTEM-fireblade.csv",
           "size": 1764,
           "sha256": "ecff35fc1a8664b1a22e8b94dbfc45ab9b99af1954f70f933bf4afc97d41d4c3",
           "headers": [
@@ -2038,9 +2038,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5ad7f2c11df64e8b99bd62d72c4e654f.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/5ad7f2c11df64e8b99bd62d72c4e654f.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_USB_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604/20261104001604_USB_/SYSTEM-fireblade.csv",
           "size": 2755,
           "sha256": "5a53bc40daf4f4fb6a5ee61bab915cfd105bc4d1fa65bf3996ebf1a22335f983",
           "headers": [
@@ -2106,9 +2106,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/524a21c9b6e945ecb7733685560a9f8c.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/524a21c9b6e945ecb7733685560a9f8c.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604_RECmd_Batch_Kroll_Batch_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/569b6e7d02c447b0806efa88c7083877/20261104001604_RECmd_Batch_Kroll_Batch_Output-fireblade.csv",
           "size": 2738927,
           "sha256": "f58fb02f12f29f2fb3c3cf7ae23c88fe95440bfccafd0df19fcc51a16f51e558",
           "headers": [
@@ -2175,9 +2175,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/5a9d8c58dc794fe3915b640f07d788af.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/5a9d8c58dc794fe3915b640f07d788af.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/f5824c1d71f54d5bbcd64ab1ef5d3d46/20261104001608_EvtxECmd_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/f5824c1d71f54d5bbcd64ab1ef5d3d46/20261104001608_EvtxECmd_Output-fireblade.csv",
           "size": 7792,
           "sha256": "18df469e9223c401f492d1f9abba6b8d9efa13d79a34c66ca8261ed19e1b5924",
           "headers": [
@@ -2257,9 +2257,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/86a78be8d86648df95cc33d7aec57f2d.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/86a78be8d86648df95cc33d7aec57f2d.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0000-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0000-fireblade.csv",
           "size": 21197,
           "sha256": "f43f3bf248755dc5f61517d893f8eddbbac246eefe50cbc8c50803deb0dc7f62",
           "headers": [
@@ -2348,9 +2348,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/eae4543d7cf94f6a8edcaa7cfc6b0261.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/eae4543d7cf94f6a8edcaa7cfc6b0261.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0002-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0002-fireblade.csv",
           "size": 15745,
           "sha256": "67e911fc2ffe8d2c0022bb00d39215eebfbb23de9e88d71db3f24b408c0f4fa1",
           "headers": [
@@ -2439,9 +2439,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/4e8b33946a33443087602e9e8a3c4519.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/4e8b33946a33443087602e9e8a3c4519.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0003-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0003-fireblade.csv",
           "size": 68195,
           "sha256": "da2d1239b1568a5ff8cfae4913757e9eb068e7e2c87ff06e328c6ccec95a1443",
           "headers": [
@@ -2530,9 +2530,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/4af6558c2f6143c28bdb8db3a2f74f97.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/4af6558c2f6143c28bdb8db3a2f74f97.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0005-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0005-fireblade.csv",
           "size": 5544,
           "sha256": "b1fa698539bcfd3bde4d428159940637d03433a4997d07927113c17475a24255",
           "headers": [
@@ -2621,9 +2621,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/869c1ff6aeb24cedb101cda49979ede5.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/869c1ff6aeb24cedb101cda49979ede5.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0008-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0008-fireblade.csv",
           "size": 1476,
           "sha256": "70958e7f64a86ffa99c3daf8760cbf739af84b9d515feb97d3b4ea672204c584",
           "headers": [
@@ -2712,9 +2712,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/88d204b038094997bbf68569657fc41b.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/88d204b038094997bbf68569657fc41b.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0009-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0009-fireblade.csv",
           "size": 4234,
           "sha256": "9c456fcb592d71e528cf4204ddd10a8c07928f2104f9968eae580914639206fb",
           "headers": [
@@ -2803,9 +2803,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/1ba8cb3d8e7e4eefa108e1699e6c6457.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/1ba8cb3d8e7e4eefa108e1699e6c6457.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0010-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0010-fireblade.csv",
           "size": 23688,
           "sha256": "6e6079fd37b00b9e124c0accaa667bb14d0458b8e11d7fec21b24500fd27bf9a",
           "headers": [
@@ -2894,9 +2894,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/f35a2f3e36b346128909ab6c5ec67b10.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/f35a2f3e36b346128909ab6c5ec67b10.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0011-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0011-fireblade.csv",
           "size": 30974,
           "sha256": "c070179f26482aaeefee063a43b51801bdd3539ad7d7c6db58b1bd36e3cbb9de",
           "headers": [
@@ -2985,9 +2985,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/0099027063c140e9bd090b7b54cd0731.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/0099027063c140e9bd090b7b54cd0731.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0012-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0012-fireblade.csv",
           "size": 127609,
           "sha256": "3909f55def9d475775835b13af38a670df01bfa5d581bf0d4c4fa2d1043ee0ed",
           "headers": [
@@ -3076,9 +3076,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d3b6cd7c37914892b4e277c30a8b7879.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/d3b6cd7c37914892b4e277c30a8b7879.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0013-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0013-fireblade.csv",
           "size": 2351,
           "sha256": "c3b249e125592bca1f7e3b0a22ff492e14ae2f96da5e2cc3e0fe7cad669f4481",
           "headers": [
@@ -3167,9 +3167,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/722a74e54ffc45c5896ecad4ba4b423e.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/722a74e54ffc45c5896ecad4ba4b423e.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0014-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0014-fireblade.csv",
           "size": 11408,
           "sha256": "024a8a68788464676a2be326744619275ea0d45db8f0cba7a4ba0ea55ae679f6",
           "headers": [
@@ -3258,9 +3258,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/f97b32f73c87437eb038a547ab55ceaa.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/f97b32f73c87437eb038a547ab55ceaa.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0015-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0015-fireblade.csv",
           "size": 2100,
           "sha256": "8cabfa66d03b2580471e900fa705f6a19fadac2a9f947997e675e2becf74fafe",
           "headers": [
@@ -3349,9 +3349,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/00aefdf1935848f08e05d53040078508.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/00aefdf1935848f08e05d53040078508.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0016-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0016-fireblade.csv",
           "size": 8643,
           "sha256": "6584120338f4e4ccfd2cf449551b1e9814876c26d73a9218f784cd078c52ae06",
           "headers": [
@@ -3440,9 +3440,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6af42a2b4266463cb33d7dd40b288e36.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/6af42a2b4266463cb33d7dd40b288e36.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0017-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0017-fireblade.csv",
           "size": 737600,
           "sha256": "5f2e5e4bd62066feacc9267c8215f9bfac9574ed0a34596bc5c6235b59e2809e",
           "headers": [
@@ -3531,9 +3531,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/45413030667f4cc5872c362a90e6189c.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/45413030667f4cc5872c362a90e6189c.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0018-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0018-fireblade.csv",
           "size": 11872,
           "sha256": "fc88a701edefffb393c713d4d1264e10ebe9a901941f1bc6802a8872235dcb0c",
           "headers": [
@@ -3622,9 +3622,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/87033068eab74af8b9916e1ec4d6afb9.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/87033068eab74af8b9916e1ec4d6afb9.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0021-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0021-fireblade.csv",
           "size": 10716,
           "sha256": "7de1e77795be43a14001861dba54ba297b0d38f66abb74a791c2540414c24f83",
           "headers": [
@@ -3702,9 +3702,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/fc63ec4bdfd24d23b60683ab23560787.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/fc63ec4bdfd24d23b60683ab23560787.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0025-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0025-fireblade.csv",
           "size": 693,
           "sha256": "37be8161fc032a592c02bbc3f2162b7df01a6b6382780d974eb5c3c240dd39e7",
           "headers": [
@@ -3773,9 +3773,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/6d25a756f0234c799da8f3d67b699b2a.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/6d25a756f0234c799da8f3d67b699b2a.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0032-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0032-fireblade.csv",
           "size": 9652,
           "sha256": "f4ec893cac261d3765208875ba748b816e51cfa298e705c571ff9d909f9475c7",
           "headers": [
@@ -3854,9 +3854,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/3dd453ef384a4efe9778d07866afd3e2.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/3dd453ef384a4efe9778d07866afd3e2.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0033-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0033-fireblade.csv",
           "size": 419,
           "sha256": "76c472cb6a593e48c21470389b05617eed3df70753b71de4b479d001e443186e",
           "headers": [
@@ -3925,9 +3925,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/aa1ade239d8b445ea69ffa77f7596fe9.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/aa1ade239d8b445ea69ffa77f7596fe9.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0034-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0034-fireblade.csv",
           "size": 419,
           "sha256": "cf855b71a8e5208d9ac19733933143ae3b01b839e9f6566b12017556d05f18fd",
           "headers": [
@@ -3996,9 +3996,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/3f5d3551d4444f65b8016b54383b964c.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/3f5d3551d4444f65b8016b54383b964c.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0035-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0035-fireblade.csv",
           "size": 12870,
           "sha256": "37a16d7ac39c996122f45f05bcb52b98f4155646ebcd8d476482a477a889ed63",
           "headers": [
@@ -4067,9 +4067,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/333344883270416ababa5fdd49f09e72.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/333344883270416ababa5fdd49f09e72.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0036-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0036-fireblade.csv",
           "size": 369,
           "sha256": "4dfe826b0623645c9baff0ffca86eeef57a3926affec59ad3fcf8e1c1dd8da3e",
           "headers": [
@@ -4134,9 +4134,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/0ef57fed1e5e45dfb1db46cb472f0306.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/0ef57fed1e5e45dfb1db46cb472f0306.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0041-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/ca31e9fc5e964da7b1728137a84799c1/WebCache-0041-fireblade.csv",
           "size": 2117,
           "sha256": "2ed9c66bad4eb2c30ca8adf4134a8108853701791e032f8f675d7aec2e72e40d",
           "headers": [
@@ -4206,9 +4206,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/048eb098e15b40259617d6efc9873a3d.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/048eb098e15b40259617d6efc9873a3d.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/918d666ce0044fb1bc86222d9608f25e/Shellbags-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/918d666ce0044fb1bc86222d9608f25e/Shellbags-fireblade.csv",
           "size": 368440,
           "sha256": "a47e6db35e9d8e0d004bbc5ec0bc399867296a2fe756abf38624ee7dd7571470",
           "headers": [
@@ -4274,9 +4274,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b6ec40fbde46430483911f22cb29b004.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/b6ec40fbde46430483911f22cb29b004.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/531e5a67bcb64e8eae72db9f1089ec6a/20261104001612_LECmd_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/531e5a67bcb64e8eae72db9f1089ec6a/20261104001612_LECmd_Output-fireblade.csv",
           "size": 952,
           "sha256": "7f9f4385a3a1047c360c3455eae2f565067aa521589990e6441e213ccf881c3f",
           "headers": [
@@ -4364,9 +4364,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/1bc8488613884790bc1c1ae8d64c26a3.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/1bc8488613884790bc1c1ae8d64c26a3.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output-fireblade.csv",
           "size": 19446,
           "sha256": "688818216318fc27b89562213ceabf75908f928266583910c52365fa0ee5c81d",
           "headers": [
@@ -4447,9 +4447,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/7bf7470c7bc3481a8babc820d777f8a8.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/7bf7470c7bc3481a8babc820d777f8a8.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output_Timeline-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/6abb6d572cb8465e8d24f2eb51caff42/20261104001613_PECmd_Output_Timeline-fireblade.csv",
           "size": 343,
           "sha256": "99e9e2c3189b00fe8d2fb8b8077aa710c61486708e139eefa12aa770dbfcaf01",
           "headers": [
@@ -4505,9 +4505,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/dba0e15b36f5431698e408b78a7b3518.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/dba0e15b36f5431698e408b78a7b3518.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/047a9e9e227b44899772fe886eb04ffd/20261104001613_AutomaticDestinations-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/047a9e9e227b44899772fe886eb04ffd/20261104001613_AutomaticDestinations-fireblade.csv",
           "size": 1187,
           "sha256": "8b180f02cd25588455c8b7dc9d6529fc4750f0acc9ce76c9008b8d6a3308507c",
           "headers": [
@@ -4603,9 +4603,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/90e703346d034f09b362fa367d80b786.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/90e703346d034f09b362fa367d80b786.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/8358412d2c6643f4942181f8b1fa6f46/20261104001613_RecentFileCacheParser_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/8358412d2c6643f4942181f8b1fa6f46/20261104001613_RecentFileCacheParser_Output-fireblade.csv",
           "size": 2036,
           "sha256": "1fef4b34521536f32f60daafe43eacfe7d2ce87cb5c39d9acfead0f0acbd896a",
           "headers": [
@@ -4662,9 +4662,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/36162462efdb41c69523b4a5463f357b.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/36162462efdb41c69523b4a5463f357b.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/d86dd98a0b4541eb9ab74038f8e03416/20261104001614_Windows10C_11_SYSTEM_AppCompatCache-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/d86dd98a0b4541eb9ab74038f8e03416/20261104001614_Windows10C_11_SYSTEM_AppCompatCache-fireblade.csv",
           "size": 97178,
           "sha256": "46af4615b60b6ffdaf264324b2a6a4222e04876d739273ece71a25c96fe3b0f4",
           "headers": [
@@ -4724,9 +4724,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/c8a3e1f04b344b6bbaa5cec32b3c59f1.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/c8a3e1f04b344b6bbaa5cec32b3c59f1.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_AppCompat_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_AppCompat_/SYSTEM-fireblade.csv",
           "size": 91299,
           "sha256": "e0a19cde911d15e9f3e87347035521c5fa7eb0bb2268bc3b2a66278bfa7dbbff",
           "headers": [
@@ -4785,9 +4785,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/50bc4ab3e3014fcdae6a5d3bb899e31f.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/50bc4ab3e3014fcdae6a5d3bb899e31f.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_BamDam_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_BamDam_/SYSTEM-fireblade.csv",
           "size": 5944,
           "sha256": "bbbce6afd28d71bc037496c3cf4897394b14de1f2b342e06d67ea59ed038dd03",
           "headers": [
@@ -4843,9 +4843,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/75cd2f42f91d49a1a09161f3199dce37.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/75cd2f42f91d49a1a09161f3199dce37.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_DeviceClasses_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_DeviceClasses_/SYSTEM-fireblade.csv",
           "size": 3229,
           "sha256": "97bed8228ff5213b8fcb84f2506d3696eed36ae1484e7a7878d08a2902827ee7",
           "headers": [
@@ -4904,9 +4904,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/1ab74037265448a6996bb1905315bd08.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/1ab74037265448a6996bb1905315bd08.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_ETW_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_ETW_/SYSTEM-fireblade.csv",
           "size": 131266,
           "sha256": "4d0a9faabd12b483f538c44690c0b2a643358f25225fedc863b10e3b81837b12",
           "headers": [
@@ -4965,9 +4965,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/a0333430eb66459986036cf862a1ad71.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/a0333430eb66459986036cf862a1ad71.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_FirewallRules_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_FirewallRules_/SYSTEM-fireblade.csv",
           "size": 129732,
           "sha256": "b68962268a2d77d4660c443be0f6becc95a18ce88f3ab44d59e80108882e2b27",
           "headers": [
@@ -5030,9 +5030,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/cbe6e7bd68b24e7eba3a426e9f2feb4a.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/cbe6e7bd68b24e7eba3a426e9f2feb4a.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_MountedDevices_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_MountedDevices_/SYSTEM-fireblade.csv",
           "size": 702,
           "sha256": "092137ed646464adad782920d15261f5aa5c797c5da5a3954846f64b473c181b",
           "headers": [
@@ -5088,9 +5088,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/cc4bd49779354efe913cea8c92a11a8e.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/cc4bd49779354efe913cea8c92a11a8e.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkAdapters_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkAdapters_/SYSTEM-fireblade.csv",
           "size": 1052,
           "sha256": "d36c18dde851930ccb83b360b365608c678adb13cb6523b561e72c22cbc51132",
           "headers": [
@@ -5150,9 +5150,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/361a53b3ccfb4f7fa489415831e4e887.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/361a53b3ccfb4f7fa489415831e4e887.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkSetup2_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_NetworkSetup2_/SYSTEM-fireblade.csv",
           "size": 1910,
           "sha256": "3fd8642f938b3656d4ee423c8ede6fb86facb92e35e85997f228d7f42330006d",
           "headers": [
@@ -5212,9 +5212,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b47ceac73afb4725bf1de288cb305e4f.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/b47ceac73afb4725bf1de288cb305e4f.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_SCSI_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_SCSI_/SYSTEM-fireblade.csv",
           "size": 989,
           "sha256": "5f6897b0a689dba94fa25a0e87f13dae48aa3c16f45e384e66b9ff3d57fe7c79",
           "headers": [
@@ -5279,9 +5279,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/31ab18c683c44134922bb73b1fdacae3.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/31ab18c683c44134922bb73b1fdacae3.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_Services_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_Services_/SYSTEM-fireblade.csv",
           "size": 249298,
           "sha256": "707b7e5ada0bbf54ed45add43484d8a34b186b0c4d6ed2eea3fe8555449c30f3",
           "headers": [
@@ -5346,9 +5346,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d5a90f08fe8f4984b4ae703c9dd29d1c.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/d5a90f08fe8f4984b4ae703c9dd29d1c.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_TimeZoneInfo_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_TimeZoneInfo_/SYSTEM-fireblade.csv",
           "size": 1881,
           "sha256": "818633a6e169b6867d545df9ac932c81260cdf830375ee46134596c2d18abd50",
           "headers": [
@@ -5405,9 +5405,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/bbc4cc57e6df4452abf22d8f07b5b978.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/bbc4cc57e6df4452abf22d8f07b5b978.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_USB_/SYSTEM-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615/20261104001615_USB_/SYSTEM-fireblade.csv",
           "size": 2859,
           "sha256": "c49cc638d1c2d7163130ff0c8133bc994cf159cc74fa60f69eb0711317ce8295",
           "headers": [
@@ -5473,9 +5473,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/b62f46730c714f79bd68901bb951fd90.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/b62f46730c714f79bd68901bb951fd90.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615_RECmd_Batch_Kroll_Batch_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/2bbbd9bbd1e04c74a8d50b7d198991d0/20261104001615_RECmd_Batch_Kroll_Batch_Output-fireblade.csv",
           "size": 2874855,
           "sha256": "67a284cfe649decdd83db8d02ff51a9902f7ab4c874911eda8a2cf1723e3431f",
           "headers": [
@@ -5542,9 +5542,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/d6d781cf4c9648b09517c17934cd43b7.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/d6d781cf4c9648b09517c17934cd43b7.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/025d5bef3ba84c70be4de980760c7641/20261104001619_Amcache_UnassociatedFileEntries-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/025d5bef3ba84c70be4de980760c7641/20261104001619_Amcache_UnassociatedFileEntries-fireblade.csv",
           "size": 1265,
           "sha256": "f2eba9a05812cf93fdb259eb4a74d16e36afa662dff35c6029e275eaac6e36e2",
           "headers": [
@@ -5628,9 +5628,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/239d6e651c084fa6958e58627117c915.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/239d6e651c084fa6958e58627117c915.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/1ba0228f0c25468ba468425bfbbefc33/20261104001620_MFTECmd_$MFT_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/1ba0228f0c25468ba468425bfbbefc33/20261104001620_MFTECmd_$MFT_Output-fireblade.csv",
           "size": 52871,
           "sha256": "7f53583bfa5bfb3e67e12148feb96c56c9c2e6f63a312ba8f765bd24a1d0075b",
           "headers": [
@@ -5717,9 +5717,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/8409353af8784230a12a421d07812750.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/8409353af8784230a12a421d07812750.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/d9b93563c6cf4921b9a480b8aa19c968/20261104001620_RBCmd_Output-fireblade.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/d9b93563c6cf4921b9a480b8aa19c968/20261104001620_RBCmd_Output-fireblade.csv",
           "size": 338,
           "sha256": "eb428711969fd689e4a32ecf6b4fd22d066b775b2e0fff3b7754b1d7d9a04514",
           "headers": [
@@ -5777,9 +5777,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/Alertes Hayabusa.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/Alertes Hayabusa.csv",
           "size": 1105,
           "sha256": "73faf3ec5dc40b1460fd3a48473c50fed479c02567c5418ae2681329d058d4e8",
           "headers": [
@@ -5845,9 +5845,9 @@
         "header": ""
       },
       {
-        "path": "/workspace/scratch/fireblade-real-parsers/collection/analyses/2a296be3b4fc4180847adbed24e02074.timeline",
+        "path": "validation-work/fireblade-real-parsers/collection/analyses/2a296be3b4fc4180847adbed24e02074.timeline",
         "source": {
-          "path": "/workspace/scratch/fireblade-real-parsers/collection/results/contexte-6e17fe6644a8424e8dc1114de96f913c/Contexte EVTX.csv",
+          "path": "validation-work/fireblade-real-parsers/collection/results/contexte-6e17fe6644a8424e8dc1114de96f913c/Contexte EVTX.csv",
           "size": 11410,
           "sha256": "b8cb1d7d2a45102c800e9f0adf7623a6f22dd4e9f0d93c960d36f68a5de2b594",
           "headers": [
@@ -6008,19 +6008,19 @@
       "min_level": "low",
       "outputs": [
         {
-          "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/Alertes Hayabusa.csv",
-          "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline"
+          "csv": "validation-work/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/Alertes Hayabusa.csv",
+          "analysis": "validation-work/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline"
         }
       ],
       "command": [
-        "/workspace/scratch/fireblade-extracted-tools/Hayabusa/hayabusa.exe",
+        "validation-work/fireblade-extracted-tools/Hayabusa/hayabusa.exe",
         "dfir-timeline",
         "-d",
-        "/workspace/scratch/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/inputs",
+        "validation-work/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/inputs",
         "-o",
-        "/workspace/scratch/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/hayabusa.csv",
+        "validation-work/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/hayabusa.csv",
         "-r",
-        "/workspace/scratch/fireblade-extracted-tools/Hayabusa/rules",
+        "validation-work/fireblade-extracted-tools/Hayabusa/rules",
         "--no-wizard",
         "--min-level",
         "low",
@@ -6034,7 +6034,7 @@
         "detections": 2
       },
       "warnings": [],
-      "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
+      "analysis": "validation-work/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
       "alerts": 2
     },
     "toolchain": {
@@ -6285,8 +6285,8 @@
     },
     "contexts": [
       {
-        "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/2a296be3b4fc4180847adbed24e02074.timeline",
-        "alert_analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
+        "analysis": "validation-work/fireblade-real-parsers/collection/analyses/2a296be3b4fc4180847adbed24e02074.timeline",
+        "alert_analysis": "validation-work/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
         "alert_row": 1,
         "rule": "Important Log File Cleared",
         "level": "high",
@@ -6309,19 +6309,19 @@
     "min_level": "low",
     "outputs": [
       {
-        "csv": "/workspace/scratch/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/Alertes Hayabusa.csv",
-        "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline"
+        "csv": "validation-work/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/Alertes Hayabusa.csv",
+        "analysis": "validation-work/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline"
       }
     ],
     "command": [
-      "/workspace/scratch/fireblade-extracted-tools/Hayabusa/hayabusa.exe",
+      "validation-work/fireblade-extracted-tools/Hayabusa/hayabusa.exe",
       "dfir-timeline",
       "-d",
-      "/workspace/scratch/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/inputs",
+      "validation-work/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/inputs",
       "-o",
-      "/workspace/scratch/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/hayabusa.csv",
+      "validation-work/fireblade-real-parsers/collection/results/hayabusa-6754ff4613024339a34ec45091a45cf0/hayabusa.csv",
       "-r",
-      "/workspace/scratch/fireblade-extracted-tools/Hayabusa/rules",
+      "validation-work/fireblade-extracted-tools/Hayabusa/rules",
       "--no-wizard",
       "--min-level",
       "low",
@@ -6335,12 +6335,12 @@
       "detections": 2
     },
     "warnings": [],
-    "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
+    "analysis": "validation-work/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
     "alerts": 2
   },
   "context": {
-    "analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/2a296be3b4fc4180847adbed24e02074.timeline",
-    "alert_analysis": "/workspace/scratch/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
+    "analysis": "validation-work/fireblade-real-parsers/collection/analyses/2a296be3b4fc4180847adbed24e02074.timeline",
+    "alert_analysis": "validation-work/fireblade-real-parsers/collection/analyses/013ddb34350546c7b6ba9fe48767892b.timeline",
     "alert_row": 1,
     "rule": "Important Log File Cleared",
     "level": "high",

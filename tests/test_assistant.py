@@ -132,3 +132,20 @@ def test_a_second_failure_is_reported_to_the_caller(tmp_path, monkeypatch):
         pass
     else:
         raise AssertionError("the second failure was swallowed")
+
+
+def test_runtime_install_requests_the_pinned_asset_size_and_digest(tmp_path, monkeypatch):
+    import zipfile
+
+    def verified_download(url, target, progress, *, expected_bytes, digest):
+        assert url == assistant_module.RUNTIME_URL
+        assert expected_bytes == 25_419_966
+        assert digest == "7c3ec4ff5cdddc272cb1d6b52a05c8751dc566c7105750c10ed3688bbdbf8fa8"
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr("llama-server.exe", b"synthetic server placeholder")
+            archive.writestr("ggml-cpu-test.dll", b"synthetic CPU placeholder")
+
+    monkeypatch.setattr(assistant_module, "download", verified_download)
+    installed = assistant_module.install_runtime(tmp_path)
+    assert installed.read_bytes() == b"synthetic server placeholder"
+    assert (installed.parent / "ggml-cpu-test.dll").is_file()

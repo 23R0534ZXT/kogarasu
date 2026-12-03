@@ -311,6 +311,9 @@ def write_manifest(root, enabled, model=DEFAULT_MODEL, weights=None):
 # Pinned on purpose: a model or a runtime that moves under the installer is a build
 # that cannot be reproduced. Update both the tag and the digest in one commit.
 RUNTIME_TAG = "b12483"
+# Official release asset SHA-256 and byte count from the pinned upstream release.
+RUNTIME_BYTES = 25_419_966
+RUNTIME_SHA256 = "7c3ec4ff5cdddc272cb1d6b52a05c8751dc566c7105750c10ed3688bbdbf8fa8"
 RUNTIME_URL = (
     "https://github.com/ggml-org/llama.cpp/releases/download/%s/llama-%s-bin-win-cpu-x64.zip"
 ) % (RUNTIME_TAG, RUNTIME_TAG)
@@ -360,7 +363,7 @@ def install_runtime(root, progress=None):
 
     root = model_directory(root)
     archive = root / ("llama-%s.zip" % RUNTIME_TAG)
-    download(RUNTIME_URL, archive, progress)
+    download(RUNTIME_URL, archive, progress, expected_bytes=RUNTIME_BYTES, digest=RUNTIME_SHA256)
     runtime = root / "runtime"
     runtime.mkdir(parents=True, exist_ok=True)
     # Every DLL the archive ships, not a guessed list: the CPU backend is named after the

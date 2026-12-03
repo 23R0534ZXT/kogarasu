@@ -12,12 +12,14 @@ on:
       - 'Dockerfile'
       - '.dockerignore'
       - 'deploy/host/**'
+      - 'pyproject.toml'
       - 'requirements-core.txt'
       - 'requirements-driver.txt'
       - 'requirements/runtime.txt'
       - 'src/fireblade/**'
       - 'config/forensic-toolchain.json'
       - 'scripts/fetch_readers.py'
+      - 'scripts/host_release.py'
       - '.github/workflows/containers.yml'
     tags: ['v*']
   workflow_dispatch:
@@ -37,6 +39,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release tag against the checked-out project
+        id: release_tag
+        if: github.ref_type == 'tag'
+        run: python -m scripts.host_release "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -51,12 +57,13 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/kogarasu-host
             ghcr.io/${{ github.repository_owner }}/kagarasu
             ghcr.io/${{ github.repository_owner }}/kagarasu-host
+          flavor: latest=false
           tags: |
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}
+            type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}
       - name: Build and push the case image
         uses: docker/build-push-action@v6
         with:
@@ -74,6 +81,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release tag against the checked-out project
+        id: release_tag
+        if: github.ref_type == 'tag'
+        run: python -m scripts.host_release "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -86,12 +97,13 @@ jobs:
           images: |
             ghcr.io/${{ github.repository_owner }}/kogarasu-driver
             ghcr.io/${{ github.repository_owner }}/kagarasu-driver
+          flavor: latest=false
           tags: |
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}
+            type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}
       - name: Build and push the driver image
         uses: docker/build-push-action@v6
         with:

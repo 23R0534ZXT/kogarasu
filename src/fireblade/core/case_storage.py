@@ -39,9 +39,11 @@ def archive_and_release(library, identifier, target, settings=None):
                         "Des preuves originales sont dans le case. Déplacez-les avant de libérer son espace."
                     )
         session = library.session_path(data)
-        documents, active = read_session(session) if session else ([], 0)
+        documents, active, closed = (
+            read_session(session, with_closed=True) if session else ([], -1, [])
+        )
         collections = [Path(entry["path"]).resolve() for entry in data["collections"]]
-        for document in documents:
+        for document in (*documents, *closed):
             source = Path(document.source_info["path"]).resolve()
             if source.is_relative_to(folder) and not any(
                 source.is_relative_to(p) for p in collections
@@ -58,6 +60,8 @@ def archive_and_release(library, identifier, target, settings=None):
             include_sources=True,
             settings=settings,
             include_case_files=True,
+            closed_documents=closed,
+            include_unregistered_evidence=True,
             max_bytes=4 * 1024**4,
         )
         # export_package reads back every SHA-256 and ZIP CRC before publishing.
@@ -69,6 +73,7 @@ def archive_and_release(library, identifier, target, settings=None):
             status="archived",
             session=None,
             analysis_count=0,
+            closed_analysis_count=0,
             collections=[],
             active_collection=None,
             revision=uuid.uuid4().hex,
@@ -77,7 +82,7 @@ def archive_and_release(library, identifier, target, settings=None):
                 path=str(target),
                 sha256=archive_hash,
                 bytes=target.stat().st_size,
-                analyses=data["analysis_count"],
+                analyses=len(documents) + len(closed),
             ),
         )
         from fireblade.core.case_package import check_cancelled

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from fireblade.ui.navigation import AnalysisNavigator
 
-ROOT = r"C:\Users\OCD\Desktop\Malware\OCD_artefacts_collection-MagnetRESPONSE-2025.06.02_16.25.52\FORENSIC_LAB_OCD_2025.06.02_16.25.52\Saved_Files"
+ROOT = r"C:\Users\ExampleAnalyst\Desktop\SyntheticEvidence\DEMO_artefacts_collection-MagnetRESPONSE-2024.01.02_03.04.05\FORENSIC_LAB_DEMO_2024.01.02_03.04.05\Saved_Files"
 
 
 def snapshot(tmp_path, name, source):

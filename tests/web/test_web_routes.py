@@ -1727,7 +1727,9 @@ def test_the_client_report_is_the_one_the_client_receives(service):
     library, identifier = service
     library.add_entity(identifier, {"kind": "machine", "label": "SRV-DC01"})
     library.add_indicator(identifier, "192.0.2.66", label="Reviewed address", status="confirmed")
-    made = library.client_report(identifier, title="Rapport client de test", analyst="M. Maurin")
+    made = library.client_report(
+        identifier, title="Rapport client de test", analyst="Training Analyst"
+    )
     assert made["name"].startswith("client-") and made["name"].endswith(".html")
     assert made["actions"] == 0 and made["indicators"] >= 1
     path = library.library.folder(identifier) / "reports" / made["name"]
@@ -1736,7 +1738,7 @@ def test_the_client_report_is_the_one_the_client_receives(service):
     assert "Rapport client de test" in text
     assert "SRV-DC01" not in text
     assert "192.0.2.66" in text
-    assert "M. Maurin" in text
+    assert "Training Analyst" in text
     # the PDF flavour comes from the same HTML
     made_pdf = library.client_report(identifier, title="Rapport client PDF", pdf=True)
     assert made_pdf["name"].endswith(".pdf")

@@ -105,7 +105,10 @@ class InvestigationLibrary:
             raise ValueError("Référence de session invalide")
         if type(data.get("analysis_count")) is not int or data["analysis_count"] < 0:
             raise ValueError("Nombre d’analyses invalide")
-        if (session is None) != (data["analysis_count"] == 0):
+        closed_count = data.get("closed_analysis_count", 0)
+        if type(closed_count) is not int or closed_count < 0:
+            raise ValueError("Nombre d’analyses fermées invalide")
+        if (session is None) != (data["analysis_count"] == 0 and closed_count == 0):
             raise ValueError("Session et nombre d’analyses incohérents")
         for field in ("created", "updated", "last_opened"):
             value = data.get(field)
@@ -373,6 +376,7 @@ class InvestigationLibrary:
             data.update(
                 session=session.name if session else None,
                 analysis_count=len(snapshots),
+                closed_analysis_count=len(closed),
                 collections=collections,
                 active_collection=active_collection,
                 updated=now(),

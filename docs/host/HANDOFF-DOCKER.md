@@ -328,7 +328,9 @@ conteneurisée est immédiatement vendable.
 - Interface Windows : `src/fireblade/ui/` — à ne pas toucher pendant la phase 0-2.
 - Lecteurs externes : `src/fireblade/core/collection.py`, tuple `PARSERS`.
 - Destruction : `src/fireblade/core/destruction.py` et `destruction_certificate.py`.
-- Tests : `tests/` (180 fichiers), `harness/` pour les recettes sur la vraie fenêtre.
+- Tests : `tests/` (180 fichiers lors de cette passation). Les anciennes recettes Windows de
+  `harness/` ont été retirées de la branche courante ; la qualification maintenue se trouve
+  dans `tests/` et `scripts/recette/`.
 - Porte de vérification : `vm_gate.ps1` sur la VM Windows (~17 minutes).
 - Notes de version : `docs/development/RELEASE-NOTES.md`.
 

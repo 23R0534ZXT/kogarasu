@@ -1,7 +1,7 @@
 {
   "exe_sha256": "cd0bc25997ad63c6b5cfea47c0e27f10f4e92cffe79c46575293680333df3502",
   "sdk": "10.0.403",
-  "runtimes": "Microsoft.AspNetCore.App 10.0.14 [/workspace/scratch/fireblade-dotnet/shared/Microsoft.AspNetCore.App]\nMicrosoft.NETCore.App 10.0.14 [/workspace/scratch/fireblade-dotnet/shared/Microsoft.NETCore.App]\n",
+  "runtimes": "Microsoft.AspNetCore.App 10.0.14 [validation-work/fireblade-dotnet/shared/Microsoft.AspNetCore.App]\nMicrosoft.NETCore.App 10.0.14 [validation-work/fireblade-dotnet/shared/Microsoft.NETCore.App]\n",
   "assemblies": {
     "AppCompatCacheParser": "e82edf6861bb9c0c5a1c936a92e1ffa87dc587ea2138d76603df097c1b01977f",
     "RECmd": "cba714a89fb4461a1a7951ddb17e338664bc70024b622a81c24ef9346954475b",

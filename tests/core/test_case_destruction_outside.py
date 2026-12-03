@@ -19,23 +19,22 @@ def _library_with_residue(tmp_path):
     root = tmp_path / "cases"
     root.mkdir()
     identifier, folder = _case(root)
-    prefix = identifier[:8]
     (root / "exports").mkdir()
     (root / "archives").mkdir()
     (root / "certificates").mkdir()
-    package = root / "exports" / f"{prefix}.fireblade"
+    package = root / "exports" / f"{identifier}.fireblade"
     package.write_text("portable package", encoding="utf-8")
     other = root / "exports" / "deadbeef.fireblade"
     other.write_text("another case", encoding="utf-8")
-    archive = root / "archives" / f"{prefix}.fireblade-archive.zip"
+    archive = root / "archives" / f"{identifier}.fireblade-archive.zip"
     archive.write_text("archive", encoding="utf-8")
-    annex = root / "certificates" / f"annex-{prefix}" / "destruction"
+    annex = root / "certificates" / f"annex-{identifier}" / "destruction"
     annex.mkdir(parents=True)
     (annex / "photo.jpg").write_bytes(b"\xff\xd8\xff")
     return root, identifier, folder, package, archive, annex, other
 
 
-def test_only_the_case_prefix_is_claimed(tmp_path):
+def test_only_the_full_case_id_is_claimed(tmp_path):
     root, identifier, _folder, package, archive, annex, other = _library_with_residue(tmp_path)
     found = outside_entries(root, identifier)
     assert package in found and archive in found

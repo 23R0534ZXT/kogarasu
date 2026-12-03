@@ -99,36 +99,17 @@ def check_smoke():
     run([sys.executable, "-c", code], env=dict(os.environ, QT_QPA_PLATFORM="offscreen", **UTF8_ENV))
 
 
-def purge_stale_pytest_tmp():
-    """Supprime un dossier temporaire pytest dont l'orthographe a dérivé.
-
-    pytest nomme son dossier temporaire d'après le nom d'utilisateur en minuscules.
-    Windows ne distingue pas la casse : si un dossier du même nom mais écrit autrement
-    existe déjà (ancien compte, ancienne version), pytest le réutilise sans corriger son
-    orthographe. Or resolve() renvoie la casse réelle du disque : les chemins ne
-    correspondent plus aux chaînes attendues et des dizaines de tests échouent sur une
-    majuscule, avec des messages qui n'ont aucun rapport avec la cause.
-    """
-    import getpass
-    import re
-    import shutil
+def check_tests(platform):
     import tempfile
 
-    user = re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser()).lower()
-    expected = f"pytest-of-{user}"
-    for path in Path(tempfile.gettempdir()).glob("pytest-of-*"):
-        if path.is_dir() and path.name != expected:
-            print(f"dossier temporaire pytest obsolète supprimé : {path.name}", flush=True)
-            shutil.rmtree(path, ignore_errors=True)
-
-
-def check_tests(platform):
-    purge_stale_pytest_tmp()
+    # Isolate each run. Pytest may clear --basetemp before use, so it must
+    # never point at a shared directory or another checkout's output.
     print(f"suite complète, plateforme Qt = {platform}", flush=True)
-    run(
-        [sys.executable, "-m", "pytest", "-q"],
-        env=dict(os.environ, QT_QPA_PLATFORM=platform, **UTF8_ENV),
-    )
+    with tempfile.TemporaryDirectory(prefix="kogarasu-tests-") as work:
+        run(
+            [sys.executable, "-m", "pytest", "-q", f"--basetemp={Path(work) / 'pytest'}"],
+            env=dict(os.environ, QT_QPA_PLATFORM=platform, **UTF8_ENV),
+        )
 
 
 def main(argv=None):

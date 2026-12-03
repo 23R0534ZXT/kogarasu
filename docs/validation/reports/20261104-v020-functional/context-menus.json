@@ -639,8 +639,8 @@
           }
         ],
         "operating_system_calls_intercepted": [
-          "file:///workspace/scratch/fireblade-context-final/context",
-          "file:///workspace/scratch/fireblade-context-final/context"
+          "file://validation-work/fireblade-context-final/context",
+          "file://validation-work/fireblade-context-final/context"
         ],
         "scope": "context action dispatch and state changes; OS launches intercepted, modal editors cancelled"
       },

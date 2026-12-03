@@ -41,9 +41,57 @@ class _Parts(list):
         super().append(value)
 
 
+def _photo(source):
+    if source.is_symlink() or not source.is_file():
+        raise ValueError(f"{source.name} is not a regular file")
+    with source.open("rb") as stream:
+        data = stream.read(MAX_ATTACHMENT_BYTES + 1)
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise ValueError(f"{source.name} exceeds 8 MiB; compress or crop it")
+    mime = next((kind for magic, kind in IMAGE_MAGIC if data.startswith(magic)), None)
+    if mime is None or (mime == "image/webp" and data[8:12] != b"WEBP"):
+        raise ValueError(f"{source.name} is not a PNG, JPEG or WebP image")
+    return data, mime
+
+
+def verified_attachments(annex, items):
+    """Resolve Host photo descriptors in this case's annex, across container mounts."""
+    if not items:
+        return []
+    if not isinstance(items, list) or len(items) > MAX_ATTACHMENTS:
+        raise ValueError(f"At most {MAX_ATTACHMENTS} attachments are allowed")
+    folder = Path(annex) / "destruction" / "attachments"
+    if folder.parent.is_symlink() or folder.is_symlink():
+        raise ValueError("Invalid case attachment directory.")
+    result = []
+    for item in items:
+        name = item.get("name") if isinstance(item, dict) else None
+        if not isinstance(name, str) or name in ("", ".", "..") or re_safe(name) != name:
+            raise ValueError("Invalid case attachment name.")
+        source = folder / name
+        data, mime = _photo(source)
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != item.get("sha256"):
+            raise ValueError("This case attachment has changed. Attach it again before erasure.")
+        result.append(
+            dict(
+                name=name,
+                path=str(source),
+                relative=f"destruction/attachments/{name}",
+                sha256=digest,
+                bytes=len(data),
+                mime=mime,
+                caption=str(item.get("caption") or "")[:300],
+            )
+        )
+    return result
+
+
 def store_attachments(case_folder, paths, captions=None):
     """Copy photos into ``<case>/destruction/attachments`` and fingerprint them."""
     folder = Path(case_folder) / "destruction" / "attachments"
+    if folder.parent.is_symlink() or folder.is_symlink():
+        raise ValueError("Invalid case attachment directory.")
     folder.mkdir(parents=True, exist_ok=True)
     stored = []
     captions = list(captions or [])
@@ -51,16 +99,11 @@ def store_attachments(case_folder, paths, captions=None):
         if len(stored) >= MAX_ATTACHMENTS:
             raise ValueError(f"At most {MAX_ATTACHMENTS} attachments are allowed")
         source = Path(value)
-        if source.is_symlink() or not source.is_file():
-            raise ValueError(f"{source} is not a regular file")
-        data = source.read_bytes()
-        if len(data) > MAX_ATTACHMENT_BYTES:
-            raise ValueError(f"{source.name} exceeds 8 MiB; compress or crop it")
-        mime = next((kind for magic, kind in IMAGE_MAGIC if data.startswith(magic)), None)
-        if mime is None:
-            raise ValueError(f"{source.name} is not a PNG, JPEG or WebP image")
+        data, mime = _photo(source)
         name = f"{index + 1:02d}-" + re_safe(source.name)
         target = folder / name
+        if target.is_symlink():
+            raise ValueError("Invalid case attachment destination.")
         target.write_bytes(data)
         stored.append(
             dict(

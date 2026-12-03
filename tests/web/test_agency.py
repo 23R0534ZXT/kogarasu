@@ -82,10 +82,9 @@ def test_destroying_a_case_removes_its_container_volume_and_residue(driver, meth
     gone = driver.create("Gone case")["id"]
     driver.open(kept)
     driver.open(gone)
-    prefix = gone[:8]
-    package = driver.volumes.folder(gone) / "exports" / f"{prefix}.fireblade"
+    package = driver.volumes.folder(gone) / "exports" / f"{gone}.fireblade"
     package.write_bytes(b"portable package")
-    archive = driver.volumes.folder(gone) / "archives" / f"{prefix}.zip"
+    archive = driver.volumes.folder(gone) / "archives" / f"{gone}.fireblade-archive.zip"
     archive.write_bytes(b"archive")
 
     result = driver.destroy(gone, {"confirmation": "Gone case", "method": method})

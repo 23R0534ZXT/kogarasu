@@ -40,7 +40,7 @@ linter before each commit.
   persistence path is checked on what the analyst sees, including when it fails.
 - **Evidence is never altered.** Source values, column names of a file the analyst brought, and
   the bytes of a source stay as they were; anything derived says so.
-- **Synthetic or public data only**, with its provenance recorded. No real case, no client data.
+- **Synthetic or public data only**, with its provenance recorded. No real case, no client data. Keep local `cases/`, `plugins/`, `.env*` and generated audit outputs outside Git; the default local paths are ignored. Do not add workstation-specific AI tooling or IDE settings to the project.
 - **English.** The product, its messages, its documents and its commit messages are in English.
   The core still writes some sentences in French, its source language, and `core/i18n*.py` carries
   the English: a new refusal or document sentence needs its entry, and `tests/test_error_messages.py`
@@ -54,7 +54,10 @@ linter before each commit.
 | `src/fireblade/web` | the Host: service, per-case driver, browser client |
 | `src/fireblade/ui` | the Desktop (Qt), frozen |
 | `tests` | `core`, `web` (including real-browser tests), `runtime`, `ui` |
+| `scripts`, `config` | release, tooling, QA and pinned reader definitions |
 | `docs`, `deploy/host` | documentation and deployment |
+| `media/demo` | reproducible product film and presentation assets |
+| `scripts/benchmarks`, `scripts/recette` | performance and qualification utilities |
 
 The architecture map is in [docs/development/ARCHITECTURE.md](docs/development/ARCHITECTURE.md).
 

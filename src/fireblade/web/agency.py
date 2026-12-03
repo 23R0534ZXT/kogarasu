@@ -35,7 +35,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from fireblade.core.case_destruction import destroy_case, outside_entries
+from fireblade.core.case_destruction import case_output_path, destroy_case, outside_entries
+from fireblade.core.destruction_certificate import verified_attachments
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.core.timestamps import case_time
 from fireblade.web import english, erasure_jobs, feature_catalog
@@ -588,12 +589,25 @@ class Agency:
         from fireblade.web.incident_documents import destruction_writer
 
         certificate = self.certificates / (
-            datetime.now(UTC).strftime("pv-%Y%m%d-%H%M%S-") + identifier[:8] + ".html"
+            datetime.now(UTC).strftime("pv-%Y%m%d-%H%M%S-") + identifier + ".html"
         )
         reported = self.host_certificates / certificate.name
         folder = self.volumes.case_folder(identifier)
         template = selected(folder, "destruction", payload.get("template_token"))
         write_word = destruction_writer(certificate, reported, folder, template=template)
+        attachments = verified_attachments(
+            case_output_path(library_root, identifier, "annex"), payload.get("attachments")
+        )
+        owned_outputs = outside_entries(library_root, identifier)
+        # Removing the volume also removes any unclaimed old output in its managed folders.
+        for kind in ("package", "archive", "annex"):
+            current = case_output_path(library_root, identifier, kind)
+            legacy = current.with_name(current.name.replace(identifier, identifier[:8], 1))
+            if (legacy.exists() or legacy.is_symlink()) and legacy not in owned_outputs:
+                raise VolumeIsolationError(
+                    "Erasure paused because ownership of a legacy output is uncertain. "
+                    f"Preserve or move {self.host_volumes / identifier / legacy.relative_to(library_root)} before erasure."
+                )
         case = self.container(identifier)
         if case.exists():
             if on_progress:
@@ -602,7 +616,7 @@ class Agency:
             case.remove()
         with self.lock:
             self.opened.pop(identifier, None)
-        extras = [str(path) for path in outside_entries(library_root, identifier)]
+        extras = [str(path) for path in owned_outputs]
         record = destroy_case(
             self.volumes.case_folder(identifier),
             payload.get("method", "dod3"),
@@ -613,7 +627,7 @@ class Agency:
             case_name=data.get("name", ""),
             case_id=identifier,
             extras=extras,
-            attachments=payload.get("attachments") or [],
+            attachments=attachments,
             on_certificate=write_word,
             on_progress=on_progress,
         )
