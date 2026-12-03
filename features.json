@@ -155,111 +155,6 @@
       "action": ""
     },
     {
-      "name": "Areas related to",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Areas related to"
-      ],
-      "description": "",
-      "aliases": [],
-      "includes": [
-        "All artifacts"
-      ],
-      "action": ""
-    },
-    {
-      "name": "Artifact investigation checklist",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Artifact investigation checklist"
-      ],
-      "description": "Track artifact review coverage, search and filter tasks by platform, status and follow-up, resume the next review and open related evidence areas without changing manual conclusions.",
-      "aliases": [
-        "check-list",
-        "todo",
-        "liste de contrôle",
-        "artefacts",
-        "tâches d'investigation",
-        "file d'investigation",
-        "couverture des artefacts",
-        "follow-up",
-        "priorité",
-        "review queue",
-        "collecte",
-        "preuve",
-        "artefact"
-      ],
-      "includes": [],
-      "action": "checklist-evidence"
-    },
-    {
-      "name": "Artifact review",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Artifact review"
-      ],
-      "description": "",
-      "aliases": [
-        "collecte",
-        "preuve",
-        "artefact"
-      ],
-      "includes": [
-        "Review status",
-        "Flag for follow-up",
-        "Evidence or notes",
-        "Save review",
-        "Save and next"
-      ],
-      "action": ""
-    },
-    {
-      "name": "Artifact reviews",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Artifact reviews"
-      ],
-      "description": "",
-      "aliases": [
-        "collecte",
-        "preuve",
-        "artefact"
-      ],
-      "includes": [],
-      "action": ""
-    },
-    {
-      "name": "Case evidence",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Case evidence"
-      ],
-      "description": "",
-      "aliases": [
-        "dossier",
-        "enquête",
-        "collecte",
-        "preuve",
-        "artefact"
-      ],
-      "includes": [
-        "Investigation area",
-        "Record type",
-        "All records",
-        "Tactic-tagged findings",
-        "Candidate artifact records",
-        "Search loaded records",
-        "Load more results",
-        "Refresh results"
-      ],
-      "action": ""
-    },
-    {
       "name": "Clear filters",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
@@ -393,30 +288,6 @@
       "action": ""
     },
     {
-      "name": "Evidence by investigation area",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Artifact investigation checklist › Evidence by investigation area"
-      ],
-      "description": "Open a tactic-tagged finding or a candidate artifact record from the case checklist. Each result gives its source line and the reason it appears.",
-      "aliases": [
-        "persistence",
-        "execution",
-        "impact",
-        "persistance",
-        "exécution",
-        "MITRE ATT&CK tactics",
-        "Hayabusa findings",
-        "preuves par tactique",
-        "collecte",
-        "preuve",
-        "artefact"
-      ],
-      "includes": [],
-      "action": "checklist-evidence"
-    },
-    {
       "name": "Export CSV",
       "workspace": "Actions & tracking",
       "purpose": "Report and hand off",
@@ -502,34 +373,6 @@
       "action": ""
     },
     {
-      "name": "Find an investigation area",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Find an investigation area"
-      ],
-      "description": "",
-      "aliases": [
-        "chercher",
-        "rechercher",
-        "recherche"
-      ],
-      "includes": [],
-      "action": ""
-    },
-    {
-      "name": "Follow-up only",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Follow-up only"
-      ],
-      "description": "",
-      "aliases": [],
-      "includes": [],
-      "action": ""
-    },
-    {
       "name": "Follow-up XLSX",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
@@ -598,18 +441,6 @@
         "indicateur",
         "observable"
       ],
-      "includes": [],
-      "action": ""
-    },
-    {
-      "name": "Investigation areas",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Investigation areas"
-      ],
-      "description": "",
-      "aliases": [],
       "includes": [],
       "action": ""
     },
@@ -715,18 +546,6 @@
       "action": ""
     },
     {
-      "name": "Next review",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Next review"
-      ],
-      "description": "",
-      "aliases": [],
-      "includes": [],
-      "action": ""
-    },
-    {
       "name": "Observed sequence by machine",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
@@ -782,23 +601,6 @@
       "action": ""
     },
     {
-      "name": "Platform",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Platform"
-      ],
-      "description": "",
-      "aliases": [],
-      "includes": [
-        "All platforms",
-        "Windows",
-        "Linux",
-        "Case"
-      ],
-      "action": ""
-    },
-    {
       "name": "Refresh",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
@@ -842,40 +644,6 @@
       "action": ""
     },
     {
-      "name": "Reset area filters",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Reset area filters"
-      ],
-      "description": "",
-      "aliases": [
-        "filtre",
-        "filtrer",
-        "exclure",
-        "condition"
-      ],
-      "includes": [],
-      "action": ""
-    },
-    {
-      "name": "Reset review filters",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Reset review filters"
-      ],
-      "description": "",
-      "aliases": [
-        "filtre",
-        "filtrer",
-        "exclure",
-        "condition"
-      ],
-      "includes": [],
-      "action": ""
-    },
-    {
       "name": "Scope",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
@@ -903,25 +671,6 @@
         "chercher",
         "rechercher",
         "recherche"
-      ],
-      "includes": [],
-      "action": ""
-    },
-    {
-      "name": "Search artifact reviews",
-      "workspace": "Actions & tracking",
-      "purpose": "Document and coordinate",
-      "where": [
-        "Actions & tracking › Actions › Search artifact reviews"
-      ],
-      "description": "",
-      "aliases": [
-        "chercher",
-        "rechercher",
-        "recherche",
-        "collecte",
-        "preuve",
-        "artefact"
       ],
       "includes": [],
       "action": ""
@@ -1415,7 +1164,7 @@
       "where": [
         "Analyses › Bookmarks"
       ],
-      "description": "Filter this analysis to bookmarked rows",
+      "description": "Review bookmarks in this grid or across the case",
       "aliases": [
         "signet",
         "signets",
@@ -1430,9 +1179,10 @@
       "workspace": "Analyses",
       "purpose": "Document and coordinate",
       "where": [
+        "Analyses › Bookmarks",
         "Analyses › Case bookmarks"
       ],
-      "description": "Open a case to review bookmarked evidence across its analyses, read notes and return to the original row.",
+      "description": "Choose the current grid or entire case, filter bookmarked evidence and notes, edit notes directly, and return to original rows.",
       "aliases": [
         "signet",
         "signets",
@@ -1445,6 +1195,18 @@
         "enquête"
       ],
       "includes": [
+        "Bookmark scope",
+        "Entire case",
+        "Current grid",
+        "Filter bookmarked evidence",
+        "Filter bookmark source",
+        "Bookmark note status",
+        "All bookmarks",
+        "With notes",
+        "Without notes",
+        "Apply filters",
+        "Reset",
+        "Filter current grid to bookmarks",
         "Previous",
         "Next"
       ],
@@ -7278,6 +7040,84 @@
       "action": ""
     },
     {
+      "name": "Areas related to",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Areas related to"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "All artifacts"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Artifact investigation checklist",
+      "workspace": "Workspace & help",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Top-right Checklist · available in every workspace"
+      ],
+      "description": "Track artifact review coverage, search and filter tasks by platform, status and follow-up, resume the next review and open related evidence areas without changing manual conclusions.",
+      "aliases": [
+        "check-list",
+        "todo",
+        "liste de contrôle",
+        "artefacts",
+        "tâches d'investigation",
+        "file d'investigation",
+        "couverture des artefacts",
+        "follow-up",
+        "priorité",
+        "review queue",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": "checklist-evidence"
+    },
+    {
+      "name": "Artifact review",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace & help › Artifact review"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Review status",
+        "Flag for follow-up",
+        "Evidence or notes",
+        "Save review",
+        "Save and next"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Artifact reviews",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Artifact reviews"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Artifacts",
       "workspace": "Workspace & help",
       "purpose": "Configure and navigate",
@@ -7322,6 +7162,33 @@
         "enregistrement"
       ],
       "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Case evidence",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace & help › Case evidence"
+      ],
+      "description": "",
+      "aliases": [
+        "dossier",
+        "enquête",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [
+        "Investigation area",
+        "Record type",
+        "All records",
+        "Tactic-tagged findings",
+        "Candidate artifact records",
+        "Search loaded records",
+        "Load more results",
+        "Refresh results"
+      ],
       "action": ""
     },
     {
@@ -7442,6 +7309,30 @@
       "action": ""
     },
     {
+      "name": "Evidence by investigation area",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Top-right Checklist › Evidence by investigation area"
+      ],
+      "description": "Open a tactic-tagged finding or a candidate artifact record from the case checklist. Each result gives its source line and the reason it appears.",
+      "aliases": [
+        "persistence",
+        "execution",
+        "impact",
+        "persistance",
+        "exécution",
+        "MITRE ATT&CK tactics",
+        "Hayabusa findings",
+        "preuves par tactique",
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
+      "action": "checklist-evidence"
+    },
+    {
       "name": "Expand every group",
       "workspace": "Workspace & help",
       "purpose": "Configure and navigate",
@@ -7474,6 +7365,34 @@
         "features",
         "what can I do"
       ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Find an investigation area",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Find an investigation area"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Follow-up only",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Follow-up only"
+      ],
+      "description": "",
+      "aliases": [],
       "includes": [],
       "action": ""
     },
@@ -7577,6 +7496,44 @@
         "preuve",
         "artefact"
       ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Investigation areas",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Investigation areas"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Investigation checklist",
+      "workspace": "Workspace & help",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Workspace › Investigation checklist"
+      ],
+      "description": "",
+      "aliases": [
+        "Checklist —"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Investigation checklist ×",
+      "workspace": "Workspace & help",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Workspace › Investigation checklist ×"
+      ],
+      "description": "",
+      "aliases": [],
       "includes": [],
       "action": ""
     },
@@ -7689,6 +7646,18 @@
       "action": ""
     },
     {
+      "name": "Next review",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Next review"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Open analyses",
       "workspace": "Workspace & help",
       "purpose": "Configure and navigate",
@@ -7730,6 +7699,23 @@
       "description": "",
       "aliases": [],
       "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Platform",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Platform"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "All platforms",
+        "Windows",
+        "Linux",
+        "Case"
+      ],
       "action": ""
     },
     {
@@ -7806,6 +7792,40 @@
       "action": ""
     },
     {
+      "name": "Reset area filters",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Reset area filters"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Reset review filters",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Reset review filters"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Reset the view",
       "workspace": "Workspace & help",
       "purpose": "Configure and navigate",
@@ -7860,6 +7880,25 @@
       "aliases": [
         "ligne",
         "enregistrement"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Search artifact reviews",
+      "workspace": "Workspace & help",
+      "purpose": "Configure and navigate",
+      "where": [
+        "Workspace › Search artifact reviews"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "collecte",
+        "preuve",
+        "artefact"
       ],
       "includes": [],
       "action": ""
