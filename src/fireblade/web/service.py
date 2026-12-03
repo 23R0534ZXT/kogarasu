@@ -2466,6 +2466,7 @@ class Library:
         is the one `profile_view` would apply, so the preview cannot drift from the
         import. Nothing is copied, hashed or written here.
         """
+        from fireblade.core.archives import archive_kind, named_archive_kind
         from fireblade.core.collection import identify
 
         path = Path(source).resolve()
@@ -2489,14 +2490,24 @@ class Library:
                     tools = identify(item)
                 except (OSError, ValueError):
                     tools = []
-                entries.append({"name": str(item.relative_to(path)), "readers": tools})
+                kind = archive_kind(item)
+                if kind and kind != named_archive_kind(item):
+                    tools = []
+                entries.append(
+                    {
+                        "name": str(item.relative_to(path)),
+                        "readers": tools,
+                        "kind": "archive" if kind else "file",
+                        "archive_format": kind,
+                    }
+                )
             preview = {
                 "kind": "folder",
                 "name": path.name,
                 "path": str(path),
                 "files": entries,
                 "count": total,
-                "note": "A folder is inventoried file by file: each format is read by its own reader.",
+                "note": "Folders and nested archives are explored recursively. Protected ZIPs ask for a password during import.",
             }
             if identifier is not None:
                 preview["space"] = self._estimate_import_space(identifier, size, total, "folder")
@@ -2523,12 +2534,13 @@ class Library:
             "columns": [],
             "rows": [],
         }
-        from fireblade.core.archives import SUFFIXES
-
-        if path.name.casefold().endswith(SUFFIXES):
+        kind = archive_kind(path)
+        if kind:
             preview.update(
                 kind="archive",
-                note="The import reads files inside this archive and asks for a password when needed.",
+                archive_format=kind,
+                readers=tools if kind == named_archive_kind(path) else [],
+                note="The import explores this archive and nested archives, dispatches files to their readers, and asks for ZIP passwords when needed.",
             )
             return preview
         from fireblade.core import generic_files, textreader
@@ -5116,9 +5128,16 @@ class Library:
             for entry in registered | set(base.glob("import-*"))
             if entry.parent == base and (entry / "collection.json").is_file()
         )
+        if progress:
+            progress("Preparing layout · large cases may take several minutes", percent=None)
         if mode == "files":
             documents = []
-            for entry in entries:
+            for position, entry in enumerate(entries):
+                if progress:
+                    progress(
+                        f"Checking layout metadata · {position + 1}/{len(entries)} collections",
+                        percent=None,
+                    )
                 try:
                     report = json.loads((entry / "collection.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
@@ -5145,19 +5164,27 @@ class Library:
                 if progress:
                     progress(
                         text,
-                        percent=round(100 * (position + fraction) / len(entries), 1),
+                        percent=round(min(99, 100 * (position + fraction) / len(entries)), 1),
                         total=len(entries),
-                        done=position,
+                        done=position + int(fraction == 1),
                         rows=rows,
                         unit="collections",
                     )
 
-            update(f"Reading {len(raw)} source grids · {entry.name}", 0)
+            update(f"Reading {len(raw)} source grids · {entry.name}", 0.03)
             if (report.get("organization") == mode and not report.get("split_grids")) or not raw:
                 grids += len(report["documents"])
                 changed += int(recovered)
+                update("Collection already laid out", 1)
                 continue
-            annotations = capture(collection)
+            annotations = capture(
+                collection,
+                progress=lambda done, total: update(
+                    f"Checking annotations · {done}/{total} grids",
+                    0.04 + 0.16 * done / max(1, total),
+                ),
+            )
+            update("Annotations captured", 0.20)
             previous = report.copy()
             previous_paths = {doc["path"] for doc in report["documents"]}
             report["raw_documents"] = raw
@@ -5169,17 +5196,25 @@ class Library:
 
                 def layout_update(text, collection=collection, update=update):
                     fraction = collection.progress_state.snapshot()["organization_fraction"]
-                    update(english.english_text(str(text)), 0.1 + 0.75 * fraction)
+                    update(english.english_text(str(text)), 0.20 + 0.65 * fraction)
 
                 collection.emit_text = layout_update
                 organize(collection)
             update(f"Restoring annotations · {len(report['documents'])} grids", 0.88)
-            restore(collection, annotations)
+            restore(
+                collection,
+                annotations,
+                progress=lambda done, total: update(
+                    f"Restoring annotations · {done}/{total} grids",
+                    0.88 + 0.07 * done / max(1, total),
+                ),
+            )
             update("Saving the case session", 0.95)
             self._publish_layout(identifier, collection, previous, previous_paths)
             notices.extend(report.get("organization_notes") or [])
             changed += 1
             grids += len(report["documents"])
+            update("Collection saved", 1)
         return {
             "layout": mode,
             "collections": changed,
@@ -6272,15 +6307,27 @@ class Library:
         root = (folder / "evidence").resolve()
         stage = root / ("selection-" + uuid.uuid4().hex[:8])
         stage.mkdir(parents=True)
+        from fireblade.core.archives import archive_kind
+
         for item in sources:
             path = Path(str(item)).resolve()
             if not path.is_file() or root not in path.parents:
                 raise ServiceError("A file of the selection is not in this case.")
             target = stage / path.name
             number = 1
-            while target.exists():
-                number += 1
-                target = stage / f"{path.stem} ({number}){path.suffix}"
+            if target.exists() and archive_kind(path):
+                # Keep the submitted archive name and its compound suffix,
+                # especially the CatScale host/date naming convention.
+                location = stage / f"archive-{number:04d}"
+                while location.exists():
+                    number += 1
+                    location = stage / f"archive-{number:04d}"
+                location.mkdir()
+                target = location / path.name
+            else:
+                while target.exists():
+                    number += 1
+                    target = stage / f"{path.stem} ({number}){path.suffix}"
             try:
                 os.link(path, target)
             except OSError:
@@ -6474,7 +6521,7 @@ class Library:
         def remember(collection):
             with self._lock:
                 job["collection"] = collection
-                collection.request_archive_password = password_prompt.request
+                collection.request_archive_password = password_prompt.passwords
 
         def before_publish():
             with self._lock:
@@ -6534,6 +6581,7 @@ class Library:
                     job["error"] = str(exc)
                     job["message"] = str(exc)
             finally:
+                password_prompt.passwords.clear()
                 with self._lock:
                     if workbook:
                         job["workbook_progress"]["elapsed"] = round(
@@ -6839,6 +6887,7 @@ class Library:
             "cancel": threading.Event(),
             "stop_requested": False,
             "progress": {"done": 0, "total": 0, "percent": None, "rows": 0, "message": "Starting…"},
+            "started_monotonic": clock.monotonic(),
         }
         with self._lock:
             self._jobs[job_id] = job
@@ -7019,6 +7068,8 @@ class Library:
             job = self._jobs.get(job_id)
             if job is None:
                 raise ServiceError("This task does not exist.")
+            if job.get("status") in ("running", "cancelling") and "started_monotonic" in job:
+                job["progress"]["elapsed"] = round(clock.monotonic() - job["started_monotonic"], 1)
             return {
                 "job": job_id,
                 "kind": job.get("kind"),

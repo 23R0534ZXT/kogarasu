@@ -7,6 +7,7 @@ puts in); a message added to the core without an entry here is caught by
 """
 
 ERRORS = {
+    "Nombre d’analyses fermées invalide": "Invalid number of closed analyses",
     "Format de stockage d’analyse invalide": "Invalid analysis storage format",
     # What the coverage audit says of an analysis
     "Import déclaré : {} lignes ; base lue : {} ; vue courante : {}.": "Declared import: {} rows; database read: {}; current view: {}.",
@@ -209,6 +210,7 @@ ERRORS = {
     "Indentation par tabulation en tête de fichier": "Tab indentation at the start of the file",
     "Une règle doit être un fichier .yml": "A rule must be a .yml file",
     "CatScale : limite de données décompressées atteinte (4 Gio)": "CatScale: unpacked data limit reached (4 GiB)",
+    "CatScale : limite de données décompressées atteinte ({} octets)": "CatScale: unpacked data limit reached ({} bytes)",
     "CatScale : ligne supérieure à 1 Mio": "CatScale: line larger than 1 MiB",
     "Bloc proc/status supérieur à 1 Mio": "proc/status block larger than 1 MiB",
     "Limite de profondeur des archives atteinte": "Archive depth limit reached",

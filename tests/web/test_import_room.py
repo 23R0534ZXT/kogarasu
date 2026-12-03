@@ -121,6 +121,24 @@ def test_the_layout_can_be_changed_after_the_import_and_back(lib, monkeypatch):
     assert len(library.case(identifier)["analyses"]) == 4, "one grid per file again"
 
 
+def test_layout_progress_reports_annotation_scan_and_row_batches(lib):
+    library, identifier, tmp_path = lib
+    source = _many(tmp_path / "progress", 4)
+    (source / "f0.csv").write_text("Time,Host,User\n" + "2026-11-01T10:00:00Z,PC,U\n" * 10000)
+    library.import_source(identifier, source, organization="files")
+    updates = []
+    library.reorganize(
+        identifier, "artifacts", progress=lambda text, **stats: updates.append((text, stats))
+    )
+    assert any("Checking annotations" in text and stats["percent"] > 0 for text, stats in updates)
+    copied = [stats["percent"] for text, stats in updates if "Copying records" in text]
+    assert len(set(copied)) >= 3
+    percentages = [stats["percent"] for _, stats in updates if stats["percent"] is not None]
+    assert percentages == sorted(percentages)
+    assert percentages[-1] < 100  # only the task runner marks completion
+    assert sum(a["source_info"]["rows"] for a in library.case(identifier)["analyses"]) == 10003
+
+
 def test_per_file_layout_checks_metadata_resources_before_changing_the_case(lib, monkeypatch):
     from fireblade.web import service
 

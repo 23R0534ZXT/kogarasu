@@ -88,7 +88,7 @@ def _layout(collection, document, raw):
     return references, keys
 
 
-def capture(collection, documents=None):
+def capture(collection, documents=None, progress=None):
     """Read the current views before reorganization; never edit their notes."""
     saved = {
         (item["source"], item["row"], tuple(item["field"])): item["note"]
@@ -98,7 +98,10 @@ def capture(collection, documents=None):
         item["path"]: item
         for item in collection.report.get("raw_documents") or collection.report["documents"]
     }
-    for document in collection.report["documents"] if documents is None else documents:
+    documents = collection.report["documents"] if documents is None else documents
+    for index, document in enumerate(documents):
+        if progress:
+            progress(index, len(documents))
         case = Case(document["path"], settings=collection.settings, read_only=True)
         try:
             columns = {
@@ -144,7 +147,7 @@ def capture(collection, documents=None):
     return saved
 
 
-def restore(collection, annotations, documents=None):
+def restore(collection, annotations, documents=None, progress=None):
     """Apply canonical references to the new layout, including deleted notes."""
     raw = {
         item["path"]: item
@@ -156,7 +159,10 @@ def restore(collection, annotations, documents=None):
     indexed = {}
     for (source, row, field), note in annotations.items():
         indexed.setdefault(source, []).append((row, field, note))
-    for document in collection.report["documents"] if documents is None else documents:
+    documents = collection.report["documents"] if documents is None else documents
+    for index, document in enumerate(documents):
+        if progress:
+            progress(index, len(documents))
         if (
             document["path"] in raw
             and document["path"] not in indexed

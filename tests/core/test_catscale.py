@@ -197,6 +197,99 @@ def add_tar(archive, name, value=b"", kind=None):
     archive.addfile(item, io.BytesIO(value))
 
 
+def archive_bytes(suffix, entries):
+    output = io.BytesIO()
+    if suffix.casefold() == ".zip":
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, value in entries:
+                archive.writestr(name, value)
+    else:
+        with tarfile.open(fileobj=output, mode="w:gz") as archive:
+            for name, value in entries:
+                add_tar(archive, name, value)
+    return output.getvalue()
+
+
+@pytest.mark.parametrize("outer,middle", [(".tar.gz", ".ZIP"), (".zip", ".tgz")])
+def test_large_nested_containers_open_but_oversized_leaves_still_skip(
+    tmp_path, monkeypatch, outer, middle
+):
+    from fireblade.core import catscale
+
+    monkeypatch.setattr(catscale, "MAX_MEMBER", 24)
+    inner = archive_bytes(outer, [("settings.txt", b"Name: lab\n"), ("large.log", b"X" * 25)])
+    wrapped = archive_bytes(middle, [("inner" + outer, inner)])
+    assert min(len(inner), len(wrapped)) > catscale.MAX_MEMBER
+    source = tmp_path / ("catscale_lab-20261102-1000" + outer)
+    source.write_bytes(archive_bytes(outer, [("catscale_out/System_Info/part" + middle, wrapped)]))
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    assert [member["status"] for member in report["members"]] == [
+        "archive",
+        "archive",
+        "archive",
+        "complete",
+        "skipped",
+    ]
+    assert "24 bytes" in report["members"][-1]["reason"]
+    assert report["structured"] == 1 and report["raw"] == 0
+    with Path(report["outputs"][0]["csv"]).open(encoding="utf-8", newline="") as stream:
+        (row,) = csv.DictReader(stream)
+    assert row["Clé"] == "Name" and row["Valeur"] == "lab" and row["Ligne"] == "1"
+    assert row["Source"] == (
+        f"{source}[entry 1]!/catscale_out/System_Info/part{middle}[entry 1]!/inner{outer}"
+        "[entry 1]!/settings.txt"
+    )
+
+
+def test_oversized_zip_container_names_the_shared_budget_and_preserves_a_small_sibling(
+    tmp_path, monkeypatch
+):
+    from fireblade.core import catscale
+
+    inner = archive_bytes(".zip", [("inside.txt", b"Name: lab\n")])
+    first = b"Count: 0\n"
+    monkeypatch.setattr(catscale, "MAX_MEMBER", 24)
+    monkeypatch.setattr(catscale, "MAX_EXPANDED", len(first) + len(inner) - 1)
+    source = tmp_path / "catscale_lab.zip"
+    source.write_bytes(
+        archive_bytes(
+            ".zip", [("first.txt", first), ("inside.zip", inner), ("small.txt", b"Count: 1\n")]
+        )
+    )
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    root, previous, archive, sibling = report["members"]
+    assert root["status"] == "archive" and sibling["status"] == "complete"
+    assert archive["status"] == "skipped" and "expansion limit" in archive["reason"]
+    assert previous["status"] == "complete" and report["structured"] == 2
+
+
+def test_compressed_tar_in_zip_counts_the_inflated_zip_member_in_the_shared_budget(
+    tmp_path, monkeypatch
+):
+    from fireblade.core import catscale
+
+    leaf = b"Name: lab\n"
+    inner = archive_bytes(".tgz", [("settings.txt", leaf)])
+    # One padded TAR record, its data leaf and the bytes expanded by the enclosing ZIP.
+    monkeypatch.setattr(catscale, "MAX_EXPANDED", tarfile.RECORDSIZE + len(leaf) + len(inner) - 1)
+    source = tmp_path / "catscale_lab.zip"
+    source.write_bytes(archive_bytes(".zip", [("logs.tgz", inner)]))
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    assert any("décompressées" in entry.get("reason", "") for entry in report["members"])
+
+
 def corpus(root):
     root.mkdir()
     for family in ("Process_and_Network", "Persistence", "System_Info", "Logs"):
@@ -420,6 +513,38 @@ def test_decompression_budget_counts_skipped_archive_content(tmp_path, monkeypat
     assert any("décompressées" in item.get("reason", "") for item in report["members"])
 
 
+def test_catscale_allows_the_shared_archive_budget_and_reports_its_exact_boundary(monkeypatch):
+    from fireblade.core import archives, catscale
+
+    budget = catscale.Budget()
+    budget.consume(archives.MAX_BYTES)
+    with pytest.raises(catscale.LimitReached, match=f"{archives.MAX_BYTES:,} octets"):
+        budget.consume(1)
+
+    monkeypatch.setattr(catscale, "MAX_EXPANDED", 1024)
+    with pytest.raises(catscale.LimitReached, match="1,024 octets"):
+        catscale.Budget().consume(1025)
+
+
+def test_a_large_nested_wrapper_still_obeys_the_depth_limit(tmp_path, monkeypatch):
+    from fireblade.core import catscale
+
+    monkeypatch.setattr(catscale, "MAX_MEMBER", 24)
+    monkeypatch.setattr(catscale, "MAX_DEPTH", 1)
+    inner = archive_bytes(".tgz", [("inside.txt", b"Name: lab\n")])
+    source = tmp_path / "catscale_lab.zip"
+    source.write_bytes(archive_bytes(".zip", [("nested.tgz", inner), ("side.txt", b"Count: 1\n")]))
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    root, nested, sibling = report["members"]
+    assert root["status"] == "archive" and sibling["status"] == "complete"
+    assert nested["status"] == "error" and "profondeur" in nested["reason"]
+    assert report["structured"] == 1
+
+
 def test_member_budget_keeps_rows_produced_before_the_limit(tmp_path, monkeypatch):
     import fireblade.core.catscale as module
 
@@ -507,6 +632,64 @@ def test_large_raw_cell_survives_compaction_and_database_import(tmp_path):
         assert case.page(View())[0][1 + case.headers.index("Texte brut")] == value
     finally:
         case.close()
+
+
+def test_compact_csv_preserves_column_order_late_fields_and_quoted_multiline_bytes(tmp_path):
+    label = "catscale_out/Process_and_Network/process-details.txt"
+    source = tmp_path / "collection.txt"
+    first = 'Name:\tcollector\nPid:\t7\nNote:\trésumé, "reviewed"'
+    last = "Name:\tprinter\nPPid:\t0"
+    source.write_text(f"{first}\n{last}\n", encoding="utf-8")
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output, label=label)
+
+    expected = io.StringIO(newline="")
+    writer = csv.writer(expected)
+    writer.writerow(
+        [
+            "Type",
+            "Lecture",
+            "PID",
+            "PPID",
+            "Processus",
+            "Famille",
+            "Source",
+            "Ligne",
+            "Fin de ligne",
+            "Texte brut",
+        ]
+    )
+    writer.writerow(
+        [
+            "proc-status",
+            "Structured",
+            "7",
+            "",
+            "collector",
+            "Processus et réseau",
+            label,
+            "1",
+            "3",
+            first,
+        ]
+    )
+    writer.writerow(
+        [
+            "proc-status",
+            "Structured",
+            "",
+            "0",
+            "printer",
+            "Processus et réseau",
+            label,
+            "4",
+            "5",
+            last,
+        ]
+    )
+    assert Path(report["outputs"][0]["csv"]).read_bytes() == expected.getvalue().encode("utf-8")
 
 
 def test_extracted_multi_host_tree_retains_identity_for_unprefixed_user_files(tmp_path):

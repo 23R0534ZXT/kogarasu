@@ -6,6 +6,7 @@ folder (the evidence is never written to), its members join the inventory like a
 archive inside an archive is opened in turn. What cannot be opened safely is said, never skipped silently.
 """
 
+import lzma
 import stat
 import struct
 import tarfile
@@ -19,22 +20,75 @@ from fireblade.core.errors import OperationCancelled
 from fireblade.core.protected_zip import ZipMembers
 
 SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.lzma")
+ZIP_DOCUMENT_SUFFIXES = {
+    ".xlsx",
+    ".xlsm",
+    ".xltx",
+    ".xltm",
+    ".xlsb",
+    ".docx",
+    ".docm",
+    ".dotx",
+    ".pptx",
+    ".pptm",
+    ".odt",
+    ".ods",
+    ".odp",
+    ".epub",
+    ".jar",
+    ".apk",
+    ".whl",
+}
 MAX_DEPTH = 8
 MAX_MEMBERS = 500_000
 MAX_BYTES = 64 * 1024**3  # shared across the inventory's nested archives
 
 
-def is_archive(path):
-    """A zip or a tar by its name, confirmed by its content (a spreadsheet is a zip and is not one)."""
+def named_archive_kind(path):
+    name = Path(path).name.casefold()
+    if name.endswith(".zip"):
+        return "zip"
+    if name.endswith(SUFFIXES):
+        return "tar"
+    return None
+
+
+def archive_kind(path):
+    """Recognize evidence containers by signature or name, not ZIP-based documents.
+
+    A named but damaged archive remains a candidate so the import can report it.
+    A nameless TAR or ZIP discovered inside another archive gets the same treatment.
+    """
     path = Path(path)
     name = path.name.casefold()
-    if not name.endswith(SUFFIXES):
-        return False
+    if path.suffix.casefold() in ZIP_DOCUMENT_SUFFIXES:
+        return None
     try:
-        if name.endswith(".zip"):
-            return zipfile.is_zipfile(path)
-        return tarfile.is_tarfile(path)
-    except OSError:
+        with path.open("rb") as stream:
+            prefix = stream.read(512)
+        if prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+            return "zip"
+        if prefix[257:262] == b"ustar":
+            return "tar"
+        if (
+            not name.endswith(SUFFIXES)
+            and prefix.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\0"))
+            and tarfile.is_tarfile(path)
+        ):
+            return "tar"
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error, lzma.LZMAError):
+        pass
+    return named_archive_kind(path)
+
+
+def is_archive(path):
+    """A TAR or ZIP candidate confirmed by its content."""
+    kind = archive_kind(path)
+    try:
+        return bool(
+            kind and (zipfile.is_zipfile(path) if kind == "zip" else tarfile.is_tarfile(path))
+        )
+    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error, lzma.LZMAError):
         return False
 
 
@@ -167,7 +221,7 @@ def extract(
             problems.append(f"{name}: {exc}")
         return True
 
-    if archive.name.casefold().endswith(".zip"):
+    if archive_kind(archive) == "zip":
         from fireblade.core.linux_streams import validate_zip
 
         with archive.open("rb") as source:

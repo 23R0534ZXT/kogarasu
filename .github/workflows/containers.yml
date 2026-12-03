@@ -4,6 +4,8 @@ name: Host containers
 # Kagarasu aliases also serve update commands embedded in releases before 0.15.1.
 #
 # main publishes `edge`; a version tag vX.Y.Z publishes X.Y.Z, X.Y and latest.
+# container/vX.Y.Z-rN publishes an explicit revision without rewriting the original.
+# latest is promoted only after both revision images have been built.
 
 on:
   push:
@@ -21,7 +23,7 @@ on:
       - 'scripts/fetch_readers.py'
       - 'scripts/host_release.py'
       - '.github/workflows/containers.yml'
-    tags: ['v*']
+    tags: ['v*', 'container/v*']
   workflow_dispatch:
 
 permissions:
@@ -37,12 +39,15 @@ jobs:
     name: Host image
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      revision: ${{ steps.release_tag.outputs.revision }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate release tag against the checked-out project
         id: release_tag
         if: github.ref_type == 'tag'
-        run: python -m scripts.host_release "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+        run: python -m scripts.host_release "$GITHUB_REF_NAME" --container >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -61,10 +66,12 @@ jobs:
           tags: |
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha,prefix=sha-
-            type=semver,pattern={{version}}
+            type=raw,value=${{ steps.release_tag.outputs.revision || 'unused' }},enable=${{ steps.release_tag.outputs.revision != '' }}
+            type=semver,pattern={{version}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}
             type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}
       - name: Build and push the case image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -79,12 +86,14 @@ jobs:
     name: Driver image
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate release tag against the checked-out project
         id: release_tag
         if: github.ref_type == 'tag'
-        run: python -m scripts.host_release "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+        run: python -m scripts.host_release "$GITHUB_REF_NAME" --container >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -101,10 +110,12 @@ jobs:
           tags: |
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha,prefix=sha-
-            type=semver,pattern={{version}}
+            type=raw,value=${{ steps.release_tag.outputs.revision || 'unused' }},enable=${{ steps.release_tag.outputs.revision != '' }}
+            type=semver,pattern={{version}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
             type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}
             type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}
       - name: Build and push the driver image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -114,3 +125,37 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=driver
           cache-to: type=gha,mode=max,scope=driver
+
+  promote-revision:
+    name: Promote tested container revision
+    if: startsWith(github.ref, 'refs/tags/container/v')
+    needs: [host, driver]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Point latest at the built Host and Driver digests
+        env:
+          HOST_DIGEST: ${{ needs.host.outputs.digest }}
+          DRIVER_DIGEST: ${{ needs.driver.outputs.digest }}
+          REVISION: ${{ needs.host.outputs.revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HOST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$DRIVER_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$REVISION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*$ ]]
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          docker buildx imagetools inspect "$registry/kogarasu@$HOST_DIGEST"
+          docker buildx imagetools inspect "$registry/kogarasu-driver@$DRIVER_DIGEST"
+          for image in kogarasu-driver kagarasu-driver; do
+            docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
+          done
+          for image in kogarasu kogarasu-host kagarasu kagarasu-host; do
+            docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$HOST_DIGEST"
+          done

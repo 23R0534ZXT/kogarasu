@@ -1113,12 +1113,12 @@ class Collection:
             check_cancel()
             source, entry = queue.popleft()
             depth = int(entry.get("archive_depth", 0))
-            if (
-                not entry.get("container")
-                and not source.is_symlink()
-                and source.name.casefold().endswith(archives.SUFFIXES)
-                and source.is_file()
-            ):
+            archive_kind = (
+                archives.archive_kind(source)
+                if not source.is_symlink() and source.is_file()
+                else None
+            )
+            if not entry.get("container") and archive_kind:
                 entry["archive_name"] = source.name
                 entry["archive_receipt"] = uuid.uuid4().hex
                 try:
@@ -1127,11 +1127,14 @@ class Collection:
                     pass  # The reader records an inaccessible source below.
             # An archive a reader already owns (a CatScale collection, the Linux log reader's own zips
             # and tars) stays whole: that reader opens it, nested members included.
-            if (
-                source.is_symlink()
-                or not source.is_file()
-                or not source.name.casefold().endswith(archives.SUFFIXES)
-                or identify(source)
+            if not archive_kind:
+                kept.append((source, entry))
+                continue
+            # Only dedicated collection/log readers own entire named archives.
+            # A coincidental filename suggesting a different artifact type must
+            # not prevent traversal of a genuine archive.
+            if archive_kind == archives.named_archive_kind(source) and any(
+                reader in ("CatScale", "LinuxLogs") for reader in identify(source)
             ):
                 kept.append((source, entry))
                 continue

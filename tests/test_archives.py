@@ -232,3 +232,81 @@ def test_an_archive_no_log_reader_owns_is_opened_and_its_members_read(tmp_path):
         names
     )
     library.close()
+
+
+def test_import_recognizes_archive_contents_even_when_extensions_are_missing(tmp_path):
+    folder = tmp_path / "capture"
+    folder.mkdir()
+    nested_tar = _tar({"subfolder/inventory.csv": b"Asset,State\nWorkstation,Reviewed\n"})
+    source = folder / "archive-without-extension"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("nested/archive-without-extension", nested_tar)
+        archive.writestr("other.csv", b"Asset,State\nServer,Checked\n")
+    root = tmp_path / "cases"
+    library = Library(root)
+    identifier = InvestigationLibrary(root).create("Archive content", "", "windows")["id"]
+    try:
+        preview = library.preview_source(source, identifier=identifier)
+        assert preview["kind"] == "archive"
+        result = library.import_source(identifier, folder, organization="files")
+        assert result["analyses"] == 2
+        labels = [item["label"] for item in library.case(identifier)["analyses"]]
+        assert any("inventory.csv" in label for label in labels)
+        assert any("other.csv" in label for label in labels)
+    finally:
+        library.close()
+
+
+def test_grouping_uploaded_archives_keeps_duplicate_compound_filenames(tmp_path):
+    library = Library(tmp_path / "cases")
+    identifier = library.create_case("Identical archive names")["id"]
+    evidence = library.library.folder(identifier) / "evidence"
+    name = "catscale_TRAINING-20260729-1644.tar.gz"
+    sources = []
+    for index in range(2):
+        source = evidence / f"capture-{index}" / name
+        source.parent.mkdir(parents=True)
+        source.write_bytes(gzip.compress(_tar({"data.csv": f"Count\n{index}\n".encode()})))
+        sources.append(source)
+    try:
+        staged = library._stage(identifier, sources)
+        assert sorted(p.read_bytes() for p in staged.rglob(name)) == sorted(
+            p.read_bytes() for p in sources
+        )
+    finally:
+        library.close()
+
+
+def test_archive_signature_takes_priority_over_a_misleading_collection_filename(tmp_path):
+    source = tmp_path / "catscale_TRAINING-20260729-1644.tar.gz"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("inventory.csv", "Asset,State\nWorkstation,Reviewed\n")
+    library = Library(tmp_path / "cases")
+    identifier = library.create_case("Archive signature")["id"]
+    try:
+        preview = library.preview_source(source, identifier=identifier)
+        assert preview["kind"] == "archive" and preview["archive_format"] == "zip"
+        assert not preview["readers"], "the misleading name must not force the CatScale TAR reader"
+        result = library.import_source(identifier, source)
+        assert result["analyses"] == 1
+        assert "inventory.csv" in library.case(identifier)["analyses"][0]["label"]
+    finally:
+        library.close()
+
+
+def test_truncated_unnamed_compressed_file_does_not_interrupt_other_evidence(tmp_path):
+    folder = tmp_path / "capture"
+    folder.mkdir()
+    # An ordinary interrupted transfer: the gzip header is incomplete.
+    (folder / "incomplete").write_bytes(b"\x1f\x8b\x08")
+    (folder / "inventory.csv").write_text("Asset,State\nWorkstation,Reviewed\n")
+    library = Library(tmp_path / "cases")
+    identifier = library.create_case("Partial transfer")["id"]
+    try:
+        assert archives.archive_kind(folder / "incomplete") is None
+        library.import_source(identifier, folder)
+        assert any(
+            "inventory.csv" in item["label"] for item in library.case(identifier)["analyses"]
+        )
+    finally:
+        library.close()

@@ -106,7 +106,13 @@ def organize_sparse(collection, sources):
     from fireblade.core.models import View
 
     headers, positions, used = [], {}, set()
-    for document, _origin in sources:
+    state = getattr(collection, "progress_state", None)
+    if state is not None:
+        state.organize_start(len(sources))
+    for number, (document, _origin) in enumerate(sources, 1):
+        check_cancel()
+        if number == 1 or number % 20 == 0 or number == len(sources):
+            collection.progress(f"Reading columns: {number}/{len(sources)} source grids")
         for key in column_keys(document["source"]["headers"]):
             if key in positions:
                 continue
@@ -134,9 +140,6 @@ def organize_sparse(collection, sources):
     with collection._case_lock:
         collection._cases.add(case)
     references, total = [], 0
-    state = getattr(collection, "progress_state", None)
-    if state is not None:
-        state.organize_start(len(sources))
     completed = False
     try:
         case.db.execute(
@@ -202,6 +205,9 @@ def organize_sparse(collection, sources):
                 total += count
                 if state is not None:
                     state.organize_step()
+                collection.progress(
+                    f"Combined view: {number}/{len(sources)} analyses complete — {total} rows written"
+                )
             finally:
                 source.close()
         check_cancel()

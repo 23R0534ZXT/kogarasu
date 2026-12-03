@@ -116,7 +116,7 @@ HEADERS = [
 ]
 MAX_LINE = 1024 * 1024
 MAX_MEMBER = 256 * 1024 * 1024
-MAX_EXPANDED = 4 * 1024 * 1024 * 1024
+MAX_EXPANDED = archives.MAX_BYTES
 MAX_MEMBERS = 100000
 MAX_DEPTH = archives.MAX_DEPTH
 
@@ -554,7 +554,9 @@ class Budget:
     def consume(self, size):
         self.expanded += size
         if self.expanded > MAX_EXPANDED:
-            raise LimitReached("CatScale : limite de données décompressées atteinte (4 Gio)")
+            raise LimitReached(
+                f"CatScale : limite de données décompressées atteinte ({MAX_EXPANDED:,} octets)"
+            )
 
     def count_member(self):
         check_cancel()
@@ -683,30 +685,37 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
 
         return io.BufferedReader(BoundedLzma(stream, xz=suffix == ".xz"))
 
-    def rejected(name, path, size, *, special=False):
+    def rejected(name, path, size, *, regular, special, container_limit):
         reason = None
         if not safe_member(name):
             reason = "Unsafe archive path"
         elif special:
             reason = "Special or sparse archive member"
+        elif regular and name.casefold().endswith(archives.SUFFIXES):
+            if size > container_limit:
+                reason = f"Archive exceeds the available CatScale expansion limit ({container_limit} bytes)"
         elif size > MAX_MEMBER:
-            reason = "Archived file exceeds 256 MiB"
+            reason = f"Archived file exceeds the CatScale per-file limit ({MAX_MEMBER} bytes)"
         if reason:
             members.append(dict(path=path, status="skipped", reason=reason))
         return reason is not None
 
+    class Counted:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def read(self, size):
+            check_cancel()
+            data = self.stream.read(size)
+            budget.consume(len(data))
+            return data
+
     def read_tar(stream, path, suffix, depth):
         compression = TAR_COMPRESSIONS.get(suffix, Path(suffix).suffix)
         with decompress(stream, compression) if compression else nullcontext(stream) as payload:
-
-            class Counted:
-                def read(self, size=-1):
-                    check_cancel()
-                    data = payload.read(size)
-                    budget.consume(len(data))
-                    return data
-
-            with tarfile.open(fileobj=Counted(), mode="r|", tarinfo=CheckedTarInfo) as archive:
+            with tarfile.open(
+                fileobj=Counted(payload), mode="r|", tarinfo=CheckedTarInfo
+            ) as archive:
                 for ordinal, item in enumerate(archive, 1):
                     budget.count_member()
                     member_path = path + f"[entry {ordinal}]!/" + item.name
@@ -715,7 +724,10 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                         item.name,
                         member_path,
                         item.size,
+                        regular=item.isfile(),
                         special=not (item.isdir() or item.isfile() or link) or item.issparse(),
+                        # The streaming TAR reader has already charged its read-ahead bytes.
+                        container_limit=MAX_EXPANDED,
                     ):
                         continue
                     if link:
@@ -750,7 +762,9 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                             item.filename,
                             member_path,
                             item.file_size,
+                            regular=not item.is_dir() and mode in (0, stat.S_IFREG),
                             special=mode not in (0, stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK),
+                            container_limit=MAX_EXPANDED - budget.expanded,
                         )
                         or item.is_dir()
                     ):
@@ -770,6 +784,10 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                                     target=target.decode("utf-8", "backslashreplace"),
                                 )
                             else:
+                                # Nested ZIPs are charged while spooling. Charge streamed TAR
+                                # wrappers at the ZIP layer as well as their expanded TAR contents.
+                                if item.filename.casefold().endswith(TAR_SUFFIXES):
+                                    incoming = Counted(incoming)
                                 read(incoming, member_path, depth + 1)
                     except (OperationCancelled, LimitReached):
                         raise
@@ -897,17 +915,18 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     for family, item in outputs.items():
         target = Path(item["csv"])
         compact = target.with_suffix(".compact")
-        columns = [header for header in HEADERS if header in used[family]]
         with (
             target.open(encoding="utf-8", newline="") as incoming,
             compact.open("x", encoding="utf-8", newline="") as outgoing,
         ):
-            reader = csv.DictReader(incoming)
-            writer = csv.DictWriter(outgoing, columns, extrasaction="ignore")
-            writer.writeheader()
+            reader = csv.reader(incoming)
+            header = next(reader)
+            indices = [index for index, field in enumerate(header) if field in used[family]]
+            writer = csv.writer(outgoing)
+            writer.writerow([header[index] for index in indices])
             for row in reader:
                 check_cancel()
-                writer.writerow(row)
+                writer.writerow([row[index] for index in indices])
         compact.replace(target)
     if totals["raw"]:
         warnings.append(

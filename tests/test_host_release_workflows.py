@@ -64,7 +64,10 @@ def test_tag_images_require_the_checkout_version_for_stable_aliases(image):
     steps = containers["jobs"][image]["steps"]
     guard = next((step for step in steps if step.get("id") == "release_tag"), None)
     assert guard and guard["if"] == "github.ref_type == 'tag'"
-    assert 'python -m scripts.host_release "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"' in guard["run"]
+    assert (
+        'python -m scripts.host_release "$GITHUB_REF_NAME" --container >> "$GITHUB_OUTPUT"'
+        in guard["run"]
+    )
     login = next(step for step in steps if step.get("uses", "").startswith("docker/login-action@"))
     meta = next(
         step for step in steps if step.get("uses", "").startswith("docker/metadata-action@")
@@ -82,3 +85,36 @@ def test_tag_images_require_the_checkout_version_for_stable_aliases(image):
         "type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}"
     ]
     assert build["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
+
+
+@pytest.mark.parametrize(
+    "version,tag,accepted",
+    [
+        ("0.16.3", "container/v0.16.3-r1", True),
+        ("0.16.3", "container/v0.16.4-r1", False),
+        ("0.16.3", "container/v0.16.3-r0", False),
+        ("0.16.3", "container/v0.16.3-r01", False),
+        ("0.16.3-rc.1", "container/v0.16.3-r1", False),
+    ],
+)
+def test_container_revision_is_opt_in_and_never_a_stable_alias(tmp_path, version, tag, accepted):
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{version}"\n')
+    helper = ROOT / "scripts" / "host_release.py"
+    cmd = [sys.executable, str(helper), tag]
+    assert subprocess.run(cmd, cwd=tmp_path, capture_output=True).returncode != 0
+    result = subprocess.run(cmd + ["--container"], cwd=tmp_path, capture_output=True, text=True)
+    assert (result.returncode == 0) is accepted
+    if accepted:
+        assert result.stdout.splitlines() == ["revision=0.16.3-r1", "stable=false"]
+
+
+def test_revision_promotion_waits_for_both_images():
+    containers = workflow("containers")
+    assert "container/v*" in containers["on"]["push"]["tags"]
+    promotion = containers["jobs"]["promote-revision"]
+    assert promotion["needs"] == ["host", "driver"]
+    assert promotion["if"] == "startsWith(github.ref, 'refs/tags/container/v')"
+    for image in ("host", "driver"):
+        assert containers["jobs"][image]["outputs"]["digest"] == "${{ steps.build.outputs.digest }}"
+        meta = next(step for step in containers["jobs"][image]["steps"] if step.get("id") == "meta")
+        assert "startsWith(github.ref, 'refs/tags/v')" in meta["with"]["tags"]

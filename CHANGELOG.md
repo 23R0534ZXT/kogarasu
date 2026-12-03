@@ -9,6 +9,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.3] — 2026-12-03
 
+### Container revision 1
+
+- Recursively inspect ZIP and TAR archives uploaded as evidence, including mislabeled archives and nested CatScale containers. Reuse verified ZIP passwords only within the active import, and ask again when necessary.
+- Transfer folder uploads with bounded concurrency and reduce CatScale CSV consolidation overhead.
+- Show real layout preparation, annotation and record-copy checkpoints, with elapsed time and a warning for large cases. Preserve the original evidence and application version.
+
 - Prepare, write, review and deliver a client report in Kogarasu’s integrated editor. Reorder sections with their subsections, format tables, insert page breaks, preview masking and export PDF, HTML or DOCX. For optional document exchange, export an editable OpenDocument (ODT) or import a returned copy as a separate case draft.
 - Build the client chronology from confirmed observations with original source-row citations. Report the analyst’s assessment, impact, limitations and actions alongside a compact collection inventory. Optional detector context gives unvalidated totals. Individual alerts and unresolved observations stay in the technical case.
 - Draw network and investigation diagrams with 37 built-in components, editable zones, labelled connections, source-row links and SVG or PNG export.

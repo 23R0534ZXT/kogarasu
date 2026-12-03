@@ -430,3 +430,26 @@ def test_sparse_common_clock_keeps_its_original_field_and_zone(tmp_path, monkeyp
         ]
     finally:
         store.close()
+
+
+def test_cancellation_after_memory_fallback_never_removes_original_grids(tmp_path, monkeypatch):
+    import duckdb
+
+    from fireblade.core.collection import OperationCancelled
+
+    documents, files = evidence(tmp_path)
+    collection = FakeCollection(tmp_path, documents, files, "artifacts")
+
+    def memory_limit(*args, **kwargs):
+        raise duckdb.OutOfMemoryException("synthetic memory limit")
+
+    def cancel_at_fallback(message):
+        if "Keeping original grids" in message:
+            raise OperationCancelled()
+
+    monkeypatch.setattr(collection, "import_result", memory_limit)
+    monkeypatch.setattr(collection, "progress", cancel_at_fallback)
+    before = {doc["path"]: Path(doc["path"]).read_bytes() for doc in documents}
+    with pytest.raises(OperationCancelled):
+        organize(collection)
+    assert before == {path: Path(path).read_bytes() for path in before}

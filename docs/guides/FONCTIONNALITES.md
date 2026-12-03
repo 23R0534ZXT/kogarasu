@@ -224,7 +224,9 @@ Dedicated readers cover supported process tables, `ss`/`netstat`, hashes, links,
 
 Records retain raw text, source and physical line ranges. TAR references use `archive[entry N]!/member` so duplicate member names remain distinguishable. Gzip logs and nested TAR archives are streamed without extracting their input paths to disk. Original files are SHA-256 checked before and after processing. Unsupported binaries, unsafe paths, links, corrupt data and limits remain explicit in the report.
 
-Limits per input: 1 MiB per line or `/proc` block, 256 MiB per archived member, three archive layers, a 100,000-entry traversal guard and a 4 GiB expanded-data budget. Nested reads also count. Review the report for partial results. Dates retain their source representation, including missing years or time zones.
+Limits per input: 1 MiB per line or `/proc` block, 256 MiB per ordinary archived member, eight archive/compression levels, a 100,000-entry traversal guard and a 64 GiB cumulative expanded-data budget. Nested containers are subject to the shared byte budget rather than the ordinary member limit. Nested reads also count. Review the report for partial results. Dates retain their source representation, including missing years or time zones.
+
+In Host, choose **Import evidence → Import a file** for a ZIP or TAR archive (including compressed TAR), or **Parse a folder** for an evidence tree. Nested ZIP and TAR archives are explored automatically. When a supported password-protected ZIP is encountered, enter its password in the import prompt. Accepted passwords are reused only during the current import, and different credentials can be requested. They are not saved in the case or import report. Other archive/encryption formats are not implied by this support.
 
 The reader follows [LinuxCatScale](https://github.com/WithSecureLabs/LinuxCatScale) commit `0014f234a472f536d28664902daed90527ff5858`. Fireblade reads its outputs locally; it does not run or redistribute the collector. Hayabusa detection applies to Windows EVTX.
 

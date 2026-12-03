@@ -837,7 +837,10 @@ async function runTask(kind, params, title, caseId = state.openCase?.id) {
   taskState.job = null;
   progressOpen(title);
   if (kind === "family-layout" || kind === "reorganize") {
-    progressPaint({message: "Preparing analysis grids", progress: {percent: 0}});
+    progressPaint({message: "Preparing analysis grids", progress: {percent: null}});
+    $("import-progress-note").textContent = "Large cases can take several minutes or longer. "
+      + "Progress follows completed layout stages and records, not a timer. "
+      + "The original evidence stays intact. Stop ends the operation at the next checkpoint.";
   }
   let started;
   try {
@@ -1147,9 +1150,9 @@ function renderFolderCapacity() {
   });
 }
 
-/* A collection is a tree. The browser hands a directory over one file at a time, each
-   with its relative path; the case rebuilds that tree under evidence/, then the folder is
-   previewed and imported exactly as a folder on the server. */
+/* A collection is a tree. Allocate its upload batch first, then send files in a
+   small bounded pool, retaining each relative path and previewing only when
+   every transfer has succeeded. */
 async function importFolder(files) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   const identifier = state.openCase.id;
@@ -1164,32 +1167,62 @@ async function importFolder(files) {
   note.textContent = `Estimating storage for ${files.length} file(s)…`;
   await refreshImportSpace("import", { kind: "folder", size, files: files.length });
   if (!current()) return;
+  if (!files.length) return;
   let root = "";
   let batch = "new";
-  let index = 0;
-  for (const file of files) {
-    if (!current()) return;
-    index += 1;
-    note.textContent = `Sending ${index}/${files.length} — ${file.webkitRelativePath || file.name}`;
+  let next = 0;
+  let completed = 0;
+  let failure = null;
+  const controller = new AbortController();
+  const send = async (file) => {
     const body = new FormData();
     body.append("file", file);
     body.append("relative", file.webkitRelativePath || file.name);
     body.append("batch", batch);
-    try {
-      const response = await fetch(url(`/api/cases/${identifier}/upload-folder`), { method: "POST", body });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.detail || response.statusText);
-      if (!current()) return;
+    const response = await fetch(url(`/api/cases/${identifier}/upload-folder`), {
+      method: "POST", body, signal: controller.signal,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || response.statusText);
+    if (!payload.root || !payload.batch) throw new Error("Invalid folder upload response.");
+    if (batch === "new") {
       root = payload.root;
       batch = payload.batch;
-    } catch (error) {
-      if (!current()) return;
-      previewState.items = [{ name: file.name, error: error.message }];
-      note.textContent = error.message;
-      note.classList.add("err");
-      renderPreview();
-      return;
+    } else if (root !== payload.root || batch !== payload.batch) {
+      throw new Error("The folder upload changed unexpectedly.");
     }
+    completed += 1;
+    if (current()) note.textContent = `Sending ${completed}/${files.length} — ${file.webkitRelativePath || file.name}`;
+    else controller.abort();
+  };
+  // The first response supplies the batch ID used by every other request.
+  note.textContent = `Sending 0/${files.length} — ${files[0].name}`;
+  try {
+    await send(files[next++]);
+  } catch (error) {
+    failure = { name: files[0].name, error: error.message };
+  }
+  const worker = async () => {
+    while (next < files.length && !failure && current()) {
+      const file = files[next++];
+      try {
+        await send(file);
+      } catch (error) {
+        if (!failure && current()) failure = { name: file.name, error: error.message };
+        controller.abort();
+      }
+    }
+  };
+  if (!failure && current()) {
+    await Promise.all(Array.from({ length: Math.min(4, files.length - next) }, worker));
+  }
+  if (!current()) return;
+  if (failure) {
+    previewState.items = [failure];
+    note.textContent = failure.error;
+    note.classList.add("err");
+    renderPreview();
+    return;
   }
   note.textContent = `${files.length} file(s) sent — reading the folder…`;
   try {
@@ -1228,7 +1261,7 @@ async function previewFiles(files) {
       const payload = await response.json().catch(() => ({}));
       if (!currentPreview(identifier, items)) return;
       if (!response.ok) throw new Error(payload.detail || payload.error || response.statusText);
-      items.push({ name: file.name, payload });
+      items.push({ name: file.name, payload, uploaded: true });
     } catch (error) {
       if (!currentPreview(identifier, items)) return;
       items.push({ name: file.name, error: error.message });
@@ -1284,7 +1317,7 @@ function renderPreview() {
         <span class="preview-ok">folder · ${payload.count} file(s)</span></div>
         <div class="note">${escapeHtml(payload.note || "")}</div>
         <div class="preview-files">${(payload.files || []).slice(0, 12).map((entry) =>
-          `<div>${escapeHtml(entry.name)} — ${entry.readers.length ? escapeHtml(entry.readers.join(", ")) : "no reader"}</div>`).join("")}
+          `<div>${escapeHtml(entry.name)} — ${entry.kind === "archive" ? escapeHtml((entry.archive_format || "").toUpperCase() + " archive · recursive") + (entry.readers.length ? " · " + escapeHtml(entry.readers.join(", ")) : "") : entry.readers.length ? escapeHtml(entry.readers.join(", ")) : "no reader"}</div>`).join("")}
           ${payload.count > 12 ? `<div>… ${payload.count - 12} more</div>` : ""}</div></div>`;
     }
     if (payload.kind !== "table") {
@@ -1466,7 +1499,11 @@ async function confirmImport() {
   // Files chosen together are one collection: the layout (per file, per artifact family, or one
   // grid for everything) is how that collection is laid out, so it is imported in one go. A
   // workbook is read sheet by sheet and keeps its own import.
-  const together = layout !== "files" && ready.length > 1 &&
+  // Multiple uploaded archives form one operation even in per-file layout,
+  // so a password already accepted in this import can unlock its siblings.
+  const archiveSelection = ready.every((item) => item.uploaded) &&
+    ready.some((item) => item.payload.kind === "archive");
+  const together = (layout !== "files" || archiveSelection) && ready.length > 1 &&
     ready.every((item) => item.payload.kind !== "folder" && !/\.(xlsx|xlsm|xls)$/i.test(item.payload.path));
   if (together) {
     say(`Importing ${ready.length} files…`);

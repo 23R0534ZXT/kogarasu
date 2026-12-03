@@ -121,6 +121,10 @@ def test_the_layout_changes_on_the_fly_on_what_is_already_imported(browser_page,
     page.wait_for_selector("#body tr[data-group]")
     for layout, expected in (("files", 2), ("combined", 1), ("artifacts", 1), ("files", 2)):
         page.select_option("#import-layout", layout)
+        assert (
+            "Large cases can take several minutes"
+            in page.locator("#import-progress-note").inner_text()
+        )
         page.wait_for_function(
             "document.getElementById('status').innerText.match(/Layout changed|Already laid out/)",
             timeout=60000,

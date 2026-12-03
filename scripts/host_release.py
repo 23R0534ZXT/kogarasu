@@ -17,6 +17,17 @@ def main():
     with Path("pyproject.toml").open("rb") as source:
         version = tomllib.load(source)["project"]["version"]
     tag = sys.argv[1]
+    revision = re.fullmatch(
+        r"container/v(" + NUMBER + r"\." + NUMBER + r"\." + NUMBER + r")-r([1-9][0-9]*)", tag
+    )
+    if revision and "--container" in sys.argv[2:]:
+        if revision[1] != version or len(tag.removeprefix("container/v")) > 128:
+            raise SystemExit(
+                "The container revision tag must match the checked-out stable version."
+            )
+        print(f"revision={revision[1]}-r{revision[2]}")
+        print("stable=false")
+        return
     match = TAG.fullmatch(tag)
     if not match or tag != f"v{version}" or len(tag) - 1 > 128:
         raise SystemExit(

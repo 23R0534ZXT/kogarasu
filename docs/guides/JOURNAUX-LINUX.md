@@ -49,8 +49,8 @@ Le texte est lu ligne par ligne. Les CSV puis les bases d’analyse sont écrits
 le disque. Une ligne est limitée à **8 Mio**, une entrée binaire développée à
 **64 Mio**, un parcours à **100 000 membres**, et la profondeur à **8 couches**.
 Le budget de lecture/décompression par source est de **1 Tio**, en comptant les
-couches traversées. Il n’y a pas la limite CatScale de 256 Mio par membre ni de
-4 Gio pour le lecteur LinuxLogs. Ces limites déclenchent un diagnostic, jamais
+couches traversées. Il n’y a pas la limite CatScale de 256 Mio par membre ordinaire ni le budget
+cumulé CatScale de 64 Gio pour le lecteur LinuxLogs. Ces limites déclenchent un diagnostic, jamais
 une mention de réussite intégrale.
 
 Un journal systemd ordinaire est lu directement avec accès aléatoire. Un journal

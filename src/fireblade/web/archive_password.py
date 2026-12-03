@@ -4,6 +4,7 @@ import threading
 import uuid
 
 from fireblade.core.errors import OperationCancelled
+from fireblade.core.protected_zip import ImportPasswords
 
 
 class ArchivePasswordPrompt:
@@ -12,6 +13,7 @@ class ArchivePasswordPrompt:
         self.condition = threading.Condition()
         self.question = None
         self.answer = None
+        self.passwords = ImportPasswords(self.request)
 
     def request(self, archive, retry):
         with self.condition:
@@ -51,4 +53,6 @@ class ArchivePasswordPrompt:
     def stop(self):
         with self.condition:
             self.cancel.set()
+            self.answer = None
             self.condition.notify_all()
+        self.passwords.clear()

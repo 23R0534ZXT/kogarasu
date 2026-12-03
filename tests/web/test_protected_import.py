@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import tarfile
+import threading
 import time
 import zipfile
 
@@ -20,6 +21,16 @@ def protected(name, content, password):
     return buffer.getvalue()
 
 
+def traditional():
+    # Info-ZIP traditional encryption with an ordinary one-row CSV.
+    return base64.b64decode(
+        "UEsDBAoACQAAAIZsgV2HNwDxIAAAABQAAAAKAAAAbGVnYWN5LmNzduBSVpMzbakh/9Q7"
+        "XyH65frqnS6CAg+cMN3F2c8Cq67gUEsHCIc3APEgAAAAFAAAAFBLAQIeAwoACQAAAIZs"
+        "gV2HNwDxIAAAABQAAAAKAAAAAAAAAAEAAACAgQAAAABsZWdhY3kuY3N2UEsFBgAAAAAB"
+        "AAEAOAAAAFgAAAAAAA=="
+    )
+
+
 def wait_state(url, predicate):
     deadline = time.monotonic() + 15
     with httpx.Client() as client:
@@ -29,6 +40,62 @@ def wait_state(url, predicate):
                 return state
             time.sleep(0.05)
     pytest.fail("No archive password request or terminal result")
+
+
+def test_job_reuses_confirmed_passwords_across_nested_and_sibling_archives(server):
+    from fireblade.core.investigations import InvestigationLibrary
+
+    base, root, evidence = server
+    library = InvestigationLibrary(root)
+    identifier = library.create("Archive credential scope", "", "windows")["id"]
+    first, second, mistyped = "legacy-reader", "maple-fixture", "manual-mistype"
+    source = evidence / "case.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("01.zip", protected("one.csv", b"ID\none\n", first))
+        archive.writestr("02.zip", protected("two.csv", b"ID\ntwo\n", second))
+        archive.writestr("03.zip", protected("inner.zip", traditional(), first))
+        archive.writestr("04.zip", protected("four.csv", b"ID\nfour\n", mistyped))
+
+    def start(path):
+        response = httpx.post(
+            f"{base}/api/cases/{identifier}/import-jobs", data={"source": str(path)}
+        )
+        response.raise_for_status()
+        return f"{base}/api/import-jobs/{response.json()['job']}"
+
+    def answer(name, retry, password):
+        state = wait_state(url, lambda value: value.get("password_request"))
+        prompt = state.get("password_request")
+        assert prompt and name in prompt["archive"] and prompt["retry"] is retry, state
+        response = httpx.post(url + "/password", json={"id": prompt["id"], "password": password})
+        response.raise_for_status()
+
+    url = start(source)
+    try:
+        answer("01.zip", False, first)
+        answer("02.zip", False, mistyped)
+        answer("02.zip", True, second)
+        # A credential rejected by 02 has to be explicitly supplied for 04.
+        answer("04.zip", False, mistyped)
+        state = wait_state(url, lambda value: value.get("password_request"))
+        assert state["finished"] and state["status"] == "complete", state
+        assert state["result"]["analyses"] == 4
+        texts = [json.dumps(state)]
+        for path in library.folder(identifier).rglob("*"):
+            if path.suffix in (".json", ".jsonl"):
+                texts.append(path.read_text())
+        assert all(secret not in text for secret in (first, second, mistyped) for text in texts)
+    finally:
+        httpx.post(url + "/cancel")
+
+    separate = evidence / "later.zip"
+    separate.write_bytes(protected("more.csv", b"ID\nlater\n", first))
+    url = start(separate)
+    try:
+        answer("later.zip", False, first)
+        assert wait_state(url, lambda value: value["finished"])["status"] == "complete"
+    finally:
+        httpx.post(url + "/cancel")
 
 
 def test_cancel_nested_prompt_and_resume_loose_archive(server):
@@ -114,15 +181,7 @@ def test_reopened_case_can_unlock_traditional_zip_from_imports(empty_page, serve
     base, _, evidence = server
     identifier = empty_page.evaluate("state.openCase.id")
     source = evidence / "traditional.zip"
-    # Info-ZIP's traditional encryption with an ordinary one-row CSV.
-    source.write_bytes(
-        base64.b64decode(
-            "UEsDBAoACQAAAIZsgV2HNwDxIAAAABQAAAAKAAAAbGVnYWN5LmNzduBSVpMzbakh/9Q7"
-            "XyH65frqnS6CAg+cMN3F2c8Cq67gUEsHCIc3APEgAAAAFAAAAFBLAQIeAwoACQAAAIZs"
-            "gV2HNwDxIAAAABQAAAAKAAAAAAAAAAEAAACAgQAAAABsZWdhY3kuY3N2UEsFBgAAAAAB"
-            "AAEAOAAAAFgAAAAAAA=="
-        )
-    )
+    source.write_bytes(traditional())
     job = httpx.post(
         f"{base}/api/cases/{identifier}/import-jobs", data={"source": str(source)}
     ).json()["job"]
@@ -166,6 +225,108 @@ def test_specialized_reader_unlocks_nested_zip(server, outer_name):
     ).is_success
     outcome = wait_state(url, lambda s: s["finished"])
     assert outcome["status"] == "complete" and outcome["result"]["analyses"] >= 1, outcome
+
+
+def test_catscale_confirms_password_after_streaming_large_log_lines(tmp_path):
+    from fireblade.core import catscale
+    from fireblade.core.protected_zip import ImportPasswords
+
+    password = "authorized-fixture"
+    content = b"Nov  2 10:00:00 node sshd[614]: example event\n" * 1000
+    source = tmp_path / "catscale_HOST-20261101-1000.tar"
+    with tarfile.open(source, "w") as archive:
+        for label in ("first.zip", "second.zip"):
+            blob = protected("Logs/auth.log", content, password)
+            member = tarfile.TarInfo(label)
+            member.size = len(blob)
+            archive.addfile(member, io.BytesIO(blob))
+
+    questions = []
+
+    def ask(label, _retry):
+        questions.append(label)
+        return password.encode()
+
+    output = tmp_path / "read"
+    output.mkdir()
+    result = catscale.parse(source, output, request_password=ImportPasswords(ask))
+    assert result["structured"] == 2000
+    assert len(questions) == 1
+
+
+def test_concurrent_archives_share_verified_password_before_first_reader_closes():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fireblade.core.protected_zip import ImportPasswords, ZipMembers
+
+    secret = "parallel-fixture"
+    blob = protected("data.csv", b"ID\n" + b"example\n" * 2000, secret)
+    questions = []
+
+    def ask(label, _retry):
+        questions.append(label)
+        return secret.encode()
+
+    passwords = ImportPasswords(ask)
+    first_open, second_started, second_done = (threading.Event() for _ in range(3))
+
+    def read(label):
+        if label == "second":
+            assert first_open.wait(3)
+            second_started.set()
+        with ZipMembers(io.BytesIO(blob), label, passwords) as archive:
+            with archive.open(archive.archive.infolist()[0]) as stream:
+                if label == "first":
+                    first_open.set()
+                    assert second_started.wait(3)
+                    assert list(stream)[-1] == b"example\n"
+                    assert second_done.wait(3)
+                else:
+                    assert stream.read() == b"ID\n" + b"example\n" * 2000
+                    second_done.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(read, ("first", "second")))
+    assert questions == ["first"]
+
+
+def test_cache_requires_completed_reads_evicts_old_passwords_and_stops_on_cancel():
+    from fireblade.core.errors import OperationCancelled
+    from fireblade.core.protected_zip import ImportPasswords, ZipMembers
+    from fireblade.web.archive_password import ArchivePasswordPrompt
+
+    asked = []
+
+    class FixturePrompt(ArchivePasswordPrompt):
+        def request(self, label, _retry):
+            asked.append(label)
+            return label.encode()
+
+    prompt = FixturePrompt(threading.Event())
+    content = b"fixture line\n" * 2000
+
+    def unlock(label, partial=False):
+        blob = protected("large.txt", content, label)
+        with ZipMembers(io.BytesIO(blob), label, prompt.passwords) as archive:
+            with archive.open(archive.archive.infolist()[0]) as stream:
+                if partial:
+                    assert stream.read(1) == b"f"
+                else:
+                    assert stream.read() == content
+
+    unlock("first", partial=True)
+    unlock("first")
+    unlock("first")
+    assert asked == ["first", "first"]
+    for n in range(ImportPasswords.MAX_PASSWORDS):
+        unlock(f"fixture-{n}")
+    unlock("first")
+    assert asked.count("first") == 3
+
+    prompt.stop()
+    with pytest.raises(OperationCancelled):
+        unlock("first")
+    assert asked.count("first") == 3
 
 
 def test_unsupported_encryption_does_not_prompt_or_hide_ordinary_members(tmp_path):

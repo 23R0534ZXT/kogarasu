@@ -1,6 +1,7 @@
 """Stream heterogeneous collection results into artifact tabs or one grouped table."""
 
 import csv
+import time
 import uuid
 from pathlib import Path
 
@@ -200,8 +201,10 @@ def organize(collection):
             used = set()
             for position, (document, _) in enumerate(sources, 1):
                 check_cancel()
-                if position % 20 == 0 or position == len(sources):
-                    collection.progress(f"{position}/{len(sources)}")
+                if state is not None:
+                    state.organizing(0.15 * (position - 1) / len(sources))
+                if position == 1 or position % 20 == 0 or position == len(sources):
+                    collection.progress(f"Reading columns: {position}/{len(sources)} source grids")
                 # The analysis states its own columns: opening it (about 35 ms) only to read them
                 # doubled the time of this step on a collection of a thousand files.
                 known = list((document.get("source") or {}).get("headers") or [])
@@ -234,15 +237,17 @@ def organize(collection):
             target = folder / (title + ".csv")
             temporary = target.with_suffix(".partial")
             csv.field_size_limit(2**31 - 1)
+            expected = sum(int(doc["source"].get("rows") or 0) for doc, _ in sources) or 1
+            completed = 0
+            last_progress = 0.0
             with temporary.open("x", encoding="utf-8", newline="") as stream:
                 writer = csv.writer(stream)
                 writer.writerow(metadata + headers)
-                for position, (document, origin) in enumerate(sources, 1):
+                for document, origin in sources:
                     check_cancel()
                     if state is not None:
-                        state.organizing(0.8 * (position - 1) / len(sources))
-                    if position % 20 == 0 or position == len(sources):
-                        collection.progress(f"{position}/{len(sources)}")
+                        state.organizing(0.15 + 0.65 * completed / expected)
+                    collection.progress(f"Copying records: {completed}/{expected} rows")
                     case = Case(document["path"], settings=collection.settings, read_only=True)
                     with collection._case_lock:
                         collection._active_case = case
@@ -268,6 +273,15 @@ def organize(collection):
                                     for index, value in zip(projection, row):
                                         values[index] = value
                                     writer.writerow(list(origin) + values)
+                                completed += len(rows)
+                                if state is not None:
+                                    state.organizing(0.15 + 0.65 * min(completed / expected, 1))
+                                now = time.monotonic()
+                                if now - last_progress >= 0.1 or completed >= expected:
+                                    collection.progress(
+                                        f"Copying records: {completed}/{expected} rows"
+                                    )
+                                    last_progress = now
                     finally:
                         with collection._case_lock:
                             collection._active_case = None
@@ -275,6 +289,7 @@ def organize(collection):
             temporary.replace(target)
             if state is not None:
                 state.organizing(0.8)
+            collection.progress("Building the merged grid database")
             view = View(groups=[0]) if mode == "combined" else View()
             try:
                 document = collection.import_result(target, "organized", view=view, register=False)
@@ -287,6 +302,7 @@ def organize(collection):
                 documents.extend(document for document, _origin in sources)
                 if state is not None:
                     state.organize_step()
+                collection.progress("Keeping original grids (memory limit)")
                 continue
             references, first = [], 1
             for source, _origin in sources:
@@ -308,6 +324,7 @@ def organize(collection):
             documents.append(document)
             if state is not None:
                 state.organize_step()
+            collection.progress("Grid ready")
         collection.report["raw_documents"] = originals
         collection.report["documents"] = documents
         if notes:
@@ -318,6 +335,8 @@ def organize(collection):
     except BaseException:
         collection.progress = reporter
         # Originals remain the active session until the complete organization succeeds.
+        original_paths = {document["path"] for document in originals}
         for document in documents:
-            Path(document["path"]).unlink(missing_ok=True)
+            if document["path"] not in original_paths:
+                Path(document["path"]).unlink(missing_ok=True)
         raise
