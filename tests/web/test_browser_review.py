@@ -185,10 +185,12 @@ def test_an_empty_bookmark_filter_describes_the_view_and_preserves_rows(server):
         row.wait_for()
         toggle = page.get_by_role("button", name="Bookmarks", exact=True)
         toggle.click()
+        page.click("#case-bookmark-current-filter")
         empty = page.locator("#grid-empty")
         empty.wait_for()
         assert empty.inner_text() == "No bookmarked rows match this view."
         toggle.click()
+        page.click("#case-bookmark-current-filter")
         row.wait_for()
 
 

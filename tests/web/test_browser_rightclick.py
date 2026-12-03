@@ -22,6 +22,7 @@ def test_a_cell_note_is_written_from_the_menu_and_kept_with_the_case(page):
     ).json()["notes"]
     assert "seen on the jump host" in str(notes), notes
     page.get_by_role("button", name="Bookmarks", exact=True).click()
+    page.click("#case-bookmark-current-filter")
     page.get_by_text("No bookmarked rows match this view.").wait_for()
 
 

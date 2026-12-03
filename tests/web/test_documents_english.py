@@ -35,6 +35,8 @@ def _plain(text):
 
 
 def _french(text, name):
+    # The checklist's English phrase "drawing conclusions" is not a French heading.
+    text = re.sub(r"\bdrawing conclusions\b", "", text, flags=re.IGNORECASE)
     found = [match.group(0) for match in FRENCH.finditer(text)]
     found = [word for word in found if word not in ALLOWED]
     assert not found, f"{name}: {sorted(set(found))[:8]}"
