@@ -13,15 +13,15 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 - **Trace findings to their source.** Jump from a timeline event or tagged observation to the exact record. Keep tags, notes and bookmarks through layout changes and case handoffs.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
-[Quick start](#quick-start) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+[Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
 
 ## Network diagrams and artifact reviews in 0.16.3
 
-In **Findings → Attack graph**, choose **My graphs** from **Graph scope**. Start with **Network topology** or a blank canvas. Place components inside network zones, label the connections and attach an analysis row to the component it documents. Use **Import component** to name your own icon and reuse it across diagrams in the same case. Save the diagram with the case or export an SVG or PNG for a report.
+**Findings → Attack graph → My graphs**: draw a network from a template or a blank canvas, import custom components, link nodes to evidence, and save or export in SVG/PNG.
 
 [![A segmented training network in My graphs, with a custom Team appliance symbol connected to its gateway](docs/assets/host/my-graphs-network.webp)](docs/assets/host/my-graphs-network.webp)
 
-The training diagram links a gateway to a custom appliance and a core switch to a laptop, workstation, application server and data store. [Open the exported network diagram (PNG)](docs/assets/host/network-inventory-export.png)
+[Open the exported network diagram (PNG)](docs/assets/host/network-inventory-export.png)
 
 <details>
 <summary>View the same saved diagram in the dark theme</summary>
@@ -32,19 +32,20 @@ The training diagram links a gateway to a custom appliance and a core switch to 
 
 | Hide a grid column | Resume an artifact review |
 | --- | --- |
-| Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open **Actions & tracking → Actions → Artifact investigation checklist**. Filter the 22 reviews by platform, status or follow-up, then use **Next review** and **Save and next** to record progress. |
+| Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open the floating **Checklist** in the top-right corner of any workspace. Review 35 checks by platform, status or follow-up; jump to related evidence and use **Save and next**. |
 | [![Dragging the Collector column to the hide target above a synthetic process inventory](docs/assets/host/grid-drag-to-hide.webp)](docs/assets/host/grid-drag-to-hide.webp) | [![Synthetic case checklist showing flagged artifact reviews, status counts and related evidence areas](docs/assets/host/checklist-review-queue.webp)](docs/assets/host/checklist-review-queue.webp) |
 
 ## Client report studio
 
-In **Actions & tracking → Investigation log**, review an observation against its original source row and set its **Verdict** to **Confirmed**. Open **Case → Client report drafts…** to write the client's account of what happened, what it affected and what still needs attention. Kogarasu's built-in report editor lets you prepare, revise and deliver the document in the case.
+Confirm observations in **Actions & tracking → Investigation log**, then open **Case → Client report drafts…**. Prepare, edit, review and deliver client reports without leaving Kogarasu.
 
 [![Editing two confirmed observations in Kogarasu, with the source file and row beside each observation, section controls above and saved revision at right](docs/assets/host/report-studio.webp)](docs/assets/host/report-studio.webp)
 
-1. **Prepare the evidence.** Select **Prepare a report** or **New draft…**. Set the title, signing analyst, language and mission context. Enable **Detection context (optional)** for a count of unvalidated detector groups and alerts, or **Coverage check** for a collection summary. **Review case data** previews the report and explains the selection. Each confirmed observation in the chronology cites its source file and row. Open observations, false positives and individual Hayabusa alerts stay in the technical case. Select **Create draft** to keep the reviewed snapshot.
-2. **Write the assessment in Kogarasu.** Select **Confirmed observations** in the outline to inspect the chronology and its citations. Explain the business impact and limitations, then distinguish completed actions from recommendations. Format headings and tables in the editor. **Earlier** and **Later** move a whole section with its subsections. Insert a **Page break** at the cursor when a new page should start. **Full document** lets you read the report in sequence.
-3. **Review the client's copy.** Open **Review**. To mask a value, enter it on its own line under **Text to mask**. To substitute a readable alias, enter a pair such as `LAB-07 => Workstation A`. Select **Refresh preview** and check the result against the saved revision.
-4. **Deliver the reviewed revision.** Export as PDF for a fixed page layout, HTML for a browser or DOCX for an editable copy. For optional document exchange, use **Export editable copy** to download an OpenDocument (ODT). Choose **Import revised ODT** to bring a returned document into a separate draft. Continue editing its text, headings, lists, links and tables in Kogarasu. The case retains the original draft.
+| Prepare | Edit | Review | Deliver |
+| --- | --- | --- | --- |
+| Set scope, analyst and language; preview confirmed observations with source citations. | Format text and tables, reorder sections and insert page breaks. | Mask sensitive values or replace them with aliases; refresh the saved preview. | Export PDF, HTML, DOCX or editable ODT. Import a revised ODT as a separate draft. |
+
+Only confirmed observations enter the chronology. Raw alerts, false positives and unresolved records remain in the technical case. Optional detection summaries are labelled unvalidated.
 
 | Review the scope before creating a draft | Check the masked copy before delivery |
 | --- | --- |
@@ -52,11 +53,7 @@ In **Actions & tracking → Investigation log**, review an observation against i
 
 ## Discord community
 
-**Build Kogarasu together.** Bring a bug you’ve hit, a DFIR workflow you want to improve, or a change you’d like to build. Team up with other contributors to reproduce issues, test fixes on sample data, and review pull requests. Early feedback helps us turn ideas into improvements faster.
-
-New to the project? You can start by trying a sample case and sharing what worked or where you got stuck.
-
-**[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)**
+**[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)** — try a sample case, report issues, share DFIR workflows and collaborate on improvements.
 
 ## Quick start
 
@@ -106,127 +103,113 @@ six hours. The release notes identify the changes to review before an upgrade. [
 
 ## One container per case
 
-The quick start keeps the analyst's cases in one library and supports searches across cases.
-For isolated storage, the optional driver opens each case in its own container and mounts
-only that case's volume there. The driver manages the Docker socket and stores destruction
-certificates outside the case volumes. Use the [driver deployment and upgrade guide](deploy/host/README.md#one-container-per-case)
-for the Compose configuration, mounts and release tags.
+Two **local, single-analyst** deployment modes: the quick start uses one Host container; the optional Driver creates individual case containers on demand.
+
+```mermaid
+flowchart TB
+    Analyst["Analyst · browser"]
+    subgraph Single["Standalone Host · quick start"]
+        H["Host container<br/>UI · API · engine · readers"]
+        H --> L[("Case library<br/>Cases A, B, C")]
+        H --> P[("Plug-in volume")]
+    end
+    subgraph Multi["Driver · one container per case"]
+        D["Driver container<br/>Case library · reverse proxy"]
+        Docker["Docker engine"]
+        D -.->|Docker socket| Docker
+        subgraph Network["Case network · no published case ports"]
+            CA["Case A container"]
+            CB["Case B container"]
+            CC["Case C container"]
+        end
+        D -->|/case/id-a/| CA
+        D -->|/case/id-b/| CB
+        D -->|/case/id-c/| CC
+        Docker -.->|Lifecycle| CA
+        Docker -.->|Lifecycle| CB
+        Docker -.->|Lifecycle| CC
+        CA --> VA[("Volume A")]
+        CB --> VB[("Volume B")]
+        CC --> VC[("Volume C")]
+        D --> Cert[("Certificates<br/>outside case volumes")]
+    end
+    Analyst -->|127.0.0.1:8080| H
+    Analyst -->|127.0.0.1:8080| D
+```
+
+| Standalone Host | Driver |
+| --- | --- |
+| One container, persistent case folders, searches across cases. | Each case has its own application container and dedicated volume. Only the Driver uses the Docker socket (privileged host access). |
+
+[Driver deployment and upgrade guide](deploy/host/README.md#one-container-per-case) · Case storage survives container recreation. Collaborative Server is planned, not yet shipped.
 
 ## Investigation workflow
 
-1. **Open a case and import evidence.** Choose **Import evidence** to import a file,
-   parse a folder, or analyze a mounted volume or disk image. **Imports** shows the files
-   accounted for, their readers and any partial or unread results. Host reads independent
-   files in parallel within the configured resources and applies detected profiles in one
-   session save. Choose a grid per file, per artifact family or one combined grid. Changing
-   layouts retains the source records and their annotations.
-2. **Investigate and tag records.** Filter and group the grid, bookmark rows or add notes.
-   Click the leftmost row control to cycle through High, Medium, Low and False positive.
-   Group by **Row tags** to see counts, or open **Tagged rows** in the graph. The star in
-   the column header lets you customize the cycle, letter colours and row highlights. Shift-click toggles the
-   row bookmark. Right-click a row and choose **Tag this row…** to record an
-   observation. Quick and custom tags automatically add observations to **Actions & tracking →
-   Investigation log**. Enable **False positives** there to review FP tags. Open **Source** beside
-   a suggested field to inspect the supporting record. Enter tags separated by commas or reuse a case tag.
-   From an IP cell, hunt across the case or declare an indicator with its source record.
-   In **Actions & tracking**, open the artifact checklist and choose **Persistence**,
-   **Execution** or **Impact**. Each result explains why it appears and opens the
-   corresponding source row. Update the artifact's review status when you finish checking it.
-   Save a session to reopen its analysis tabs, active grid, filters and column display.
-3. **Reconstruct the sequence.** Use the **Timeline** for cross-analysis chronology,
-   **IOC hunting** for indicator matches, and the **Attack graph** for Hayabusa findings,
-   ATT&CK mappings, saved tags and row marks. Select **Tagged rows** in **Graph scope**
-   to show only rows bearing observation tags. Filter by tag, open the original row
-   from a card, or export the displayed page as PNG. Links join successive tagged
-   rows on the same machine within 30 minutes. In **Actions & tracking → Investigation log**,
-   filter tags, inspect timed connections, and correlate process creation, file creation and
-   network records with an explicit process identity on the same host. The correlation
-   view opens the exact source rows and reports its scan cap when reached. Tagged temporal
-   associations are leads for review.
-   In Hayabusa, compare an alert with the original EVTX record before citing it.
-   From a process row, use **What launched this process?** to follow recorded lineage
-   and open the rows supporting each established relationship.
-4. **Track and report.** Record actions, owners, machines and accounts. View actions in
-   the current case, across the same client or across the library. Export the incident
-   intake form (DOCX), six-sheet follow-up workbook (XLSX), or editable investigation
-   report (DOCX). Open the **Client report studio** from the Case menu to review a
-   case snapshot, edit the report in Kogarasu and deliver a PDF, HTML, DOCX or ODT copy.
-   In **Investigation log → Hypotheses…**, link observations
-   for and against a question and track pending checks.
-5. **Close or hand off the case.** **Close case** leaves the case available in the library.
-   For handoff, export a portable case with verified hashes. To remove a case,
-   **Quick erase** deletes its files. The DoD modes overwrite
-   the files and verify the last pass before deletion. Both produce HTML and editable Word
-   records outside the case. Deletion frees space in the case filesystem once the files
-   are closed and have no remaining links. A VMware snapshot or growing virtual disk can
-   retain its size on the physical host. See [erasure limits](docs/host/STATUS.md).
+```mermaid
+flowchart LR
+    A["1 · Collect<br/>Files · folders · disk images"] --> B["2 · Parse<br/>Readers · provenance · hashes"]
+    B --> C["3 · Analyse<br/>Filter · group · bookmarks"]
+    C --> D["4 · Correlate<br/>Timeline · findings · graphs"]
+    D --> E["5 · Document<br/>Actions · observations · report"]
+    E --> F["6 · Hand off<br/>Portable case · export"]
+    D -->|Verify source| C
+```
+
+| Workspace | What you can do |
+| --- | --- |
+| **Imports** | Inventory evidence, parse recursively nested ZIP/TAR archives, reuse verified passwords during the active import, monitor progress and partial results. |
+| **Analyses** | Filter, group, tag, edit notes, pin or hide columns, review bookmarks from this grid or the whole case, and add indicators from cells. |
+| **Timeline & Findings** | Reconstruct events, hunt IOCs, compare Hayabusa alerts with original EVTX, inspect process lineage and evidence-backed correlations. |
+| **Checklist** | Review 35 artifact and investigation checks from every workspace; drill into persistence, execution, impact and related evidence. |
+| **Actions & tracking** | Manage observations, hypotheses, actions, owners, machines, accounts and client-level follow-up. |
+| **Reports & handoff** | Deliver cited client reports, incident forms, workbooks or portable cases with verified hashes. |
+
+<details>
+<summary>Investigation controls and evidence handling</summary>
+
+- Click the row control to cycle High, Medium, Low and False positive; Shift-click toggles a bookmark. Customize tags and highlights with the star in the column header. Quick and custom tags appear in the Investigation log; enable **False positives** to review FP tags. Open **Source** to inspect supporting evidence.
+- **Tagged rows** in Graph scope filters observations and links successive tagged rows on the same machine within 30 minutes. These associations are leads, not conclusions. Export the displayed page as PNG. Process, file and network correlations use recorded process identity on the same host and disclose scan limits.
+- Save sessions to retain tabs, filters and column display. **What launched this process?** opens recorded lineage and supporting rows. Under **Hypotheses…**, link observations for and against a question and track pending checks.
+- **Close case** preserves the library entry. **Quick erase** removes files; DoD modes overwrite and verify the last pass. Certificates (HTML and Word) remain outside the case. Snapshots, SSDs and growing virtual disks may retain copies; see [erasure limits](docs/host/STATUS.md).
+
+</details>
 
 ## Investigation layouts
 
-Choose **one grid per file**, **one grid per artifact family**, or **one combined grid**
-from the collection settings. A combined grid retains the original fields, source provenance
-and a common event clock. **Row details** shows the source file and reader. Right-click a merged
-analysis in **Artifacts** to list its source files and select one to narrow the grid.
-In a family layout, **Split** opens the contributing grids for that family. **Reassemble**
-returns them to one grid. Row marks and notes follow their source records across layouts.
-A family split reuses the existing timeline index. Choose the display time zone when
-creating a case. In Timeline, **Source clocks** shows the recorded value and how
-Kogarasu interprets it.
+```mermaid
+flowchart LR
+    S["Parsed source records"] --> A["One grid per file"]
+    S --> B["One grid per artifact family"]
+    S --> C["One combined grid"]
+    B <-->|Split / reassemble| A
+    A --> T["Shared timeline"]
+    B --> T
+    C --> T
+```
 
-- **Columns and scrolling.** Open **Grid preferences** to reorder, pin or hide columns and
-  save the layout for the artifact family. **Grid → Hide empty columns** checks the current
-  filtered group. Clearing the filter restores fields that contain values again.
-  **Show empty columns** turns the automatic hiding off. Use **Hidden columns**
-  to restore individual fields. Scroll vertically through results or horizontally with a
-  trackpad to see more columns. **Go to…** locates a result by position or event identifier.
-  Double-click a cell to read its full value. Right-click a column header for sort, group
-  and pin commands, or a cell to save its value as an indicator with a source reference.
-  **Case bookmarks** lists marked rows across all analyses. Double-click the note
-  beside a row's tag in Analyses or double-click the Note cell in Timeline to edit it.
-- **Grouping.** Drag column headers to the grouping bar or use **Group…** to set the
-  levels. Each collapsed group displays its row count. The arrow beside a group
-  focuses that branch, and **Parent group** returns to its parent. With a grouped
-  grid focused, **Ctrl+M** expands all groups and **Ctrl+K** collapses them.
-- **RECmd.** Use **RECmd…** next to **Group…** to sort by category, group by category,
-  rule and hive, or review results by collected file. Row details distinguish the hive
-  read by RECmd from the imported export and show the batch name when identifiable.
-- **Search and navigation.** In **Analyses**, choose **This grid**, **In this case** or
-  **Across cases** before searching. Case results show matching fields and link to the
-  source row. Page through an analysis's matches with **Previous** and **Next**.
-  **Copy evidence link** opens the original record even after a layout change.
-  **Across cases** is available in the single-container deployment.
-  **Back** restores the previous workspace view. Open **View → Commands…** to find a
-  command by name or shortcut. Use the arrow keys to select a result and press
-  **Enter** to run it. **Ctrl+K** opens Commands outside the focused grouped grid.
-- **Workspace.** Open **View → Workspace…** to move or hide the artifact tree and row
-  details, display the timeline beside Analyses, or choose a theme.
-- **Timeline.** Click a bar to see its time range and events. Open an event to select its
-  source row in Analyses. The event grid scrolls continuously and supports column searches,
-  sorting and grouping. **Record actions** lets you tag a source row, toggle its bookmark,
-  write a row note or copy the selected cell. The UTC chart legend lets you toggle sources. Shortcut (LNK)
-  details distinguish the timestamps of the shortcut file from target metadata embedded in
-  it. Choose **Use in timeline** next to the timestamp that fits the question you are investigating.
-  For timestamps without an offset, choose the source's time zone, such as `Europe/Paris`.
-  The timeline shows the original timestamp and the assumed zone beside its UTC value.
-  The browser remembers the time zone for that analysis in the open case.
+All layouts preserve original fields, source provenance, notes and row marks. Change layouts without re-importing; a family split reuses the timeline index. Progress reflects completed work; large cases may take minutes or longer.
 
-Background jobs expose progress, parser messages and a Stop control where cancellation is
-supported. After a restart, open **Imports** and select **Resume import** to continue an
-interrupted file or folder collection. Keep its original source accessible to Host. For an
-open case, **Resume investigation** brings together the last analysis opened in this browser,
-open observations and import diagnostics. See [Host status and verified coverage](docs/host/STATUS.md).
+| Tool | Controls |
+| --- | --- |
+| **Grid & grouping** | Drag headers to reorder, group or hide. Pin columns; automatically hide empty fields for the current filter. Group counts, parent navigation, Ctrl+M / Ctrl+K to expand/collapse. |
+| **Bookmarks** | One entry point for the current grid or entire case. Filter by evidence, source and note status; edit notes directly or jump to the source row. |
+| **Search & navigation** | This grid / In this case / Across cases (standalone). Previous / Next matches, Go to…, Copy evidence link and Back. Find commands and customize shortcuts through Help. |
+| **Source clocks** | Choose a display zone at case creation; retain source timestamps, assumed offsets and UTC instants. |
+| **Timeline** | Click bars or events to inspect source rows; search, sort, group, tag or edit notes directly. Toggle source visibility in the UTC legend. |
+| **Workspace** | Move or hide the artifact tree and row details, dock the timeline beside Analyses, choose a theme. |
+| **RECmd** | Group by category, rule, hive or collected file; inspect batch and hive provenance in Row details. |
+
+Background jobs show progress and parser messages, with Stop when supported. Resume interrupted imports from **Imports → Resume import** (keep original evidence accessible); **Resume investigation** restores the last analysis opened in this browser, open observations and diagnostics. [Host status and verified coverage](docs/host/STATUS.md).
 
 ## Import source and resources
 
-**Import evidence** opens a source chooser for files, folders and disks. Choose a ZIP
-file directly to parse its contents. When Host encounters a password-protected archive,
-including one inside another archive, it asks for the password. Open **Imports → Unlock archive**
-to return to an import waiting for a password. **Parse a folder**
-and **Analyse a disk or image** offer a slider for the number of workers. The recommendation
-and upper limit use the resources available to Host, including Docker CPU and memory limits.
-Green shows lighter resource use and red shows the upper range. The choice applies to
-that job. Preferences set the default for other imports. Workbook imports show how many
-rows have been read, then show indexing and publication progress.
+| Source | Handling |
+| --- | --- |
+| File or archive | Direct file import, recursive ZIP/TAR extraction, password prompts and in-job reuse. Resume a waiting unlock in **Imports → Unlock archive**. |
+| Folder or disk | Choose workers based on Docker CPU/memory limits; see storage estimates before parsing. |
+| Workbook | Read rows, index and publish with progress updates. |
+
+Evidence is inventoried with reader results, including partial or unreadable files. Independent files are parsed in parallel within resource limits.
 
 <details>
 <summary>Import workflow screenshots</summary>
@@ -239,16 +222,7 @@ rows have been read, then show indexing and publication progress.
 
 </details>
 
-Folder and disk dialogs show the space available in the case filesystem and the
-recommended free space before analysis. For a folder selected in the browser,
-the first estimate includes room for the uploaded copy. Host refreshes the
-estimate once the folder is staged. For disk images, the estimate uses the
-logical image size when available. Actual storage use depends on the readers
-and analysis layouts.
-
-In VMware, check the physical host's volume or datastore as well. The free
-space displayed by Host comes from inside the guest. VMware must also have
-room to grow the VMDK and any snapshots. See [storage planning](deploy/host/README.md#storage-for-imports).
+Storage estimates account for browser staging and the logical image size when available. In VMware, also check the physical host or datastore: guest free space does not guarantee room for VMDK growth and snapshots. See [storage planning](deploy/host/README.md#storage-for-imports).
 
 ## Explore an E01 image
 
