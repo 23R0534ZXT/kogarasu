@@ -109,6 +109,71 @@ CHECKS = {
         "Network and socket inventory",
         "Review interfaces, routes, listening sockets and established connections in the capture. Record the observing host and collection time and correlate any available process IDs with process records.",
     ),
+    "integrity": (
+        "Case",
+        "Evidence integrity",
+        "Record original acquisition names, sizes, SHA-256 values and provenance. Verify expected archives and missing, unreadable or duplicate evidence before drawing conclusions.",
+    ),
+    "source-clocks": (
+        "Case",
+        "Source clocks and timeline",
+        "Confirm the time basis of each source, offsets and clock uncertainty. Compare independent timestamps and distinguish recorded event time from collection time.",
+    ),
+    "account-scope": (
+        "Case",
+        "Accounts and host scope",
+        "Associate observed accounts, machine identifiers and remote endpoints with the evidence. Document ambiguous identities and affected versus unaffected systems.",
+    ),
+    "windows-logons": (
+        "Windows",
+        "Interactive and remote logons",
+        "Review recorded logon outcomes, sessions, remote desktop and account changes. Correlate session identifiers, source addresses and timestamps with other records.",
+    ),
+    "windows-tasks-services": (
+        "Windows",
+        "Scheduled tasks and services",
+        "Review collected task definitions, service configuration and recorded installation or modification events. Compare resolved targets with process and file evidence.",
+    ),
+    "windows-wmi": (
+        "Windows",
+        "WMI activity and subscriptions",
+        "Review available WMI activity logs and inventory of recorded subscriptions. Corroborate observed changes and process activity, noting collection limitations.",
+    ),
+    "windows-devices": (
+        "Windows",
+        "USB, removable media and mounted volumes",
+        "Compare device and volume identifiers from available registry and installation records with file activity. Document the owning host, timestamps and confidence.",
+    ),
+    "windows-security": (
+        "Windows",
+        "Security product and audit coverage",
+        "Review available security product alerts, configuration-change records and logging coverage. Separate validated evidence from unconfirmed alerts.",
+    ),
+    "windows-recent-docs": (
+        "Windows",
+        "Recent documents and user profiles",
+        "Review collected recent-document, Explorer and profile records. Correlate paths, ownership and timestamps with LNK, Jump List and file-system evidence.",
+    ),
+    "linux-processes": (
+        "Linux",
+        "Process and service snapshots",
+        "Review available process, executable and service inventory with parent identifiers and collection time. Correlate with journal or audit records; do not infer activity from an absent snapshot.",
+    ),
+    "linux-mounts": (
+        "Linux",
+        "Mounts, devices and containers",
+        "Review observed mounts, volumes, containers and namespaces where collected. Identify which host or namespace each record represents and note missing coverage.",
+    ),
+    "network-activity": (
+        "Case",
+        "Network, DNS and proxy evidence",
+        "Correlate recorded endpoints, DNS responses, proxy requests and firewall observations with host activity. Document time windows and distinguish observed communications from inferred relationships.",
+    ),
+    "impact-scope": (
+        "Case",
+        "Impact and recovery evidence",
+        "Compare observed file changes, affected hosts, unavailable services and recovery records against the case scope. Record confirmed impact separately from hypotheses.",
+    ),
     "corroborate": (
         "Case",
         "Evidence and handoff",
@@ -151,6 +216,16 @@ RELATED_AREAS = {
     "linux-audit": ("execution",),
     "linux-files": ("persistence", "impact"),
     "linux-network": ("command-and-control", "lateral-movement"),
+    "windows-logons": ("initial-access", "lateral-movement", "privilege-escalation"),
+    "windows-tasks-services": ("persistence", "execution"),
+    "windows-wmi": ("execution", "persistence"),
+    "windows-devices": ("collection",),
+    "windows-security": ("defense-impairment", "impact"),
+    "windows-recent-docs": ("collection",),
+    "linux-processes": ("execution",),
+    "linux-mounts": ("collection",),
+    "network-activity": ("command-and-control", "exfiltration", "lateral-movement"),
+    "impact-scope": ("impact",),
 }
 
 

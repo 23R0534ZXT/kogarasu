@@ -114,6 +114,8 @@ def test_revision_promotion_waits_for_both_images():
     promotion = containers["jobs"]["promote-revision"]
     assert promotion["needs"] == ["host", "driver"]
     assert promotion["if"] == "startsWith(github.ref, 'refs/tags/container/v')"
+    script = next(step["run"] for step in promotion["steps"] if "run" in step)
+    assert script.index("http://127.0.0.1:8080/health") < script.index("imagetools create")
     for image in ("host", "driver"):
         assert containers["jobs"][image]["outputs"]["digest"] == "${{ steps.build.outputs.digest }}"
         meta = next(step for step in containers["jobs"][image]["steps"] if step.get("id") == "meta")

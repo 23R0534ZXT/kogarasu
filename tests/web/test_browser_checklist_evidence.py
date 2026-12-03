@@ -11,9 +11,8 @@ from fireblade.web.service import Library
 
 
 def _checklist(page):
-    page.click("#tab-actions")
+    page.click("#checklist-toggle")
     checklist = page.locator("#artifact-checklist")
-    checklist.locator("summary").click()
     return checklist
 
 
@@ -55,7 +54,7 @@ def test_open_tagged_finding_and_candidate_from_the_pinned_checklist(tmp_path):
         selected = page.locator("#body tr.sel")
         expect(selected).to_contain_text("example /test")
         expect(selected).to_have_attribute("data-row", "2")
-        page.click("#tab-actions")
+        page.click("#checklist-toggle")
         expect(page.locator("#artifact-check-count")).to_have_text(initial)
         checklist.get_by_role("button", name="Persistence", exact=True).click()
         detail = page.get_by_role("dialog", name="Persistence evidence", exact=True)
@@ -68,7 +67,7 @@ def test_open_tagged_finding_and_candidate_from_the_pinned_checklist(tmp_path):
         finding.get_by_role("button", name="Open finding").click()
         expect(selected).to_contain_text("Local test service")
         expect(selected).to_have_attribute("data-row", "1")
-        page.click("#tab-actions")
+        page.click("#checklist-toggle")
         expect(page.locator("#artifact-check-count")).to_have_text(initial)
         checklist.get_by_role("button", name="Impact", exact=True).click()
         impact = page.get_by_role("dialog", name="Impact evidence", exact=True)
@@ -102,7 +101,7 @@ def test_open_tagged_finding_and_candidate_from_the_pinned_checklist(tmp_path):
         expect(selected).to_contain_text("Local test service")
         expect(selected).to_have_attribute("data-row", "1")
         expect(page.locator("#casecombo-label")).to_have_text(name)
-        page.click("#tab-actions")
+        page.click("#checklist-toggle")
         expect(page.locator("#artifact-check-count")).to_have_text(initial)
         checklist.get_by_role("button", name="Prefetch", exact=True).click()
         expect(review.get_by_label("Review status")).to_have_value("reviewed")

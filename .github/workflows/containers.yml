@@ -153,6 +153,25 @@ jobs:
           registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
           docker buildx imagetools inspect "$registry/kogarasu@$HOST_DIGEST"
           docker buildx imagetools inspect "$registry/kogarasu-driver@$DRIVER_DIGEST"
+          # Smoke-test the exact published Host image with an empty, isolated case library.
+          docker pull "$registry/kogarasu@$HOST_DIGEST"
+          smoke=$(docker run -d "$registry/kogarasu@$HOST_DIGEST")
+          trap 'docker rm -f "$smoke" >/dev/null 2>&1 || true' EXIT
+          expected="${REVISION%-r*}"
+          ready=false
+          for attempt in {1..30}; do
+            if docker exec "$smoke" python -c 'import json,sys,urllib.request; d=json.load(urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=3)); assert d["status"] == "ok" and d["version"] == sys.argv[1] and d["cases"] == 0 and d["errors"] == 0' "$expected" 2>/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then
+            docker logs "$smoke"
+            exit 1
+          fi
+          docker rm -f "$smoke" >/dev/null
+          trap - EXIT
           for image in kogarasu-driver kagarasu-driver; do
             docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
           done

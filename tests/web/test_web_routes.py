@@ -2582,3 +2582,39 @@ def test_case_bookmark_pages_include_closed_sources_and_resolve_before_reopening
             client.post(f"{path}/bookmarks/open", json={"record": "", "line": 0}).status_code == 400
         )
         assert len(client.get(path).json()["analyses"]) == 2
+        edit = client.post(
+            f"{path}/bookmarks/note",
+            json={
+                "record": second["record"],
+                "line": 2,
+                "note": "Unique review needle",
+                "expected": "",
+            },
+        )
+        assert edit.is_success, edit.text
+        filtered = client.get(
+            f"{path}/bookmarks", params={"query": "REVIEW NEEDLE", "limit": 1}
+        ).json()
+        assert filtered["total"] == 1 and filtered["rows"][0]["line"] == 2
+        assert (
+            client.get(f"{path}/bookmarks", params={"note_state": "without_note"}).json()["total"]
+            == 1
+        )
+        assert (
+            client.post(
+                f"{path}/bookmarks/note",
+                json={"record": second["record"], "line": 2, "note": "Stale", "expected": ""},
+            ).status_code
+            == 400
+        )
+        cleared = client.post(
+            f"{path}/bookmarks/note",
+            json={
+                "record": second["record"],
+                "line": 2,
+                "note": "",
+                "expected": "Unique review needle",
+            },
+        )
+        assert cleared.is_success
+        assert client.get(f"{path}/bookmarks").json()["total"] == 2

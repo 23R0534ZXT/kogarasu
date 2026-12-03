@@ -31,6 +31,10 @@
     <div class="m" data-menu="help"><span class="mnemonic">H</span>elp</div>
     <button type="button" class="btn" id="artifacts-toggle" data-act="toggle-artifacts"
       aria-controls="artifacts" aria-expanded="false">Artifacts</button>
+    <button type="button" id="checklist-toggle" class="checklist-fab" aria-label="Investigation checklist" aria-controls="artifact-checklist" aria-expanded="false" disabled>
+      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none"><rect x="3" y="2" width="14" height="16" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="m6 7 1.5 1.5L10 6m-4 6 1.5 1.5L10 11m2-3h3m-3 5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Checklist</span><span id="checklist-badge">—</span>
+    </button>
 
     <div class="menu" data-for="case">
       <div class="item" data-act="new-case">New case…</div>
@@ -253,8 +257,7 @@
           <input class="search" id="search" aria-label="Search records" placeholder="Text, IP, path, hash…  Enter to search">
           <button class="btn" id="search-submit">Search</button>
           <button class="btn" id="clear">Clear the filters</button>
-          <button class="btn" id="bookmarks-only" title="Filter this analysis to bookmarked rows">Bookmarks</button>
-          <button class="btn" id="case-bookmarks" title="Review bookmarked evidence from every analysis in this case">Case bookmarks</button>
+          <button class="btn" id="bookmarks-only" title="Review bookmarks in this grid or across the case">Bookmarks</button>
           <button class="btn" id="details-toggle" aria-controls="details" aria-expanded="true">Row details</button>
         </div>
         <div class="groupbar" id="groupbar">
@@ -731,48 +734,7 @@
               <button type="button" class="btn" data-act="report-drafts">Client report drafts</button>
             </div>
           </div>
-          <details id="artifact-checklist">
-            <summary><strong>Artifact investigation checklist</strong>
-              <span id="artifact-check-count"></span><progress id="artifact-check-progress" aria-label="Artifact review progress" value="0" max="1"></progress>
-            </summary>
-            <nav class="checklist-jumps" aria-label="Checklist sections">
-              <button type="button" class="checklist-reset" id="checklist-jump-reviews">Artifact reviews</button>
-              <button type="button" class="checklist-reset" id="checklist-jump-areas">Investigation areas</button>
-            </nav>
-            <div class="checklist-layout">
-              <section class="checklist-queue" aria-labelledby="checklist-queue-heading">
-                <div class="checklist-section-heading">
-                  <div><h3 id="checklist-queue-heading">Artifact reviews</h3><span class="note" id="checklist-case"></span></div>
-                  <button type="button" class="btn" id="checklist-next">Next review</button>
-                </div>
-                <div id="checklist-distribution" role="img" aria-label="Artifact review status distribution"></div>
-                <div class="checklist-tools">
-                  <input type="search" class="search" id="checklist-search" aria-label="Search artifact reviews" placeholder="Search artifacts, guidance or notes">
-                  <div class="checklist-platform-filter"><label for="checklist-platform">Platform</label>
-                    <select id="checklist-platform"><option value="">All platforms</option><option>Windows</option><option>Linux</option><option>Case</option></select></div>
-                  <label><input type="checkbox" id="checklist-follow-only"> Follow-up only <span id="checklist-follow-count"></span></label>
-                </div>
-                <div id="checklist-states" role="group" aria-label="Review status filters"></div>
-                <div class="checklist-result-bar">
-                  <span class="note" role="status" id="checklist-match-count"></span>
-                  <button type="button" class="checklist-reset" id="checklist-clear">Reset review filters</button>
-                </div>
-                <div id="artifact-checks"></div>
-              </section>
-              <section class="checklist-evidence-areas" aria-labelledby="checklist-evidence-heading">
-                <h3 id="checklist-evidence-heading">Evidence by investigation area</h3>
-                <p class="note">Browse findings and candidate records from the current case.</p>
-                <div class="checklist-area-tools">
-                  <input type="search" class="search" id="checklist-area-search" aria-label="Find an investigation area" placeholder="Find an investigation area">
-                  <label for="checklist-area-artifact">Areas related to</label>
-                  <select id="checklist-area-artifact"><option value="">All artifacts</option></select>
-                </div>
-                <div id="checklist-evidence-areas"></div>
-                <div class="checklist-result-bar"><span class="note" role="status" id="checklist-areas-status"></span>
-                  <button type="button" class="checklist-reset" id="checklist-area-clear" hidden>Reset area filters</button></div>
-              </section>
-            </div>
-          </details>
+
           <div class="filterbar action-filters" role="group" aria-label="Filter actions">
             <label for="action-scope">Scope</label>
             <select class="select" id="action-scope">
@@ -1170,6 +1132,50 @@
     </div>
   </div>
 </div>
+
+<details id="artifact-checklist" aria-label="Investigation checklist panel">
+  <summary><strong>Investigation checklist</strong>
+    <span id="artifact-check-count"></span><progress id="artifact-check-progress" aria-label="Artifact review progress" value="0" max="1"></progress>
+    <span class="checklist-collapse" aria-hidden="true">×</span>
+  </summary>
+  <nav class="checklist-jumps" aria-label="Checklist sections">
+    <button type="button" class="checklist-reset" id="checklist-jump-reviews">Artifact reviews</button>
+    <button type="button" class="checklist-reset" id="checklist-jump-areas">Investigation areas</button>
+  </nav>
+  <div class="checklist-layout">
+    <section class="checklist-queue" aria-labelledby="checklist-queue-heading">
+      <div class="checklist-section-heading">
+        <div><h3 id="checklist-queue-heading">Artifact reviews</h3><span class="note" id="checklist-case"></span><span id="checklist-load-status" class="note" role="status"></span></div>
+        <button type="button" class="btn" id="checklist-next">Next review</button>
+      </div>
+      <div id="checklist-distribution" role="img" aria-label="Artifact review status distribution"></div>
+      <div class="checklist-tools">
+        <input type="search" class="search" id="checklist-search" aria-label="Search artifact reviews" placeholder="Search artifacts, guidance or notes">
+        <div class="checklist-platform-filter"><label for="checklist-platform">Platform</label>
+          <select id="checklist-platform"><option value="">All platforms</option><option>Windows</option><option>Linux</option><option>Case</option></select></div>
+        <label><input type="checkbox" id="checklist-follow-only"> Follow-up only <span id="checklist-follow-count"></span></label>
+      </div>
+      <div id="checklist-states" role="group" aria-label="Review status filters"></div>
+      <div class="checklist-result-bar">
+        <span class="note" role="status" id="checklist-match-count"></span>
+        <button type="button" class="checklist-reset" id="checklist-clear">Reset review filters</button>
+      </div>
+      <div id="artifact-checks"></div>
+    </section>
+    <section class="checklist-evidence-areas" aria-labelledby="checklist-evidence-heading">
+      <h3 id="checklist-evidence-heading">Evidence by investigation area</h3>
+      <p class="note">Browse findings and candidate records from the current case.</p>
+      <div class="checklist-area-tools">
+        <input type="search" class="search" id="checklist-area-search" aria-label="Find an investigation area" placeholder="Find an investigation area">
+        <label for="checklist-area-artifact">Areas related to</label>
+        <select id="checklist-area-artifact"><option value="">All artifacts</option></select>
+      </div>
+      <div id="checklist-evidence-areas"></div>
+      <div class="checklist-result-bar"><span class="note" role="status" id="checklist-areas-status"></span>
+        <button type="button" class="checklist-reset" id="checklist-area-clear" hidden>Reset area filters</button></div>
+    </section>
+  </div>
+</details>
 
 <div id="filter-operators" class="fmenu" hidden></div>
 <div id="row-menu" class="row-menu" role="group" aria-labelledby="grid-menu-target" hidden>
@@ -1893,9 +1899,19 @@
 </div>
 
 <div class="modal" id="case-bookmarks-modal">
-  <div class="dialog" style="--dialog-width:940px">
+  <div class="dialog bookmark-workspace" style="--dialog-width:1240px">
     <h3>Case bookmarks</h3>
     <div class="body">
+      <p class="note">A live review grid of bookmarked evidence. Filter across the entire selection, edit notes directly, or open the original row for all analysis actions.</p>
+      <form id="case-bookmark-filters" class="bookmark-filters">
+        <label>Scope <select id="case-bookmark-scope" aria-label="Bookmark scope"><option value="case">Entire case</option><option value="current">Current grid</option></select></label>
+        <label>Evidence or note <input type="search" id="case-bookmark-query" aria-label="Filter bookmarked evidence" maxlength="500" placeholder="Text, IP, path, note…"></label>
+        <label>Analysis / source <input type="search" id="case-bookmark-source" aria-label="Filter bookmark source" maxlength="500" placeholder="Artifact or file name"></label>
+        <label>Note status <select id="case-bookmark-note-state" aria-label="Bookmark note status"><option value="all">All bookmarks</option><option value="with_note">With notes</option><option value="without_note">Without notes</option></select></label>
+        <button type="submit" class="btn">Apply filters</button>
+        <button type="button" class="btn" id="case-bookmark-reset">Reset</button>
+      </form>
+      <div class="bookmark-actions"><button type="button" class="btn" id="case-bookmark-current-filter">Filter current grid to bookmarks</button><span class="note">Use the original grid for grouping, tagging, indicators and other column operations.</span></div>
       <div class="gridbody case-bookmark-list">
         <table aria-label="Bookmarked evidence"><thead><tr>
           <th>Analysis and source</th><th>Source row</th><th>Note</th><th>Evidence</th><th>Action</th>

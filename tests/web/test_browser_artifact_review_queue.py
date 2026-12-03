@@ -8,9 +8,8 @@ from playwright.sync_api import expect
 
 
 def _panel(page):
-    page.click("#tab-actions")
+    page.click("#checklist-toggle")
     panel = page.locator("#artifact-checklist")
-    panel.locator("summary").click()
     return panel
 
 
@@ -92,7 +91,7 @@ def test_artifact_links_filter_areas_and_open_a_matching_source_on_narrow_screen
         expect(selected).to_contain_text("example.exe")
         checks = page.request.get(f"{server[0]}/api/cases/{case}/workspace").json()["checklist"]
         assert checks == baseline
-        page.click("#tab-actions")
+        page.click("#checklist-toggle")
         assert panel.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
 
 
@@ -147,3 +146,33 @@ def test_investigation_area_filters_loaded_findings_and_opens_exact_candidate(se
         dialog.get_by_role("button", name="Open source row").click()
         expect(page.locator("#body tr.sel")).to_have_attribute("data-row", "2")
         expect(page.locator("#body tr.sel")).to_contain_text("second.exe")
+
+
+def test_checklist_is_a_global_overlay_and_does_not_change_workspace(server):
+    name = "Pinned review across workspaces"
+    make_case(server, name, "Item\nOne\n")
+    with browser_page(server[0], name) as page:
+        trigger = page.get_by_role("button", name=re.compile("^Investigation checklist"))
+        expect(trigger).to_be_visible()
+        expect(page.locator("#tab-analyses")).to_have_attribute("aria-selected", "true")
+        trigger.click()
+        panel = page.locator("#artifact-checklist")
+        expect(panel).to_be_visible()
+        assert panel.evaluate("e => !e.closest('#actions-view')")
+        expect(panel.get_by_role("button", name="Evidence integrity", exact=True)).to_be_visible()
+        expect(page.locator("#tab-analyses")).to_have_attribute("aria-selected", "true")
+        page.click("#tab-imports")
+        expect(panel).to_be_hidden()
+        expect(trigger).to_be_visible()
+        expect(page.locator("#tab-imports")).to_have_attribute("aria-selected", "true")
+        trigger.click()
+        expect(panel).to_be_visible()
+        panel.get_by_role("button", name="Evidence integrity", exact=True).click()
+        review = page.locator("#artifact-review-modal")
+        review.get_by_label("Review status").select_option("reviewed")
+        review.get_by_role("button", name="Save review", exact=True).click()
+        expect(trigger).to_contain_text("1/")
+        expect(page.locator("#tab-imports")).to_have_attribute("aria-selected", "true")
+        trigger.click()
+        expect(panel).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")

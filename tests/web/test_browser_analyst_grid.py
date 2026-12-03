@@ -34,11 +34,40 @@ def test_case_bookmarks_open_the_original_row_after_paging_and_layout_change(ser
         assert result.is_success, result.text
 
     with browser_page(base, name) as page:
-        page.get_by_role("button", name="Case bookmarks", exact=True).click(timeout=2500)
+        page.get_by_role("button", name="Bookmarks", exact=True).click(timeout=2500)
         bookmarks = page.get_by_role("dialog", name="Case bookmarks")
+        scope = bookmarks.get_by_role("combobox", name="Bookmark scope")
+        expect(scope).to_have_value("case")
+        scope.select_option("current")
+        expect(bookmarks.get_by_role("row")).to_have_count(
+            2
+        )  # header plus the active grid's bookmark
+        scope.select_option("case")
+        bookmarks.get_by_role("searchbox", name="Filter bookmarked evidence").fill("WK-B")
+        bookmarks.get_by_role("button", name="Apply filters").click()
+        expect(bookmarks.get_by_role("row").filter(has_text="Review B")).to_be_visible()
+        expect(bookmarks.get_by_role("row").filter(has_text="Review A")).to_have_count(0)
+        bookmarks.get_by_role("row").filter(has_text="Review B").get_by_role(
+            "button", name="Edit bookmark note"
+        ).click()
+        bookmarks.get_by_role("textbox", name="Edit bookmark note").fill("Reviewed B directly")
+        bookmarks.get_by_role("button", name="Save bookmark note").click()
+        expect(bookmarks.get_by_role("row").filter(has_text="Reviewed B directly")).to_be_visible()
+        bookmarks.get_by_role("row").filter(has_text="Reviewed B directly").get_by_role(
+            "button", name="Open in analysis"
+        ).click()
+        expect(page.locator("#body tr.sel")).to_contain_text("WK-B")
+        page.get_by_role("button", name="Bookmarks", exact=True).click()
+        expect(bookmarks.get_by_role("searchbox", name="Filter bookmarked evidence")).to_have_value(
+            "WK-B"
+        )
+        expect(bookmarks.get_by_role("row").filter(has_text="Reviewed B directly")).to_be_visible()
+        bookmarks.get_by_role("searchbox", name="Filter bookmarked evidence").fill("")
+        bookmarks.get_by_role("button", name="Apply filters").click()
+        expect(bookmarks.get_by_role("row").filter(has_text="Review A")).to_be_visible()
         bookmarked_row = bookmarks.get_by_role("row").filter(has_text="Review A")
         expect(bookmarked_row).to_contain_text("alpha.csv")
-        expect(bookmarks.get_by_role("row").filter(has_text="Review B")).to_contain_text(
+        expect(bookmarks.get_by_role("row").filter(has_text="Reviewed B directly")).to_contain_text(
             "bravo.csv"
         )
         bookmarked_row.get_by_role("button", name="Open in analysis").click()
@@ -47,8 +76,8 @@ def test_case_bookmarks_open_the_original_row_after_paging_and_layout_change(ser
         expect(selected).to_contain_text("WK-A")
         page.select_option("#import-layout", "combined")
         page.wait_for_function("state.openCase?.layout === 'combined' && rowsRequest === null")
-        page.get_by_role("button", name="Case bookmarks", exact=True).click()
-        bookmarks.get_by_role("row").filter(has_text="Review B").get_by_role(
+        page.get_by_role("button", name="Bookmarks", exact=True).click()
+        bookmarks.get_by_role("row").filter(has_text="Reviewed B directly").get_by_role(
             "button", name="Open in analysis"
         ).click()
         expect(selected).to_contain_text("WK-B")
@@ -61,7 +90,7 @@ def test_case_bookmarks_open_the_original_row_after_paging_and_layout_change(ser
         expect(note).to_have_text("Reviewed in combined layout")
         page.select_option("#import-layout", "files")
         page.wait_for_function("state.openCase?.layout === 'files' && rowsRequest === null")
-        page.get_by_role("button", name="Case bookmarks", exact=True).click()
+        page.get_by_role("button", name="Bookmarks", exact=True).click()
         expect(
             bookmarks.get_by_role("row").filter(has_text="Reviewed in combined layout")
         ).to_contain_text("bravo.csv")

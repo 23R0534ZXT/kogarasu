@@ -170,6 +170,7 @@ const checklistEvidence = (() => {
     if (!current()) return;
     if (!selected) throw new Error("The row could not be opened. Refresh the investigation area.");
     dialog.classList.remove("show");
+    artifactChecklist.setOpen(false, false);
   }
 
   async function reopenRecord(caseId, item, areaLabel, active) {
@@ -334,11 +335,7 @@ const checklistEvidence = (() => {
   }
 
   function openChecklist() {
-    showTab("actions");
-    showWorkspaceSub("actions");
-    const checklist = $("artifact-checklist");
-    checklist.open = true;
-    checklist.querySelector("summary").focus();
+    artifactChecklist.setOpen(true);
     loadAreas();
   }
 

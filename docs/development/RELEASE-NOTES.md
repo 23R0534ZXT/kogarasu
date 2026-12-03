@@ -1,5 +1,13 @@
 # Kogarasu 0.16.3 — Client report studio, network diagrams and artifact reviews
 
+## Docker revision 2 (application version 0.16.3)
+
+The Quick Start image `:latest` includes the corrective revisions. In Analyses, **Bookmarks** opens a review grid for either the current analysis or the whole case, with evidence, source and note filters and direct note editing. Open a row in its original grid for tagging, indicators and column operations.
+
+The permanent **Checklist** button in the top-right header opens a floating, case-local review panel from every workspace. It covers 35 review tasks, including integrity, source clocks, logons, services, device and network evidence. The existing manual review states, follow-up flags and source-backed investigation areas are preserved.
+
+Recursive ZIP/TAR imports recognize nested archives, reuse verified ZIP passwords within the current import, and show actual layout-conversion checkpoints. The original `v0.16.3` release tag remains unchanged; the revised container is available as `0.16.3-r2`.
+
 ## Prepare, edit, review and deliver a client report
 
 In Host, open **Case → Client report drafts…**. Set the title, signing analyst, language and mission context. **Review case data** previews the client document and explains which records qualify. The chronology cites the original file and row for each confirmed observation. Raw Hayabusa alerts, unresolved observations and false positives stay in the technical case. Optional detection context gives only aggregate group and alert counts, labelled as unvalidated.

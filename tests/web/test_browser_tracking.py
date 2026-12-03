@@ -380,8 +380,8 @@ def test_review_artifact_progress_and_filter_the_action_queue(page):
 
     _tab(page, "actions")
     checklist = page.locator("#artifact-checklist")
+    page.click("#checklist-toggle")
     expect(checklist).to_be_visible(timeout=2000)
-    checklist.locator("summary").click()
     checklist.get_by_role("button", name="Prefetch", exact=True).click()
     review = page.locator("#artifact-review-modal")
     review.get_by_label("Review status").select_option("reviewed")
@@ -390,7 +390,9 @@ def test_review_artifact_progress_and_filter_the_action_queue(page):
     expect(checklist.get_by_role("button", name="Prefetch").locator("..")).to_contain_text(
         "Reviewed"
     )
+    page.click("#checklist-toggle")
     page.click("#action-refresh")
+    page.click("#checklist-toggle")
     expect(checklist.locator("summary")).to_contain_text("1 of")
     checklist.get_by_role("button", name="Prefetch", exact=True).click()
     expect(review.get_by_label("Evidence or notes")).to_have_value("Acquisition listing, row 27.")

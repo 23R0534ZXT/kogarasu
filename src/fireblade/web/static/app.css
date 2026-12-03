@@ -1129,7 +1129,14 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 }
 .grid-note-empty { color: var(--muted); }
 .grid-note-button:hover { text-decoration: underline; }
-.case-bookmark-list { max-height: 55vh; }
+.bookmark-workspace .body { min-height: 0; }
+.bookmark-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 10px 0; }
+.bookmark-filters label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 140px; min-width: 0; }
+.bookmark-filters input, .bookmark-filters select { width: 100%; }
+.bookmark-actions { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
+.case-bookmark-list { height: 55vh; max-height: 55vh; overflow: auto; }
+.case-bookmark-list textarea { display: block; width: 100%; resize: vertical; min-width: 150px; }
+.case-bookmark-list td .btn { margin: 3px 3px 0 0; }
 .case-bookmark-list td { white-space: normal; overflow-wrap: anywhere; }
 .case-bookmark-list small { display: block; color: var(--muted); }
 .case-bookmark-list th:nth-child(2) { width: 68px; }
@@ -1141,9 +1148,19 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 }
 .actions-heading {justify-content:space-between;padding:10px 12px 6px;}
 .actions-heading h2 {margin:0;font-size:16px;}
-#artifact-checklist {container:artifact-review / inline-size;margin:0 8px 6px;background:var(--base);border:1px solid var(--border-soft);border-inline-start:3px solid var(--accent-dark);border-radius:4px;flex:none;min-height:32px;max-height:min(65vh,635px);overflow:auto;}
-#artifact-checklist summary {position:sticky;top:0;padding:8px 12px;background:var(--base);cursor:pointer;z-index:1;}
-#artifact-checklist[open] summary {border-bottom:1px solid var(--border-soft);}
+/* Case review is always reachable, independent of the selected workspace. */
+#checklist-toggle {display:inline-flex;align-items:center;gap:7px;margin:3px 6px 3px auto;padding:3px 9px;border:1px solid #ffffff40;border-radius:5px;background:#33465b;color:#fff;cursor:pointer;font:inherit;font-weight:650;white-space:nowrap;}
+#checklist-toggle:hover,#checklist-toggle[aria-expanded=true] {background:#48637f;border-color:#ffffff80;}
+#checklist-toggle:disabled {opacity:.55;cursor:default;}
+#checklist-toggle:focus-visible {outline:2px solid #fff;outline-offset:2px;}
+#checklist-badge {padding:1px 5px;border-radius:9px;background:#162331;color:#dce8f3;font-size:11px;font-variant-numeric:tabular-nums;}
+#artifact-checklist {container:artifact-review / inline-size;position:fixed;z-index:80;top:var(--checklist-panel-top,36px);right:8px;width:min(840px,calc(100vw - 16px));max-height:calc(100dvh - var(--checklist-panel-top,36px) - 12px);background:var(--base);border:1px solid var(--border-soft);border-inline-start:3px solid var(--accent-dark);border-radius:7px;box-shadow:0 12px 38px #0005;overflow:auto;overscroll-behavior:contain;}
+#artifact-checklist:not([open]) {display:none;}
+#artifact-checklist summary {position:sticky;top:0;padding:10px 12px;background:var(--base);cursor:pointer;z-index:1;border-bottom:1px solid var(--border-soft);}
+.checklist-collapse {float:right;font-size:20px;line-height:16px;color:var(--muted);}
+#checklist-load-status {display:block;color:var(--muted);}
+@media(max-width:560px) {#checklist-toggle {margin-left:auto;} #artifact-checklist {right:4px;width:calc(100vw - 8px);}}
+
 #artifact-check-count {margin-inline:12px 6px;color:var(--muted);font-variant-numeric:tabular-nums;}
 #artifact-check-progress {width:80px;height:8px;accent-color:var(--accent-dark);vertical-align:middle;}
 .checklist-layout {display:grid;grid-template-columns:minmax(0,2.4fr) minmax(210px,1fr);}

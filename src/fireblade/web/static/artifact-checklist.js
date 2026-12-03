@@ -8,6 +8,9 @@ const artifactChecklist = (() => {
   };
   let statusFilter = "";
   let editing = null;
+  let loadRevision = 0;
+  let loadedCase = null;
+  let loadingCase = null;
 
   function node(tag, value, className) {
     const result = document.createElement(tag);
@@ -75,6 +78,11 @@ const artifactChecklist = (() => {
     }
     $("checklist-case").textContent = state.openCase?.name || "";
     $("artifact-check-count").textContent = checks.length ? counts.reviewed + " of " + checks.length + " reviewed" : "";
+    const trigger = $("checklist-toggle");
+    trigger.disabled = !state.openCase;
+    $("checklist-badge").textContent = checks.length ? counts.reviewed + "/" + checks.length : "—";
+    trigger.title = checks.length ? counts.pending + " to review · " + counts.in_progress + " in progress · " + followUps + " flagged" : "Open the case investigation checklist";
+    trigger.setAttribute("aria-label", "Investigation checklist" + (checks.length ? " · " + counts.reviewed + " of " + checks.length + " reviewed" : ""));
     $("artifact-check-progress").max = checks.length || 1;
     $("artifact-check-progress").value = counts.reviewed;
     $("artifact-check-progress").setAttribute("aria-valuetext", $("artifact-check-count").textContent);
@@ -112,12 +120,54 @@ const artifactChecklist = (() => {
     $("checklist-follow-only").checked = false;
   }
 
+  function positionPanel() {
+    const top = $("menubar").getBoundingClientRect().bottom + 5;
+    $("artifact-checklist").style.setProperty("--checklist-panel-top", top + "px");
+  }
+
+  function setOpen(value, focus = true) {
+    if (value && !state.openCase) return;
+    const panel = $("artifact-checklist");
+    panel.open = value;
+    $("checklist-toggle").setAttribute("aria-expanded", String(value));
+    if (value) {
+      positionPanel();
+      if (loadingCase !== state.openCase?.id) load(true);
+      if (focus) panel.querySelector("summary").focus();
+    } else if (focus) $("checklist-toggle").focus();
+  }
+
+  async function load(force = false) {
+    const caseId = state.openCase?.id;
+    if (!caseId || (!force && (loadedCase === caseId || loadingCase === caseId))) return;
+    const revision = ++loadRevision;
+    loadingCase = caseId;
+    $("checklist-load-status").textContent = "Reading case reviews…";
+    try {
+      const result = await api("/api/cases/" + encodeURIComponent(caseId) + "/checklist");
+      if (revision !== loadRevision || state.openCase?.id !== caseId) return;
+      workspaceState.checklist = result.checklist || [];
+      loadedCase = caseId;
+      $("checklist-load-status").textContent = "";
+      render();
+    } catch (error) {
+      if (revision === loadRevision && state.openCase?.id === caseId)
+        $("checklist-load-status").textContent = error.message + " · Close and reopen to retry.";
+    } finally {
+      if (revision === loadRevision) loadingCase = null;
+    }
+  }
+
   function reset() {
     editing = null;
-    $("artifact-checklist").open = false;
+    loadRevision++;
+    loadedCase = loadingCase = null;
+    $("checklist-load-status").textContent = "";
+    setOpen(false, false);
     $("artifact-review-modal").classList.remove("show");
     clearFilters();
     render();
+    load();
   }
 
   function edit(key) {
@@ -148,13 +198,19 @@ const artifactChecklist = (() => {
     $("artifact-review-next").disabled = true;
     $("artifact-review-result").textContent = "Saving…";
     try {
-      await apiPatch("/api/cases/" + encodeURIComponent(caseId) + "/checklist/" + encodeURIComponent(check.id), {
+      const saved = await apiPatch("/api/cases/" + encodeURIComponent(caseId) + "/checklist/" + encodeURIComponent(check.id), {
         previous: {status: check.status, note: check.note, follow_up: Boolean(check.follow_up)},
         status: $("artifact-review-status").value, note: $("artifact-review-note").value,
         follow_up: $("artifact-review-follow-up").checked,
       });
       if (!current()) return;
-      await loadActions();
+      // Ignore a refresh started before this committed change.
+      loadRevision++;
+      loadedCase = caseId;
+      loadingCase = null;
+      $("checklist-load-status").textContent = "";
+      workspaceState.checklist = workspaceState.checklist.map(item => item.id === saved.id ? saved : item);
+      render();
       if (!current() || !$("artifact-review-modal").classList.contains("show")) return;
       const visible = matchingChecks();
       const next = keepReviewing && (visible.find(item => item.id === plannedNext?.id && actionable(item)) ||
@@ -170,7 +226,7 @@ const artifactChecklist = (() => {
     } catch (error) {
       if (current()) {
         $("artifact-review-result").textContent = error.message;
-        await loadActions();
+        await load(true);
       }
     } finally {
       if (current()) {
@@ -218,8 +274,21 @@ const artifactChecklist = (() => {
       if (button?.dataset.checkAreas) checklistEvidence.relatedTo(button.dataset.checkAreas);
     });
     $("artifact-review-form").addEventListener("submit", saveReview);
+    $("checklist-toggle").addEventListener("click", () => setOpen(!$("artifact-checklist").open));
+    $("artifact-checklist").addEventListener("toggle", event => {
+      $("checklist-toggle").setAttribute("aria-expanded", String(event.target.open));
+      if (event.target.open) { positionPanel(); load(); }
+      else if (event.target.contains(document.activeElement)) $("checklist-toggle").focus();
+    });
+    // The panel is a popover, not a modal: clicking another workspace
+    // dismisses it before that workspace receives the click.
+    document.addEventListener("pointerdown", event => {
+      if (!$("artifact-checklist").open || document.querySelector(".modal.show")) return;
+      if (!event.target.closest("#artifact-checklist, #checklist-toggle")) setOpen(false, false);
+    }, true);
+    window.addEventListener("resize", positionPanel);
     renderQueue();
   }
 
-  return {wire, reset, render};
+  return {wire, reset, render, setOpen, load};
 })();

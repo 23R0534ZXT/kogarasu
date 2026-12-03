@@ -131,8 +131,8 @@
     {
       "name": "Case bookmarks",
       "workspace": "Analyses",
-      "where": "Analyses › Case bookmarks",
-      "description": "Open a case to review bookmarked evidence across its analyses, read notes and return to the original row.",
+      "where": "Analyses › Bookmarks",
+      "description": "Choose the current grid or entire case, filter bookmarked evidence and notes, edit notes directly, and return to original rows.",
       "aliases": [
         "signet",
         "signets",
@@ -445,8 +445,8 @@
     },
     {
       "name": "Evidence by investigation area",
-      "workspace": "Actions & tracking",
-      "where": "Actions & tracking › Actions › Artifact investigation checklist › Evidence by investigation area",
+      "workspace": "Workspace & help",
+      "where": "Top-right Checklist › Evidence by investigation area",
       "description": "Open a tactic-tagged finding or a candidate artifact record from the case checklist. Each result gives its source line and the reason it appears.",
       "aliases": [
         "persistence",
@@ -462,8 +462,8 @@
     },
     {
       "name": "Artifact investigation checklist",
-      "workspace": "Actions & tracking",
-      "where": "Actions & tracking › Actions › Artifact investigation checklist",
+      "workspace": "Workspace & help",
+      "where": "Top-right Checklist · available in every workspace",
       "description": "Track artifact review coverage, search and filter tasks by platform, status and follow-up, resume the next review and open related evidence areas without changing manual conclusions.",
       "aliases": [
         "check-list",

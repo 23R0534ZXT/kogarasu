@@ -16,6 +16,10 @@ def test_catalogue_expands_existing_reviews_without_reclassifying_them(tmp_path)
     existing = ws.path_of(folder).read_bytes()
     with TestClient(create_app(tmp_path)) as client:
         data = client.get(f"/api/cases/{case}/workspace").raise_for_status().json()
+        assert (
+            client.get(f"/api/cases/{case}/checklist").raise_for_status().json()["checklist"]
+            == data["checklist"]
+        )
         checks = {check["id"]: check for check in data["checklist"]}
     assert (
         checks["shimcache"]["note"] == old["note"] and checks["shimcache"]["status"] == "reviewed"
@@ -33,6 +37,16 @@ def test_catalogue_expands_existing_reviews_without_reclassifying_them(tmp_path)
         "linux-audit",
         "linux-files",
         "linux-network",
+        "integrity",
+        "source-clocks",
+        "windows-tasks-services",
+        "windows-logons",
+        "windows-devices",
+        "windows-security",
+        "network-activity",
+        "impact-scope",
+        "linux-processes",
+        "linux-mounts",
     }
     assert required <= checks.keys()
     assert all(

@@ -105,6 +105,7 @@ def test_open_and_scroll_before_optional_metadata(server, full_bookmarks):
             expect(late.get_by_role("button", name="Edit row note")).to_have_text("Edited late row")
             page.click("#clear")
             page.click("#bookmarks-only")
+            page.click("#case-bookmark-current-filter")
             expect(page.locator("#body tr[data-row='201']")).to_be_visible()
             page.fill("#search", "Evidence 5203")
             page.locator("#search").press("Enter")

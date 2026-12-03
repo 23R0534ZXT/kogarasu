@@ -7453,8 +7453,18 @@ class Library:
         return {"record": key[0], "line": key[1]} if key else None
 
     @_case_operation
-    def case_bookmarks(self, identifier, offset=0, limit=50):
-        """One page of row bookmarks across open and closed analyses in session order."""
+    def case_bookmarks(
+        self,
+        identifier,
+        offset=0,
+        limit=50,
+        *,
+        query="",
+        source="",
+        note_state="all",
+        analysis_path=None,
+    ):
+        """One filtered page across open and closed analyses, keeping original evidence references."""
         from itertools import islice
 
         from fireblade.web.row_tags import indexed_cases
@@ -7463,29 +7473,64 @@ class Library:
         seen = set()
         rows = []
         total = 0
-        for entry, case in indexed_cases(self, identifier):
+        for entry, case in indexed_cases(self, identifier, analysis_path=analysis_path):
             if case is None or case.path in seen:
                 continue
             seen.add(case.path)
             with case.lock, case.operation():
-                relation = grid_review.row_bookmarks_relation(case, entry["closed"])
-                count = case.db.execute("SELECT count(*) FROM " + relation).fetchone()[0]
+                relation = grid_review.row_bookmarks_relation(case, entry["closed"]) + " b"
+                merged = grid_review.organized(case)
+                conditions, args = [], []
+                if note_state == "with_note":
+                    conditions.append("length(trim(coalesce(b.note,''))) > 0")
+                elif note_state == "without_note":
+                    conditions.append("length(trim(coalesce(b.note,''))) = 0")
+                if query or (source and merged):
+                    relation += " JOIN events ON __row_id=b.row_id"
+                if source:
+                    if merged:
+                        conditions.append(
+                            "contains(lower(concat_ws(' ', ?, " + case.column(1) + ")),lower(?))"
+                        )
+                        args.extend([entry["label"], source])
+                    elif (
+                        source.casefold()
+                        not in (entry["label"] + " " + str(case.info.get("path") or "")).casefold()
+                    ):
+                        continue
+                if query:
+                    if case.sparse:
+                        from fireblade.core.sparse_union import values_sql
+
+                        fields_sql = "array_to_string(" + values_sql(case) + ", ' ')"
+                    else:
+                        parts = [
+                            f"CAST({case.column(i)} AS VARCHAR)" for i in range(len(case.headers))
+                        ]
+                        fields_sql = "concat_ws(' ', " + ", ".join(parts) + ")" if parts else "''"
+                    conditions.append(
+                        "contains(lower(concat_ws(' ', b.note, ?, ?, " + fields_sql + ")),lower(?))"
+                    )
+                    args.extend([entry["label"], str(case.info.get("path") or ""), query])
+                where = " WHERE " + " AND ".join(conditions) if conditions else ""
+                count = case.db.execute(
+                    "SELECT count(*) FROM " + relation + where, args
+                ).fetchone()[0]
                 start = max(0, offset - total)
                 total += count
                 if start >= count or len(rows) >= limit:
                     continue
                 notes = case.db.execute(
-                    f"SELECT row_id,note FROM {relation} ORDER BY row_id LIMIT ? OFFSET ?",
-                    [limit - len(rows), start],
+                    f"SELECT b.row_id,b.note FROM {relation}{where} ORDER BY b.row_id LIMIT ? OFFSET ?",
+                    [*args, limit - len(rows), start],
                 ).fetchall()
                 ids = [row for row, _ in notes]
                 keys = grid_review.record_keys(self, folder, case, ids)
                 values = case.rows_by_ids(ids)
-                merged = grid_review.organized(case)
                 for row, note in notes:
                     record, line = keys[row]
                     fields = values[row][1:]
-                    source = fields[1] if merged else case.info.get("path")
+                    source_file = fields[1] if merged else case.info.get("path")
                     evidence = (
                         str(value)[:100]
                         for value in fields[3 if merged else 0 :]
@@ -7497,8 +7542,9 @@ class Library:
                             "record": record,
                             "line": line,
                             "analysis": entry["label"],
-                            "file": source,
+                            "file": source_file,
                             "note": note or "",
+                            "closed": entry["closed"],
                             "excerpt": excerpt,
                         }
                     )
@@ -7532,6 +7578,22 @@ class Library:
             "recorded_path": entry["recorded_path"],
             "reopened": closed,
         }
+
+    @_case_operation
+    def update_case_bookmark(self, identifier, record, line, note, expected):
+        """Edit an existing bookmark through its original row, not a temporary grid index."""
+        if not isinstance(note, str) or not isinstance(expected, str) or len(note) > 16384:
+            raise ServiceError("Invalid bookmark note.")
+        found = self.open_case_bookmark(identifier, record, line)
+        index, row = found["analysis"], found["row"]
+        case = self._recorded_case(identifier, index, found["recorded_path"])
+        with case.lock:
+            current = case.bookmarks([row])
+            if row not in current or (current[row] or "") != expected:
+                raise ServiceError("The bookmark changed. Refresh the review grid before editing.")
+            case.bookmark_many([row], note.strip(), "replace")
+        self._update_timeline_bookmarks(identifier, index, case, [row])
+        return {"note": note.strip(), "reopened": found["reopened"]}
 
     @_case_operation
     def evidence_row(self, identifier, record, line, *, strict=True):

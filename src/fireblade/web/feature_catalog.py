@@ -72,15 +72,19 @@ DIALOGS = {
     ),
     "Timeline": ("date", "timeline-note", "source-row"),
     "Findings": ("alert-evidence", "detrules", "graph-node", "pivot"),
-    "Actions & tracking": (
-        "action",
-        "tracking",
-        "hypotheses",
+    "Actions & tracking": ("action", "tracking", "hypotheses"),
+    "Reports & exports": ("incident", "report", "report-drafts", "draft-create", "draft-export"),
+    "Workspace & help": (
+        "settings",
+        "help",
+        "palette",
+        "shortcuts",
+        "messages",
+        "compat",
+        "about",
         "artifact-review",
         "checklist-evidence",
     ),
-    "Reports & exports": ("incident", "report", "report-drafts", "draft-create", "draft-export"),
-    "Workspace & help": ("settings", "help", "palette", "shortcuts", "messages", "compat", "about"),
 }
 DIALOG_AREA = {key + "-modal": area for area, keys in DIALOGS.items() for key in keys}
 PURPOSE = {

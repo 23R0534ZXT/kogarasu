@@ -9,6 +9,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.3] — 2026-12-03
 
+### Container revision 2
+
+- Open the investigation checklist from every workspace using the persistent top-right control. The overlay preserves the active workspace and case-local progress. Review 35 acquisition, host, Windows, Linux, network and impact checks with direct evidence links.
+
+- Use one Bookmarks entry to review the current analysis or entire case in a dedicated, server-filtered grid. Find evidence and notes across pages, edit notes at the original record, and open the bookmarked source for full grid actions.
+
 ### Container revision 1
 
 - Recursively inspect ZIP and TAR archives uploaded as evidence, including mislabeled archives and nested CatScale containers. Reuse verified ZIP passwords only within the active import, and ask again when necessary.

@@ -184,11 +184,15 @@ def evidence_fields(library, identifier, origin, values, info):
     return fields, sources
 
 
-def indexed_cases(library, identifier, record=None):
+def indexed_cases(library, identifier, record=None, *, analysis_path=None):
     """Include closed grids without changing the saved analysis layout."""
     data = library.library.read(identifier)
     for closed in (False, True):
+        if closed and analysis_path is not None:
+            continue
         for entry in library._analyses(data, closed=closed):
+            if analysis_path is not None and entry["recorded_path"] != analysis_path:
+                continue
             info = entry["source_info"]
             if record and not (
                 info.get("row_sources")

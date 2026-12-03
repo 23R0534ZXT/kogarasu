@@ -6034,8 +6034,6 @@ async function loadActions() {
       items = items.concat(...loaded.map(result => result.value));
     }
     Object.assign(actionState, { items, columns: payload.action_columns, scope, failedCases });
-    workspaceState.checklist = payload.checklist || [];
-    artifactChecklist.render();
     workspaceState.entities = payload.entities || [];
     workspaceState.indicators = payload.iocs || [];
     renderActions();
@@ -9589,11 +9587,7 @@ function wire() {
   $("search").addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); submitReviewSearch(); }
   });
-  $("bookmarks-only").addEventListener("click", () => {
-    state.bookmarksOnly = !state.bookmarksOnly;
-    $("bookmarks-only").classList.toggle("active", state.bookmarksOnly);
-    loadRows(true);
-  });
+  $("bookmarks-only").addEventListener("click", () => openBookmarkWorkspace());
 
   // The toolbar button and the menu command are the same command: one function clears them.
   $("clear").addEventListener("click", clearEveryFilter);
@@ -10448,6 +10442,10 @@ function wire() {
     }
     if (event.key === "F5") { event.preventDefault(); loadCases(); }
     if (event.key === "Escape") {
+      if ($("artifact-checklist").open && !document.querySelector(".modal.show") && !document.querySelector("[data-menu].open")) {
+        artifactChecklist.setOpen(false);
+        return;
+      }
       const trigger = document.querySelector("[data-menu].open");
       closeModals();
       $("row-menu").hidden = true;

@@ -5,7 +5,23 @@ function currentAnalysis() {
   return state.openCase?.analyses.find(item => item.index === state.analysis);
 }
 
-let bookmarkPageRequest = 0;
+let bookmarkPageRequest = 0, bookmarkWorkspaceCase = null, bookmarkWorkspaceOffset = 0;
+function openBookmarkWorkspace() {
+  if (!state.openCase) { say("Open a case first", true); return; }
+  if (bookmarkWorkspaceCase !== state.openCase.id) {
+    bookmarkWorkspaceCase = state.openCase.id;
+    bookmarkWorkspaceOffset = 0;
+    $("case-bookmark-scope").value = "case";
+    $("case-bookmark-query").value = "";
+    $("case-bookmark-source").value = "";
+    $("case-bookmark-note-state").value = "all";
+  }
+  if (!currentAnalysis()) $("case-bookmark-scope").value = "case";
+  $("case-bookmark-scope").querySelector('[value="current"]').disabled = !currentAnalysis();
+  $("case-bookmark-current-filter").disabled = !currentAnalysis();
+  $("case-bookmark-current-filter").textContent = state.bookmarksOnly ? "Show all rows in current grid" : "Filter current grid to bookmarks";
+  showCaseBookmarks($("case-bookmark-scope").value === "current" ? 0 : bookmarkWorkspaceOffset);
+}
 async function showCaseBookmarks(offset = 0) {
   const caseId = state.openCase?.id;
   if (!caseId) return;
@@ -18,8 +34,14 @@ async function showCaseBookmarks(offset = 0) {
   prev.disabled = next.disabled = true;
   status.textContent = "Reading bookmarks…";
   try {
-    const page = await api(`/api/cases/${caseId}/bookmarks?offset=${offset}`);
+    const params = new URLSearchParams({
+      offset, query: $("case-bookmark-query").value, source: $("case-bookmark-source").value,
+      note_state: $("case-bookmark-note-state").value,
+    });
+    if ($("case-bookmark-scope").value === "current") params.set("analysis_path", currentAnalysis()?.recorded_path || "");
+    const page = await api(`/api/cases/${caseId}/bookmarks?${params}`);
     if (!current()) return;
+    bookmarkWorkspaceOffset = offset;
     if (offset > 0 && !page.rows.length) {
       return showCaseBookmarks(Math.max(0, Math.floor((page.total - 1) / page.limit) * page.limit));
     }
@@ -36,7 +58,8 @@ async function showCaseBookmarks(offset = 0) {
       note.type = "button";
       note.className = "grid-note-button";
       note.textContent = bookmarkNoteText(entry.note) || "Add note…";
-      note.title = "Edit note in source analysis";
+      note.title = "Edit bookmark note";
+      note.setAttribute("aria-label", "Edit bookmark note");
       row.insertCell().append(note);
       row.insertCell().textContent = entry.excerpt;
       const open = document.createElement("button");
@@ -44,7 +67,7 @@ async function showCaseBookmarks(offset = 0) {
       open.className = "btn";
       open.textContent = "Open in analysis";
       row.insertCell().append(open);
-      const reveal = async (edit) => {
+      const reveal = async () => {
         open.disabled = note.disabled = true;
         try {
           const found = await apiPost(`/api/cases/${caseId}/bookmarks/open`, { record: entry.record, line: entry.line });
@@ -53,14 +76,44 @@ async function showCaseBookmarks(offset = 0) {
           if (found.reopened || state.openCase.analyses.find(item => item.index === found.analysis)?.recorded_path !== found.recorded_path) {
             if (!await openCase(caseId, found.analysis)) return;
           }
-          const target = await openGridRecord(found.analysis, found.row, "Case bookmarks");
-          if (edit && target) await editGridRowNote(target);
+          await openGridRecord(found.analysis, found.row, "Case bookmarks");
         } catch (error) {
           if (current()) status.textContent = error.message;
         } finally { open.disabled = note.disabled = false; }
       };
-      open.onclick = () => reveal(false);
-      note.onclick = () => reveal(true);
+      open.onclick = reveal;
+      note.onclick = () => {
+        const cell = note.parentElement;
+        const input = document.createElement("textarea");
+        input.rows = 3; input.maxLength = 16384; input.value = entry.note || "";
+        input.setAttribute("aria-label", "Edit bookmark note");
+        const save = document.createElement("button"), cancel = document.createElement("button");
+        save.type = cancel.type = "button"; save.className = cancel.className = "btn";
+        save.textContent = "Save bookmark note"; cancel.textContent = "Cancel";
+        cell.replaceChildren(input, save, cancel);
+        input.focus();
+        cancel.onclick = () => cell.replaceChildren(note);
+        save.onclick = async () => {
+          save.disabled = cancel.disabled = true;
+          try {
+            const saved = await apiPost(`/api/cases/${caseId}/bookmarks/note`, {
+              record: entry.record, line: entry.line, note: input.value, expected: entry.note || "",
+            });
+            if (current()) {
+              // A closed analysis was reopened to save its note. Refresh the
+              // case tree without changing the active source grid.
+              if (saved.reopened) await openCase(caseId, currentAnalysis()?.recorded_path);
+              else await loadRows(false);
+              if (current()) await showCaseBookmarks(offset);
+            }
+          } catch (error) { if (current()) status.textContent = error.message; }
+          finally { save.disabled = cancel.disabled = false; }
+        };
+      };
+      if (entry.closed) note.title = "Edit note (this reopens the closed source)";
+      if (entry.closed) {
+        const badge = document.createElement("small"); badge.textContent = "Closed grid"; source.append(badge);
+      }
     }
     prev.disabled = offset === 0;
     next.disabled = offset + page.rows.length >= page.total;
@@ -68,7 +121,7 @@ async function showCaseBookmarks(offset = 0) {
     next.onclick = () => showCaseBookmarks(offset + page.limit);
     status.textContent = page.total
       ? `${offset + 1}–${offset + page.rows.length} of ${page.total} bookmarked rows`
-      : "No bookmarked rows in this case.";
+      : "No bookmarked rows match these filters.";
   } catch (error) { if (current()) status.textContent = error.message; }
 }
 
@@ -1136,7 +1189,21 @@ document.addEventListener("DOMContentLoaded", () => {
     $("columns-hidden-only").checked = true;
     updateColumnList();
   };
-  $("case-bookmarks").onclick = () => showCaseBookmarks();
+  $("case-bookmark-filters").onsubmit = event => { event.preventDefault(); showCaseBookmarks(); };
+  $("case-bookmark-scope").onchange = () => showCaseBookmarks();
+  $("case-bookmark-note-state").onchange = () => showCaseBookmarks();
+  $("case-bookmark-reset").onclick = () => {
+    $("case-bookmark-query").value = $("case-bookmark-source").value = "";
+    $("case-bookmark-note-state").value = "all";
+    showCaseBookmarks();
+  };
+  $("case-bookmark-current-filter").onclick = () => {
+    if (!currentAnalysis()) return;
+    closeModals();
+    state.bookmarksOnly = !state.bookmarksOnly;
+    $("bookmarks-only").classList.toggle("active", state.bookmarksOnly);
+    loadRows(true);
+  };
   $("grid-group-back").onclick = () => returnToGridGroup(state.path.length - 1);
   $("grid-go-mode").onchange = syncGridGoMode;
   $("grid-go-form").onsubmit = goToGridResult;

@@ -276,6 +276,7 @@ def test_a_bookmarked_row_is_the_only_one_shown_with_bookmarks_only(desktop, hos
             f"apiPost(`/api/cases/${{state.openCase.id}}/analyses/${{state.analysis}}/bookmark`, {{row_id: {row}, note: 'bookmarked'}})"
         )
     host.evaluate("void document.getElementById('bookmarks-only').click()")
+    host.click("#case-bookmark-current-filter")
     assert sorted(_host_ids(host)) == sorted(expected)
     window.only_notes.setChecked(False)
     case.bookmark(5, None)

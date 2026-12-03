@@ -789,6 +789,19 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/checklist")
+    def case_checklist(identifier: str):
+        from fireblade.core.artifact_checklist import checklist
+        from fireblade.core.case_workspace import load
+
+        try:
+            library.library.read(identifier)
+            return {"checklist": checklist(load(library.library.folder(identifier)))}
+        except (FileNotFoundError, KeyError) as exc:
+            raise HTTPException(404, "Case not found.") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, _english(exc)) from exc
+
     @app.patch("/api/cases/{identifier}/checklist/{item}")
     def update_artifact_review(identifier: str, item: str, payload: dict):
         from fireblade.core import artifact_checklist
@@ -1744,9 +1757,37 @@ def create_app(
 
     @app.get("/api/cases/{identifier}/bookmarks")
     def case_bookmarks(
-        identifier: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)
+        identifier: str,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=200),
+        query: str = Query("", max_length=500),
+        source: str = Query("", max_length=500),
+        note_state: str = Query("all", pattern="^(all|with_note|without_note)$"),
+        analysis_path: str | None = Query(None, max_length=4096),
     ):
-        return library.case_bookmarks(identifier, offset, limit)
+        return library.case_bookmarks(
+            identifier,
+            offset,
+            limit,
+            query=query.strip(),
+            source=source.strip(),
+            note_state=note_state,
+            analysis_path=analysis_path,
+        )
+
+    @app.post("/api/cases/{identifier}/bookmarks/note")
+    def update_case_bookmark(identifier: str, payload: dict):
+        try:
+            line = _whole(payload.get("line"), "source row")
+            return library.update_case_bookmark(
+                identifier,
+                payload.get("record"),
+                line,
+                payload.get("note"),
+                payload.get("expected"),
+            )
+        except (ServiceError, ValueError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cases/{identifier}/bookmarks/open")
     def open_case_bookmark(identifier: str, payload: dict):

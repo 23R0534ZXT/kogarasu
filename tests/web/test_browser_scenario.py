@@ -127,9 +127,11 @@ def test_bookmarking_a_row_makes_it_the_only_row_of_the_bookmark_view(page):
         timeout=8000,
     )
     page.click("#bookmarks-only")
+    page.click("#case-bookmark-current-filter")
     page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 1')")
     assert _total(page) == 1
     page.click("#bookmarks-only")
+    page.click("#case-bookmark-current-filter")
 
 
 def test_grouping_by_a_column_lists_its_values_and_drills_down(page):
