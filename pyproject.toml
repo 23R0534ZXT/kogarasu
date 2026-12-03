@@ -9,10 +9,10 @@ description = "Local forensic investigation workspace for Windows artifacts, Cat
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-dependencies = ["PyYAML>=6.0.4,<7", "Pillow==13.0.0", "duckdb>=1.4,<2", "pytz>=2024.1", "PySide6-Essentials>=6.8,<7", "openpyxl>=3.1.5,<4", "xlrd>=2.0.2,<3", "numpy>=2.3.5,<3", "idna==3.15", "dissect.esedb==3.18", "dissect.cstruct==4.7", "dissect.util==3.24", "lz4==4.4.5", "zstandard==0.25.0", "dissect.target==3.25.1", "dissect.fve==4.6", "pycryptodome==4.7.0", "dissect.fat==3.13", "dissect.extfs==3.15"]
+dependencies = ["PyYAML>=6.0.4,<7", "Pillow==13.0.0", "duckdb>=1.4,<2", "pytz>=2024.1", "PySide6-Essentials>=6.8,<7", "openpyxl>=3.1.5,<4", "xlrd>=2.0.2,<3", "numpy>=2.3.5,<3", "idna==3.20", "dissect.esedb==3.18", "dissect.cstruct==4.7", "dissect.util==3.24", "lz4==4.4.5", "zstandard==0.25.0", "dissect.target==3.25.1", "dissect.fve==4.6", "pycryptodome==4.7.0", "dissect.fat==3.13", "dissect.extfs==3.15"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "psutil>=6", "pyinstaller>=6", "ruff==0.14.3"]
+dev = ["pytest>=8", "psutil>=6", "pyinstaller>=6", "ruff==0.14.14"]
 # The text layer of a PDF. Absent, Fireblade still runs and says the reader is missing;
 # present, a PDF in a seizure is readable without a second tool. No OCR either way.
 pdf = ["pypdf>=7.2.0,<8"]
