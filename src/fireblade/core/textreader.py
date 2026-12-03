@@ -200,8 +200,17 @@ def page_encoding(data):
     return name
 
 
-def decode_bytes(data, encoding=None, *, partial=False):
+def decode_bytes(data, encoding=None, *, partial=False, force_encoding=False):
     """Text and the encoding it took: BOM, then the declared one, UTF-8, cp1252."""
+    if force_encoding and encoding and encoding != "auto":
+        # An examiner's explicit re-read is not an automatic detector. Refuse an invalid
+        # codec/read instead of silently falling back to a different interpretation.
+        codec = (
+            "utf-8-sig" if encoding == "utf-8" and data.startswith(b"\xef\xbb\xbf") else encoding
+        )
+        decoder = codecs.getincrementaldecoder(codec)(errors="strict")
+        text = decoder.decode(data, final=not partial)
+        return text.removeprefix("\ufeff") if codec.startswith("utf-") else text, codec
     declared = bom_encoding(data) or encoding or utf16_without_bom(data)
     if declared and declared != "auto":
         try:
@@ -229,14 +238,19 @@ def decodes(data):
     return False
 
 
-def read_text(path, encoding=None, limit_bytes=None, limit_lines=None):
+def read_text(path, encoding=None, limit_bytes=None, limit_lines=None, *, force_encoding=False):
     """Bound bytes and physical lines before materializing the decoded evidence."""
     byte_cap = LIMIT_BYTES if limit_bytes is None else limit_bytes
     with Path(path).open("rb") as stream:
         raw = stream.read(byte_cap + 1)
     partial = len(raw) > byte_cap
     raw = raw[:byte_cap]
-    text, used = decode_bytes(raw, encoding if encoding != "auto" else None, partial=partial)
+    text, used = decode_bytes(
+        raw,
+        encoding if encoding != "auto" else None,
+        partial=partial,
+        force_encoding=force_encoding,
+    )
     with io.StringIO(text, newline=None) as incoming:
         lines = [line.removesuffix("\n") for line in islice(incoming, limit_lines)]
     return lines, used, len(raw)
@@ -310,12 +324,21 @@ def _line_fields(line, stamp):
 
 
 def text_table(
-    path, *, headers=HEADERS, limit_bytes=None, limit_lines=None, delimiter=None, encoding=None
+    path,
+    *,
+    headers=HEADERS,
+    limit_bytes=None,
+    limit_lines=None,
+    delimiter=None,
+    encoding=None,
+    force_encoding=False,
 ):
     """Keep the original physical line next to fields derived from its contents."""
     path = Path(path)
     line_cap = LIMIT_LINES if limit_lines is None else limit_lines
-    lines, used, read = read_text(path, encoding, limit_bytes, line_cap + 1)
+    lines, used, read = read_text(
+        path, encoding, limit_bytes, line_cap + 1, force_encoding=force_encoding
+    )
     truncated = path.stat().st_size > read or len(lines) > line_cap
     del lines[line_cap:]
     header_line, delimiter, names = _table_layout(lines, delimiter)
@@ -357,7 +380,7 @@ def text_table(
     return TextTable((*headers, *extra), records(), used, delimiter, len(lines), truncated)
 
 
-def rows(path, kind=None, limit_lines=None):
+def rows(path, kind=None, limit_lines=None, *, encoding=None):
     """Rows in the same shape as every other source, ready for the importer."""
     limit_lines = LIMIT_LINES if limit_lines is None else limit_lines
     path = Path(path)
@@ -375,7 +398,12 @@ def rows(path, kind=None, limit_lines=None):
             return []
         # A page saved by a French machine is often cp1252, and one printed by a
         # Windows tool can be UTF-16: decode it for real instead of replacing.
-        body, _ = decode_bytes(page_bytes, page_encoding(page_bytes))
+        body, _ = decode_bytes(
+            page_bytes,
+            encoding or page_encoding(page_bytes),
+            partial=path.stat().st_size > len(page_bytes),
+            force_encoding=bool(encoding),
+        )
         parser.feed(body)
         lines = parser.text()
         for index, line in enumerate(lines[:limit_lines], start=1):
@@ -385,8 +413,12 @@ def rows(path, kind=None, limit_lines=None):
             produced.append((source, "", "", "", link))
         return produced
     if path.suffix.casefold() in STRUCTURED_SUFFIXES:
-        return list(text_table(path, limit_lines=limit_lines).rows)
-    lines, _, _ = read_text(path, limit_lines=limit_lines)
+        return list(
+            text_table(
+                path, limit_lines=limit_lines, encoding=encoding, force_encoding=bool(encoding)
+            ).rows
+        )
+    lines, _, _ = read_text(path, encoding, limit_lines=limit_lines, force_encoding=bool(encoding))
     for index, line in enumerate(lines[:limit_lines], start=1):
         produced.append((source, index, stamp_of(line), line, ""))
     return produced
@@ -397,12 +429,12 @@ def stamp_of(line):
     return match.group("stamp") if match else ""
 
 
-def write_csv(path, target, kind=None):
+def write_csv(path, target, kind=None, *, encoding=None):
     """Write the reader's rows to a CSV the importer accepts, and report the counts."""
     resolved = kind or sniff(path)
     size = Path(path).stat().st_size
     if resolved == "text" and Path(path).suffix.casefold() in STRUCTURED_SUFFIXES:
-        table = text_table(path)
+        table = text_table(path, encoding=encoding, force_encoding=bool(encoding))
         headers, produced, count, truncated = (
             table.headers,
             table.rows,
@@ -410,7 +442,7 @@ def write_csv(path, target, kind=None):
             table.truncated,
         )
     else:
-        headers, produced = HEADERS, rows(path, resolved)
+        headers, produced = HEADERS, rows(path, resolved, encoding=encoding)
         count = len(produced)
         limit = LIMIT_PAGE_BYTES if resolved == "html" else LIMIT_BYTES
         truncated = size > limit or count >= LIMIT_LINES
@@ -425,4 +457,5 @@ def write_csv(path, target, kind=None):
         "kind": resolved,
         "size": size,
         "truncated": truncated,
+        **({"encoding_override": encoding} if encoding else {}),
     }

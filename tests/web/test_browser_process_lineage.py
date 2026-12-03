@@ -204,3 +204,30 @@ def test_reported_security_parent_shows_candidate_and_both_rows(server):
         expect(buttons).to_have_count(2)
         buttons.first.click()
         expect(page.locator("#body tr[data-row='1']")).to_be_focused()
+
+
+def test_correlated_parent_and_service_context_open_their_own_sources(server):
+    from _browser import browser_page
+    from playwright.sync_api import expect
+
+    title = "Independent evidence for a blank parent"
+    make_case(
+        server,
+        title,
+        "TimeCreated,Computer,Channel,EventID,NewProcessId,NewProcessName,ProcessId,ParentProcessName,ProcessName,ServiceName,PathName\n"
+        "2026-10-12T10:00:00Z,WK-01,Security,4688,42,child.exe,77,shell.exe,,,\n"
+        "2026-10-12T10:01:00Z,WK-01,,,,,42,,child.exe,,\n"
+        ",WK-01,,,,,,,,ExampleService,child.exe --service\n",
+    )
+    with browser_page(server[0], title) as page:
+        dialog = _open_lineage(page, row=2)
+        report = dialog.get_by_role("button", name="Inspect matching child record")
+        expect(report).to_be_visible(timeout=5000)
+        report.click()
+        evidence = dialog.get_by_role("complementary", name="Lineage evidence")
+        expect(evidence.get_by_text("shell.exe", exact=True)).to_be_visible()
+        expect(evidence.get_by_role("button", name="Open in Analyses")).to_have_count(2)
+        dialog.get_by_role("button", name="Windows service · ExampleService").click()
+        expect(evidence.get_by_text("Configuration record", exact=True)).to_be_visible()
+        evidence.get_by_role("button", name="Open in Analyses").click()
+        expect(page.locator("#body tr[data-row='3']")).to_be_focused()

@@ -265,7 +265,7 @@ def test_stopping_detection_preserves_the_previous_findings(findings, task_statu
     page.route(task, progress)
     page.route(task + "/cancel", stop)
     with page.expect_response("**/api/cases/*/tasks"):
-        page.get_by_role("button", name="Run the detection").click()
+        page.get_by_role("button", name="Run Hayabusa").click()
     page.get_by_role("dialog", name="Hayabusa").get_by_role("button", name="Stop").click()
 
     expect(page.locator("#hayabusa-summary")).to_have_text("Detection stopped.")
@@ -298,7 +298,7 @@ def test_parser_error_remains_visible_with_the_previous_findings(findings):
             }
         ),
     )
-    page.get_by_role("button", name="Run the detection").click()
+    page.get_by_role("button", name="Run Hayabusa").click()
     expect(page.locator("#hayabusa-summary")).to_contain_text("Hayabusa did not write a CSV")
     expect(page.locator("#status")).to_have_text("Hayabusa: 1 collection(s) failed")
     assert _rows(page).count() == GROUPS
@@ -360,7 +360,7 @@ def test_findings_are_reloaded_for_the_new_case(findings, server):
     assert _rows(page).inner_text() == "No finding matches this filter."
     page.select_option("#finding-view", "clock")
     assert page.locator("#finding-map").get_attribute("aria-label") == (
-        "No finding to draw: run the detection first."
+        "No finding to draw: run Hayabusa first."
     )
 
 

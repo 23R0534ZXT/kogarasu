@@ -4,7 +4,7 @@ const additionalDiagramStencils = {
     ["Endpoint devices", ["laptop", "mobile", "endpoint", "printer", "sensor"]],
     ["Network connectivity", ["access-point", "vpn", "load-balancer", "proxy", "internet", "subnet", "dns"]],
     ["Services & workloads", ["virtual-machine", "container", "application", "process", "mail", "repository"]],
-    ["Identity & evidence", ["identity", "certificate", "file", "log", "alert", "disk"]],
+    ["Identity & evidence", ["attacker", "identity", "certificate", "file", "log", "alert", "disk"]],
   ],
   stencils: {
     laptop: ["Laptop", "blue",
@@ -64,6 +64,9 @@ const additionalDiagramStencils = {
       '<circle cx="6.5" cy="4.8" r="2.3"/><circle cx="6.5" cy="19.2" r="2.3"/><circle cx="17.5" cy="7" r="2.3"/>' +
       '<path d="M6.5 7.1v9.8m0-1c0-5.8 11-2.5 11-6.6"/>'],
 
+    attacker: ["Attacker", "red",
+      '<circle cx="12" cy="7" r="3.5"/><path d="M4 21v-2a8 8 0 0 1 11-7.4"/>' +
+      '<circle cx="18" cy="17" r="3.5"/><path d="M18 15v2.5m0 1.5h.01"/>'],
     identity: ["Identity", "green",
       '<rect x="2.5" y="5" width="19" height="14" rx="2"/>' +
       '<circle cx="8" cy="10" r="2"/><path d="M4.8 16c.8-3.5 5.6-3.5 6.4 0m2.8-6.2h4.2M14 14h3"/>'],

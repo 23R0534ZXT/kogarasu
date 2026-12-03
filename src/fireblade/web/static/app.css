@@ -1129,6 +1129,35 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 }
 .grid-note-empty { color: var(--muted); }
 .grid-note-button:hover { text-decoration: underline; }
+
+/* A note is still present and editable when it no longer freezes at the edge. */
+#grid.note-unpinned .grid-note-column { left:auto; z-index:auto; }
+#grid.note-unpinned tbody .grid-note-column { position:static; }
+#grid.note-unpinned thead .grid-note-column { z-index:2; }
+.note-pin { float:right; border:0; padding:0 3px; background:transparent; color:var(--muted); cursor:pointer; font:inherit; }
+.note-pin::before { content:"◇"; font-size:14px; line-height:14px; }
+.note-pin[aria-pressed="true"]::before { content:"◆"; color:var(--accent-dark); }
+#grid tbody td.cell-selected { background:var(--sel)!important; color:var(--sel-text)!important; box-shadow:inset 0 0 0 1px var(--accent); }
+#grid tbody td.cell-selected.activecell { outline:2px solid var(--accent-dark); outline-offset:-2px; }
+
+/* The complete value always has a wide reading surface, even when row details
+   are collapsed. Long or multi-line evidence remains selectable and scrollable. */
+#selected-cell { margin:3px 6px 0; border:1px solid var(--border); background:var(--base); display:flex; flex-direction:column; flex:0 0 auto; min-width:0; max-height:140px; padding:4px 7px; gap:3px; }
+#selected-cell[hidden] { display:none; }
+#selected-cell-label { color:var(--muted); font-size:11px; flex:0 0 auto; }
+#selected-cell-content { font:inherit; font-size:12px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; margin:0; overflow:auto; min-height:0; user-select:text; }
+#analysis-view.details-hidden>#selected-cell { max-height:64px; }
+#analysis-view:is(.details-left,.details-right)>#selected-cell { grid-column:1/-1; grid-row:5; }
+#analysis-view:is(.details-left,.details-right)>.pager { grid-row:6; }
+
+#artifacts .head span { flex:1; cursor:grab; user-select:none; touch-action:none; }
+#artifacts .head span:active { cursor:grabbing; }
+.work[data-tree-dock-preview]::after { content:""; position:absolute; z-index:20; pointer-events:none; background:var(--accent); opacity:.25; border:2px solid var(--accent-dark); }
+.work[data-tree-dock-preview="left"]::after { inset:0 auto 0 0; width:15%; }
+.work[data-tree-dock-preview="right"]::after { inset:0 0 0 auto; width:15%; }
+.work[data-tree-dock-preview="top"]::after { inset:0 0 auto 0; height:15%; }
+.work[data-tree-dock-preview="bottom"]::after { inset:auto 0 0 0; height:15%; }
+.work[data-tree-dock-preview=""]::after { display:none; }
 .bookmark-workspace .body { min-height: 0; }
 .bookmark-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 10px 0; }
 .bookmark-filters label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 140px; min-width: 0; }
@@ -1188,8 +1217,12 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .checklist-result-bar {min-height:20px;margin-block:3px;}
 .checklist-reset,.checklist-item-title,.checklist-area-link {font:inherit;text-align:start;color:var(--link);border:0;background:transparent;padding:0;cursor:pointer;}
 .checklist-reset:hover,.checklist-item-title:hover,.checklist-area-link:hover {text-decoration:underline;}
-#artifact-checks {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr));gap:6px;max-height:clamp(195px,31vh,335px);overflow:auto;overscroll-behavior:contain;padding:2px;}
+#case-artifact-families, #artifact-checks {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr));gap:6px;max-height:clamp(195px,31vh,335px);overflow:auto;overscroll-behavior:contain;padding:2px;}
 .artifact-check {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto 1fr auto;align-content:start;align-items:baseline;gap:2px 7px;padding:7px 9px;border:1px solid var(--border-soft);border-radius:4px;overflow-wrap:anywhere;}
+#case-artifact-families {margin:4px 0 10px;}
+.checklist-source-links, .checklist-tagged-rows {grid-column:1/-1;display:grid;gap:3px;}
+.checklist-source-links {max-height:10em;overflow:auto;}
+.checklist-tagged-rows {max-height:15em;overflow:auto;}
 .artifact-check:focus-within {border-color:var(--accent-dark);}
 .checklist-item-title {font-weight:650;}
 .artifact-check .review-state {justify-self:end;}
@@ -1287,3 +1320,60 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #case-info-archives legend { padding-inline: .35rem; font-weight: 600; overflow-wrap: anywhere; }
 #case-info-archives p { margin-block: .4rem; overflow-wrap: anywhere; }
 #case-info-archives textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .3rem; }
+
+
+#columns-modal .dialog { --dialog-width: 860px; }
+#columns-modal .case-column-option { display: flex; gap: .4rem; align-items: center; margin: .6rem 0; }
+#columns-list { max-height: min(54vh, 500px); }
+.column-setting {
+  display: grid; grid-template-columns: 14px minmax(7rem, 1fr) auto; gap: 6px;
+  align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--border);
+}
+.column-setting:last-child { border-bottom: 0; }
+.column-handle { cursor: grab; color: var(--muted); font-size: 15px; }
+.column-setting.dragging { opacity: .6; }
+.column-setting[data-drop-side="before"] { box-shadow: inset 0 2px var(--accent-dark); }
+.column-setting[data-drop-side="after"] { box-shadow: inset 0 -2px var(--accent-dark); }
+.column-setting label { padding: 0; border: 0; }
+.column-visibility { min-width: 0; overflow-wrap: anywhere; }
+.column-controls { display: flex; align-items: center; gap: 5px; }
+.column-controls label { gap: 3px; }
+.column-controls input[type="number"] { width: 5em; }
+#grid-column-tip {
+  position: fixed; z-index: 115; pointer-events: none; max-width: min(24rem, 92vw);
+  border: 1px solid var(--border); border-radius: 4px; background: var(--base); color: var(--text);
+  box-shadow: 0 2px 6px #0002; padding: 5px 8px; font-size: 12px; overflow-wrap: anywhere;
+}
+#grid .artifact-value { font-weight: 600; text-decoration: underline dotted var(--header-sep); text-underline-offset: 3px; }
+#grid th:has(.column-values) { padding-left: 4px; padding-right: 20px; }
+#grid th[draggable="true"] .column-sort::before { flex-basis: 3px; margin-right: 2px; }
+@media (max-width: 760px) {
+  .column-setting { grid-template-columns: 14px minmax(0, 1fr); }
+  .column-controls { grid-column: 2; flex-wrap: wrap; }
+}
+
+/* Keep the last complete analysis paint visible while a different grid opens.
+   The preview is deliberately non-interactive and labelled with both sources. */
+.gridwrap:has(> .grid-loading){position:relative}
+.gridwrap:has(> .grid-loading:not([hidden])) #gridbody{opacity:.55}
+.grid-loading{position:absolute;z-index:12;top:0;left:0;right:0;padding:9px 13px;
+  border-bottom:1px solid var(--border);background:var(--header);color:var(--text);
+  box-shadow:0 2px 8px #0002;display:flex;align-items:center;gap:9px;font-weight:600;pointer-events:none}
+.grid-loading[hidden]{display:none}
+.grid-loading::before{content:"";width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;
+  border-radius:50%;animation:grid-load-spin .8s linear infinite;flex:none}
+@keyframes grid-load-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.grid-loading::before{animation:none}}
+#grid th[data-short-name] .column-sort::before { display: none; }
+#grid th[data-short-name]:has(.column-values) { padding-left: 3px; padding-right: 17px; }
+#grid th[data-short-name] .column-values { right: 3px; width: 13px; }
+
+/* A result grid is a separate workspace, not a new copy of a case's evidence. */
+#tab-search-results[hidden]{display:none}
+#search-result-history,#search-result-source{max-width:290px;min-width:120px}
+#search-result-table{min-width:920px}
+#search-result-table td{vertical-align:top}
+#search-result-table .search-match-values{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+#search-result-table .search-match-values div{padding-block:3px}
+#search-result-table td:last-child{padding-block:5px}
+#search-result-status{font-weight:600}

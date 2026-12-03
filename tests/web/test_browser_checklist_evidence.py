@@ -362,3 +362,112 @@ def test_feature_directory_lists_case_evidence_by_investigation_area():
     assert {"persistence", "execution", "impact", "persistance"} <= {
         word.casefold() for word in entry["aliases"]
     }
+
+
+def test_family_navigation_tagged_records_and_chronology_columns(tmp_path):
+    import httpx
+    from test_case_family_reviews import family_case
+
+    root, identifier = family_case(tmp_path, "combined")
+    with serving(root) as base, browser_page(base, "Synthetic family review") as page:
+        checklist = _checklist(page)
+        families = checklist.get_by_role("region", name="Case artifact families")
+        family = families.locator("article").filter(has_text="Prefetch").first
+        expect(family).to_be_visible(timeout=3500)
+        family.get_by_role("button", name="Prefetch", exact=True).click()
+        review = page.locator("#artifact-review-modal")
+        review.get_by_label("Review status").select_option("in_progress")
+        review.get_by_label("Evidence or notes").fill("Reconcile the run count")
+        review.get_by_role("button", name="Save review").click()
+        family.get_by_role("button", name="Open linked action").click(timeout=3500)
+        expect(page.locator("#ae-title")).to_have_value("Review Prefetch")
+        expect(page.locator("#ae-detail")).to_have_value("Reconcile the run count")
+        page.locator('#action-modal [data-act="settings-close"]').click()
+        page.click("#checklist-toggle")
+        family.get_by_role("button", name="Go to prefetch.csv").click()
+        expect(page.locator("#body tr.sel")).to_contain_text("prefetch record")
+        row = int(page.locator("#body tr.sel").get_attribute("data-row"))
+        url = f"{base}/api/cases/{identifier}/tracking/events"
+        httpx.post(
+            url,
+            json={
+                "analysis": 0,
+                "row": row,
+                "tags": ["Lab tag"],
+                "level": "high",
+                "description": "Review this run",
+                "comment": "Examiner comment",
+                "machine": "LAB",
+            },
+        ).raise_for_status()
+        page.click("#checklist-toggle")
+        family.get_by_role("button", name="1 tagged item", exact=True).click(button="right")
+        expect(family.get_by_role("link", name="prefetch.csv · row 1 · Lab tag")).to_be_visible()
+        page.click("#checklist-toggle")
+        page.click("#tab-actions")
+        page.click("#subtab-tracking")
+        log = page.locator("#sub-tracking table")
+        expect(log.locator("th")).to_have_text(
+            [
+                "Date/Time",
+                "Interest level",
+                "Description",
+                "Information source",
+                "Impacted machine",
+                "Comments",
+            ]
+        )
+        entry = log.locator("tbody tr").filter(has_text="Review this run")
+        expect(entry.locator("td").nth(4)).to_have_text("LAB")
+        expect(entry.locator("td").nth(5)).to_have_text("Examiner comment")
+        expect(entry.get_by_text("Lab tag", exact=True)).to_be_visible()
+        page.locator("#sub-tracking").get_by_role("button", name="Group…").click()
+        page.get_by_label("Impacted machine", exact=True).check()
+        page.click("#table-group-apply")
+        log.get_by_role("button", name="▸ Impacted machine · LAB (1)").click()
+        entry.get_by_role("button", name="Review this run").click()
+        expect(page.locator("#track-tags")).to_have_value("Lab tag")
+
+
+def test_saved_custom_family_remains_editable_while_its_only_source_is_unavailable(tmp_path):
+    import httpx
+    from test_case_family_reviews import family_case
+
+    root, identifier = family_case(tmp_path, "files", ("prefetch", "proxy"))
+    with serving(root) as base, httpx.Client(base_url=f"{base}/api/cases/{identifier}/") as client:
+        family = next(
+            f for f in client.get("checklist").json()["families"] if f["id"].startswith("family-")
+        )
+        key = family["id"]
+        check = (
+            client.patch(
+                f"checklist/{key}", json={"status": "in_progress", "note": "Original review."}
+            )
+            .raise_for_status()
+            .json()
+        )
+        source = family["sources"][0]
+        record = root / identifier / source["record"]
+        parked = record.rename(tmp_path / "offline-source")
+        unavailable = {f["id"]: f for f in client.get("checklist").json()["families"]}
+        assert key in unavailable
+        assert unavailable[key]["sources"] == [] and unavailable[key]["tagged_count"] is None
+        with browser_page(base, "Synthetic family review", wait_rows=False) as page:
+            region = _checklist(page).get_by_role("region", name="Case artifact families")
+            card = region.locator("article").filter(has_text=family["label"])
+            expect(card).to_contain_text("Source unavailable")
+            expect(card).to_contain_text("Original review.")
+            expect(card.get_by_role("button", name="Open linked action")).to_be_visible()
+            expect(card.get_by_role("button", name="Go to", exact=False)).to_have_count(0)
+            expect(card.get_by_role("button", name="tagged item", exact=False)).to_have_count(0)
+            card.get_by_role("button", name=family["label"], exact=True).click()
+            review = page.locator("#artifact-review-modal")
+            expect(review.get_by_label("Review status")).to_have_value("in_progress")
+            review.get_by_label("Evidence or notes").fill("Updated while offline.")
+            review.get_by_role("button", name="Save review").click()
+            expect(card).to_contain_text("Updated while offline.")
+        parked.rename(record)
+        restored = next(f for f in client.get("checklist").json()["families"] if f["id"] == key)
+        assert restored["source_records"] == [source["record"]]
+        assert restored["action_id"] == check["action_id"] and restored["tagged_count"] == 0
+        assert restored["note"] == "Updated while offline."

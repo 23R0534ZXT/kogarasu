@@ -1,0 +1,299 @@
+"""Rapid navigation and source-backed search contracts for the r3 Host."""
+
+import httpx
+from _browser import browser_page
+from conftest import make_case
+from playwright.sync_api import expect
+
+
+def _collection(server, title, mode):
+    base, _, evidence = server
+    case = make_case(server, title)
+    folder = evidence / case
+    for name in ("Alpha", "Bravo", "Charlie"):
+        (folder / f"{name}.csv").write_text(f"Label,Message\n{name},{name} evidence Needle\n")
+    httpx.post(
+        f"{base}/api/cases/{case}/import",
+        json={"source": str(folder), "organization": mode},
+        timeout=60,
+    ).raise_for_status()
+    detail = httpx.get(f"{base}/api/cases/{case}").raise_for_status().json()
+    return case, detail["analyses"]
+
+
+def test_analysis_switch_never_blanks_or_accepts_a_stale_response(server):
+    name = "Rapid analysis switching R3"
+    _, analyses = _collection(server, name, "files")
+    by_name = {item["source"].rsplit("/", 1)[-1]: item["index"] for item in analyses}
+    with browser_page(server[0], name) as page:
+        page.locator(f'#tree [data-analysis="{by_name["Alpha.csv"]}"]').click()
+        expect(page.locator("#body")).to_contain_text("Alpha evidence Needle")
+        page.evaluate(
+            r"""([bravo, charlie]) => {
+              const original = window.fetch;
+              window.heldGrids = {};
+              window.fetch = async (path, options) => {
+                const response = await original(path, options);
+                const match = String(path).match(/analyses\/(\d+)\/rows\?/);
+                if (match && [bravo, charlie].includes(Number(match[1]))) {
+                  await new Promise(resolve => { heldGrids[match[1]] = resolve; });
+                }
+                return response;
+              };
+            }""",
+            [by_name["Bravo.csv"], by_name["Charlie.csv"]],
+        )
+        bravo = by_name["Bravo.csv"]
+        charlie = by_name["Charlie.csv"]
+        page.locator(f'#tree [data-analysis="{bravo}"]').click()
+        page.wait_for_function(f"Boolean(heldGrids[{bravo}])")
+        expect(page.locator("#grid-loading")).to_be_visible()
+        expect(page.locator("#grid-loading")).to_contain_text("Bravo")
+        expect(page.locator("#body")).to_contain_text("Alpha evidence Needle")
+        assert page.locator("#gridbody").evaluate("node => node.inert")
+        page.locator(f'#tree [data-analysis="{charlie}"]').click()
+        page.wait_for_function(f"Boolean(heldGrids[{charlie}])")
+        page.evaluate(f"heldGrids[{bravo}]()")
+        expect(page.locator("#grid-loading")).to_contain_text("Charlie")
+        expect(page.locator("#body")).not_to_contain_text("Bravo evidence Needle")
+        page.evaluate(f"heldGrids[{charlie}]()")
+        expect(page.locator("#body")).to_contain_text("Charlie evidence Needle")
+        expect(page.locator("#grid-loading")).to_be_hidden()
+        assert not page.locator("#gridbody").evaluate("node => node.inert")
+
+
+def test_tree_search_only_shows_matching_file_within_combined_grid(server):
+    name = "Search source in combined R3"
+    _, analyses = _collection(server, name, "combined")
+    assert len(analyses) == 1
+    with browser_page(server[0], name) as page:
+        page.fill("#tree-search", "Bravo.csv")
+        match = page.locator("#tree [data-tree-match]")
+        expect(match).to_have_count(1)
+        expect(match).to_contain_text("Bravo.csv")
+        expect(page.locator("#tree")).not_to_contain_text("Alpha.csv")
+        expect(page.locator("#tree")).not_to_contain_text("Charlie.csv")
+        match.click()
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        expect(page.locator("#body")).to_contain_text("Bravo evidence Needle")
+        page.fill("#tree-search", "")
+        expect(page.locator("#tree [data-analysis]")).to_have_count(1)
+
+
+def test_case_search_opens_a_reusable_grid_with_source_rows(server):
+    name = "Result grid R3"
+    _collection(server, name, "files")
+    with browser_page(server[0], name) as page:
+        page.select_option("#search-scope", "case")
+        page.fill("#search", "Needle")
+        page.click("#search-submit")
+        expect(page.locator("#global-summary")).to_contain_text("3 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        result = page.locator("#search-results-view")
+        expect(result).to_be_visible()
+        expect(result.locator("tbody tr[data-search-result]")).to_have_count(3)
+        expect(result.locator("tbody")).to_contain_text("Bravo evidence Needle")
+        expect(result.locator("tbody")).to_contain_text("Charlie evidence Needle")
+        result.get_by_role("button", name="Open source row").nth(1).click()
+        expect(page.locator("#source-row-modal")).to_be_visible()
+        page.keyboard.press("Escape")
+        page.click("#tab-analyses")
+        page.select_option("#search-scope", "case")
+        page.fill("#search", "Needle")
+        with page.expect_response(
+            lambda response: "/search/cached?" in response.url and response.status == 200
+        ) as cached:
+            page.click("#search-submit")
+        assert cached.value.json()["cached"] is True
+        page.locator("#search-modal [data-act='settings-close']").click()
+        expect(result.locator("tbody tr[data-search-result]")).to_have_count(3)
+        expect(result.locator("#search-result-history option")).to_have_count(1)
+
+
+def test_imports_can_redecode_one_file_without_replacing_original(server):
+    base, _, evidence = server
+    name = "Change file encoding R3"
+    case = make_case(server, name)
+    sample = evidence / case / "users.txt"
+    content = b"Host,User\nPC01,\x80\n"
+    sample.write_bytes(content)
+    httpx.post(
+        f"{base}/api/cases/{case}/import",
+        json={"source": str(sample), "organization": "files", "encoding": "latin-1"},
+        timeout=60,
+    ).raise_for_status()
+    with browser_page(base, name) as page:
+        page.click("#tab-imports")
+        page.locator("#imports-rows tr").filter(has_text="users.txt").click()
+        page.click("#imports-encoding")
+        expect(page.locator("#encoding-modal")).to_be_visible()
+        page.select_option("#encoding-codec", "cp1252")
+        page.click("#encoding-apply")
+        expect(page.locator("#encoding-modal")).to_be_hidden()
+        expect(page.locator("#body")).to_contain_text("€")
+        expect(page.locator("#pane-tabs")).to_contain_text("cp1252")
+        assert sample.read_bytes() == content
+
+
+def test_tree_file_search_survives_split_and_reassemble(server):
+    name = "Search in split artifact R3"
+    _, analyses = _collection(server, name, "artifacts")
+    assert len(analyses) == 1 and analyses[0].get("family_layout")
+    with browser_page(server[0], name) as page:
+        page.fill("#tree-search", "Bravo.csv")
+        expect(page.locator("#tree [data-tree-match]")).to_have_count(1)
+        page.fill("#tree-search", "")
+        page.locator("#tree [data-family-layout]").click()
+        page.wait_for_function("state.openCase.analyses.length === 3", timeout=30000)
+        page.fill("#tree-search", "Bravo.csv")
+        expect(page.locator("#tree [data-analysis]")).to_have_count(1)
+        expect(page.locator("#tree [data-analysis]")).to_contain_text("Bravo.csv")
+        page.locator("#tree [data-analysis]").click()
+        expect(page.locator("#body")).to_contain_text("Bravo evidence Needle")
+        page.fill("#tree-search", "")
+        page.locator("#tree [data-family-layout]").first.click()
+        page.wait_for_function("state.openCase.analyses.length === 1", timeout=30000)
+        page.fill("#tree-search", "Bravo.csv")
+        expect(page.locator("#tree [data-tree-match]")).to_have_count(1)
+        expect(page.locator("#tree")).not_to_contain_text("Charlie.csv")
+
+
+def test_search_link_keeps_original_record_after_another_session_closes_a_grid(server):
+    base = server[0]
+    title = "Search identity after session change"
+    case, entries = _collection(server, title, "files")
+    first = next(item for item in entries if item["source"].endswith("/Alpha.csv"))
+    with browser_page(base, title) as page:
+        page.select_option("#search-scope", "case")
+        page.fill("#search", "Needle")
+        page.click("#search-submit")
+        expect(page.locator("#global-summary")).to_contain_text("3 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        # Another client closes Alpha; subsequent analysis indexes now name different files.
+        httpx.delete(f"{base}/api/cases/{case}/analyses/{first['index']}").raise_for_status()
+        row = page.locator("#search-result-rows tr").filter(has_text="Bravo evidence Needle")
+        row.get_by_role("button", name="Open source row").click()
+        expect(page.locator("#source-row-modal")).to_be_visible()
+        expect(page.locator("#source-row-list")).to_contain_text("Bravo evidence Needle")
+        expect(page.locator("#source-row-list")).not_to_contain_text("Charlie evidence Needle")
+        page.locator("#source-row-grid").click()
+        expect(page.locator("#body")).to_contain_text("Bravo evidence Needle")
+        expect(page.locator("#body")).not_to_contain_text("Charlie evidence Needle")
+
+
+def test_tree_matching_original_file_after_portable_copy(server):
+    base = server[0]
+    title = "Portable combined source match"
+    case = make_case(server, title)
+    folder = server[1] / case / "evidence"
+    folder.mkdir(exist_ok=True)
+    for name in ("Alpha", "Bravo", "Charlie"):
+        (folder / f"{name}.csv").write_text(f"Label,Message\n{name},{name} evidence Needle\n")
+    httpx.post(
+        f"{base}/api/cases/{case}/import",
+        json={"source": str(folder), "organization": "combined"},
+        timeout=60,
+    ).raise_for_status()
+    httpx.post(
+        f"{base}/api/cases/{case}/package", json={"include_sources": True}, timeout=60
+    ).raise_for_status()
+    package = (
+        httpx.get(f"{base}/api/cases/{case}/package/download", timeout=60)
+        .raise_for_status()
+        .content
+    )
+    imported = (
+        httpx.post(
+            f"{base}/api/cases/import-package",
+            files={"file": ("portable.fireblade", package)},
+            timeout=60,
+        )
+        .raise_for_status()
+        .json()
+    )
+    copied = httpx.get(f"{base}/api/cases/{imported['id']}").raise_for_status().json()
+    with browser_page(base, copied["name"]) as page:
+        page.fill("#tree-search", "Bravo.csv")
+        match = page.locator("#tree [data-tree-match]")
+        expect(match).to_have_count(1)
+        match.click()
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        expect(page.locator("#body")).to_contain_text("Bravo evidence Needle")
+
+
+def test_tree_navigation_refuses_wrong_analysis_index_after_other_session_changes(server):
+    base = server[0]
+    title = "Refuse stale tree index"
+    case, entries = _collection(server, title, "files")
+    first = next(item for item in entries if item["source"].endswith("/Alpha.csv"))
+    bravo = next(item for item in entries if item["source"].endswith("/Bravo.csv"))
+    with browser_page(base, title) as page:
+        httpx.delete(f"{base}/api/cases/{case}/analyses/{first['index']}").raise_for_status()
+        page.locator(f'#tree [data-analysis="{bravo["index"]}"]').click()
+        page.wait_for_function("rowsRequest === null")
+        expect(page.locator("#body")).not_to_contain_text("Charlie evidence Needle")
+        expect(page.locator("#status")).to_contain_text("source analysis changed")
+
+
+def test_pending_search_page_never_exposes_previous_query_rows(server):
+    name = "Search results pending page"
+    make_case(server, name, "Message\nOnlyFirst\n" + "".join(f"Needle {i}\n" for i in range(70)))
+    with browser_page(server[0], name) as page:
+        page.select_option("#search-scope", "case")
+        page.fill("#search", "OnlyFirst")
+        page.click("#search-submit")
+        expect(page.locator("#global-summary")).to_contain_text("1 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        expect(page.locator("#search-result-rows")).to_contain_text("OnlyFirst")
+        page.evaluate(
+            """() => {
+              const fetch = window.fetch;
+              window.fetch = async (path, options) => {
+                const response = await fetch(path, options);
+                if (String(path).includes('/search?') && new URL(path, location.href).searchParams.has('index')) {
+                  await new Promise(resolve => { window.releaseSearchPage = resolve; });
+                }
+                return response;
+              };
+            }"""
+        )
+        page.click("#search-result-new")
+        page.fill("#global-text", "Needle")
+        page.click('#search-modal [data-act="global-run"]')
+        page.wait_for_function("Boolean(window.releaseSearchPage)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        expect(page.locator("#search-result-rows")).not_to_contain_text("OnlyFirst")
+        assert page.locator("#search-result-rows").evaluate("node => node.inert")
+        page.evaluate("releaseSearchPage()")
+        expect(page.locator("#search-result-rows tr[data-search-result]")).to_have_count(50)
+        assert not page.locator("#search-result-rows").evaluate("node => node.inert")
+        expect(page.locator("#search-result-page")).to_have_text("1–50 of 70 rows")
+
+
+def test_saved_search_requires_refresh_after_evidence_changes(server):
+    base, _, evidence = server
+    name = "Saved search cache identity"
+    identifier = make_case(server, name, "Message\nOne\nTwo\n")
+    with browser_page(base, name) as page:
+        page.select_option("#search-scope", "case")
+        page.fill("#search", "One")
+        page.click("#search-submit")
+        expect(page.locator("#global-summary")).to_contain_text("1 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        page.click("#search-result-new")
+        page.fill("#global-text", "Two")
+        page.click('#search-modal [data-act="global-run"]')
+        expect(page.locator("#global-summary")).to_contain_text("1 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        more = evidence / identifier / "later.csv"
+        more.write_text("Message\nOne again\n")
+        httpx.post(
+            f"{base}/api/cases/{identifier}/import", json={"source": str(more)}, timeout=60
+        ).raise_for_status()
+        page.select_option("#search-result-history", label="One · This case")
+        expect(page.locator("#search-result-status")).to_contain_text("Refresh")
+        expect(page.locator("#search-result-rows tr[data-search-result]")).to_have_count(0)
+        page.click("#search-result-refresh")
+        expect(page.locator("#global-summary")).to_contain_text("2 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        expect(page.locator("#search-result-rows tr[data-search-result]")).to_have_count(2)

@@ -284,3 +284,107 @@ def test_draw_connection_directly_from_a_component_port(server):
         page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2, steps=10)
         page.mouse.up()
         expect(page.get_by_text("Router → Switch", exact=True)).to_be_visible()
+
+
+def test_diagram_component_types_are_alphabetical_and_actor_is_editable(server):
+    title = "Descriptive actor diagram"
+    make_case(server, title, "Host,Account\nWK-01,alex\n")
+    with browser_page(server[0], title, width=1600, height=1000) as page:
+        command(page, "show-graph", menu="findings")
+        page.get_by_label("Graph scope").select_option(label="My graphs")
+        page.get_by_role("region", name="Diagram components").get_by_role(
+            "button", name="Attacker", exact=True
+        ).click(timeout=2000)
+        types = page.get_by_label("Component type").locator("option").all_text_contents()
+        assert types == sorted(types, key=str.casefold)
+        page.get_by_label("Selected node name").fill("Unidentified actor")
+        page.get_by_role("button", name="Rename node").click()
+        node = page.get_by_role("region", name="Diagram canvas").get_by_role(
+            "button", name="Unidentified actor"
+        )
+        expect(node).to_have_attribute("data-kind", "attacker")
+        page.get_by_label("Graph name").fill("Actor review")
+        page.get_by_role("button", name="Save graph").click()
+        expect(page.get_by_text("Saved in this case")).to_be_visible()
+        page.get_by_role("button", name="New graph").click()
+        page.get_by_label("Saved graphs").select_option(label="Actor review")
+        expect(node).to_have_attribute("data-kind", "attacker")
+
+
+def test_graph_marquee_group_movement_delete_and_undo(server):
+    title = "Group diagram editing"
+    case = make_case(server, title, "Host,Account\nWK-01,alex\n")
+    with browser_page(server[0], title, width=1800, height=1100) as page:
+        response = page.request.post(
+            f"{server[0]}/api/cases/{case}/graph/diagrams",
+            data={
+                "name": "Diagram groups",
+                "nodes": [
+                    {"id": key * 32, "kind": "generic", "label": label, "x": x, "y": y}
+                    for key, label, x, y in (
+                        ("a", "Alpha", 40, 50),
+                        ("b", "Beta", 270, 50),
+                        ("c", "Gamma", 40, 260),
+                    )
+                ],
+                "edges": [{"source": "a" * 32, "target": "c" * 32, "label": "Evidence link"}],
+            },
+        )
+        assert response.ok
+        command(page, "show-graph", menu="findings")
+        page.get_by_label("Graph scope").select_option(label="My graphs")
+        canvas = page.get_by_role("region", name="Diagram canvas")
+        alpha, beta, gamma = [
+            canvas.get_by_role("button", name=name) for name in ("Alpha", "Beta", "Gamma")
+        ]
+        expect(alpha).to_be_visible()
+        a, b = alpha.bounding_box(), beta.bounding_box()
+        page.mouse.move(a["x"] - 10, a["y"] - 10)
+        page.mouse.down()
+        page.mouse.move(b["x"] + b["width"] + 10, b["y"] + b["height"] + 10, steps=10)
+        page.mouse.up()
+        expect(alpha).to_have_attribute("aria-pressed", "true")
+        expect(beta).to_have_attribute("aria-pressed", "true")
+        expect(gamma).to_have_attribute("aria-pressed", "false")
+        expect(page.locator("#diagram-selection-title")).to_have_text("2 components selected")
+        page.mouse.move(a["x"] + 20, a["y"] + 15)
+        page.mouse.down()
+        page.mouse.move(a["x"] + 60, a["y"] + 65, steps=8)
+        page.mouse.up()
+        assert alpha.bounding_box()["x"] == a["x"] + 40
+        assert beta.bounding_box()["y"] == b["y"] + 50
+        gamma.click(modifiers=["Shift"])
+        expect(gamma).to_have_attribute("aria-pressed", "true")
+        beta.click(modifiers=["Control"])
+        expect(beta).to_have_attribute("aria-pressed", "false")
+        page.keyboard.press("Delete")
+        expect(alpha).to_have_count(0)
+        expect(gamma).to_have_count(0)
+        expect(beta).to_have_count(1)
+        expect(page.get_by_text("Alpha → Gamma · Evidence link", exact=True)).to_have_count(0)
+        page.get_by_role("button", name="Undo", exact=True).click()
+        expect(alpha).to_have_count(1)
+        expect(gamma).to_have_count(1)
+        expect(page.get_by_text("Alpha → Gamma · Evidence link", exact=True)).to_be_visible()
+
+
+def test_more_diagram_templates_are_editable_and_persist(server):
+    title = "Evidence template review"
+    make_case(server, title, "Host,Account\nWK-01,alex\n")
+    with browser_page(server[0], title, width=1600, height=1000) as page:
+        command(page, "show-graph", menu="findings")
+        page.get_by_label("Graph scope").select_option(label="My graphs")
+        palette = page.get_by_role("region", name="Diagram components")
+        assert palette.get_by_role("button", name="template").count() >= 7
+        palette.get_by_role("button", name="Evidence custody template").click(timeout=2000)
+        canvas = page.get_by_role("region", name="Diagram canvas")
+        source = canvas.get_by_role("button", name="Original evidence")
+        expect(source).to_be_visible()
+        source.click()
+        page.get_by_label("Selected node name").fill("Collected archive")
+        page.get_by_role("button", name="Rename node").click()
+        page.get_by_role("button", name="Save graph").click()
+        expect(page.get_by_text("Saved in this case")).to_be_visible()
+        page.get_by_role("button", name="New graph").click()
+        page.get_by_label("Saved graphs").select_option(label="Evidence custody")
+        expect(canvas.get_by_role("button", name="Collected archive")).to_be_visible()

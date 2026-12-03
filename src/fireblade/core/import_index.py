@@ -2,8 +2,9 @@
 
 Importing the same export twice is the most ordinary mistake in this job: a
 folder is re-selected, a sub-folder is dragged in beside its parent, two copies
-of one KAPE output land in the same case. The digest of the source file is the
-only identifier an examiner can defend, so the index is built on it.
+of one KAPE output land in the same case. The index is keyed by the digest of
+the source file, qualified by filename for EVTX without demonstrable records:
+an empty log's channel name is evidence not contained in those bytes.
 
 The index lives beside the collections of one case, never inside a collection,
 so a second import can ask what the first already read.

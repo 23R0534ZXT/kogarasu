@@ -551,3 +551,13 @@ def test_a_name_windows_refuses_falls_back_to_the_number():
     assert source_member(4, Path("/e/$MFT")) == "sources/0004/$MFT"
     assert source_member(5, Path("/e/odd.TXT ")) == "sources/0005.txt"
     assert source_member(6, Path("/e/CON.txt")) == "sources/0006.txt"
+
+
+def test_portable_case_retains_its_column_visibility_preference(tmp_path):
+    library = InvestigationLibrary(tmp_path / "cases")
+    case = library.create("Column settings")
+    case = library.update(case["id"], hide_empty_columns=True)
+    package = tmp_path / "columns.fireblade-case"
+    export_package(library, case, [], -1, package)
+    restored = import_package(library, package)["case"]
+    assert restored.get("hide_empty_columns") is True

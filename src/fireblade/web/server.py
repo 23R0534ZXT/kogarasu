@@ -292,6 +292,7 @@ def create_app(
                 payload.get("environment"),
                 payload.get("status"),
                 payload.get("display_timezone"),
+                payload.get("hide_empty_columns"),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -527,6 +528,15 @@ def create_app(
     ):
         try:
             return library.search(identifier, text, limit=limit, index=index, offset=offset)
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cases/{identifier}/search/cached")
+    def cached_search(identifier: str, text: str = "", scope: str = "case"):
+        """A fast cache probe; a miss can be handled by the cancellable search task."""
+        try:
+            result = library.cached_search(identifier, text, scope)
+            return {"cached": result is not None, "result": result}
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -793,12 +803,37 @@ def create_app(
     def case_checklist(identifier: str):
         from fireblade.core.artifact_checklist import checklist
         from fireblade.core.case_workspace import load
+        from fireblade.web.checklist_families import inventory
 
         try:
-            library.library.read(identifier)
-            return {"checklist": checklist(load(library.library.folder(identifier)))}
+            data = load(library.library.folder(identifier))
+            families, _, notes = inventory(library, identifier, data)
+            return {
+                "checklist": checklist(data),
+                "families": sorted(
+                    families.values(), key=lambda family: family["label"].casefold()
+                ),
+                "notes": notes,
+            }
         except (FileNotFoundError, KeyError) as exc:
             raise HTTPException(404, "Case not found.") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, _english(exc)) from exc
+
+    @app.get("/api/cases/{identifier}/checklist/{item}/tagged")
+    def tagged_artifact_rows(
+        identifier: str,
+        item: str,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=200),
+    ):
+        from fireblade.web.checklist_families import inventory, tagged_page
+
+        try:
+            families, tags, _ = inventory(library, identifier)
+            return tagged_page(families[item], tags, offset, limit)
+        except (FileNotFoundError, KeyError) as exc:
+            raise HTTPException(404, "Case or artifact family not found.") from exc
         except (ValueError, OSError) as exc:
             raise HTTPException(400, _english(exc)) from exc
 
@@ -808,8 +843,12 @@ def create_app(
 
         try:
             with library.library.lock(identifier):
-                library.library.read(identifier)
-                return artifact_checklist.update(library.library.folder(identifier), item, payload)
+                from fireblade.web.checklist_families import inventory
+
+                families, _, _ = inventory(library, identifier)
+                return artifact_checklist.update(
+                    library.library.folder(identifier), item, payload, families.get(item)
+                )
         except (FileNotFoundError, KeyError) as exc:
             raise HTTPException(404, "Case or artifact check not found.") from exc
         except artifact_checklist.ReviewConflict as exc:
@@ -1110,10 +1149,14 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/timeline/row/{index}/{row_id}")
-    def timeline_source_row(identifier: str, index: int, row_id: int):
+    def timeline_source_row(
+        identifier: str, index: int, row_id: int, recorded_path: str | None = None
+    ):
         """The row behind one timeline entry, as its own analysis holds it."""
         try:
-            return library.timeline_source_row(identifier, index, row_id)
+            return library.timeline_source_row(
+                identifier, index, row_id, recorded_path=recorded_path
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1413,6 +1456,7 @@ def create_app(
                 collection_name,
                 str((payload or {}).get("path") or ""),
                 str((payload or {}).get("reader") or "text"),
+                encoding=(payload or {}).get("encoding") or None,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1836,6 +1880,19 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
+    @app.post("/api/cases/{identifier}/analyses/{index}/column-stats")
+    def column_stats(identifier: str, index: int, payload: dict):
+        try:
+            return library.column_stats(
+                identifier,
+                index,
+                payload.get("column"),
+                payload.get("context"),
+                payload.get("recorded_path"),
+            )
+        except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
     @app.post("/api/cases/{identifier}/analyses/{index}/column-values")
     def column_values(identifier: str, index: int, payload: dict):
         try:
@@ -1915,6 +1972,7 @@ def create_app(
         event_column: int | None = None,
         event_value: str = "",
         include_display: bool = False,
+        recorded_path: str | None = None,
     ):
         # sortkey=3:desc — several keys, applied in the order they are sent.
         sorts = _sort_keys(sortkey)
@@ -1962,6 +2020,7 @@ def create_app(
             event_column=event_column,
             event_value=event_value,
             include_display=include_display,
+            recorded_path=recorded_path,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/export")

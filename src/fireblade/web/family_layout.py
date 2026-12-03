@@ -9,6 +9,44 @@ def raw_documents(report):
     return {entry["path"]: entry for entry in report.get("raw_documents") or []}
 
 
+def tree_sources(report):
+    """Original file identities for each merged grid without opening its DuckDB file."""
+    raw = raw_documents(report)
+    if not raw:
+        return {}
+    inputs = {
+        output["analysis"]: entry
+        for entry in report.get("files", [])
+        for run in entry.get("runs", [])
+        for output in run.get("outputs", [])
+        if output.get("analysis")
+    }
+    result = {}
+    for document in report.get("documents", []):
+        if document["path"] in raw:
+            continue
+        try:
+            references = source_ranges(report, document, raw)
+        except (OSError, KeyError, ValueError):
+            continue
+        files = {}
+        for ref in references:
+            entry = inputs.get(ref["path"])
+            if not entry or not entry.get("path"):
+                continue
+            path = entry["path"]
+            item = files.setdefault(
+                path,
+                {"path": path, "label": entry.get("label") or path, "rows": 0, "first_rows": []},
+            )
+            item["rows"] += ref["rows"]
+            if ref["rows"]:
+                item["first_rows"].append(ref["first_row"])
+        if files:
+            result[document["path"]] = list(files.values())
+    return result
+
+
 def controls(report, collection):
     if report.get("organization") != "artifacts":
         return {}

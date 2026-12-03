@@ -208,3 +208,13 @@ def test_invalid_styles_preserve_the_graph_and_its_revision(graph_case):
             draft[field][0].update(variant)
             assert client.post(url, json=draft).status_code == 400, variant
     assert client.get(url).json()["graphs"] == [saved]
+
+
+def test_manual_actor_round_trips_through_a_portable_case(graph_case):
+    client, library, case, base, graph = graph_case
+    graph["nodes"][1].update(kind="attacker", label="Unidentified actor", details="Analyst note")
+    saved = client.post(base + "/graph/diagrams", json=graph).raise_for_status().json()
+    library.export_package(case)
+    reopened = library.import_package(library.package_file(case))["id"]
+    diagrams = client.get(f"/api/cases/{reopened}/graph/diagrams").raise_for_status().json()
+    assert diagrams["graphs"][0]["nodes"][1] == saved["nodes"][1]

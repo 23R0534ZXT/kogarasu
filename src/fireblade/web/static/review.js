@@ -533,7 +533,8 @@ function renderReviewSearch(payload, scope) {
     const analyses = item.analyses.filter(analysis => analysis.count);
     if (!analyses.length) return "";
     const contents = analyses.map(analysis => {
-      const path = `data-review-case="${escapeHtml(item.case)}" data-review-index="${analysis.index}"`;
+      const path = `data-review-case="${escapeHtml(item.case)}" data-review-index="${analysis.index}"
+        data-review-path="${escapeHtml(analysis.recorded_path || "")}"`;
       return `<div class="analysis-hit"><header><b>${escapeHtml(analysis.label)}</b>
         <button class="btn" ${path} data-review-grid>Open filtered grid</button></header>
         ${reviewSearchRows(analysis, term, path)}</div>`;
@@ -554,6 +555,7 @@ function reviewSearchRows(analysis, term, path, offset = 0) {
       <button type="button" class="btn" ${path} data-review-offset="${rows.length ? end : offset}" ${end < analysis.count ? "" : "disabled"}>${rows.length ? "Next" : "Show matches"}</button>
     </div>
     ${rows.map(row => `<button type="button" class="hit" ${path} data-review-row="${row.row_id}"
+      data-review-record="${escapeHtml(row.reference?.record || "")}" data-review-line="${row.reference?.line || ""}"
       title="${escapeHtml(row.file || "")}"><strong>Row ${row.row_id}</strong>
       ${(row.matches || []).map(match => `<span>${escapeHtml(match.column)} · ${markText(match.value, [term])}</span>`).join("")}
       ${row.file ? `<small>${escapeHtml(row.file)}</small>` : ""}</button>`).join("")}
@@ -573,7 +575,11 @@ async function pageReviewSearch(button, id, index, term) {
     const result = await api(`/api/cases/${id}/search?${params}`);
     if (!page.isConnected) return;
     const section = page.parentElement;
-    const path = `data-review-case="${escapeHtml(id)}" data-review-index="${index}"`;
+    if (button.dataset.reviewPath && result.analyses[0]?.recorded_path !== button.dataset.reviewPath) {
+      throw new Error("The original analysis changed. Refresh the search.");
+    }
+    const path = `data-review-case="${escapeHtml(id)}" data-review-index="${index}"
+      data-review-path="${escapeHtml(result.analyses[0]?.recorded_path || "")}"`;
     page.outerHTML = reviewSearchRows(result.analyses[0], term, path, offset);
     const buttons = section.querySelectorAll("button[data-review-offset]:not([disabled])");
     (previous ? buttons[0] : buttons[buttons.length - 1])?.focus();
@@ -842,8 +848,8 @@ const defaultQuickMarks = [
   { code: "L", label: "Low" }, { code: "FP", label: "False positive" },
 ];
 const markRequests = new Set();
-const ROW_MARK_HELP = "Click to cycle quick observation tags. Shift-click to toggle the bookmark.";
-const BOOKMARK_HELP = "Click to toggle the bookmark for this row.";
+const ROW_MARK_HELP = "Click to cycle quick observation tags. Alt-click to bookmark (Shift-click the same square also works). Ctrl-click toggles row selection; Shift-click another square selects a range.";
+const BOOKMARK_HELP = "Click to toggle the bookmark for this row. Ctrl-click toggles row selection; Shift-click another square selects a range.";
 const defaultTagColours = { row: "#ffeb8a", letter: "#252011" };
 
 function rowMarkLabel(id, quick, bookmark, quickTagCount) {
@@ -1094,7 +1100,10 @@ function paintTableGroups(body, group) {
   body.querySelectorAll(".table-review-group").forEach(row => row.remove());
   const columns = body.closest("table").tHead.rows[0].cells.length;
   const rows = [...body.rows].filter(row => row.cells.length === columns);
-  const value = (row, level) => row.cells[Number(group.levels[level])]?.textContent.trim() || "";
+  const value = (row, level) => {
+    const field = group.levels[level];
+    return row.dataset[field] ?? row.cells[Number(field)]?.textContent.trim() ?? "";
+  };
   const matches = rows.filter(row => group.path.every((key, level) => value(row, level) === key));
   const shown = new Set(matches);
   const field = group.levels[group.path.length];
@@ -1165,18 +1174,9 @@ document.addEventListener("DOMContentLoaded", () => {
       await pageReviewSearch(button, id, index, term);
       return;
     }
-    closeModals();
-    if (state.openCase?.id !== id && !await openCase(id, index)) return;
-    if (button.hasAttribute("data-review-row")) {
-      openSourceRow(index, Number(button.dataset.reviewRow));
-      return;
-    }
-    await selectReviewAnalysis(index);
-    showTab("analyses");
-    state.search = term;
-    $("search").value = term;
-    $("search-scope").value = "analysis";
-    loadRows(true);
+    await openSearchHit(id, button.dataset.reviewPath, index,
+      button.hasAttribute("data-review-row") ? Number(button.dataset.reviewRow) : null, [], term,
+      button.dataset.reviewRecord ? {record: button.dataset.reviewRecord, line: Number(button.dataset.reviewLine)} : null);
   });
   $("columns-hidden-only").onchange = updateColumnList;
   $("family-save").onclick = saveFamilyDisplay;
@@ -1247,13 +1247,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
   $("tree").addEventListener("contextmenu", event => {
-    const node = event.target.closest("[data-analysis], [data-group-key]");
+    const node = event.target.closest("[data-analysis], [data-group-key], [data-tree-match]");
     if (!node) return;
     event.preventDefault();
     treeMenuTarget = node;
     const button = $("tree-expose-sources");
     const key = treeSourceKey(node.dataset.analysis);
+    button.hidden = node.hasAttribute("data-tree-match");
     button.textContent = sourceTree.get(key)?.open ? "Hide source files" : "Show source files";
+    $("tree-encoding").hidden = !treeEncodingCandidates(node).length;
     $("tree-menu").hidden = false;
     placePopup($("tree-menu"), event.clientX, event.clientY);
   });
@@ -1267,6 +1269,12 @@ document.addEventListener("DOMContentLoaded", () => {
       renderTree();
     }
     treeMenuTarget = null;
+  };
+  $("tree-encoding").onclick = () => {
+    $("tree-menu").hidden = true;
+    const candidates = treeEncodingCandidates(treeMenuTarget);
+    treeMenuTarget = null;
+    openEncodingChooser(candidates);
   };
   document.addEventListener("click", event => {
     if (!event.target.closest("#tree-menu")) $("tree-menu").hidden = true;
@@ -1359,7 +1367,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const tables = {
     "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique" }],
     "imports-rows": [null, { 0: "Status", 1: "File", 2: "Reader", 3: "Reason" }],
-    "tracking-rows": [null, { 2: "Machine and source", 3: "Tags", 4: "Level, confidence and verdict" }],
+    "tracking-rows": [null, { 1: "Interest level", 3: "Information source", 4: "Impacted machine", tags: "Tags", confidence: "Confidence", verdict: "Verdict" }],
     "action-rows": [null, { 1: "Status", 2: "Priority", 3: "Owner" }],
     "indicator-rows": [null, { 0: "Type", 3: "Status" }],
     "entity-rows": [null, { 0: "Kind", 2: "Hostname" }],
