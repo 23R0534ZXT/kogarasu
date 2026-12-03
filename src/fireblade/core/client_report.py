@@ -1,15 +1,7 @@
-"""The report a client receives: everything the analyst recorded, in one document.
+"""Client-facing desktop export of recorded case scope, confirmed indicators and actions.
 
-Different from :mod:`fireblade.core.investigation_report`, which lists evidence rows for
-a technical reader. This one answers the questions a client asks: what was in scope,
-what was found, how bad it is, what we did about it, who owes the next action, and
-what happened to the evidence afterwards.
-
-It is assembled from data the case already holds — the workspace (client, machines,
-actions, indicators, destruction records), the findings of the Hayabusa analysis, the
-source fingerprints of each imported analysis. Nothing is invented: a section with no
-data says so rather than disappearing, because a report that silently omits the
-indicators looks like a report that found none.
+Optional Hayabusa volumes use per-source import metadata. The legacy findings, incidents
+and graph arguments remain accepted so existing callers can generate the same safe report.
 """
 
 from __future__ import annotations
@@ -28,14 +20,6 @@ from fireblade.core.paths import evidence_name
 from fireblade.core.pdf_export import html_to_pdf
 
 MAX_BYTES = 32 * 1024 * 1024
-
-LEVEL_LABELS = {
-    "critical": "Critique",
-    "high": "Élevé",
-    "medium": "Moyen",
-    "low": "Faible",
-    "informational": "Informationnel",
-}
 
 
 class _Parts(list):
@@ -68,15 +52,6 @@ def _date(value, fallback="—"):
     return parsed.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _window(group):
-    start, end = getattr(group, "start", None), getattr(group, "end", None)
-    if start is None:
-        return "date inconnue"
-    if end is None or end == start:
-        return _date(start.isoformat())
-    return _date(start.isoformat()) + " → " + _date(end.isoformat())
-
-
 def _table(rows, headers, widths=None):
     parts = ["<table><thead><tr>"]
     for index, label in enumerate(headers):
@@ -93,6 +68,11 @@ def _table(rows, headers, widths=None):
     return "".join(parts)
 
 
+def _imported_rows(info):
+    rows = info.get("rows")
+    return rows if type(rows) is int and rows >= 0 else "indisponible"
+
+
 def build(
     *,
     title,
@@ -103,6 +83,7 @@ def build(
     findings=(),
     incidents=(),
     graph_png=None,
+    include_detector_counts=False,
     coverage=None,
     destruction=(),
     analyst="",
@@ -114,16 +95,10 @@ def build(
     engagement = workspace.get("engagement") or {}
     escape = _escape
     parts = _Parts()
-    findings = list(findings)
-    incidents = list(incidents)
-    counts = {level: 0 for level in LEVEL_LABELS}
-    for group in findings:
-        counts[getattr(group, "level", "informational")] = (
-            counts.get(getattr(group, "level", "informational"), 0) + 1
-        )
+    documents = list(documents)
     actions = workspace.get("actions") or []
     open_actions = [item for item in actions if item.get("status") not in ("done", "cancelled")]
-    iocs = workspace.get("iocs") or []
+    iocs = [item for item in workspace.get("iocs") or [] if item.get("status") == "confirmed"]
     entities = workspace.get("entities") or []
 
     for part in [
@@ -141,10 +116,8 @@ def build(
         ".conf{color:#8b320c;font-weight:bold;font-size:9pt}",
         ".muted{color:#4f6074}.note{background:#fff3c4;padding:10px}",
         "table.kpi{width:100%;margin:12px 0;border-collapse:collapse}",
-        "table.kpi td{border:1px solid #ccd5df;padding:10px;text-align:center;width:16%;color:#182333}",
+        "table.kpi td{border:1px solid #ccd5df;padding:10px;text-align:center;width:33%;color:#182333}",
         "table.kpi b{font-size:18pt;color:#174b73}",
-        ".crit{color:#8b1c1c;font-weight:bold}.high{color:#8b320c;font-weight:bold}",
-        "img.graph{width:100%;height:auto;border:1px solid #ccd5df}",
         "@media print{body{margin:0;padding:0}h2{page-break-before:auto}}",
         "</style></head><body>",
         '<div class="cover"><p class="conf">CONFIDENTIEL — DIFFUSION RESTREINTE AU CLIENT</p>',
@@ -165,45 +138,10 @@ def build(
     # A table, not a flex row: the PDF is rendered by QTextDocument, which has no flexbox.
     parts.append(
         '<table class="kpi"><tr>'
-        + "".join(
-            f"<td><b>{counts[level]}</b><br>{_escape(label)}</td>"
-            for level, label in (
-                ("critical", "Critique"),
-                ("high", "Élevé"),
-                ("medium", "Moyen"),
-                ("low", "Faible"),
-            )
-        )
-        + f"<td><b>{len(open_actions)}</b><br>Action(s) ouverte(s)</td>"
-        + f"<td><b>{len(iocs)}</b><br>Indicateur(s)</td></tr></table>"
+        + f"<td><b>{len(documents)}</b><br>Analyses ouvertes</td>"
+        + f"<td><b>{len(iocs)}</b><br>Indicateurs confirmés</td>"
+        + f"<td><b>{len(open_actions)}</b><br>Action(s) ouverte(s)</td></tr></table>"
     )
-    total_hits = sum(getattr(group, "count", 0) for group in findings)
-    parts.append(
-        f"<p>{total_hits} alerte(s) regroupée(s) en {len(findings)} constat(s) sur "
-        f"{len(entities)} machine(s) et compte(s) déclaré(s), réparties sur {len(incidents)} "
-        f"fenêtre(s) temporelle(s).</p>"
-    )
-    worst = sorted(
-        findings, key=lambda item: (-getattr(item, "severity", 0), str(getattr(item, "start", "")))
-    )[:5]
-    if worst:
-        parts.append("<h3>Constats les plus graves</h3>")
-        parts.append(
-            _table(
-                [
-                    (
-                        LEVEL_LABELS.get(getattr(group, "level", ""), getattr(group, "level", "")),
-                        getattr(group, "title", ""),
-                        getattr(group, "host", ""),
-                        _window(group),
-                        getattr(group, "count", ""),
-                    )
-                    for group in worst
-                ],
-                ("Niveau", "Constat", "Hôte", "Fenêtre", "Alertes"),
-                ("12%", "40%", "18%", "22%", "8%"),
-            )
-        )
 
     parts.append("<h2>2. Périmètre et preuves</h2>")
     if engagement.get("notes") or engagement.get("contract") or engagement.get("lead"):
@@ -247,9 +185,9 @@ def build(
                     (
                         evidence_name(document.source_info.get("path", "")),
                         document.source_info.get("sha256", "indisponible"),
-                        document.source_info.get("rows", ""),
+                        _imported_rows(document.source_info),
                         # the analysis file's own name: its folder is the machine's, not the client's
-                        Path(str(document.path).replace("\\", "/")).name,
+                        evidence_name(document.path),
                     )
                     for document in documents
                 ],
@@ -258,7 +196,9 @@ def build(
             )
         )
     else:
-        parts.append('<p class="muted">Aucune analyse importée dans ce case.</p>')
+        parts.append(
+            '<p class="muted">Aucune analyse ouverte dans ce dossier au moment de la génération.</p>'
+        )
     if coverage is not None:
         issues = [
             item
@@ -268,6 +208,10 @@ def build(
         parts.append(
             "<h3>Couverture de la collecte</h3><p>" + escape(coverage.get("scope", "")) + "</p>"
         )
+        if coverage.get("created"):
+            parts.append(
+                '<p class="muted"><b>Date du contrôle</b> · ' + _date(coverage["created"]) + "</p>"
+            )
         if issues:
             parts.append(
                 _table(
@@ -280,85 +224,39 @@ def build(
             )
             if len(issues) > 50:
                 parts.append(
-                    '<p class="muted">Détail limité aux 50 premiers points ; le bilan JSON complet '
-                    "accompagne ce rapport.</p>"
+                    '<p class="muted">Seuls les 50 premiers écarts de couverture sont affichés.</p>'
                 )
         else:
+            parts.append('<p class="muted">Aucun écart de couverture signalé par ce contrôle.</p>')
+
+    if include_detector_counts:
+        parts.append("<h3>Détections automatiques non validées</h3>")
+        volumes = []
+        for document in documents:
+            info = document.source_info
+            # The same required source columns as the desktop Hayabusa panel.
+            if {"Timestamp", "RuleTitle", "Level"}.issubset(info.get("headers") or ()):
+                volumes.append(
+                    (
+                        evidence_name(info.get("path")),
+                        evidence_name(document.path),
+                        _imported_rows(info),
+                    )
+                )
+        if volumes:
+            parts.append(_table(volumes, ("Source", "Analyse", "Lignes à l’import")))
             parts.append(
-                '<p class="muted">Aucun écart de couverture signalé au moment de la génération.</p>'
+                '<p class="muted">Ces volumes correspondent aux lignes importées de chaque export '
+                "au format Hayabusa. Une même alerte peut figurer dans plusieurs exports. "
+                "La validation des alertes et de leur impact exige un examen des traces sources.</p>"
             )
-
-    parts.append("<h2>3. Chronologie des constats</h2>")
-    if incidents:
-        rows = []
-        for incident in incidents[:60]:
-            levels = sorted(
-                {LEVEL_LABELS.get(group.level, group.level) for group in incident.groups}
-            )
-            titles = " ; ".join(sorted({group.title for group in incident.groups})[:4])
-            rows.append((_window(incident), incident.hits, ", ".join(levels), titles))
-        parts.append(
-            _table(
-                rows, ("Fenêtre", "Alertes", "Niveaux", "Constats"), ("24%", "10%", "18%", "48%")
-            )
-        )
-        if len(incidents) > 60:
-            parts.append('<p class="muted">Chronologie limitée aux 60 premières fenêtres.</p>')
-    else:
-        parts.append(
-            '<p class="muted">Aucune fenêtre temporelle n\'a pu être construite à partir des constats.</p>'
-        )
-
-    parts.append("<h2>4. Constats détaillés</h2>")
-    if findings:
-        rows = [
-            (
-                LEVEL_LABELS.get(group.level, group.level),
-                group.title,
-                group.host,
-                ", ".join(group.event_ids),
-                group.count,
-                _window(group),
-                ", ".join(filter(None, [group.tactics, group.techniques])),
-            )
-            for group in sorted(findings, key=lambda item: (-item.severity, str(item.start)))[:300]
-        ]
-        parts.append(
-            _table(
-                rows,
-                ("Niveau", "Règle", "Hôte", "Événements", "Alertes", "Fenêtre", "MITRE"),
-                ("9%", "29%", "14%", "11%", "7%", "17%", "13%"),
-            )
-        )
-        if len(findings) > 300:
+        else:
             parts.append(
-                '<p class="muted">Tableau limité aux 300 constats les plus graves ; '
-                "le reste est conservé dans l'analyse.</p>"
+                '<p class="muted">Aucun export au format Hayabusa identifié parmi les analyses '
+                "ouvertes de ce dossier.</p>"
             )
-        parts.append(
-            '<p class="muted">Un constat est une règle déclenchée sur un hôte dans une fenêtre de temps ; '
-            "il ne constitue pas à lui seul une conclusion de compromission.</p>"
-        )
-    else:
-        parts.append('<p class="muted">Aucun constat Hayabusa n\'est présent dans ce case.</p>')
 
-    if graph_png:
-        parts.append("<h2>5. Graphe d'attaque</h2>")
-        parts.append(
-            '<p class="muted">Les hôtes, les techniques observées et les indicateurs suivis, '
-            "ordonnés selon la chaîne d'attaque ; les étiquettes sont celles posées par l'analyste.</p>"
-        )
-        parts.append(
-            '<img class="graph" alt="Graphe d\'attaque" width="960" src="data:image/png;base64,'
-            + escape(graph_png)
-            + '">'
-        )
-    else:
-        parts.append(
-            "<h2>5. Graphe d'attaque</h2><p class=\"muted\">Aucun graphe n'a été joint à ce rapport.</p>"
-        )
-
-    parts.append("<h2>6. Indicateurs suivis</h2>")
+    parts.append("<h2>3. Indicateurs confirmés</h2>")
     if iocs:
         parts.append(
             _table(
@@ -379,14 +277,14 @@ def build(
         )
         if len(iocs) > 500:
             parts.append(
-                '<p class="muted">Liste limitée à 500 indicateurs ; le suivi complet est joint en CSV.</p>'
+                '<p class="muted">Seuls les 500 premiers indicateurs confirmés sont affichés.</p>'
             )
     else:
         parts.append(
-            '<p class="muted">Aucun indicateur n\'est suivi dans ce case à la date du rapport.</p>'
+            '<p class="muted">Aucun indicateur confirmé dans ce dossier à la date du rapport.</p>'
         )
 
-    parts.append("<h2>7. Actions et suivi</h2>")
+    parts.append("<h2>4. Actions et suivi</h2>")
     if actions:
         order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
@@ -432,7 +330,7 @@ def build(
     else:
         parts.append('<p class="muted">Aucune action n\'est consignée dans ce case.</p>')
 
-    parts.append("<h2>8. Devenir des preuves</h2>")
+    parts.append("<h2>5. Devenir des preuves</h2>")
     if destruction:
         rows = [
             (
@@ -446,21 +344,17 @@ def build(
             for item in destruction
         ]
         parts.append(_table(rows, ("Méthode", "Date", "Opérateur", "Témoin", "Portée", "Statut")))
-        parts.append(
-            '<p class="muted">Les procès-verbaux de destruction signés accompagnent ce rapport.</p>'
-        )
     else:
         parts.append(
             '<p class="muted">Aucune destruction de preuve n\'a été enregistrée à la date du rapport.</p>'
         )
 
-    parts.append("<h2>9. Méthode et limites</h2>")
+    parts.append("<h2>6. Méthode et limites</h2>")
     parts.append(
-        "<p>Les constats proviennent des règles Hayabusa appliquées aux journaux collectés ; "
-        "les indicateurs ont été rapprochés hors ligne, sans requête réseau. Les empreintes "
-        "SHA-256 des sources ont été relevées à l'import. Ce rapport décrit les éléments "
-        "présents dans les analyses fournies : il ne prouve pas que la collecte était complète, "
-        "ni qu'aucune activité n'a échappé aux journaux disponibles.</p>"
+        "<p>Le périmètre de ce rapport couvre les analyses ouvertes et les décisions consignées "
+        "dans le dossier à la date indiquée. Les empreintes des sources sont celles relevées à "
+        "l’import. Une conclusion sur l’étendue ou l’impact d’un incident exige de vérifier les "
+        "traces d’origine et la couverture de la collecte.</p>"
     )
     parts.append(
         '<hr><p class="muted">Rapport généré par Fireblade le '
@@ -471,12 +365,12 @@ def build(
     )
     return dict(
         html="\n".join(parts),
-        findings=len(findings),
+        findings=0,  # No individual detector finding is exported.
         actions=len(actions),
         open_actions=len(open_actions),
         iocs=len(iocs),
         entities=len(entities),
-        counts=counts,
+        counts={},
     )
 
 

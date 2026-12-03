@@ -1023,7 +1023,7 @@ def create_app(
                 title=payload.get("title") or "",
                 description=payload.get("description") or "",
                 analyst=payload.get("analyst") or "",
-                include_findings=payload.get("findings", True) is not False,
+                include_findings=payload.get("findings") is True,
                 include_coverage=bool(payload.get("coverage")),
                 pdf=bool(payload.get("pdf")),
                 preview=bool(payload.get("preview")),

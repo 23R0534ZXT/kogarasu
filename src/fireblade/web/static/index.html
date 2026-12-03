@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="static/feature-directory.css">
 <link rel="stylesheet" href="static/graph-correlations.css">
 <link rel="stylesheet" href="static/analyst-graphs.css">
+<link rel="stylesheet" href="static/report-studio.css">
 <link rel="stylesheet" href="static/process-lineage.css">
 </head>
 <body>
@@ -2519,7 +2520,7 @@
         <div class="row"><label for="client-title">Title</label><input id="client-title" placeholder="Client report — case name"></div>
         <div class="row"><label for="client-analyst">Report author</label><input id="client-analyst" placeholder="Optional signing author"></div>
         <div class="row"><label>Contents</label>
-          <label><input type="checkbox" id="client-findings" checked> The grouped findings of the detection</label>
+          <label><input type="checkbox" id="client-findings"> Aggregate detection context (unvalidated, not individual alerts)</label>
           <label><input type="checkbox" id="client-coverage"> The last coverage check</label>
         </div>
         <div class="row"><label for="client-redactions">Text to mask</label>
@@ -2546,7 +2547,19 @@
 
 <div class="modal" id="report-drafts-modal">
   <div class="dialog report-drafts-dialog">
-    <h3>Client report drafts</h3>
+    <header class="draft-studio-heading">
+      <div><span class="draft-studio-context" id="draft-studio-case"></span>
+        <h3 id="draft-studio-title">Client report studio</h3>
+      </div>
+      <div class="draft-studio-state" id="draft-studio-state" role="status">Choose a draft</div>
+      <button type="button" class="draft-studio-close" id="draft-close" aria-label="Close report studio">×</button>
+    </header>
+    <nav class="draft-workflow" aria-label="Report workflow">
+      <button type="button" data-report-stage="1" aria-current="step" aria-label="1 Prepare"><b>1</b><span><strong>Prepare</strong><small>Case and scope</small></span></button>
+      <button type="button" data-report-stage="2" aria-label="2 Edit"><b>2</b><span><strong>Edit</strong><small>Draft and structure</small></span></button>
+      <button type="button" data-report-stage="3" aria-label="3 Review"><b>3</b><span><strong>Review</strong><small>Preview and masking</small></span></button>
+      <button type="button" data-report-stage="4" aria-label="4 Deliver"><b>4</b><span><strong>Deliver</strong><small>ODT, DOCX, PDF</small></span></button>
+    </nav>
     <div class="draft-document-bar">
       <label for="draft-title">Title</label>
       <input id="draft-title" maxlength="240" disabled>
@@ -2555,7 +2568,7 @@
       <button class="btn" type="button" id="draft-save" disabled>Save</button>
       <button class="btn" type="button" id="draft-preview" disabled>Preview</button>
       <button class="btn" type="button" id="draft-open-export" disabled>Export…</button>
-      <button class="btn" type="button" id="draft-close">Close</button>
+      <button class="btn" type="button" id="draft-review-toggle" aria-controls="draft-review-panel" aria-expanded="true">Review panel</button>
     </div>
     <div class="draft-workspace">
       <aside class="draft-navigation" id="draft-navigation" aria-label="Draft navigation">
@@ -2569,7 +2582,7 @@
       <div class="draft-editing-area">
         <div class="draft-section-bar" hidden id="draft-section-bar">
           <h4 id="draft-current-section">Full document</h4>
-          <button type="button" class="btn" id="draft-add-section">Add section…</button>
+          <div class="draft-section-actions"><button type="button" class="btn" id="draft-section-up" title="Move the selected section earlier" disabled>↑ Earlier</button><button type="button" class="btn" id="draft-section-down" title="Move the selected section later" disabled>↓ Later</button><button type="button" class="btn" id="draft-add-section">Add section…</button></div>
         </div>
         <fieldset id="draft-formatting" class="draft-editing-tools" aria-label="Document formatting" disabled>
           <div class="draft-tool-group" aria-label="History" role="group">
@@ -2600,7 +2613,7 @@
             <button type="button" class="btn" data-draft-command="insertOrderedList" aria-pressed="false">Numbering</button>
           </div>
           <div class="draft-tool-group" aria-label="Insert and find" role="group">
-            <button type="button" class="btn" id="draft-link">Link…</button>
+            <button type="button" class="btn" id="draft-page-break" title="Insert a page break at the cursor">Page break</button><button type="button" class="btn" id="draft-link">Link…</button>
             <button type="button" class="btn" id="draft-insert-table" aria-expanded="false" aria-controls="draft-table-insert">Table…</button>
             <button type="button" class="btn" id="draft-open-find" aria-expanded="false" aria-controls="draft-find" title="Find (Ctrl+F)">Find…</button>
             <button type="button" class="btn" id="draft-more" aria-expanded="false" aria-controls="draft-more-tools">More formatting</button>
@@ -2640,10 +2653,33 @@
           <span id="draft-find-status" role="status"></span>
         </form>
         <div class="draft-paper-stage">
-          <p id="draft-empty" class="note">Create a draft from the case or choose a saved draft.</p>
+          <div id="draft-empty" class="draft-studio-empty">
+            <div class="draft-empty-paper" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <h4>Start your client report</h4>
+            <p>Choose the case evidence and prepare a document, or reopen a saved draft from the library.</p>
+            <button class="btn draft-primary" type="button" id="draft-first-create">Prepare a report</button>
+          </div>
           <iframe id="draft-editor" title="Editable report document" sandbox="allow-same-origin" tabindex="0" hidden></iframe>
         </div>
       </div>
+      <aside class="draft-review-panel" id="draft-review-panel" aria-label="Report review">
+        <header><h4>Review &amp; handoff</h4><p id="draft-review-revision">No document selected</p></header>
+        <section class="draft-review-block">
+          <h4>Case snapshot</h4>
+          <p>Recorded when this draft was prepared.</p>
+          <div id="draft-review-metrics" class="draft-metrics"></div>
+        </section>
+        <section class="draft-review-block">
+          <h4>Document checks</h4>
+          <ul id="draft-review-checks" class="draft-checks"></ul>
+        </section>
+        <section class="draft-review-block draft-writer-card">
+          <div class="draft-writer-heading"><span aria-hidden="true" class="draft-writer-icon">ODT</span><div><strong>Document exchange</strong><small>Optional editable ODT copy</small></div></div>
+          <p>Create, format and revise directly in Kogarasu. Use an editable ODT copy only if you need to exchange a document.</p>
+          <button type="button" class="btn draft-primary" id="draft-writer-export" disabled>Export editable copy</button>
+          <button type="button" class="btn" id="draft-writer-import" disabled>Import revised ODT</button>
+        </section>
+      </aside>
     </div>
     <div class="draft-status-bar">
       <span id="draft-status" role="status"></span>
@@ -2657,47 +2693,99 @@
 </div>
 
 <div class="modal" id="draft-create-modal">
-  <div class="dialog" style="--dialog-width:540px">
-    <h3>New client report draft</h3>
+  <div class="dialog draft-wizard-dialog">
+    <header class="draft-dialog-heading"><div><h3>Prepare a client report</h3><p id="draft-create-case"></p></div><span id="draft-create-step-label" class="draft-stage-pill">Step 1 of 2</span></header>
     <form id="draft-create-form">
-      <div class="body">
-        <div class="row"><label for="draft-create-title">Title</label><input id="draft-create-title" maxlength="240" data-initial-focus></div>
-        <div class="row"><label for="draft-create-analyst">Report author</label><input id="draft-create-analyst" maxlength="240" placeholder="Optional signing author"></div>
-        <div class="row"><label for="draft-create-description">Description</label><textarea id="draft-create-description" rows="3" maxlength="4000"></textarea></div>
-        <div class="row"><label for="draft-create-language">Language</label><select id="draft-create-language"><option value="en">English</option><option value="fr">Français</option></select></div>
-        <div class="row"><label><input type="checkbox" id="draft-create-findings" checked> Include findings</label>
-          <label><input type="checkbox" id="draft-create-coverage"> Include coverage check</label></div>
+      <div class="draft-wizard-steps" aria-label="Report preparation steps">
+        <span id="draft-create-stage-1" aria-current="step"><b>1</b> Document settings</span>
+        <span id="draft-create-stage-2"><b>2</b> Review case data</span>
+      </div>
+      <div class="body draft-wizard-body">
+        <div id="draft-create-setup" class="draft-create-setup">
+          <section class="draft-wizard-fields">
+            <h4>Document information</h4>
+            <label for="draft-create-title">Report title</label>
+            <input id="draft-create-title" maxlength="240" placeholder="Client report — case name" data-initial-focus>
+            <div class="draft-field-pair"><label>Report author<input id="draft-create-analyst" maxlength="240" placeholder="Signing analyst"></label>
+              <label>Language<select id="draft-create-language"><option value="en">English</option><option value="fr">Français</option></select></label></div>
+            <label for="draft-create-description">Context or mission description</label>
+            <textarea id="draft-create-description" rows="5" maxlength="4000" placeholder="Describe the client request, investigation scope and collection context…"></textarea>
+          </section>
+          <section class="draft-scope-card">
+            <h4>Included sections</h4>
+            <p>The client report prioritizes analyst-reviewed evidence and recorded conclusions. Raw detections, unresolved observations and benign indicators stay in the investigation. Confirm and cite relevant observations in Actions &amp; tracking before preparing the report.</p>
+            <label class="draft-scope-option"><input type="checkbox" id="draft-create-findings"><span><strong>Detection context (optional)</strong><small>Include aggregate detector totals with an explicit unvalidated label, never individual alerts or automatic attack conclusions.</small></span></label>
+            <label class="draft-scope-option"><input type="checkbox" id="draft-create-coverage"><span><strong>Coverage check</strong><small>Include a summarized collection coverage assessment.</small></span></label>
+            <div class="draft-wizard-callout"><strong>Review before generating</strong><p>Check the selection rationale and actual client document. If information is missing, return to the case to review it, or complete the editable draft from your own analysis.</p></div>
+          </section>
+        </div>
+        <div id="draft-create-review" hidden>
+          <div id="draft-create-metrics" class="draft-metrics draft-wizard-metrics"></div>
+          <div id="draft-create-scope" class="draft-scope-review" aria-label="Report selection rationale"></div>
+          <div class="draft-wizard-preview-heading"><h4>Case report preview</h4><span id="draft-create-preview-title"></span></div>
+          <iframe id="draft-create-preview" sandbox title="Reviewed case report preview"></iframe>
+        </div>
         <p id="draft-create-status" class="note" role="status"></p>
       </div>
-      <div class="foot">
-        <button type="submit" class="btn" id="draft-create-submit">Create draft</button>
+      <div class="foot draft-wizard-footer">
         <button type="button" class="btn" id="draft-create-close">Cancel</button>
+        <button type="button" class="btn" id="draft-create-back" hidden>Back to settings</button>
+        <button type="button" class="btn draft-primary" id="draft-create-next">Review case data</button>
+        <button type="submit" class="btn draft-primary" id="draft-create-submit" hidden>Create draft</button>
       </div>
     </form>
   </div>
 </div>
 
 <div class="modal" id="draft-export-modal">
-  <div class="dialog" style="--dialog-width:760px">
-    <h3>Preview and export draft</h3>
-    <div class="body">
-      <div class="row"><label for="draft-redactions">Text to mask</label>
-        <textarea id="draft-redactions" rows="2" maxlength="24000" spellcheck="false"></textarea></div>
-      <div class="note">Enter one value per line. Use <code>value =&gt; alias</code> to replace it with a pseudonym.</div>
-      <div class="export-template" id="draft-template" data-export-template="report" data-extension=".docx" role="group" aria-label="Draft export template">
-        <span>Word template (.docx)</span>
+  <div class="dialog draft-delivery-dialog">
+    <header class="draft-dialog-heading"><div><h3>Review and deliver</h3><p id="draft-delivery-revision"></p></div><span class="draft-stage-pill">Saved revision</span></header>
+    <div class="body draft-delivery-body">
+      <section class="draft-delivery-preview" aria-label="Document preview">
+        <div class="draft-delivery-section-heading"><h4>Client preview</h4><button type="button" class="btn" id="draft-export-preview">Refresh preview</button></div>
+        <p class="note" id="draft-preview-empty">Preview the saved draft before exporting it.</p>
+        <iframe id="draft-preview-frame" sandbox title="Saved draft preview" hidden></iframe>
+      </section>
+      <aside class="draft-delivery-options">
+        <section class="draft-delivery-section">
+          <h4>Privacy and template</h4>
+          <label for="draft-redactions">Text to mask</label>
+          <textarea id="draft-redactions" rows="3" maxlength="24000" spellcheck="false" placeholder="One value per line"></textarea>
+          <div class="note">Use <code>value =&gt; alias</code> to replace text with a pseudonym. Review the masked preview before export.</div>
+          <div class="export-template" id="draft-template" data-export-template="report" data-extension=".docx" role="group" aria-label="Draft export template"><span>Word template (.docx)</span></div>
+          <div class="note">The selected template applies to ODT, DOCX and PDF. HTML uses the browser layout.</div>
+        </section>
+        <section class="draft-delivery-section">
+          <h4>Choose an output</h4>
+          <label class="draft-review-confirm"><input type="checkbox" id="draft-review-confirm" disabled><span>I reviewed the findings, source references, limitations and privacy of this preview.</span></label>
+          <p class="note">Review the document before delivery. Continue editing the saved draft directly in Kogarasu.</p>
+          <button type="button" class="draft-output-card" data-draft-export="odt" aria-label="Export ODT"><span class="draft-format-icon writer">ODT</span><span><strong>OpenDocument</strong><small>ODT · Editable document copy</small></span><b>↓</b></button>
+          <button type="button" class="draft-output-card" data-draft-export="docx" aria-label="Export Word"><span class="draft-format-icon word">D</span><span><strong>Word document</strong><small>DOCX · Editable document copy</small></span><b>↓</b></button>
+          <button type="button" class="draft-output-card" data-draft-export="pdf" aria-label="Export PDF"><span class="draft-format-icon pdf">PDF</span><span><strong>PDF document</strong><small>Fixed page layout for delivery</small></span><b>↓</b></button>
+          <button type="button" class="draft-output-card" data-draft-export="html" aria-label="Export HTML"><span class="draft-format-icon html">&lt;/&gt;</span><span><strong>HTML document</strong><small>Browser-readable report</small></span><b>↓</b></button>
+          <div id="draft-export-result" class="draft-delivery-result" role="status"></div>
+        </section>
+      </aside>
+    </div>
+    <div class="foot"><button type="button" class="btn" id="draft-export-close">Back to editor</button></div>
+  </div>
+</div>
+
+<div class="modal" id="draft-writer-import-modal">
+  <div class="dialog draft-import-writer-dialog" style="--dialog-width:580px">
+    <header class="draft-dialog-heading"><div><h3>Import an ODT revision</h3><p id="draft-writer-source"></p></div><span class="draft-stage-pill">New draft</span></header>
+    <form id="draft-writer-form">
+      <div class="body draft-writer-import-body">
+        <p>The imported text, headings, lists and tables become a new editable draft. Your existing draft is retained.</p>
+        <label for="draft-writer-file">OpenDocument (.odt)</label>
+        <input type="file" id="draft-writer-file" accept=".odt,application/vnd.oasis.opendocument.text" required>
+        <label for="draft-writer-title">New draft title</label>
+        <input id="draft-writer-title" maxlength="240" placeholder="Optional title for the revised draft">
+        <p class="note">Keep your original ODT file for its complete office layout, images and other document-specific elements.</p>
+        <p id="draft-writer-status" role="status"></p>
       </div>
-      <div class="note">Word and PDF use the selected template. Preview and HTML use the browser layout.</div>
-      <iframe id="draft-preview-frame" sandbox title="Saved draft preview" hidden></iframe>
-      <div id="draft-export-result" class="note" role="status"></div>
-    </div>
-    <div class="foot">
-      <button type="button" class="btn" id="draft-export-preview">Preview</button>
-      <button type="button" class="btn" data-draft-export="html">Export HTML</button>
-      <button type="button" class="btn" data-draft-export="docx">Export Word</button>
-      <button type="button" class="btn" data-draft-export="pdf">Export PDF</button>
-      <button type="button" class="btn" id="draft-export-close">Close</button>
-    </div>
+      <div class="foot"><button type="button" class="btn" id="draft-writer-close">Cancel</button><button type="submit" class="btn draft-primary" id="draft-writer-submit">Import as new draft</button></div>
+    </form>
   </div>
 </div>
 
@@ -2846,6 +2934,7 @@
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>
 <script src="static/report-drafts.js"></script>
+<script src="static/report-studio.js"></script>
 <script src="static/disk-explorer.js"></script>
 <script src="static/review.js"></script>
 </body>

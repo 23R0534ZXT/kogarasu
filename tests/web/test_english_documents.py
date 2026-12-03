@@ -63,7 +63,12 @@ def _client_document():
         end=when("2026-11-01T12:30:00+00:00"),
     )
     analysis = _group(
-        source_info={"path": r"C:\evidence\Security.evtx", "sha256": "ab" * 32, "rows": 1200},
+        source_info={
+            "path": r"C:\evidence\Security.evtx",
+            "sha256": "ab" * 32,
+            "rows": 1200,
+            "headers": ["RuleTitle", "Level", "Timestamp", "Computer"],
+        },
         path="/case/analysis.timeline",
     )
     workspace = dict(
@@ -134,6 +139,7 @@ def _client_document():
         documents=[analysis],
         findings=[high, critical],
         incidents=[incident],
+        include_detector_counts=True,
         destruction=workspace["destruction"],
         coverage={
             "scope": "Open analyses",
@@ -157,7 +163,9 @@ def test_a_full_client_report_has_no_sentence_left_in_french():
     left = [text for text in _nodes(translated) if FRENCH.search(text)]
     assert not left, left
     assert "CONFIDENTIAL — RESTRICTED TO THE CLIENT" in translated
-    assert "Critical, High" in translated, "levels joined in one cell are each translated"
+    assert "Unvalidated automated detections" in translated and "Security.evtx" in translated
+    assert "Suspicious service" not in translated and "Credential dumping" not in translated
+    assert "T1543" not in translated and "T1003" not in translated
 
 
 def test_the_destruction_certificate_has_no_sentence_left_in_french(tmp_path):

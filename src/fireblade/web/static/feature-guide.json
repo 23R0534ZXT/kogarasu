@@ -539,12 +539,18 @@
       "name": "Client report drafts",
       "workspace": "Reports & exports",
       "where": "Case menu › Client report drafts",
-      "description": "Prepare and revise a client report with evidence references before exporting a shareable document.",
+      "description": "Write a cited client report in Kogarasu. Reorder sections, insert page breaks, edit tables, preview masking and deliver PDF, HTML or DOCX. Exchange editable ODT copies as separate drafts.",
       "aliases": [
         "rapport client",
         "brouillon",
         "client document",
-        "DOCX"
+        "DOCX",
+        "report studio",
+        "report editor",
+        "OpenDocument",
+        "editable ODT",
+        "éditeur de rapport",
+        "révision ODT"
       ]
     },
     {

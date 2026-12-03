@@ -28,6 +28,7 @@ from contextlib import closing, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, time
 from functools import lru_cache, wraps
+from itertools import chain
 from pathlib import Path
 
 import duckdb
@@ -3483,6 +3484,13 @@ class Library:
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
+    def _reviewed_client_preview(self, identifier, token):
+        with self._lock:
+            saved = self._client_previews.get(token) if isinstance(token, str) else None
+            if saved is not None and saved[0] == identifier and saved[1] > clock.monotonic():
+                return saved[2]
+        raise ServiceError("This report preview expired. Generate it again before exporting.")
+
     @_case_operation
     def client_report(
         self,
@@ -3490,7 +3498,7 @@ class Library:
         title: str = "",
         description: str = "",
         analyst: str = "",
-        include_findings: bool = True,
+        include_findings: bool = False,
         include_coverage: bool = False,
         pdf: bool = False,
         progress=None,
@@ -3504,21 +3512,15 @@ class Library:
     ) -> dict:
         """Build or export a reviewed client report from the case's recorded evidence."""
         from fireblade.core import case_workspace
-        from fireblade.web import case_information, client_documents, tracking
+        from fireblade.web import case_information, client_documents, client_report_scope, tracking
         from fireblade.web.export_templates import selected
         from fireblade.web.report_redaction import redact
 
         output_format = format or ("pdf" if pdf else "html")
-        if output_format not in ("html", "pdf", "docx"):
-            raise ValueError("Choose HTML, PDF or Word for the report.")
+        if output_format not in ("html", "pdf", "docx", "odt"):
+            raise ValueError("Choose HTML, PDF, DOCX or ODT for the report.")
         if preview_token:
-            with self._lock:
-                saved = self._client_previews.get(preview_token)
-            if saved is None or saved[0] != identifier or saved[1] < clock.monotonic():
-                raise ServiceError(
-                    "This report preview expired. Generate it again before exporting."
-                )
-            _, _, document = saved
+            document = self._reviewed_client_preview(identifier, preview_token)
             if template_token and template_token != document["template_token"]:
                 raise ServiceError("The template selection changed. Generate the preview again.")
             return self._write_client_report(identifier, document, output_format)
@@ -3533,10 +3535,27 @@ class Library:
         prefix = "Rapport d’investigation" if language == "fr" else "Investigation report"
         clean = (title or "").strip() or f"{prefix} — {data.get('name') or identifier[:8]}"
         workspace = case_workspace.load(folder)
-        snapshots = self._snapshots(identifier)
-        findings, incidents = ([], [])
-        if include_findings:
-            findings, incidents = self.findings(identifier)
+        analyses = self._analyses(data)
+        tracking.restore_observation_rows(folder, workspace)
+        events = workspace.get("evidence_events", [])
+        detector_sources = set()
+        if any(event.get("verdict") == "confirmed" for event in events):
+            detector_sources = client_report_scope.detector_records(
+                folder, chain(analyses, self._analyses(data, closed=True))
+            )
+        findings = self.findings(identifier)[0] if include_findings else None
+        information = case_information.details(self, identifier)
+        selection = client_report_scope.select(
+            workspace,
+            events,
+            chain(tracking.inventory(folder), workspace.get("disk_files", [])),
+            documents=[entry for entry in analyses if entry["found"]],
+            detector_sources=detector_sources,
+            findings=findings,
+            archives=information["archives"],
+            language=language,
+        )
+        scope = selection["scope"]
         coverage = None
         if include_coverage:
             try:
@@ -3546,23 +3565,19 @@ class Library:
                 if language == "en":
                     coverage = english.data(coverage)
             except (OSError, ValueError, ServiceError):
-                coverage = None
-        markup = client_documents.report(
+                coverage = {"available": False}
+        markup = client_documents.render_client_report(
             data.get("name") or identifier[:8],
             workspace,
-            tracking.selected_events(workspace),
-            [*tracking.inventory(folder), *workspace.get("disk_files", [])],
+            selection,
             language=language,
             title=clean,
             description=description,
-            documents=snapshots,
-            findings=findings,
-            incidents=incidents,
             coverage=coverage,
             analyst=analyst,
             anonymous=bool(redactions),
             display_timezone=data.get("display_timezone", "UTC"),
-            case_information=case_information.details(self, identifier),
+            case_information=information,
         )
         markup, safe_title, replacements = redact(
             markup,
@@ -3572,10 +3587,11 @@ class Library:
         result = {
             "html": markup,
             "title": safe_title,
-            "findings": len(findings),
-            "analyses": len(snapshots),
-            "actions": len(workspace.get("actions") or []),
-            "indicators": len(workspace.get("iocs") or []),
+            "scope": scope,
+            "findings": scope["detector_groups"] or 0,
+            "analyses": scope["analyses"],
+            "actions": scope["actions_included"],
+            "indicators": scope["indicators_included"],
             "replacements": replacements,
             "template_token": template_token,
         }
@@ -3613,13 +3629,23 @@ class Library:
         elif output_format == "pdf":
             target = target.with_suffix(".pdf")
             client_documents.pdf(document["html"], document["title"], target, template=template)
+        elif output_format == "odt":
+            target = target.with_suffix(".odt")
+            client_documents.odt(document["html"], document["title"], target, template=template)
         return {
             "name": target.name,
             "path": str(target),
             **{
                 key: document[key]
-                for key in ("findings", "analyses", "actions", "indicators", "replacements")
+                for key in (
+                    "findings",
+                    "analyses",
+                    "actions",
+                    "indicators",
+                    "replacements",
+                )
             },
+            **({"scope": document["scope"]} if "scope" in document else {}),
             "url": f"/api/cases/{identifier}/reports/{target.name}",
         }
 
@@ -6924,7 +6950,7 @@ class Library:
                     payload.get("title") or "",
                     payload.get("description") or "",
                     analyst=payload.get("analyst") or "",
-                    include_findings=payload.get("findings", True) is not False,
+                    include_findings=payload.get("findings") is True,
                     include_coverage=bool(payload.get("coverage")),
                     pdf=bool(payload.get("pdf")),
                     progress=note,

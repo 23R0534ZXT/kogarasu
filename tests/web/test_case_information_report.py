@@ -51,7 +51,8 @@ def test_archive_manifest_and_analyst_are_consistent_in_both_languages_and_maske
         parsed = html.document_fromstring(markup)
         assert not parsed.xpath("//img")
         assert "/private/" not in markup
-        assert "sample.zip!/capture/log.csv" in parsed.text_content()
+        assert "sample.zip!/capture/log.csv" not in parsed.text_content()
+        assert ("2 entries" if language == "en" else "2 entrées") in parsed.text_content()
         assert "North <Site>" in parsed.text_content()
         for name in ("Case Analyst A", "Report Author B"):
             assert parsed.xpath("//td[text()=$name]", name=name)

@@ -37,6 +37,7 @@ function draftStatus(message, failed = false) {
   const box = $("draft-status");
   box.textContent = message;
   box.classList.toggle("err", failed);
+  reportStudio.sync();
 }
 
 function showDraftControls(workspace) {
@@ -57,6 +58,8 @@ function showDraftControls(workspace) {
     setDraftPanel("draft-table-insert", "draft-insert-table", false);
   }
   if (!open) $("draft-word-count").textContent = "";
+  updateDraftSectionControls(workspace);
+  reportStudio.sync(workspace);
 }
 
 function showDraftNavigation(open) {
@@ -76,7 +79,11 @@ function renderDraftList(workspace) {
   for (const draft of workspace.drafts) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = draft.title;
+    const label=document.createElement("span");label.className="draft-card-title";label.textContent=draft.title;
+    const meta=document.createElement("span");meta.className="draft-card-meta";
+    meta.textContent=`Revision ${draft.revision} · ${draft.language==="fr"?"FR":"EN"}`;
+    button.append(label,meta);
+    button.setAttribute("aria-label",draft.title);
     button.title = draft.title;
     button.dataset.draft = draft.id;
     if (draft.id === workspace.current?.id) button.setAttribute("aria-current", "true");
@@ -114,6 +121,7 @@ async function openReportDrafts() {
   setDraftPanel("draft-find", "draft-open-find", false);
   setDraftPanel("draft-table-insert", "draft-insert-table", false);
   showDraftNavigation(true);
+  reportStudio.reset(workspace);
   renderDraftList(workspace);
   showDraftControls(workspace);
   draftStatus("Loading drafts…");
@@ -156,7 +164,7 @@ function mountReportDraft(workspace, draft) {
   clearTimeout(workspace.timer);
   clearTimeout(workspace.outlineTimer);
   Object.assign(workspace, {
-    current: draft, ready: false, dirty: false, conflict: false, selection: null, countVersion: null, titleBeforeEdit: draft.title,
+    current: draft, ready: false, dirty: false, conflict: false, reviewed: "", confirmedPreview: "", selection: null, countVersion: null, titleBeforeEdit: draft.title,
   });
   $("draft-title").value = draft.title;
   $("draft-title").removeAttribute("aria-invalid");
@@ -231,6 +239,7 @@ function openDraftCreation() {
     $("draft-create-coverage").checked = options.coverage;
   }
   $("draft-create-status").textContent = "";
+  reportStudio.beginCreation();
   $("draft-create-modal").classList.add("show");
 }
 
@@ -238,6 +247,8 @@ async function createReportDraft(event) {
   event.preventDefault();
   const workspace = reportDraftWorkspace;
   if (!workspace || workspace.switching) return;
+  const previewToken=reportStudio.token(workspace);
+  if(!previewToken){await reportStudio.reviewCaseData();return;}
   workspace.switching = true;
   showDraftControls(workspace);
   const button = $("draft-create-submit");
@@ -249,17 +260,11 @@ async function createReportDraft(event) {
       return;
     }
     status.textContent = "Building the draft from this case…";
-    const draft = await apiPost(draftPath(workspace), {
-      title: $("draft-create-title").value.trim(),
-      analyst: $("draft-create-analyst").value.trim(),
-      description: $("draft-create-description").value,
-      language: $("draft-create-language").value,
-      findings: $("draft-create-findings").checked,
-      coverage: $("draft-create-coverage").checked,
-    });
+    const draft = await apiPost(draftPath(workspace), { preview_token:previewToken });
     if (!draftActive(workspace)) return;
     $("draft-create-modal").classList.remove("show");
     mountReportDraft(workspace, draft);
+    reportStudio.stage(2);
   } catch (error) {
     if (draftActive(workspace)) status.textContent = error.message;
   } finally {
@@ -329,7 +334,7 @@ async function saveReportDraft(workspace = reportDraftWorkspace) {
         return false;
       }
       if (!response.ok) throw new Error(result.detail || response.statusText);
-      workspace.current = result;
+      workspace.current = { ...previous, ...result, body };
       workspace.dirty = workspace.version !== version;
       if (!workspace.dirty) $("draft-title").value = result.title;
       rememberReportDraft(workspace, result);
@@ -466,6 +471,55 @@ function focusDraftSection(heading = null) {
   refreshDraftOutline();
 }
 
+function draftSectionStructure(workspace) {
+  const doc=draftDocument(),heading=workspace?.heading;
+  if(!workspace?.ready||workspace.switching||!heading||heading.parentElement!==doc?.body||!/^h[2-6]$/.test(heading.localName))return null;
+  const nodes=[...workspace.before.childNodes,...doc.body.childNodes,...workspace.after.childNodes];
+  const start=nodes.indexOf(heading),level=Number(heading.localName[1]);
+  if(start<0)return null;
+  const boundary=node=>node.nodeType===Node.ELEMENT_NODE&&node.matches(DRAFT_HEADINGS)&&Number(node.localName[1])<=level;
+  let previous=start-1;
+  while(previous>=0&&!boundary(nodes[previous]))previous--;
+  let next=start+1;
+  while(next<nodes.length&&!boundary(nodes[next]))next++;
+  let afterNext=next+1;
+  while(afterNext<nodes.length&&!boundary(nodes[afterNext]))afterNext++;
+  return {
+    heading, block:nodes.slice(start,next),
+    earlier:previous>=0&&nodes[previous].localName===heading.localName?nodes[previous]:null,
+    later:next<nodes.length&&nodes[next].localName===heading.localName,
+    afterLater: nodes[afterNext]||null
+  };
+}
+
+function updateDraftSectionControls(workspace=reportDraftWorkspace) {
+  const shape=draftSectionStructure(workspace);
+  $("draft-section-up").disabled=!shape?.earlier;
+  $("draft-section-down").disabled=!shape?.later;
+}
+
+function moveDraftSection(direction) {
+  const workspace=reportDraftWorkspace,shape=draftSectionStructure(workspace);
+  if(!shape||(direction<0?!shape.earlier:!shape.later))return;
+  const doc=draftDocument();
+  focusDraftSection();
+  const block=doc.createDocumentFragment();
+  block.append(...shape.block);
+  doc.body.insertBefore(block,direction<0?shape.earlier:shape.afterLater);
+  noteDraftChange(workspace);
+  focusDraftSection(shape.heading);
+}
+
+function insertDraftPageBreak() {
+  const workspace=reportDraftWorkspace,doc=focusDraftSelection(workspace);
+  if(!doc?.body)return;
+  if(selectionElement(doc.getSelection())?.closest("table")){
+    draftStatus("Insert a page break between paragraphs, outside the table.",true);
+    return;
+  }
+  runDraftCommand("insertHTML",'<div class="page-break"></div><p><br></p>');
+}
+
 function refreshDraftOutline() {
   const workspace = reportDraftWorkspace, doc = draftDocument();
   if (!workspace?.ready || !doc?.body) return;
@@ -493,6 +547,8 @@ function refreshDraftOutline() {
     buttons.push(message);
   }
   outline.replaceChildren(...buttons);
+  updateDraftSectionControls(workspace);
+  reportStudio.sync(workspace);
   $("draft-current-section").textContent = workspace.heading?.textContent.trim() || "Full document";
   $("draft-find").querySelector("label").textContent = workspace.heading ? "Find in section" : "Find in draft";
   $("draft-full-document").setAttribute("aria-pressed", String(!workspace.heading));
@@ -710,7 +766,13 @@ function clearDraftPreview() {
   frame.hidden = true;
   frame.removeAttribute("srcdoc");
   $("draft-export-result").replaceChildren();
-  if (reportDraftWorkspace) reportDraftWorkspace.reviewed = "";
+  if (reportDraftWorkspace) {
+    reportDraftWorkspace.reviewed = "";
+    reportDraftWorkspace.confirmedPreview = "";
+  }
+  $("draft-review-confirm").checked=false;
+  $("draft-review-confirm").disabled=true;
+  reportStudio.previewState(false);
 }
 
 async function openDraftExport(showPreview = false) {
@@ -723,13 +785,16 @@ async function openDraftExport(showPreview = false) {
   $("draft-redactions").value = workspace.redactions || "";
   setDraftExportBusy(false);
   $("draft-export-modal").classList.add("show");
-  if (showPreview) await exportReportDraft("html", true);
+  reportStudio.stage(showPreview?3:4);
+  reportStudio.delivery(workspace);
+  await exportReportDraft("html", true);
 }
 
 function closeDraftExport() {
   draftExportGeneration++;
   if (reportDraftWorkspace) reportDraftWorkspace.exporting = null;
   $("draft-export-modal").classList.remove("show");
+  reportStudio.stage(2);
 }
 
 function setDraftExportBusy(busy) {
@@ -786,12 +851,16 @@ async function exportReportDraft(format, preview = false) {
     if (!currentTemplate || JSON.stringify(current) !== fingerprint) return;
     if (previewOnly) {
       workspace.reviewed = fingerprint;
+      $("draft-review-confirm").disabled=false;
+      $("draft-review-confirm").checked=workspace.confirmedPreview===fingerprint;
       const frame = $("draft-preview-frame");
       frame.srcdoc = result.html;
       frame.hidden = false;
+      reportStudio.previewState(true);
       draftExportStatus(redactions.length ? "Review the masked preview, then export." : "Preview ready.");
     } else {
-      draftExportStatus("Draft exported.", result.url, `Open ${result.name}`);
+      const message=format==="odt"?"Editable ODT copy ready. You can import a revised document as a separate draft, or continue editing here.":"Draft exported.";
+      draftExportStatus(message, result.url, `Download ${result.name}`);
     }
   } catch (error) {
     if (currentView()) draftExportStatus(error.message);
@@ -809,7 +878,8 @@ function handleDraftShortcut(event) {
     event.stopPropagation();
     if ($("ask-modal").classList.contains("show")) { answerAsk(null); return; }
     if ($("draft-export-modal").classList.contains("show")) { closeDraftExport(); return; }
-    if ($("draft-create-modal").classList.contains("show")) { $("draft-create-modal").classList.remove("show"); return; }
+    if ($("draft-writer-import-modal").classList.contains("show")) { reportStudio.closeWriterImport(); return; }
+    if ($("draft-create-modal").classList.contains("show")) { reportStudio.cancelCreation(); return; }
     if (!$("draft-find").hidden) { setDraftPanel("draft-find", "draft-open-find", false); return; }
     if (!$("draft-table-insert").hidden) { setDraftPanel("draft-table-insert", "draft-insert-table", false); return; }
     closeReportDrafts();
@@ -818,7 +888,7 @@ function handleDraftShortcut(event) {
     event.stopPropagation();
     saveReportDraft();
   } else if ((event.ctrlKey || event.metaKey) && key === "f" &&
-             reportDraftWorkspace?.ready && !document.querySelector("#draft-create-modal.show,#draft-export-modal.show,#ask-modal.show")) {
+             reportDraftWorkspace?.ready && !document.querySelector("#draft-create-modal.show,#draft-export-modal.show,#draft-writer-import-modal.show,#ask-modal.show")) {
     event.preventDefault();
     event.stopPropagation();
     showDraftFind();
@@ -863,12 +933,15 @@ function wireReportDrafts() {
   });
   $("draft-full-document").addEventListener("click", () => focusDraftSection());
   $("draft-add-section").addEventListener("click", addDraftSection);
+  $("draft-section-up").addEventListener("click",()=>moveDraftSection(-1));
+  $("draft-section-down").addEventListener("click",()=>moveDraftSection(1));
+  $("draft-page-break").addEventListener("click",insertDraftPageBreak);
   $("draft-navigation-toggle").addEventListener("click", () =>
     showDraftNavigation(!$("draft-navigation").classList.contains("expanded")));
   $("draft-section-search").addEventListener("input", refreshDraftOutline);
   $("draft-more").addEventListener("click", () =>
     setDraftPanel("draft-more-tools", "draft-more", $("draft-more-tools").hidden));
-  $("draft-create-close").addEventListener("click", () => $("draft-create-modal").classList.remove("show"));
+  reportStudio.wire();
   $("draft-create-form").addEventListener("submit", createReportDraft);
   $("draft-list").addEventListener("click", event => {
     const id = event.target.closest("[data-draft]")?.dataset.draft;
@@ -904,6 +977,12 @@ function wireReportDrafts() {
   $("draft-open-export").addEventListener("click", () => openDraftExport());
   $("draft-export-close").addEventListener("click", closeDraftExport);
   $("draft-export-preview").addEventListener("click", () => exportReportDraft("html", true));
+  $("draft-review-confirm").addEventListener("change",()=>{
+    const workspace=reportDraftWorkspace;
+    if(!workspace?.reviewed)return;
+    workspace.confirmedPreview=$("draft-review-confirm").checked?workspace.reviewed:"";
+    reportStudio.sync(workspace);
+  });
   $("draft-redactions").addEventListener("input", () => {
     if (reportDraftWorkspace) reportDraftWorkspace.redactions = $("draft-redactions").value;
     clearDraftPreview();

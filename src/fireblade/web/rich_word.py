@@ -13,7 +13,7 @@ from docx.shared import Mm, Pt, RGBColor
 from lxml import html
 
 from fireblade.web.report_master import _COVER_ROLES, _report_roles
-from fireblade.web.word_templates import WordLayout, clean
+from fireblade.web.word_templates import WordLayout, apply_column_widths, clean
 
 _BLOCK = frozenset(
     "p div section article h1 h2 h3 h4 h5 h6 blockquote pre ul ol li table hr".split()
@@ -206,13 +206,14 @@ def _number(value, default=1, maximum=63):
 
 
 class _Writer:
-    def __init__(self, doc, model, headings, details, *, anonymous):
+    def __init__(self, doc, model, headings, details, *, anonymous, writer_outline):
         self.doc = doc
         self.model = model
         self.headings = headings
         self.details = details
         self.details_used = set()
         self.anonymous = anonymous
+        self.writer_outline = writer_outline
         self.active = None
         self.cover = None
         self.paged = False
@@ -294,6 +295,10 @@ class _Writer:
         self.paged = False
         if (align := _ALIGN.get(css.get("text-align"))) is not None:
             paragraph.alignment = align
+        if self.writer_outline and kind in ("h1", *_HEADINGS):
+            outline = OxmlElement("w:outlineLvl")
+            outline.set(qn("w:val"), str(int(kind[1]) - 1))
+            paragraph._p.get_or_add_pPr().append(outline)
         if (margin := _points(css.get("margin-left"), 11)) is not None:
             paragraph.paragraph_format.left_indent = Pt(margin)
         if number is not None:
@@ -305,8 +310,57 @@ class _Writer:
         self._inline(paragraph, node, css, pattern)
         return paragraph
 
-    def _list(self, container, node, css, depth=0):
+    def _writer_numbering(self, node):
+        from docx.opc.constants import CONTENT_TYPE as CT
+        from docx.parts.numbering import NumberingPart
+
+        try:
+            part = self.doc.part.part_related_by(RT.NUMBERING)
+        except KeyError:
+            package = self.doc.part.package
+            part = NumberingPart(
+                package.next_partname("/word/numbering%d.xml"),
+                CT.WML_NUMBERING,
+                OxmlElement("w:numbering"),
+                package,
+            )
+            self.doc.part.relate_to(part, RT.NUMBERING)
+        root = part.element
+        identifier = max(map(int, root.xpath("./w:abstractNum/@w:abstractNumId")), default=-1) + 1
+        abstract = OxmlElement("w:abstractNum")
+        abstract.set(qn("w:abstractNumId"), str(identifier))
+
+        def property(element, tag, value):
+            prop = OxmlElement("w:" + tag)
+            prop.set(qn("w:val"), str(value))
+            element.append(prop)
+
+        property(abstract, "multiLevelType", "multilevel")
+        levels = [node]
+        depth = 0
+        formats = []
+        while levels:
+            if depth >= 9:
+                raise ValueError("ODT exchange supports up to nine nested list levels.")
+            sample = levels[0]
+            fmt = sample.tag
+            formats.append(fmt)
+            level = OxmlElement("w:lvl")
+            level.set(qn("w:ilvl"), str(depth))
+            property(level, "start", _number(sample.get("start"), maximum=9999))
+            property(level, "numFmt", "decimal" if fmt == "ol" else "bullet")
+            property(level, "lvlText", f"%{depth + 1}." if fmt == "ol" else "•")
+            abstract.append(level)
+            levels = [child for parent in levels for child in parent.xpath("./li/ul|./li/ol")]
+            depth += 1
+        root.insert_element_before(abstract, "w:num")
+        return root.add_num(identifier).numId, formats
+
+    def _list(self, container, node, css, depth=0, numbering=None):
         counter = _number(node.get("start"), maximum=100000)
+        if self.writer_outline and (numbering is None or numbering[1][depth] != node.tag):
+            numbering = self._writer_numbering(node)
+            depth = 0
         for item in node.findall("li"):
             direct = html.Element("li")
             direct.text = item.text
@@ -322,9 +376,19 @@ class _Writer:
                 else:
                     direct.append(deepcopy(child))
             marker = f"{counter}." if node.tag == "ol" else "•"
-            self._paragraph(container, direct, _css(item, css), number=marker, depth=depth)
+            paragraph = self._paragraph(
+                container,
+                direct,
+                _css(item, css),
+                number=None if numbering else marker,
+                depth=depth,
+            )
+            if numbering:
+                properties = paragraph._p.get_or_add_pPr().get_or_add_numPr()
+                properties.get_or_add_ilvl().val = depth
+                properties.get_or_add_numId().val = numbering[0]
             for child in nested:
-                self._list(container, child, _css(child, css), depth + 1)
+                self._list(container, child, _css(child, css), depth + 1, numbering)
             counter += 1
 
     def _table(self, container, node, css):
@@ -363,6 +427,13 @@ class _Writer:
             self._paragraph(container, caption, _css(caption, css)).style = "Caption"
         table = container.add_table(rows=len(rows), cols=width)
         table.style = "Table Grid"
+        sample = (
+            self.model.select_table(values, role=self.active)
+            if container is self.doc and self.model is not None
+            else None
+        )
+        header_cells = rows[0].xpath("./th | ./td")
+        apply_column_widths(table, [_css(cell, {}).get("width") for cell in header_cells], sample)
         positions = [list(row.cells) for row in table.rows]
         cells = []
         for row, col, down, across, node, styles in entries:
@@ -371,7 +442,7 @@ class _Writer:
                 cell = cell.merge(positions[row + down - 1][col + across - 1])
             cells.append((cell, node, styles))
         if container is self.doc and self.model is not None:
-            self.model.format_table(table, self.model.select_table(values, role=self.active))
+            self.model.format_table(table, sample)
         for index, row in enumerate(rows):
             header = row.getparent().tag == "thead" or (
                 len(row) and all(c.tag == "th" for c in row)
@@ -440,17 +511,23 @@ class _Writer:
         flush()
 
 
-def render(markup, title, subject, template):
+def render(markup, title, subject, template, *, writer_outline=False):
     from fireblade.web.client_documents import _generic_word
     from fireblade.web.incident_documents import serialize
 
     root = html.fromstring(markup, parser=html.HTMLParser(no_network=True, huge_tree=True))
     aliases, headings, details, _ = _report_roles(root)
     aliases[title] = "title"
-    model = WordLayout(template, aliases) if template is not None else None
+    anonymous = root.get("data-layout") == "anonymous"
+    model = WordLayout(template, aliases, neutral_fonts=anonymous) if template is not None else None
     doc = model.doc if model is not None else _generic_word()
     writer = _Writer(
-        doc, model, headings, details, anonymous=root.get("data-layout") == "anonymous"
+        doc,
+        model,
+        headings,
+        details,
+        anonymous=anonymous,
+        writer_outline=writer_outline,
     )
     if (body := root.find("body")) is not None:
         writer.blocks(doc, body, {})

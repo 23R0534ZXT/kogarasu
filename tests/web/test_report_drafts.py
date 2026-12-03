@@ -201,7 +201,7 @@ def test_generated_draft_uses_the_case_zone_for_instants_and_keeps_date_only_dea
     case = library.create("Local time review")
     folder = library.folder(case["id"])
     write_json(folder / "case.json", {**case, "display_timezone": "America/New_York"})
-    ws.add_action(folder, "Review log", date="2026-07-08")
+    ws.add_action(folder, "Review log", owner="client", due="2026-07-08")
 
     with TestClient(create_app(tmp_path)) as http:
         base = f"/api/cases/{case['id']}"
@@ -213,5 +213,6 @@ def test_generated_draft_uses_the_case_zone_for_instants_and_keeps_date_only_dea
             base + "/tracking/export/html", params={"language": "en"}
         ).raise_for_status()
         assert "2026-07-08 21:15:00-04:00" in tagged.text
+        assert "Reported discovery" in report["body"]
         assert "2026-07-08 21:15:00-04:00" in report["body"]
         assert "<td>2026-07-08</td>" in report["body"]

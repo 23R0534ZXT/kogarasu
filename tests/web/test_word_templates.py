@@ -52,7 +52,7 @@ def test_filled_layout_exports_only_current_report_data():
     assert paragraphs["New exercise"].alignment == WD_ALIGN_PARAGRAPH.RIGHT
     assert paragraphs["New exercise"].runs[0].font.size == Pt(24)
     assert paragraphs["Executive summary"].runs[0].font.size == Pt(21)
-    assert "Not found" in result.element.xml
+    assert "No analyst assessment has been recorded" in result.element.xml
     assert b"Previous case" not in _xml(rendered)
     assert b"example.invalid" not in _xml(rendered)
 
@@ -70,7 +70,9 @@ def test_template_section_geometry_and_table_width_follow_recognized_heading():
     model.add_section()
     model.sections[1].top_margin = Mm(29)
     model.add_heading("Résumé exécutif", 1)
-    markup = client_documents.report("Exercise", empty(), [], [], language="en")
+    markup = client_documents.report(
+        "Exercise", empty(), [], [], language="en", analyst="Training analyst"
+    )
 
     result = Document(BytesIO(client_documents.word(markup, "Exercise", template=_bytes(model))))
     assert [s.top_margin for s in result.sections] == [s.top_margin for s in model.sections]

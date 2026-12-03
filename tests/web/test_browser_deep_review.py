@@ -181,7 +181,7 @@ def test_ioc_details_page_and_limit_are_observable(server):
         assert opened.locator("#ioc-rows tr").count() == 5
 
 
-def test_client_report_toggles_include_the_actual_findings_and_coverage(findings):  # noqa: F811
+def test_client_report_toggles_include_aggregate_detector_counts_and_coverage(findings):  # noqa: F811
     page = findings
     command(page, "coverage-open")
     page.click("#coverage-run")
@@ -199,22 +199,27 @@ def test_client_report_toggles_include_the_actual_findings_and_coverage(findings
         "document.getElementById('report-result').innerText.includes('Client report:')",
         timeout=60000,
     )
-    assert f"{GROUPS} finding(s)" in page.inner_text("#report-result")
+    assert f"{GROUPS} detector groups (aggregate only)" in page.inner_text("#report-result")
     html = page.request.get(
         page.url.rstrip("/") + page.get_attribute("#report-result a", "href")
     ).text()
     assert "Collection coverage" in html
+    assert "Machine-generated, unvalidated" in html
     page.uncheck("#client-findings")
     page.uncheck("#client-coverage")
     page.click('[data-act="report-build"]')
     page.wait_for_function(
-        "document.getElementById('report-result').innerText.includes('Client report: 0 finding(s)')",
+        """() => {
+            const text = document.getElementById('report-result').innerText;
+            return text.includes('Client report: 0 cited observation(s)') && !text.includes('detector groups');
+        }""",
         timeout=60000,
     )
     html = page.request.get(
         page.url.rstrip("/") + page.get_attribute("#report-result a", "href")
     ).text()
     assert "Collection coverage" not in html
+    assert "Machine-generated, unvalidated" not in html
 
 
 def test_shared_rule_styles_can_be_disabled_exported_and_reimported(page):

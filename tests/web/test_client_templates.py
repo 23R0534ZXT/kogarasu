@@ -93,6 +93,7 @@ def test_case_report_languages_evidence_and_reviewed_word_export(tmp_path):
                 "row": 1,
                 "machine": "WS-17",
                 "description": "Original observation",
+                "verdict": "confirmed",
             },
         ).raise_for_status()
         preview = http.post(
@@ -105,24 +106,24 @@ def test_case_report_languages_evidence_and_reviewed_word_export(tmp_path):
         ).json()
         assert 'lang="fr"' in preview["html"]
         for value in (
-            "Sommaire",
-            "Objectifs des investigations",
+            "Résumé exécutif",
+            "Périmètre et objectifs",
             "Determine exposure",
             "Original observation",
             "sample.csv",
             "Machine A",
-            "Non trouvé",
-            "Analyse des objets Active Directory",
+            "L’impact métier n’a pas été établi",
         ):
             assert value in preview["html"]
         assert "WS-17" not in preview["html"]
+        assert "Analyse des objets Active Directory" not in preview["html"]
         exported = http.post(
             base + "/client-report",
             json={"preview_token": preview["preview_token"], "format": "docx"},
         ).json()
         assert exported["name"].endswith(".docx")
         word = Document(BytesIO(http.get(exported["url"]).content))
-        assert "Objectifs des investigations" in [p.text for p in word.paragraphs]
+        assert "Périmètre et objectifs" in [p.text for p in word.paragraphs]
         assert "WS-17" not in word.element.xml and "Machine A" in word.element.xml
         assert word.sections[0].page_width < word.sections[0].page_height
         # A reviewed client PDF retains non-WinAnsi evidence and the cover layout.

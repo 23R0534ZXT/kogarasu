@@ -31,7 +31,507 @@ def section_key(label):
     return "".join(ch for ch in plain if ch.isalnum())
 
 
+class _ClientSections:
+    def __init__(self, language):
+        self.language = language
+        self.body = _Parts()
+
+    def tr(self, english, french):
+        return french if self.language == "fr" else english
+
+    def heading(self, english, french, level=2, *, template=None):
+        old_en, old_fr = template or (english, french)
+        self.body.append(
+            f'<h{level} data-section="{section_key(old_fr)}" '
+            f'data-section-fr="{label_key(old_fr)}" data-section-en="{label_key(old_en)}">'
+            f"{escape(self.tr(english, french))}</h{level}>"
+        )
+
+    def paragraph(self, value):
+        if value:
+            self.body.append(f"<p>{escape(str(value))}</p>")
+
+    def table(self, headers, rows, *, widths=None):
+        sizes = widths or [None] * len(headers)
+        self.body.append("<table><thead><tr>")
+        for label, width in zip(headers, sizes, strict=True):
+            style = f' style="width: {width}%"' if width else ""
+            self.body.append(f"<th{style}>{escape(label)}</th>")
+        self.body.append("</tr></thead><tbody>")
+        for row in rows:
+            self.body.append("<tr>" + "".join(f"<td>{escape(str(v))}</td>" for v in row) + "</tr>")
+        self.body.append("</tbody></table>")
+
+    def overflow(self, count, en_one, en_many, fr_one, fr_many):
+        if count:
+            self.paragraph(
+                f"{count} "
+                + self.tr(en_one if count == 1 else en_many, fr_one if count == 1 else fr_many)
+            )
+
+
 def report(
+    case_name,
+    data,
+    events,
+    evidence,
+    *,
+    language,
+    title="",
+    analyst="",
+    description="",
+    documents=(),
+    findings=None,
+    incidents=(),
+    coverage=None,
+    anonymous=False,
+    display_timezone="UTC",
+    case_information=None,
+):
+    """Generate client-facing prose from the selected records; raw incident clusters are unused."""
+    from fireblade.web import client_report_scope
+
+    info = case_information or {}
+    selection = client_report_scope.select(
+        data,
+        events,
+        evidence,
+        documents=documents,
+        findings=findings,
+        archives=info.get("archives", []),
+        language=language,
+    )
+    return render_client_report(
+        case_name,
+        data,
+        selection,
+        language=language,
+        title=title,
+        analyst=analyst,
+        description=description,
+        coverage=coverage,
+        anonymous=anonymous,
+        display_timezone=display_timezone,
+        case_information=info,
+    )
+
+
+def render_client_report(
+    case_name,
+    data,
+    selection,
+    *,
+    language,
+    title="",
+    analyst="",
+    description="",
+    coverage=None,
+    anonymous=False,
+    display_timezone="UTC",
+    case_information=None,
+):
+    """Render the same immutable selection used for the preview’s public scope counts."""
+    info = case_information or {}
+    case_name = info.get("case_name") or case_name
+    title = title or case_name
+    page = _ClientSections(language)
+    tr, heading, paragraph, table = page.tr, page.heading, page.paragraph, page.table
+    context = data.get("incident_context", {})
+    client, mission = data.get("client", {}), data.get("engagement", {})
+    scope, omitted = selection["scope"], selection["omitted"]
+
+    def date(value):
+        return case_time(value, display_timezone) if value else "—"
+
+    authors = []
+    if info.get("analyst"):
+        authors.append((tr("Case analyst", "Analyste du dossier"), info["analyst"]))
+    if analyst and analyst != info.get("analyst"):
+        label = (
+            tr("Report author", "Auteur du rapport")
+            if info.get("analyst")
+            else tr("Investigator", "Analyste")
+        )
+        authors.append((label, analyst))
+    if mission.get("lead"):
+        authors.append((tr("Case lead", "Responsable de la mission"), mission["lead"]))
+    if authors:
+        heading("About the investigation team", "À propos de l’équipe d’investigation")
+        table((tr("Role", "Fonction"), tr("Name", "Nom")), authors, widths=(30, 70))
+
+    heading("Executive summary", "Résumé exécutif")
+    if context.get("assessment"):
+        heading(
+            "Analyst assessment",
+            "Évaluation de l’analyste",
+            3,
+            template=("Overall findings", "Constats globaux"),
+        )
+        paragraph(context["assessment"])
+    else:
+        paragraph(
+            tr(
+                "No analyst assessment has been recorded. The observations alone do not establish compromise.",
+                "L’analyste n’a consigné aucune conclusion. Les observations seules ne permettent pas d’établir une compromission.",
+            )
+        )
+    if description:
+        heading("About this report", "À propos de ce rapport", 3)
+        paragraph(description)
+    if scope["confirmed"]:
+        count = scope["confirmed"]
+        source_count = len({row["source_number"] for row in selection["observations"]})
+        paragraph(
+            tr(
+                f"The chronology presents {count} confirmed observation{'s' if count != 1 else ''} from {source_count} source{'s' if source_count != 1 else ''}. Each entry identifies the row reviewed.",
+                f"La chronologie présente {count} observation{'s' if count != 1 else ''} confirmée{'s' if count != 1 else ''} provenant de {source_count} source{'s' if source_count != 1 else ''}. Chaque entrée indique la ligne examinée.",
+            )
+        )
+    else:
+        paragraph(
+            tr(
+                "No confirmed observations with a source row have been recorded for this report.",
+                "Aucune observation confirmée et rattachée à une ligne source n’est consignée pour ce rapport.",
+            )
+        )
+
+    heading(
+        "Scope and objectives",
+        "Périmètre et objectifs",
+        template=("Investigation objectives", "Objectifs des investigations"),
+    )
+    details = [
+        (tr("Case", "Dossier"), case_name),
+        (tr("Client", "Client"), client.get("name")),
+        (tr("Reference", "Référence"), client.get("reference")),
+        (tr("Contract", "Contrat"), mission.get("contract")),
+        (
+            tr("Reported discovery", "Découverte déclarée"),
+            date(context["discovered"]) if context.get("discovered") else "",
+        ),
+        (
+            tr("Engagement start", "Début de mission"),
+            date(mission["start"]) if mission.get("start") else "",
+        ),
+        (
+            tr("Engagement end", "Fin de mission"),
+            date(mission["end"]) if mission.get("end") else "",
+        ),
+    ]
+    table(
+        (tr("Field", "Champ"), tr("Recorded value", "Valeur consignée")),
+        [(k, v) for k, v in details if v],
+        widths=(30, 70),
+    )
+    paragraph(context.get("objectives"))
+    if context.get("description"):
+        heading(
+            "Reported context",
+            "Contexte déclaré",
+            3,
+            template=("About the intrusion", "À propos de l’intrusion"),
+        )
+        paragraph(context["description"])
+    if scope["inventory_count"] or scope["analyses"]:
+        entries, analyses = scope["inventory_count"], scope["analyses"]
+        paragraph(
+            tr(
+                f"The collection inventory contains {entries} {'entry' if entries == 1 else 'entries'}. The case has {analyses} registered {'analysis' if analyses == 1 else 'analyses'}.",
+                f"L’inventaire de collecte compte {entries} entrée{'s' if entries > 1 else ''}. Le dossier compte {analyses} analyse{'s' if analyses > 1 else ''} enregistrée{'s' if analyses > 1 else ''}.",
+            )
+        )
+    if selection["archives"]:
+        heading("Source archives", "Archives sources", 4)
+        missing = tr("Not recorded", "Non renseigné")
+        table(
+            (
+                tr("Archive name", "Nom de l’archive"),
+                tr("Size (bytes)", "Taille (octets)"),
+                "SHA-256",
+                tr("Content description", "Description du contenu"),
+            ),
+            (
+                (
+                    r["name"] or missing,
+                    r["size"] if r["size"] is not None else missing,
+                    r["sha256"] or missing,
+                    r["description"] or missing,
+                )
+                for r in selection["archives"]
+            ),
+            widths=(21, 14, 30, 35),
+        )
+        page.overflow(
+            omitted["archives"],
+            "more archive receipt in the case.",
+            "more archive receipts in the case.",
+            "autre reçu d’archive dans le dossier.",
+            "autres reçus d’archives dans le dossier.",
+        )
+
+    heading("Confirmed observations", "Observations confirmées", template=("Analysis", "Analyses"))
+    if selection["observations"]:
+        paragraph(
+            tr(
+                f"Times are shown in {display_timezone}. Source numbers distinguish files with identical names.",
+                f"Les heures sont exprimées dans le fuseau {display_timezone}. Les numéros de source distinguent les fichiers homonymes.",
+            )
+        )
+        table(
+            (
+                tr("Ref.", "Réf."),
+                tr("Date and time", "Date et heure"),
+                tr("Asset", "Actif"),
+                "Observation",
+                tr("Source and row", "Source et ligne"),
+            ),
+            (
+                (
+                    f"O{r['number']}",
+                    date(r["time"]),
+                    r["machine"] or "—",
+                    r["text"],
+                    f"S{r['source_number']} · {r['source']} · {tr('row', 'ligne')} {r['line']}",
+                )
+                for r in selection["observations"]
+            ),
+            widths=(7, 21, 15, 37, 20),
+        )
+    else:
+        paragraph(
+            tr(
+                "There are no source rows to cite in the chronology.",
+                "Aucune ligne source n’est à citer dans la chronologie.",
+            )
+        )
+    page.overflow(
+        scope["observations_omitted"],
+        "more confirmed observation is in the case.",
+        "more confirmed observations are in the case.",
+        "autre observation confirmée figure dans le dossier.",
+        "autres observations confirmées figurent dans le dossier.",
+    )
+    if selection["hypotheses"]:
+        heading("Reviewed hypotheses", "Hypothèses évaluées", 3)
+        verdicts = {"supported": tr("Supported", "Étayée"), "refuted": tr("Refuted", "Réfutée")}
+        stances = {
+            "supports": tr("Supports", "En faveur"),
+            "contradicts": tr("Contradicts", "Contredit"),
+        }
+        table(
+            (
+                tr("Question", "Question"),
+                tr("Verdict", "Verdict"),
+                tr("Cited observations", "Observations citées"),
+            ),
+            (
+                (
+                    r["question"],
+                    verdicts[r["verdict"]],
+                    ", ".join(f"{stances[key]} O{number}" for key, number in r["citations"]),
+                )
+                for r in selection["hypotheses"]
+            ),
+            widths=(48, 18, 34),
+        )
+        page.overflow(
+            omitted["hypotheses"],
+            "more reviewed hypothesis in the case.",
+            "more reviewed hypotheses in the case.",
+            "autre hypothèse évaluée dans le dossier.",
+            "autres hypothèses évaluées dans le dossier.",
+        )
+    for key, en, fr in (
+        ("infrastructure", "Equipment analysis", "Analyse des équipements"),
+        (
+            "directory_analysis",
+            "Active Directory object analysis",
+            "Analyse des objets Active Directory",
+        ),
+        (
+            "firewall_analysis",
+            "Firewall event log analysis",
+            "Analyse des journaux d’événements pare-feu",
+        ),
+        ("tool_analysis", "Offensive tool analysis", "Analyse des outils offensifs"),
+        ("static_analysis", "Static analysis", "Analyse statique"),
+        ("dynamic_analysis", "Dynamic analysis", "Analyse dynamique"),
+    ):
+        if context.get(key):
+            heading(en, fr, 3)
+            paragraph(context[key])
+
+    heading(
+        "Business impact", "Impact métier", template=("Impact of the attack", "Impact de l’attaque")
+    )
+    impacts = [
+        (tr("Confidentiality", "Confidentialité"), context.get("confidentiality")),
+        (tr("Integrity", "Intégrité"), context.get("integrity")),
+        (tr("Availability", "Disponibilité"), context.get("availability")),
+    ]
+    impacts = [(key, value) for key, value in impacts if value]
+    paragraph(context.get("impact"))
+    if impacts:
+        table(
+            (tr("Area", "Domaine"), tr("Recorded assessment", "Évaluation consignée")),
+            impacts,
+            widths=(30, 70),
+        )
+    if not context.get("impact") and not impacts:
+        paragraph(
+            tr(
+                "Business impact has not been established from the recorded assessment.",
+                "L’impact métier n’a pas été établi dans l’évaluation consignée.",
+            )
+        )
+
+    def action_rows(items, completed):
+        for r in items:
+            owner = r["owner"] or "unassigned"
+            owners = {
+                "us": tr("Investigation team", "Équipe d’investigation"),
+                "unassigned": tr("Unassigned", "Non attribué"),
+            }
+            owner_text = owners.get(
+                owner,
+                OWNER_LABELS.get(owner, owner) if language == "fr" else owner.replace("_", " "),
+            )
+            state = (
+                STATUS_LABELS.get(r["status"], r["status"])
+                if language == "fr"
+                else r["status"].replace("_", " ")
+            )
+            yield r["title"], state, owner_text, date(r.get("closed" if completed else "due"))
+
+    if context.get("containment") or selection["completed"]:
+        heading("Completed actions", "Actions achevées", template=("Remediation", "Remédiation"))
+        paragraph(context.get("containment"))
+        if selection["completed"]:
+            table(
+                (
+                    "Action",
+                    tr("Recorded status", "État consigné"),
+                    tr("Owner", "Intervenant"),
+                    tr("Closed", "Clôture"),
+                ),
+                action_rows(selection["completed"], True),
+                widths=(41, 17, 21, 21),
+            )
+        page.overflow(
+            omitted["completed"],
+            "more completed action in the case.",
+            "more completed actions in the case.",
+            "autre action achevée dans le dossier.",
+            "autres actions achevées dans le dossier.",
+        )
+    if selection["next_steps"] or any(
+        context.get(k) for k in ("recommendations", "prevention", "requested")
+    ):
+        heading(
+            "Recommendations and next steps",
+            "Recommandations et suites à donner",
+            template=("Recommendations", "Recommandations"),
+        )
+        for key, en, fr in (
+            ("recommendations", "General recommendations", "Recommandations générales"),
+            ("prevention", "Prevention", "Prévention"),
+            ("requested", "Evidence requested", "Éléments à recueillir"),
+        ):
+            if context.get(key):
+                heading(en, fr, 3)
+                paragraph(context[key])
+        if selection["next_steps"]:
+            table(
+                (
+                    "Action",
+                    tr("Recorded status", "État consigné"),
+                    tr("Owner", "Intervenant"),
+                    tr("Due date", "Échéance"),
+                ),
+                action_rows(selection["next_steps"], False),
+                widths=(41, 17, 21, 21),
+            )
+        page.overflow(
+            omitted["next_steps"],
+            "more pending action in the case.",
+            "more pending actions in the case.",
+            "autre action à suivre dans le dossier.",
+            "autres actions à suivre dans le dossier.",
+        )
+    heading("Limitations", "Limites")
+    paragraph(context.get("limitations"))
+    paragraph(
+        tr(
+            "The assessment is limited to the evidence reviewed for this case. Missing records can leave activity outside the observed period.",
+            "Les conclusions se limitent aux éléments examinés dans ce dossier. Des enregistrements manquants peuvent laisser certaines activités hors de la période observée.",
+        )
+    )
+    if coverage is not None:
+        heading("Collection coverage", "Couverture de la collecte", 3)
+    if coverage is not None and coverage.get("available", True):
+        diagnostics = coverage.get("findings", [])
+        warnings = sum(r.get("severity") == "warning" for r in diagnostics)
+        errors = sum(r.get("severity") == "error" for r in diagnostics)
+        paragraph(
+            tr(
+                f"The saved collection check recorded {warnings} warning{'s' if warnings != 1 else ''} and {errors} error{'s' if errors != 1 else ''}.",
+                f"Le contrôle de collecte enregistré compte {warnings} avertissement{'s' if warnings > 1 else ''} et {errors} erreur{'s' if errors > 1 else ''}.",
+            )
+        )
+    elif coverage is not None:
+        paragraph(
+            tr(
+                "No saved collection check was available.",
+                "Aucun contrôle de collecte enregistré n’était disponible.",
+            )
+        )
+    if scope["detector_summary_included"]:
+        heading("Automated triage", "Triage automatisé", 3)
+        groups, hits = scope["detector_groups"], scope["detector_hits"]
+        paragraph(
+            tr(
+                f"Machine-generated, unvalidated detector output contained {groups} group{'s' if groups != 1 else ''} and {hits} alert occurrence{'s' if hits != 1 else ''}. These counts describe the review queue.",
+                f"Les résultats de détection produits automatiquement et non validés comptent {groups} groupe{'s' if groups > 1 else ''} et {hits} occurrence{'s' if hits > 1 else ''} d’alerte. Ces nombres décrivent la file de triage.",
+            )
+        )
+    if selection["indicators"]:
+        heading(
+            "Annex · Confirmed indicators",
+            "Annexe · Indicateurs confirmés",
+            template=(
+                "Annex A · Indicators of compromise",
+                "Annexe A · Indicateurs de compromission",
+            ),
+        )
+        table(
+            ("Type", tr("Value", "Valeur"), tr("Analyst label", "Libellé analyste")),
+            ((r["kind"], r["value"], r["label"] or "—") for r in selection["indicators"]),
+            widths=(15, 43, 42),
+        )
+        page.overflow(
+            omitted["indicators"],
+            "more confirmed indicator in the case.",
+            "more confirmed indicators in the case.",
+            "autre indicateur confirmé dans le dossier.",
+            "autres indicateurs confirmés dans le dossier.",
+        )
+
+    layout = ' data-layout="anonymous"' if anonymous else ""
+    client_label = client.get("name") or f"{tr('Case', 'Dossier')} · {case_name}"
+    report_type = tr("Investigation report", "Rapport d’investigation")
+    cover = (
+        f'<section class="cover"><h1>{report_type}</h1><p>{escape(title)}</p>'
+        f"<p>{escape(client_label)}</p><p>{date(datetime.now(UTC))[:10]}</p>"
+        f'<p class="confidential">{tr("CONFIDENTIAL", "CONFIDENTIEL")}</p></section>'
+    )
+    return (
+        f'<!doctype html><html{layout} lang="{language}"><head><meta charset="utf-8">'
+        f"<title>{escape(title)}</title><style>{STYLE}</style></head><body>{cover}"
+        f'<div class="page-break"></div>{"".join(page.body)}</body></html>'
+    )
+
+
+def tracking_report(
     case_name,
     data,
     events,
@@ -629,14 +1129,27 @@ def report(
 
 
 STYLE = """
-@page{size:A4;margin:25mm}body{max-width:178mm;margin:20mm auto;color:#222;font:11pt Arial,sans-serif}
-.cover{padding:65mm 0 12mm 17mm}.cover h1{color:#314763;font-size:26pt;margin-bottom:4mm}
-.cover p{font-size:16pt}.cover .confidential{margin-top:76mm;text-align:center;color:#314763;font-size:9pt}
-h2{color:#314763;margin:9mm 0 3mm;font-size:16pt}h3{font-size:13pt}h4{font-size:11pt}
-h2,h3,h4{break-after:avoid}.level-2{font-weight:bold}.level-3{margin:1mm 0 1mm 8mm}
-table{width:100%;border-collapse:collapse;table-layout:fixed}td,th{border:1px solid #bbb;padding:4px;
-vertical-align:top;overflow-wrap:anywhere;white-space:pre-wrap}th{background:#eee;text-align:left}
-@media print{body{margin:0}.page-break{break-before:page}.cover{padding-top:75mm}}
+@page {size: A4; margin: 20mm 18mm}
+body {max-width: 174mm; margin: 14mm auto 22mm; padding: 0 6mm;
+      color: #23303b; background: #fff; font: 10.5pt/1.5 Arial, sans-serif}
+.cover {margin: 0 0 8mm; padding: 9mm 0 5mm; border-top: 5px solid #244e68; border-bottom: 1px solid #aebec8}
+.cover h1 {margin: 0; font-size: 13pt; color: #34566a; font-weight: 600}
+.cover p {margin: 1.5mm 0}
+.cover p:first-of-type {font-size: 26pt; line-height: 1.18; font-weight: 700; color: #173a53}
+.cover .confidential {font-size: 8pt; font-weight: bold; color: #456171; letter-spacing: .06em}
+h2,h3,h4 {break-after: avoid-page; page-break-after: avoid; line-height: 1.25}
+h2 {margin: 9mm 0 3mm; color: #163d56; font-size: 16pt}
+h3 {margin: 5mm 0 2mm; color: #31596f; font-size: 12.5pt}
+h4 {margin: 4mm 0 2mm; font-size: 11pt} p {margin: 2mm 0; orphans: 3; widows: 3}
+.level-2 {font-weight: bold} .level-3 {margin-left: 6mm}
+table {width: 100%; margin: 3mm 0; border-collapse: collapse; table-layout: fixed; font-size: 9pt}
+thead {display: table-header-group} tr {break-inside: avoid; page-break-inside: avoid}
+td,th {border-bottom: 1px solid #c9d4db; padding: 2mm; text-align: left; vertical-align: top;
+       overflow-wrap: anywhere; white-space: pre-wrap}
+th {background: #e5eef3; color: #17374b; border-top: 1px solid #aebec8}
+@media print {body {max-width: none; margin: 0; padding: 0}
+              .page-break {break-before: page} thead {display: table-header-group}
+              th {print-color-adjust: exact}}
 """
 
 
@@ -662,7 +1175,7 @@ def word(markup, title, *, subject="Client report", template: bytes | None = Non
     from docx.shared import Mm, RGBColor
 
     from fireblade.web.pdf import _Blocks
-    from fireblade.web.word_templates import clean
+    from fireblade.web.word_templates import apply_column_widths, clean
 
     if _RICH_DRAFT.search(markup[:4096]):
         from fireblade.web.rich_word import render
@@ -694,6 +1207,7 @@ def word(markup, title, *, subject="Client report", template: bytes | None = Non
         elif kind == "table":
             grid = doc.add_table(rows=0, cols=max(map(len, value)))
             grid.style = "Table Grid"
+            apply_column_widths(grid, [cell[2] for cell in value[0]])
             for row in value:
                 added = grid.add_row()
                 if all(cell[1] for cell in row):
@@ -709,17 +1223,33 @@ def word(markup, title, *, subject="Client report", template: bytes | None = Non
 
 def pdf(markup, title, target, *, template: bytes | None = None, subject="Client report"):
     """Render the same editable document, with its section layout and Unicode fonts."""
+    _writer_export(markup, title, target, "pdf", template=template, subject=subject)
+
+
+def odt(markup, title, target, *, template: bytes | None = None, subject="Client report"):
+    """Convert a locally generated Word document to editable OpenDocument Text."""
+    _writer_export(markup, title, target, "odt", template=template, subject=subject)
+
+
+def _writer_export(markup, title, target, output, *, template, subject):
     import shutil
     import subprocess
     from tempfile import TemporaryDirectory
 
     writer = shutil.which("soffice") or shutil.which("libreoffice")
     if not writer:
-        raise ValueError("Install LibreOffice Writer to generate client PDFs.")
-    with TemporaryDirectory(prefix=".client-pdf-", dir=target.parent) as tmp:
+        raise ValueError(f"{output.upper()} conversion is unavailable on this host.")
+    with TemporaryDirectory(prefix=f".client-{output}-", dir=target.parent) as tmp:
         folder = Path(tmp).resolve()
         source = folder / "report.docx"
-        source.write_bytes(word(markup, title, subject=subject, template=template))
+        if output == "odt":
+            from fireblade.web.rich_word import render
+
+            source.write_bytes(render(markup, title, subject, template, writer_outline=True))
+            conversion = "odt:writer8"
+        else:
+            source.write_bytes(word(markup, title, subject=subject, template=template))
+            conversion = 'pdf:writer_pdf_Export:{"SelectPdfVersion":{"type":"long","value":"1"}}'
         try:
             result = subprocess.run(
                 [
@@ -727,7 +1257,7 @@ def pdf(markup, title, target, *, template: bytes | None = None, subject="Client
                     "-env:UserInstallation=" + (folder / "profile").as_uri(),
                     "--headless",
                     "--convert-to",
-                    'pdf:writer_pdf_Export:{"SelectPdfVersion":{"type":"long","value":"1"}}',
+                    conversion,
                     "--outdir",
                     str(folder),
                     str(source),
@@ -737,8 +1267,16 @@ def pdf(markup, title, target, *, template: bytes | None = None, subject="Client
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            raise ValueError("The PDF renderer timed out. The HTML report is available.") from exc
-        rendered = folder / "report.pdf"
-        if result.returncode or not rendered.is_file():
-            raise ValueError("LibreOffice could not render the client PDF.")
+            raise ValueError(
+                f"The {output.upper()} renderer timed out. The HTML report is available."
+            ) from exc
+        rendered = folder / ("report." + output)
+        if result.returncode or not rendered.is_file() or not rendered.stat().st_size:
+            raise ValueError(f"The {output.upper()} report could not be generated.")
+        if output == "odt":
+            from fireblade.web.writer_export import include_list_styles
+
+            editable = folder / "editable.odt"
+            if include_list_styles(rendered, editable):
+                rendered = editable
         rendered.replace(target)

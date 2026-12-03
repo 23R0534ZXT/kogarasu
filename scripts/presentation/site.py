@@ -33,8 +33,8 @@ def export(destination: Path):
         ("bookmark-before.webp", "analyses.webp"),
     ):
         copyfile(SCREENSHOTS / source, assets / output)
-    graph = ROOT / "docs" / "assets" / "host" / "my-graphs-network.webp"
-    copyfile(graph, assets / graph.name)
+    for name in ("my-graphs-network.webp", "report-studio.webp"):
+        copyfile(ROOT / "docs" / "assets" / "host" / name, assets / name)
     data = catalogue()
     (destination / "features.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

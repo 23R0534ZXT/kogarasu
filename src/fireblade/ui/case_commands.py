@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
@@ -34,18 +33,17 @@ class ClientReportDialog(QDialog):
         form.addRow("Titre :", self.title)
         form.addRow("Analyste :", self.analyst)
         layout.addLayout(form)
-        self.graph = QCheckBox("Inclure le graphe d'attaque")
-        self.graph.setChecked(True)
-        layout.addWidget(self.graph)
         self.coverage = QCheckBox("Inclure le contrôle de couverture")
         self.coverage.setChecked(True)
         layout.addWidget(self.coverage)
-        self.findings = QCheckBox("Inclure le détail des constats")
-        self.findings.setChecked(True)
-        layout.addWidget(self.findings)
+        self.detector_counts = QCheckBox(
+            "Inclure le volume des détections automatiques non validées"
+        )
+        layout.addWidget(self.detector_counts)
         note = QLabel(
-            "Le rapport reprend le client, la mission, les machines, les indicateurs, les "
-            "actions et les destructions enregistrés dans le case."
+            "Le rapport présente le périmètre du dossier, les sources importées, les indicateurs "
+            "confirmés et les actions consignées. Le volume optionnel correspond aux lignes "
+            "importées de chaque export au format Hayabusa."
         )
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -59,9 +57,8 @@ class ClientReportDialog(QDialog):
         return dict(
             title=self.title.text().strip(),
             analyst=self.analyst.text().strip(),
-            graph=self.graph.isChecked(),
             coverage=self.coverage.isChecked(),
-            findings=self.findings.isChecked(),
+            include_detector_counts=self.detector_counts.isChecked(),
         )
 
 
@@ -117,7 +114,7 @@ class CaseCommandsMixin:
         if self.active_investigation is None:
             self.error("Ouvrez un case avant de générer son rapport client.")
             return
-        case = self.active_investigation
+        case = dict(self.active_investigation)
         folder = self.investigation_library.folder(case["id"])
         try:
             workspace = case_workspace.load(folder)
@@ -143,17 +140,9 @@ class CaseCommandsMixin:
         )
         if not path:
             return
-        panel = getattr(self, "hayabusa_panel", None)
-        if panel is not None:
-            panel.reload_if_stale()
-        findings = list(getattr(panel, "groups", []) or []) if panel else []
-        incidents = list(getattr(panel, "incidents", []) or []) if panel else []
-        graph_png = None
-        graph_panel = getattr(self, "graph_panel", None)
-        if options["graph"] and graph_panel is not None:
-            graph_panel.reload(reload_workspace=False)
-            if graph_panel.canvas.graph.get("nodes"):
-                graph_png = base64.b64encode(graph_panel.canvas.render_png()).decode("ascii")
+        if (self.active_investigation or {}).get("id") != case["id"]:
+            self.error("Le dossier actif a changé. Relancez le rapport depuis le dossier voulu.")
+            return
         coverage = None
         if options["coverage"]:
             try:
@@ -172,9 +161,7 @@ class CaseCommandsMixin:
                 case_id=case["id"],
                 workspace=workspace,
                 documents=documents,
-                findings=findings if options["findings"] else [],
-                incidents=incidents if options["findings"] else [],
-                graph_png=graph_png,
+                include_detector_counts=options["include_detector_counts"],
                 coverage=coverage,
                 destruction=destruction_records,
                 analyst=options["analyst"],
@@ -184,7 +171,7 @@ class CaseCommandsMixin:
 
         def done(document):
             self.statusBar().showMessage(
-                f"Rapport client créé : {document['findings']} constat(s), "
+                f"Rapport client créé : {document['iocs']} indicateur(s) confirmé(s), "
                 f"{document['open_actions']} action(s) ouverte(s) · {document['path']}"
             )
             if (

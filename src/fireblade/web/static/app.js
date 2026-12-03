@@ -10638,8 +10638,10 @@ async function buildReport(asPdf, format = "") {
       const options = reviewed ? { ...template, client: true, preview_token: clientPreview.token } : params;
       const payload = await runTask("report", { ...options, pdf: asPdf, format }, "Client report", id);
       if (!payload) { reportResult(""); return; }
-      const message = `Client report: ${payload.findings} finding(s), ${payload.actions} action(s), `
-        + `${payload.indicators} indicator(s)`;
+      const scope=payload.scope;
+      const message=scope
+        ? `Client report: ${scope.confirmed} cited observation(s), ${scope.actions_included} recorded action(s), ${scope.indicators_included} confirmed indicator(s)`+(scope.detector_summary_included?` · ${scope.detector_groups} detector groups (aggregate only)`:"")
+        : `Client report: ${payload.findings} detection group(s), ${payload.actions} action(s), ${payload.indicators} indicator(s)`;
       say(`${message} -> ${payload.name}`);
       reportResult(message, [{ url: payload.url, label: `Open ${payload.name}` }]);
       return;

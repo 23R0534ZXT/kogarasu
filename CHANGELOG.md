@@ -9,12 +9,14 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.3] — 2026-12-03
 
+- Prepare, write, review and deliver a client report in Kogarasu’s integrated editor. Reorder sections with their subsections, format tables, insert page breaks, preview masking and export PDF, HTML or DOCX. For optional document exchange, export an editable OpenDocument (ODT) or import a returned copy as a separate case draft.
+- Build the client chronology from confirmed observations with original source-row citations. Report the analyst’s assessment, impact, limitations and actions alongside a compact collection inventory. Optional detector context gives unvalidated totals. Individual alerts and unresolved observations stay in the technical case.
 - Draw network and investigation diagrams with 37 built-in components, editable zones, labelled connections, source-row links and SVG or PNG export.
 - Import a named PNG, JPEG, WebP or simple SVG icon for reuse within a case. Portable cases carry the icon library. Remove a custom component once its placements have been removed or replaced in saved diagrams and the current draft.
 - Keep an unsaved diagram and its undo history when reorganizing evidence. Case changes, archive and erase actions check for an open graph draft before proceeding.
 - Hide a data column by dropping its header at the top of Analyses. Restore it from **Hidden columns** or use **Hide column** in the header menu.
 - Work through 22 artifact reviews with follow-up flags, search, filters and **Save and next**. Related evidence areas link a review to a finding or candidate and its source row.
-- Explore the new workflows in the README screenshots and the **My graphs** gallery on the project site. The 0.16.2 investigation walkthrough remains available.
+- Explore the new workflows in the README screenshots and the **My graphs** and **Report studio** views on the project site. The 0.16.2 investigation walkthrough remains available.
 
 ## [0.16.2] — 2026-12-02
 

@@ -1,4 +1,14 @@
-# Kogarasu 0.16.3 — Network diagrams, grid columns and artifact reviews
+# Kogarasu 0.16.3 — Client report studio, network diagrams and artifact reviews
+
+## Prepare, edit, review and deliver a client report
+
+In Host, open **Case → Client report drafts…**. Set the title, signing analyst, language and mission context. **Review case data** previews the client document and explains which records qualify. The chronology cites the original file and row for each confirmed observation. Raw Hayabusa alerts, unresolved observations and false positives stay in the technical case. Optional detection context gives only aggregate group and alert counts, labelled as unvalidated.
+
+The draft uses the analyst’s recorded assessment and scope. It distinguishes confirmed observations, documented business impact, work completed, recommendations and limitations. A compact collection inventory records archive receipts. In Kogarasu’s integrated editor, write the assessment, format text and tables, move sections with their subsections, insert page breaks and read the complete document in sequence.
+
+Check the saved revision in the client preview, mask values or replace them with aliases, then deliver PDF, HTML, DOCX or editable OpenDocument (ODT). For document exchange, import a returned ODT as a separate case draft. Its headings, text, lists, links and tables can be edited directly in Kogarasu. [Review the scope](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/assets/host/report-studio-scope.webp) · [See the editor](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/assets/host/report-studio.webp) · [View the masked delivery](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.3/docs/assets/host/report-studio-delivery.webp)
+
+The Desktop HTML/PDF export includes the case and engagement details, source fingerprints, confirmed indicators and recorded actions. Its optional detector summary counts imported rows per Hayabusa source and identifies those counts as unvalidated.
 
 ## Diagram a case network
 

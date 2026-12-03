@@ -13,7 +13,43 @@ Two tables, for the two shapes a sentence takes in a document:
                replaced in place, longest first, by ``i18n.english_text``.
 """
 
+CLIENT_REPORT_RATIONALE = {
+    "observations": (
+        "Each confirmed source row appears once. If more than 50 qualify, the analyst’s recorded interest level, then confidence, then time determine selection. The selected observations appear in chronological order.",
+        "Chaque ligne source confirmée apparaît une seule fois. Au-delà de 50 observations, la sélection tient compte du niveau d’intérêt consigné par l’analyste, puis de sa confiance et enfin de la date. Les observations retenues sont présentées dans l’ordre chronologique.",
+    ),
+    "detectors": (
+        "The optional triage summary gives machine-generated group and alert counts. Rule titles, alert rows, clustered alerts and ATT&CK mappings remain in the technical case.",
+        "Le bilan de triage facultatif compte les groupes et alertes produits automatiquement. Les titres de règles, les lignes d’alerte, les regroupements et la cartographie ATT&CK restent dans le dossier technique.",
+    ),
+    "hypotheses": (
+        "A supported or refuted hypothesis must cite reviewed observations in the chronology, including evidence consistent with the analyst’s verdict.",
+        "Une hypothèse étayée ou réfutée doit citer des observations présentes dans la chronologie, dont au moins une à l’appui du verdict retenu.",
+    ),
+    "actions": (
+        "Completed client-facing work and pending client or remediation actions are reported separately. Cancelled tasks and internal workflow stay in the case.",
+        "Les actions client achevées sont distinguées des suites à donner par le client ou en remédiation. Les tâches annulées et le travail interne restent dans le dossier.",
+    ),
+    "indicators": (
+        "The annex lists confirmed indicators. New, unknown and benign indicators remain in the working register.",
+        "L’annexe recense les indicateurs confirmés. Les indicateurs nouveaux, indéterminés ou bénins restent dans le registre de travail.",
+    ),
+    "inventory": (
+        "Acquisition counts and the supplied archive receipts document the scope. Working directories and raw file inventories stay in the case.",
+        "Les volumes de collecte et les reçus des archives remises documentent le périmètre. Les répertoires de travail et l’inventaire détaillé restent dans le dossier.",
+    ),
+    "impact": (
+        "Impact comes from the analyst’s recorded assessment. Alert volume, a named asset or an observation date cannot establish business impact.",
+        "L’impact provient de l’évaluation consignée par l’analyste. Le volume d’alertes, un actif nommé ou une date d’observation ne suffisent pas à établir un impact métier.",
+    ),
+}
+
 DOCUMENTS = {
+    **{french: english for english, french in CLIENT_REPORT_RATIONALE.values()},
+    "Analyse des équipements": "Equipment analysis",
+    "Recommandations générales": "General recommendations",
+    "Prévention": "Prevention",
+    "Éléments à recueillir": "Evidence requested",
     "Actifs affectés et impact": "Affected assets and impact",
     "Catégorie": "Category",
     "Date de collecte": "Collection date",
@@ -37,6 +73,26 @@ DOCUMENTS = {
     # Client report
     "1. Synthèse": "1. Summary",
     "2. Périmètre et preuves": "2. Scope and evidence",
+    "Le dossier actif a changé. Relancez le rapport depuis le dossier voulu.": "The active case has changed. Generate the report again from the intended case.",
+    "Aucune analyse ouverte dans ce dossier au moment de la génération.": "No analyses were open in this case when the report was generated.",
+    "Date du contrôle": "Coverage check date",
+    "Aucun écart de couverture signalé par ce contrôle.": "This check reported no gaps in collection coverage.",
+    "3. Indicateurs confirmés": "3. Confirmed indicators",
+    "4. Actions et suivi": "4. Actions and follow-up",
+    "5. Devenir des preuves": "5. Evidence disposition",
+    "6. Méthode et limites": "6. Method and limitations",
+    "Indicateurs confirmés": "Confirmed indicators",
+    "Détections automatiques non validées": "Unvalidated automated detections",
+    "Lignes à l’import": "Rows at import",
+    "Ces volumes correspondent aux lignes importées de chaque export au format Hayabusa. Une même alerte peut figurer dans plusieurs exports. La validation des alertes et de leur impact exige un examen des traces sources.": "The counts show the rows imported from each Hayabusa-format export. The same alert may appear in several exports. Validating alerts and assessing their impact requires examining the source records.",
+    "Aucun export au format Hayabusa identifié parmi les analyses ouvertes de ce dossier.": "No Hayabusa-format export was identified among the open analyses in this case.",
+    "Seuls les 50 premiers écarts de couverture sont affichés.": "The report shows the first 50 coverage gaps.",
+    "Seuls les 500 premiers indicateurs confirmés sont affichés.": "The report shows the first 500 confirmed indicators.",
+    "Aucun indicateur confirmé dans ce dossier à la date du rapport.": "No indicators were confirmed in this case as of the report date.",
+    "Le périmètre de ce rapport couvre les analyses ouvertes et les décisions consignées dans le dossier à la date indiquée. Les empreintes des sources sont celles relevées à l’import. Une conclusion sur l’étendue ou l’impact d’un incident exige de vérifier les traces d’origine et la couverture de la collecte.": "This report covers the open analyses and the decisions recorded in the case as of the date shown. Source fingerprints are those recorded at import. Determining the extent or impact of an incident requires reviewing the original evidence and the coverage of the collection.",
+    "Inclure le volume des détections automatiques non validées": "Include counts of unvalidated automated detections",
+    "Le rapport présente le périmètre du dossier, les sources importées, les indicateurs confirmés et les actions consignées. Le volume optionnel correspond aux lignes importées de chaque export au format Hayabusa.": "The report includes the case scope, imported sources, confirmed indicators and recorded actions. The optional counts give the number of rows imported from each Hayabusa-format export.",
+    "Rapport client créé : {} indicateur(s) confirmé(s), {} action(s) ouverte(s) · {}": "Client report created: {} confirmed indicator(s), {} open action(s) · {}",
     "3. Chronologie des constats": "3. Findings timeline",
     "4. Constats détaillés": "4. Detailed findings",
     "5. Graphe d'attaque": "5. Attack graph",

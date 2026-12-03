@@ -3,7 +3,8 @@
     timeline: ["timeline.webp", "Timeline of case evidence", "Timeline histogram and timestamped source rows from a Kogarasu case"],
     lineage: ["lineage.webp", "Recorded process ancestry", "Process lineage view with parent, selected process, children and supporting evidence"],
     analyses: ["analyses.webp", "Analysis grid and bookmarks", "Kogarasu Analyses grid with highlighted rows and bookmarked evidence"],
-    "my-graphs": ["my-graphs-network.webp", "Segmented network and custom appliance in My graphs", "My graphs canvas with a gateway, custom Team appliance and a core switch joining devices in two network zones"]
+    "my-graphs": ["my-graphs-network.webp", "Segmented network and custom appliance in My graphs", "My graphs canvas with a gateway, custom Team appliance and a core switch joining devices in two network zones"],
+    "report-studio": ["report-studio.webp", "Editing a client report in Kogarasu", "Kogarasu report editor with two confirmed observations, their source rows, a section outline and the saved revision"]
   };
   const links = document.querySelectorAll("[data-view]");
   const screenshot = document.getElementById("screenshot");

@@ -5,7 +5,7 @@ from collections import defaultdict
 from docx.oxml import OxmlElement
 from lxml import html
 
-from fireblade.web.word_templates import WordLayout, clean, label_key
+from fireblade.web.word_templates import WordLayout, apply_column_widths, clean, label_key
 
 _COVER_ROLES = {
     "report-kind": (
@@ -73,11 +73,10 @@ def render(markup, title, subject, template):
     parser = _Blocks()
     parser.feed(markup)
     parser.close()
-    aliases, headings, details, has_cover = _report_roles(
-        html.fromstring(markup or "<html></html>")
-    )
+    root = html.fromstring(markup or "<html></html>")
+    aliases, headings, details, has_cover = _report_roles(root)
     aliases[title] = "title"
-    model = WordLayout(template, aliases)
+    model = WordLayout(template, aliases, neutral_fonts=root.get("data-layout") == "anonymous")
     active = None
     role_counts = defaultdict(int)
     cover_roles = ["report-kind", "title", "client", "date", "confidentiality"] if has_cover else []
@@ -105,7 +104,9 @@ def render(markup, title, subject, template):
                     added._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
                 for cell, (label, bold, _width) in zip(added.cells, row):
                     cell.paragraphs[0].add_run(clean(label)).bold = bold
-            model.format_table(grid, model.select_table(rows, role=active))
+            sample = model.select_table(rows, role=active)
+            apply_column_widths(grid, [cell[2] for cell in value[0]], sample)
+            model.format_table(grid, sample)
         else:
             if index < len(cover_roles):
                 model.paragraph(value, role=cover_roles[index], cover_index=index)

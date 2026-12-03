@@ -77,7 +77,13 @@ def test_public_directory_at_project_prefix_filters_and_reflows(browser, tmp_pat
             page.goto(f"http://127.0.0.1:{site.server_port}/kogarasu/")
             gallery = page.get_by_role("group", name="Workspace screenshots")
             full_size = page.get_by_role("link", name="Open full-size workspace screenshot")
-            for name in ("Process lineage", "Analyses", "My graphs"):
+            for name, filename in (
+                ("Timeline", "timeline.webp"),
+                ("Process lineage", "lineage.webp"),
+                ("Analyses", "analyses.webp"),
+                ("My graphs", "my-graphs-network.webp"),
+                ("Report studio", "report-studio.webp"),
+            ):
                 choice = gallery.get_by_role("button", name=name, exact=True)
                 choice.click()
                 expect(choice).to_have_attribute("aria-pressed", "true")
@@ -85,16 +91,21 @@ def test_public_directory_at_project_prefix_filters_and_reflows(browser, tmp_pat
                 assert image.evaluate(
                     "async image => { await image.decode(); return image.naturalWidth > 0; }"
                 )
+                expect(full_size).to_have_attribute("href", f"site-assets/{filename}")
                 assert full_size.get_attribute("href") == image.get_attribute("src")
-            expect(full_size).to_have_attribute("href", "site-assets/my-graphs-network.webp")
             page.get_by_role("link", name="Explore features").click()
             directory = page.get_by_role("region", name="Feature directory")
             search(directory, "signet", "Case bookmarks")
             directory.get_by_label("Group by").select_option("purpose")
             search(directory, "empreinte", "SHA-256")
             search(directory, "drag to hide", "Hide and restore grid columns")
+            search(directory, "OpenDocument", "Client report drafts")
             page.set_viewport_size({"width": 390, "height": 844})
+            mobile_view = gallery.get_by_role("button", name="Report studio", exact=True)
+            mobile_view.click()
+            expect(full_size).to_have_attribute("href", "site-assets/report-studio.webp")
             search(directory, "masquer une colonne", "Hide and restore grid columns")
+            search(directory, "éditeur de rapport", "Client report drafts")
             search(directory, "raccourci", "Keyboard shortcuts")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             images = page.locator("main img")

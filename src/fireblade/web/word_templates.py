@@ -10,6 +10,7 @@ from zipfile import BadZipFile, ZipFile
 from docx import Document
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
+from docx.shared import Twips
 from lxml.etree import XMLSyntaxError
 
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -74,6 +75,35 @@ _FONT_VALUE = re.compile(r"[\w .+,-]{1,80}")
 
 def clean(value):
     return _ILLEGAL.sub("", str(value if value is not None else ""))
+
+
+def apply_column_widths(table, declared, template_table=None):
+    """Scale complete percentage headers to the available page or cell width."""
+    columns = list(table.columns)
+    if not columns or len(declared) != len(columns):
+        return
+    if template_table is not None:
+        grid = _child(template_table, "tblGrid")
+        if grid is not None and len(grid) == len(columns):
+            return
+    weights = []
+    for value in declared:
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,2})?%", value):
+            value = float(value[:-1])
+        if not isinstance(value, (int, float)) or not 0 < value <= 100:
+            return
+        weights.append(value)
+    available = sum(column.width.twips for column in columns)
+    total = sum(weights)
+    widths = [round(available * weight / total) for weight in weights]
+    widths[-1] += available - sum(widths)
+    lengths = [Twips(width) for width in widths]
+    table.autofit = False
+    for column, length in zip(columns, lengths, strict=True):
+        column.width = length
+    for row in table._tbl.tr_lst:
+        for cell, length in zip(row.tc_lst, lengths):
+            cell.width = length
 
 
 def label_key(text):
@@ -179,10 +209,16 @@ def _parse_template(payload):
 class WordLayout:
     """Recognize the generated document's anchors and copy formatting only."""
 
-    def __init__(self, payload, aliases=()):
+    def __init__(self, payload, aliases=(), *, neutral_fonts=False):
         self.doc = Document()
         self._default_section = deepcopy(self.doc.element.body.sectPr)
         self.source, styles = _parse_template(payload)
+        if neutral_fonts:
+            for root in (self.source, styles):
+                if root is not None:
+                    for fonts in root.iter(qn("w:rFonts")):
+                        for attribute in _FONT_ATTRS:
+                            fonts.attrib.pop(qn("w:" + attribute), None)
         self._styles = {
             _value(style, "styleId"): style
             for style in (() if styles is None else styles)

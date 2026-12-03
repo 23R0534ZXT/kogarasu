@@ -35,6 +35,21 @@ The training diagram links a gateway to a custom appliance and a core switch to 
 | Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open **Actions & tracking → Actions → Artifact investigation checklist**. Filter the 22 reviews by platform, status or follow-up, then use **Next review** and **Save and next** to record progress. |
 | [![Dragging the Collector column to the hide target above a synthetic process inventory](docs/assets/host/grid-drag-to-hide.webp)](docs/assets/host/grid-drag-to-hide.webp) | [![Synthetic case checklist showing flagged artifact reviews, status counts and related evidence areas](docs/assets/host/checklist-review-queue.webp)](docs/assets/host/checklist-review-queue.webp) |
 
+## Client report studio
+
+In **Actions & tracking → Investigation log**, review an observation against its original source row and set its **Verdict** to **Confirmed**. Open **Case → Client report drafts…** to write the client's account of what happened, what it affected and what still needs attention. Kogarasu's built-in report editor lets you prepare, revise and deliver the document in the case.
+
+[![Editing two confirmed observations in Kogarasu, with the source file and row beside each observation, section controls above and saved revision at right](docs/assets/host/report-studio.webp)](docs/assets/host/report-studio.webp)
+
+1. **Prepare the evidence.** Select **Prepare a report** or **New draft…**. Set the title, signing analyst, language and mission context. Enable **Detection context (optional)** for a count of unvalidated detector groups and alerts, or **Coverage check** for a collection summary. **Review case data** previews the report and explains the selection. Each confirmed observation in the chronology cites its source file and row. Open observations, false positives and individual Hayabusa alerts stay in the technical case. Select **Create draft** to keep the reviewed snapshot.
+2. **Write the assessment in Kogarasu.** Select **Confirmed observations** in the outline to inspect the chronology and its citations. Explain the business impact and limitations, then distinguish completed actions from recommendations. Format headings and tables in the editor. **Earlier** and **Later** move a whole section with its subsections. Insert a **Page break** at the cursor when a new page should start. **Full document** lets you read the report in sequence.
+3. **Review the client's copy.** Open **Review**. To mask a value, enter it on its own line under **Text to mask**. To substitute a readable alias, enter a pair such as `LAB-07 => Workstation A`. Select **Refresh preview** and check the result against the saved revision.
+4. **Deliver the reviewed revision.** Export as PDF for a fixed page layout, HTML for a browser or DOCX for an editable copy. For optional document exchange, use **Export editable copy** to download an OpenDocument (ODT). Choose **Import revised ODT** to bring a returned document into a separate draft. Continue editing its text, headings, lists, links and tables in Kogarasu. The case retains the original draft.
+
+| Review the scope before creating a draft | Check the masked copy before delivery |
+| --- | --- |
+| [![A synthetic case review counts two cited observations and shows why other records stay in the investigation](docs/assets/host/report-studio-scope.webp)](docs/assets/host/report-studio-scope.webp) | [![Client preview with a synthetic client alias, the review acknowledgement and four export formats](docs/assets/host/report-studio-delivery.webp)](docs/assets/host/report-studio-delivery.webp) |
+
 ## Workflow preview
 
 Open an Execution checklist candidate on `LAB-07`, trace `inventory.exe` to its recorded parent and write the finding into a client report. Use both synthetic source files to try the case.
@@ -142,9 +157,9 @@ for the Compose configuration, mounts and release tags.
 4. **Track and report.** Record actions, owners, machines and accounts. View actions in
    the current case, across the same client or across the library. Export the incident
    intake form (DOCX), six-sheet follow-up workbook (XLSX), or editable investigation
-   report (DOCX). Open **Case → Reports → Client report drafts** to start with a report
-   filled from the case, edit it and resume later. Preview the saved draft and export
-   it as HTML, Word or PDF. In **Investigation log → Hypotheses…**, link observations
+   report (DOCX). Open the **Client report studio** from the Case menu to review a
+   case snapshot, edit the report in Kogarasu and deliver a PDF, HTML, DOCX or ODT copy.
+   In **Investigation log → Hypotheses…**, link observations
    for and against a question and track pending checks.
 5. **Close or hand off the case.** **Close case** leaves the case available in the library.
    For handoff, export a portable case with verified hashes. To remove a case,
@@ -275,10 +290,9 @@ In **Cases → Case information**, record the analyst and describe what each arc
 The receipt shows its original name, byte count and SHA-256 when recorded. New client
 reports include these details, which also travel with a portable case.
 
-Client report drafts include the case scope, findings, timeline, tagged observations,
-actions and evidence references. Use the report outline to move among sections and
-edit the text and tables. Drafts are stored with the case and reopened from the same
-menu. Choose the export format and a template when the document is ready to share.
+The client draft records the investigation scope, source-cited observations, the
+analyst's assessment and any recorded next steps. Reopen saved drafts from **Case →
+Client report drafts…**. Choose an export format and template at delivery.
 
 Kogarasu has built-in generic layouts for reports, incident intake, tracking and
 destruction certificates. Use **Import a template** in the export screen to apply
@@ -286,7 +300,8 @@ a local Office template to that export.
 
 | Export | Template |
 | --- | --- |
-| Client or investigation report in Word or PDF | DOCX |
+| Client draft in ODT, DOCX or PDF | DOCX |
+| Investigation report in Word or PDF | DOCX |
 | Incident intake form | DOCX |
 | Follow-up workbook | XLSX |
 | Destruction certificate | DOCX |
@@ -294,13 +309,13 @@ a local Office template to that export.
 The scanner reads layout and recognizable fields from blank or previously filled
 templates. Kogarasu writes the current case data and leaves unknown case facts
 marked for verification. HTML reports use a browser layout. The selected Word
-layout applies to the Word export and its LibreOffice-rendered PDF.
+template applies to the client draft’s ODT, DOCX and PDF exports.
 
 Imported templates are stored inside the local case and excluded from portable
 case archives. Choose **Use generic** to export with the built-in layout. Masked
 reports protect the reviewed values and use neutral headers and footers.
-Install LibreOffice Writer when running Host directly on Linux. The Host Docker
-image includes it.
+The Host Docker image includes the document renderer. Direct Linux installations
+can use the same system package. [Container dependencies](Dockerfile)
 
 The optional **Suggest rewrite** command sends the selected draft to an explicitly
 configured private OpenAI-compatible inference service. Set `FIREBLADE_REWRITE_URL`
@@ -311,7 +326,7 @@ check makes an outbound request. Disable it with `FIREBLADE_UPDATE_CHECK=off`.
 
 ## Qualification and scope
 
-The [0.16.3 qualification record](docs/validation/reports/0.16.3.md) covers the diagram editor, grid and artifact review queue. The [0.16.2 record](docs/validation/reports/0.16.2.md) documents the previous release and its defensive review.
+The 0.16.3 qualification covers the report studio, the rules for including evidence in client reports, the diagram editor, the grid and the artifact review queue. The previous record documents 0.16.2 and its defensive review. [0.16.3 qualification](docs/validation/reports/0.16.3.md) · [0.16.2 qualification](docs/validation/reports/0.16.2.md)
 
 The [0.15.0 GUI qualification report](docs/validation/reports/20261127-host-0150/README.md) records the browser workflows exercised before the 0.15.1 rename.
 

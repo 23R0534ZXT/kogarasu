@@ -348,7 +348,7 @@ def register(app, library):
 
             case = library.library.read(identifier)
             name = case["name"]
-            markup = client_documents.report(
+            markup = client_documents.tracking_report(
                 name,
                 data,
                 events,

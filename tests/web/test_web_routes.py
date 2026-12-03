@@ -536,7 +536,9 @@ def test_case_findings_use_the_completed_run_of_every_collection(service, second
         ("104", 0),
         *([("7040", None)] if second_events else []),
     ]
-    assert library.client_report(identifier, preview=True)["findings"] == len(expected)
+    assert library.client_report(identifier, preview=True, include_findings=True)[
+        "findings"
+    ] == len(expected)
 
     latest_receipt = folder / "collections" / "import-b" / "collection.json"
     receipt = json.loads(latest_receipt.read_text(encoding="utf-8"))
@@ -1721,10 +1723,10 @@ def test_the_timeline_can_read_each_analysis_through_its_filters(service):
 
 
 def test_the_client_report_is_the_one_the_client_receives(service):
-    """A second document: the workspace, the findings, the destruction records."""
+    """The client receives reviewed indicators while inventory-only assets stay in the case."""
     library, identifier = service
     library.add_entity(identifier, {"kind": "machine", "label": "SRV-DC01"})
-    library.add_indicator(identifier, "192.0.2.66", label="C2 candidate")
+    library.add_indicator(identifier, "192.0.2.66", label="Reviewed address", status="confirmed")
     made = library.client_report(identifier, title="Rapport client de test", analyst="M. Maurin")
     assert made["name"].startswith("client-") and made["name"].endswith(".html")
     assert made["actions"] == 0 and made["indicators"] >= 1
@@ -1732,8 +1734,8 @@ def test_the_client_report_is_the_one_the_client_receives(service):
     text = path.read_text(encoding="utf-8")
     assert "CONFIDENTIAL" in text and "CONFIDENTIEL" not in text
     assert "Rapport client de test" in text
-    assert "SRV-DC01" in text, "the declared machine is in the client report"
-    assert "192.0.2.66" in text, "a tracked indicator is in the client report"
+    assert "SRV-DC01" not in text
+    assert "192.0.2.66" in text
     assert "M. Maurin" in text
     # the PDF flavour comes from the same HTML
     made_pdf = library.client_report(identifier, title="Rapport client PDF", pdf=True)
