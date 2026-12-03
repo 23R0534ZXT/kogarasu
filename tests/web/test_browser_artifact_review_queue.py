@@ -18,7 +18,11 @@ def test_prioritized_review_queue_saves_and_resumes_with_combined_filters(server
     case = make_case(server, name, "Item\nOne\n")
     base = f"{server[0]}/api/cases/{case}"
     with browser_page(server[0], name) as page:
-        total = len(page.request.get(base + "/workspace").json()["checklist"])
+        # The overlay includes the actual case families in addition to guide
+        # checks; families that implement a guide check share that check's id.
+        checklist = page.request.get(base + "/checklist").json()
+        total = len({item["id"] for item in checklist["checklist"] + checklist["families"]})
+        assert total > len(checklist["checklist"]), "the imported CSV adds a case family"
         panel = _panel(page)
         review = page.locator("#artifact-review-modal")
         for label, status, note, flagged in (
@@ -43,7 +47,8 @@ def test_prioritized_review_queue_saves_and_resumes_with_combined_filters(server
         search.fill("SIGNED ACQUISITION")
         expect(results.get_by_role("button", name="Amcache", exact=True)).to_be_visible()
         states.get_by_role("button", name=re.compile("Reviewed")).click()
-        expect(results).to_contain_text("No artifact reviews match")
+        expect(results.locator("[data-check]")).to_have_count(0)
+        expect(panel.locator("#case-artifact-families [data-check]")).to_have_count(0)
         expect(panel.get_by_role("button", name="Next review")).to_be_disabled()
         panel.get_by_role("button", name="Reset review filters").click()
         expect(results.locator("[data-check]").first).to_have_text("Amcache")
@@ -53,7 +58,9 @@ def test_prioritized_review_queue_saves_and_resumes_with_combined_filters(server
         review.get_by_label("Review status").select_option("reviewed")
         review.get_by_label("Flag for follow-up").uncheck()
         review.get_by_role("button", name="Save and next").click()
-        expect(review.get_by_role("heading")).to_contain_text("Scope and collection")
+        # After the flagged review is complete, the actual imported artifact
+        # family takes precedence over the generic acquisition guide.
+        expect(review.get_by_role("heading")).to_contain_text("Exports CSV")
         review.get_by_role("button", name="Cancel").click()
         expect(panel.locator("summary")).to_contain_text(f"2 of {total} reviewed")
         case_data = page.request.get(base + "/workspace").json()
