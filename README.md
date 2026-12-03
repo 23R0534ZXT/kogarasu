@@ -105,37 +105,15 @@ six hours. The release notes identify the changes to review before an upgrade. [
 
 Two **local, single-analyst** deployment modes: the quick start uses one Host container; the optional Driver creates individual case containers on demand.
 
-```mermaid
-flowchart TB
-    Analyst["Analyst · browser"]
-    subgraph Single["Standalone Host · quick start"]
-        H["Host container<br/>UI · API · engine · readers"]
-        H --> L[("Case library<br/>Cases A, B, C")]
-        H --> P[("Plug-in volume")]
-    end
-    subgraph Multi["Driver · one container per case"]
-        D["Driver container<br/>Case library · reverse proxy"]
-        Docker["Docker engine"]
-        D -.->|Docker socket| Docker
-        subgraph Network["Case network · no published case ports"]
-            CA["Case A container"]
-            CB["Case B container"]
-            CC["Case C container"]
-        end
-        D -->|/case/id-a/| CA
-        D -->|/case/id-b/| CB
-        D -->|/case/id-c/| CC
-        Docker -.->|Lifecycle| CA
-        Docker -.->|Lifecycle| CB
-        Docker -.->|Lifecycle| CC
-        CA --> VA[("Volume A")]
-        CB --> VB[("Volume B")]
-        CC --> VC[("Volume C")]
-        D --> Cert[("Certificates<br/>outside case volumes")]
-    end
-    Analyst -->|127.0.0.1:8080| H
-    Analyst -->|127.0.0.1:8080| D
-```
+**Standalone Host**
+
+<a href="docs/assets/host/diagrams/standalone-architecture.png"><img src="docs/assets/host/diagrams/standalone-architecture.png" alt="Standalone Host architecture: browser connected to one Host container, case library and plug-in volume" width="460"></a>
+
+**Optional Driver — one container per case**
+
+[![Driver architecture: browser, reverse proxy, Docker engine, three isolated case containers, separate volumes and certificate storage](docs/assets/host/diagrams/driver-architecture.png)](docs/assets/host/diagrams/driver-architecture.png)
+
+*Tap or click a diagram to view it at full resolution.*
 
 | Standalone Host | Driver |
 | --- | --- |
@@ -145,15 +123,7 @@ flowchart TB
 
 ## Investigation workflow
 
-```mermaid
-flowchart LR
-    A["1 · Collect<br/>Files · folders · disk images"] --> B["2 · Parse<br/>Readers · provenance · hashes"]
-    B --> C["3 · Analyse<br/>Filter · group · bookmarks"]
-    C --> D["4 · Correlate<br/>Timeline · findings · graphs"]
-    D --> E["5 · Document<br/>Actions · observations · report"]
-    E --> F["6 · Hand off<br/>Portable case · export"]
-    D -->|Verify source| C
-```
+<a href="docs/assets/host/diagrams/investigation-workflow.png"><img src="docs/assets/host/diagrams/investigation-workflow.png" alt="Investigation workflow: collect, parse, analyse, correlate, document and hand off; verify against source records" width="370"></a>
 
 | Workspace | What you can do |
 | --- | --- |
@@ -176,16 +146,7 @@ flowchart LR
 
 ## Investigation layouts
 
-```mermaid
-flowchart LR
-    S["Parsed source records"] --> A["One grid per file"]
-    S --> B["One grid per artifact family"]
-    S --> C["One combined grid"]
-    B <-->|Split / reassemble| A
-    A --> T["Shared timeline"]
-    B --> T
-    C --> T
-```
+[![Investigation layouts: per-file, per-artifact-family and combined grids share a timeline; split and reassemble an artifact family](docs/assets/host/diagrams/investigation-layouts.png)](docs/assets/host/diagrams/investigation-layouts.png)
 
 All layouts preserve original fields, source provenance, notes and row marks. Change layouts without re-importing; a family split reuses the timeline index. Progress reflects completed work; large cases may take minutes or longer.
 

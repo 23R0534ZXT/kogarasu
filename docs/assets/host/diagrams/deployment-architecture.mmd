@@ -1,0 +1,29 @@
+flowchart TB
+    Analyst["Analyst · browser"]
+    subgraph Single["Standalone Host · quick start"]
+        H["Host container<br/>UI · API · engine · readers"]
+        H --> L[("Case library<br/>Cases A, B, C")]
+        H --> P[("Plug-in volume")]
+    end
+    subgraph Multi["Driver · one container per case"]
+        D["Driver container<br/>Case library · reverse proxy"]
+        Docker["Docker engine"]
+        D -.->|Docker socket| Docker
+        subgraph Network["Case network · no published case ports"]
+            CA["Case A container"]
+            CB["Case B container"]
+            CC["Case C container"]
+        end
+        D -->|/case/id-a/| CA
+        D -->|/case/id-b/| CB
+        D -->|/case/id-c/| CC
+        Docker -.->|Lifecycle| CA
+        Docker -.->|Lifecycle| CB
+        Docker -.->|Lifecycle| CC
+        CA --> VA[("Volume A")]
+        CB --> VB[("Volume B")]
+        CC --> VC[("Volume C")]
+        D --> Cert[("Certificates<br/>outside case volumes")]
+    end
+    Analyst -->|127.0.0.1:8080| H
+    Analyst -->|127.0.0.1:8080| D

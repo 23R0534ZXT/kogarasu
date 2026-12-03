@@ -1,0 +1,8 @@
+flowchart LR
+    S["Parsed source records"] --> A["One grid per file"]
+    S --> B["One grid per artifact family"]
+    S --> C["One combined grid"]
+    B <-->|Split / reassemble| A
+    A --> T["Shared timeline"]
+    B --> T
+    C --> T
