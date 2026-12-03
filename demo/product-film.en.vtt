@@ -1,0 +1,101 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:10.000
+Kogarasu Host — an open-source digital forensics workspace.
+
+00:00:10.000 --> 00:00:20.000
+Collect evidence. Connect observations. Deliver a report built on facts.
+
+00:00:20.000 --> 00:00:28.000
+Create a local investigation, choose its display time zone and organize the evidence.
+
+00:00:28.000 --> 00:00:36.000
+Preview and import Windows artifacts, Linux logs, archives and structured files.
+
+00:00:36.000 --> 00:00:44.000
+Browse collected volumes and files in a read-only evidence workflow.
+
+00:00:44.000 --> 00:00:52.000
+Record analyst attribution and archive receipts, including source hashes when available.
+
+00:00:52.000 --> 00:01:00.000
+Review available artifacts and collection limitations before drawing conclusions.
+
+00:01:00.000 --> 00:01:07.000
+Inspect original values, source references and analyst notes without losing the case context.
+
+00:01:07.000 --> 00:01:13.000
+Search the case, compare matches and return to the record behind a result.
+
+00:01:13.000 --> 00:01:20.000
+Search, filter and group records. Pin, reorder or hide columns to keep the relevant view.
+
+00:01:20.000 --> 00:01:26.000
+Bookmark observations across the case, annotate evidence and review it together.
+
+00:01:26.000 --> 00:01:33.000
+Compare activity across sources on the timeline and jump back to supporting records.
+
+00:01:33.000 --> 00:01:40.000
+Preserve the source timestamp and verify its UTC interpretation and case display zone.
+
+00:01:40.000 --> 00:01:47.000
+Triage detector output as leads. Check the source evidence before deciding what is confirmed.
+
+00:01:47.000 --> 00:01:53.000
+Compare indicator matches with original case records before making an assessment.
+
+00:01:53.000 --> 00:02:00.000
+A 22-task checklist helps analysts organize artifact reviews and follow-up work.
+
+00:02:00.000 --> 00:02:07.000
+Navigate related candidate and reviewed records directly from an investigation area.
+
+00:02:07.000 --> 00:02:14.000
+Inspect recorded process relationships and return to the original source row.
+
+00:02:14.000 --> 00:02:20.000
+Correlate the case evidence while keeping the original records and uncertainty visible.
+
+00:02:20.000 --> 00:02:30.000
+Build your own investigation diagrams and asset maps with 37 built-in components.
+
+00:02:30.000 --> 00:02:38.000
+Import a reusable icon, arrange network zones and customize connections in your case.
+
+00:02:38.000 --> 00:02:46.000
+Keep your layout with the case; export a diagram as PNG or SVG when you need it.
+
+00:02:46.000 --> 00:02:54.000
+Record reviewed observations, ownership, actions, priorities and case notes together.
+
+00:02:54.000 --> 00:03:02.000
+Document the analyst's assessment and keep evidence references connected to decisions.
+
+00:03:02.000 --> 00:03:10.000
+Preserve investigation context, evidence references and review progress for a case handoff.
+
+00:03:10.000 --> 00:03:20.000
+Create a reviewed snapshot of confirmed observations, assessment and scope — with reasons for exclusions.
+
+00:03:20.000 --> 00:03:30.000
+Use the integrated editor for sections, tables, formatting, source citations and page breaks.
+
+00:03:30.000 --> 00:03:40.000
+Check the client copy, mask sensitive values and export the saved revision as PDF, HTML, DOCX or ODT.
+
+00:03:40.000 --> 00:03:50.000
+Keep raw detector output in the technical case. The report explains facts, scope, impact and next steps.
+
+00:03:50.000 --> 00:03:58.000
+Use Help to search the feature directory in English or French, and group by workspace or purpose.
+
+00:03:58.000 --> 00:04:04.000
+Adjust the case layout, choose themes and personalize your analyst workflow.
+
+00:04:04.000 --> 00:04:10.000
+Planned roadmap: Host stability, collaborative Server, VolWeb memory analysis, then AI assistance.
+
+00:04:10.000 --> 00:04:20.000
+Kogarasu Host 0.16.3 • Explore the feature directory and open-source project.
+
