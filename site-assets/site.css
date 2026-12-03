@@ -41,7 +41,7 @@ h1{font-size:clamp(80px,9.3vw,150px);line-height:.9;letter-spacing:-.045em;margi
 .screenshot-tabs button[aria-pressed=true]{color:#fff3dd;border-bottom-color:var(--coral)}
 .screenshot-tabs button:focus-visible{outline-offset:-3px}
 #screenshot-link{display:block;background:var(--cream);cursor:zoom-in}
-#screenshot{display:block;width:100%;height:auto;aspect-ratio:16/9}
+#screenshot{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:contain}
 figcaption{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:11px 1px 0;font-size:12px;color:#b9b1a8}
 figcaption a{color:var(--cream)}
 .directory{background:var(--cream);color:var(--fd-ink);padding:clamp(46px,6vw,85px) 0 clamp(54px,7vw,98px)}

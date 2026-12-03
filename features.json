@@ -155,25 +155,44 @@
       "action": ""
     },
     {
+      "name": "Areas related to",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Areas related to"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "All artifacts"
+      ],
+      "action": ""
+    },
+    {
       "name": "Artifact investigation checklist",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
       "where": [
         "Actions & tracking › Actions › Artifact investigation checklist"
       ],
-      "description": "Filter the case checklist by platform and record progress against artifact review tasks.",
+      "description": "Track artifact review coverage, search and filter tasks by platform, status and follow-up, resume the next review and open related evidence areas without changing manual conclusions.",
       "aliases": [
         "check-list",
         "todo",
         "liste de contrôle",
         "artefacts",
         "tâches d'investigation",
+        "file d'investigation",
+        "couverture des artefacts",
+        "follow-up",
+        "priorité",
+        "review queue",
         "collecte",
         "preuve",
         "artefact"
       ],
       "includes": [],
-      "action": "actions"
+      "action": "checklist-evidence"
     },
     {
       "name": "Artifact review",
@@ -190,9 +209,27 @@
       ],
       "includes": [
         "Review status",
+        "Flag for follow-up",
         "Evidence or notes",
-        "Save review"
+        "Save review",
+        "Save and next"
       ],
+      "action": ""
+    },
+    {
+      "name": "Artifact reviews",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Artifact reviews"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
+      ],
+      "includes": [],
       "action": ""
     },
     {
@@ -212,6 +249,11 @@
       ],
       "includes": [
         "Investigation area",
+        "Record type",
+        "All records",
+        "Tactic-tagged findings",
+        "Candidate artifact records",
+        "Search loaded records",
         "Load more results",
         "Refresh results"
       ],
@@ -460,6 +502,34 @@
       "action": ""
     },
     {
+      "name": "Find an investigation area",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Find an investigation area"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Follow-up only",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Follow-up only"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Follow-up XLSX",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
@@ -528,6 +598,18 @@
         "indicateur",
         "observable"
       ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Investigation areas",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Investigation areas"
+      ],
+      "description": "",
+      "aliases": [],
       "includes": [],
       "action": ""
     },
@@ -626,6 +708,18 @@
       "purpose": "Document and coordinate",
       "where": [
         "Actions & tracking › Actions › New action title"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Next review",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Next review"
       ],
       "description": "",
       "aliases": [],
@@ -748,6 +842,40 @@
       "action": ""
     },
     {
+      "name": "Reset area filters",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Reset area filters"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Reset review filters",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Reset review filters"
+      ],
+      "description": "",
+      "aliases": [
+        "filtre",
+        "filtrer",
+        "exclure",
+        "condition"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Scope",
       "workspace": "Actions & tracking",
       "purpose": "Document and coordinate",
@@ -775,6 +903,25 @@
         "chercher",
         "rechercher",
         "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Search artifact reviews",
+      "workspace": "Actions & tracking",
+      "purpose": "Document and coordinate",
+      "where": [
+        "Actions & tracking › Actions › Search artifact reviews"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche",
+        "collecte",
+        "preuve",
+        "artefact"
       ],
       "includes": [],
       "action": ""
@@ -2059,6 +2206,31 @@
       ],
       "includes": [],
       "action": ""
+    },
+    {
+      "name": "Hide and restore grid columns",
+      "workspace": "Analyses",
+      "purpose": "Read and organize records",
+      "where": [
+        "Analyses › drag a data-column header to the top of the window, or use its column menu"
+      ],
+      "description": "Hide a data column by dropping its header on the top strip. Use Hidden columns to restore it.",
+      "aliases": [
+        "drag to hide",
+        "restore a column",
+        "hidden columns",
+        "masquer une colonne",
+        "réafficher une colonne",
+        "colonne",
+        "colonnes",
+        "field",
+        "champ",
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": "analyses"
     },
     {
       "name": "Hide empty columns",
@@ -3881,6 +4053,22 @@
       "action": ""
     },
     {
+      "name": "Colour",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Colour"
+      ],
+      "description": "",
+      "aliases": [
+        "couleur",
+        "surligner",
+        "color"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Compare the alert with its original EVTX record",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -3895,6 +4083,46 @@
         "détection",
         "règle"
       ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Component image",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Component image"
+      ],
+      "description": "",
+      "aliases": [
+        "disque",
+        "dossier",
+        "répertoire"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Component name",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Component name"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Component type",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Component type"
+      ],
+      "description": "",
+      "aliases": [],
       "includes": [],
       "action": ""
     },
@@ -3931,11 +4159,35 @@
       "action": ""
     },
     {
+      "name": "Connect on canvas",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Connect on canvas"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Connect to",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
       "where": [
         "Findings › Attack graph › Connect to"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Dashed",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Dashed"
       ],
       "description": "",
       "aliases": [],
@@ -3973,6 +4225,34 @@
         "Detection rule source"
       ],
       "action": "hayabusa"
+    },
+    {
+      "name": "Direction",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Direction"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "One way",
+        "Both ways",
+        "No arrows"
+      ],
+      "action": ""
+    },
+    {
+      "name": "Duplicate",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Duplicate"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
     },
     {
       "name": "Evidence correlations",
@@ -4023,6 +4303,21 @@
         "Findings › Attack graph › Export PNG"
       ],
       "description": "Export the graph as an image",
+      "aliases": [
+        "exporter",
+        "copier"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Export SVG",
+      "workspace": "Findings",
+      "purpose": "Report and hand off",
+      "where": [
+        "Findings › Attack graph › Export SVG"
+      ],
+      "description": "",
       "aliases": [
         "exporter",
         "copier"
@@ -4113,6 +4408,22 @@
       "action": ""
     },
     {
+      "name": "Find a component",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Find a component"
+      ],
+      "description": "",
+      "aliases": [
+        "chercher",
+        "rechercher",
+        "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Find an entity",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -4140,6 +4451,32 @@
         "chercher",
         "rechercher",
         "recherche"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Fit diagram",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Fit diagram"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Fit from overview",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Fit from overview"
+      ],
+      "description": "",
+      "aliases": [
+        "Fit"
       ],
       "includes": [],
       "action": ""
@@ -4300,6 +4637,18 @@
       "action": "hayabusa"
     },
     {
+      "name": "Height",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Height"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Hunt",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -4348,6 +4697,22 @@
         "recherche",
         "indicateur",
         "observable"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Import component",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Import component"
+      ],
+      "description": "",
+      "aliases": [
+        "collecte",
+        "preuve",
+        "artefact"
       ],
       "includes": [],
       "action": ""
@@ -4405,6 +4770,23 @@
       "action": ""
     },
     {
+      "name": "Investigation flow template",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Investigation flow template"
+      ],
+      "description": "",
+      "aliases": [
+        "Investigation flow Evidence to client deliverable",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "IOC hunting",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -4427,6 +4809,22 @@
       ],
       "includes": [],
       "action": "ioc"
+    },
+    {
+      "name": "Line colour",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Line colour"
+      ],
+      "description": "",
+      "aliases": [
+        "couleur",
+        "surligner",
+        "color"
+      ],
+      "includes": [],
+      "action": ""
     },
     {
       "name": "Max details",
@@ -4465,7 +4863,7 @@
       "where": [
         "Findings › Attack graph › Graph scope › My graphs"
       ],
-      "description": "Build a named case graph. Add or edit nodes, attach source rows, connect nodes and save their positions after dragging or using the arrow keys.",
+      "description": "Build and save network topologies and investigation diagrams with a library of network symbols, reusable imported components, movable zones, styled connections, templates, zoom, undo and redo, source-row links, and SVG or PNG export.",
       "aliases": [
         "custom graph",
         "named graphs",
@@ -4476,12 +4874,62 @@
         "réseau",
         "drag node",
         "node layout",
+        "topologie réseau",
+        "pare-feu",
+        "routeur",
+        "commutateur",
+        "subnet",
+        "network diagram",
+        "network topology",
+        "network stencil",
+        "import component",
+        "custom icon",
+        "composant personnalisé",
+        "importer une icône",
+        "bibliothèque de symboles",
+        "laptop",
+        "access point",
+        "vpn",
+        "load balancer",
+        "répartiteur de charge",
+        "proxy",
+        "virtual machine",
+        "machine virtuelle",
+        "container",
+        "conteneur",
+        "dns",
+        "certificate",
+        "certificat",
+        "endpoint",
+        "printer",
+        "imprimante",
+        "export svg",
+        "export png",
         "graphe",
         "nœud",
         "relation"
       ],
       "includes": [],
       "action": "analyst"
+    },
+    {
+      "name": "Network topology template",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Network topology template"
+      ],
+      "description": "",
+      "aliases": [
+        "Network topology Zones, infrastructure and clients",
+        "journal",
+        "événement",
+        "rapport",
+        "document",
+        "modèle"
+      ],
+      "includes": [],
+      "action": ""
     },
     {
       "name": "New graph",
@@ -4547,6 +4995,22 @@
       "action": ""
     },
     {
+      "name": "Node details",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Node details"
+      ],
+      "description": "",
+      "aliases": [
+        "graphe",
+        "nœud",
+        "relation"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Open source row",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -4558,6 +5022,18 @@
         "ligne",
         "enregistrement"
       ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Pan",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Pan"
+      ],
+      "description": "Drag the canvas to pan",
+      "aliases": [],
       "includes": [],
       "action": ""
     },
@@ -4612,6 +5088,18 @@
         "Findings › Attack graph › Recentre"
       ],
       "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Redo",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Redo"
+      ],
+      "description": "Redo (Ctrl+Shift+Z)",
       "aliases": [],
       "includes": [],
       "action": ""
@@ -4681,6 +5169,22 @@
       "action": ""
     },
     {
+      "name": "Routing",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Routing"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [
+        "Orthogonal",
+        "Straight",
+        "Curved"
+      ],
+      "action": ""
+    },
+    {
       "name": "Run Chainsaw",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -4709,6 +5213,22 @@
         "alerte",
         "détection",
         "règle"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Save component",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Save component"
+      ],
+      "description": "",
+      "aliases": [
+        "sauvegarde",
+        "enregistrer",
+        "récupération"
       ],
       "includes": [],
       "action": ""
@@ -4824,6 +5344,22 @@
       "action": ""
     },
     {
+      "name": "Snap to grid",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Snap to grid"
+      ],
+      "description": "",
+      "aliases": [
+        "analyse",
+        "tableau",
+        "grille"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "Tagged connections",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -4883,6 +5419,18 @@
       "action": ""
     },
     {
+      "name": "Undo",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Undo"
+      ],
+      "description": "Undo (Ctrl+Z)",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
       "name": "View",
       "workspace": "Findings",
       "purpose": "Detect and hunt",
@@ -4928,6 +5476,47 @@
         "Techniques",
         "Indicators"
       ],
+      "action": ""
+    },
+    {
+      "name": "Width",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Width"
+      ],
+      "description": "",
+      "aliases": [
+        "colonne",
+        "colonnes",
+        "field",
+        "champ"
+      ],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Zoom in",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Zoom in"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
+      "action": ""
+    },
+    {
+      "name": "Zoom out",
+      "workspace": "Findings",
+      "purpose": "Detect and hunt",
+      "where": [
+        "Findings › Attack graph › Zoom out"
+      ],
+      "description": "",
+      "aliases": [],
+      "includes": [],
       "action": ""
     },
     {
