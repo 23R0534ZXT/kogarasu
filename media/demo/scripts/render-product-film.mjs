@@ -17,7 +17,7 @@ const path=name=>join(temporary,name);
 const run=(binary,args)=>execFileSync(binary,args,{cwd:root,stdio:'inherit'});
 const srtTime=seconds=>new Date(seconds*1000).toISOString().slice(11,23).replace('.',',');
 
-// The composition animates arrivals and explicit transitions at native 24 fps,
+// The composition animates branding and explicit transitions at native 24 fps,
 // then deliberately holds the screen for reading. Render every changing frame,
 // reuse the exact last Remotion frame during those stationary intervals, and
 // encode a continuous 24 fps stream. Real browser motion clips retain every frame.
@@ -28,10 +28,14 @@ for(const chapter of chapters){
   const start=time;
   for(const shot of chapter.shots){
     const offset=time*fps,limit=shot.seconds*fps;
-    const intro=shot.kind==='intro'||shot.kind==='outro'?2.6:shot.kind==='montage'||shot.kind==='report-flow'?1.7:shot.kind==='roadmap' ? .6 : 1.6;
+    // Interface views are fixed and readable: no camera movement or image crop.
+    // Keep the actual motion recordings at native frame rate; still-to-still
+    // cuts and teaser alternates need only their exact boundary frames.
+    const intro=shot.kind==='intro'||shot.kind==='outro'?2.6:shot.kind==='report-flow'?1.7:0;
     add(offset,0,Math.ceil(intro*fps),limit);
-    if(shot.motion){const begin=Math.round(shot.motionStart*fps),end=begin+Math.round(shot.motionSeconds*fps);add(offset,begin-1,end+9,limit);}
-    else if(shot.after){const cut=shot.seconds*fps*.48;add(offset,Math.floor(cut)-1,Math.ceil(cut+8),limit);}
+    if(shot.kind==='montage'){add(offset,Math.ceil(limit/3),Math.ceil(limit/3),limit);add(offset,Math.ceil(2*limit/3),Math.ceil(2*limit/3),limit);}
+    if(shot.motion){const begin=Math.round(shot.motionStart*fps),end=begin+Math.round(shot.motionSeconds*fps);add(offset,begin,end,limit);}
+    else if(shot.after){const cut=Math.ceil(shot.seconds*fps*.48);add(offset,cut,cut,limit);}
     add(offset,limit-1,limit-1,limit);
     const end=time+shot.seconds;
     subtitles.push(`${subtitles.length+1}\n${srtTime(time)} --> ${srtTime(end)}\n${shot.caption}\n`);

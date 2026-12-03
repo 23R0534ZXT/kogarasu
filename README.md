@@ -50,14 +50,6 @@ In **Actions & tracking → Investigation log**, review an observation against i
 | --- | --- |
 | [![A synthetic case review counts two cited observations and shows why other records stay in the investigation](docs/assets/host/report-studio-scope.webp)](docs/assets/host/report-studio-scope.webp) | [![Client preview with a synthetic client alias, the review acknowledgement and four export formats](docs/assets/host/report-studio-delivery.webp)](docs/assets/host/report-studio-delivery.webp) |
 
-## Explore Kogarasu — the product film
-
-[**Watch the new 4:20 product film**](https://23r0534zxt.github.io/kogarasu/demo/) · [Download the Full HD MP4](https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4)
-
-Seven chapters explore the real Host 0.16.3 interface: evidence collection and disk inventory, record-level analysis and clocks, source-backed reviews, network diagrams, tracking, and the integrated client report studio. The film uses synthetic evidence, English and French subtitles and an original instrumental score.
-
-**Video archive — the earlier films remain available:** [Original README guide (0.16.1, 11:45)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-demo.mp4) · [Original website walkthrough (0.16.1, 11:45)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.1/kogarasu-walkthrough.mp4) · [The morning inventory run (0.16.2, 1:33)](https://github.com/23R0534ZXT/kogarasu/releases/download/v0.16.2/kogarasu-0.16.2-walkthrough.mp4).
-
 ## Discord community
 
 **Build Kogarasu together.** Bring a bug you’ve hit, a DFIR workflow you want to improve, or a change you’d like to build. Team up with other contributors to reproduce issues, test fixes on sample data, and review pull requests. Early feedback helps us turn ideas into improvements faster.

@@ -1,6 +1,6 @@
 # Kogarasu product film — Every trace. One coherent case.
 
-The 0.16.3 product film runs **4:20** at 1920 × 1080, 24 fps; seven chapter markers and English/French subtitles accompany its original instrumental score, **Ink and Signal**. It explores the actual application with synthetic case records. The previous compositions and release assets remain unchanged.
+The 0.16.3 product film runs **4:20** at 1920 × 1080, 24 fps; seven chapter markers and English/French subtitles accompany its original instrumental score, **Ink and Signal**. It explores the actual application with synthetic case records. Every interface scene presents explanatory text on the left and the complete fixed, unscaled viewport on the right; focus outlines and recorded pointer movements guide attention without cropping the application. The previous compositions and release assets remain unchanged.
 
 ```bash
 npm ci

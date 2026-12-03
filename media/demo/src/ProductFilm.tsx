@@ -31,60 +31,45 @@ function PulseLine({seconds,index,total}:{seconds:number;index:number;total:numb
     {Array.from({length:total},(_,i)=><div key={i} style={{flex:1,background:'#ece4d220',position:'relative'}}><div style={{position:'absolute',inset:0,background:C.red,width:i<index?'100%':i===index?'100%':'0%'}}/></div>)}
   </div>;
 }
-function SceneHeader({chapter,title,index,total}:{chapter:string;title:string;index:number;total:number}){
-  const f=useCurrentFrame(),{fps}=useVideoConfig();
-  return <div style={{position:'absolute',left:70,right:70,top:21,height:70,display:'flex',alignItems:'center',justifyContent:'space-between',gap:30}}>
-    <div style={{display:'flex',gap:23,alignItems:'center',minWidth:0}}><div style={{width:5,height:53,background:C.red}}/>
-      <div style={{minWidth:0,translate:`0 ${interpolate(f,[0,.30*fps],[10,0],easing)}px`,opacity:interpolate(f,[0,.30*fps],[.4,1],clamp)}}>
-        <div style={{...mono,fontSize:15,color:C.gold,marginBottom:4}}>{chapter}</div>
-        <div style={{...heading,fontSize:43,whiteSpace:'nowrap'}}>{title}</div>
-      </div>
+// The same fixed 16:9 viewport is used for every live interface shot.
+// Focus outlines are annotations, never a transform of the evidence image.
+const viewport: CSSProperties = {position:'absolute',left:492,top:157,width:1360,height:765,borderRadius:8,border:'1px solid #e4d8ca55',background:'#090a0b',boxShadow:'0 24px 60px #0008',boxSizing:'content-box'};
+const fullFrame: CSSProperties = {position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'contain',display:'block'};
+function SplitScene({chapter,title,caption,eyebrow,detail,index,total,children}:{chapter:string;title:string;caption:string;eyebrow?:string;detail?:string;index:number;total:number;children:ReactNode}) {
+  return <Surface>
+    <div style={{position:'absolute',left:60,right:66,top:48,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+      <Brand size={44}/><div style={{...mono,fontSize:17,color:C.gold}}>{chapter} &nbsp; / &nbsp; HOST 0.16.3</div>
     </div>
-    <div style={{display:'flex',alignItems:'center',gap:20,flexShrink:0}}><Brand size={37}/><span style={{...mono,fontSize:15,color:C.ash}}>0.16.3&nbsp; / &nbsp;{String(index+1).padStart(2,'0')}</span></div>
-  </div>;
+    <div style={{position:'absolute',left:60,top:157,width:392,height:765,display:'flex',flexDirection:'column',justifyContent:'center',alignItems:'flex-start'}}>
+      <div style={{...mono,color:C.red,fontSize:18,lineHeight:1.3,marginBottom:22}}>{eyebrow??chapter}</div>
+      <div style={{...heading,fontSize:65,lineHeight:.99,marginBottom:28,textWrap:'balance',overflowWrap:'break-word',maxWidth:'100%'}}>{title}</div>
+      <div style={{width:60,height:3,background:C.red,marginBottom:26}}/>
+      <div style={{fontSize:27,lineHeight:1.38,color:'#e6ddd0'}}>{caption}</div>
+      {detail&&<div style={{...mono,fontSize:16,lineHeight:1.5,color:C.gold,letterSpacing:'.045em',marginTop:25}}>{detail}</div>}
+    </div>
+    <div style={viewport}>{children}</div>
+    <div style={{...mono,position:'absolute',left:60,right:66,bottom:60,display:'flex',justifyContent:'space-between',fontSize:15,color:C.ash,borderTop:'1px solid #e4d8ca30',paddingTop:20}}><span>FULL INTERFACE / SYNTHETIC CASE</span><span>{String(index+1).padStart(2,'0')} / {String(total).padStart(2,'0')}</span></div>
+    <PulseLine seconds={0} index={index} total={total}/>
+  </Surface>;
 }
-function Foot({caption}:{caption:string}) {
-  return <div style={{position:'absolute',left:85,right:85,bottom:18,height:39,display:'flex',alignItems:'center',gap:13,fontSize:25,lineHeight:1.22,letterSpacing:'-.01em'}}><div style={{width:9,height:9,borderRadius:'50%',background:C.red,flex:'0 0 auto'}}/>{caption}</div>;
-}
-function ProductWindow({shot,panel=false}:{shot:Shot;panel?:boolean}) {
+function ProductWindow({shot}:{shot:Shot}) {
   const f=useCurrentFrame(),{fps}=useVideoConfig();
-  const after=shot.after;
   const motionFrom=Math.round((shot.motionStart??3)*fps);
   const motionDuration=Math.round((shot.motionSeconds??2.25)*fps);
-  const cut=shot.motion?motionFrom+motionDuration:shot.seconds*fps*.48;
-  const fade=after?interpolate(f,[cut,cut+8],[0,1],easing):0;
+  const cut=shot.motion?motionFrom+motionDuration:Math.ceil(shot.seconds*fps*.48);
+  const following=Boolean(shot.after&&f>=cut);
+  const playing=Boolean(shot.motion&&f>=motionFrom&&f<cut);
   const rect=focuses[shot.id];
-  const emphasis=rect?interpolate(f,[fps*.4,fps*1.15],[0,1],easing):0;
-  const zoom=rect?interpolate(f,[fps*.55,fps*1.5],[1,rect.width>80?1.016:1.07],easing):interpolate(f,[0,fps*1.5],[1,1.028],clamp);
-  const origin=rect?`${rect.left+rect.width/2}% ${rect.top+rect.height/2}%`:'50% 50%';
-  const reveal=interpolate(f,[0,.38*fps],[0,1],easing);
-  const pos:CSSProperties=panel?{left:548,top:174,width:1300,height:731}:{left:140,top:103,width:1640,height:922};
-  return <div style={{position:'absolute',...pos,borderRadius:12,border:'1px solid #e4d8ca55',background:'#090a0b',overflow:'hidden',boxShadow:'0 28px 76px #0008',opacity:reveal,translate:`0 ${interpolate(f,[0,.38*fps],[16,0],easing)}px`}}>
-    <div style={{position:'absolute',inset:0,scale:zoom,transformOrigin:origin}}>
-      <Img src={asset(shot.file!)} style={{width:'100%',height:'100%',objectFit:'contain',display:'block'}}/>
-      {rect && <div style={{position:'absolute',left:`${rect.left}%`,top:`${rect.top}%`,width:`${rect.width}%`,height:`${rect.height}%`,border:'3px solid #f16b4b',borderRadius:5,boxShadow:'0 0 0 2px #1118,0 0 25px #f16b4b55',opacity:emphasis*(1-fade)}}/>}
-    </div>
-    {after&&<Img src={asset(after)} style={{position:'absolute',inset:0,width:'100%',height:'100%',objectFit:'contain',background:'#101112',opacity:shot.motion&&f>=cut?1:fade}}/>}
-    {shot.motion&&<Sequence from={motionFrom} durationInFrames={motionDuration} premountFor={fps}><Video src={asset(shot.motion)} muted premountFor={fps} style={{width:'100%',height:'100%',objectFit:'contain',background:'#101112'}}/></Sequence>}
-  </div>;
+  return <>
+    <Img src={asset(following?shot.after!:shot.file!)} style={fullFrame}/>
+    {rect&&!following&&!playing&&<div style={{position:'absolute',left:`${rect.left}%`,top:`${rect.top}%`,width:`${rect.width}%`,height:`${rect.height}%`,border:'3px solid #f16b4b',borderRadius:4,boxSizing:'border-box',boxShadow:'0 0 0 1px #1118,0 0 16px #f16b4b45',pointerEvents:'none'}}/>}
+    {shot.motion&&<Sequence from={motionFrom} durationInFrames={motionDuration} premountFor={fps}><Video src={asset(shot.motion)} muted premountFor={fps} style={{...fullFrame,background:'#101112'}}/></Sequence>}
+  </>;
 }
 function InterfaceScene({shot,chapter,index,total}:{shot:Shot;chapter:string;index:number;total:number}) {
-  const f=useCurrentFrame(),{fps}=useVideoConfig(); const panel=shot.kind==='panel';
-  return <Surface quiet={!panel}>
-    {panel?<>
-      <div style={{position:'absolute',left:76,top:42,right:76,display:'flex',justifyContent:'space-between',alignItems:'center'}}><Brand size={42}/><div style={{...mono,fontSize:17,color:C.gold}}>{chapter} &nbsp; / &nbsp; 0.16.3</div></div>
-      <div style={{position:'absolute',left:78,top:220,width:433,opacity:interpolate(f,[0,.65*fps],[0,1],easing),translate:`0 ${interpolate(f,[0,.65*fps],[25,0],easing)}px`}}>
-        <div style={{...mono,color:C.red,fontSize:20,marginBottom:22}}>{shot.eyebrow}</div>
-        <div style={{...heading,fontSize:82,marginBottom:29}}>{shot.title}</div>
-        <div style={{fontSize:29,lineHeight:1.4,color:'#ddd4c8'}}>{shot.caption}</div>
-        <div style={{width:58,height:2,background:C.red,margin:'34px 0 20px'}}/>
-        <div style={{...mono,fontSize:17,lineHeight:1.5,color:C.gold,letterSpacing:'.055em'}}>{shot.detail}</div>
-      </div>
-      <ProductWindow shot={shot} panel/>
-      <div style={{...mono,position:'absolute',left:80,bottom:40,fontSize:17,color:C.ash}}>Actual Kogarasu Host interface • Synthetic case</div>
-    </>:<><SceneHeader chapter={chapter} title={shot.title} index={index} total={total}/><ProductWindow shot={shot}/><Foot caption={shot.caption}/></>}
-    <PulseLine seconds={shot.seconds} index={index} total={total}/>
-  </Surface>;
+  return <SplitScene chapter={chapter} title={shot.title} caption={shot.caption} eyebrow={shot.eyebrow} detail={shot.detail} index={index} total={total}>
+    <ProductWindow shot={shot}/>
+  </SplitScene>;
 }
 function OrbitArt({poster=false}:{poster?:boolean}){
   const f=useCurrentFrame(),{fps}=useVideoConfig();
@@ -117,13 +102,13 @@ function Opening(){
     <div style={{position:'absolute',left:108,right:108,bottom:79,display:'flex',justifyContent:'space-between',borderTop:'1px solid #deaa7744',paddingTop:24,...mono,fontSize:17,color:C.ash}}><span>PRODUCT FILM · 2026</span><span>COLLECT / ANALYZE / CONNECT / DELIVER</span></div>
   </Surface>;
 }
-function Montage(){
+function Montage({shot,chapter,index,total}:{shot:Shot;chapter:string;index:number;total:number}){
   const f=useCurrentFrame(),{fps}=useVideoConfig();
-  const cards=[{file:'checklist-review-queue.webp',x:80,y:175,label:'01 / REVIEW',rotation:-3},{file:'my-graphs-network-dark.webp',x:660,y:125,label:'02 / CONNECT',rotation:0},{file:'report-studio.webp',x:1230,y:188,label:'03 / DELIVER',rotation:3}];
-  return <Surface><div style={{position:'absolute',left:83,top:65,color:C.gold,...mono,fontSize:20}}>One workspace / many perspectives</div>
-    {cards.map((card,i)=>{const a=interpolate(f,[i*.2*fps,(i*.2+.8)*fps],[0,1],easing); return <div key={card.file} style={{position:'absolute',left:card.x,top:card.y,width:640,height:410,transform:`translateY(${(1-a)*70}px) rotate(${card.rotation}deg)`,opacity:a,boxShadow:'0 32px 65px #0009',borderRadius:10,background:'#1e2020',overflow:'hidden',border:'1px solid #bdb0a155'}}><Img src={asset(card.file)} style={{width:'100%',height:360,objectFit:'cover',objectPosition:'center top'}}/><div style={{height:50,padding:'12px 18px',...mono,color:C.red,fontSize:17}}>{card.label}</div></div>})}
-    <div style={{position:'absolute',left:84,right:84,top:662,borderTop:'1px solid #deaa7755',paddingTop:39,opacity:interpolate(f,[fps*.7,1.6*fps],[0,1],easing)}}><div style={{...heading,fontSize:106}}>From evidence<br/>to understanding<span style={{color:C.red}}>.</span></div><div style={{fontSize:30,color:C.gold,marginTop:25}}>Collect evidence. Connect observations. Deliver what you can prove.</div></div>
-  </Surface>;
+  const cards=[{file:'checklist-review-queue.webp',label:'01 / Review evidence'},{file:'my-graphs-network-dark.webp',label:'02 / Connect observations'},{file:'report-studio.webp',label:'03 / Prepare the report'}];
+  const card=cards[Math.min(cards.length-1,Math.floor(f/(shot.seconds*fps/cards.length)))];
+  return <SplitScene chapter={chapter} title={shot.title} caption={shot.caption} eyebrow="One workspace" detail={card.label} index={index} total={total}>
+    <Img src={asset(card.file)} style={fullFrame}/>
+  </SplitScene>;
 }
 function ReportFlow(){
   const f=useCurrentFrame(),{fps}=useVideoConfig(); const items=[['01','Prepare','Reviewed case scope'],['02','Edit','Write the assessment'],['03','Review','Check the client copy'],['04','Deliver','Export the saved revision']];
@@ -134,18 +119,18 @@ function ReportFlow(){
     <div style={{position:'absolute',left:86,bottom:50,...mono,fontSize:18,color:C.gold}}>A report reflects the analyst's evidence-based judgment.</div>
   </Surface>;
 }
-function FutureRoadmap(){
-  const f=useCurrentFrame(),{fps}=useVideoConfig();const a=interpolate(f,[0,.55*fps],[0,1],easing);return <Surface quiet><div style={{position:'absolute',top:42,left:86,...mono,color:C.red,fontSize:19}}>WHAT COMES NEXT / PLANNED MILESTONES</div><div style={{position:'absolute',left:110,right:110,top:127,height:744,opacity:a,translate:`0 ${(1-a)*16}px`}}><Img src={asset('product-roadmap.webp')} style={{width:'100%',height:'100%',objectFit:'contain'}}/></div><div style={{position:'absolute',left:86,bottom:65,...mono,color:C.gold,fontSize:19}}>Future plans • Not shipped in Host 0.16.3</div></Surface>;
+function FutureRoadmap({shot,chapter,index,total}:{shot:Shot;chapter:string;index:number;total:number}){
+  return <SplitScene chapter={chapter} title={shot.title} caption={shot.caption} eyebrow="Planned milestones" detail="Future plans • Not shipped in Host 0.16.3" index={index} total={total}>
+    <Img src={asset('product-roadmap.webp')} style={fullFrame}/>
+  </SplitScene>;
 }
 function Closing(){
   const f=useCurrentFrame(),{fps}=useVideoConfig(); const a=interpolate(f,[0,.85*fps],[0,1],easing);
   return <Surface><OrbitArt/><div style={{position:'absolute',left:114,top:144,width:990,opacity:a,translate:`0 ${(1-a)*26}px`}}><Brand size={62}/><div style={{...heading,fontSize:164,margin:'80px 0 30px'}}>Follow<br/>the evidence<span style={{color:C.red}}>.</span></div><div style={{fontSize:35,color:C.gold,maxWidth:800,lineHeight:1.45}}>An open-source workspace for analysts.<br/>Built for evidence, context and clarity.</div><div style={{background:C.red,color:C.ink,fontSize:27,fontWeight:600,display:'inline-block',padding:'17px 32px',marginTop:38}}>Explore Kogarasu Host 0.16.3</div></div><div style={{position:'absolute',left:114,right:114,bottom:79,borderTop:'1px solid #deaa7755',paddingTop:27,display:'flex',justifyContent:'space-between',fontSize:26,color:C.paper}}><span>github.com/23R0534ZXT/kogarasu</span><span>23r0534zxt.github.io/kogarasu/</span></div></Surface>;
 }
-export function ProductFilm(){ const {fps}=useVideoConfig(); const shots=chapters.flatMap(ch=>ch.shots.map(shot=>({shot,chapter:ch.title})));return <AbsoluteFill><Audio src={asset('product-score.mp3')} premountFor={fps} volume={1}/><Series>{shots.map(({shot,chapter},i)=><Series.Sequence key={shot.id} durationInFrames={shot.seconds*fps} name={`${chapter} / ${shot.title}`} premountFor={fps}>{shot.kind==='intro'?<Opening/>:shot.kind==='montage'?<Montage/>:shot.kind==='report-flow'?<ReportFlow/>:shot.kind==='roadmap'?<FutureRoadmap/>:shot.kind==='outro'?<Closing/>:<InterfaceScene shot={shot} chapter={chapter} index={i} total={shots.length}/>}</Series.Sequence>)}</Series></AbsoluteFill>}
+export function ProductFilm(){ const {fps}=useVideoConfig(); const shots=chapters.flatMap(ch=>ch.shots.map(shot=>({shot,chapter:ch.title})));return <AbsoluteFill><Audio src={asset('product-score.mp3')} premountFor={fps} volume={1}/><Series>{shots.map(({shot,chapter},i)=><Series.Sequence key={shot.id} durationInFrames={shot.seconds*fps} name={`${chapter} / ${shot.title}`} premountFor={fps}>{shot.kind==='intro'?<Opening/>:shot.kind==='montage'?<Montage shot={shot} chapter={chapter} index={i} total={shots.length}/>:shot.kind==='report-flow'?<ReportFlow/>:shot.kind==='roadmap'?<FutureRoadmap shot={shot} chapter={chapter} index={i} total={shots.length}/>:shot.kind==='outro'?<Closing/>:<InterfaceScene shot={shot} chapter={chapter} index={i} total={shots.length}/>}</Series.Sequence>)}</Series></AbsoluteFill>}
 export function ProductPoster(){return <AbsoluteFill style={{background:'#121314',color:C.paper,fontFamily:'var(--body)',overflow:'hidden'}}><AbsoluteFill style={{background:'radial-gradient(ellipse at 75% 22%,#502c23,transparent 58%)'}}/><AbsoluteFill style={{backgroundImage:`url(${staticFile('grain.png')})`,opacity:.12}}/>
   <div style={{position:'absolute',left:62,top:50,width:730}}><Brand size={66}/><div style={{...mono,fontSize:17,color:C.red,marginTop:50}}>DIGITAL FORENSICS · HOST 0.16.3</div><div style={{...heading,fontSize:134,letterSpacing:'-.03em',marginTop:15}}>KOGARASU</div><div style={{...heading,fontSize:64,marginTop:22}}>Every trace.<br/>One coherent case.</div><div style={{marginTop:42,display:'inline-flex',alignItems:'center',gap:18,background:C.paper,color:C.ink,padding:'15px 24px',borderRadius:3,fontSize:26,fontWeight:600}}><span style={{width:0,height:0,borderTop:'9px solid transparent',borderBottom:'9px solid transparent',borderLeft:'14px solid #f16b4b'}}/> Watch the product film <span style={{fontSize:19,color:'#73584b'}}>4:20</span></div></div>
-  <Img src={asset('mark.png')} style={{position:'absolute',width:410,height:410,right:112,top:35,opacity:.88}}/>
-  <div style={{position:'absolute',right:65,top:218,width:730,height:410,overflow:'hidden',border:'2px solid #e0cebd65',borderRadius:9,boxShadow:'0 30px 70px #000b',rotate:'-4deg'}}><Img src={asset('my-graphs-network-dark.webp')} style={{width:'100%',height:'100%',objectFit:'contain',background:'#17191a'}}/></div>
-  <div style={{position:'absolute',right:45,top:391,width:469,height:264,overflow:'hidden',border:'2px solid #e0cebd65',borderRadius:7,boxShadow:'0 22px 50px #0008',rotate:'3deg'}}><Img src={asset('report-studio.webp')} style={{width:'100%',height:'100%',objectFit:'cover'}}/></div>
+  <div style={{position:'absolute',right:54,top:152,width:730,height:410,border:'2px solid #e0cebd65',borderRadius:8,boxShadow:'0 30px 70px #000b',background:'#141617'}}><Img src={asset('my-graphs-network-dark.webp')} style={fullFrame}/></div>
   <div style={{position:'absolute',left:62,right:62,bottom:37,height:1,background:'#e4c4a54a'}}/>
 </AbsoluteFill>}

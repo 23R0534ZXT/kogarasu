@@ -54,7 +54,9 @@ def test_archived_films_and_planned_memory_analysis_are_preserved():
         "v0.16.2/kogarasu-0.16.2-walkthrough.mp4",
         "https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4",
     ):
-        assert name in readme and name in player
+        assert name not in readme and name in player
+    assert "## Explore Kogarasu — the product film" not in readme
+    assert "https://23r0534zxt.github.io/kogarasu/demo/" in readme
     for source in (readme.split("## Roadmap", 1)[1], (ROOT / "docs/site/index.html").read_text()):
         assert source.index("VolWeb") < source.index("AI analyst assistant")
     roadmap = (DEMO / "src/Roadmap.tsx").read_text()
@@ -73,3 +75,12 @@ def test_product_capture_manifest_matches_the_committed_media():
         names.add(asset["asset"])
         assert hashlib.sha256((folder / asset["asset"]).read_bytes()).hexdigest() == asset["sha256"]
     assert names == {p.name for p in folder.iterdir() if p.name != "capture-manifest.json"}
+
+
+def test_product_interface_is_full_frame_in_a_fixed_right_panel():
+    source = (DEMO / "src/ProductFilm.tsx").read_text()
+    assert "objectFit:'cover'" not in source
+    assert "scale:zoom" not in source
+    assert "transformOrigin:origin" not in source
+    assert "function SplitScene(" in source
+    assert "<SplitScene" in source
