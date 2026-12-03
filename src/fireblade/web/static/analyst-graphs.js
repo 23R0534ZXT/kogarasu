@@ -1,271 +1,650 @@
-/* Each named diagram is an analyst's reading of a case. Only its linked rows are citations. */
+/* Analyst-authored diagrams. Only linked source rows are citations. */
 const analystGraphs = (() => {
   const panel = $("analyst-workspace");
-  const width = 154;
-  const height = 44;
+  const stage = $("diagram-stage"), canvas = stage.parentElement;
+  const width = 202, height = 72;
+  const colours = { slate:"#8294a8", blue:"#2589ce", cyan:"#0896a6", green:"#23976d", amber:"#ca8b21", red:"#d2635e", purple:"#9679d3" };
+  const stencilGroups = [
+    ["Infrastructure", ["workstation","server","router","switch","firewall","cloud","database","storage"]],
+    ["People & evidence", ["user","document","generic"]],
+    ["Network areas", ["network","zone"]]
+  ];
+  const stencils = {
+    workstation:["Workstation","blue",'<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v4m-5 0h10"/>'],
+    server:["Server","blue",'<rect x="4" y="3" width="16" height="8" rx="2"/><rect x="4" y="13" width="16" height="8" rx="2"/><path d="M7 7h.01M7 17h.01M12 7h5m-5 10h5"/>'],
+    router:["Router","cyan",'<rect x="3" y="12" width="18" height="8" rx="2"/><path d="M7 16h.01m4 0h.01m4 0h2M12 12V3m-4 4 4-4 4 4"/>'],
+    switch:["Switch","cyan",'<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M5 10h3v4H5zm6 0h3v4h-3zm6 0h2v4h-2z"/>'],
+    firewall:["Firewall","amber",'<path d="M3 4h18v16H3zM3 9h18M3 15h18M9 4v5m6 0v6m-6 0v5"/>'],
+    cloud:["Cloud","blue",'<path d="M7 18a5 5 0 0 1-1-10 6.5 6.5 0 0 1 12.6 1.4A4.3 4.3 0 0 1 18 18Z"/>'],
+    database:["Database","purple",'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>'],
+    storage:["Storage","purple",'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 14h18M7 16.5h.01m4 0h.01M7 8h10"/>'],
+    user:["User","green",'<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>'],
+    document:["Document","slate",'<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 13h8m-8 4h8"/>'],
+    generic:["Generic","slate",'<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 12h8m-4-4v8"/>'],
+    network:["Network","cyan",'<rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/>'],
+    zone:["Zone","slate",'<rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="3 3"/><rect x="7" y="7" width="10" height="4" rx="1"/>']
+  };
   const uuid = () => [...crypto.getRandomValues(new Uint8Array(16))]
     .map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const fresh = () => ({ id: uuid(), name: "", nodes: [], edges: [] });
+  const fresh = () => ({ id:uuid(), name:"", nodes:[], edges:[] });
   const point = () => draft?.nodes.find((node) => node.id === selected);
   const position = (value) => Math.max(0, Math.min(8000, Math.round(value)));
+  const kind = node => Object.hasOwn(stencils,node.kind) ? node.kind : "generic";
+  const accent = node => Object.hasOwn(colours,node.accent) ? node.accent : stencils[kind(node)][1];
+  const dimension = node => kind(node) === "zone"
+    ? {w:node.width || 420,h:node.height || 250} : {w:width,h:height};
+  const icon = type => '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+stencils[type][2]+'</svg>';
   let owner = null, saved = [], draft = null, selected = "", dirty = false, epoch = 0, drag = null;
+  let zoom = 1, pan = false, snapped = false, linking = "", edgeIndex = -1;
+  let past = [], future = [], baseline = "", panDrag = null, portDrag = null;
 
   function status(message) { $("diagram-status").textContent = message; }
-
-  function changed() {
-    dirty = true;
-    status("Unsaved changes");
+  const snapshot = () => JSON.stringify({name:draft.name,nodes:draft.nodes,edges:draft.edges});
+  function updateHistory() {
+    $("diagram-undo").disabled = !past.length;
+    $("diagram-redo").disabled = !future.length;
   }
-
+  function remember() {
+    if (!draft) return;
+    past.push(snapshot());
+    if (past.length > 80) past.shift();
+    future = [];
+    updateHistory();
+  }
+  function changed() {
+    dirty = snapshot() !== baseline;
+    status(dirty ? "Unsaved changes" : saved.some(item=>item.id===draft.id) ? "Saved in this case" : "");
+  }
+  function history(from,to) {
+    if (!draft || !from.length) return;
+    to.push(snapshot());
+    Object.assign(draft,JSON.parse(from.pop()));
+    if (!point()) selected="";
+    linking=""; edgeIndex=-1;
+    $("diagram-name").value=draft.name;
+    updateHistory(); changed(); render();
+  }
   function refreshPicker() {
     const picker = $("diagram-picker");
-    picker.replaceChildren(new Option("New diagram", ""), ...saved.map((item) => new Option(item.name, item.id)));
-    picker.value = saved.some((item) => item.id === draft.id) ? draft.id : "";
+    picker.replaceChildren(new Option("New diagram",""), ...saved.map(item=>new Option(item.name,item.id)));
+    picker.value=saved.some(item=>item.id===draft.id)?draft.id:"";
   }
-
   function use(item) {
-    draft = item ? structuredClone(item) : fresh();
-    selected = "";
-    dirty = false;
-    drag = null;
-    $("diagram-name").value = draft.name;
-    $("diagram-new-label").value = "";
-    $("diagram-edge-label").value = "";
-    refreshPicker();
-    render();
-    status(item ? "Saved in this case" : "");
-    $("diagram-stage").parentElement.scrollTo(0, 0);
+    draft=item?structuredClone(item):fresh();
+    selected=linking=""; edgeIndex=-1; dirty=false; drag=null; clearPortDrag();
+    past=[];future=[];baseline=snapshot();updateHistory();
+    $("diagram-name").value=draft.name;
+    $("diagram-new-label").value="";
+    $("diagram-edge-label").value="";
+    refreshPicker(); configureEdge(null); setZoom(1,false);render();
+    status(item?"Saved in this case":"");
+    canvas.scrollTo(0,0);
   }
-
+  function extent() {
+    return draft.nodes.reduce((area,node)=>{
+      const {w,h}=dimension(node);
+      return {w:Math.max(area.w,node.x+w+36),h:Math.max(area.h,node.y+h+36)};
+    },{w:0,h:0});
+  }
+  function edgeGeometry(a,b,route) {
+    const ad=dimension(a),bd=dimension(b);
+    const ax=a.x+ad.w/2,ay=a.y+ad.h/2,bx=b.x+bd.w/2,by=b.y+bd.h/2;
+    const dx=bx-ax,dy=by-ay;
+    if (Math.abs(dx)<1 && Math.abs(dy)<1) return null;
+    const horizontal=Math.abs(dx)/(ad.w+bd.w)>=Math.abs(dy)/(ad.h+bd.h);
+    let x1,y1,x2,y2;
+    if (route==="straight" || !route) {
+      const d1=Math.max(Math.abs(dx)/(ad.w/2+3),Math.abs(dy)/(ad.h/2+3));
+      const d2=Math.max(Math.abs(dx)/(bd.w/2+3),Math.abs(dy)/(bd.h/2+3));
+      if(d1<1 || d2<1) return null;
+      x1=ax+dx/d1;y1=ay+dy/d1;x2=bx-dx/d2;y2=by-dy/d2;
+      return {path:`M${x1} ${y1} L${x2} ${y2}`,lx:(x1+x2)/2,ly:(y1+y2)/2};
+    }
+    if(horizontal) {
+      const sign=Math.sign(dx);
+      x1=ax+sign*(ad.w/2+3);y1=ay;x2=bx-sign*(bd.w/2+3);y2=by;
+      const mid=(x1+x2)/2;
+      return {path:route==="curved"?`M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`:`M${x1} ${y1} H${mid} V${y2} H${x2}`,lx:mid,ly:(y1+y2)/2};
+    }
+    const sign=Math.sign(dy);
+    x1=ax;y1=ay+sign*(ad.h/2+3);x2=bx;y2=by-sign*(bd.h/2+3);
+    const mid=(y1+y2)/2;
+    return {path:route==="curved"?`M${x1} ${y1} C${x1} ${mid} ${x2} ${mid} ${x2} ${y2}`:`M${x1} ${y1} V${mid} H${x2} V${y2}`,lx:(x1+x2)/2,ly:mid};
+  }
+  function markers(prefix) {
+    return Object.entries(colours).map(([name,colour])=>`<marker id="${prefix}-${name}" viewBox="0 0 10 10" refX="8.4" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${colour}"/></marker>`).join("");
+  }
+  function wires(prefix,interactive) {
+    const nodes=new Map(draft.nodes.map(node=>[node.id,node]));
+    return draft.edges.map((edge,index)=>{
+      const a=nodes.get(edge.source),b=nodes.get(edge.target);
+      if(!a||!b) return "";
+      const geo=edgeGeometry(a,b,edge.route);
+      if(!geo)return "";
+      const colour=Object.hasOwn(colours,edge.accent)?edge.accent:"blue";
+      const marker=`url(#${prefix}-${colour})`;
+      const selectedEdge=interactive&&index===edgeIndex;
+      return `<path class="diagram-wire${selectedEdge?" is-selected":""}" d="${geo.path}" fill="none" stroke="${colours[colour]}" stroke-width="${selectedEdge?4:2}" ${edge.dashed?'stroke-dasharray="7 5"':""} ${edge.direction!=="none"?`marker-end="${marker}"`:""} ${edge.direction==="both"?`marker-start="${marker}"`:""}/>`+
+        (edge.label?`<text x="${geo.lx}" y="${geo.ly-7}" text-anchor="middle" font-size="11" font-weight="600" fill="#263647" stroke="#fff" stroke-width="5" paint-order="stroke">${interactive?escapeHtml(edge.label):xmlText(edge.label)}</text>`:"")+
+        (interactive?`<path class="diagram-wire-hit" data-edge="${index}" d="${geo.path}"/>`:"");
+    }).join("");
+  }
   function draw() {
-    const stage = $("diagram-stage");
-    stage.style.width = Math.max(0, ...draft.nodes.map((node) => node.x + width + 32)) + "px";
-    stage.style.height = Math.max(0, ...draft.nodes.map((node) => node.y + height + 32)) + "px";
-    const nodes = new Map(draft.nodes.map((node) => [node.id, node]));
-    const lines = draft.edges.map((edge) => {
-      const a = nodes.get(edge.source), b = nodes.get(edge.target);
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const distance = Math.max(Math.abs(dx) / (width / 2 + 3), Math.abs(dy) / (height / 2 + 3));
-      if (distance < 2) return "";
-      const x1 = a.x + width / 2 + dx / distance, y1 = a.y + height / 2 + dy / distance;
-      const x2 = b.x + width / 2 - dx / distance, y2 = b.y + height / 2 - dy / distance;
-      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#diagram-arrow)"></line>
-        <text x="${(x1+x2)/2}" y="${(y1+y2)/2-5}" text-anchor="middle">${escapeHtml(edge.label)}</text>`;
-    });
-    $("diagram-wires").querySelector("g").innerHTML = lines.join("");
+    if(!draft)return;
+    const area=extent();
+    stage.style.width=Math.max(canvas.clientWidth/zoom,area.w)+"px";
+    stage.style.height=Math.max(canvas.clientHeight/zoom,area.h)+"px";
+    $("diagram-wires").querySelector("g").innerHTML=wires("diagram-arrow",true);
+    drawOverview();
   }
-
+  function drawOverview() {
+    if(!draft)return;
+    $("diagram-overview").hidden=!draft.nodes.length;
+    if(!draft.nodes.length)return;
+    const area=extent(),w=Math.max(area.w,canvas.clientWidth/zoom),h=Math.max(area.h,canvas.clientHeight/zoom);
+    const map=$("diagram-overview-map");
+    map.setAttribute("viewBox",`0 0 ${w} ${h}`);
+    const rect=node=>{
+      const {w,h}=dimension(node);
+      return `<rect x="${node.x}" y="${node.y}" width="${w}" height="${h}" rx="5" fill="${colours[accent(node)]}" opacity="${kind(node)==="zone"?.2:.85}"/>`;
+    };
+    const nodes=new Map(draft.nodes.map(node=>[node.id,node]));
+    map.innerHTML=draft.nodes.filter(n=>kind(n)==="zone").map(rect).join("")+
+      draft.edges.map(edge=>{
+        const a=nodes.get(edge.source),b=nodes.get(edge.target);
+        if(!a||!b)return "";
+        const ad=dimension(a),bd=dimension(b);
+        return `<path d="M${a.x+ad.w/2} ${a.y+ad.h/2} L${b.x+bd.w/2} ${b.y+bd.h/2}" stroke="#8294a8" stroke-width="4"/>`;
+      }).join("")+draft.nodes.filter(n=>kind(n)!=="zone").map(rect).join("")+
+      `<rect x="${canvas.scrollLeft/zoom}" y="${canvas.scrollTop/zoom}" width="${canvas.clientWidth/zoom}" height="${canvas.clientHeight/zoom}" fill="none" stroke="#2589ce" stroke-width="5"/>`;
+  }
+  const overview=$("diagram-overview-map");
+  function overviewJump(event) {
+    const matrix=overview.getScreenCTM();
+    if(!matrix)return;
+    const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+    canvas.scrollTo(point.x*zoom-canvas.clientWidth/2,point.y*zoom-canvas.clientHeight/2);
+  }
+  overview.addEventListener("pointerdown",event=>{overview.setPointerCapture(event.pointerId);overviewJump(event);});
+  overview.addEventListener("pointermove",event=>{if(overview.hasPointerCapture(event.pointerId))overviewJump(event);});
+  canvas.addEventListener("scroll",drawOverview,{passive:true});
+  $("diagram-overview-fit").addEventListener("click",fit);
+  function setZoom(value,center=true,minimum=.005) {
+    const x=(canvas.scrollLeft+canvas.clientWidth/2)/zoom;
+    const y=(canvas.scrollTop+canvas.clientHeight/2)/zoom;
+    zoom=Math.max(minimum,Math.min(2,Math.floor(value*10000)/10000));
+    stage.style.zoom=String(zoom);
+    $("diagram-zoom").textContent=Math.round(zoom*100)+"%";
+    draw();
+    if(center) canvas.scrollTo(x*zoom-canvas.clientWidth/2,y*zoom-canvas.clientHeight/2);
+  }
+  function fit() {
+    const area=extent();
+    if(!area.w){setZoom(1,false);return;}
+    setZoom(Math.min(1,canvas.clientWidth/area.w,canvas.clientHeight/area.h),false,.005);
+    canvas.scrollTo(0,0);
+  }
+  function connectionMode(id="") {
+    linking=id;
+    $("diagram-connect-canvas").setAttribute("aria-pressed",String(Boolean(id)));
+    $("diagram-canvas-tip").textContent=id?"Select a destination component · Esc to cancel":"";
+  }
+  function configureEdge(edge) {
+    $("diagram-edge-label").value=edge?.label||"";
+    $("diagram-route").value=edge?.route||"orthogonal";
+    $("diagram-direction").value=edge?.direction||"forward";
+    $("diagram-edge-accent").value=edge?.accent||"blue";
+    $("diagram-dashed").checked=Boolean(edge?.dashed);
+  }
+  function connectionButton() {
+    $("diagram-connect").querySelector('button[type="submit"]').textContent=edgeIndex>=0?"Update connection":"Connect nodes";
+  }
   function selection() {
-    const node = point();
-    $("diagram-inspector").hidden = !node;
-    for (const button of $("diagram-nodes").children) button.setAttribute("aria-pressed", String(button.dataset.point === selected));
-    if (!node) return;
-    $("diagram-label").value = node.label;
-    const target = $("diagram-target"), previous = target.value;
-    target.replaceChildren(...draft.nodes.filter((other) => other.id !== node.id)
-      .map((other) => new Option(other.label, other.id)));
-    if ([...target.options].some((option) => option.value === previous)) target.value = previous;
-    $("diagram-connect").querySelector("button").disabled = !target.options.length;
-    const ready = state.selected != null && state.analysis != null && state.selection.size === 1;
-    $("diagram-attach").disabled = !ready;
-    $("diagram-source-hint").textContent = ready
-      ? `Selected in Analyses · row ${state.selected}` : "Select one row in Analyses to attach it here.";
-    if (node.reference?.unavailable) $("diagram-source-hint").textContent = `Source row ${node.reference.line} was unavailable when this case was transferred.`;
-    $("diagram-source").hidden = !node.reference || node.reference.unavailable === true;
-    if (node.reference) $("diagram-source").textContent = `Open source row ${node.reference.line}`;
+    const node=point();
+    $("diagram-inspector").hidden=!node;
+    $("diagram-selection-title").textContent=node?node.label:"No selection";
+    for(const button of panel.querySelectorAll(".diagram-node"))button.setAttribute("aria-pressed",String(button.dataset.point===selected));
+    connectionButton();
+    if(!node)return;
+    $("diagram-label").value=node.label;
+    $("diagram-kind").value=kind(node);
+    $("diagram-accent").value=accent(node);
+    $("diagram-details").value=node.details||"";
+    $("diagram-zone-size").hidden=kind(node)!=="zone";
+    $("diagram-zone-width").disabled=$("diagram-zone-height").disabled=kind(node)!=="zone";
+    $("diagram-zone-width").value=dimension(node).w;
+    $("diagram-zone-height").value=dimension(node).h;
+    const target=$("diagram-target"),previous=target.value;
+    target.replaceChildren(...draft.nodes.filter(other=>other.id!==node.id).map(other=>new Option(other.label,other.id)));
+    if([...target.options].some(option=>option.value===previous))target.value=previous;
+    $("diagram-connect").querySelector('button[type="submit"]').disabled=!target.options.length;
+    $("diagram-connect-canvas").disabled=!target.options.length;
+    const ready=state.selected!=null&&state.analysis!=null&&state.selection.size===1;
+    $("diagram-attach").disabled=!ready;
+    $("diagram-source-hint").textContent=ready?`Selected in Analyses · row ${state.selected}`:"Select one row in Analyses to attach it here.";
+    if(node.reference?.unavailable)$("diagram-source-hint").textContent=`Source row ${node.reference.line} was unavailable when this case was transferred.`;
+    $("diagram-source").hidden=!node.reference||node.reference.unavailable===true;
+    if(node.reference)$("diagram-source").textContent=`Open source row ${node.reference.line}`;
   }
-
+  function nodeMarkup(node) {
+    const label=escapeHtml(node.label),type=kind(node),{w,h}=dimension(node);
+    return `<button type="button" class="diagram-node" data-point="${node.id}" data-kind="${type}" aria-label="${label}" title="${label}" style="left:${node.x}px;top:${node.y}px;width:${w}px;height:${h}px;--node-colour:var(--diagram-${accent(node)})"><span class="node-icon">${icon(type)}</span><span class="node-copy"><span class="node-title">${label}</span><span class="node-subtitle">${escapeHtml(node.details||stencils[type][0])}</span>${node.reference?'<span class="node-citation">Source linked</span>':""}</span>${type!=="zone"?'<span class="node-port" aria-hidden="true" title="Drag to connect components"></span>':""}</button>`;
+  }
   function render() {
-    $("diagram-empty").hidden = draft.nodes.length > 0;
-    $("diagram-nodes").innerHTML = draft.nodes.map((node) => {
-      const label = escapeHtml(node.label);
-      return `<button type="button" class="diagram-node" data-point="${node.id}" title="${label}" style="left:${node.x}px;top:${node.y}px">${label}</button>`;
+    if(!draft)return;
+    $("diagram-empty").hidden=draft.nodes.length>0;
+    $("diagram-zones").innerHTML=draft.nodes.filter(node=>kind(node)==="zone").map(nodeMarkup).join("");
+    $("diagram-nodes").innerHTML=draft.nodes.filter(node=>kind(node)!=="zone").map(nodeMarkup).join("");
+    const nodes=new Map(draft.nodes.map(node=>[node.id,node.label]));
+    $("diagram-links").hidden=!draft.edges.length;
+    $("diagram-links").querySelector("ul").innerHTML=draft.edges.map((edge,index)=>{
+      const label=escapeHtml(`${nodes.get(edge.source)} → ${nodes.get(edge.target)}${edge.label?" · "+edge.label:""}`);
+      return `<li><button type="button" data-edit-edge="${index}">${label}</button><button class="btn" type="button" data-disconnect="${index}" aria-label="Remove connection ${label}">Remove connection</button></li>`;
     }).join("");
-    const nodes = new Map(draft.nodes.map((node) => [node.id, node.label]));
-    $("diagram-links").hidden = !draft.edges.length;
-    $("diagram-links").querySelector("ul").innerHTML = draft.edges.map((edge, index) => {
-      const label = escapeHtml(`${nodes.get(edge.source)} → ${nodes.get(edge.target)}${edge.label ? " · " + edge.label : ""}`);
-      return `<li><span>${label}</span><button class="btn" type="button" data-disconnect="${index}" aria-label="Remove connection ${label}">Remove connection</button></li>`;
-    }).join("");
-    selection();
-    draw();
+    $("diagram-count").textContent=`${draft.nodes.length} components · ${draft.edges.length} connections`;
+    selection();draw();
   }
-
-  async function open(force = false) {
-    const id = state.openCase?.id;
-    if (!id) return;
-    if (!force && owner === id && draft) { selection(); return; }
-    const token = ++epoch;
-    owner = id;
-    panel.inert = true;
-    status("Reading saved graphs…");
-    try {
-      const response = await api(`/api/cases/${id}/graph/diagrams`);
-      if (epoch !== token || state.openCase?.id !== id) return;
-      saved = response.graphs;
-      use(saved.find((item) => item.id === draft?.id) || saved[0]);
-    } catch (error) {
-      if (epoch === token) { status(error.message); say(error.message, true); }
-    } finally {
-      if (epoch === token) panel.inert = false;
+  function renderPalette(query="") {
+    const term=query.trim().toLowerCase();
+    $("diagram-stencils").innerHTML=stencilGroups.map(([title,types])=>{
+      const visible=types.filter(type=>stencils[type][0].toLowerCase().includes(term));
+      if(!visible.length)return "";
+      return `<section class="diagram-stencil-group"><h4>${title}</h4><div class="diagram-stencil-grid">${visible.map(type=>`<button type="button" class="diagram-stencil" data-stencil="${type}" draggable="true" style="--node-colour:var(--diagram-${stencils[type][1]})">${icon(type)}<span>${stencils[type][0]}</span></button>`).join("")}</div></section>`;
+    }).join("");
+  }
+  const palette=$("diagram-stencils");
+  renderPalette();
+  $("diagram-kind").replaceChildren(...Object.entries(stencils).map(([type,info])=>new Option(info[0],type)));
+  for(const id of ["diagram-accent","diagram-edge-accent"])$(id).replaceChildren(...Object.keys(colours).map(name=>new Option(name[0].toUpperCase()+name.slice(1),name)));
+  $("diagram-wires").querySelector("defs").innerHTML=markers("diagram-arrow");
+  $("diagram-component-search").addEventListener("input",event=>renderPalette(event.target.value));
+  function add(type,label,x,y,details="") {
+    if(!draft||draft.nodes.length>=250)return;
+    remember();
+    const index=draft.nodes.length;
+    const node={id:uuid(),kind:type,label,accent:stencils[type][1],details,
+      x:position(x??(canvas.scrollLeft/zoom+24+(index%3)*224)),
+      y:position(y??(canvas.scrollTop/zoom+30+Math.floor(index/3)*98))};
+    if(type==="zone")Object.assign(node,{width:420,height:250});
+    draft.nodes.push(node);selected=node.id;edgeIndex=-1;connectionMode();changed();render();
+  }
+  palette.addEventListener("click",event=>{
+    const type=event.target.closest("[data-stencil]")?.dataset.stencil;
+    if(type)add(type,stencils[type][0]);
+  });
+  palette.addEventListener("dragstart",event=>{
+    const type=event.target.closest("[data-stencil]")?.dataset.stencil;
+    if(type){event.dataTransfer.setData("application/x-kogarasu-diagram",type);event.dataTransfer.effectAllowed="copy";}
+  });
+  canvas.addEventListener("dragover",event=>{
+    if(event.dataTransfer.types.includes("application/x-kogarasu-diagram")){event.preventDefault();event.dataTransfer.dropEffect="copy";}
+  });
+  canvas.addEventListener("drop",event=>{
+    const type=event.dataTransfer.getData("application/x-kogarasu-diagram");
+    if(!Object.hasOwn(stencils,type))return;
+    event.preventDefault();
+    const box=stage.getBoundingClientRect();
+    add(type,stencils[type][0],(event.clientX-box.x)/zoom-40,(event.clientY-box.y)/zoom-20);
+  });
+  function template(type) {
+    if(!draft)return;
+    if(draft.nodes.length&&!window.confirm("Replace this diagram with the template? You can undo this."))return;
+    remember();
+    const nodes=[],edges=[];
+    const node=(type,label,x,y,details,extra={})=>{
+      const id=uuid();nodes.push({id,kind:type,label,x,y,details,accent:stencils[type][1],...extra});return id;
+    };
+    const connect=(source,target,label="",extra={})=>edges.push({source,target,label,route:"orthogonal",direction:"both",accent:"slate",...extra});
+    if(type==="network") {
+      node("zone","Perimeter zone",28,116,"Segment A",{width:832,height:148,accent:"amber"});
+      node("zone","Internal network",28,288,"Segment B",{width:832,height:310,accent:"cyan"});
+      const cloud=node("cloud","External network",343,18,"Upstream");
+      const firewall=node("firewall","Gateway",343,170,"Perimeter firewall");
+      const sw=node("switch","Core switch",343,346,"Distribution");
+      const workstation=node("workstation","Workstation",75,475,"Client endpoint");
+      const server=node("server","Application server",343,475,"Internal service");
+      const database=node("database","Data store",611,475,"Inventory records");
+      connect(cloud,firewall,"WAN");connect(firewall,sw,"LAN");connect(sw,workstation,"Access");connect(sw,server,"Service");connect(sw,database,"Data");
+      draft.name="Network topology";
+    } else {
+      const data=node("storage","Evidence",35,155,"Original collection");
+      const review=node("document","Source review",260,155,"Relevant records");
+      const note=node("generic","Findings",485,155,"Analyst interpretation");
+      const report=node("document","Client report",710,155,"Verified delivery");
+      connect(data,review,"Import",{direction:"forward"});connect(review,note,"Review",{direction:"forward"});connect(note,report,"Cite",{direction:"forward"});
+      draft.name="Investigation flow";
     }
+    draft.nodes=nodes;draft.edges=edges;selected="";edgeIndex=-1;connectionMode();
+    $("diagram-name").value=draft.name;changed();render();fit();
   }
+  $("diagram-network-template").addEventListener("click",()=>template("network"));
+  $("diagram-flow-template").addEventListener("click",()=>template("flow"));
+  $("diagram-undo").addEventListener("click",()=>history(past,future));
+  $("diagram-redo").addEventListener("click",()=>history(future,past));
+  const zoomStep=()=>zoom<.5?zoom*.25:.25;
+  $("diagram-zoom-out").addEventListener("click",()=>setZoom(zoom-zoomStep()));
+  $("diagram-zoom-in").addEventListener("click",()=>setZoom(zoom+zoomStep()));
+  $("diagram-fit").addEventListener("click",fit);
+  $("diagram-snap").addEventListener("click",event=>{snapped=!snapped;event.currentTarget.setAttribute("aria-pressed",String(snapped));});
+  $("diagram-pan").addEventListener("click",event=>{pan=!pan;event.currentTarget.setAttribute("aria-pressed",String(pan));canvas.classList.toggle("is-panning",pan);});
+  canvas.addEventListener("wheel",event=>{if(event.ctrlKey||event.metaKey){event.preventDefault();setZoom(zoom*(event.deltaY<0?1.1:1/1.1));}},{passive:false});
+  canvas.addEventListener("pointerdown",event=>{
+    if(!(pan||event.button===1)||!event.isPrimary)return;
+    event.preventDefault();event.stopPropagation();
+    panDrag={id:event.pointerId,x:event.clientX,y:event.clientY,left:canvas.scrollLeft,top:canvas.scrollTop};
+    canvas.setPointerCapture(event.pointerId);
+  },true);
+  canvas.addEventListener("pointermove",event=>{
+    if(panDrag?.id===event.pointerId)canvas.scrollTo(panDrag.left+panDrag.x-event.clientX,panDrag.top+panDrag.y-event.clientY);
+  });
+  canvas.addEventListener("lostpointercapture",event=>{if(panDrag?.id===event.pointerId)panDrag=null;});
+  new ResizeObserver(()=>draw()).observe(canvas);
 
+  async function open(force=false) {
+    const id=state.openCase?.id;
+    if(!id)return;
+    if(!force&&owner===id&&draft){selection();draw();return;}
+    const token=++epoch;owner=id;panel.inert=true;status("Reading saved graphs…");
+    try {
+      const response=await api(`/api/cases/${id}/graph/diagrams`);
+      if(epoch!==token||state.openCase?.id!==id)return;
+      saved=response.graphs;
+      use(saved.find(item=>item.id===draft?.id)||saved[0]);
+    } catch(error) {
+      if(epoch===token){status(error.message);say(error.message,true);}
+    } finally {if(epoch===token)panel.inert=false;}
+  }
   function reset() {
-    epoch++;
-    owner = null;
-    saved = [];
-    draft = drag = null;
-    selected = "";
-    dirty = false;
-    panel.inert = false;
-    $("diagram-nodes").replaceChildren();
-    $("diagram-wires").querySelector("g").replaceChildren();
+    epoch++;owner=null;saved=[];draft=drag=null;selected="";dirty=false;panel.inert=false;
+    past=[];future=[];connectionMode();clearPortDrag();$("diagram-nodes").replaceChildren();$("diagram-zones").replaceChildren();$("diagram-wires").querySelector("g").replaceChildren();
   }
-
   function switchTo(item) {
-    if (dirty && !window.confirm("Discard unsaved changes to this graph?")) { refreshPicker(); return; }
-    use(item);
-    $("diagram-name").focus();
+    if(dirty&&!window.confirm("Discard unsaved changes to this graph?")){refreshPicker();return;}
+    use(item);$("diagram-name").focus();
   }
-
-  $("diagram-picker").addEventListener("change", (event) => switchTo(saved.find((item) => item.id === event.target.value)));
-  $("diagram-new").addEventListener("click", () => switchTo(null));
-  $("diagram-name").addEventListener("input", (event) => { if (draft) { draft.name = event.target.value; changed(); } });
-  $("diagram-save").addEventListener("click", async () => {
-    if (!draft) return;
-    if (!draft.name.trim()) { status("Give the graph a name."); $("diagram-name").focus(); return; }
-    const token = epoch;
-    panel.inert = true;
+  $("diagram-picker").addEventListener("change",event=>switchTo(saved.find(item=>item.id===event.target.value)));
+  $("diagram-new").addEventListener("click",()=>switchTo(null));
+  $("diagram-name").addEventListener("focus",()=>{if(draft)$("diagram-name").dataset.before=draft.name;});
+  $("diagram-name").addEventListener("input",event=>{if(draft){draft.name=event.target.value;changed();}});
+  $("diagram-name").addEventListener("change",event=>{
+    if(!draft)return;
+    const value=draft.name;draft.name=event.target.dataset.before??value;remember();draft.name=value;changed();
+  });
+  $("diagram-save").addEventListener("click",async()=>{
+    if(!draft)return;
+    if(!draft.name.trim()){status("Give the graph a name.");$("diagram-name").focus();return;}
+    const token=epoch;panel.inert=true;
     try {
-      const item = await apiPost(`/api/cases/${owner}/graph/diagrams`, draft);
-      if (token !== epoch) return;
-      saved = [...saved.filter((graph) => graph.id !== item.id), item];
-      draft = structuredClone(item);
-      dirty = false;
-      refreshPicker();
-      status("Saved in this case");
-    } catch (error) {
-      if (token !== epoch) return;
+      const item=await apiPost(`/api/cases/${owner}/graph/diagrams`,draft);
+      if(token!==epoch)return;
+      saved=[...saved.filter(graph=>graph.id!==item.id),item];draft=structuredClone(item);
+      baseline=snapshot();dirty=false;$("diagram-name").value=draft.name;refreshPicker();render();status("Saved in this case");
+    } catch(error) {
+      if(token!==epoch)return;
       status(error.message);
-      if (error.status === 409 && window.confirm("Reload the saved graph and discard your unsaved changes?")) await open(true);
-    } finally {
-      if (token === epoch) panel.inert = false;
+      if(error.status===409&&window.confirm("Reload the saved graph and discard your unsaved changes?"))await open(true);
+    } finally {if(token===epoch)panel.inert=false;}
+  });
+  $("diagram-add").addEventListener("submit",event=>{
+    event.preventDefault();const label=$("diagram-new-label").value.trim();
+    if(label){add("generic",label);$("diagram-new-label").value="";}
+  });
+  function editNode(values) {
+    const node=point();if(!node)return;
+    remember();Object.assign(node,values);
+    if(kind(node)!=="zone"){delete node.width;delete node.height;}
+    changed();render();
+  }
+  $("diagram-edit").addEventListener("submit",event=>{
+    event.preventDefault();const label=$("diagram-label").value.trim();if(label)editNode({label});
+  });
+  $("diagram-kind").addEventListener("change",event=>editNode({kind:event.target.value}));
+  $("diagram-accent").addEventListener("change",event=>editNode({accent:event.target.value}));
+  $("diagram-details").addEventListener("change",event=>editNode({details:event.target.value.trim()}));
+  for(const [id,key,min,max] of [["diagram-zone-width","width",160,2200],["diagram-zone-height","height",100,1800]]) {
+    $(id).addEventListener("change",event=>editNode({[key]:Math.min(max,Math.max(min,Math.round(Number(event.target.value)||min)))}));
+  }
+  $("diagram-duplicate").addEventListener("click",()=>{
+    const node=point();if(!node||draft.nodes.length>=250)return;
+    remember();const copy={...structuredClone(node),id:uuid(),x:position(node.x+36),y:position(node.y+36)};
+    draft.nodes.push(copy);selected=copy.id;connectionMode();changed();render();
+  });
+  $("diagram-remove").addEventListener("click",()=>{
+    if(!point())return;
+    remember();draft.nodes=draft.nodes.filter(item=>item.id!==selected);
+    draft.edges=draft.edges.filter(edge=>edge.source!==selected&&edge.target!==selected);
+    selected="";edgeIndex=-1;connectionMode();changed();render();$("diagram-new-label").focus();
+  });
+  function connect(source,target) {
+    if(!source||!target||target===source)return;
+    const editing=draft.edges[edgeIndex];
+    const same=draft.edges.find(item=>item.source===source&&item.target===target);
+    if(editing&&same&&editing!==same){status("This connection already exists.");return;}
+    const edge=editing||same;
+    if(!edge&&draft.edges.length>=500){status("This graph already has 500 connections.");return;}
+    remember();
+    const values={source,target,label:$("diagram-edge-label").value.trim(),route:$("diagram-route").value,
+      direction:$("diagram-direction").value,accent:$("diagram-edge-accent").value,dashed:$("diagram-dashed").checked};
+    if(edge)Object.assign(edge,values);else draft.edges.push(values);
+    edgeIndex=-1;configureEdge(null);connectionMode();changed();render();
+  }
+  $("diagram-connect").addEventListener("submit",event=>{event.preventDefault();connect(selected,$("diagram-target").value);});
+  $("diagram-connect-canvas").addEventListener("click",()=>connectionMode(linking?"":selected));
+  function editEdge(index) {
+    const edge=draft.edges[index];if(!edge)return;
+    selected=edge.source;edgeIndex=index;connectionMode();selection();
+    $("diagram-target").value=edge.target;configureEdge(edge);draw();
+    $("diagram-connect").scrollIntoView({block:"nearest"});
+  }
+  $("diagram-wires").addEventListener("click",event=>{
+    if(event.target.dataset.edge!==undefined)editEdge(Number(event.target.dataset.edge));
+  });
+  $("diagram-links").addEventListener("click",event=>{
+    const edit=event.target.closest("[data-edit-edge]");
+    if(edit){editEdge(Number(edit.dataset.editEdge));return;}
+    const button=event.target.closest("[data-disconnect]");
+    if(button){remember();draft.edges.splice(Number(button.dataset.disconnect),1);edgeIndex=-1;changed();render();}
+  });
+  function select(button) {
+    if(selected!==button.dataset.point||edgeIndex>=0)configureEdge(null);
+    selected=button.dataset.point;edgeIndex=-1;selection();draw();
+  }
+  function clearPortDrag() {
+    portDrag=null;
+    $("diagram-link-preview").setAttribute("hidden","");
+    if(!linking)$("diagram-canvas-tip").textContent="";
+  }
+  function startPortDrag(button,event) {
+    select(button);
+    connectionMode();
+    const node=point(),size=dimension(node);
+    portDrag={id:event.pointerId,source:node.id,x:node.x+size.w,y:node.y+size.h/2};
+    button.setPointerCapture(event.pointerId);
+    $("diagram-link-preview").removeAttribute("hidden");
+    $("diagram-canvas-tip").textContent="Drag to a destination component";
+    drawPortDrag(event);
+  }
+  function drawPortDrag(event) {
+    if(portDrag?.id!==event.pointerId)return;
+    const box=stage.getBoundingClientRect(),x=(event.clientX-box.x)/zoom,y=(event.clientY-box.y)/zoom;
+    $("diagram-link-preview").setAttribute("d",`M${portDrag.x} ${portDrag.y} L${x} ${y}`);
+  }
+  function finishPortDrag(event) {
+    if(portDrag?.id!==event.pointerId)return;
+    const source=portDrag.source;
+    const target=document.elementFromPoint(event.clientX,event.clientY)?.closest(".diagram-node")?.dataset.point;
+    clearPortDrag();
+    if(target&&source!==target)connect(source,target);
+  }
+  const layers=[$("diagram-nodes"),$("diagram-zones")];
+  for(const layer of layers) {
+    layer.addEventListener("click",event=>{
+      const button=event.target.closest(".diagram-node");
+      if(!button||event.target.closest(".node-port"))return;
+      if(linking&&linking!==button.dataset.point){connect(linking,button.dataset.point);return;}
+      select(button);
+    });
+    layer.addEventListener("pointerdown",event=>{
+      let button=event.target.closest(".diagram-node");
+      if(!button||event.button!==0||!event.isPrimary||pan||linking)return;
+      const id=button.dataset.point;
+      if(panel.contains(document.activeElement)&&document.activeElement.matches("input,textarea,select")){
+        document.activeElement.blur();
+        button=layer.querySelector(`[data-point="${id}"]`);
+        if(!button)return;
+      }
+      if(event.target.closest(".node-port")){
+        event.preventDefault();
+        startPortDrag(button,event);
+        return;
+      }
+      select(button);button.focus({preventScroll:true});
+      const node=point();
+      drag={button,id:event.pointerId,x:node.x,y:node.y,px:event.clientX,py:event.clientY,scale:button.getBoundingClientRect().width/button.offsetWidth,started:false,members:zoneMembers(node)};
+      button.setPointerCapture(event.pointerId);
+    });
+    layer.addEventListener("pointermove",event=>{
+      if(portDrag?.id===event.pointerId){drawPortDrag(event);return;}
+      if(drag?.id!==event.pointerId)return;
+      if(!drag.started&&Math.hypot(event.clientX-drag.px,event.clientY-drag.py)<3)return;
+      if(!drag.started){remember();drag.started=true;}
+      const snap=value=>position(snapped?Math.round(value/20)*20:value);
+      move(drag.button,snap(drag.x+(event.clientX-drag.px)/drag.scale),snap(drag.y+(event.clientY-drag.py)/drag.scale),drag.members);
+    });
+    layer.addEventListener("pointerup",finishPortDrag);
+    layer.addEventListener("lostpointercapture",()=>{drag=null;clearPortDrag();});
+    layer.addEventListener("keydown",event=>{
+      const button=event.target.closest(".diagram-node");
+      const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+      if(!button||!direction)return;
+      event.preventDefault();select(button);remember();const step=event.shiftKey?40:10;
+      move(button,position(point().x+direction[0]*step),position(point().y+direction[1]*step));
+      button.scrollIntoView({block:"nearest",inline:"nearest"});
+    });
+  }
+  function zoneMembers(node) {
+    if(!node||kind(node)!=="zone")return [];
+    const {w,h}=dimension(node);
+    return draft.nodes.filter(other=>{
+      if(other===node)return false;
+      const size=dimension(other);
+      return other.x>=node.x&&other.y>=node.y&&other.x+size.w<=node.x+w&&other.y+size.h<=node.y+h;
+    });
+  }
+  function move(button,x,y,members=zoneMembers(point())) {
+    const node=point();if(!node||node.x===x&&node.y===y)return;
+    const group=[node,...members];
+    const dx=Math.max(-Math.min(...group.map(n=>n.x)),Math.min(8000-Math.max(...group.map(n=>n.x)),x-node.x));
+    const dy=Math.max(-Math.min(...group.map(n=>n.y)),Math.min(8000-Math.max(...group.map(n=>n.y)),y-node.y));
+    for(const item of group){
+      item.x+=dx;item.y+=dy;
+      const element=item===node?button:panel.querySelector(`[data-point="${item.id}"]`);
+      element.style.left=item.x+"px";element.style.top=item.y+"px";
+    }
+    changed();draw();
+  }
+  panel.addEventListener("keydown",event=>{
+    if(event.key==="Escape"){connectionMode();clearPortDrag();return;}
+    if(event.target.matches("input,textarea,select"))return;
+    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="z"){
+      event.preventDefault();event.stopPropagation();event.shiftKey?history(future,past):history(past,future);
     }
   });
-
-  $("diagram-add").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const label = $("diagram-new-label").value.trim();
-    if (!draft || !label) return;
-    if (draft.nodes.length >= 250) { status("This graph already has 250 nodes."); return; }
-    const index = draft.nodes.length;
-    const node = { id: uuid(), label, x: 24 + index % 3 * 190, y: 30 + Math.floor(index / 3) * 70 };
-    draft.nodes.push(node);
-    selected = node.id;
-    $("diagram-new-label").value = "";
-    changed();
-    render();
-  });
-  $("diagram-edit").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const label = $("diagram-label").value.trim();
-    if (!point() || !label) return;
-    point().label = label;
-    changed();
-    render();
-  });
-  $("diagram-remove").addEventListener("click", () => {
-    if (!point()) return;
-    draft.nodes = draft.nodes.filter((item) => item.id !== selected);
-    draft.edges = draft.edges.filter((edge) => edge.source !== selected && edge.target !== selected);
-    selected = "";
-    changed();
-    render();
-    $("diagram-new-label").focus();
-  });
-  $("diagram-connect").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const target = $("diagram-target").value, label = $("diagram-edge-label").value.trim();
-    if (!target || !point()) return;
-    const edge = draft.edges.find((item) => item.source === selected && item.target === target);
-    if (edge) edge.label = label;
-    else if (draft.edges.length < 500) draft.edges.push({ source: selected, target, label });
-    else { status("This graph already has 500 connections."); return; }
-    $("diagram-edge-label").value = "";
-    changed();
-    render();
-  });
-  $("diagram-links").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-disconnect]");
-    if (!button) return;
-    draft.edges.splice(Number(button.dataset.disconnect), 1);
-    changed();
-    render();
-  });
-
-  function select(button) {
-    selected = button.dataset.point;
-    selection();
-  }
-
-  const layer = $("diagram-nodes");
-  layer.addEventListener("click", (event) => { const button = event.target.closest("button"); if (button) select(button); });
-  layer.addEventListener("pointerdown", (event) => {
-    const button = event.target.closest("button");
-    if (!button || event.button !== 0 || !event.isPrimary) return;
-    select(button);
-    button.focus({preventScroll:true});
-    const node = point();
-    drag = { button, id: event.pointerId, x: node.x, y: node.y, px: event.clientX, py: event.clientY,
-      scale: button.getBoundingClientRect().width / button.offsetWidth };
-    button.setPointerCapture(event.pointerId);
-  });
-  function move(button, x, y) {
-    const node = point();
-    if (node.x === x && node.y === y) return;
-    node.x = x; node.y = y;
-    button.style.left = x + "px"; button.style.top = y + "px";
-    changed();
-    draw();
-  }
-  layer.addEventListener("pointermove", (event) => {
-    if (drag?.id !== event.pointerId) return;
-    move(drag.button, position(drag.x + (event.clientX - drag.px) / drag.scale),
-      position(drag.y + (event.clientY - drag.py) / drag.scale));
-  });
-  layer.addEventListener("lostpointercapture", () => { drag = null; });
-  layer.addEventListener("keydown", (event) => {
-    const button = event.target.closest("button");
-    const direction = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[event.key];
-    if (!button || !direction) return;
-    event.preventDefault();
-    select(button);
-    const step = event.shiftKey ? 40 : 10;
-    move(button, position(point().x + direction[0]*step), position(point().y + direction[1]*step));
-    button.scrollIntoView({block:"nearest", inline:"nearest"});
-  });
-  $("diagram-attach").addEventListener("click", async () => {
-    const id = owner, node = point(), graph = draft;
-    if (!node || state.selected == null || state.selection.size !== 1) return;
+  $("diagram-attach").addEventListener("click",async()=>{
+    const id=owner,node=point(),graph=draft;
+    if(!node||state.selected==null||state.selection.size!==1)return;
     try {
-      const row = await api(`/api/cases/${id}/timeline/row/${state.analysis}/${state.selected}`);
-      if (owner !== id || draft !== graph || point() !== node) return;
-      if (!row.reference) { status("This row has no original source reference."); return; }
-      node.reference = row.reference;
-      changed();
-      selection();
-    } catch (error) { if (owner === id) status(error.message); }
+      const row=await api(`/api/cases/${id}/timeline/row/${state.analysis}/${state.selected}`);
+      if(owner!==id||draft!==graph||point()!==node)return;
+      if(!row.reference){status("This row has no original source reference.");return;}
+      remember();node.reference=row.reference;changed();render();
+    } catch(error){if(owner===id)status(error.message);}
   });
-  $("diagram-source").addEventListener("click", async () => {
-    const id = owner, node = point();
-    if (!node?.reference || node.reference.unavailable) return;
+  $("diagram-source").addEventListener("click",async()=>{
+    const id=owner,node=point();
+    if(!node?.reference||node.reference.unavailable)return;
     try {
-      const row = await api(`/api/cases/${id}/tracking/source?${new URLSearchParams(node.reference)}`);
-      if (state.openCase?.id !== id || panel.hidden || point() !== node) return;
-      if (row.analysis == null) await openSourceRow(null, row.row_id, false, [], row);
-      else await openGridRecord(row.analysis, row.row_id, "My graphs");
-    } catch (error) { if (owner === id) status(error.message); }
+      const row=await api(`/api/cases/${id}/tracking/source?${new URLSearchParams(node.reference)}`);
+      if(state.openCase?.id!==id||panel.hidden||point()!==node)return;
+      if(row.analysis==null)await openSourceRow(null,row.row_id,false,[],row);
+      else await openGridRecord(row.analysis,row.row_id,"My graphs");
+    } catch(error){if(owner===id)status(error.message);}
   });
-  return { open, reset };
+  const xmlText=value=>escapeHtml(String(value).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g,""));
+  function exportedSvg() {
+    const area=extent();
+    const legend=draft.nodes.filter(node=>node.label.length>(kind(node)==="zone"?70:23)||(node.details||"").length>(kind(node)==="zone"?80:23));
+    const legendNumbers=new Map(legend.map((node,index)=>[node.id,index+1]));
+    const w=Math.max(legend.length?720:360,area.w);
+    const wrap=(value,max)=>{
+      const lines=[];
+      let remaining=String(value);
+      while(remaining.length>max){
+        const split=remaining.lastIndexOf(" ",max);
+        const offset=split>max/2?split:max;
+        lines.push(remaining.slice(0,offset));
+        remaining=remaining.slice(offset).trimStart();
+      }
+      return [...lines,remaining];
+    };
+    const titleLines=wrap(draft.name||"Untitled diagram",Math.max(22,Math.floor((w-32)/12)));
+    const headingHeight=28+titleLines.length*23;
+    const diagramHeight=Math.max(240,area.h)+headingHeight+5;
+    const heading=titleLines.map((line,index)=>`<text x="16" y="${29+index*23}" font-size="18" font-weight="700" fill="#263647">${xmlText(line)}</text>`).join("");
+    let legendY=diagramHeight+30;
+    const key=legend.length?`<text x="16" y="${legendY}" font-size="15" font-weight="700" fill="#263647">Component details</text>`:"";
+    if(legend.length)legendY+=24;
+    const entries=legend.map(node=>{
+      const max=Math.max(30,Math.floor((w-80)/9));
+      const title=wrap(`#${legendNumbers.get(node.id)} · ${node.label}`,max);
+      const notes=node.details?wrap(node.details,max):[];
+      const lines=[...title.map(text=>({text,weight:700})),...notes.map(text=>({text,weight:400}))];
+      const markup=lines.map((line,index)=>`<text x="16" y="${legendY+index*16}" font-size="12" font-weight="${line.weight}" fill="#263647">${xmlText(line.text)}</text>`).join("");
+      legendY+=lines.length*16+12;
+      return markup;
+    }).join("");
+    const h=legend.length?legendY+12:diagramHeight;
+    function drawNode(node) {
+      const {w,h}=dimension(node),type=kind(node),colour=colours[accent(node)];
+      const zone=type==="zone",number=legendNumbers.get(node.id);
+      const shortened=node.label.length>(zone?70:23)?node.label.slice(0,zone?67:20)+"…":node.label;
+      const label=xmlText((number?`#${number} `:"")+shortened);
+      const detail=node.details||stencils[type][0];
+      const details=xmlText(detail.length>(zone?80:23)?detail.slice(0,zone?77:20)+"…":detail);
+      return `<g transform="translate(${node.x} ${node.y+headingHeight})"><title>${xmlText(node.label)}</title><desc>${xmlText(node.details||"")}</desc><rect width="${w}" height="${h}" rx="8" fill="${zone?colour:"#fff"}" fill-opacity="${zone?.08:1}" stroke="${colour}" ${zone?'stroke-dasharray="7 4"':""}/><g transform="translate(10 11)" color="${colour}"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${stencils[type][2]}</svg></g><text x="44" y="24" font-size="12" font-weight="700" fill="#263647">${label}</text><text x="44" y="42" font-size="10" fill="#526577">${details}</text>${node.reference?'<text x="44" y="56" font-size="9" fill="#2589ce">Source linked</text>':""}</g>`;
+    }
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="Arial,sans-serif"><defs>${markers("export-arrow")}</defs><rect width="100%" height="100%" fill="#ffffff"/><title>${xmlText(draft.name||"Untitled diagram")}</title>${heading}${draft.nodes.filter(n=>kind(n)==="zone").map(drawNode).join("")}<g transform="translate(0 ${headingHeight})">${wires("export-arrow",false)}</g>${draft.nodes.filter(n=>kind(n)!=="zone").map(drawNode).join("")}${key}${entries}</svg>`;
+    return {svg,w,h};
+  }
+  function download(blob,extension,name=draft?.name||"diagram") {
+    const url=URL.createObjectURL(blob),a=document.createElement("a");
+    a.href=url;a.download=name.replace(/[^\p{L}\p{N} _-]+/gu,"_").slice(0,100)+"."+extension;
+    a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  $("diagram-export").addEventListener("click",()=>{
+    if(draft)download(new Blob([exportedSvg().svg],{type:"image/svg+xml;charset=utf-8"}),"svg");
+  });
+  $("diagram-export-png").addEventListener("click",()=>{
+    if(!draft)return;
+    const name=draft.name||"diagram";
+    const {svg,w,h}=exportedSvg(),url=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml;charset=utf-8"}));
+    const img=new Image();
+    img.onload=()=>{
+      URL.revokeObjectURL(url);
+      const surface=document.createElement("canvas"),scale=Math.min(2,4096/Math.max(w,h));
+      surface.width=Math.ceil(w*scale);surface.height=Math.ceil(h*scale);
+      surface.getContext("2d").drawImage(img,0,0,surface.width,surface.height);
+      surface.toBlob(blob=>{if(blob)download(blob,"png",name);},"image/png");
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);status("Could not render the image.");};
+    img.src=url;
+  });
+  const hasDraftFor=caseId=>Boolean(draft&&owner===caseId);
+  function confirmLeave() {
+    return !dirty||window.confirm("Discard unsaved changes to this graph?");
+  }
+  window.addEventListener("beforeunload",event=>{
+    if(dirty){event.preventDefault();event.returnValue="";}
+  });
+  return {open,reset,hasDraftFor,confirmLeave};
 })();

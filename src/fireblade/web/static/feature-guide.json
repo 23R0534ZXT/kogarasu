@@ -315,7 +315,7 @@
       "name": "My graphs",
       "workspace": "Findings",
       "where": "Findings › Attack graph › Graph scope › My graphs",
-      "description": "Build a named case graph. Add or edit nodes, attach source rows, connect nodes and save their positions after dragging or using the arrow keys.",
+      "description": "Build and save network topologies and investigation diagrams with typed components, movable zones, styled connections, templates, zoom, undo and redo, source-row links, and SVG or PNG export.",
       "aliases": [
         "custom graph",
         "named graphs",
@@ -325,7 +325,17 @@
         "diagramme",
         "réseau",
         "drag node",
-        "node layout"
+        "node layout",
+        "topologie réseau",
+        "pare-feu",
+        "routeur",
+        "commutateur",
+        "subnet",
+        "network diagram",
+        "network topology",
+        "network stencil",
+        "export svg",
+        "export png"
       ],
       "action": "analyst"
     },
@@ -419,15 +429,20 @@
       "name": "Artifact investigation checklist",
       "workspace": "Actions & tracking",
       "where": "Actions & tracking › Actions › Artifact investigation checklist",
-      "description": "Filter the case checklist by platform and record progress against artifact review tasks.",
+      "description": "Track artifact review coverage, search and filter tasks by platform, status and follow-up, resume the next review and open related evidence areas without changing manual conclusions.",
       "aliases": [
         "check-list",
         "todo",
         "liste de contrôle",
         "artefacts",
-        "tâches d'investigation"
+        "tâches d'investigation",
+        "file d'investigation",
+        "couverture des artefacts",
+        "follow-up",
+        "priorité",
+        "review queue"
       ],
-      "action": "actions"
+      "action": "checklist-evidence"
     },
     {
       "name": "Investigation log",

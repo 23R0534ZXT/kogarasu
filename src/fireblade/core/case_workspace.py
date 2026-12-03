@@ -52,6 +52,24 @@ IOC_STATUSES = ("new", "confirmed", "benign", "unknown")
 HYPOTHESIS_VERDICTS = ("open", "supported", "refuted", "inconclusive")
 EVIDENCE_STANCES = ("supports", "contradicts")
 NODE_KINDS = ("host", "account", "technique", "stage", "ioc", "custom")
+DIAGRAM_KINDS = (
+    "generic",
+    "workstation",
+    "server",
+    "router",
+    "switch",
+    "firewall",
+    "cloud",
+    "database",
+    "user",
+    "storage",
+    "document",
+    "network",
+    "zone",
+)
+DIAGRAM_ACCENTS = ("slate", "blue", "cyan", "green", "amber", "red", "purple")
+DIAGRAM_ROUTES = ("straight", "orthogonal", "curved")
+DIAGRAM_DIRECTIONS = ("forward", "both", "none")
 
 LIMITS = dict(
     actions=2000,
@@ -151,6 +169,26 @@ def hypothesis_fields(payload):
     }
 
 
+def _diagram_node_style(node):
+    style = {}
+    if "kind" in node:
+        style["kind"] = _choice(node["kind"], "Node kind", DIAGRAM_KINDS)
+    if "accent" in node:
+        style["accent"] = _choice(node["accent"], "Node accent", DIAGRAM_ACCENTS)
+    if "details" in node:
+        style["details"] = _text(node["details"], "Node details", 500, allow_empty=True)
+    for field, minimum, maximum in (("width", 160, 2200), ("height", 100, 1800)):
+        if field not in node:
+            continue
+        if style.get("kind") != "zone":
+            raise ValueError(f"Only a zone can have a {field}.")
+        size = node[field]
+        if type(size) is not int or not minimum <= size <= maximum:
+            raise ValueError(f"Zone {field} must be an integer between {minimum} and {maximum}.")
+        style[field] = size
+    return style
+
+
 def diagram_fields(payload):
     """Normalize an authored diagram; references point to original rows across case layouts."""
     name = _text(payload.get("name"), "Graph name", 120)
@@ -186,6 +224,7 @@ def diagram_fields(payload):
             }
             if reference.get("unavailable") is True:
                 point["reference"]["unavailable"] = True
+        point.update(_diagram_node_style(node))
         points.append(point)
     for edge in edges:
         if not isinstance(edge, dict):
@@ -199,13 +238,23 @@ def diagram_fields(payload):
         if (source, target) in pairs:
             raise ValueError("This connection already exists.")
         pairs.add((source, target))
-        links.append(
-            dict(
-                source=source,
-                target=target,
-                label=_text(edge.get("label", ""), "Relationship label", 120, allow_empty=True),
-            )
+        link = dict(
+            source=source,
+            target=target,
+            label=_text(edge.get("label", ""), "Relationship label", 120, allow_empty=True),
         )
+        for field, choices in (
+            ("route", DIAGRAM_ROUTES),
+            ("direction", DIAGRAM_DIRECTIONS),
+            ("accent", DIAGRAM_ACCENTS),
+        ):
+            if field in edge:
+                link[field] = _choice(edge[field], f"Connection {field}", choices)
+        if "dashed" in edge:
+            if type(edge["dashed"]) is not bool:
+                raise ValueError("Dashed must be true or false.")
+            link["dashed"] = edge["dashed"]
+        links.append(link)
     return dict(name=name, nodes=points, edges=links)
 
 

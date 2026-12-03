@@ -22,6 +22,49 @@ const checklistEvidence = (() => {
     return node;
   }
 
+  function syncArtifacts() {
+    const select = $("checklist-area-artifact");
+    const previous = select.value;
+    const checks = workspaceState.checklist.filter(check => check.areas?.length);
+    select.replaceChildren(new Option("All artifacts", ""),
+      ...checks.map(check => new Option(check.platform + " · " + check.label, check.id)));
+    if (checks.some(check => check.id === previous)) select.value = previous;
+    if (previous !== select.value && directory?.areas) renderAreas();
+  }
+
+  function renderAreas() {
+    if (!directory?.areas) return;
+    const filter = $("checklist-area-artifact").value;
+    const check = workspaceState.checklist.find(item => item.id === filter);
+    const query = $("checklist-area-search").value.trim().toLocaleLowerCase();
+    const words = query.split(/\s+/).filter(Boolean);
+    const visible = directory.areas.filter(area => {
+      const text = (area.label + " " + area.description).toLocaleLowerCase();
+      return (!check || check.areas.includes(area.id)) && words.every(word => text.includes(word));
+    });
+    const choices = $("checklist-evidence-areas");
+    choices.replaceChildren(...visible.map(area => {
+      const choice = button(area.label, () => openArea(area));
+      choice.title = area.description;
+      choice.setAttribute("aria-haspopup", "dialog");
+      return choice;
+    }));
+    $("checklist-area-clear").hidden = !query && !filter;
+    $("checklist-areas-status").textContent = visible.length
+      ? visible.length + " of " + directory.areas.length + " areas shown"
+      : directory.areas.length ? "No investigation areas match these filters." : "No investigation areas available.";
+  }
+
+  function relatedTo(key) {
+    const select = $("checklist-area-artifact");
+    select.value = key;
+    $("checklist-area-search").value = "";
+    select.focus();
+    renderAreas();
+    $("checklist-evidence-areas").querySelector("button")?.focus();
+    loadAreas();
+  }
+
   async function loadAreas() {
     const caseId = state.openCase?.id;
     if (!caseId || directory?.caseId === caseId) return;
@@ -35,14 +78,11 @@ const checklistEvidence = (() => {
       const result = await apiAbortable(path(caseId), entry.controller.signal);
       if (!current()) return;
       entry.areas = result.areas;
-      choices.replaceChildren(...entry.areas.map(area => {
-        const choice = button(area.label, () => openArea(area));
-        choice.title = area.description;
-        choice.setAttribute("aria-haspopup", "dialog");
-        return choice;
-      }));
+      renderAreas();
       $("checklist-evidence-area").replaceChildren(...entry.areas.map(area => new Option(area.label, area.id)));
-      $("checklist-areas-status").textContent = entry.areas.length ? "" : "No investigation areas available.";
+      if (document.activeElement === $("checklist-area-artifact") && $("checklist-area-artifact").value) {
+        choices.querySelector("button")?.focus();
+      }
     } catch (error) {
       if (!current()) return;
       directory = null;
@@ -56,8 +96,11 @@ const checklistEvidence = (() => {
   }
 
   function clearResults() {
-    $("checklist-evidence-findings").replaceChildren();
-    $("checklist-evidence-candidates").replaceChildren();
+    for (const kind of ["findings", "candidates"]) {
+      const list = $("checklist-evidence-" + kind);
+      list.replaceChildren();
+      list.closest("section").hidden = false;
+    }
     $("checklist-evidence-notes").replaceChildren();
     $("checklist-findings-empty").textContent = "";
     $("checklist-candidates-empty").textContent = "";
@@ -70,7 +113,7 @@ const checklistEvidence = (() => {
     view = null;
   }
 
-  function openArea(area) {
+  function openArea(area, keepFilters = false) {
     if (!area || directory?.caseId !== state.openCase?.id) return;
     cancelView();
     view = {
@@ -78,6 +121,10 @@ const checklistEvidence = (() => {
       notes: new Set(), cursors: new Set(), cursor: null, pages: 0,
     };
     clearResults();
+    if (!keepFilters) {
+      $("checklist-record-type").value = "";
+      $("checklist-record-search").value = "";
+    }
     $("checklist-evidence-title").textContent = `${area.label} evidence`;
     $("checklist-evidence-area").value = area.id;
     $("checklist-evidence-description").textContent = area.description;
@@ -197,18 +244,39 @@ const checklistEvidence = (() => {
       session.notes.add(note);
       $("checklist-evidence-notes").append(element("li", note));
     }
-    return findings[0] || candidates[0];
+    return [...findings, ...candidates];
   }
 
   function resultCount(session, searching) {
+    const scope = session.cursor ? "on the pages loaded so far." : "matched in the records checked.";
+    const type = $("checklist-record-type").value;
+    const words = $("checklist-record-search").value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    let visible = 0;
+    for (const [kind, label] of [["findings", "tactic-tagged findings"], ["candidates", "candidate artifact records"]]) {
+      const list = $("checklist-evidence-" + kind);
+      const hidden = Boolean(type && type !== kind);
+      list.closest("section").hidden = hidden;
+      if (hidden) continue;
+      let matches = list.childElementCount;
+      if (words.length) {
+        for (const card of list.children) {
+          const text = card.textContent.toLocaleLowerCase();
+          card.hidden = !words.every(word => text.includes(word));
+          if (card.hidden) matches--;
+        }
+      } else {
+        for (const card of list.querySelectorAll("[hidden]")) card.hidden = false;
+      }
+      visible += matches;
+      $("checklist-" + kind + "-empty").textContent = matches ? "" : (words.length
+        ? "No " + label + " match the search in loaded records." : "No " + label + " " + scope);
+    }
     const findings = $("checklist-evidence-findings").childElementCount;
     const candidates = $("checklist-evidence-candidates").childElementCount;
-    const scope = session.cursor ? "on the pages loaded so far." : "matched in the records checked.";
-    $("checklist-findings-empty").textContent = findings ? "" : `No tactic-tagged findings ${scope}`;
-    $("checklist-candidates-empty").textContent = candidates ? "" : `No candidate artifact records ${scope}`;
     const count = `${findings} finding${findings === 1 ? "" : "s"} · ${candidates} candidate record${candidates === 1 ? "" : "s"}`;
     const progress = searching ? `Checking page ${session.pages + 1}…` : "More records to check.";
-    status(count + (session.cursor ? " · " + progress : ""));
+    const filtered = type || words.length ? " · " + visible + " of " + (findings + candidates) + " loaded records match" : "";
+    status(count + filtered + (session.cursor ? " · " + progress : ""));
   }
 
   async function loadPage(session) {
@@ -219,7 +287,7 @@ const checklistEvidence = (() => {
     more.disabled = true;
     status("Checking case records…");
     try {
-      let firstCard;
+      let newCards;
       do {
         const query = new URLSearchParams({area: session.area.id});
         if (session.cursor) query.set("cursor", session.cursor);
@@ -229,14 +297,15 @@ const checklistEvidence = (() => {
           session.cursor = null;
           throw new Error("The search returned a repeated page. Refresh results to start again.");
         }
-        firstCard = appendPage(session, result);
+        newCards = appendPage(session, result);
         session.pages++;
         session.cursor = result.next_cursor;
         if (session.cursor) session.cursors.add(session.cursor);
-        resultCount(session, !firstCard);
-      } while (!firstCard && session.cursor);
+        resultCount(session, !newCards.length);
+      } while (!newCards.length && session.cursor);
       if (fromMore && (document.activeElement === more || document.activeElement === document.body)) {
-        const nextControl = firstCard?.querySelector("button") || (session.cursor ? more : $("checklist-evidence-refresh"));
+        const nextControl = newCards.find(card => !card.hidden && !card.closest("section").hidden)?.querySelector("button") ||
+          (session.cursor ? more : $("checklist-evidence-refresh"));
         nextControl.focus();
       }
     } catch (error) {
@@ -258,6 +327,9 @@ const checklistEvidence = (() => {
     $("checklist-evidence-areas").replaceChildren();
     $("checklist-evidence-area").replaceChildren();
     $("checklist-areas-status").textContent = "";
+    $("checklist-area-search").value = "";
+    $("checklist-area-artifact").value = "";
+    $("checklist-area-clear").hidden = true;
     clearResults();
   }
 
@@ -272,13 +344,24 @@ const checklistEvidence = (() => {
 
   function wire() {
     $("artifact-checklist").addEventListener("toggle", event => { if (event.target.open) loadAreas(); });
+    $("checklist-area-search").addEventListener("input", renderAreas);
+    $("checklist-area-artifact").addEventListener("change", renderAreas);
+    $("checklist-area-clear").addEventListener("click", () => {
+      $("checklist-area-search").value = "";
+      $("checklist-area-artifact").value = "";
+      renderAreas();
+      $("checklist-area-search").focus();
+    });
     $("checklist-evidence-area").addEventListener("change", event =>
       openArea(directory?.areas.find(area => area.id === event.target.value)));
-    $("checklist-evidence-refresh").addEventListener("click", () => { if (view) openArea(view.area); });
+    $("checklist-evidence-refresh").addEventListener("click", () => { if (view) openArea(view.area, true); });
+    const filterRecords = () => { if (view?.pages) resultCount(view, view.loading); };
+    $("checklist-record-type").addEventListener("change", filterRecords);
+    $("checklist-record-search").addEventListener("input", filterRecords);
     $("checklist-evidence-more").addEventListener("click", () => { if (view?.cursor) loadPage(view); });
     new MutationObserver(() => { if (!modal().classList.contains("show")) cancelView(); })
       .observe(modal(), {attributes: true, attributeFilter: ["class"]});
   }
 
-  return {wire, reset, openChecklist};
+  return {wire, reset, openChecklist, syncArtifacts, relatedTo};
 })();

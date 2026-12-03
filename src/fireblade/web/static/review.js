@@ -408,9 +408,10 @@ async function reviewBack() {
   try {
     closeModals();
     if (place.caseId && place.caseId !== state.openCase?.id) {
-      if (!await openCase(place.caseId, place.analysis)) return;
-    } else if (!place.caseId && state.openCase) {
-      closeCase();
+      if (!await openCase(place.caseId, place.analysis, false, () => reviewHistory.push(place))) return;
+    } else if (!place.caseId && state.openCase && !closeCase()) {
+      reviewHistory.push(place);
+      return;
     }
     if (place.caseId && place.tab === "analyses") {
       const target = state.openCase.analyses.find(item => item.path === place.analysisPath);
@@ -1148,10 +1149,10 @@ document.addEventListener("DOMContentLoaded", () => {
   $("column-values-apply").onclick = applyColumnValues;
   $("column-values-hide").onclick = () => {
     if (!facet || state.analysis !== facet.analysis || state.openCase?.id !== facet.caseId) return;
-    state.hidden.add(facet.column + 1);
+    const column = facet.column;
     closeModals();
-    renderGrid();
-    saveLayoutSoon();
+    hideGridColumn(column);
+    $("grid-hidden-columns").focus({preventScroll: true});
   };
   let facetTimer;
   $("column-values-search").oninput = () => {

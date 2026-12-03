@@ -41,8 +41,30 @@ def test_independent_named_diagrams_survive_portable_transfer(graph_case):
     first = client.post(url, json=graph).raise_for_status().json()
     other = client.post(url, json={"name": "An alternate reading", "nodes": [], "edges": []})
     other.raise_for_status()
-    first["nodes"][0].update(label="Workstation A", x=75, y=200)
+    assert first["nodes"] == graph["nodes"] and first["edges"] == graph["edges"]
+    first["nodes"][0].update(
+        label="Workstation A",
+        x=75,
+        y=200,
+        kind="workstation",
+        accent="blue",
+        details="Workstation identified in the login record.",
+    )
+    zone = {
+        "id": "c" * 32,
+        "label": "Office",
+        "kind": "zone",
+        "x": 15,
+        "y": 30,
+        "width": 900,
+        "height": 400,
+        "accent": "cyan",
+    }
+    first["nodes"].append(zone)
+    first["edges"][0].update(route="orthogonal", direction="both", accent="purple", dashed=True)
     changed = client.post(url, json=first).raise_for_status().json()
+    assert changed["nodes"] == first["nodes"] and changed["edges"] == first["edges"]
+    assert client.get(url).json()["graphs"] == [changed, other.json()]
     assert changed["revision"] != first["revision"]
     assert client.post(url, json=first).status_code == 409
     current = case
@@ -56,7 +78,11 @@ def test_independent_named_diagrams_survive_portable_transfer(graph_case):
             "An alternate reading",
         ]
         node = diagrams[0]["nodes"][0]
-        assert (node["label"], node["x"], node["y"]) == ("Workstation A", 75, 200)
+        assert {k: v for k, v in node.items() if k != "reference"} == {
+            k: v for k, v in changed["nodes"][0].items() if k != "reference"
+        }
+        assert diagrams[0]["nodes"][1:] == changed["nodes"][1:]
+        assert diagrams[0]["revision"] == changed["revision"]
         assert diagrams[0]["edges"] == changed["edges"]
         assert diagrams[1] == other.json()
         proof = client.get(copied_base + "/tracking/source", params=node["reference"])
@@ -85,4 +111,100 @@ def test_invalid_diagram_is_rejected_without_overwriting_saved_work(graph_case, 
     else:
         broken["nodes"][0]["reference"]["record"] = "../outside-case"
     assert client.post(url, json=broken).status_code == 400
+    assert client.get(url).json()["graphs"] == [saved]
+
+
+def test_documented_styles_round_trip_through_the_api(graph_case):
+    client, _, _, base, _ = graph_case
+    kinds = (
+        "generic",
+        "workstation",
+        "server",
+        "router",
+        "switch",
+        "firewall",
+        "cloud",
+        "database",
+        "user",
+        "storage",
+        "document",
+        "network",
+        "zone",
+        "zone",
+        "zone",
+    )
+    accents = ("slate", "blue", "cyan", "green", "amber", "red", "purple")
+    routes = ("straight", "orthogonal", "curved")
+    directions = ("forward", "both", "none")
+    nodes = [
+        {
+            "id": f"{number:032x}",
+            "label": kind,
+            "kind": kind,
+            "x": 5 * number,
+            "y": 20,
+            "accent": accents[number % len(accents)],
+        }
+        for number, kind in enumerate(kinds)
+    ]
+    nodes[0]["details"] = "é" * 500
+    nodes[1]["details"] = ""
+    nodes[-3]["width"] = 160
+    nodes[-2]["height"] = 100
+    nodes[-1].update(width=2200, height=1800)
+    edges = [
+        {
+            "source": left["id"],
+            "target": right["id"],
+            "label": "connection",
+            "route": routes[i % len(routes)],
+            "direction": directions[i % len(directions)],
+            "accent": accents[i % len(accents)],
+            "dashed": bool(i % 2),
+        }
+        for i, (left, right) in enumerate(zip(nodes, nodes[1:]))
+    ]
+    diagram = {"name": "Network inventory", "nodes": nodes, "edges": edges}
+    url = base + "/graph/diagrams"
+    saved = client.post(url, json=diagram).raise_for_status().json()
+    assert saved["nodes"] == nodes and saved["edges"] == edges
+    assert client.get(url).raise_for_status().json()["graphs"] == [saved]
+
+
+def test_invalid_styles_preserve_the_graph_and_its_revision(graph_case):
+    client, _, _, base, graph = graph_case
+    url = base + "/graph/diagrams"
+    saved = client.post(url, json=graph).raise_for_status().json()
+    changes = {
+        "nodes": [
+            {"kind": "printer"},
+            {"kind": None},
+            {"accent": "orange"},
+            {"accent": ["blue"]},
+            {"details": "x" * 501},
+            {"details": "before\0after"},
+            {"details": 5},
+            {"width": 160},
+            {"kind": "server", "height": 100},
+            {"kind": "zone", "width": 159},
+            {"kind": "zone", "width": 2201},
+            {"kind": "zone", "height": 99},
+            {"kind": "zone", "height": 1801},
+            {"kind": "zone", "width": 320.5},
+            {"kind": "zone", "height": "480"},
+        ],
+        "edges": [
+            {"route": "loop"},
+            {"direction": "reverse"},
+            {"accent": "orange"},
+            {"dashed": 1},
+            {"dashed": "false"},
+            {"dashed": None},
+        ],
+    }
+    for field, variants in changes.items():
+        for variant in variants:
+            draft = copy.deepcopy(saved)
+            draft[field][0].update(variant)
+            assert client.post(url, json=draft).status_code == 400, variant
     assert client.get(url).json()["graphs"] == [saved]

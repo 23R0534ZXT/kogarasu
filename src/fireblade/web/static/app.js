@@ -1638,9 +1638,10 @@ async function freeCaseSpace() {
   if (!target) { say("Select or open a case first", true); return; }
   if (!window.confirm(`Pack “${target.name}” into an archive outside its folder and free the folder?\n`
     + "The case stays in the list; Restore brings it back.")) return;
+  if (state.openCase?.id === target.id && !analystGraphs.confirmLeave()) return;
   try {
-    if (state.openCase && state.openCase.id === target.id) closeCase();
     const result = await apiPost(`/api/cases/${target.id}/archive`, {});
+    if (state.openCase?.id === target.id) closeCase({ discardConfirmed: true });
     await loadCases();
     say(`Archived: ${Math.round(result.removed_bytes / 1024)} kB freed, archive of ${Math.round(result.bytes / 1024)} kB at ${result.archive}`);
   } catch (error) {
@@ -1750,6 +1751,7 @@ async function runDestroy() {
   if (confirmation !== name) { say("The typed name does not match", true); return; }
   const template = exportTemplateOptions("destruction-template", caseId);
   if (!template) return;
+  if (state.openCase?.id === caseId && !analystGraphs.confirmLeave()) return;
   const body = {
     method: $("destroy-method").value,
     operator: $("destroy-operator").value,
@@ -1769,7 +1771,7 @@ async function runDestroy() {
     const payload = await followErasure(url(`/api/cases/${caseId}/destruction/jobs`), body, progressPaint);
     $("import-progress-modal").classList.remove("show");
     const partial = payload.status === "partial";
-    if (state.openCase?.id === caseId) closeCase();
+    if (state.openCase?.id === caseId) closeCase({ discardConfirmed: true });
     if (CASE_PREFIX && !partial) {
       // The driver removed this case and its API route. Update the visible list locally.
       driverCaseErased = true;
@@ -1917,7 +1919,7 @@ function renderCaseSelection() {
 
 let caseOpenRevision = 0;
 
-async function openCase(identifier, analysisIndex = null, familyLayout = false) {
+async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled) {
   const revision = ++caseOpenRevision;
   try {
     const kept = state.cases.find((item) => item.id === identifier);
@@ -1929,11 +1931,15 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false) 
     }
     const detail = await api(`/api/cases/${identifier}`);
     if (revision !== caseOpenRevision) return false;
+    const changedCase = state.openCase?.id !== detail.id;
+    if (changedCase && !analystGraphs.confirmLeave()) {
+      onDiscardCanceled?.();
+      return false;
+    }
     try { await migrateSourceClocks(detail); } catch (error) { say(error.message, true); }
     if (revision !== caseOpenRevision) return false;
     detail.closed = [];
     state.selectedCase = identifier;
-    const changedCase = state.openCase?.id !== detail.id;
     const previousAnalyses = state.openCase?.analyses || [];
     const analysisPathsChanged = changedCase || detail.analyses.length !== previousAnalyses.length
       || detail.analyses.some((item, index) => item.recorded_path !== previousAnalyses[index]?.recorded_path);
@@ -1955,7 +1961,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false) 
         setTimelineRowActions(false);
       }
       resetFindings();
-      resetGraph();
+      resetGraph(!changedCase);
     }
     if (changedCase) {
       resetExportTemplate("tracking-template", detail.id);
@@ -2003,7 +2009,8 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false) 
   }
 }
 
-function closeCase() {
+function closeCase({ discardConfirmed = false } = {}) {
+  if (!discardConfirmed && !analystGraphs.confirmLeave()) return false;
   rememberReviewPlace();
   caseOpenRevision += 1;
   state.openCase = null;
@@ -2028,6 +2035,7 @@ function closeCase() {
   showCaseStart();
   renderCases();
   say("Case closed");
+  return true;
 }
 
 /* ---------- column layout ---------- */
@@ -3964,10 +3972,18 @@ function pinFromCell(side = "left") {
 function hideFromCell() {
   const column = contextColumnIndex();
   if (column === null) { say("Right-click a cell first", true); return; }
-  state.hidden.add(column + 1);  // hidden columns are numbered with the row id first
+  hideGridColumn(column);
+}
+
+function hideGridColumn(column) {
+  const index = column + 1; // Layout indexes include the row number.
+  if (!Number.isInteger(column) || column < 0 || index >= state.columns.length) return;
+  state.hidden.add(index);
+  state.hiddenEmpty.delete(index);
+  state.shownEmpty.delete(index);
   saveLayoutSoon();
   renderGrid();
-  say(`Hid ${state.columns[column + 1]} — Columns… brings it back`);
+  say(`${state.columns[index]} hidden. Use Hidden columns to restore it.`);
 }
 
 function showCellJson() {
@@ -4235,16 +4251,18 @@ let graphSelection = null;
 let graphReadRevision = 0;
 let graphTaggedOffset = 0;
 
-function resetGraph() {
+function resetGraph(preserveAnalyst = false) {
   graphReadRevision += 1;
   graphSelection = null;
   graphTaggedOffset = 0;
   correlationGraph.reset();
-  analystGraphs.reset();
-  $("analyst-workspace").hidden = true;
-  $("graph-view").dataset.graphScope = "attack";
+  const keepDraft = preserveAnalyst && analystGraphs.hasDraftFor(state.openCase?.id);
+  if (!keepDraft) analystGraphs.reset();
+  const scope = keepDraft && $("graph-scope").value === "analyst" ? "analyst" : "attack";
+  $("analyst-workspace").hidden = scope !== "analyst";
+  $("graph-view").dataset.graphScope = scope;
   $("correlation-workspace").hidden = true;
-  $("graph-scope").value = "attack";
+  $("graph-scope").value = scope;
   $("graph-tag-filter").value = "";
   $("graph-row-tag").replaceChildren(new Option("All tagged rows", ""));
   renderGraph({ nodes: [], edges: [] });
@@ -5941,11 +5959,8 @@ function resetWorkspace() {
   Object.assign(actionState, { items: [], shown: [], selected: null, columns: [], scope: null,
     failedCases: 0, revision: actionState.revision + 1 });
   Object.assign(workspaceState, { entities: [], indicators: [], checklist: [], selected: null });
-  $("artifact-checklist").open = false;
-  $("checklist-platform").value = "";
-  $("artifact-review-modal").classList.remove("show");
+  artifactChecklist.reset();
   clearActionFilters();
-  renderArtifactChecklist();
   stopEditingEntity();
   renderActions();
   renderEntities();
@@ -5983,7 +5998,7 @@ async function loadActions() {
     }
     Object.assign(actionState, { items, columns: payload.action_columns, scope, failedCases });
     workspaceState.checklist = payload.checklist || [];
-    renderArtifactChecklist();
+    artifactChecklist.render();
     workspaceState.entities = payload.entities || [];
     workspaceState.indicators = payload.iocs || [];
     renderActions();
@@ -6171,72 +6186,6 @@ async function removeIndicator() {
     say("Indicator removed");
   } catch (error) {
     say(error.message, true);
-  }
-}
-
-const REVIEW_STATUS = {
-  pending: "To review", in_progress: "In progress", reviewed: "Reviewed",
-  unavailable: "Unavailable", not_applicable: "Not applicable",
-};
-
-function renderArtifactChecklist() {
-  const checks = workspaceState.checklist;
-  const reviewed = checks.filter(check => !["pending", "in_progress"].includes(check.status)).length;
-  $("artifact-check-count").textContent = checks.length ? `${reviewed} of ${checks.length} complete` : "";
-  $("artifact-check-progress").max = checks.length || 1;
-  $("artifact-check-progress").value = reviewed;
-  $("checklist-case").textContent = state.openCase?.name || "";
-  const platform = $("checklist-platform").value;
-  $("artifact-checks").innerHTML = ["Case", "Windows", "Linux"]
-    .filter(group => !platform || group === platform)
-    .map(group => {
-      const rows = checks.filter(check => check.platform === group);
-      return rows.length ? `<section><h3>${group}</h3>${rows.map(check => `<div class="artifact-check">
-        <button type="button" data-check="${escapeHtml(check.id)}">${escapeHtml(check.label)}</button>
-        <span class="review-state" data-state="${escapeHtml(check.status)}">${escapeHtml(REVIEW_STATUS[check.status])}</span>
-      </div>`).join("")}</section>` : "";
-    }).join("");
-}
-
-let editingCheck = null;
-function openArtifactReview(key) {
-  const check = workspaceState.checklist.find(item => item.id === key);
-  if (!check || !state.openCase) return;
-  editingCheck = { check, caseId: state.openCase.id };
-  $("artifact-review-title").textContent = check.platform + " · " + check.label;
-  $("artifact-review-prompt").textContent = check.prompt;
-  $("artifact-review-status").value = check.status;
-  $("artifact-review-note").value = check.note;
-  $("artifact-review-result").textContent = "";
-  $("artifact-review-save").disabled = false;
-  $("artifact-review-modal").classList.add("show");
-  $("artifact-review-status").focus();
-}
-
-async function saveArtifactReview(event) {
-  event.preventDefault();
-  const review = editingCheck;
-  if (!review || review.caseId !== state.openCase?.id || $("artifact-review-save").disabled) return;
-  const { check, caseId } = review;
-  $("artifact-review-save").disabled = true;
-  $("artifact-review-result").textContent = "Saving…";
-  try {
-    await apiPatch(`/api/cases/${caseId}/checklist/${encodeURIComponent(check.id)}`, {
-      previous: { status: check.status, note: check.note },
-      status: $("artifact-review-status").value, note: $("artifact-review-note").value,
-    });
-    if (review !== editingCheck || caseId !== state.openCase?.id) return;
-    $("artifact-review-modal").classList.remove("show");
-    await loadActions();
-    $("artifact-checks").querySelector(`[data-check="${CSS.escape(check.id)}"]`)?.focus();
-    say(check.label + " review saved");
-  } catch (error) {
-    if (review === editingCheck) {
-      $("artifact-review-result").textContent = error.message;
-      await loadActions();
-    }
-  } finally {
-    if (review === editingCheck) $("artifact-review-save").disabled = false;
   }
 }
 
@@ -8332,7 +8281,7 @@ function renderGroupBar() {
   chips.innerHTML = "";
   if (!state.groups.length) {
     hint.hidden = false;
-    hint.textContent = "Drag headers to reorder, or drop one here to group";
+    hint.textContent = "Drag headers to reorder, group here, or hide at the top";
     clear.hidden = true;
     return;
   }
@@ -8454,7 +8403,7 @@ function renderGrid(deferColumns = false, announce = true) {
     const arrow = sorted ? (flag ? "▼" : "▲") + (multi >= 0 ? String(multi + 1) : "") : "";
     const sortOrder = sorted && multi <= 0 ? ` aria-sort="${flag ? "descending" : "ascending"}"` : "";
     const label = escapeHtml(name);
-    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}"${index ? ' aria-description="Drag to move this column or group its values"' : ""}>
+    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}"${index ? ' aria-description="Drag to reorder, group, or hide at the top. The column values menu also offers Hide column."' : ""}>
       ${index ? `<button type="button" class="column-sort" aria-label="Sort by ${label}" title="Sort by ${label}"><span class="column-name">${label}</span><span class="sort" aria-hidden="true">${arrow}</span></button>` : '<span class="column-name">Row</span>'}
       ${index ? `<button type="button" class="column-values" data-column-values="${index - 1}" aria-label="Values in ${escapeHtml(name)}" title="View values or hide this column"></button>` : ""}
       <span class="grip" data-grip="${index}"></span></th>`);
@@ -8618,7 +8567,7 @@ function sourceGroupHeaders(colspan) {
     `<button type="button" class="btn" data-group-field-page="${direction}" aria-label="${label}" ${disabled ? "disabled" : ""}>${direction < 0 ? "‹" : "›"}</button>`;
   const start = groupHeaderPage * size;
   const headers = fields.slice(start, start + size).map(({ index, name }) =>
-    `<span role="columnheader" draggable="true" data-group-field="${index - 1}" title="Drag to group by ${escapeHtml(name)}">${escapeHtml(name)}</span>`).join("");
+    `<span role="columnheader" draggable="true" data-group-field="${index - 1}" title="Drag to group by ${escapeHtml(name)}, or drop at the top to hide">${escapeHtml(name)}</span>`).join("");
   return `<tr><td colspan="${colspan}"><div class="group-field-strip">
     ${move(-1, !start, "Previous source columns")}<div role="row" class="group-field-list">${headers}</div>
     ${move(1, start + size >= fields.length, "Next source columns")}</div></td></tr>`;
@@ -9667,29 +9616,59 @@ function wire() {
       renderGroupedGrid();
     }
   });
-  let draggedColumn = null;
+  let columnDrag = null;
+  const hideDrop = $("grid-hide-drop");
   const clearColumnDrop = () => $("head").querySelector("[data-drop-side]")?.removeAttribute("data-drop-side");
+  const finishColumnDrag = () => {
+    if (!columnDrag) return;
+    columnDrag = null;
+    clearColumnDrop();
+    hideDrop.hidden = true;
+    hideDrop.classList.remove("dropready");
+    $("grid-hide-name").textContent = "";
+  };
+  const currentColumnDrag = () => columnDrag && columnDrag.source === gridSourceKey();
+  document.addEventListener("dragstart", finishColumnDrag, true);
   $("head").addEventListener("dragstart", (event) => {
-    const field = event.target.closest("[data-group-field]");
-    if (field) {
-      event.dataTransfer.setData(GROUP_MIME, field.dataset.groupField);
+    const header = event.target.closest("th[data-column], th[data-bookmark-group], [data-group-field]");
+    if (!header) return;
+    if (header.hasAttribute("data-bookmark-group")) {
+      event.dataTransfer.setData(GROUP_MIME, String(markGroupColumn()));
       event.dataTransfer.effectAllowed = "copy";
       return;
     }
-    const th = event.target.closest("th[data-column], th[data-bookmark-group]");
-    if (!th) return;
-    const column = th.hasAttribute("data-bookmark-group")
-      ? markGroupColumn() : Number(th.dataset.column) - 1;
-    if (column === -1) return;
+    const column = header.dataset.groupField === undefined
+      ? Number(header.dataset.column) - 1 : Number(header.dataset.groupField);
+    if (column < 0) return; // The row number is a utility column.
     event.dataTransfer.setData(GROUP_MIME, String(column));
-    draggedColumn = column >= 0 ? column : null;
     event.dataTransfer.effectAllowed = "copyMove";
+    columnDrag = { column, source: gridSourceKey() };
+    $("grid-hide-name").textContent = state.columns[column + 1];
+    hideDrop.hidden = false;
+  });
+
+  hideDrop.addEventListener("dragover", event => {
+    if (!currentColumnDrag() || !event.dataTransfer.types.includes(GROUP_MIME)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    hideDrop.classList.add("dropready");
+  });
+  hideDrop.addEventListener("dragleave", event => {
+    if (!hideDrop.contains(event.relatedTarget)) hideDrop.classList.remove("dropready");
+  });
+  hideDrop.addEventListener("drop", event => {
+    if (!currentColumnDrag() || event.dataTransfer.getData(GROUP_MIME) !== String(columnDrag.column)) return;
+    event.preventDefault();
+    const column = columnDrag.column;
+    finishColumnDrag();
+    hideGridColumn(column);
   });
 
   const columnTarget = event => {
     const header = event.target.closest("th[data-column]");
     const target = Number(header?.dataset.column) - 1;
-    if (!header || target < 0 || draggedColumn === null || draggedColumn === target || pinSide(target) !== pinSide(draggedColumn)) return null;
+    if (!header || target < 0 || !currentColumnDrag() ||
+        columnDrag.column === target || pinSide(target) !== pinSide(columnDrag.column)) return null;
     const rect = header.getBoundingClientRect();
     return { header, target, after: event.clientX > rect.left + rect.width / 2 };
   };
@@ -9710,15 +9689,17 @@ function wire() {
     if (!drop) return;
     event.preventDefault();
     event.stopPropagation();
+    const draggedColumn = columnDrag.column;
     const order = orderedColumns().filter(item => item.index > 0).map(item => item.index - 1)
       .filter(column => column !== draggedColumn);
     order.splice(order.indexOf(drop.target) + Number(drop.after), 0, draggedColumn);
     state.colOrder = order;
-    draggedColumn = null;
+    finishColumnDrag();
     renderGrid();
     saveLayoutSoon();
   });
-  $("head").addEventListener("dragend", () => { draggedColumn = null; clearColumnDrop(); });
+  document.addEventListener("dragend", finishColumnDrag);
+  document.addEventListener("drop", finishColumnDrag);
 
   $("head").addEventListener("dblclick", (event) => {
     const grip = event.target.closest("[data-grip]");
@@ -9753,6 +9734,7 @@ function wire() {
       event.stopPropagation();
       const sep = dropTarget(event);
       clearDrop();
+      finishColumnDrag();
       const position = sep ? Number(sep.dataset.position) : state.groups.length;
       addGroupColumn(Number(value), position);
     });
@@ -9983,7 +9965,7 @@ function wire() {
         return;
       }
       if (state.openCase?.id === id && done.collections) {
-        resetTimeline(); resetFindings(); resetGraph(); resetIoc();
+        resetTimeline(); resetFindings(); resetGraph(true); resetIoc();
       }
       if (state.openCase?.id === id && await openCase(id)) {
         const message = done.collections ? "Layout changed" : "Already laid out that way";
@@ -10260,15 +10242,7 @@ function wire() {
   actionRows.addEventListener("keydown", event => {
     if (event.key === "Enter" && event.target.matches("tr[data-action]")) openActionEditor(rowItem(event.target));
   });
-  for (const [value, label] of Object.entries(REVIEW_STATUS)) {
-    $("artifact-review-status").add(new Option(label, value));
-  }
-  $("checklist-platform").addEventListener("change", renderArtifactChecklist);
-  $("artifact-checks").addEventListener("click", event => {
-    const button = event.target.closest("[data-check]");
-    if (button) openArtifactReview(button.dataset.check);
-  });
-  $("artifact-review-form").addEventListener("submit", saveArtifactReview);
+  artifactChecklist.wire();
   const trackingTabList = $("tracking-tabs");
   trackingTabList.addEventListener("click", (event) => {
     const tab = event.target.closest(".subtab[data-sub]");

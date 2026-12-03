@@ -13,6 +13,9 @@
 <link rel="stylesheet" href="static/process-lineage.css">
 </head>
 <body>
+<div id="grid-hide-drop" role="region" aria-label="Hide column" aria-live="polite" hidden>
+  Drop here to hide <strong id="grid-hide-name"></strong>
+</div>
 <div class="app">
 
   <div class="menubar" id="menubar">
@@ -254,7 +257,7 @@
           <button class="btn" id="details-toggle" aria-controls="details" aria-expanded="true">Row details</button>
         </div>
         <div class="groupbar" id="groupbar">
-          <div class="hint" id="group-label">Drag headers to reorder, or drop one here to group</div>
+          <div class="hint" id="group-label">Drag headers to reorder, group here, or hide at the top</div>
           <div class="chips" id="group-chips"></div>
           <div class="hint group-trail" id="group-path" aria-live="polite"></div>
           <button class="btn" id="grid-group-back" hidden>← Parent group</button>
@@ -335,32 +338,88 @@
         </div>
         <section id="analyst-workspace" aria-label="My graphs" hidden>
           <div class="diagram-toolbar">
-            <label>Saved graphs <select class="select" id="diagram-picker"></select></label>
-            <button type="button" class="btn" id="diagram-new">New graph</button>
-            <label>Graph name <input id="diagram-name" maxlength="120" placeholder="Name this graph"></label>
-            <button type="button" class="btn" id="diagram-save">Save graph</button>
-            <span id="diagram-status" role="status"></span>
+            <div class="diagram-document">
+              <label>Saved graphs <select class="select" id="diagram-picker"></select></label>
+              <button type="button" class="btn" id="diagram-new">New graph</button>
+              <label>Graph name <input id="diagram-name" maxlength="120" placeholder="Untitled diagram"></label>
+              <button type="button" class="btn diagram-primary" id="diagram-save">Save graph</button>
+              <span id="diagram-status" role="status"></span>
+            </div>
+            <div class="diagram-controls">
+              <button class="btn" id="diagram-undo" title="Undo (Ctrl+Z)">Undo</button>
+              <button class="btn" id="diagram-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+              <span class="diagram-divider"></span>
+              <button class="btn" id="diagram-pan" aria-pressed="false" title="Drag the canvas to pan">Pan</button>
+              <button class="btn" id="diagram-zoom-out" aria-label="Zoom out">−</button>
+              <output id="diagram-zoom" aria-label="Diagram zoom">100%</output>
+              <button class="btn" id="diagram-zoom-in" aria-label="Zoom in">+</button>
+              <button class="btn" id="diagram-fit">Fit diagram</button>
+              <button class="btn" id="diagram-snap" aria-pressed="false">Snap to grid</button>
+              <span class="diagram-divider"></span>
+              <button class="btn" id="diagram-export">Export SVG</button>
+              <button class="btn" id="diagram-export-png">Export PNG</button>
+            </div>
           </div>
           <div class="diagram-body">
-            <section class="diagram-scroll" aria-label="Diagram canvas">
+            <section class="diagram-library" aria-label="Diagram components">
+              <header><h3>Components</h3><p>Click or drag onto the canvas</p></header>
+              <input type="search" id="diagram-component-search" placeholder="Find a component" aria-label="Find a component">
+              <div class="diagram-templates">
+                <h3>Start from a template</h3>
+                <button type="button" id="diagram-network-template" class="diagram-template" aria-label="Network topology template">
+                  <span class="template-preview" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  <strong>Network topology</strong><small>Zones, infrastructure and clients</small>
+                </button>
+                <button type="button" id="diagram-flow-template" class="diagram-template" aria-label="Investigation flow template">
+                  <span class="template-preview flow" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <strong>Investigation flow</strong><small>Evidence to client deliverable</small>
+                </button>
+              </div>
+              <div id="diagram-stencils"></div>
+            </section>
+            <div class="diagram-canvas-wrap">
+            <section class="diagram-scroll" aria-label="Diagram canvas" tabindex="0">
               <div id="diagram-stage">
-                <svg id="diagram-wires" aria-hidden="true"><defs><marker id="diagram-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"></path></marker></defs><g></g></svg>
+                <div id="diagram-zones"></div>
+                <svg id="diagram-wires" aria-hidden="true"><defs></defs><g></g><path id="diagram-link-preview" hidden></path></svg>
                 <div id="diagram-nodes"></div>
-                <p id="diagram-empty">Add a node to begin your graph.</p>
+                <div id="diagram-empty">
+                  <div class="diagram-empty-icon" aria-hidden="true">＋</div>
+                  <strong>Add a node to begin your graph.</strong>
+                  <p>Choose a component, drag it into place, or start with a template.</p>
+                </div>
               </div>
             </section>
+            <div class="diagram-canvas-tip" id="diagram-canvas-tip" role="status"></div>
+            <div id="diagram-overview" hidden>
+              <div class="diagram-overview-heading"><span>Overview</span><button type="button" class="btn" id="diagram-overview-fit" aria-label="Fit from overview">Fit</button></div>
+              <svg id="diagram-overview-map" viewBox="0 0 160 100" aria-label="Diagram overview" role="img"></svg>
+            </div>
+            </div>
             <aside class="diagram-tools" aria-label="Graph editor">
+              <header class="diagram-inspector-header"><h3>Properties</h3><span id="diagram-selection-title">No selection</span></header>
               <form id="diagram-add">
                 <label for="diagram-new-label">New node name</label>
-                <input id="diagram-new-label" maxlength="200" required>
-                <button type="submit" class="btn">Add node</button>
+                <div class="diagram-inline"><input id="diagram-new-label" maxlength="200" placeholder="Custom label" required>
+                <button type="submit" class="btn">Add node</button></div>
               </form>
               <div id="diagram-inspector" hidden>
                 <form id="diagram-edit">
                   <label for="diagram-label">Selected node name</label>
-                  <input id="diagram-label" maxlength="200" required>
-                  <button type="submit" class="btn">Rename node</button>
-                  <button type="button" class="btn" id="diagram-remove">Remove node</button>
+                  <div class="diagram-inline"><input id="diagram-label" maxlength="200" required>
+                  <button type="submit" class="btn">Rename node</button></div>
+                  <label for="diagram-kind">Component type</label>
+                  <select id="diagram-kind" class="select"></select>
+                  <label for="diagram-accent">Colour</label>
+                  <select id="diagram-accent" class="select"></select>
+                  <label for="diagram-details">Node details</label>
+                  <textarea id="diagram-details" maxlength="500" rows="3" placeholder="Address, hostname, role, notes…"></textarea>
+                  <div id="diagram-zone-size" hidden>
+                    <div class="diagram-inline"><label>Width <input id="diagram-zone-width" type="number" min="160" max="2200" step="1"></label>
+                    <label>Height <input id="diagram-zone-height" type="number" min="100" max="1800" step="1"></label></div>
+                  </div>
+                  <div class="diagram-inline"><button type="button" class="btn" id="diagram-duplicate">Duplicate</button>
+                  <button type="button" class="btn" id="diagram-remove">Remove node</button></div>
                 </form>
                 <div class="diagram-group">
                   <h3>Source row</h3>
@@ -369,16 +428,21 @@
                   <button type="button" class="btn" id="diagram-source" hidden>Open source row</button>
                 </div>
                 <form id="diagram-connect">
+                  <div class="diagram-section-heading"><h3>Connection</h3><button type="button" class="btn" id="diagram-connect-canvas" aria-pressed="false">Connect on canvas</button></div>
                   <label for="diagram-target">Connect to</label>
                   <select class="select" id="diagram-target"></select>
                   <label for="diagram-edge-label">Relationship label</label>
-                  <input id="diagram-edge-label" maxlength="120">
-                  <button type="submit" class="btn">Connect nodes</button>
+                  <input id="diagram-edge-label" maxlength="120" placeholder="e.g. HTTPS / 443">
+                  <div class="diagram-inline"><label>Routing <select id="diagram-route" aria-label="Routing"><option value="orthogonal">Orthogonal</option><option value="straight">Straight</option><option value="curved">Curved</option></select></label>
+                  <label>Direction <select id="diagram-direction" aria-label="Direction"><option value="forward">One way</option><option value="both">Both ways</option><option value="none">No arrows</option></select></label></div>
+                  <div class="diagram-inline"><label>Line colour <select id="diagram-edge-accent" aria-label="Line colour"></select></label><label class="diagram-check"><input type="checkbox" id="diagram-dashed" aria-label="Dashed"> Dashed</label></div>
+                  <button type="submit" class="btn diagram-primary">Connect nodes</button>
                 </form>
               </div>
               <section id="diagram-links" hidden><h3>Connections</h3><ul></ul></section>
             </aside>
           </div>
+          <footer class="diagram-footer"><span id="diagram-count"></span><span>Drag components · Shift + arrow for larger moves · Esc to cancel a connection</span></footer>
         </section>
         <div id="correlation-workspace" hidden>
           <div class="correlation-toolbar">
@@ -658,16 +722,43 @@
             <summary><strong>Artifact investigation checklist</strong>
               <span id="artifact-check-count"></span><progress id="artifact-check-progress" aria-label="Artifact review progress" value="0" max="1"></progress>
             </summary>
-            <section class="checklist-evidence-areas" aria-labelledby="checklist-evidence-heading">
-              <h3 id="checklist-evidence-heading">Evidence by investigation area</h3>
-              <div id="checklist-evidence-areas"></div>
-              <span class="note" role="status" id="checklist-areas-status"></span>
-            </section>
-            <div class="checklist-tools">
-              <label>Platform <select id="checklist-platform"><option value="">All platforms</option><option>Windows</option><option>Linux</option><option>Case</option></select></label>
-              <span id="checklist-case"></span>
+            <nav class="checklist-jumps" aria-label="Checklist sections">
+              <button type="button" class="checklist-reset" id="checklist-jump-reviews">Artifact reviews</button>
+              <button type="button" class="checklist-reset" id="checklist-jump-areas">Investigation areas</button>
+            </nav>
+            <div class="checklist-layout">
+              <section class="checklist-queue" aria-labelledby="checklist-queue-heading">
+                <div class="checklist-section-heading">
+                  <div><h3 id="checklist-queue-heading">Artifact reviews</h3><span class="note" id="checklist-case"></span></div>
+                  <button type="button" class="btn" id="checklist-next">Next review</button>
+                </div>
+                <div id="checklist-distribution" role="img" aria-label="Artifact review status distribution"></div>
+                <div class="checklist-tools">
+                  <input type="search" class="search" id="checklist-search" aria-label="Search artifact reviews" placeholder="Search artifacts, guidance or notes">
+                  <div class="checklist-platform-filter"><label for="checklist-platform">Platform</label>
+                    <select id="checklist-platform"><option value="">All platforms</option><option>Windows</option><option>Linux</option><option>Case</option></select></div>
+                  <label><input type="checkbox" id="checklist-follow-only"> Follow-up only <span id="checklist-follow-count"></span></label>
+                </div>
+                <div id="checklist-states" role="group" aria-label="Review status filters"></div>
+                <div class="checklist-result-bar">
+                  <span class="note" role="status" id="checklist-match-count"></span>
+                  <button type="button" class="checklist-reset" id="checklist-clear">Reset review filters</button>
+                </div>
+                <div id="artifact-checks"></div>
+              </section>
+              <section class="checklist-evidence-areas" aria-labelledby="checklist-evidence-heading">
+                <h3 id="checklist-evidence-heading">Evidence by investigation area</h3>
+                <p class="note">Browse findings and candidate records from the current case.</p>
+                <div class="checklist-area-tools">
+                  <input type="search" class="search" id="checklist-area-search" aria-label="Find an investigation area" placeholder="Find an investigation area">
+                  <label for="checklist-area-artifact">Areas related to</label>
+                  <select id="checklist-area-artifact"><option value="">All artifacts</option></select>
+                </div>
+                <div id="checklist-evidence-areas"></div>
+                <div class="checklist-result-bar"><span class="note" role="status" id="checklist-areas-status"></span>
+                  <button type="button" class="checklist-reset" id="checklist-area-clear" hidden>Reset area filters</button></div>
+              </section>
             </div>
-            <div id="artifact-checks"></div>
           </details>
           <div class="filterbar action-filters" role="group" aria-label="Filter actions">
             <label for="action-scope">Scope</label>
@@ -2183,6 +2274,12 @@
       <div class="row"><label for="checklist-evidence-area">Investigation area</label>
         <select id="checklist-evidence-area" data-initial-focus></select></div>
       <p class="note" id="checklist-evidence-description"></p>
+      <div class="checklist-record-filters" role="group" aria-label="Filter loaded evidence">
+        <label for="checklist-record-type">Record type</label>
+        <select id="checklist-record-type"><option value="">All records</option>
+          <option value="findings">Tactic-tagged findings</option><option value="candidates">Candidate artifact records</option></select>
+        <input type="search" class="search" id="checklist-record-search" aria-label="Search loaded records" placeholder="Search loaded records by title, source or reason">
+      </div>
       <p role="status" id="checklist-evidence-status"></p>
       <ul class="note" id="checklist-evidence-notes" aria-label="Coverage notes"></ul>
       <section role="region" aria-labelledby="checklist-findings-title">
@@ -2211,12 +2308,14 @@
       <div class="body">
         <p id="artifact-review-prompt"></p>
         <div class="row"><label for="artifact-review-status">Review status</label><select id="artifact-review-status"></select></div>
+        <label class="artifact-follow-up"><input type="checkbox" id="artifact-review-follow-up"> Flag for follow-up</label>
         <div class="row"><label for="artifact-review-note">Evidence or notes</label>
           <textarea id="artifact-review-note" rows="4" maxlength="1500" placeholder="Source file and row, observations, or reason for a gap"></textarea></div>
         <p class="note" role="status" id="artifact-review-result"></p>
       </div>
       <div class="foot">
         <button type="submit" class="btn" id="artifact-review-save">Save review</button>
+        <button type="submit" class="btn" id="artifact-review-next">Save and next</button>
         <button type="button" class="btn" data-act="settings-close">Cancel</button>
       </div>
     </form>
@@ -2729,6 +2828,7 @@
 <script src="static/process-lineage.js"></script>
 <script src="static/alert-evidence.js"></script>
 <script src="static/checklist-evidence.js"></script>
+<script src="static/artifact-checklist.js"></script>
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>
 <script src="static/report-drafts.js"></script>

@@ -22,7 +22,7 @@ CHECKS = {
     "shimcache": (
         "Windows",
         "Shimcache and registry",
-        "Review AppCompatCache paths, user hives, services and Run keys. Check timestamps against independent records.",
+        "Review AppCompatCache paths and the source SYSTEM hive. Compare available timestamps with Prefetch, file metadata or process events before attributing execution.",
     ),
     "event-logs": (
         "Windows",
@@ -32,27 +32,82 @@ CHECKS = {
     "file-system": (
         "Windows",
         "MFT and USN Journal",
-        "Compare file creation, rename and deletion records. Cross-reference paths and file references with the other artifacts.",
+        "Compare $MFT file references and available timestamps with USN create, rename and delete reasons. Note journal rollover and resolve parent paths against the same volume.",
     ),
     "user-activity": (
         "Windows",
         "LNK files and Jump Lists",
-        "Check target paths, volume identifiers and user context against recent file activity.",
+        "Check LNK target paths, volume serials and user context. Compare Jump List application IDs and entries with recent files, including targets on removable or remote volumes.",
+    ),
+    "bam-dam": (
+        "Windows",
+        "BAM and DAM",
+        "Review executable paths and last activity recorded under each user SID in the SYSTEM hive. Confirm the control set and compare with process or Prefetch records.",
+    ),
+    "registry-autoruns": (
+        "Windows",
+        "Registry startup entries",
+        "Review Run and RunOnce values, Winlogon entries and service ImagePath values in the collected SOFTWARE, SYSTEM and user hives. Record the hive, key, value and resolved target.",
+    ),
+    "srum": (
+        "Windows",
+        "SRUM network and application use",
+        "Identify the application, user SID, interface and time bucket in SRUDB.dat. Compare byte totals with network logs when investigating peers or transferred data.",
+    ),
+    "shellbags": (
+        "Windows",
+        "Shellbags",
+        "Review BagMRU and Bags in available user hives for folder paths and volume identifiers. Compare directory interaction with file activity and record the owning profile.",
+    ),
+    "browser-activity": (
+        "Windows",
+        "Browser history and downloads",
+        "Identify collected user profiles, history visits and downloads. Compare URLs, target paths and recorded times with file-system records and network logs.",
+    ),
+    "recycle-bin": (
+        "Windows",
+        "Recycle Bin",
+        "Match available $I metadata with the corresponding $R content. Record the user SID, original path, deletion time and size, then check whether the item was recovered.",
+    ),
+    "powershell": (
+        "Windows",
+        "PowerShell activity",
+        "Check PowerShell Operational events 4103 and 4104 where logging was enabled. Reassemble script-block fragments by ID and compare with process creation and available shell history.",
     ),
     "linux-journal": (
         "Linux",
         "Journal and authentication logs",
-        "Review the system journal, auth.log or secure for sessions, sudo use and service starts. Note rotation and coverage.",
+        "Review journal boot IDs, auth.log or secure, and rotated logs for SSH sessions, sudo and service starts. Record host time zones, authentication outcomes and gaps in coverage.",
     ),
     "linux-jobs": (
         "Linux",
         "Scheduled jobs and services",
-        "Check cron entries, systemd units and timers against package ownership, modification times and logs.",
+        "Check system and per-user cron entries, systemd units, drop-ins and timers. Compare executable targets with package ownership, modification times and journal entries.",
     ),
     "linux-sessions": (
         "Linux",
         "Accounts and shell history",
-        "Review available account records, SSH authorized keys and shell histories. Corroborate commands and sessions with system logs.",
+        "Review account records, SSH authorized keys and available shell histories per user. Note which entries have timestamps, then corroborate commands and sessions with audit or authentication logs.",
+    ),
+    "linux-packages": (
+        "Linux",
+        "Package and installation history",
+        "Review dpkg, APT, DNF or RPM history for package changes during the collection window. Compare installer logs and file ownership with modified services or executables.",
+    ),
+    "linux-audit": (
+        "Linux",
+        "Linux audit execution",
+        "Join available SYSCALL, EXECVE, CWD and PATH records by audit serial. Record the executable, arguments, working directory and user IDs, along with any gaps in audit coverage.",
+    ),
+    "linux-files": (
+        "Linux",
+        "File metadata and permissions",
+        "Review observed owners, permissions, links and timestamps for files in scope. Compare changes with package records or a known baseline and document the mount or namespace they came from.",
+    ),
+    "linux-network": (
+        "Linux",
+        "Network and socket inventory",
+        "Review interfaces, routes, listening sockets and established connections in the capture. Record the observing host and collection time and correlate any available process IDs with process records.",
     ),
     "corroborate": (
         "Case",
@@ -61,7 +116,42 @@ CHECKS = {
     ),
 }
 STATUSES = ("pending", "in_progress", "reviewed", "unavailable", "not_applicable")
-DEFAULT = {"status": "pending", "note": ""}
+DEFAULT = {"status": "pending", "note": "", "follow_up": False}
+
+# Navigation suggestions for corroboration across the case. Matching records and
+# the reasons for their inclusion come exclusively from the area evidence query.
+RELATED_AREAS = {
+    "prefetch": ("execution",),
+    "amcache": ("execution",),
+    "shimcache": ("execution", "persistence"),
+    "event-logs": (
+        "execution",
+        "persistence",
+        "initial-access",
+        "lateral-movement",
+        "privilege-escalation",
+        "defense-impairment",
+        "defense-evasion",
+        "command-and-control",
+        "impact",
+    ),
+    "file-system": ("impact",),
+    "user-activity": ("execution", "collection"),
+    "linux-journal": ("initial-access", "execution", "privilege-escalation"),
+    "linux-jobs": ("persistence",),
+    "linux-sessions": ("initial-access", "execution", "lateral-movement"),
+    "bam-dam": ("execution",),
+    "registry-autoruns": ("persistence",),
+    "srum": ("command-and-control", "exfiltration"),
+    "shellbags": ("discovery", "collection"),
+    "browser-activity": ("initial-access", "collection"),
+    "recycle-bin": ("impact",),
+    "powershell": ("execution",),
+    "linux-packages": ("persistence", "execution"),
+    "linux-audit": ("execution",),
+    "linux-files": ("persistence", "impact"),
+    "linux-network": ("command-and-control", "lateral-movement"),
+}
 
 
 class ReviewConflict(ValueError):
@@ -71,9 +161,13 @@ class ReviewConflict(ValueError):
 def _fields(value):
     if not isinstance(value, dict):
         raise ValueError("Invalid artifact review.")
+    follow_up = value.get("follow_up", False)
+    if not isinstance(follow_up, bool):
+        raise ValueError("Follow-up must be true or false.")
     return {
         "status": ws._choice(value.get("status"), "Review status", STATUSES),
         "note": ws._text(value.get("note", ""), "Evidence or notes", 1500, allow_empty=True),
+        "follow_up": follow_up,
     }
 
 
@@ -87,7 +181,14 @@ def validate(reviews):
 
 def entry(key, progress):
     platform, label, prompt = CHECKS[key]
-    return {"id": key, "platform": platform, "label": label, "prompt": prompt, **progress}
+    return {
+        "id": key,
+        "platform": platform,
+        "label": label,
+        "prompt": prompt,
+        "areas": list(RELATED_AREAS.get(key, ())),
+        **_fields(progress),
+    }
 
 
 def checklist(data):
@@ -98,18 +199,22 @@ def checklist(data):
 def update(folder, key, payload):
     if key not in CHECKS:
         raise KeyError(key)
-    if (
-        not payload.keys() <= {"status", "note", "previous"}
-        or not {"status", "note"} & payload.keys()
-    ):
-        raise ValueError("Choose a review status or enter a note.")
+    if not payload.keys() <= {*DEFAULT, "previous"} or not DEFAULT.keys() & payload.keys():
+        raise ValueError("Choose a review status, enter a note or set the follow-up flag.")
     previous = _fields(payload["previous"]) if "previous" in payload else None
+    if previous is not None and "follow_up" not in payload["previous"]:
+        # Older clients don't see the flag and must preserve another analyst's choice.
+        del previous["follow_up"]
 
     def change(data):
         reviews = data.setdefault("artifact_reviews", {})
-        current = reviews.get(key, DEFAULT)
+        current = _fields(reviews.get(key, DEFAULT))
         edited = _fields({**current, **payload})
-        if previous is not None and current != previous and edited != current:
+        if (
+            previous is not None
+            and edited != current
+            and any(current[field] != value for field, value in previous.items())
+        ):
             raise ReviewConflict("This review changed elsewhere. Reopen it before saving.")
         reviews[key] = edited
 

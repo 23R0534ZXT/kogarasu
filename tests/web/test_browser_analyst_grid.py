@@ -238,3 +238,93 @@ def test_drag_headers_and_pin_keeps_header_filter_and_value_at_viewport_edge(ser
         ):
             assert cell.bounding_box()["x"] == pytest.approx(before, abs=1)
         expect(page.locator("#body [data-cell='6']")).to_have_text("value6")
+
+
+def _start_header_drag(page, header):
+    box = header.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 12, y - 2, steps=6)
+
+
+def test_dragging_a_data_column_to_the_screen_top_hides_and_restores_it(server):
+    name = "Hide a source column at the top"
+    identifier = make_case(server, name, "Host,Details\nWK-1,alpha\nWK-2,beta\n")
+    with browser_page(server[0], name) as page:
+        details = page.locator("#head th[data-column='2']")
+        details.click(button="right")
+        page.locator('#row-menu [data-act="pin-column"]').click()
+        host = page.get_by_role("textbox", name="Filter Host", exact=True)
+        host.fill("WK-2")
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        target = page.get_by_role("region", name="Hide column", exact=True)
+        expect(target).to_be_hidden()
+        _start_header_drag(page, details)
+        expect(target).to_be_visible(timeout=2000)
+        expect(target).to_contain_text("Details")
+        bounds = target.bounding_box()
+        assert bounds["y"] == pytest.approx(0, abs=1)
+        assert bounds["width"] == pytest.approx(page.viewport_size["width"], abs=1)
+        with page.expect_response(
+            lambda response: response.url.endswith("/display")
+            and response.request.method == "POST"
+            and 2 in response.request.post_data_json["hidden"]
+        ):
+            page.mouse.move(8, 2, steps=12)
+            page.mouse.up()
+        expect(target).to_be_hidden()
+        expect(details).to_have_count(0)
+        expect(page.locator("#body [data-cell='1']")).to_have_count(0)
+        expect(host).to_have_value("WK-2")
+        expect(page.locator("#body tr[data-row]")).to_contain_text("WK-2")
+        saved = page.request.get(f"{server[0]}/api/cases/{identifier}/analyses/0/display").json()
+        assert saved["hidden"] == [2]
+        assert saved["pinned"] == [1]
+
+        hidden = page.get_by_role("button", name="Hidden columns (1)")
+        hidden.press("Enter")
+        page.locator("#columns-list [data-col='2']").press("Space")
+        page.locator("#columns-modal").get_by_role("button", name="Close", exact=True).press(
+            "Enter"
+        )
+        expect(details).to_be_visible()
+        expect(page.locator("#head th.pinned-left[data-column='2']")).to_be_visible()
+        expect(page.locator("#body [data-cell='1']")).to_have_text("beta")
+        page.get_by_role("button", name="Values in Details").press("Enter")
+        page.get_by_role("button", name="Hide column", exact=True).press("Enter")
+        expect(hidden).to_be_focused()
+
+
+def test_top_drop_excludes_utility_headers_and_keeps_canceled_or_grouped_drags_distinct(server):
+    name = "Drop targets for source columns"
+    make_case(server, name, "Kind,Source\na,first\nb,second\n")
+    with browser_page(server[0], name, width=390) as page:
+        target = page.get_by_role("region", name="Hide column", exact=True)
+        source = page.locator("#head th[data-column='2']")
+        _start_header_drag(page, source)
+        expect(target).to_be_visible(timeout=2000)
+        page.keyboard.press("Escape")
+        page.mouse.up()
+        expect(target).to_be_hidden()
+        expect(source).to_be_visible()
+
+        _start_header_drag(page, page.locator("#head th[data-bookmark-group]"))
+        expect(target).to_be_hidden()
+        page.mouse.move(8, 2, steps=10)
+        page.mouse.up()
+        expect(page.get_by_role("button", name="Hidden columns", exact=False)).to_be_hidden()
+        kind = page.locator("#head th[data-column='1']")
+        kind.drag_to(page.locator("#groupbar"))
+        expect(target).to_be_hidden()
+        group_source = page.locator("#head [data-group-field='1']")
+        _start_header_drag(page, group_source)
+        expect(target).to_be_visible()
+        page.mouse.move(page.viewport_size["width"] - 8, 2, steps=12)
+        page.mouse.up()
+        expect(target).to_be_hidden()
+        expect(group_source).to_have_count(0)
+        expect(page.get_by_role("button", name="Focus a", exact=True)).to_be_visible()
+        page.click("#group-clear")
+        expect(source).to_have_count(0)
+        expect(kind).to_be_visible()
