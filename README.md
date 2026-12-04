@@ -68,6 +68,37 @@ The published image is `linux/amd64`. On Apple Silicon, add `--platform linux/am
 
 Host serves one local analyst. The loopback binding keeps the interface on that workstation.
 
+### Ubuntu / Debian (including a fresh VM)
+
+Paste the following block into a Bash terminal. If Docker is missing, it installs the
+distribution's `docker.io` package using APT and enables the Docker service. If Docker
+is already installed, it skips installation and starts the system Docker service only
+if the daemon is not running. You may be asked for your sudo password.
+
+```bash
+(command -v docker >/dev/null 2>&1 || (
+  sudo apt-get update &&
+  sudo apt-get install -y docker.io &&
+  sudo systemctl enable --now docker
+)) &&
+(sudo docker info >/dev/null 2>&1 || sudo systemctl start docker) &&
+sudo docker run --pull always -d --name kogarasu --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v "$HOME/kogarasu-cases:/data/cases" \
+  -v kogarasu-plugins:/data/plugins \
+  ghcr.io/23r0534zxt/kogarasu:latest &&
+echo "Kogarasu is starting at http://localhost:8080"
+```
+
+This command is for Ubuntu/Debian with APT, sudo and systemd. It does not remove an
+existing Kogarasu container; for an upgrade, use the instructions in
+[Operate the container](#operate-the-container).
+
+### Other platforms / Docker already configured
+
+If you use Docker Desktop on Windows, macOS, or an existing Docker configuration
+(including rootless Docker), start Docker and use:
+
 ```bash
 docker run --pull always -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins ghcr.io/23r0534zxt/kogarasu:latest && echo "Kogarasu is starting at http://localhost:8080"
 ```
