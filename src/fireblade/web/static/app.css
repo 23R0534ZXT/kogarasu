@@ -703,6 +703,10 @@ td .vicon { margin-right: 4px; font-size: 10px; }
 .panel-title{padding:8px 10px 2px}
 .panel-title h2{margin:0;font-size:14px;font-weight:600;color:var(--text)}
 .panel-title p{margin:3px 0 0;color:var(--muted);font-size:11.5px}
+/* The graph scopes share the same compact workspace title bar. */
+#graph-view>.panel-title{display:flex;flex-wrap:wrap;align-items:center;gap:3px 10px;padding:3px 8px;background:var(--alt);border-bottom:1px solid var(--border)}
+#graph-view>.panel-title h2{font-size:12px}
+#graph-view>.panel-title p{margin:0;font-size:11px;min-width:0;overflow-wrap:anywhere}
 
 /* The overview strip the desktop keeps above its chart: the whole extent, and where
    the current window sits in it. */
@@ -1183,21 +1187,21 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #checklist-toggle:disabled {opacity:.55;cursor:default;}
 #checklist-toggle:focus-visible {outline:2px solid #fff;outline-offset:2px;}
 #checklist-badge {padding:1px 5px;border-radius:9px;background:#162331;color:#dce8f3;font-size:11px;font-variant-numeric:tabular-nums;}
-#artifact-checklist {container:artifact-review / inline-size;position:fixed;z-index:80;top:var(--checklist-panel-top,36px);right:8px;width:min(840px,calc(100vw - 16px));max-height:calc(100dvh - var(--checklist-panel-top,36px) - 12px);background:var(--base);border:1px solid var(--border-soft);border-inline-start:3px solid var(--accent-dark);border-radius:7px;box-shadow:0 12px 38px #0005;overflow:auto;overscroll-behavior:contain;}
+#artifact-checklist {container:artifact-review / inline-size;position:fixed;z-index:80;top:var(--checklist-panel-top,36px);right:8px;width:min(1080px,calc(100vw - 16px));max-height:calc(100dvh - var(--checklist-panel-top,36px) - 12px);background:var(--window);border:1px solid var(--border);box-shadow:2px 3px 5px #0003;overflow:auto;overscroll-behavior:contain;}
 #artifact-checklist:not([open]) {display:none;}
-#artifact-checklist summary {position:sticky;top:0;padding:10px 12px;background:var(--base);cursor:pointer;z-index:1;border-bottom:1px solid var(--border-soft);}
+#artifact-checklist summary {position:sticky;top:0;padding:5px 8px;background:var(--alt);cursor:pointer;z-index:1;border-bottom:1px solid var(--border-soft);}
 .checklist-collapse {float:right;font-size:20px;line-height:16px;color:var(--muted);}
 #checklist-load-status {display:block;color:var(--muted);}
 @media(max-width:560px) {#checklist-toggle {margin-left:auto;} #artifact-checklist {right:4px;width:calc(100vw - 8px);}}
 
 #artifact-check-count {margin-inline:12px 6px;color:var(--muted);font-variant-numeric:tabular-nums;}
 #artifact-check-progress {width:80px;height:8px;accent-color:var(--accent-dark);vertical-align:middle;}
-.checklist-layout {display:grid;grid-template-columns:minmax(0,2.4fr) minmax(210px,1fr);}
-.checklist-queue,.checklist-evidence-areas {min-width:0;padding:12px;}
+.checklist-layout {display:grid;grid-template-columns:minmax(0,3fr) minmax(215px,1fr);}
+.checklist-queue,.checklist-evidence-areas {min-width:0;padding:5px;}
 .checklist-section-heading,.checklist-result-bar {display:flex;align-items:center;justify-content:space-between;gap:10px;}
 .checklist-layout h3,.checklist-evidence-dialog h4 {margin:0;font-size:13px;}
-.checklist-section-heading {margin-bottom:9px;}
-#checklist-distribution {display:flex;overflow:hidden;height:6px;border-radius:4px;background:var(--grid-line);margin:0 0 10px;}
+.checklist-section-heading {margin-bottom:4px;}
+#checklist-distribution {display:flex;overflow:hidden;height:4px;background:var(--grid-line);margin:0 0 5px;}
 #checklist-distribution span {flex-basis:0;background:var(--check-color);}
 #artifact-checklist [data-state=pending] {--check-color:var(--border);}
 #artifact-checklist [data-state=in_progress] {--check-color:var(--accent-dark);}
@@ -1209,42 +1213,52 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .checklist-tools {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;}
 .checklist-tools .search {flex:1 1 190px;min-width:0;}
 .checklist-tools label,.checklist-platform-filter {display:inline-flex;align-items:center;gap:4px;}
-#checklist-states {display:flex;flex-wrap:wrap;gap:4px;margin:8px 0 5px;}
-.checklist-state-filter {padding:3px 7px;border-radius:4px;border:1px solid var(--border-soft);background:var(--base);color:var(--text);font:inherit;cursor:pointer;}
+#checklist-states {display:flex;flex-wrap:wrap;gap:2px;margin:4px 0;}
+.checklist-state-filter {padding:3px 5px;border:1px solid var(--border-soft);background:var(--alt);color:var(--text);font:inherit;cursor:pointer;}
 .checklist-state-filter span {color:var(--muted);font-variant-numeric:tabular-nums;}
 .checklist-state-filter:not([data-state=""])::before,.artifact-check .review-state::before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-inline-end:4px;vertical-align:1px;background:var(--check-color);}
 .checklist-state-filter[aria-pressed=true] {border-color:var(--accent-dark);background:var(--head-sorted);color:var(--accent-dark);font-weight:650;}
 .checklist-result-bar {min-height:20px;margin-block:3px;}
 .checklist-reset,.checklist-item-title,.checklist-area-link {font:inherit;text-align:start;color:var(--link);border:0;background:transparent;padding:0;cursor:pointer;}
 .checklist-reset:hover,.checklist-item-title:hover,.checklist-area-link:hover {text-decoration:underline;}
-#case-artifact-families, #artifact-checks {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr));gap:6px;max-height:clamp(195px,31vh,335px);overflow:auto;overscroll-behavior:contain;padding:2px;}
-.artifact-check {display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto 1fr auto;align-content:start;align-items:baseline;gap:2px 7px;padding:7px 9px;border:1px solid var(--border-soft);border-radius:4px;overflow-wrap:anywhere;}
+#case-artifact-families, #artifact-checks {display:block;max-height:46vh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);background:var(--base);}
+.artifact-check {display:grid;grid-template-columns:minmax(135px,1.5fr) 110px 80px minmax(0,1fr);align-items:center;gap:2px 5px;min-height:25px;padding:3px 5px;border-bottom:1px solid var(--grid-line);overflow-wrap:anywhere;}
 #case-artifact-families {margin:4px 0 10px;}
 .checklist-source-links, .checklist-tagged-rows {grid-column:1/-1;display:grid;gap:3px;}
 .checklist-source-links {max-height:10em;overflow:auto;}
 .checklist-tagged-rows {max-height:15em;overflow:auto;}
-.artifact-check:focus-within {border-color:var(--accent-dark);}
-.checklist-item-title {font-weight:650;}
-.artifact-check .review-state {justify-self:end;}
+.artifact-check:nth-child(even) {background:var(--alt);}
+.artifact-check:focus-within {background:var(--row-hover);outline:1px solid var(--accent);outline-offset:-1px;}
+.artifact-check .checklist-item-title {grid-column:1;grid-row:1;min-width:0;color:var(--text);overflow-wrap:anywhere;}
+.artifact-check .review-state {grid-column:2;grid-row:1;justify-self:start;min-width:0;white-space:normal;}
 .checklist-platform-label,.checklist-flag,.checklist-excerpt,.checklist-area-link {font-size:11px;}
-.checklist-platform-label {grid-column:1;color:var(--muted);}
-.checklist-flag {grid-column:2;grid-row:2;color:var(--accent-dark);font-weight:650;justify-self:end;}
-.checklist-excerpt {grid-column:1/-1;margin:2px 0;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
-.checklist-area-link {grid-column:1/-1;justify-self:start;margin-top:3px;}
+.checklist-platform-label {grid-column:3;grid-row:1;color:var(--muted);}
+.checklist-flag {grid-column:4;grid-row:2;color:var(--accent-dark);font-weight:650;justify-self:end;}
+.checklist-excerpt {grid-column:1/-1;margin:0;min-width:0;line-height:1.4;}
+.artifact-check p.checklist-excerpt {grid-column:4;grid-row:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.checklist-area-link {grid-column:1/-1;justify-self:start;max-width:100%;overflow-wrap:anywhere;margin-top:1px;}
 .checklist-evidence-areas {border-inline-start:1px solid var(--border-soft);background:var(--soft);}
-.checklist-evidence-areas > p {margin:4px 0 9px;line-height:1.4;}
+.checklist-evidence-areas > p {margin:4px 0 9px;line-height:1.4;font-size:11px;}
 .checklist-area-tools {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:5px 7px;margin-bottom:8px;}
 .checklist-area-tools .search {grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box;}
 .checklist-area-tools select {width:100%;min-width:0;}
-#checklist-evidence-areas {display:flex;flex-wrap:wrap;gap:4px;}
-#checklist-evidence-areas .btn {padding:3px 7px;text-align:start;white-space:normal;}
+#checklist-evidence-areas {display:flex;flex-direction:column;border:1px solid var(--border);}
+#checklist-evidence-areas .btn {padding:4px 6px;text-align:start;white-space:normal;border:0;border-bottom:1px solid var(--grid-line);background:var(--base);}
+#checklist-evidence-areas .btn:nth-child(even) {background:var(--alt);}
+#checklist-evidence-areas .btn:hover,#checklist-evidence-areas .btn:focus-visible {background:var(--row-hover);}
 .checklist-jumps {display:none;}
 .artifact-follow-up {display:inline-flex;align-items:center;gap:5px;margin:3px 0 4px;}
-@container artifact-review (max-width:680px) {
+@container artifact-review (max-width:800px) {
   .checklist-layout {grid-template-columns:minmax(0,1fr);}
   .checklist-jumps {display:flex;gap:14px;padding:6px 12px 0;}
   .checklist-evidence-areas {border-inline-start:0;border-top:1px solid var(--border-soft);}
   #artifact-checks {max-height:220px;}
+}
+@container artifact-review (max-width:520px) {
+  .artifact-check {grid-template-columns:minmax(0,1fr) auto;}
+  .checklist-platform-label {grid-column:1;grid-row:2;}
+  .checklist-flag {grid-column:2;grid-row:2;}
+  .artifact-check p.checklist-excerpt {grid-column:1/-1;grid-row:3;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}
 }
 @container artifact-review (max-width:410px) {
   .checklist-queue,.checklist-evidence-areas {padding:9px;}
