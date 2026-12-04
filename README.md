@@ -19,6 +19,8 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 ## Network diagrams and artifact reviews in 0.16.3
 
+The fourth container revision restores the compact Qt-inspired workspace style: lists, toolbars and property panes follow the active palette without changing saved cases, diagrams or reports.
+
 **Findings → Attack graph → My graphs**: draw a network from a template or a blank canvas, import custom components, link nodes to evidence, and save or export in SVG/PNG.
 
 [![A segmented training network in My graphs, with a custom Team appliance symbol connected to its gateway](docs/assets/host/my-graphs-network.webp)](docs/assets/host/my-graphs-network.webp)
@@ -34,7 +36,7 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 | Hide a grid column | Resume an artifact review |
 | --- | --- |
-| Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open the floating **Checklist** in the top-right corner of any workspace. Review 35 checks by platform, status or follow-up; jump to related evidence and use **Save and next**. |
+| Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open the floating **Checklist** in the top-right corner of any workspace. Review the artifact families present in the case alongside the 35 guide checks by platform, status or follow-up; jump to related evidence and use **Save and next**. |
 | [![Dragging the Collector column to the hide target above a synthetic process inventory](docs/assets/host/grid-drag-to-hide.webp)](docs/assets/host/grid-drag-to-hide.webp) | [![Synthetic case checklist showing flagged artifact reviews, status counts and related evidence areas](docs/assets/host/checklist-review-queue.webp)](docs/assets/host/checklist-review-queue.webp) |
 
 ## Client report studio
