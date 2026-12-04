@@ -421,3 +421,28 @@ def test_unix_compress_single_stream_without_declared_size(tmp_path):
     source.write_bytes(b"\x1f\x9d\x90" + bits.to_bytes((9 * len(CSV) + 7) // 8, "little"))
     files, problems = archives.extract(source, tmp_path / "out")
     assert not problems and files[0].read_bytes() == CSV
+
+
+def test_openssl_success_is_not_reported_as_unread(tmp_path):
+    from fireblade.web.service import Library
+
+    source = make_openssl(tmp_path, CSV)
+    renamed = tmp_path / "table.csv.enc"
+    source.rename(renamed)
+    library = Library(tmp_path / "cases")
+    identifier = library.create_case("Authenticated-status fixture")["id"]
+    try:
+
+        def remember(collection):
+            collection.request_archive_password = ImportPasswords(lambda *_: PASSWORD)
+
+        outcome = library.import_source(identifier, renamed, on_collection=remember)
+        assert outcome["analyses"] == 1 and outcome["status"] == "complete"
+        receipt = next(
+            item
+            for item in library.collection_files(identifier)["files"]
+            if item["name"] == renamed.name
+        )
+        assert receipt["status"] == "complete" and "Integrity caution" in receipt["reason"]
+    finally:
+        library.close()

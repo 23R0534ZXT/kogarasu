@@ -217,6 +217,10 @@ def _safe(name):
     return Path(*parts)
 
 
+class ArchiveCaution(str):
+    """A nonfatal integrity caveat, never an unread or refused member."""
+
+
 @dataclass
 class ExtractionBudget:
     members: int = 0
@@ -392,7 +396,9 @@ def extract(
                 member_times[out] = {"modified": None, "created": None}
             if kind == "openssl":
                 problems.append(
-                    "OpenSSL enc is unauthenticated; verify the decrypted payload against the acquisition checksum"
+                    ArchiveCaution(
+                        "OpenSSL enc is unauthenticated; verify the decrypted payload against the acquisition checksum"
+                    )
                 )
         except OperationCancelled:
             if created:

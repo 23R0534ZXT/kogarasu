@@ -1374,19 +1374,24 @@ class Collection:
                     tools=[],
                 )
                 continue
+            cautions = [
+                str(problem) for problem in problems if isinstance(problem, archives.ArchiveCaution)
+            ]
+            refused = [
+                problem for problem in problems if not isinstance(problem, archives.ArchiveCaution)
+            ]
             entry.update(
-                status="complete",
+                status="complete" if not refused else "attention",
                 tools=[],
                 kind="archive",
                 reason=f"Archive opened: {len(files)} file(s)"
                 + (
-                    f"; {len(problems)} entry(ies) refused: " + " | ".join(problems[:3])
-                    if problems
+                    f"; {len(refused)} entry(ies) refused: " + " | ".join(refused[:3])
+                    if refused
                     else ""
-                ),
+                )
+                + ("; Integrity caution: " + " | ".join(cautions) if cautions else ""),
             )
-            if problems:
-                entry["status"] = "attention"
             for member in sorted(files):
                 inner = str(member.relative_to(where)).replace("\\", "/")
                 extracted[str(member)] = f"{label}!/{inner}"
