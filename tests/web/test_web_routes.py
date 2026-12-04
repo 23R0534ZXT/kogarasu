@@ -1420,6 +1420,19 @@ def test_catscale_job_reports_an_unread_nested_archive(service, tmp_path):
     row = library.collection_files(identifier)["files"][-1]
     assert row["status"] == "attention"
     assert "Logs/old/archive.tar.gz" in row["reason"]
+    assert row["member_count"] == 3
+    members = library.collection_members(identifier, row["collection"], row["path"], unread=True)
+    assert members["total"] == 1 and members["counts"]["complete"] == 1
+    assert members["members"][0]["path"].endswith("Logs/old/archive.tar.gz")
+    assert members["members"][0]["reason"]
+    paged = library.collection_members(
+        identifier, row["collection"], row["path"], limit=1, offset=1
+    )
+    assert paged["total"] == 3 and len(paged["members"]) == 1
+    found = library.collection_members(
+        identifier, row["collection"], row["path"], search="auth.log"
+    )
+    assert found["total"] == 1 and found["members"][0]["rows"] == 1
 
 
 def test_an_import_that_read_nothing_says_why_not_that_the_format_was_unknown(service, tmp_path):

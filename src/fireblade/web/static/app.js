@@ -1277,6 +1277,25 @@ async function importFolder(files) {
   renderPreview();
 }
 
+function uploadFilePreview(identifier, body, onProgress) {
+  // fetch does not expose upload progress. Keep the same multipart endpoint,
+  // but report the actual bytes sent for large evidence archives.
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url(`/api/cases/${identifier}/preview-upload`));
+    request.responseType = "json";
+    request.upload.onprogress = onProgress;
+    request.onload = () => {
+      const payload = request.response || {};
+      if (request.status >= 200 && request.status < 300) resolve(payload);
+      else reject(new Error(payload.detail || payload.error || request.statusText || `HTTP ${request.status}`));
+    };
+    request.onerror = () => reject(new Error("The upload connection was interrupted. No import was started."));
+    request.onabort = () => reject(new Error("The upload was stopped."));
+    request.send(body);
+  });
+}
+
 async function previewFiles(files) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   $("import-modal").classList.add("show");
@@ -1287,26 +1306,33 @@ async function previewFiles(files) {
   for (const file of files) {
     if (!currentPreview(identifier, items)) return;
     done += 1;
-    $("preview-note").textContent = `Reading ${file.name} (${done}/${files.length})…`;
+    $("preview-note").textContent = `Uploading ${file.name} (${done}/${files.length}) · ${storageSize(file.size)}…`;
     const body = new FormData();
     body.append("file", file);
     const options = csvOptions();
     if (options.delimiter) body.append("delimiter", options.delimiter);
     if (options.encoding) body.append("encoding", options.encoding);
     try {
-      const response = await fetch(url(`/api/cases/${identifier}/preview-upload`), { method: "POST", body });
-      const payload = await response.json().catch(() => ({}));
+      const payload = await uploadFilePreview(identifier, body, event => {
+        if (!currentPreview(identifier, items) || !event.lengthComputable) return;
+        const percent = Math.min(100, Math.floor(100 * event.loaded / Math.max(1, event.total)));
+        $("preview-note").textContent = percent === 100
+          ? `Upload complete · inspecting ${file.name}…`
+          : `Uploading ${file.name} (${done}/${files.length}) · ${percent}% (${storageSize(event.loaded)} / ${storageSize(event.total)})`;
+      });
       if (!currentPreview(identifier, items)) return;
-      if (!response.ok) throw new Error(payload.detail || payload.error || response.statusText);
+      if (!payload.path) throw new Error("The server did not return a readable file preview.");
       items.push({ name: file.name, payload, uploaded: true });
     } catch (error) {
       if (!currentPreview(identifier, items)) return;
       items.push({ name: file.name, error: error.message });
     }
   }
-  $("preview-note").textContent = `${previewState.items.length} file(s) ready. Nothing has been read into the case yet.`;
-  $("preview-note").classList.remove("err");
-  await offerSheets(items.at(-1).payload, identifier, items);
+  const ready = items.filter(item => !item.error && item.payload?.path).length;
+  const failed = items.length - ready;
+  $("preview-note").textContent = `${ready} file(s) ready${failed ? ` · ${failed} could not be previewed` : ""}. Nothing has been read into the case yet.`;
+  $("preview-note").classList.toggle("err", !ready);
+  await offerSheets(items.at(-1)?.payload, identifier, items);
   renderPreview();
 }
 
@@ -1348,7 +1374,7 @@ function renderPreview() {
         <div class="note">${escapeHtml(item.error)}</div></div>`;
     }
     const payload = item.payload || {};
-    const size = payload.size === undefined ? "" : `${Math.max(1, Math.round(payload.size / 1024))} KB`;
+    const size = payload.size === undefined ? "" : storageSize(payload.size);
     if (payload.kind === "folder") {
       return `<div class="preview-card"><div class="preview-head"><b>${escapeHtml(payload.name)}</b>
         <span class="preview-ok">folder · ${payload.count} file(s)</span></div>
@@ -1359,7 +1385,7 @@ function renderPreview() {
     }
     if (payload.kind !== "table") {
       return `<div class="preview-card"><div class="preview-head"><b>${escapeHtml(payload.name)}</b>
-        <span class="preview-neutral">${escapeHtml(payload.kind)} · ${size}</span></div>
+        <span class="preview-neutral">${payload.kind === "archive" ? escapeHtml((payload.archive_format || "").toUpperCase() + " archive") : escapeHtml(payload.kind)} · ${size}</span></div>
         <div class="note">${escapeHtml(payload.note || "")}</div>
         <div class="note">Readers that would run: ${(payload.readers || []).length ? escapeHtml(payload.readers.join(", ")) : payload.kind === "archive" ? "detected per file" : "none"}</div></div>`;
     }
@@ -1462,11 +1488,20 @@ async function followImportJob(job) {
     if (payload.password_request) {
       const request = payload.password_request;
       const password = await ask({
-        title: "Unlock archive", label: "Password", password: true,
-        note: (request.retry ? "Incorrect password. Try again for " : "Password required for ") + request.archive,
+        title: "Unlock archive", label: request.identity ? "Key passphrase (if needed)" : "Password", password: true,
+        note: (request.identity ? (request.retry ? "Identity or key passphrase rejected. Try again for " : "Private identity required for ") : request.retry ? (request.profiles ? "Incorrect password or encryption profile. Try again for " : "Incorrect password. Try again for ") : "Password required for ") + request.archive,
+        profiles: request.profiles,
+        identity: request.identity,
+        allowSkip: true,
       });
       try {
-        const answer = password === null ? { id: request.id, cancel: true } : { id: request.id, password };
+        const answer = password === null ? { id: request.id, cancel: true } : { id: request.id, ...(typeof password === "object" ? password : { password }) };
+        if (answer.identity instanceof File) {
+          const bytes = new Uint8Array(await answer.identity.arrayBuffer());
+          let binary = "";
+          for (let offset = 0; offset < bytes.length; offset += 32768) binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+          answer.identity = btoa(binary);
+        }
         await apiPost(`/api/import-jobs/${job}/password`, answer);
       } catch (error) { say(error.message, true); }
       continue;
@@ -2637,6 +2672,7 @@ function exportIocSummary() { exportHunt(true); }
 
 function selectedCollectedFile() {
   for (const collection of importState.collections) {
+    if (importState.collection && collection.name !== importState.collection) continue;
     for (const file of collection.files || []) {
       if (file.path === importState.selected) return { file, collection };
     }
@@ -6009,6 +6045,53 @@ async function addDerived() {
 /* ---------- import history ---------- */
 
 const importState = { collections: [], selected: null, collection: "", revision: 0 };
+const importMembersState = { caseId: null, collection: "", path: "", offset: 0, limit: 200, revision: 0 };
+
+function openImportMembers() {
+  const chosen = selectedCollectedFile();
+  if (!chosen?.file.member_count || !state.openCase) return;
+  Object.assign(importMembersState, { caseId: state.openCase.id, collection: chosen.collection.name,
+    path: chosen.file.path, offset: 0 });
+  $("import-members-source").textContent = chosen.file.name;
+  $("import-members-search").value = "";
+  $("import-members-filter").value = "all";
+  $("import-members-modal").classList.add("show");
+  loadImportMembers(0);
+}
+
+async function loadImportMembers(offset) {
+  const scope = importMembersState;
+  const revision = ++scope.revision;
+  const current = () => revision === scope.revision && state.openCase?.id === scope.caseId &&
+    $("import-members-modal").classList.contains("show");
+  const query = new URLSearchParams({ collection: scope.collection, path: scope.path,
+    offset: Math.max(0, offset), limit: scope.limit, search: $("import-members-search").value,
+    unread: $("import-members-filter").value === "unread" });
+  $("import-members-summary").textContent = "Reading the archive inventory…";
+  $("import-members-rows").replaceChildren();
+  $("import-members-prev").disabled = $("import-members-next").disabled = true;
+  try {
+    const result = await api(`/api/cases/${scope.caseId}/collection-members?${query}`);
+    if (!current()) return;
+    scope.offset = result.offset;
+    scope.limit = result.limit;
+    const first = result.total ? result.offset + 1 : 0;
+    const last = Math.min(result.total, result.offset + result.members.length);
+    $("import-members-summary").textContent = `${first}–${last} of ${result.total} matching member(s) · ` +
+      Object.entries(result.counts).map(([status, count]) => `${count} ${status}`).join(" · ");
+    $("import-members-rows").innerHTML = result.members.map(member => {
+      const details = [member.reason, member.kind,
+        Number.isFinite(member.size) ? `Size: ${storageSize(member.size)}` : "",
+        Number.isFinite(member.stored_size) ? `Stored: ${storageSize(member.stored_size)}` : "",
+        member.sha256 ? `SHA-256: ${member.sha256}` : ""].filter(Boolean).join(" · ");
+      return `<tr><td>${escapeHtml(member.status || "")}</td><td style="overflow-wrap:anywhere" title="${escapeHtml(member.path || "")}">${escapeHtml(member.path || "")}</td><td>${escapeHtml(String(member.rows ?? ""))}</td><td style="overflow-wrap:anywhere">${escapeHtml(details)}</td></tr>`;
+    }).join("") || '<tr><td colspan="4" class="cellnull">No archive member matches this filter.</td></tr>';
+    $("import-members-prev").disabled = result.offset === 0;
+    $("import-members-next").disabled = last >= result.total;
+  } catch (error) {
+    if (current()) $("import-members-summary").textContent = error.message;
+  }
+}
 
 function resetImports() {
   Object.assign(importState, { collections: [], selected: null, collection: "", revision: importState.revision + 1 });
@@ -6148,7 +6231,7 @@ function renderImports() {
         <td title="${escapeHtml(file.path)}">${escapeHtml(file.name)}</td>
         <td>${escapeHtml((file.tools || []).join(", "))}</td>
         <td title="${escapeHtml(file.reason)}">${escapeHtml(file.reason)}</td>
-        <td title="${escapeHtml(file.sha256 || "")}">${escapeHtml(outputs.get(file.path) || file.outputs || "")}</td></tr>`);
+        <td title="${escapeHtml(file.sha256 || "")}">${escapeHtml(outputs.get(file.path) || file.outputs || "")}${file.member_count ? ` · ${file.member_count} members` : ""}</td></tr>`);
     }
   }
   $("imports-rows").innerHTML = rows.length ? rows.join("")
@@ -6163,8 +6246,9 @@ function renderImports() {
   $("imports-summary").textContent =
     `${importState.collections.length} import(s) — ${imported} file(s) read, ${failed} not read`
     + (partial ? `, ${partial} partially read` : "")
-    + (companions ? `, ${companions} companion file(s) read with their hive` : "")
+    + (companions ? `, ${companions} companion file(s) associated with their primary source` : "")
     + (parked ? `, ${parked} parked` : "");
+  $("imports-members").disabled = !selectedCollectedFile()?.file.member_count;
   if ($("imports-view").style.display !== "none") say($("imports-summary").textContent);
 }
 
@@ -9625,7 +9709,7 @@ function applyGrouping() {
 /* window.prompt blocks the whole page — the CDP capture stops answering and the
    browser's own box cannot be styled. This is the same question, asked in the
    window, and it resolves null when the analyst cancels. */
-const askState = { resolve: null };
+const askState = { resolve: null, profiles: false, identity: false };
 
 function ask(options) {
   const settings = options || {};
@@ -9640,6 +9724,13 @@ function ask(options) {
     const note = $("ask-note");
     note.textContent = settings.note || "";
     note.style.display = settings.note ? "" : "none";
+    $("ask-skip").hidden = !settings.allowSkip;
+    askState.identity = Boolean(settings.identity);
+    $("ask-identity-row").hidden = !askState.identity;
+    $("ask-identity").value = "";
+    askState.profiles = Boolean(settings.profiles?.length);
+    $("ask-profile-row").hidden = !askState.profiles;
+    $("ask-profile").replaceChildren(...(settings.profiles || []).map(profile => new Option(profile.label, profile.id)));
     askState.resolve = resolve;
     $("ask-modal").classList.add("show");
     setTimeout(() => { $("ask-input").focus(); $("ask-input").select(); }, 30);
@@ -9648,10 +9739,24 @@ function ask(options) {
 
 function answerAsk(value) {
   const resolve = askState.resolve;
+  let response = value;
+  if (value !== null && value?.skip !== true && askState.identity) {
+    const file = $("ask-identity").files?.[0];
+    if (!file || !file.size || file.size > 1024 * 1024) {
+      $("ask-note").textContent = "Choose the requested private identity file (at most 1 MiB).";
+      $("ask-note").style.display = "";
+      return;
+    }
+    response = { password: value, identity: file };
+  } else if (value !== null && value?.skip !== true && askState.profiles) {
+    response = { password: value, profile: $("ask-profile").value };
+  }
   askState.resolve = null;
   $("ask-input").value = "";
+  $("ask-identity").value = "";
   $("ask-modal").classList.remove("show");
-  if (resolve) resolve(value);
+  if (resolve) resolve(response);
+  askState.profiles = askState.identity = false;
 }
 
 /* ---------- palette ---------- */
@@ -10802,6 +10907,12 @@ function wire() {
   $("imports-refresh").addEventListener("click", loadImports);
   $("imports-status").addEventListener("change", renderImports);
   $("imports-search").addEventListener("input", renderImports);
+  $("imports-members").addEventListener("click", openImportMembers);
+  $("import-members-find").addEventListener("click", () => loadImportMembers(0));
+  $("import-members-search").addEventListener("keydown", event => { if (event.key === "Enter") loadImportMembers(0); });
+  $("import-members-filter").addEventListener("change", () => loadImportMembers(0));
+  $("import-members-prev").addEventListener("click", () => loadImportMembers(importMembersState.offset - importMembersState.limit));
+  $("import-members-next").addEventListener("click", () => loadImportMembers(importMembersState.offset + importMembersState.limit));
   $("action-add").addEventListener("click", addAction);
   $("action-title").addEventListener("keydown", event => { if (event.key === "Enter") addAction(); });
   for (const kind of ["owner", "status"]) {
@@ -11513,6 +11624,7 @@ async function act(name, node) {
     case "display-settings": $("settings-modal").classList.add("show"); break;
     case "settings-close": closeModals(); break;
     case "ask-ok": answerAsk($("ask-input").value); break;
+    case "ask-skip": answerAsk({ skip: true }); break;
     case "ask-cancel": answerAsk(null); break;
     case "compat-open": await openCompatibility(); break;
     case "compat-reload": await loadCompatibility(); break;

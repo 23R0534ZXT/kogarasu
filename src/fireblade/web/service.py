@@ -2279,6 +2279,12 @@ class Library:
     # -- import history ----------------------------------------------------
 
     @staticmethod
+    def _archive_members(item):
+        for run in item.get("runs") or ():
+            for key in ("catscale", "linux_logs"):
+                yield from (run.get(key) or {}).get("members") or ()
+
+    @staticmethod
     def _import_output_info(item: dict) -> dict:
         analyses = {
             output["analysis"]
@@ -2287,9 +2293,64 @@ class Library:
             if output.get("analysis")
         }
         count = len(analyses)
+        members = list(Library._archive_members(item))
         return {
             "output_count": count,
             "outputs": ("1 analysis" if count == 1 else f"{count} analyses") if count else "",
+            "member_count": len(members),
+        }
+
+    def collection_members(
+        self, identifier, collection, path, *, offset=0, limit=200, search="", unread=False
+    ):
+        """Page through virtual archive members; never treat their labels as disk paths."""
+        _, report = self._collection_report(self.library.folder(identifier), collection)
+        entry = next((item for item in report.get("files") or () if item.get("path") == path), None)
+        if entry is None:
+            raise ServiceError("This file is not in the collection report.")
+        term = search.casefold().strip()
+        counts = {}
+        matches = []
+        for member in self._archive_members(entry):
+            status = member.get("status", "unknown")
+            counts[status] = counts.get(status, 0) + 1
+            if unread and status not in ("error", "skipped", "unsupported", "partial", "pending"):
+                continue
+            if (
+                term
+                and term
+                not in " ".join(
+                    str(member.get(key, "")) for key in ("path", "kind", "status", "reason")
+                ).casefold()
+            ):
+                continue
+            matches.append(member)
+        offset = max(0, int(offset))
+        limit = max(1, min(200, int(limit)))
+        page = []
+        for member in matches[offset : offset + limit]:
+            item = {
+                key: member[key]
+                for key in (
+                    "path",
+                    "status",
+                    "kind",
+                    "rows",
+                    "raw_rows",
+                    "size",
+                    "stored_size",
+                    "sha256",
+                )
+                if key in member
+            }
+            item["reason"] = _english(member.get("reason") or member.get("note") or "")
+            page.append(item)
+        return {
+            "members": page,
+            "total": len(matches),
+            "counts": counts,
+            "offset": offset,
+            "limit": limit,
         }
 
     @staticmethod
@@ -2515,6 +2576,7 @@ class Library:
         """
         from fireblade.core.archives import archive_kind, named_archive_kind
         from fireblade.core.collection import identify
+        from fireblade.core.external_archives import KINDS, available
 
         path = Path(source).resolve()
         if not path.exists():
@@ -2583,11 +2645,16 @@ class Library:
         }
         kind = archive_kind(path)
         if kind:
+            note = (
+                f"Recognised archive/encryption format: {kind}. No reader is available; the original evidence will be retained and the unread archive reported."
+                if kind in KINDS and not available(kind)
+                else "The import explores this archive and nested archives, dispatches files to their readers, and asks for archive passwords when needed."
+            )
             preview.update(
                 kind="archive",
                 archive_format=kind,
                 readers=tools if kind == named_archive_kind(path) else [],
-                note="The import explores this archive and nested archives, dispatches files to their readers, and asks for ZIP passwords when needed.",
+                note=note,
             )
             return preview
         from fireblade.core import generic_files, textreader
@@ -6284,7 +6351,7 @@ class Library:
                     {
                         "collection": report.name,
                         "path": str(item.get("path") or ""),
-                        "name": Path(str(item.get("path") or "")).name,
+                        "name": item.get("label") or Path(str(item.get("path") or "")).name,
                         "status": item.get("status") or "unknown",
                         # The core writes its reasons in French; this edition
                         # speaks English, so the sentence goes through the same
@@ -6960,10 +7027,15 @@ class Library:
                 "result": job.get("result"),
             }
 
-    def submit_archive_password(self, job_id, token, password):
+    def submit_archive_password(self, job_id, token, password, profile=None, identity=None):
         with self._lock:
             prompt = (self._jobs.get(job_id) or {}).get("archive_prompt")
-            return bool(prompt and prompt.submit(token, password))
+            return bool(prompt and prompt.submit(token, password, profile, identity))
+
+    def skip_archive_password(self, job_id, token):
+        with self._lock:
+            prompt = (self._jobs.get(job_id) or {}).get("archive_prompt")
+            return bool(prompt and prompt.skip(token))
 
     def cancel_import_job(self, job_id: str, *, password_request=None) -> dict:
         with self._lock:

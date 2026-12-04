@@ -711,6 +711,7 @@
         </div>
         <div class="filterbar">
           <button class="btn" data-act="import-view-file">View file</button>
+          <button class="btn" id="imports-members" disabled>Archive members…</button>
           <button class="btn" id="imports-encoding" title="Re-read a collected text file without altering its original bytes">Change text encoding…</button>
           <button class="btn" data-act="import-copy-unread">Copy unprocessed files…</button>
           <button class="btn" data-act="import-export-list">Export list…</button>
@@ -1394,6 +1395,29 @@
   </div>
 </div>
 
+<div class="modal" id="import-members-modal">
+  <div class="dialog" style="width:min(1100px,94vw)" role="dialog" aria-modal="true" aria-labelledby="import-members-title">
+    <h3 id="import-members-title">Archive members</h3>
+    <div class="body">
+      <p class="note" id="import-members-source"></p>
+      <div class="filterbar">
+        <input class="search" id="import-members-search" placeholder="Search nested paths or reasons…" aria-label="Search archive members">
+        <select id="import-members-filter" aria-label="Archive member status"><option value="all">All members</option><option value="unread">Needs review</option></select>
+        <button class="btn" id="import-members-find">Search</button>
+      </div>
+      <p class="note" id="import-members-summary" aria-live="polite"></p>
+      <div style="max-height:55vh;overflow:auto">
+        <table class="preview-table" style="width:100%;table-layout:fixed">
+          <colgroup><col style="width:100px"><col style="width:42%"><col style="width:95px"><col></colgroup>
+          <thead><tr><th>Status</th><th>Archive path</th><th>Rows</th><th>Reason / metadata</th></tr></thead>
+          <tbody id="import-members-rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="foot"><button class="btn" id="import-members-prev">Previous</button><button class="btn" id="import-members-next">Next</button><button class="btn" data-act="settings-close" data-initial-focus>Close</button></div>
+  </div>
+</div>
+
 <div class="modal" id="encoding-modal">
   <div class="dialog" style="--dialog-width:580px">
     <h3>Change file encoding</h3>
@@ -1653,9 +1677,12 @@
     <div class="body">
       <div class="note" id="ask-note" style="display:none"></div>
       <div class="row"><label id="ask-label" for="ask-input">Value</label><input id="ask-input"></div>
+      <div class="row" id="ask-profile-row" hidden><label for="ask-profile">Encryption profile</label><select id="ask-profile"></select></div>
+      <div class="row" id="ask-identity-row" hidden><label for="ask-identity">Private identity file</label><input id="ask-identity" type="file"></div>
     </div>
     <div class="foot">
       <button class="btn" data-act="ask-ok">OK</button>
+      <button class="btn" id="ask-skip" data-act="ask-skip" hidden>Skip protected archive</button>
       <button class="btn" data-act="ask-cancel">Cancel</button>
     </div>
   </div>

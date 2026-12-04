@@ -19,7 +19,7 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 
 ## Network diagrams and artifact reviews in 0.16.3
 
-The fourth container revision restores the compact Qt-inspired workspace style: lists, toolbars and property panes follow the active palette without changing saved cases, diagrams or reports.
+The fourth container revision restored the compact Qt-inspired workspace style: lists, toolbars and property panes follow the active palette without changing saved cases, diagrams or reports.
 
 **Findings → Attack graph → My graphs**: draw a network from a template or a blank canvas, import custom components, link nodes to evidence, and save or export in SVG/PNG.
 
@@ -242,11 +242,15 @@ Background jobs show progress and parser messages, with Stop when supported. Res
 
 | Source | Handling |
 | --- | --- |
-| File or archive | Direct file import, recursive ZIP/TAR extraction, password prompts and in-job reuse. Resume a waiting unlock in **Imports → Unlock archive**. |
+| File or archive | Upload progress, content-based archive and encryption detection, recursive reading, password prompts and in-job reuse. Resume a waiting unlock in **Imports → Unlock archive**. Select a CatScale or Linux log archive in **Imports → Archive members…** to inspect nested paths and individual reading outcomes. |
 | Folder or disk | Choose workers based on Docker CPU/memory limits; see storage estimates before parsing. |
 | Workbook | Read rows, index and publish with progress updates. |
 
 Evidence is inventoried with reader results, including partial or unreadable files. Independent files are parsed in parallel within resource limits.
+
+Leave a collection compressed or encrypted: **Import a file** and **Parse a folder** both recurse through mixed and nested containers. Format signatures take priority over misleading file extensions. The Host includes ZIP (AES and traditional encryption), 7z and RAR3/RAR5 (including encrypted headers), TAR, standalone GZIP/BZip2/XZ/LZMA/Zstandard/LZ4, CAB, CPIO, AR, XAR, ARJ, LZH, Unix Compress and RPM readers. OpenPGP and age password or recipient-key envelopes are decoded before the next reader runs. The OpenSSL `enc` dialog asks for the acquisition cipher/KDF profile; its CBC output is explicitly marked unauthenticated and should be checked against acquisition hashes.
+
+For split 7z/ZIP or multi-volume RAR, keep the adjacent volumes together in the selected files or folder; the reader associates them and records their hashes. Passwords are requested only when necessary and successfully verified passwords are reused for the current import. For recipient encryption, supply the corresponding private identity file locally and its passphrase if needed; identities are not recorded in cases. **Skip protected archive** retains its evidence and continues other inputs, while **Cancel** stops the import. CatScale imports preserve directory/link dispositions and decode journals and sparse `lastlog` records without expanding zero-filled holes. Corruption, missing volumes, unavailable keys, unsupported format variants and resource limits are reported without silently treating incomplete evidence as fully read.
 
 <details>
 <summary>Import workflow screenshots</summary>

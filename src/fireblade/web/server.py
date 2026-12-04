@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -112,7 +114,7 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
                 status_code=409, detail="This collected file already exists."
             ) from exc
     else:
-        from fireblade.core.archives import SUFFIXES
+        from fireblade.core.archives import named_archive_kind
 
         name = PureWindowsPath(file.filename or "evidence").name
         if not name or name in (".", ".."):
@@ -124,7 +126,7 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
                 stream = target.open("xb")
                 break
             except FileExistsError:
-                if original.name.lower().endswith(SUFFIXES):
+                if named_archive_kind(original):
                     # Keep both the submitted archive name and multi-part suffix for the reader.
                     location = Path(tempfile.mkdtemp(dir=evidence, prefix="upload-"))
                     target = location / name
@@ -1385,11 +1387,42 @@ def create_app(
             if not result["cancelled"]:
                 raise HTTPException(status_code=409, detail="This password request has ended.")
             return result
+        if payload.get("skip") is True:
+            if not library.skip_archive_password(job, payload.get("id")):
+                raise HTTPException(status_code=409, detail="This credential request has ended.")
+            return {"accepted": True, "skipped": True}
         password = payload.get("password")
-        if not isinstance(password, str) or not password:
-            raise HTTPException(status_code=400, detail="Enter an archive password.")
-        if not library.submit_archive_password(job, payload.get("id"), password):
-            raise HTTPException(status_code=409, detail="This password request has ended.")
+        identity = None
+        if payload.get("identity") is not None:
+            encoded = payload.get("identity")
+            if not isinstance(encoded, str) or len(encoded) > 1_398_104:
+                raise HTTPException(status_code=400, detail="Private identity file exceeds 1 MiB.")
+            try:
+                identity = base64.b64decode(encoded, validate=True)
+            except (ValueError, binascii.Error):
+                raise HTTPException(
+                    status_code=400, detail="Invalid private identity file."
+                ) from None
+            if not identity or len(identity) > 1024 * 1024:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Private identity file must be between 1 byte and 1 MiB.",
+                )
+        if (
+            not isinstance(password, str)
+            or (not password and identity is None)
+            or len(password.encode("utf-8")) > 4096
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Enter an archive password (at most 4096 UTF-8 bytes) or the requested private identity.",
+            )
+        if not library.submit_archive_password(
+            job, payload.get("id"), password, payload.get("profile"), identity
+        ):
+            raise HTTPException(
+                status_code=409, detail="This credential request has ended or is invalid."
+            )
         return {"accepted": True}
 
     @app.post("/api/cases/{identifier}/reports/{name}/pdf")
@@ -1414,6 +1447,29 @@ def create_app(
         """The bilan, file by file: status, reason, hash, and whether it was set aside."""
         try:
             return library.collection_files(identifier, collection=collection)
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/cases/{identifier}/collection-members")
+    def collection_members(
+        identifier: str,
+        collection: str,
+        path: str,
+        offset: int = 0,
+        limit: int = 200,
+        search: str = "",
+        unread: bool = False,
+    ):
+        try:
+            return library.collection_members(
+                identifier,
+                collection,
+                path,
+                offset=offset,
+                limit=limit,
+                search=search,
+                unread=unread,
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

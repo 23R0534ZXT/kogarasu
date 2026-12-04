@@ -660,6 +660,8 @@ class CollectionProgress:
             self.done = 0
             self.total = 0
             self.current = ""
+            self.current_source = ""
+            self.current_fraction = None
             self.rows = 0
             self.started = time.monotonic()
             self.started_current = None
@@ -679,14 +681,25 @@ class CollectionProgress:
     def begin(self, name, weight=1):
         with self._lock:
             self.current = name
+            self.current_source = name
+            self.current_fraction = None
             self.current_weight = max(float(weight), 0.0) or 1.0
             self.started_current = time.monotonic()
             self.rows = 0
             self.stage = "parse"
 
+    def reading(self, source, fraction, rows, member):
+        """Measured progress from a streaming reader, including the first large file."""
+        with self._lock:
+            if self.finished or self.stage != "parse" or self.current_source != source:
+                return
+            self.current_fraction = max(self.current_fraction or 0.0, min(1.0, fraction))
+            self.rows = max(self.rows, rows)
+            self.current = member or source
+
     def note(self, text):
         """The parsers say how many records they wrote; that is the only live number."""
-        match = re.search(r"([\d][\d  ,.]*)\s+enregistrement", text or "")
+        match = re.search(r"([\d][\d  ,.]*)\s+(?:enregistrement|records?\b)", text or "")
         if not match:
             return
         digits = re.sub(r"[^\d]", "", match.group(1))
@@ -703,6 +716,8 @@ class CollectionProgress:
             if rows:
                 self.rows = int(rows)
             self.current = ""
+            self.current_source = ""
+            self.current_fraction = None
             self.started_current = None
 
     def phase(self, name):
@@ -743,7 +758,13 @@ class CollectionProgress:
             elapsed = max(time.monotonic() - self.started, 0.001)
             fraction = self.done_weight / self.total_weight if self.total_weight else 0.0
             partial = 0.0
-            if not self.finished and self.started_current is not None and self.done:
+            if (
+                not self.finished
+                and self.started_current is not None
+                and self.current_fraction is not None
+            ):
+                partial = self.current_fraction * self.current_weight
+            elif not self.finished and self.started_current is not None and self.done:
                 speed = self.done_weight / elapsed
                 spent = (time.monotonic() - self.started_current) * speed
                 partial = min(spent, 0.6 * getattr(self, "current_weight", 1.0))
@@ -752,7 +773,9 @@ class CollectionProgress:
             )
             percent = 100.0 if self.finished else min(99.0, fraction * 100.0)
             remaining = 0.0
-            if fraction > 0.02 and not self.finished:
+            # Compressed input consumption is measurable, but it does not predict
+            # the cost of decoding a much larger nested member or indexing its rows.
+            if fraction > 0.02 and not self.finished and self.current_fraction is None:
                 remaining = max(0.0, elapsed * (1.0 - fraction) / fraction)
             organizing = self.stage == "organize" and self.organize_total > 0
             return dict(
@@ -960,7 +983,7 @@ class Collection:
             if evidence:
                 provenance = dict(evidence)
                 provenance["working_path"] = str(csv)
-            generated_csv = kind in ("organized", "Files", "TextReader")
+            generated_csv = kind in ("organized", "Files", "TextReader", "CatScale", "LinuxLogs")
             case.import_csv(
                 csv,
                 delimiter="," if generated_csv else self.delimiter,
@@ -1219,14 +1242,21 @@ class Collection:
         return self.open_archives(pending)
 
     def _read_archive(self, source, where, label, budget, entry):
-        from fireblade.core import archives
+        from fireblade.core import archives, external_archives
 
+        volumes = external_archives.volume_paths(source) or (source,)
+        before_volumes = {part: part.stat() for part in volumes}
         before = source.stat()
         if not entry.get("container"):
             entry.update(evidence_times(source), size=before.st_size)
         member_times = {}
         try:
             entry["sha256"] = sha256(source)
+            if len(volumes) > 1:
+                entry["companions"] = {
+                    str(part): (entry["sha256"] if part == source else sha256(part))
+                    for part in volumes
+                }
             files, problems = archives.extract(
                 source,
                 where,
@@ -1246,6 +1276,14 @@ class Collection:
                     and before.st_mtime_ns == after.st_mtime_ns
                     and before.st_ctime_ns == after.st_ctime_ns
                 )
+                for part, initial in before_volumes.items():
+                    current = part.stat()
+                    unchanged &= (
+                        os.path.samestat(initial, current)
+                        and initial.st_size == current.st_size
+                        and initial.st_mtime_ns == current.st_mtime_ns
+                        and initial.st_ctime_ns == current.st_ctime_ns
+                    )
             except OSError:
                 unchanged = False
             if not unchanged:
@@ -1261,9 +1299,10 @@ class Collection:
         """Every archive met — a zip, a tar, a compressed tar, in a folder or in another archive — is
         opened into the collection's work folder and its members join the inventory. An archive another
         reader owns (a CatScale collection) stays whole."""
-        from fireblade.core import archives
+        from fireblade.core import archives, external_archives
 
         queue, kept, number = deque(pending), [], 0
+        planned = {str(Path(source).absolute()) for source, _ in pending}
         budget = archives.ExtractionBudget()
         extracted = getattr(self, "_extracted", None)
         if extracted is None:
@@ -1271,6 +1310,17 @@ class Collection:
         while queue:
             check_cancel()
             source, entry = queue.popleft()
+            volumes = external_archives.volume_paths(source)
+            if volumes and source != volumes[0] and str(volumes[0].absolute()) in planned:
+                entry.update(
+                    status="companion",
+                    kind="archive-volume",
+                    reason="Archive volume associated with " + self.label_for(volumes[0]),
+                    tools=[],
+                    size=source.stat().st_size,
+                    sha256=sha256(source),
+                )
+                continue
             depth = int(entry.get("archive_depth", 0))
             archive_kind = (
                 archives.archive_kind(source)
@@ -1292,8 +1342,11 @@ class Collection:
             # Only dedicated collection/log readers own entire named archives.
             # A coincidental filename suggesting a different artifact type must
             # not prevent traversal of a genuine archive.
-            if archive_kind == archives.named_archive_kind(source) and any(
-                reader in ("CatScale", "LinuxLogs") for reader in identify(source)
+            if (
+                not volumes
+                and archive_kind not in external_archives.KINDS
+                and archive_kind == archives.named_archive_kind(source)
+                and any(reader in ("CatScale", "LinuxLogs") for reader in identify(source))
             ):
                 kept.append((source, entry))
                 continue
@@ -1348,6 +1401,7 @@ class Collection:
                     **member_times[member],
                 )
                 self.report["files"].append(child)
+                planned.add(str(member.absolute()))
                 queue.append((member, child))
         return self.inventory_unowned(kept)
 
@@ -1595,12 +1649,20 @@ class Collection:
                         if tool == "LinuxLogs":
                             result = self.parse_linux(source, output)
                         else:
+                            label = self.label_for(source)
+
+                            def on_catscale_progress(fraction, rows, member, label=label):
+                                # Leave the final share for indexing the reader's output.
+                                self.progress_state.reading(label, fraction * 0.85, rows, member)
+                                self.emit_text(f"Reading CatScale · {rows:,} rows · {member}")
+
                             result = catscale.parse(
                                 source,
                                 output,
                                 label=entry.get("label"),
                                 link_target=link_target,
                                 request_password=self.request_archive_password,
+                                on_progress=on_catscale_progress,
                             )
                         run["linux_logs" if tool == "LinuxLogs" else "catscale"] = result
                         run["warnings"] = result["warnings"]
@@ -1638,6 +1700,12 @@ class Collection:
                             if not csvs:
                                 run["status"] = "no_output"
                                 run["reason"] = _no_output_reason(source)
+                    index_total = (
+                        sum(item.get("rows", 0) for item in catscale_outputs.values())
+                        if tool == "CatScale"
+                        else 0
+                    )
+                    indexed = 0
                     for csv in csvs:
                         # The provenance travels with the import: the parser CSV is
                         # read once, and no enriched copy is written beside it.
@@ -1654,6 +1722,14 @@ class Collection:
                             )
                         )
                         document = self.import_result(csv, tool, register=False, evidence=evidence)
+                        if index_total:
+                            indexed += catscale_outputs[str(csv)].get("rows", 0)
+                            self.progress_state.reading(
+                                self.label_for(source),
+                                0.85 + 0.15 * indexed / index_total,
+                                indexed,
+                                "Indexed " + csv.name,
+                            )
                         documents.append(document)
                         run["outputs"].append(
                             dict(

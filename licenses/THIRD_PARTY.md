@@ -58,3 +58,20 @@ The release manifest records SHA-256 digests of both upstream distributions.
 
 Read-only BitLocker volumes use [Dissect FVE 4.6](https://github.com/fox-it/dissect.fve/tree/4.6)
 (AGPL-3.0-or-later) and [PyCryptodome](https://www.pycryptodome.org/) (BSD-2-Clause, Unlicense and MIT).
+
+### Extended archive decoders (Host 0.16.3-r5)
+
+The Linux Host invokes independent upstream commands via bounded stdout pipes. The
+7-Zip 26.06 `7zz` executable is distributed with its LGPL/BSD/unRAR-restriction
+notice and matching upstream source archive at `/opt/fireblade/archive-tools/`.
+The age 1.4.0 command and `age-plugin-batchpass` are BSD-licensed; their upstream
+license is included in the same directory. Binary and source release SHA-256
+values are pinned in `scripts/install_archive_tools.py`. GnuPG and OpenSSL are
+provided by the Debian runtime packages with their distro license notices.
+
+- 7-Zip: https://github.com/ip7z/7zip/releases/tag/26.06
+- age: https://github.com/FiloSottile/age/releases/tag/v1.4.0
+
+The password-protected RAR fixtures in `tests/fixtures/rar/` are the upstream
+rarfile test corpus, distributed under ISC with its own copyright notice. These
+are public synthetic fixture archives, not analyst evidence.

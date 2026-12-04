@@ -283,6 +283,7 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 .dialog h3{margin:0;padding:8px 12px;font-size:13px;font-weight:650;background:var(--header);border-bottom:1px solid var(--border)}
 .dialog .body{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
 .dialog .row{display:flex;align-items:center;gap:10px;font-size:12px}
+#ask-profile-row[hidden],#ask-identity-row[hidden]{display:none}
 #palette-colours[hidden]{display:none}
 #recmd-modal .row{flex-wrap:wrap}
 .dialog .row label{min-width:120px}

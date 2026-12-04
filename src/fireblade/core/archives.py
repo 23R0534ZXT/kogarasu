@@ -6,20 +6,45 @@ folder (the evidence is never written to), its members join the inventory like a
 archive inside an archive is opened in turn. What cannot be opened safely is said, never skipped silently.
 """
 
+import bz2
+import gzip
+import io
 import lzma
+import os
+import re
 import stat
 import struct
 import tarfile
 import zipfile
 import zlib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
+from zstandard import ZstdError
+
+from fireblade.core import external_archives
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.protected_zip import ZipMembers
 
 SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.lzma")
+STREAM_SUFFIXES = {
+    ".gz": "gzip",
+    ".bz2": "bzip2",
+    ".xz": "xz",
+    ".lzma": "lzma",
+    ".zst": "zstd",
+    ".zstd": "zstd",
+    ".lz4": "lz4",
+}
+STREAM_MAGIC = (
+    (b"\x1f\x8b", "gzip"),
+    (b"BZh", "bzip2"),
+    (b"\xfd7zXZ\0", "xz"),
+    (b"\x28\xb5\x2f\xfd", "zstd"),
+    (b"\x04\x22\x4d\x18", "lz4"),
+)
 ZIP_DOCUMENT_SUFFIXES = {
     ".xlsx",
     ".xlsm",
@@ -50,7 +75,48 @@ def named_archive_kind(path):
         return "zip"
     if name.endswith(SUFFIXES):
         return "tar"
-    return None
+    return STREAM_SUFFIXES.get(Path(name).suffix) or external_archives.detect(b"", name)
+
+
+def tar_header(prefix, *, named=False):
+    """Confirm a TAR header without allocating an unbounded decompressor."""
+    if len(prefix) < 512:
+        return False
+    if prefix[257:262] == b"ustar":
+        return True
+    if not any(prefix[:512]):
+        return named  # an empty TAR is two zero records; don't guess without a name
+    try:
+        tarfile.TarInfo.frombuf(prefix[:512], "utf-8", "surrogateescape")
+        return True
+    except tarfile.HeaderError:
+        return False
+
+
+@contextmanager
+def compressed_stream(path, kind):
+    """The same bounded, integrity-checking stream readers used by Linux logs."""
+    from fireblade.core.linux_streams import StrictBlocks, StrictZstd
+
+    with Path(path).open("rb") as source:
+        if kind == "gzip":
+            decoder = gzip.GzipFile(fileobj=source)
+        elif kind == "bzip2":
+            decoder = io.BufferedReader(StrictBlocks(source, bz2.BZ2Decompressor, "BZip2"))
+        elif kind in ("xz", "lzma"):
+            from fireblade.core.linux_logs import BoundedLzma
+
+            decoder = io.BufferedReader(BoundedLzma(source, xz=kind == "xz"))
+        elif kind == "zstd":
+            decoder = io.BufferedReader(StrictZstd(source))
+        elif kind == "lz4":
+            import lz4.frame
+
+            decoder = io.BufferedReader(StrictBlocks(source, lz4.frame.LZ4FrameDecompressor, "LZ4"))
+        else:
+            raise ValueError("Unsupported compression format")
+        with decoder:
+            yield decoder
 
 
 def archive_kind(path):
@@ -60,23 +126,47 @@ def archive_kind(path):
     A nameless TAR or ZIP discovered inside another archive gets the same treatment.
     """
     path = Path(path)
-    name = path.name.casefold()
     if path.suffix.casefold() in ZIP_DOCUMENT_SUFFIXES:
         return None
+    # Multi-volume ZIP/7z/RAR need the external decoder, not a partial native ZIP.
+    if external_archives.split_kind(path.name):
+        return external_archives.split_kind(path.name)
+    if path.suffix.casefold() == ".zip" and external_archives.volume_paths(path):
+        return "7zip"
     try:
         with path.open("rb") as stream:
-            prefix = stream.read(512)
+            prefix = stream.read(4096)
+        declared = named_archive_kind(path)
         if prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
             return "zip"
-        if prefix[257:262] == b"ustar":
+        if tar_header(prefix, named=declared == "tar"):
             return "tar"
-        if (
-            not name.endswith(SUFFIXES)
-            and prefix.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\0"))
-            and tarfile.is_tarfile(path)
-        ):
-            return "tar"
-    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error, lzma.LZMAError):
+        for magic, stream_kind in STREAM_MAGIC:
+            if not prefix.startswith(magic):
+                continue
+            # A compressed stream may contain a CSV, another archive, or any
+            # other file. Do not make its filename the format decision.
+            with compressed_stream(path, stream_kind) as stream:
+                header = stream.read(512)
+            if stream_kind in ("gzip", "bzip2", "xz") and tar_header(
+                header, named=declared == "tar"
+            ):
+                return "tar"
+            return stream_kind
+        if external := external_archives.detect(prefix, path.name):
+            return external
+    except OperationCancelled:
+        raise
+    except (
+        OSError,
+        EOFError,
+        ValueError,
+        RuntimeError,
+        tarfile.TarError,
+        zlib.error,
+        lzma.LZMAError,
+        ZstdError,
+    ):
         pass
     return named_archive_kind(path)
 
@@ -85,17 +175,44 @@ def is_archive(path):
     """A TAR or ZIP candidate confirmed by its content."""
     kind = archive_kind(path)
     try:
-        return bool(
-            kind and (zipfile.is_zipfile(path) if kind == "zip" else tarfile.is_tarfile(path))
-        )
-    except (OSError, EOFError, ValueError, tarfile.TarError, zlib.error, lzma.LZMAError):
+        if kind == "zip":
+            return zipfile.is_zipfile(path)
+        if kind == "tar":
+            return tarfile.is_tarfile(path)
+        if kind in STREAM_SUFFIXES.values():
+            with compressed_stream(path, kind) as stream:
+                stream.read(1)
+            return True
+        if kind in external_archives.KINDS:
+            return True
+        return False
+    except OperationCancelled:
+        raise
+    except (
+        OSError,
+        EOFError,
+        ValueError,
+        RuntimeError,
+        tarfile.TarError,
+        zlib.error,
+        lzma.LZMAError,
+        ZstdError,
+    ):
         return False
 
 
 def _safe(name):
     path = PurePosixPath(name.replace("\\", "/"))
     parts = path.parts
-    if not parts or path.is_absolute() or any(part == ".." or ":" in part for part in parts):
+    if (
+        not parts
+        or path.is_absolute()
+        or ".." in parts
+        or re.match(r"^[A-Za-z]:", parts[0])
+        # Colons are valid POSIX filename characters (e.g. timestamped logs),
+        # but on Windows could address an alternate data stream.
+        or (os.name == "nt" and any(":" in part for part in parts))
+    ):
         return None
     return Path(*parts)
 
@@ -118,6 +235,8 @@ def _extra_fields(extra):
 
 
 def _recorded_times(member):
+    if isinstance(member, external_archives.Member):
+        return member.times.copy()
     result = {"modified": None, "created": None}
     try:
         if isinstance(member, tarfile.TarInfo):
@@ -221,7 +340,124 @@ def extract(
             problems.append(f"{name}: {exc}")
         return True
 
-    if archive_kind(archive) == "zip":
+    kind = archive_kind(archive)
+    if kind in external_archives.ARCHIVE_KINDS:
+        with (
+            external_archives.password_cache(request_password) as passwords,
+            external_archives.volume_source(archive, check) as volume,
+        ):
+            reader = external_archives.ExternalArchive(
+                volume,
+                label or archive.name,
+                passwords,
+                check,
+                MAX_MEMBERS - budget.members,
+            )
+            for member in reader.members():
+                if not unpack(
+                    member.name,
+                    member.size,
+                    member.regular,
+                    member.directory,
+                    lambda member=member: reader.open(member),
+                    member,
+                ):
+                    break
+        return files, problems
+    if kind in external_archives.ENCRYPTION_KINDS | external_archives.COMPRESSION_KINDS:
+        budget.members += 1
+        if budget.members > MAX_MEMBERS:
+            return [], ["Archive extraction limit reached: the rest was not unpacked"]
+        name = external_archives.decoded_name(archive.name)
+        safe = _safe(name)
+        out = destination / (
+            safe if safe is not None and len(safe.parts) == 1 else Path("decrypted")
+        )
+        created = False
+        try:
+            with (
+                external_archives.password_cache(request_password) as passwords,
+                external_archives.decrypted(
+                    archive, kind, label or archive.name, passwords, MAX_BYTES - budget.bytes, check
+                ) as incoming,
+                out.open("xb") as outgoing,
+            ):
+                created = True
+                while block := incoming.read(1024 * 1024):
+                    check()
+                    budget.bytes += len(block)
+                    outgoing.write(block)
+            files.append(out)
+            if member_times is not None:
+                member_times[out] = {"modified": None, "created": None}
+            if kind == "openssl":
+                problems.append(
+                    "OpenSSL enc is unauthenticated; verify the decrypted payload against the acquisition checksum"
+                )
+        except OperationCancelled:
+            if created:
+                out.unlink(missing_ok=True)
+            raise
+        except (OSError, ValueError, RuntimeError) as exc:
+            if created:
+                out.unlink(missing_ok=True)
+            problems.append(str(exc))
+        return files, problems
+    if kind in STREAM_SUFFIXES.values():
+        # No uncompressed size is trustworthy for a single compression stream.
+        # Charge actual bytes to the same recursive budget and keep no partial file.
+        budget.members += 1
+        if budget.members > MAX_MEMBERS:
+            return [], ["Archive extraction limit reached: the rest was not unpacked"]
+        name = archive.name
+        suffix = Path(name).suffix.casefold()
+        if named_archive_kind(archive) == "tar":
+            compound = next((value for value in SUFFIXES if name.casefold().endswith(value)), "")
+            name = name[: -len(compound)] if compound else name
+        elif suffix in STREAM_SUFFIXES:
+            name = name[: -len(suffix)]
+        else:
+            name += ".decompressed"
+        safe_name = _safe(name)
+        out = destination / (
+            safe_name if safe_name is not None and len(safe_name.parts) == 1 else Path("content")
+        )
+        created = False
+        try:
+            with compressed_stream(archive, kind) as incoming, out.open("xb") as outgoing:
+                created = True
+                while True:
+                    check()
+                    block = incoming.read(min(1024 * 1024, max(0, MAX_BYTES - budget.bytes) + 1))
+                    if not block:
+                        break
+                    budget.bytes += len(block)
+                    if budget.bytes > MAX_BYTES:
+                        raise ValueError(
+                            "Archive extraction limit reached: compressed file was not unpacked"
+                        )
+                    outgoing.write(block)
+            files.append(out)
+            if member_times is not None:
+                member_times[out] = {"modified": None, "created": None}
+        except OperationCancelled:
+            if created:
+                out.unlink(missing_ok=True)
+            raise
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            EOFError,
+            lzma.LZMAError,
+            zlib.error,
+            ZstdError,
+        ) as exc:
+            if created:
+                out.unlink(missing_ok=True)
+            problems.append(str(exc))
+        return files, problems
+    if kind == "zip":
         from fireblade.core.linux_streams import validate_zip
 
         with archive.open("rb") as source:

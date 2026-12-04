@@ -395,6 +395,8 @@ class Case:
                                 for position, _record in enumerate(reader):
                                     if position % 1024 == 0:
                                         self.check_cancelled()
+                                    if position and position % 100000 == 0:
+                                        progress(f"Validating CSV · {position:,} records checked…")
                             except csv.Error as exc:
                                 raise ValueError(
                                     f"CSV quoting is invalid near line {reader.line_num}: {exc}"

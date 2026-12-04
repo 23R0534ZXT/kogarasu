@@ -1,0 +1,847 @@
+"""Bounded, offline adapters for additional archive/encryption formats.
+
+Only trusted installed readers execute. Evidence paths are arguments, never shell
+code; members flow through stdout rather than an extraction command that could
+write archive-controlled paths. Passwords travel through anonymous pipes, never
+arguments, environment values, reports, or temporary files. A failed decoder's
+partial plaintext is discarded before anything is published.
+"""
+
+import base64
+import contextlib
+import os
+import re
+import selectors
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+from fireblade.core.protected_zip import BadArchivePassword, ImportPasswords
+
+MAX_METADATA = 64 * 1024**2
+MAX_DIAGNOSTIC = 64 * 1024
+COMMAND_TIMEOUT = 60 * 60
+TOOL_DIRECTORY = Path("/opt/fireblade/archive-tools")
+
+# Restrict this adapter to archive formats. Disk images, PE files and office
+# documents retain their own forensic readers even though 7-Zip can open them.
+ARCHIVE_SUFFIXES = {
+    ".7z": "7zip",
+    ".rar": "rar",
+    ".cab": "cab",
+    ".cpio": "cpio",
+    ".ar": "ar",
+    ".deb": "ar",
+    ".udeb": "ar",
+    ".xar": "xar",
+    ".arj": "arj",
+    ".lzh": "lzh",
+    ".lha": "lzh",
+    ".z": "compress",
+    ".taz": "compress",
+    ".rpm": "rpm",
+}
+ARCHIVE_MAGIC = (
+    (b"7z\xbc\xaf\x27\x1c", "7zip"),
+    (b"Rar!\x1a\x07", "rar"),
+    (b"MSCF\0\0\0\0", "cab"),
+    (b"!<arch>\n", "ar"),
+    (b"070701", "cpio"),
+    (b"070702", "cpio"),
+    (b"070707", "cpio"),
+    (b"\x71\xc7", "cpio"),
+    (b"\xc7\x71", "cpio"),
+    (b"xar!\0", "xar"),
+    (b"\x60\xea", "arj"),
+    (b"\x1f\x9d", "compress"),
+    (b"\xed\xab\xee\xdb", "rpm"),
+)
+ENCRYPTION_SUFFIXES = {".gpg": "openpgp", ".pgp": "openpgp", ".age": "age", ".enc": "openssl"}
+ENCRYPTION_MAGIC = (
+    (b"-----BEGIN PGP MESSAGE-----", "openpgp"),
+    (b"Salted__", "openssl"),
+    (b"age-encryption.org/v1", "age"),
+    (b"-----BEGIN AGE ENCRYPTED FILE-----", "age"),
+)
+COMPRESSION_KINDS = frozenset({"compress"})
+ARCHIVE_KINDS = frozenset(ARCHIVE_SUFFIXES.values()) - COMPRESSION_KINDS
+ENCRYPTION_KINDS = frozenset(ENCRYPTION_SUFFIXES.values())
+KINDS = ARCHIVE_KINDS | ENCRYPTION_KINDS | COMPRESSION_KINDS
+
+# Salted OpenSSL enc does not identify its cipher/KDF in the file. Ask the
+# examiner for the known acquisition profile instead of guessing credentials.
+OPENSSL_PROFILES = (
+    ("aes256-pbkdf2", "AES-256-CBC · PBKDF2 / SHA-256 (10,000 iterations)"),
+    ("aes192-pbkdf2", "AES-192-CBC · PBKDF2 / SHA-256 (10,000 iterations)"),
+    ("aes128-pbkdf2", "AES-128-CBC · PBKDF2 / SHA-256 (10,000 iterations)"),
+    ("aes256-sha256", "AES-256-CBC · legacy SHA-256"),
+    ("aes256-md5", "AES-256-CBC · legacy MD5"),
+    ("aes192-sha256", "AES-192-CBC · legacy SHA-256"),
+    ("aes192-md5", "AES-192-CBC · legacy MD5"),
+    ("aes128-sha256", "AES-128-CBC · legacy SHA-256"),
+    ("aes128-md5", "AES-128-CBC · legacy MD5"),
+)
+
+
+def _packet(prefix, offset=0):
+    """Read only the bounded first OpenPGP packet header and declared length."""
+    if offset >= len(prefix) or not prefix[offset] & 0x80:
+        return None
+    first = prefix[offset]
+    offset += 1
+    if first & 0x40:
+        tag = first & 63
+        if offset >= len(prefix):
+            return None
+        length = prefix[offset]
+        offset += 1
+        if 192 <= length < 224:
+            if offset >= len(prefix):
+                return None
+            length = ((length - 192) << 8) + prefix[offset] + 192
+            offset += 1
+        elif length == 255:
+            if offset + 4 > len(prefix):
+                return None
+            length = int.from_bytes(prefix[offset : offset + 4], "big")
+            offset += 4
+        elif length >= 224:
+            length = 1 << (length & 31)
+    else:
+        tag = (first >> 2) & 15
+        width = (1, 2, 4, 0)[first & 3]
+        if not width or offset + width > len(prefix):
+            return None
+        length = int.from_bytes(prefix[offset : offset + width], "big")
+        offset += width
+    return tag, offset, length
+
+
+def openpgp_message(prefix):
+    # Public keyrings are not encrypted messages; never infer from '.gpg' alone.
+    first = _packet(prefix)
+    if not first:
+        return False
+    tag, start, length = first
+    if tag not in (1, 3) or not 4 <= length <= 4096 or start >= len(prefix):
+        return False
+    if prefix[start] not in (3, 4, 5, 6):
+        return False
+    next_packet = _packet(prefix, start + length)
+    return bool(next_packet and next_packet[0] in (1, 3, 9, 18, 20))
+
+
+def split_kind(name):
+    leaf = Path(str(name)).name.casefold()
+    if re.search(r"\.(?:7z|zip|rar|tar|tgz|gz|xz|bz2)\.\d{3,}$", leaf) or re.search(
+        r"\.z\d{2,}$", leaf
+    ):
+        return "7zip"
+    if re.search(r"\.r\d{2,}$", leaf) or re.search(r"\.part\d+\.rar$", leaf):
+        return "rar"
+    return None
+
+
+def volume_paths(path):
+    """Return the primary and adjacent, regular companion volumes in order."""
+    path = Path(path)
+    name = path.name.casefold()
+    part = re.fullmatch(r"(.*)\.part(\d+)\.rar", name)
+    split = re.fullmatch(r"(.*\.(?:7z|zip|rar|tar|tgz|gz|xz|bz2))\.(\d{3,})", name)
+    old_rar = re.fullmatch(r"(.*)\.(?:rar|r\d{2,})", name)
+    split_zip = re.fullmatch(r"(.*)\.(?:zip|z\d{2,})", name)
+    if part:
+        pattern = re.compile(re.escape(part[1]) + r"\.part(\d+)\.rar$")
+        primary_number = 1
+    elif split:
+        pattern = re.compile(re.escape(split[1]) + r"\.(\d{3,})$")
+        primary_number = 1
+    elif old_rar:
+        pattern = re.compile(re.escape(old_rar[1]) + r"\.(rar|r\d{2,})$")
+        primary_number = -1
+    elif split_zip:
+        pattern = re.compile(re.escape(split_zip[1]) + r"\.(zip|z\d{2,})$")
+        primary_number = -1
+    else:
+        return ()
+    matches = {}
+    try:
+        for item in path.parent.iterdir():
+            match = pattern.fullmatch(item.name.casefold())
+            if not match or item.is_symlink() or not item.is_file():
+                continue
+            value = match[1]
+            number = (
+                -1 if value in ("rar", "zip") else int(value[1:] if value[0] in "rz" else value)
+            )
+            if number in matches:
+                return ()  # ambiguous volume names: let the decoder report it
+            matches[number] = item
+    except OSError:
+        return ()
+    if primary_number not in matches or len(matches) < 2:
+        return ()
+    return tuple(matches[number] for number in sorted(matches))
+
+
+def detect(prefix, name):
+    for magic, kind in ARCHIVE_MAGIC + ENCRYPTION_MAGIC:
+        if prefix.startswith(magic):
+            return kind
+    if openpgp_message(prefix):
+        return "openpgp"
+    name = PurePosixPath(str(name).replace("\\", "/")).name.casefold()
+    suffix = Path(name).suffix
+    if volume := split_kind(name):
+        return volume
+    if suffix in ARCHIVE_SUFFIXES:
+        return ARCHIVE_SUFFIXES[suffix]
+    # Name-based detection is appropriate for a damaged encrypted *archive*,
+    # but not plain .gpg public keyrings or arbitrary .enc binary artifacts.
+    if suffix in ENCRYPTION_SUFFIXES and name[: -len(suffix)].endswith(
+        (".tar", ".tar.gz", ".tgz", ".zip", ".7z", ".rar", ".csv", ".json", ".log")
+    ):
+        return ENCRYPTION_SUFFIXES[suffix]
+    return None
+
+
+def decoded_name(name):
+    leaf = PurePosixPath(str(name).replace("\\", "/")).name
+    suffix = Path(leaf).suffix.casefold()
+    if suffix == ".taz":
+        return leaf[:-4] + ".tar"
+    if suffix == ".z":
+        return leaf[:-2] or "decompressed"
+    if suffix in ENCRYPTION_SUFFIXES:
+        return leaf[: -len(suffix)] or "decrypted"
+    # A misleading archive extension must not cause a second incorrect decoder.
+    return leaf + ".decrypted"
+
+
+def tool(name):
+    configured = Path(os.environ.get("FIREBLADE_ARCHIVE_TOOLS", str(TOOL_DIRECTORY))) / name
+    if configured.is_file() and os.access(configured, os.X_OK):
+        return str(configured.resolve())
+    available = shutil.which(name)
+    if available:
+        return available
+    raise ValueError(f"Archive decoder {name} is unavailable in this Host installation")
+
+
+def available(kind):
+    try:
+        if kind in ARCHIVE_KINDS | COMPRESSION_KINDS:
+            tool("7zz")
+        elif kind == "age":
+            tool("age")
+            tool("age-plugin-batchpass")
+        elif kind == "openpgp":
+            tool("gpg")
+        elif kind == "openssl":
+            tool("openssl")
+        else:
+            return False
+        return True
+    except ValueError:
+        return False
+
+
+def _password_line(password):
+    if (
+        not isinstance(password, bytes)
+        or not password
+        or len(password) > ImportPasswords.MAX_PASSWORD_BYTES
+        or any(c in password for c in (b"\n", b"\r", b"\0"))
+    ):
+        raise ValueError("This decoder requires a non-empty single-line password")
+    return password + b"\n"
+
+
+def _run(args, maximum, check, password=None, *, age_fd=False, input_data=None):
+    """Return a verified process result and an anonymous, bounded output spool."""
+    if maximum < 0:
+        raise ValueError("Archive expansion limit reached")
+    output = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    diagnostic = bytearray()
+    proc = None
+    read_fd = None
+    try:
+        # Do not expose deployment secrets or inherited key settings to native readers.
+        env = {"PATH": os.defpath, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+        kwargs = {}
+        if age_fd:
+            plugin = tool("age-plugin-batchpass")
+            env["PATH"] = str(Path(plugin).parent) + os.pathsep + env.get("PATH", "")
+            read_fd, write_fd = os.pipe()
+            try:
+                os.write(write_fd, _password_line(password))
+            finally:
+                os.close(write_fd)
+            env["AGE_PASSPHRASE_FD"] = str(read_fd)
+            kwargs["pass_fds"] = (read_fd,)
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE
+            if input_data is not None or (password is not None and not age_fd)
+            else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            start_new_session=True,
+            **kwargs,
+        )
+        if read_fd is not None:
+            os.close(read_fd)
+            read_fd = None
+        pending = (
+            input_data
+            if input_data is not None
+            else (_password_line(password) if proc.stdin is not None else b"")
+        )
+        sent = 0
+        deadline = time.monotonic() + COMMAND_TIMEOUT
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdout, selectors.EVENT_READ, True)
+            selector.register(proc.stderr, selectors.EVENT_READ, False)
+            if proc.stdin is not None:
+                os.set_blocking(proc.stdin.fileno(), False)
+                selector.register(proc.stdin, selectors.EVENT_WRITE, "input")
+            while selector.get_map():
+                check()
+                if time.monotonic() > deadline:
+                    raise ValueError("Archive decoder time limit reached")
+                for event, _ in selector.select(0.2):
+                    if event.data == "input":
+                        try:
+                            if sent < len(pending):
+                                sent += os.write(
+                                    event.fileobj.fileno(), pending[sent : sent + 4096]
+                                )
+                        except BlockingIOError:
+                            continue
+                        except BrokenPipeError:
+                            sent = len(pending)
+                        if sent >= len(pending):
+                            selector.unregister(event.fileobj)
+                            event.fileobj.close()
+                        continue
+                    block = os.read(event.fileobj.fileno(), 64 * 1024)
+                    if not block:
+                        selector.unregister(event.fileobj)
+                    elif event.data:
+                        if len(block) > maximum - output.tell():
+                            raise ValueError("Archive expansion limit reached")
+                        output.write(block)
+                    elif len(diagnostic) < MAX_DIAGNOSTIC:
+                        diagnostic.extend(block[: MAX_DIAGNOSTIC - len(diagnostic)])
+        try:
+            rc = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Archive decoder did not exit after completing its output") from None
+        output.seek(0)
+        return rc, bytes(diagnostic), output
+    except BaseException:
+        output.close()
+        raise
+    finally:
+        if read_fd is not None:
+            os.close(read_fd)
+        if proc is not None:
+            if proc.poll() is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+            if proc.stdin is not None and not proc.stdin.closed:
+                proc.stdin.close()
+
+
+@contextlib.contextmanager
+def volume_source(source, check):
+    """Expose only the inventoried regular volumes to an auto-volume decoder."""
+    source = Path(source)
+    if not split_kind(source.name) and source.suffix.casefold() not in (".rar", ".zip"):
+        yield source
+        return
+    volumes = volume_paths(source) or (source,)
+    with tempfile.TemporaryDirectory(prefix="kogarasu-volumes-") as folder:
+        target = Path(folder)
+        for volume in volumes:
+            check()
+            if volume.is_symlink() or not volume.is_file():
+                raise ValueError("Archive volume is not a regular evidence file")
+            destination = target / volume.name
+            # Hard-linking changes the source inode's ctime. Preserve evidence
+            # metadata as well as bytes, and expose only the known volumes.
+            with volume.open("rb") as incoming, destination.open("xb") as outgoing:
+                while block := incoming.read(1024 * 1024):
+                    check()
+                    outgoing.write(block)
+        yield target / volumes[0].name
+
+
+@contextlib.contextmanager
+def source_path(incoming, consume, check, original=None):
+    """External readers need a seekable path; nested members spool privately."""
+    if original is not None:
+        yield Path(original)
+        return
+    with tempfile.TemporaryDirectory(prefix="kogarasu-archive-") as folder:
+        target = Path(folder) / "member"
+        with target.open("xb") as output:
+            while block := incoming.read(1024 * 1024):
+                check()
+                consume(len(block))
+                output.write(block)
+        yield target
+
+
+@contextlib.contextmanager
+def password_cache(request):
+    own = request is not None and not isinstance(request, ImportPasswords)
+    passwords = ImportPasswords(request) if own else request
+    try:
+        yield passwords
+    finally:
+        if own:
+            passwords.clear()
+
+
+def _unlock(passwords, label, operation, *, profiles=None, cache=True):
+    if passwords is None:
+        raise ValueError("A password is required for this encrypted archive")
+    return passwords.verified(label, operation, profiles=profiles, cache=cache)
+
+
+@dataclass(frozen=True)
+class Member:
+    name: str
+    size: int
+    encrypted: bool
+    directory: bool
+    regular: bool
+    times: dict
+
+
+def _listing(stream, maximum):
+    """Strict machine listing: never interpret archive-controlled paths as commands."""
+    records = []
+    current = {}
+
+    def finish():
+        if not current:
+            return
+        if len(records) >= maximum:
+            raise ValueError("Archive member limit reached")
+        if "Path" not in current or "Size" not in current:
+            raise ValueError("Incomplete archive member metadata")
+        name = current["Path"]
+        if not name or "\0" in name or "\r" in name or "\n" in name:
+            raise ValueError("Unsupported archive member name")
+        attrs = current.get("Attributes", "").split()
+        directory = current.get("Folder") == "+" or bool(attrs and attrs[0].startswith("D"))
+        unix = next((v for v in attrs if len(v) >= 10 and v[0] in "-dlbcps"), "")
+        regular = (
+            not directory
+            and not any(
+                current.get(k) not in (None, "", "-")
+                for k in ("Symbolic Link", "Hard Link", "Copy Link", "Alternate Stream")
+            )
+            and (not unix or unix[0] == "-")
+        )
+        try:
+            size = int(current["Size"] or ("0" if directory else "-1"))
+        except ValueError:
+            raise ValueError("Invalid archive member size") from None
+        if size < 0:
+            raise ValueError("Invalid archive member size")
+        times = {"modified": None, "created": None}
+        if current.get("Modified"):
+            times["archive_modified_local"] = current["Modified"]
+        records.append(
+            Member(name, size, current.get("Encrypted") == "+", directory, regular, times)
+        )
+        current.clear()
+
+    for raw in stream:
+        line = raw.decode("utf-8", "strict").rstrip("\r\n")
+        if not line:
+            finish()
+        elif not current and line == "Enter password:":
+            continue
+        elif " = " in line:
+            key, value = line.split(" = ", 1)
+            if key in current or (not current and key != "Path"):
+                raise ValueError("Ambiguous archive member listing")
+            current[key] = value
+        else:
+            raise ValueError("Ambiguous archive member listing")
+    finish()
+    return records
+
+
+class ExternalArchive:
+    """List and read 7-Zip-supported members without extracting to their paths."""
+
+    def __init__(self, source, label, passwords, check, max_members):
+        self.source = str(Path(source).resolve())
+        self.label, self.passwords, self.check = label, passwords, check
+        self.command = tool("7zz")
+        self.max_members = max_members
+        self.header_encrypted = False
+
+    def members(self):
+        def listing(password):
+            rc, error, result = _run(
+                [
+                    self.command,
+                    "l",
+                    "-slt",
+                    "-ba",
+                    "-sccUTF-8",
+                    "-bsp0",
+                    "-bse2",
+                    "--",
+                    self.source,
+                ],
+                MAX_METADATA,
+                self.check,
+                password,
+            )
+            with result:
+                if rc:
+                    prefix = result.read(MAX_DIAGNOSTIC) + error
+                    if (
+                        b"Enter password" in prefix
+                        or b"Wrong password" in prefix
+                        or b"encrypted archive" in prefix
+                    ):
+                        raise BadArchivePassword()
+                    raise ValueError(
+                        f"Archive listing failed (decoder status {rc}); check format and volume completeness"
+                    )
+                return _listing(result, self.max_members)
+
+        try:
+            return listing(None)
+        except BadArchivePassword:
+            self.header_encrypted = True
+            return _unlock(self.passwords, self.label, listing)
+
+    @contextlib.contextmanager
+    def open(self, member):
+        def extract(password):
+            rc, error, result = _run(
+                [
+                    self.command,
+                    "x",
+                    "-so",
+                    "-spd",
+                    "-ssc",
+                    "-sccUTF-8",
+                    "-bso0",
+                    "-bsp0",
+                    "-bse2",
+                    "-i!" + member.name,
+                    "--",
+                    self.source,
+                ],
+                member.size,
+                self.check,
+                password,
+            )
+            if rc:
+                result.close()
+                if (
+                    b"Wrong password" in error
+                    or b"encrypted file" in error
+                    or b"encrypted archive" in error
+                    or b"Enter password" in error
+                ):
+                    raise BadArchivePassword()
+                raise ValueError(f"Archive member failed integrity/decoding (decoder status {rc})")
+            result.seek(0, 2)
+            if result.tell() != member.size:
+                result.close()
+                raise ValueError("Archive member length does not match its declared size")
+            result.seek(0)
+            return result
+
+        if member.encrypted or self.header_encrypted:
+            result = _unlock(self.passwords, self.label, extract)
+        else:
+            try:
+                result = extract(None)
+            except BadArchivePassword:
+                # Encrypted headers can require the password even for a plain member.
+                result = _unlock(self.passwords, self.label, extract)
+        with result:
+            yield result
+
+
+def _gpg(source, maximum, check, password):
+    with tempfile.TemporaryDirectory(prefix="kogarasu-gpg-") as home:
+        args = [
+            tool("gpg"),
+            "--no-options",
+            "--homedir",
+            home,
+            "--batch",
+            "--no-tty",
+            "--no-symkey-cache",
+            "--no-autostart",
+            "--pinentry-mode",
+            "loopback",
+            "--passphrase-fd",
+            "0",
+            "--status-fd",
+            "2",
+            "--output",
+            "-",
+            "--decrypt",
+            str(source),
+        ]
+        rc, error, result = _run(args, maximum, check, password)
+        if rc or b"[GNUPG:] DECRYPTION_OKAY" not in error:
+            result.close()
+            if b"NO_SECKEY" in error:
+                raise ValueError(
+                    "OpenPGP public-key encryption requires the recipient's private key; a password alone cannot decrypt it"
+                )
+            if (
+                b"BAD_PASSPHRASE" in error
+                or b"Bad session key" in error
+                or b"NEED_PASSPHRASE_SYM" in error
+                and password is None
+            ):
+                raise BadArchivePassword()
+            if b"NEED_PASSPHRASE_SYM" in error and b"DECRYPTION_FAILED" in error:
+                raise BadArchivePassword()
+            raise ValueError("OpenPGP decoding or integrity verification failed")
+        return result
+
+
+def _age(source, maximum, check, password):
+    rc, error, result = _run(
+        [tool("age"), "-d", "-j", "batchpass", str(source)], maximum, check, password, age_fd=True
+    )
+    if rc:
+        result.close()
+        if b"incorrect passphrase" in error.lower() or b"incorrect password" in error.lower():
+            raise BadArchivePassword()
+        if b"no identity matched" in error.lower() or b"no matching keys" in error.lower():
+            raise ValueError(
+                "age recipient encryption requires its private identity; a password alone cannot decrypt it"
+            )
+        raise ValueError("age decoding or authentication failed")
+    return result
+
+
+def _openssl(source, maximum, check, password, profile):
+    if profile not in dict(OPENSSL_PROFILES):
+        raise ValueError("Unknown OpenSSL cipher/KDF profile")
+    cipher, kdf = profile.split("-")
+    bits = cipher.removeprefix("aes")
+    args = [tool("openssl"), "enc", "-d", f"-aes-{bits}-cbc", "-in", str(source), "-pass", "stdin"]
+    if kdf == "pbkdf2":
+        args.extend(["-pbkdf2", "-md", "sha256"])
+        # OpenSSL 3.2+ can use 16-byte PBKDF2 salts; CBC length disambiguates
+        # the two common salted envelope layouts (legacy salt was 8 bytes).
+        if source.stat().st_size % 16 == 8:
+            args.extend(["-saltlen", "16"])
+    else:
+        args.extend(["-md", kdf])
+    rc, error, result = _run(args, maximum, check, password)
+    if rc:
+        result.close()
+        if b"bad decrypt" in error.lower() or b"wrong final block length" in error.lower():
+            raise BadArchivePassword()
+        raise ValueError(
+            "OpenSSL decryption failed; verify the acquisition cipher, KDF, salt and iteration parameters"
+        )
+    return result
+
+
+def _unarmor(prefix):
+    if prefix.startswith(b"-----BEGIN "):
+        try:
+            lines = prefix.splitlines()
+            start = next(
+                i
+                for i, line in enumerate(lines[1:], 1)
+                if not line or not line.startswith((b"Version:", b"Comment:"))
+            )
+            encoded = b"".join(
+                line for line in lines[start:] if line and not line.startswith((b"-----", b"="))
+            )
+            return base64.b64decode(encoded[: len(encoded) // 4 * 4])
+        except (ValueError, StopIteration):
+            return b""
+    return prefix
+
+
+def _recipient_encrypted(source, kind):
+    with source.open("rb") as incoming:
+        prefix = _unarmor(incoming.read(64 * 1024))
+    if kind == "age":
+        # age's unencrypted envelope names the recipient stanza types.
+        return (
+            prefix.startswith(b"age-encryption.org/v1")
+            and b"-> scrypt " not in prefix.split(b"\n---", 1)[0]
+        )
+    if kind == "openpgp":
+        offset, recipient = 0, False
+        while packet := _packet(prefix, offset):
+            tag, start, size = packet
+            if tag == 3:
+                return False  # symmetric session key is available
+            if tag != 1:
+                return recipient
+            recipient = True
+            offset = start + size
+        return recipient
+    return False
+
+
+def _gpg_identity(source, maximum, check, password, identity):
+    # The isolated mode-0700 keyring is removed and its agent is stopped even
+    # on cancellation. No user's existing keyring or network keyserver is used.
+    with tempfile.TemporaryDirectory(prefix="kogarasu-gpg-key-") as home:
+        command = [
+            tool("gpg"),
+            "--no-options",
+            "--homedir",
+            home,
+            "--batch",
+            "--no-tty",
+            "--no-auto-key-retrieve",
+        ]
+        try:
+            rc, _, imported = _run(
+                command + ["--import"], MAX_DIAGNOSTIC, check, input_data=identity
+            )
+            imported.close()
+            if rc:
+                raise BadArchivePassword()
+            args = command + [
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase-fd",
+                "0",
+                "--status-fd",
+                "2",
+                "--output",
+                "-",
+                "--decrypt",
+                str(source),
+            ]
+            rc, error, result = _run(args, maximum, check, password or None)
+            if rc or b"[GNUPG:] DECRYPTION_OKAY" not in error:
+                result.close()
+                if any(
+                    marker in error
+                    for marker in (
+                        b"NO_SECKEY",
+                        b"BAD_PASSPHRASE",
+                        b"Bad passphrase",
+                        b"No secret key",
+                        b"public key decryption failed",
+                    )
+                ):
+                    raise BadArchivePassword()
+                raise ValueError("OpenPGP decoding or integrity verification failed")
+            return result
+        finally:
+            # gpgconf kills only the agent for this ephemeral homedir.
+            with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
+                subprocess.run(
+                    [tool("gpgconf"), "--homedir", home, "--kill", "gpg-agent"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=10,
+                    check=False,
+                )
+
+
+def _age_identity(source, maximum, check, password, identity):
+    if identity.startswith((b"age-encryption.org/v1", b"-----BEGIN AGE ENCRYPTED FILE-----")):
+        if not password:
+            raise BadArchivePassword()
+        rc, error, decoded = _run(
+            [tool("age"), "-d", "-j", "batchpass"],
+            1024 * 1024,
+            check,
+            password,
+            age_fd=True,
+            input_data=identity,
+        )
+        with decoded:
+            if rc:
+                if b"incorrect passphrase" in error.lower():
+                    raise BadArchivePassword()
+                raise ValueError("Encrypted age identity could not be decoded")
+            identity = decoded.read()
+    rc, error, result = _run(
+        [tool("age"), "-d", "-i", "-", str(source)], maximum, check, input_data=identity
+    )
+    if rc:
+        result.close()
+        if any(
+            marker in error.lower()
+            for marker in (
+                b"no identity matched",
+                b"no matching keys",
+                b"invalid identity",
+                b"error reading identity",
+            )
+        ):
+            raise BadArchivePassword()
+        raise ValueError("age identity could not decrypt or authenticate the evidence")
+    return result
+
+
+@contextlib.contextmanager
+def decrypted(source, kind, label, passwords, maximum, check):
+    source = Path(source).resolve()
+    if kind == "compress":
+        rc, _, result = _run(
+            [tool("7zz"), "x", "-so", "-bso0", "-bsp0", "-bse2", "--", str(source)], maximum, check
+        )
+        if rc:
+            result.close()
+            raise ValueError("Unix Compress decoding failed")
+    elif kind in ("openpgp", "age") and _recipient_encrypted(source, kind):
+        if passwords is None:
+            raise ValueError(f"A private {kind} identity is required for this encrypted archive")
+        decoder = _gpg_identity if kind == "openpgp" else _age_identity
+        result = passwords.identity(
+            label,
+            kind,
+            lambda password, identity: decoder(source, maximum, check, password, identity),
+        )
+    elif kind == "openpgp":
+        result = _unlock(passwords, label, lambda password: _gpg(source, maximum, check, password))
+    elif kind == "age":
+        result = _unlock(passwords, label, lambda password: _age(source, maximum, check, password))
+    elif kind == "openssl":
+        # OpenSSL enc is not authenticated: padding success alone does not verify
+        # a credential, so never promote that password into the verified cache.
+        result = _unlock(
+            passwords,
+            label,
+            lambda password, profile: _openssl(source, maximum, check, password, profile),
+            profiles=OPENSSL_PROFILES,
+            cache=False,
+        )
+    else:
+        raise ValueError("Unsupported encryption format")
+    with result:
+        yield result
