@@ -18,6 +18,12 @@ CSV = b"Asset,Count\nFixture,42\n"
 LOG = b"Nov  1 10:00:00 fixture kernel: example\n"
 
 
+def correct_password(label, retry, *options):
+    # Fixture callbacks must never loop if a decoder regresses on another OS.
+    assert not retry, f"Correct fixture credential was rejected: {label}"
+    return PASSWORD
+
+
 def require(kind):
     if os.name != "posix" or not external_archives.available(kind):
         pytest.skip(f"{kind} Host decoder is not installed")
@@ -141,6 +147,7 @@ def test_real_rar3_rar5_password_and_header_protection(tmp_path, name):
     asks = []
 
     def ask(label, retry):
+        assert not retry, "RAR fixture password was rejected"
         asks.append(retry)
         return b"password"
 
@@ -177,6 +184,7 @@ def test_openssl_explicit_profile_and_unauthenticated_warning(tmp_path, profile)
     seen = []
 
     def ask(label, retry, profiles):
+        assert not retry, "OpenSSL fixture profile was rejected"
         seen.append(dict(profiles))
         return PASSWORD, profile
 
@@ -198,6 +206,7 @@ def test_age_recipient_identity_prompt(tmp_path):
     prompts = []
 
     def ask(label, retry, profiles, identity):
+        assert not retry, "age fixture identity was rejected"
         prompts.append(identity)
         return b"", key.read_bytes()
 
@@ -216,7 +225,7 @@ def test_password_cache_across_external_and_zip_archive(tmp_path):
         archive.writestr("other.csv", CSV)
     requests = []
     with external_archives.password_cache(
-        lambda label, retry: (requests.append(label), PASSWORD)[1]
+        lambda label, retry: (requests.append(label), correct_password(label, retry))[1]
     ) as passwords:
         assert archives.extract(source, tmp_path / "one", request_password=passwords)[0]
         assert archives.extract(zipped, tmp_path / "two", request_password=passwords)[0]
@@ -236,7 +245,9 @@ def test_external_encryption_nested_inside_native_tar(tmp_path, reader):
     out = tmp_path / "out"
     out.mkdir()
     asks = []
-    prompt = ImportPasswords(lambda label, retry: (asks.append(label), PASSWORD)[1])
+    prompt = ImportPasswords(
+        lambda label, retry: (asks.append(label), correct_password(label, retry))[1]
+    )
     report = (catscale.parse if reader == "catscale" else linux_logs.parse)(
         source, out, request_password=prompt
     )
@@ -247,9 +258,7 @@ def test_external_encryption_nested_inside_native_tar(tmp_path, reader):
 def test_external_decoder_bounded_output_and_cancel(tmp_path, monkeypatch):
     source = make_7z(tmp_path)
     monkeypatch.setattr(archives, "MAX_BYTES", 10)
-    files, problems = archives.extract(
-        source, tmp_path / "out", request_password=lambda *_: PASSWORD
-    )
+    files, problems = archives.extract(source, tmp_path / "out", request_password=correct_password)
     assert not files and problems
 
     def cancelled():
@@ -257,7 +266,7 @@ def test_external_decoder_bounded_output_and_cancel(tmp_path, monkeypatch):
 
     with pytest.raises(OperationCancelled):
         archives.extract(
-            source, tmp_path / "cancelled", check=cancelled, request_password=lambda *_: PASSWORD
+            source, tmp_path / "cancelled", check=cancelled, request_password=correct_password
         )
 
 
@@ -314,6 +323,7 @@ def test_openpgp_recipient_private_key_and_passphrase(tmp_path):
         seen = []
 
         def ask(label, retry, profiles, identity):
+            assert not retry, "OpenPGP fixture identity was rejected"
             seen.append(identity)
             return PASSWORD, private
 
@@ -359,7 +369,9 @@ def test_split_7zip_imports_all_volumes_once_and_records_receipts(tmp_path):
     files, problems = archives.extract(
         volumes[1],
         tmp_path / "out",
-        request_password=lambda label, retry: (seen.append(label), PASSWORD)[1],
+        request_password=lambda label, retry: (seen.append(label), correct_password(label, retry))[
+            1
+        ],
     )
     assert not problems and files[0].read_bytes() == CSV and len(seen) == 1
     assert all(p.stat().st_ctime_ns == stamp for p, stamp in before.items())
@@ -368,7 +380,7 @@ def test_split_7zip_imports_all_volumes_once_and_records_receipts(tmp_path):
     try:
 
         def remember(collection):
-            collection.request_archive_password = ImportPasswords(lambda *_: PASSWORD)
+            collection.request_archive_password = ImportPasswords(correct_password)
 
         report = library.import_source(identifier, folder, on_collection=remember)
         assert report["analyses"] == 1 and report["status"] == "complete"
@@ -434,7 +446,7 @@ def test_openssl_success_is_not_reported_as_unread(tmp_path):
     try:
 
         def remember(collection):
-            collection.request_archive_password = ImportPasswords(lambda *_: PASSWORD)
+            collection.request_archive_password = ImportPasswords(correct_password)
 
         outcome = library.import_source(identifier, renamed, on_collection=remember)
         assert outcome["analyses"] == 1 and outcome["status"] == "complete"
