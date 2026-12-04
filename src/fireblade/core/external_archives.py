@@ -719,10 +719,27 @@ def _recipient_encrypted(source, kind):
     return False
 
 
+def _stop_gpg_agent(home):
+    # gpgconf kills only the agent for this ephemeral homedir.
+    with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
+        subprocess.run(
+            [tool("gpgconf"), "--homedir", home, "--kill", "gpg-agent"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={"PATH": os.defpath, "HOME": home, "GNUPGHOME": home, "LC_ALL": "C.UTF-8"},
+            timeout=10,
+            check=False,
+        )
+
+
 def _gpg_identity(source, maximum, check, password, identity):
     # The isolated mode-0700 keyring is removed and its agent is stopped even
     # on cancellation. No user's existing keyring or network keyserver is used.
-    with tempfile.TemporaryDirectory(prefix="kogarasu-gpg-key-") as home:
+    with tempfile.TemporaryDirectory(prefix="kgpg-") as folder:
+        keyring = Path(folder) / "keyring"
+        keyring.mkdir(mode=0o700)
+        home = str(keyring)
         command = [
             tool("gpg"),
             "--no-options",
@@ -761,6 +778,11 @@ def _gpg_identity(source, maximum, check, password, identity):
                 ):
                     raise BadArchivePassword()
                 raise ValueError("OpenPGP private identity import failed")
+            # Start decryption with a fresh agent, not one holding transient
+            # import/cache state. GnuPG 2.4.8 can otherwise reject the very
+            # passphrase used to import the protected secret key.
+            _stop_gpg_agent(home)
+            check()
             args = command + [
                 "--output",
                 "-",
@@ -784,17 +806,7 @@ def _gpg_identity(source, maximum, check, password, identity):
                 raise ValueError("OpenPGP decoding or integrity verification failed")
             return result
         finally:
-            # gpgconf kills only the agent for this ephemeral homedir.
-            with contextlib.suppress(OSError, ValueError, subprocess.TimeoutExpired):
-                subprocess.run(
-                    [tool("gpgconf"), "--homedir", home, "--kill", "gpg-agent"],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    env={"PATH": os.defpath, "HOME": home, "GNUPGHOME": home, "LC_ALL": "C.UTF-8"},
-                    timeout=10,
-                    check=False,
-                )
+            _stop_gpg_agent(home)
 
 
 def _age_identity(source, maximum, check, password, identity):
