@@ -261,7 +261,9 @@ def _password_line(password):
     return password + b"\n"
 
 
-def _run(args, maximum, check, password=None, *, age_fd=False, input_data=None):
+def _run(
+    args, maximum, check, password=None, *, age_fd=False, gpg_fd=False, input_data=None, home=None
+):
     """Return a verified process result and an anonymous, bounded output spool."""
     if maximum < 0:
         raise ValueError("Archive expansion limit reached")
@@ -272,21 +274,28 @@ def _run(args, maximum, check, password=None, *, age_fd=False, input_data=None):
     try:
         # Do not expose deployment secrets or inherited key settings to native readers.
         env = {"PATH": os.defpath, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+        if home is not None:
+            # Some GnuPG builds need HOME when starting an agent. Never use
+            # the Host account's keyring or config for an evidence identity.
+            env.update(HOME=home, GNUPGHOME=home)
         kwargs = {}
-        if age_fd:
-            plugin = tool("age-plugin-batchpass")
-            env["PATH"] = str(Path(plugin).parent) + os.pathsep + env.get("PATH", "")
+        if age_fd or gpg_fd:
             read_fd, write_fd = os.pipe()
             try:
-                os.write(write_fd, _password_line(password))
+                os.write(write_fd, _password_line(password) if password else b"\n")
             finally:
                 os.close(write_fd)
-            env["AGE_PASSPHRASE_FD"] = str(read_fd)
+            if age_fd:
+                plugin = tool("age-plugin-batchpass")
+                env["PATH"] = str(Path(plugin).parent) + os.pathsep + env.get("PATH", "")
+                env["AGE_PASSPHRASE_FD"] = str(read_fd)
+            else:
+                args = [args[0], "--passphrase-fd", str(read_fd), *args[1:]]
             kwargs["pass_fds"] = (read_fd,)
         proc = subprocess.Popen(
             args,
             stdin=subprocess.PIPE
-            if input_data is not None or (password is not None and not age_fd)
+            if input_data is not None or (password is not None and not (age_fd or gpg_fd))
             else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -608,7 +617,7 @@ def _gpg(source, maximum, check, password):
             "--decrypt",
             str(source),
         ]
-        rc, error, result = _run(args, maximum, check, password)
+        rc, error, result = _run(args, maximum, check, password, home=home)
         if rc or b"[GNUPG:] DECRYPTION_OKAY" not in error:
             result.close()
             if b"NO_SECKEY" in error:
@@ -722,27 +731,43 @@ def _gpg_identity(source, maximum, check, password, identity):
             "--batch",
             "--no-tty",
             "--no-auto-key-retrieve",
+            "--pinentry-mode",
+            "loopback",
+            "--status-fd",
+            "2",
         ]
         try:
-            rc, _, imported = _run(
-                command + ["--import"], MAX_DIAGNOSTIC, check, input_data=identity
+            # Older GnuPG releases may need the key's passphrase during
+            # import, not just decryption. Keep key data and password on
+            # separate anonymous descriptors rather than invoking pinentry.
+            rc, error, imported = _run(
+                command + ["--import"],
+                MAX_DIAGNOSTIC,
+                check,
+                password,
+                gpg_fd=True,
+                input_data=identity,
+                home=home,
             )
             imported.close()
             if rc:
-                raise BadArchivePassword()
+                if any(
+                    marker in error.lower()
+                    for marker in (
+                        b"passphrase",
+                        b"no valid openpgp data",
+                        b"secret key import failed",
+                    )
+                ):
+                    raise BadArchivePassword()
+                raise ValueError("OpenPGP private identity import failed")
             args = command + [
-                "--pinentry-mode",
-                "loopback",
-                "--passphrase-fd",
-                "0",
-                "--status-fd",
-                "2",
                 "--output",
                 "-",
                 "--decrypt",
                 str(source),
             ]
-            rc, error, result = _run(args, maximum, check, password or None)
+            rc, error, result = _run(args, maximum, check, password, gpg_fd=True, home=home)
             if rc or b"[GNUPG:] DECRYPTION_OKAY" not in error:
                 result.close()
                 if any(
@@ -766,6 +791,7 @@ def _gpg_identity(source, maximum, check, password, identity):
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    env={"PATH": os.defpath, "HOME": home, "GNUPGHOME": home, "LC_ALL": "C.UTF-8"},
                     timeout=10,
                     check=False,
                 )

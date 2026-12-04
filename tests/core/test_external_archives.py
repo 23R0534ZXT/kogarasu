@@ -270,8 +270,10 @@ def test_external_decoder_bounded_output_and_cancel(tmp_path, monkeypatch):
         )
 
 
-def test_openpgp_recipient_private_key_and_passphrase(tmp_path):
+@pytest.mark.parametrize("protected", [True, False])
+def test_openpgp_recipient_private_key_and_passphrase(tmp_path, monkeypatch, protected):
     require("openpgp")
+    passphrase = PASSWORD if protected else b""
     home = tmp_path / "keyring"
     home.mkdir(mode=0o700)
     gpg = [
@@ -289,14 +291,14 @@ def test_openpgp_recipient_private_key_and_passphrase(tmp_path):
     try:
         subprocess.run(
             gpg + ["--quick-generate-key", uid, "default", "default", "1d"],
-            input=PASSWORD + b"\n",
+            input=passphrase + b"\n",
             capture_output=True,
             check=True,
             timeout=60,
         )
         private = subprocess.check_output(
             gpg + ["--armor", "--export-secret-keys", uid],
-            input=PASSWORD + b"\n",
+            input=passphrase + b"\n",
             stderr=subprocess.DEVNULL,
             timeout=30,
         )
@@ -321,14 +323,28 @@ def test_openpgp_recipient_private_key_and_passphrase(tmp_path):
             )
         )
         seen = []
+        diagnostics = []
+        run = external_archives._run
+
+        def capture(*args, **kwargs):
+            rc, error, result = run(*args, **kwargs)
+            # These are generated, disposable test keys only. Surface the
+            # native decoder's status if a platform rejects this fixture.
+            diagnostics.append((rc, error.decode(errors="replace")))
+            return rc, error, result
+
+        monkeypatch.setattr(external_archives, "_run", capture)
 
         def ask(label, retry, profiles, identity):
-            assert not retry, "OpenPGP fixture identity was rejected"
+            assert not retry, f"OpenPGP fixture identity was rejected: {diagnostics}"
             seen.append(identity)
-            return PASSWORD, private
+            return passphrase, private
 
         files, problems = archives.extract(target, tmp_path / "out", request_password=ask)
-        assert not problems and files[0].read_bytes() == CSV and seen == ["openpgp"]
+        assert not problems and files[0].read_bytes() == CSV and seen == ["openpgp"], (
+            problems,
+            diagnostics,
+        )
     finally:
         subprocess.run(
             [external_archives.tool("gpgconf"), "--homedir", str(home), "--kill", "gpg-agent"],
