@@ -9,6 +9,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.3] — 2026-12-03
 
+### Container revision 4
+
+- Restore the compact Qt-inspired Host workspace: one-row checklist entries and evidence-area lists, dense graph component and template palettes, compact correlation and lineage panes, and a list-based in-app feature directory.
+- Bring the report studio, preparation, document exchange and delivery dialogs back to the active workspace palette with compact step tabs, property lists and toolbars. Preserve the document content, preview, export formats and existing case behavior.
+- Refresh the README graph, checklist, report, grid and import screenshots with real Host captures from synthetic training cases, including the dark graph theme.
+
 ### Container revision 3
 
 - Keep the last complete analysis visible as a labelled, read-only preview during a grid switch. Discard obsolete responses and validate the recorded analysis identity on every grid read. Search the tree for an original file, even inside a reassembled or transferred artifact grid, and open only that file's records.

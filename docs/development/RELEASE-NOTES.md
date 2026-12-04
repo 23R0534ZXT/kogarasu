@@ -1,5 +1,11 @@
 # Kogarasu 0.16.3 — Client report studio, network diagrams and artifact reviews
 
+## Docker revision 4 (application version 0.16.3)
+
+The Host adopts the compact Qt-inspired visual language of the original workspace, following the approved visual comparison. The investigation checklist uses dense lists for reviews, notes and related evidence. The graph title bars, My graphs component/template palette, correlation panels, process lineage and Help feature directory use the same understated panel and list style. Report studio uses compact step tabs, review properties and delivery-format rows, with the existing document content, editable ODT exchange and export flow preserved. These surfaces inherit the workspace palette, including dark and custom themes, and remain usable on narrow windows.
+
+The README screenshots show the actual revised client on synthetic training cases, including current grid and import dialogs. Analyses, imports, timeline, case management, tracking and other existing grid workspaces keep their present layout. No case schema, evidence reader, analysis logic, API or document format has changed. The application and historical release tag remain `0.16.3`; matching Host/Driver containers for this revision use `0.16.3-r4`.
+
 ## Docker revision 3 (application version 0.16.3)
 
 ### A faster, more flexible investigation grid
