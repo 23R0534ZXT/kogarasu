@@ -25,12 +25,16 @@ WORKDIR /app
 # The .NET runtime aborts without ICU (it needs a culture database): the readers
 # would fail with "Couldn't find a valid ICU package".
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libicu76 libreoffice-writer fonts-liberation \
+    && apt-get install -y --no-install-recommends libicu76 libreoffice-writer fonts-liberation gnupg openssl \
     && rm -rf /var/lib/apt/lists/*
 
 # The core requirements only: no PySide6, no Windows-only parser.
 COPY requirements-core.txt ./
 RUN pip install --no-cache-dir -r requirements-core.txt
+
+# Pinned, checksummed upstream decoders, including matching 7-Zip source.
+COPY scripts/install_archive_tools.py ./scripts/install_archive_tools.py
+RUN python scripts/install_archive_tools.py --dest /opt/fireblade/archive-tools
 
 # The readers are the desktop's own tools, run by the .NET 10 runtime: they are
 # managed .NET, so the same dll files that run on Windows run here. Only the host

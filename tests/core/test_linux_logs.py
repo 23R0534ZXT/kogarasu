@@ -507,3 +507,64 @@ def test_a_common_log_format_date_with_its_offset_is_normalised_to_utc():
     # No offset, no year, an unknown month: nothing is inferred.
     assert utc_time("Nov  1 10:00:00") == ""
     assert utc_time("01/Foo/2026:10:00:00 +0000") == ""
+
+
+def test_catscale_dispatches_nested_journal_and_login_log_to_binary_readers(tmp_path):
+    from fireblade.core.catscale import parse
+
+    source = tmp_path / "catscale_sample.tar.gz"
+    with tarfile.open(source, "w:gz") as archive:
+        for name, content in (
+            ("catscale_out/Logs/var/log/system.journal", journal_fixture()),
+            ("catscale_out/Logs/var/log/wtmp", utmp()),
+        ):
+            member = tarfile.TarInfo(name)
+            member.size = len(content)
+            archive.addfile(member, io.BytesIO(content))
+    output = tmp_path / "out"
+    output.mkdir()
+    report = parse(source, output)
+    assert report["structured"] == 2 and report["inventoried"] == 0
+    assert all(m["status"] == "complete" for m in report["members"][1:])
+    with Path(report["outputs"][0]["csv"]).open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows[0]["Format"] == "systemd journal" and rows[0]["Détail"] == "hello"
+    assert rows[1]["Format"] == "utmp glibc LE" and rows[1]["Offset"] == "0"
+
+
+def test_catscale_sparse_lastlog_reads_only_stored_record_ranges(tmp_path):
+    from fireblade.core.catscale import parse
+
+    uid = 1_000_000_000
+    offset = uid * 292
+    payload = (
+        struct.pack("<i", 1793707200) + b"pts/0".ljust(32, b"\0") + b"fixture".ljust(256, b"\0")
+    )
+    source = tmp_path / "catscale_sample.tar"
+    with tarfile.open(source, "w", format=tarfile.PAX_FORMAT) as archive:
+        item = tarfile.TarInfo("catscale_out/Logs/lastlog")
+        item.size = len(payload)
+        item.pax_headers = {
+            "GNU.sparse.map": f"{offset},{len(payload)}",
+            "GNU.sparse.size": str(offset + len(payload)),
+        }
+        archive.addfile(item, io.BytesIO(payload))
+        item = tarfile.TarInfo("catscale_out/Logs/small-binary")
+        item.size = 4
+        item.pax_headers = {"GNU.sparse.map": "4092,4", "GNU.sparse.size": "4096"}
+        archive.addfile(item, io.BytesIO(b"data"))
+        item = tarfile.TarInfo("catscale_out/Logs/after.log")
+        item.size = len(LINE)
+        archive.addfile(item, io.BytesIO(LINE))
+    output = tmp_path / "out"
+    output.mkdir()
+    report = parse(source, output)
+    assert report["structured"] == 2 and report["inventoried"] == 1
+    lastlog = report["members"][1]
+    assert lastlog["status"] == "complete" and lastlog["stored_size"] == 292
+    assert lastlog["size"] == offset + 292
+    assert report["members"][2]["status"] == "inventoried"
+    assert report["members"][2]["size"] == 4096
+    with Path(report["outputs"][0]["csv"]).open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows[0]["UID"] == str(uid) and rows[0]["Offset"] == str(offset)

@@ -15,6 +15,7 @@ import os
 import re
 import stat
 import tarfile
+import time
 import zipfile
 import zlib
 from contextlib import nullcontext
@@ -22,7 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import SpooledTemporaryFile
 
-from fireblade.core import archives
+from zstandard import ZstdError
+
+from fireblade.core import archives, external_archives
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.protected_zip import ZipMembers
 
@@ -30,7 +33,7 @@ COLLECTION_ROOTS = frozenset(("catscale_out", "fsecure-out", "fsecure_out"))
 INVENTORY_FAMILY = "Inventaire des fichiers CatScale"
 UNREAD_STATUSES = frozenset(("skipped", "unsupported", "error"))
 TAR_SUFFIXES = tuple(suffix for suffix in archives.SUFFIXES if suffix != ".zip")
-COMPRESSIONS = frozenset((".gz", ".xz", ".lzma", ".bz2"))
+COMPRESSIONS = frozenset(archives.STREAM_SUFFIXES)
 TAR_COMPRESSIONS = {
     ".tgz": ".gz",
     ".txz": ".xz",
@@ -113,9 +116,15 @@ HEADERS = [
     "Ligne",
     "Fin de ligne",
     "Texte brut",
+    "Format",
+    "Événement",
+    "Offset",
+    "Champs",
+    "Hôte déclaré",
 ]
 MAX_LINE = 1024 * 1024
 MAX_MEMBER = 256 * 1024 * 1024
+MAX_SMALL_SPARSE = 1024 * 1024
 MAX_EXPANDED = archives.MAX_BYTES
 MAX_MEMBERS = 100000
 MAX_DEPTH = archives.MAX_DEPTH
@@ -590,7 +599,8 @@ def safe_member(name):
     return (
         bool(parts)
         and not normalized.startswith("/")
-        and not any(p == ".." or ":" in p for p in parts)
+        and not re.match(r"^[A-Za-z]:", parts[0])
+        and ".." not in parts
     )
 
 
@@ -608,7 +618,7 @@ class CheckedTarInfo(tarfile.TarInfo):
             raise tarfile.ReadError(str(exc)) from exc
 
 
-def parse(source, output, *, label=None, link_target=None, request_password=None):
+def parse(source, output, *, label=None, link_target=None, request_password=None, on_progress=None):
     """Write one CSV per family, return outputs and a complete input disposition list.
 
     Archive paths are evidence labels. TAR members are streamed and nested ZIP
@@ -627,6 +637,24 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     budget = Budget()
     host, collection = identity(source)
     totals = {"structured": 0, "raw": 0, "inventoried": 0}
+    source_stream = None
+    source_size = source.stat().st_size if not source.is_symlink() and source.is_file() else 0
+    last_progress = 0.0
+    progress_fraction = 0.0
+
+    def report_progress(member, *, force=False, fraction=None):
+        nonlocal last_progress, progress_fraction
+        if on_progress is None:
+            return
+        now = time.monotonic()
+        if not force and now - last_progress < 1:
+            return
+        if fraction is None:
+            position = source_stream.tell() if source_stream is not None else 0
+            fraction = 0.8 * min(1.0, position / max(1, source_size))
+        progress_fraction = max(progress_fraction, fraction)
+        on_progress(progress_fraction, totals["structured"] + totals["raw"], member)
+        last_progress = now
 
     def write(family, row):
         if family not in writers:
@@ -642,7 +670,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         outputs[family]["rows"] += 1
         used[family].update(key for key, value in row.items() if value or value == 0)
 
-    def metadata(entry, category, *, target="", size=None, digest=""):
+    def metadata(entry, category, *, target="", size=None, digest="", detail=""):
         path = entry["path"]
         record_host, record_collection = identity(path)
         row = {
@@ -656,6 +684,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             "Cible": target,
             "Taille": size,
             "SHA256": digest,
+            "Détail": detail,
         }
         write(INVENTORY_FAMILY, row)
         entry.update(status="inventoried", kind=category, rows=1)
@@ -681,6 +710,14 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             return gzip.GzipFile(fileobj=stream)
         if suffix == ".bz2":
             return io.BufferedReader(StrictBlocks(stream, bz2.BZ2Decompressor, "BZip2"))
+        if suffix in (".zst", ".zstd"):
+            from fireblade.core.linux_streams import StrictZstd
+
+            return io.BufferedReader(StrictZstd(stream))
+        if suffix == ".lz4":
+            import lz4.frame
+
+            return io.BufferedReader(StrictBlocks(stream, lz4.frame.LZ4FrameDecompressor, "LZ4"))
         from fireblade.core.linux_logs import BoundedLzma
 
         return io.BufferedReader(BoundedLzma(stream, xz=suffix == ".xz"))
@@ -691,7 +728,10 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             reason = "Unsafe archive path"
         elif special:
             reason = "Special or sparse archive member"
-        elif regular and name.casefold().endswith(archives.SUFFIXES):
+        elif regular and (
+            name.casefold().endswith(archives.SUFFIXES + tuple(COMPRESSIONS))
+            or external_archives.detect(b"", name)
+        ):
             if size > container_limit:
                 reason = f"Archive exceeds the available CatScale expansion limit ({container_limit} bytes)"
         elif size > MAX_MEMBER:
@@ -710,6 +750,111 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             budget.consume(len(data))
             return data
 
+    def emit_binary(row, entry, path, family, record_host, record_collection, mode):
+        observed_host = row.get("Hôte", "")
+        if observed_host and record_host and observed_host != record_host:
+            row["Hôte déclaré"] = observed_host
+        row.update(
+            {
+                "Hôte": record_host or observed_host,
+                "Collecte": record_collection,
+                "Famille": family,
+                "Type": row.get("Format", mode),
+                "Source": path,
+            }
+        )
+        write(family, row)
+        totals["structured"] += 1
+        entry["rows"] += 1
+        if entry["rows"] % 4096 == 0:
+            report_progress(path)
+
+    def checked_sparse_extents(item):
+        if item.size < 0 or len(item.sparse) > MAX_MEMBERS:
+            raise ValueError("Invalid sparse extent map")
+        extents, previous = [], 0
+        for offset, length in item.sparse:
+            check_cancel()
+            if offset < 0 or length < 0 or offset + length > item.size:
+                raise ValueError("Invalid sparse extent map")
+            if not length:
+                continue
+            if offset < previous:
+                raise ValueError("Overlapping or unordered sparse extents")
+            previous = offset + length
+            extents.append((offset, previous))
+        return extents
+
+    def sparse_lastlog(archive, item, path, stored, extents):
+        """Read only record-aligned extents of a sparse lastlog, not its zero holes."""
+        from fireblade.core.linux_logs import binary_rows
+
+        width = 292  # the already-supported glibc LE lastlog format
+        if item.size % width:
+            raise ValueError("Unsupported sparse lastlog layout")
+        intervals = []
+        for offset, end_offset in extents:
+            start = offset // width * width
+            end = (end_offset + width - 1) // width * width
+            if intervals and intervals[-1][1] >= start:
+                intervals[-1] = (intervals[-1][0], max(intervals[-1][1], end))
+            else:
+                intervals.append((start, end))
+        if sum(end - start for start, end in intervals) > MAX_MEMBER:
+            raise ValueError("Sparse lastlog stored records exceed the CatScale per-file budget")
+
+        class Extent:
+            def __init__(self, raw, start, end):
+                raw.seek(start)
+                self.raw, self.remaining = raw, end - start
+
+            def read(self, size):
+                block = self.raw.read(min(size, self.remaining))
+                self.remaining -= len(block)
+                if not block and self.remaining:
+                    raise ValueError("Truncated sparse lastlog extent")
+                return block
+
+        entry = dict(
+            path=path,
+            status="pending",
+            kind="sparse lastlog",
+            size=item.size,
+            stored_size=stored,
+            rows=0,
+            raw_rows=0,
+        )
+        members.append(entry)
+        family = location(path)[0] or "Collecte CatScale"
+        found_host, found_collection = identity(path)
+        report_progress(path, force=True)
+        try:
+            with archive.extractfile(item) as incoming:
+                # Use the raw TAR member instead of a read-ahead buffer: physical
+                # extents are consumed in order even when logical offsets are huge.
+                for start, end in intervals:
+                    for row in binary_rows(
+                        Counted(Extent(incoming.raw, start, end)), path, start_offset=start
+                    ):
+                        emit_binary(
+                            row,
+                            entry,
+                            path,
+                            family,
+                            found_host or host,
+                            found_collection or collection,
+                            "lastlog",
+                        )
+            entry.update(
+                status="complete" if entry["rows"] else "empty",
+                note="Sparse lastlog records decoded from stored extents; zero holes were not expanded",
+            )
+        except (OperationCancelled, LimitReached):
+            raise
+        except (OSError, ValueError, tarfile.TarError, EOFError) as exc:
+            entry.update(status="error", reason=str(exc))
+            warnings.append(path + " : " + str(exc))
+
     def read_tar(stream, path, suffix, depth):
         compression = TAR_COMPRESSIONS.get(suffix, Path(suffix).suffix)
         with decompress(stream, compression) if compression else nullcontext(stream) as payload:
@@ -720,6 +865,42 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                     budget.count_member()
                     member_path = path + f"[entry {ordinal}]!/" + item.name
                     link = item.issym() or item.islnk()
+                    if item.isdir() and item.name.replace("\\", "/").rstrip("/") == ".":
+                        members.append(dict(path=member_path, status="directory", kind="directory"))
+                        continue
+                    if item.issparse() and safe_member(item.name):
+                        # Never materialize a sparse logical address space (which can be hundreds
+                        # of GiB). Preserve its location, logical and archived extent sizes.
+                        stored = sum(size for _offset, size in item.sparse or ())
+                        try:
+                            extents = checked_sparse_extents(item)
+                        except ValueError as exc:
+                            reason = str(exc)
+                            entry = dict(path=member_path, stored_size=stored)
+                            members.append(entry)
+                            metadata(entry, "sparse", size=item.size, detail=reason)
+                            entry.update(status="skipped", reason=reason)
+                            continue
+                        if item.isfile() and item.size <= min(MAX_SMALL_SPARSE, MAX_MEMBER):
+                            before = len(members)
+                            with archive.extractfile(item) as incoming:
+                                read(incoming, member_path, depth + 1)
+                            members[before].update(size=item.size, stored_size=stored)
+                            continue
+                        if item.isfile() and PurePosixPath(item.name).name.casefold() == "lastlog":
+                            try:
+                                sparse_lastlog(archive, item, member_path, stored, extents)
+                                continue
+                            except (OperationCancelled, LimitReached):
+                                raise
+                            except ValueError as exc:
+                                warnings.append(member_path + " : " + str(exc))
+                        reason = f"Sparse file not expanded: {item.size:,} logical bytes, {stored:,} stored bytes"
+                        entry = dict(path=member_path, stored_size=stored)
+                        members.append(entry)
+                        metadata(entry, "sparse", size=item.size, detail=reason)
+                        entry.update(status="skipped", reason=reason)
+                        continue
                     if rejected(
                         item.name,
                         member_path,
@@ -730,7 +911,9 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                         container_limit=MAX_EXPANDED,
                     ):
                         continue
-                    if link:
+                    if item.isdir():
+                        members.append(dict(path=member_path, status="directory", kind="directory"))
+                    elif link:
                         entry = dict(path=member_path)
                         members.append(entry)
                         metadata(
@@ -757,17 +940,17 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                     budget.count_member()
                     member_path = path + f"[entry {ordinal}]!/" + item.filename
                     mode = stat.S_IFMT(item.external_attr >> 16) if item.create_system == 3 else 0
-                    if (
-                        rejected(
-                            item.filename,
-                            member_path,
-                            item.file_size,
-                            regular=not item.is_dir() and mode in (0, stat.S_IFREG),
-                            special=mode not in (0, stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK),
-                            container_limit=MAX_EXPANDED - budget.expanded,
-                        )
-                        or item.is_dir()
+                    if rejected(
+                        item.filename,
+                        member_path,
+                        item.file_size,
+                        regular=not item.is_dir() and mode in (0, stat.S_IFREG),
+                        special=mode not in (0, stat.S_IFDIR, stat.S_IFREG, stat.S_IFLNK),
+                        container_limit=MAX_EXPANDED - budget.expanded,
                     ):
+                        continue
+                    if item.is_dir():
+                        members.append(dict(path=member_path, status="directory", kind="directory"))
                         continue
                     try:
                         with archive.open(item) as incoming:
@@ -796,6 +979,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
 
     def read(stream, path, depth=0):
         check_cancel()
+        report_progress(path, force=True)
         family = location(path)[0] or "Collecte CatScale"
         entry = dict(path=path, status="pending")
         members.append(entry)
@@ -805,24 +989,182 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         try:
             tar_suffix = next((suffix for suffix in TAR_SUFFIXES if name.endswith(suffix)), None)
             suffix = Path(name).suffix
+            # Names are not evidence of a format. A ZIP can have a misleading name,
+            # including a TAR suffix; detect it before the named reader has a chance
+            # to reject it without ever asking for its password.
+            prefix = stream.read(4096)
+
+            class Prefixed:
+                def __init__(self):
+                    self.prefix = io.BytesIO(prefix)
+
+                def read(self, size=-1):
+                    first = self.prefix.read(size)
+                    if size < 0:
+                        return first + stream.read()
+                    return first + stream.read(size - len(first)) if len(first) < size else first
+
+                def readline(self, limit=-1):
+                    first = self.prefix.readline(limit)
+                    if first.endswith(b"\n") or len(first) == limit:
+                        return first
+                    return first + stream.readline(limit - len(first) if limit >= 0 else -1)
+
+            incoming = Prefixed()
+            external_kind = external_archives.detect(prefix, "")
+            if (
+                not external_kind
+                and not tar_suffix
+                and suffix not in COMPRESSIONS
+                and suffix != ".zip"
+                and not prefix.startswith((b"PK\x03\x04", b"PK\x05\x06"))
+                and not archives.tar_header(prefix)
+                and not any(prefix.startswith(magic) for magic, _ in archives.STREAM_MAGIC)
+            ):
+                external_kind = external_archives.detect(b"", path)
+            if external_kind:
+                if depth >= MAX_DEPTH:
+                    raise ValueError("Limite de profondeur des archives atteinte")
+                with (
+                    external_archives.source_path(
+                        incoming,
+                        budget.consume,
+                        check_cancel,
+                        original=source if depth == 0 else None,
+                    ) as local,
+                    external_archives.password_cache(request_password) as passwords,
+                ):
+                    if external_kind in external_archives.ARCHIVE_KINDS:
+                        reader = external_archives.ExternalArchive(
+                            local, path, passwords, check_cancel, MAX_MEMBERS - budget.members
+                        )
+                        for ordinal, member in enumerate(reader.members(), 1):
+                            budget.count_member()
+                            member_path = path + f"[entry {ordinal}]!/" + member.name
+                            if rejected(
+                                member.name,
+                                member_path,
+                                member.size,
+                                regular=member.regular,
+                                special=not (member.regular or member.directory),
+                                container_limit=MAX_EXPANDED - budget.expanded,
+                            ):
+                                continue
+                            if member.directory:
+                                members.append(
+                                    dict(path=member_path, status="directory", kind="directory")
+                                )
+                                continue
+                            try:
+                                # Count the decoder's work even if the next reader
+                                # rejects the member before consuming all of it.
+                                budget.consume(member.size)
+                                with reader.open(member) as child:
+                                    read(child, member_path, depth + 1)
+                            except (OperationCancelled, LimitReached):
+                                raise
+                            except (OSError, ValueError, RuntimeError) as exc:
+                                members.append(
+                                    dict(path=member_path, status="error", reason=str(exc))
+                                )
+                    else:
+                        with external_archives.decrypted(
+                            local,
+                            external_kind,
+                            path,
+                            passwords,
+                            MAX_EXPANDED - budget.expanded,
+                            check_cancel,
+                        ) as child:
+                            child.seek(0, 2)
+                            budget.consume(child.tell())
+                            child.seek(0)
+                            budget.count_member()
+                            read(
+                                child, path + "!/" + external_archives.decoded_name(path), depth + 1
+                            )
+                        if external_kind == "openssl":
+                            entry["note"] = (
+                                "OpenSSL enc is unauthenticated; verify the decrypted payload against the acquisition checksum"
+                            )
+                            warnings.append(entry["note"])
+                entry["status"] = "archive"
+                return
+            if (
+                prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+                and suffix not in archives.ZIP_DOCUMENT_SUFFIXES
+            ):
+                tar_suffix, suffix = None, ".zip"
+            elif archives.tar_header(prefix, named=tar_suffix == ".tar"):
+                tar_suffix = ".tar"
+            else:
+                for magic, compression in (
+                    (b"\x1f\x8b", ".gz"),
+                    (b"BZh", ".bz2"),
+                    (b"\xfd7zXZ\0", ".xz"),
+                    (b"\x28\xb5\x2f\xfd", ".zst"),
+                    (b"\x04\x22\x4d\x18", ".lz4"),
+                ):
+                    if prefix.startswith(magic):
+                        if tar_suffix and compression in (".gz", ".bz2", ".xz"):
+                            tar_suffix = ".tar" + compression
+                        else:
+                            tar_suffix = None
+                            suffix = compression
+                        break
             if tar_suffix or suffix in COMPRESSIONS or suffix == ".zip":
                 if depth >= MAX_DEPTH:
                     raise ValueError("Limite de profondeur des archives atteinte")
                 if tar_suffix:
-                    read_tar(stream, path, tar_suffix, depth)
+                    read_tar(incoming, path, tar_suffix, depth)
                 elif suffix == ".zip":
-                    read_zip(stream, path, depth)
+                    if depth == 0:
+                        stream.seek(0)
+                        read_zip(stream, path, depth)
+                    else:
+                        read_zip(incoming, path, depth)
                 else:
                     name = PurePosixPath(path.replace("\\", "/")).name
-                    with decompress(stream, suffix) as incoming:
+                    with decompress(incoming, suffix) as decoded:
                         budget.count_member()
-                        read(incoming, path + "!/" + name[: -len(suffix)], depth + 1)
+                        original_suffix = Path(name.casefold()).suffix
+                        leaf = (
+                            name[: -len(original_suffix)]
+                            if original_suffix in COMPRESSIONS
+                            else name + ".decompressed"
+                        )
+                        read(decoded, path + "!/" + leaf, depth + 1)
                 entry["status"] = "archive"
                 return
             # Peek without assuming seek support on streamed tar members.
-            prefix = stream.read(4096)
             mode = kind(path)
             encoding = bom_encoding(prefix)
+            from fireblade.core import linux_logs
+
+            if prefix.startswith(b"LPKSHHRH"):
+                # Native systemd journals contain a random-access object index. Use
+                # the existing bounded reader with an anonymous, disk-backed spool.
+                entry.update(kind="systemd journal", rows=0, raw_rows=0)
+                with SpooledTemporaryFile(max_size=1024 * 1024) as spool:
+                    for data in chunks(incoming):
+                        spool.write(data)
+                        report_progress(path)
+                    spool.seek(0)
+                    for row in linux_logs.journal_rows(spool):
+                        budget.consume(len(row.get("Texte brut", "").encode("utf-8")))
+                        emit_binary(row, entry, path, family, record_host, record_collection, mode)
+                entry["note"] = "Journal objects decoded; internal seals and hashes not verified"
+                entry["status"] = "complete" if entry["rows"] else "empty"
+                return
+            binary_name = linux_logs.plain_name(path)
+            is_login_log = re.fullmatch(r"(?:utmp|wtmp|btmp|lastlog)(?:[.-].*)?", binary_name)
+            record_size = 292 if binary_name.startswith("lastlog") else 384
+            if is_login_log and b"\0" in prefix and len(prefix) >= record_size and not encoding:
+                entry.update(kind="Linux login accounting", rows=0, raw_rows=0)
+                for row in linux_logs.binary_rows(Counted(incoming), path):
+                    emit_binary(row, entry, path, family, record_host, record_collection, mode)
+                entry["status"] = "complete" if entry["rows"] else "empty"
+                return
             if b"\0" in prefix and not encoding and mode != "head-blocks":
                 digest = hashlib.sha256(prefix)
                 size = len(prefix)
@@ -833,23 +1175,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 metadata(entry, "binary", size=size, digest=digest.hexdigest())
                 return
 
-            class Prefixed:
-                def __init__(self):
-                    self.prefix = io.BytesIO(prefix)
-
-                def read(self, size):
-                    first = self.prefix.read(size)
-                    return first + stream.read(size - len(first)) if len(first) < size else first
-
-                def readline(self, limit):
-                    first = self.prefix.readline(limit)
-                    if first.endswith(b"\n") or len(first) == limit:
-                        return first
-                    return first + stream.readline(limit - len(first))
-
             total = raw_count = 0
             headers = []
-            incoming = Prefixed()
             lines = AlignedLines(incoming, encoding) if encoding else incoming
             for row in records(
                 numbered_lines(lines, budget, encoding), path, warnings, headers=headers
@@ -869,6 +1196,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 totals["raw" if raw else "structured"] += 1
                 raw_count += raw
                 entry.update(rows=total, raw_rows=raw_count)
+                if total % 4096 == 0:
+                    report_progress(path)
             entry.update(status="complete" if total else "empty", rows=total, raw_rows=raw_count)
             if headers:
                 entry["headers"] = headers
@@ -880,6 +1209,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             tarfile.TarError,
             zipfile.BadZipFile,
             lzma.LZMAError,
+            ZstdError,
+            RuntimeError,
             zlib.error,
             EOFError,
         ) as exc:
@@ -897,7 +1228,9 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             metadata(entry, "symlink", target=link_target)
         else:
             with source.open("rb") as stream:
+                source_stream = stream
                 read(stream, path)
+                source_stream = None
     except LimitReached as exc:
         pending = [member for member in members if member["status"] == "pending"]
         if not pending:
@@ -912,6 +1245,9 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             handle.close()
     # Remove entirely empty fields using a disk-backed second pass, so each
     # family's grid shows relevant columns without loading the CSV into memory.
+    compacted = 0
+    row_total = sum(item["rows"] for item in outputs.values())
+    report_progress("Preparing CatScale tables", force=True, fraction=0.8)
     for family, item in outputs.items():
         target = Path(item["csv"])
         compact = target.with_suffix(".compact")
@@ -927,7 +1263,14 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             for row in reader:
                 check_cancel()
                 writer.writerow([row[index] for index in indices])
+                compacted += 1
+                if compacted % 4096 == 0:
+                    report_progress(
+                        "Preparing CatScale tables",
+                        fraction=0.8 + 0.2 * compacted / max(1, row_total),
+                    )
         compact.replace(target)
+    report_progress("CatScale tables ready", force=True, fraction=1.0)
     if totals["raw"]:
         warnings.append(
             str(totals["raw"]) + " ligne(s) conservée(s) en lecture brute (colonne Lecture)"

@@ -48,3 +48,19 @@ def test_the_current_file_is_named_while_it_is_read():
     assert state["current"].endswith("Security.evtx")
     assert state["done"] == 0
     assert state["remaining"] == 0, "a remaining time was promised before any file finished"
+
+
+def test_large_first_file_reports_measured_progress_and_records():
+    progress = CollectionProgress()
+    progress.inventory([100])
+    progress.begin("collection.tar.gz", 100)
+    progress.reading("collection.tar.gz", 0.35, 1200, "nested.log")
+    state = progress.snapshot()
+    assert state["percent"] == 35.0 and state["rows"] == 1200
+    assert state["current"] == "nested.log" and state["done"] == 0
+    # A different parallel worker must not advance this file's percentage.
+    progress.reading("other.tar.gz", 0.9, 9999, "other.log")
+    assert progress.snapshot()["percent"] == 35.0
+    progress.finish_current()
+    progress.done_all()
+    assert progress.snapshot()["percent"] == 100.0

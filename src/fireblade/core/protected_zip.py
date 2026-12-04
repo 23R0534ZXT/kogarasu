@@ -1,11 +1,23 @@
 """Open individual ZIP members, asking for an encrypted archive's password on demand."""
 
+import inspect
 import io
 import threading
 import zipfile
 from contextlib import ExitStack, contextmanager
 
 from fireblade.core.errors import OperationCancelled
+
+
+class BadArchivePassword(ValueError):
+    """An explicitly supplied archive credential was rejected."""
+
+
+class ArchiveCredentialSkipped(ValueError):
+    """The examiner explicitly chose to continue without this protected archive."""
+
+    def __init__(self):
+        super().__init__("Protected archive skipped by the examiner; original evidence retained")
 
 
 class ImportPasswords:
@@ -19,6 +31,7 @@ class ImportPasswords:
         self._condition = threading.Condition()
         self._accepted = []
         self._pending = {}
+        self._skipped = set()
         self._closed = False
 
     def clear(self):
@@ -26,7 +39,22 @@ class ImportPasswords:
             self._closed = True
             self._accepted.clear()
             self._pending.clear()
+            self._skipped.clear()
             self._condition.notify_all()
+
+    def _check_skipped(self, label):
+        with self._condition:
+            if label in self._skipped:
+                raise ArchiveCredentialSkipped()
+
+    def _ask(self, label, retry, *options):
+        self._check_skipped(label)
+        try:
+            return self._request(label, retry, *options)
+        except ArchiveCredentialSkipped:
+            with self._condition:
+                self._skipped.add(label)
+            raise
 
     def _candidate(self, tried, token):
         thread = threading.get_ident()
@@ -58,15 +86,74 @@ class ImportPasswords:
             self._pending.pop(token, None)
             self._condition.notify_all()
 
+    def verified(self, label, operation, *, profiles=None, cache=True):
+        """Run a complete integrity-checked decode, retrying only supplied credentials.
+
+        Unlike streaming ZIP reads, an external decoder returns only after its
+        complete output has been checked. Profiles are acquisition settings, not
+        additional password guesses.
+        """
+        tried, token, retry = set(), object(), False
+        try:
+            while True:
+                self._check_skipped(label)
+                password = self._candidate(tried, token)
+                manual = password is None
+                profile = profiles[0][0] if profiles else None
+                if manual:
+                    if profiles:
+                        try:
+                            inspect.signature(self._request).bind(label, retry, profiles)
+                        except (TypeError, ValueError):
+                            answer = self._ask(label, retry)
+                        else:
+                            answer = self._ask(label, retry, profiles)
+                        if isinstance(answer, tuple):
+                            password, profile = answer
+                        else:
+                            password = answer
+                    else:
+                        password = self._ask(label, retry)
+                else:
+                    tried.add(password)
+                try:
+                    result = operation(password, profile) if profiles else operation(password)
+                except BadArchivePassword:
+                    if manual:
+                        retry = True
+                    continue
+                self._release(token, password if cache else None)
+                return result
+        finally:
+            self._release(token)
+
+    def identity(self, label, kind, operation):
+        """Request a private identity only for recipient-encrypted evidence.
+
+        Do not cache private keys. A worker holds the supplied bytes solely while
+        opening the current envelope; the prompt rendezvous clears its answer.
+        """
+        retry = False
+        while True:
+            with self._condition:
+                if self._closed:
+                    raise OperationCancelled()
+            password, identity = self._ask(label, retry, None, kind)
+            try:
+                return operation(password, identity)
+            except BadArchivePassword:
+                retry = True
+
     @contextmanager
     def open(self, label, size, opener):
         tried, token, retry = set(), object(), False
         try:
             while True:
+                self._check_skipped(label)
                 password = self._candidate(tried, token)
                 manual = password is None
                 if manual:
-                    password = self._request(label, retry)
+                    password = self._ask(label, retry)
                 else:
                     tried.add(password)
                 try:

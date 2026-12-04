@@ -310,3 +310,73 @@ def test_truncated_unnamed_compressed_file_does_not_interrupt_other_evidence(tmp
         )
     finally:
         library.close()
+
+
+def test_standalone_compression_streams_dispatch_their_inner_csv(tmp_path):
+    import bz2
+    import lzma
+
+    import lz4.frame
+    import zstandard
+
+    folder = tmp_path / "capture"
+    folder.mkdir()
+    for suffix, compressor in (
+        ("gz", gzip.compress),
+        ("bz2", bz2.compress),
+        ("xz", lzma.compress),
+        ("zst", zstandard.ZstdCompressor().compress),
+        ("lz4", lz4.frame.compress),
+    ):
+        data = f"Asset,Count\nFixture-{suffix},42\n".encode()
+        (folder / f"table-{suffix}.csv.{suffix}").write_bytes(compressor(data))
+    library = Library(tmp_path / "cases")
+    identifier = library.create_case("Compressed streams")["id"]
+    try:
+        assert all(archives.archive_kind(source) for source in folder.iterdir())
+        result = library.import_source(identifier, folder)
+        assert result["analyses"] == 5
+        labels = [item["label"] for item in library.case(identifier)["analyses"]]
+        assert all(".csv" in label for label in labels)
+    finally:
+        library.close()
+
+
+def test_compressed_stream_limit_leaves_no_partial_output(tmp_path, monkeypatch):
+    source = tmp_path / "table.csv.gz"
+    source.write_bytes(gzip.compress(b"Asset,Count\nFixture,42\n"))
+    monkeypatch.setattr(archives, "MAX_BYTES", 8)
+    files, problems = archives.extract(source, tmp_path / "out")
+    assert not files and problems and not list((tmp_path / "out").iterdir())
+
+
+def test_recognised_damaged_archive_is_reported_without_losing_sibling(tmp_path):
+    folder = tmp_path / "capture"
+    folder.mkdir()
+    (folder / "unavailable.7z").write_bytes(b"7z\xbc\xaf\x27\x1c" + b"fixture")
+    (folder / "data.csv").write_text("Asset,Count\nFixture,42\n")
+    library = Library(tmp_path / "cases")
+    identifier = library.create_case("Unsupported archive format")["id"]
+    try:
+        preview = library.preview_source(folder / "unavailable.7z")
+        assert preview["archive_format"] == "7zip"
+        result = library.import_source(identifier, folder)
+        assert result["status"] == "complete_with_warnings" and result["analyses"] == 1
+        report = library.collection_files(identifier)["files"]
+        entry = next(x for x in report if "unavailable.7z" in x["name"])
+        assert entry["status"] == "attention" and "could not be opened" in entry["reason"]
+    finally:
+        library.close()
+
+
+def test_generic_archive_keeps_timestamped_posix_member(tmp_path):
+    import os
+
+    if os.name == "nt":
+        pytest.skip("Windows does not support colons in ordinary filenames")
+    source = tmp_path / "capture.zip"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("nested/report_2026-07-29T05:18:13Z.csv", "Asset,Count\nFixture,42\n")
+    files, problems = archives.extract(source, tmp_path / "out")
+    assert len(files) == 1 and not problems
+    assert files[0].name == "report_2026-07-29T05:18:13Z.csv"

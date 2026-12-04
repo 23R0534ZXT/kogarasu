@@ -40,7 +40,11 @@ jobs:
       - name: System libraries (the suite imports Qt, headless)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libgl1 libreoffice-writer fonts-liberation
+          sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libgl1 libreoffice-writer fonts-liberation gnupg openssl
+      - name: Install pinned archive decoders
+        run: |
+          python scripts/install_archive_tools.py --dest "$RUNNER_TEMP/kogarasu-archive-tools"
+          echo "FIREBLADE_ARCHIVE_TOOLS=$RUNNER_TEMP/kogarasu-archive-tools" >> "$GITHUB_ENV"
       - name: Install
         run: |
           python -m pip install --upgrade pip
@@ -57,6 +61,9 @@ jobs:
         if: matrix.suite == 'core'
         run: |
           for file in src/fireblade/web/static/*.js; do node --check "$file"; done
+      - name: Extended archive and encryption qualification
+        if: matrix.suite == 'core'
+        run: timeout 300 python -m pytest tests/core/test_external_archives.py tests/web/test_external_archive_import.py -vv
       - name: Core and API suite (Desktop UI tests run in the Windows workflow)
         if: matrix.suite == 'core'
         run: >-

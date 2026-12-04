@@ -21,6 +21,7 @@ on:
       - 'src/fireblade/**'
       - 'config/forensic-toolchain.json'
       - 'scripts/fetch_readers.py'
+      - 'scripts/install_archive_tools.py'
       - 'scripts/host_release.py'
       - '.github/workflows/containers.yml'
     tags: ['v*', 'container/v*']
@@ -170,6 +171,7 @@ jobs:
             docker logs "$smoke"
             exit 1
           fi
+          docker exec "$smoke" python -c 'from fireblade.core.external_archives import KINDS, available; assert all(available(kind) for kind in KINDS)'
           docker rm -f "$smoke" >/dev/null
           trap - EXIT
           for image in kogarasu-driver kagarasu-driver; do

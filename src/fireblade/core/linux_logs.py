@@ -281,12 +281,14 @@ def timestamp(seconds, micros=0):
         raise ValueError("Horodatage binaire hors plage") from None
 
 
-def binary_rows(stream, path):
+def binary_rows(stream, path, *, start_offset=0):
     """Linux glibc little-endian utmp (384 B), lastlog (292 B); never guess ABI."""
     name = plain_name(path)
     lastlog = bool(re.fullmatch(r"lastlog(?:[.-].*)?", name))
     size = 292 if lastlog else 384
-    ordinal = 0
+    if start_offset < 0 or start_offset % size:
+        raise ValueError("Unaligned Linux accounting record offset")
+    ordinal = start_offset // size
 
     def chunks():
         nonlocal ordinal
@@ -839,6 +841,81 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
 
             incoming = Prefix()
             name = path.casefold()
+            from fireblade.core import archives, external_archives
+
+            external_kind = external_archives.detect(prefix, "")
+            if (
+                not external_kind
+                and not prefix.startswith((b"PK\x03\x04", b"PK\x05\x06"))
+                and not archives.tar_header(prefix)
+                and not any(prefix.startswith(magic) for magic, _ in archives.STREAM_MAGIC)
+            ):
+                external_kind = external_archives.detect(b"", path)
+            if external_kind:
+                if depth >= MAX_DEPTH:
+                    raise ValueError("Profondeur de compression/archives supérieure à 8")
+                with (
+                    external_archives.source_path(
+                        incoming, consume, check_cancel, original=source if depth == 0 else None
+                    ) as local,
+                    external_archives.password_cache(request_password) as passwords,
+                ):
+                    if external_kind in external_archives.ARCHIVE_KINDS:
+                        reader = external_archives.ExternalArchive(
+                            local, path, passwords, check_cancel, MAX_MEMBERS - member_count
+                        )
+                        for ordinal, item in enumerate(reader.members(), 1):
+                            check_cancel()
+                            member_path = path + f"[entry {ordinal}]!/" + item.name
+                            if item.directory or not item.regular or not safe_member(item.name):
+                                member_count += 1
+                                if member_count > MAX_MEMBERS:
+                                    raise ValueError("Limite de 100000 membres Linux atteinte")
+                                members.append(
+                                    dict(
+                                        path=member_path,
+                                        status="directory"
+                                        if item.directory and safe_member(item.name)
+                                        else "skipped",
+                                        reason=""
+                                        if item.directory and safe_member(item.name)
+                                        else "Unsafe name, link or special file refused",
+                                    )
+                                )
+                                continue
+                            try:
+                                consume(item.size)
+                                with reader.open(item) as child:
+                                    read(child, member_path, depth + 1)
+                            except OperationCancelled:
+                                raise
+                            except (OSError, ValueError, RuntimeError) as exc:
+                                members.append(
+                                    dict(path=member_path, status="error", reason=str(exc))
+                                )
+                                if expanded > MAX_EXPANDED:
+                                    raise
+                    else:
+                        with external_archives.decrypted(
+                            local,
+                            external_kind,
+                            path,
+                            passwords,
+                            min(archives.MAX_BYTES, MAX_EXPANDED - expanded),
+                            check_cancel,
+                        ) as child:
+                            child.seek(0, 2)
+                            consume(child.tell())
+                            child.seek(0)
+                            read(
+                                child, path + "!/" + external_archives.decoded_name(path), depth + 1
+                            )
+                        if external_kind == "openssl":
+                            entry["note"] = (
+                                "OpenSSL enc is unauthenticated; verify the decrypted payload against the acquisition checksum"
+                            )
+                entry["status"] = "archive"
+                return
             compression = None
             if prefix.startswith(b"\x1f\x8b"):
                 compression = "gzip"

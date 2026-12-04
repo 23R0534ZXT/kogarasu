@@ -891,6 +891,7 @@ EN = {
     "Historique des opérations": "Operation history",
     "Historique et récupération": "History and recovery",
     "Hôte": "Host",
+    "Hôte déclaré": "Reported host",
     "IOC rejetés.": "IOCs rejected.",
     "IOC_normalisé": "Normalized_IOC",
     "ISO avec 7 décimales": "ISO with 7 decimals",

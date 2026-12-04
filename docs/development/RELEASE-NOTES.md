@@ -1,5 +1,16 @@
 # Kogarasu 0.16.3 — Client report studio, network diagrams and artifact reviews
 
+## Docker revision 5 (application version 0.16.3)
+
+### Recursive, password-aware evidence import
+
+- The file and folder import paths discover archives by content and recurse through nested directories and mixed compression/encryption layers, including misleading extensions. ZIP AES/ZipCrypto, 7z and RAR3/RAR5 header/member encryption, TAR, GZIP, BZip2, XZ/LZMA, Zstandard, LZ4 and additional 7-Zip archive formats (CAB, CPIO, AR, XAR, ARJ, LZH, Unix Compress and RPM) are integrated. Pinned upstream readers and their notices ship in the Host image.
+- OpenPGP and age password-encrypted envelopes and recipient-key envelopes continue through the same import pipeline. The private identity is supplied to the current import only; password and identity material never enters case reports. OpenSSL `enc` requires the selected acquisition cipher/KDF profile and is explicitly marked unauthenticated.
+- A wrong password can be corrected; verified passwords are reused within one import. A protected archive can be skipped while its siblings are read, or the entire import cancelled. Decrypted output is published only after decoder integrity and size checks; resource limits and refused members remain visible.
+- CatScale imports retain nested directory dispositions, handle valid POSIX timestamped names, decode systemd journals and login accounting, and read large sparse `lastlog` files from their bounded stored extents. The file-upload and reading progress is visible; **Imports → Archive members…** exposes paginated nested paths and reading outcomes.
+
+The application and original `v0.16.3` release tag remain unchanged. The matching Host/Driver containers are published under `0.16.3-r5` using the revision workflow.
+
 ## Docker revision 4 (application version 0.16.3)
 
 The Host adopts the compact Qt-inspired visual language of the original workspace, following the approved visual comparison. The investigation checklist uses dense lists for reviews, notes and related evidence. The graph title bars, My graphs component/template palette, correlation panels, process lineage and Help feature directory use the same understated panel and list style. Report studio uses compact step tabs, review properties and delivery-format rows, with the existing document content, editable ODT exchange and export flow preserved. These surfaces inherit the workspace palette, including dark and custom themes, and remain usable on narrow windows.
