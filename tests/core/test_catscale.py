@@ -816,7 +816,7 @@ def test_archive_with_fifty_hosts_retains_all_host_identities(tmp_path):
 
 
 def test_nested_zip_signature_with_misleading_name_requests_password(tmp_path):
-    import pyzipper
+    pyzipper = pytest.importorskip("pyzipper")
 
     payload = io.BytesIO()
     with pyzipper.AESZipFile(payload, "w", encryption=pyzipper.WZ_AES) as archive:
