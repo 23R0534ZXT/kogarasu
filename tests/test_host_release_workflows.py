@@ -146,3 +146,25 @@ def test_release_notes_and_host_recette_include_the_offline_distribution():
     )
     assert "scripts/build_offline_package.sh fireblade:ci" in recette
     assert "scripts/test_offline_package.sh" in recette
+
+
+def test_existing_release_backfill_is_explicit_and_does_not_publish_regular_images():
+    containers = workflow("containers")
+    assert "offline_release" in containers["on"]["workflow_dispatch"]["inputs"]
+    for image in ("host", "driver"):
+        assert "inputs.offline_release == ''" in containers["jobs"][image]["if"]
+    backfill = containers["jobs"]["offline-backfill"]
+    assert "inputs.offline_release != ''" in backfill["if"]
+    assert backfill["permissions"]["contents"] == "write"
+    build = next(
+        step
+        for step in backfill["steps"]
+        if step.get("uses", "").startswith("docker/build-push-action@")
+    )
+    assert build["with"]["load"] == "true"
+    assert "push" not in build["with"]
+    script = "\n".join(step.get("run", "") for step in backfill["steps"])
+    assert 'python -m scripts.host_release "$TAG"' in script
+    assert script.index("build_offline_package.sh") < script.index("test_offline_package.sh")
+    assert script.index("test_offline_package.sh") < script.index("gh release upload")
+    assert "--clobber" not in script
