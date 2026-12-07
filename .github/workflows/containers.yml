@@ -14,6 +14,7 @@ on:
       - 'Dockerfile'
       - '.dockerignore'
       - 'deploy/host/**'
+      - 'deploy/offline/**'
       - 'pyproject.toml'
       - 'requirements-core.txt'
       - 'requirements-driver.txt'
@@ -23,9 +24,17 @@ on:
       - 'scripts/fetch_readers.py'
       - 'scripts/install_archive_tools.py'
       - 'scripts/host_release.py'
+      - 'scripts/build_offline_package.sh'
+      - 'scripts/test_offline_package.sh'
       - '.github/workflows/containers.yml'
     tags: ['v*', 'container/v*']
   workflow_dispatch:
+    inputs:
+      offline_release:
+        description: 'Attach a qualified offline package to an existing version release (e.g. v0.16.3), without publishing container tags'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -37,6 +46,7 @@ concurrency:
 
 jobs:
   host:
+    if: github.event_name != 'workflow_dispatch' || inputs.offline_release == ''
     name: Host image
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -84,6 +94,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=host
 
   driver:
+    if: github.event_name != 'workflow_dispatch' || inputs.offline_release == ''
     name: Driver image
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -126,6 +137,136 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=driver
           cache-to: type=gha,mode=max,scope=driver
+
+  offline:
+    name: Qualify and attach the air-gapped Host package
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [host]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      packages: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOST_DIGEST: ${{ needs.host.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate version
+        run: python -m scripts.host_release "$GITHUB_REF_NAME"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package the exact published Host image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$HOST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kogarasu@$HOST_DIGEST"
+          docker pull --platform linux/amd64 "$image"
+          scripts/build_offline_package.sh "$image" "$version" "$RUNNER_TEMP/offline"
+          # Fresh installation: the source image and package tag must both be absent.
+          docker image rm "kogarasu-offline:$version"
+          if docker image inspect "$image" >/dev/null 2>&1; then
+            docker image rm "$image"
+          fi
+          if docker image inspect "$image" >/dev/null 2>&1 ||
+             docker image inspect "kogarasu-offline:$version" >/dev/null 2>&1; then
+            echo "Image unexpectedly remains installed" >&2
+            exit 1
+          fi
+      - name: Install and investigate using the offline asset
+        shell: bash
+        run: scripts/test_offline_package.sh "$RUNNER_TEMP/offline/kogarasu-offline-${GITHUB_REF_NAME}-linux-amd64.tar.gz"
+      - name: Attach qualified archive and SHA-256 to the matching release
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Tag-triggered release.yml runs in parallel; manual release dispatch creates it first.
+          for attempt in {1..30}; do
+            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 10
+          done
+          gh release view "$GITHUB_REF_NAME" >/dev/null
+          asset="$RUNNER_TEMP/offline/kogarasu-offline-${GITHUB_REF_NAME}-linux-amd64.tar.gz"
+          gh release upload "$GITHUB_REF_NAME" "$asset" "$asset.sha256"
+
+  offline-backfill:
+    name: Backfill an existing release with a qualified offline package
+    if: github.event_name == 'workflow_dispatch' && inputs.offline_release != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.offline_release }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard existing version release and asset names
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m scripts.host_release "$TAG"
+          gh release view "$TAG" --json assets,isDraft > "$RUNNER_TEMP/offline-release.json"
+          python - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          data = json.loads((Path(os.environ["RUNNER_TEMP"]) / "offline-release.json").read_text())
+          asset = f'kogarasu-offline-{os.environ["TAG"]}-linux-amd64.tar.gz'
+          if data["isDraft"] or any(a["name"] in {asset, asset + ".sha256"} for a in data["assets"]):
+              raise SystemExit("Refusing a draft release or replacement of existing offline assets.")
+          PYTHON
+      - uses: docker/setup-buildx-action@v3
+      - name: Build Host from the checked-out version without publishing registry tags
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: kogarasu:offline-backfill
+          cache-from: type=gha,scope=host
+      - name: Generate the archive and remove the source image
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          scripts/build_offline_package.sh kogarasu:offline-backfill "$version" "$RUNNER_TEMP/offline"
+          docker image rm "kogarasu-offline:$version" kogarasu:offline-backfill
+      - name: Qualify the actual package from the empty local image store
+        shell: bash
+        run: scripts/test_offline_package.sh "$RUNNER_TEMP/offline/kogarasu-offline-$TAG-linux-amd64.tar.gz"
+      - name: Attach the qualified assets to the existing release
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset="$RUNNER_TEMP/offline/kogarasu-offline-$TAG-linux-amd64.tar.gz"
+          gh release upload "$TAG" "$asset" "$asset.sha256"
+          # Preserve all existing notes and record the exact source commit of this backfill.
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/old-release.md"
+          {
+            echo "## Air-gapped Host package (Linux/amd64)"
+            echo
+            echo "A qualified offline-only package is available in the assets below. The original version tag and normal published container images are unchanged."
+            echo
+            echo "- \`$(basename "$asset")\`"
+            echo "- \`$(basename "$asset").sha256\`"
+            echo
+            echo "Verify the SHA-256, transfer both files, extract the archive and run \`bash install.sh\` on a disconnected workstation with Docker Engine 28+ already installed."
+            echo
+            echo "[Offline installation, prerequisites and update guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/deploy/offline/README.md) · [Source commit](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA) · [Package qualification](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+            echo
+            cat "$RUNNER_TEMP/old-release.md"
+          } > "$RUNNER_TEMP/new-release.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/new-release.md"
 
   promote-revision:
     name: Promote tested container revision

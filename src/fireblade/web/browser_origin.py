@@ -33,8 +33,9 @@ def matches_origin(origin, scheme, host):
 
 
 class BrowserOrigin:
-    def __init__(self, app):
+    def __init__(self, app, offline=False):
         self.app = app
+        self.offline = offline
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -57,10 +58,20 @@ class BrowserOrigin:
                 fields = MutableHeaders(scope=message)
                 fields.setdefault("X-Content-Type-Options", "nosniff")
                 fields.setdefault("Referrer-Policy", "no-referrer")
-                fields.setdefault(
-                    "Content-Security-Policy",
-                    "frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
-                )
+                policy = "frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+                if self.offline:
+                    # Keep the local UI, embedded previews and generated downloads working,
+                    # but never fetch external browser resources or make external API calls.
+                    policy += (
+                        "; default-src 'self'; connect-src 'self'; "
+                        "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                        "img-src 'self' data: blob:; font-src 'self' data:; "
+                        "media-src 'self' data: blob:; frame-src 'self' data: blob:; "
+                        "worker-src 'self' blob:; object-src 'none'"
+                    )
+                    fields.append("Content-Security-Policy", policy)
+                else:
+                    fields.setdefault("Content-Security-Policy", policy)
             await send(message)
 
         await self.app(scope, receive, security_headers)

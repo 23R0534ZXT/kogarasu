@@ -4,7 +4,8 @@ Host runs the shared Fireblade analysis engine in a Linux container and serves i
 interface in a browser on the analyst's workstation. The standard deployment keeps
 multiple cases in one persistent library. The optional driver gives each case its own
 container and volume. For installation and a first investigation, follow the
-[quick start](../../README.md#quick-start).
+[quick start](../../README.md#quick-start). For disconnected workstations, see the
+[offline release package](../../deploy/offline/README.md).
 
 ![Artifact review in a synthetic Host case](../assets/host/host-workspace.png)
 

@@ -56,6 +56,13 @@ jobs:
                   "no access control: keep it bound to localhost.", "",
                   f"One container per case: `ghcr.io/{repo}-driver:{tag}`. "
                   f"See the [driver deployment guide](https://github.com/{repo}/blob/v{tag}/deploy/host/README.md).", "",
+                  "## Air-gapped installation — Host (Linux/amd64)", "",
+                  f"Download `kogarasu-offline-v{tag}-linux-amd64.tar.gz` and its `.sha256` companion "
+                  "from the assets below once the container workflow has qualified and attached them. "
+                  "Verify the checksum on both the transfer and isolated workstations, extract, "
+                  "then run `bash install.sh` with a local Docker Engine already installed. "
+                  "The archive includes all application dependencies and readers. "
+                  f"[Offline installation and update guide](https://github.com/{repo}/blob/v{tag}/deploy/offline/README.md).", "",
                   "The Windows edition is frozen at 0.7.9 and is not part of this release."]
           Path("release-body.md").write_text("\n".join(text).strip() + "\n", encoding="utf-8")
           Path("release-title.txt").write_text(title.strip(), encoding="utf-8")
