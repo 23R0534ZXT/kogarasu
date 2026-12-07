@@ -110,6 +110,16 @@ for the case mount. On Windows PowerShell 5.1, omit the trailing `&& echo ...`
 (PowerShell 7 supports it). The startup message confirms the container was launched;
 check readiness and the running version at <http://localhost:8080/health>.
 
+### Air-gapped forensic workstations
+
+For an isolated Linux x86-64 workstation, download the versioned
+`kogarasu-offline-v<VERSION>-linux-amd64.tar.gz` and accompanying `.sha256`
+from [GitHub Releases](https://github.com/23R0534ZXT/kogarasu/releases).
+The release workflow attaches them after qualification. Transfer both files,
+verify the SHA-256, extract and run `bash install.sh` with a preinstalled local
+Docker Engine. No registry, package manager or model download is used.
+See the [offline installation, prerequisites and update guide](deploy/offline/README.md).
+
 ### Try a first case
 
 1. Save [demo.csv](examples/demo.csv) with GitHub’s **Download raw file** control. On the
@@ -133,7 +143,7 @@ and [raw artifact pack](https://github.com/23R0534ZXT/kogarasu/releases/download
 | Stop or resume | Run `docker stop kogarasu` or `docker start kogarasu`. |
 | Upgrade | Pull the new image, stop and remove your existing container, then repeat the quick start using its case directory and plug-in volume. See the [rename migration](deploy/host/README.md#upgrading-from-kagarasu) for deployments created before 0.15.1. |
 | Select a version | The `:latest` tag follows stable releases. Use a published version tag for a repeatable deployment or `:edge` to follow `main`. |
-| Work offline | Pull the image while connected. Then replace `--pull always` with `--pull never` and add `-e FIREBLADE_UPDATE_CHECK=off` before the image name. The image includes the readers and .NET 10 runtime. |
+| Work offline | Use the [air-gapped release package](deploy/offline/README.md): transfer, verify, extract and install without a pull. |
 
 The optional update notice checks GitHub's public releases API and caches the result for
 six hours. The release notes identify the changes to review before an upgrade. [Published releases](https://github.com/23R0534ZXT/kogarasu/releases)

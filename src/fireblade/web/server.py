@@ -19,7 +19,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from fireblade.web import checklist_evidence, english, erasure_jobs, feature_catalog, report_drafts
+from fireblade.web import (
+    checklist_evidence,
+    english,
+    erasure_jobs,
+    feature_catalog,
+    offline,
+    report_drafts,
+)
 from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
@@ -225,11 +232,12 @@ def create_app(
     app = FastAPI(
         title="Kogarasu Host",
         version=version or "0",
-        docs_url="/api/docs",
+        docs_url=None if offline.enabled() else "/api/docs",
+        redoc_url=None if offline.enabled() else "/redoc",
         openapi_url="/api/openapi.json",
     )
 
-    app.add_middleware(BrowserOrigin)
+    app.add_middleware(BrowserOrigin, offline=offline.enabled())
 
     @app.exception_handler(ServiceError)
     async def _service_error(_request, exc: ServiceError):
@@ -251,6 +259,7 @@ def create_app(
             "cases": len(catalogue["cases"]),
             "errors": len(catalogue["errors"]),
             "update": updates.info(refresh=False),
+            "offline": offline.enabled(),
         }
 
     @app.get("/api/version")
