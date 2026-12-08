@@ -1,10 +1,59 @@
 """Bound CSV ingestion queries without splitting quoted or multiline records."""
 
 import csv
+import glob
+import os
+import string
 import tempfile
+import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
 
 CHUNK_BYTES = 16 * 1024 * 1024
+
+
+@contextmanager
+def native_scan_path(path):
+    """Give DuckDB a literal local file even if its glob syntax also matches siblings."""
+    name = str(path)
+    escaped = glob.escape(name)
+    if os.name != "posix" or "\\" not in name or name == escaped:
+        yield escaped
+        return
+    # In a glob, DuckDB treats a POSIX basename's backslash as a directory
+    # separator. Escaping brackets alone could then select a different file.
+    # A private symlink supplies an unambiguous name without copying the data.
+    scratch = tempfile.gettempdir()
+    if "\\" in scratch and glob.escape(scratch) != scratch:
+        scratch = "/tmp"
+    with tempfile.TemporaryDirectory(prefix=".fireblade-scan-", dir=scratch) as temporary:
+        alias = Path(temporary) / "input"
+        alias.symlink_to(Path(path).absolute())
+        yield glob.escape(str(alias))
+
+
+def fallback_headers(row):
+    """Match the native CSV reader's labels when its schema sample cannot fit."""
+    ascii_lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+    digits = len(str(len(row) - 1))
+    seen = {}
+    labels = []
+    for index, value in enumerate(row):
+        if value.strip(string.whitespace):
+            # The native sniffer trims Unicode space separators, preserving
+            # literal tabs and line breaks around nonempty names.
+            spaces = "".join({char for char in value if unicodedata.category(char) == "Zs"})
+            name = value.strip(spaces)
+        else:
+            name = f"column{index:0{digits}d}"
+        key = name.translate(ascii_lower)
+        while key in seen:
+            seen[key] += 1
+            name = f"{name}_{seen[key]}"
+            key = name.translate(ascii_lower)
+        seen[key] = 0
+        labels.append(name)
+    return labels
 
 
 def leading_blank_records(source, check_cancelled):

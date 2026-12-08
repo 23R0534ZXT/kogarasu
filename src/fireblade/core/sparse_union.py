@@ -102,6 +102,7 @@ def organize_sparse(collection, sources):
     """Build a verified, cancellable union through compact Parquet bridges."""
     from fireblade.core.collection import atomic_json, check_cancel
     from fireblade.core.collection_organization import column_keys
+    from fireblade.core.csv_chunks import native_scan_path
     from fireblade.core.engine import Case
     from fireblade.core.models import View
 
@@ -190,9 +191,10 @@ def organize_sparse(collection, sources):
                         check_cancel()
                         with collection._case_lock:
                             collection._active_case = case
-                        with case.operation():
+                        with case.operation(), native_scan_path(bridge) as scan_path:
                             case.db.execute(
-                                "INSERT INTO events SELECT * FROM read_parquet(?)", [str(bridge)]
+                                "INSERT INTO events SELECT * FROM read_parquet(?, hive_partitioning=false)",
+                                [scan_path],
                             )
                 references.append(
                     {

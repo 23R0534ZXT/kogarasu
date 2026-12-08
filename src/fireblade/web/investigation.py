@@ -888,7 +888,7 @@ def source_record(library, identifier, index, row, column=None, *, case=None, va
 
 
 IMAGE_EXTENSIONS = {".e01", ".raw", ".dd", ".img", ".000", ".001", *VIRTUAL_DISK_EXTENSIONS}
-PARTITION_SCHEMA = 2
+PARTITION_SCHEMA = 3
 
 
 def _partition_identity(partitions):
@@ -964,7 +964,8 @@ def get_image(folder, image_id, *, recovery_key=""):
         if image["id"] == image_id:
             verify_image(image)
             # Earlier releases enumerated clear filesystems before encrypted
-            # partitions. Preserve the meaning of old image/partition receipts.
+            # partitions or collapsed unused physical partition slots.
+            # Preserve the meaning of old image/partition receipts.
             if image.get("partition_schema") != PARTITION_SCHEMA:
                 actual = browse(image["source"], recovery_key=recovery_key)["partitions"]
                 verify_image(image)

@@ -1535,10 +1535,16 @@ def test_a_disk_is_walked_in_the_background(service, tmp_path):
             break
         time.sleep(0.1)
     assert state is not None, "the job must answer"
-    assert state["status"] in ("complete", "error"), state
-    if state["status"] == "complete":
-        disk = state["result"]["disk"]
-        assert disk.get("visited", 0) >= 1
+    # The CSV named .evtx was acquired, but its native reader could not
+    # produce an EVTX analysis. This is not an unqualified success.
+    assert state["status"] == "complete_with_warnings", state
+    disk = state["result"]["disk"]
+    assert disk["visited"] >= 1 and disk["extracted"] == 1
+    [receipt] = library.imports(identifier, reader_details=True)["collections"]
+    [file] = receipt["files"]
+    assert file["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert file["status"] in ("attention", "error")
+    assert any(run["status"] == "error" for run in file["runs"])
     with pytest.raises(ServiceError):
         library.start_disk_job(identifier, str(volume), "nonsense")
 

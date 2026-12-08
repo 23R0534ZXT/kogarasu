@@ -1,6 +1,7 @@
 """Stream heterogeneous collection results into artifact tabs or one grouped table."""
 
 import csv
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -254,11 +255,19 @@ def organize(collection):
                     try:
                         # The union schema comes from the source fields. Profile and
                         # user-derived columns remain available in the original analysis.
+                        if any(
+                            case.info.get(key) != value
+                            for key, value in document["source"].items()
+                            if key
+                            in ("path", "sha256", "headers", "rows", "reader_table", "companions")
+                        ):
+                            raise ValueError("A source analysis changed before organization.")
                         source_headers = case.info["headers"]
                         projection = [positions[key] for key in column_keys(source_headers)]
                         with case.operation():
+                            copied = 0
                             cursor = case.db.execute(
-                                "SELECT "
+                                "SELECT __row_id,"
                                 + ",".join(case.column(i) for i in range(len(source_headers)))
                                 + " FROM events ORDER BY __row_id"
                             )
@@ -269,8 +278,13 @@ def organize(collection):
                             ):
                                 check_cancel()
                                 for row in rows:
+                                    copied += 1
+                                    if row[0] != copied:
+                                        raise ValueError(
+                                            "A source analysis has inconsistent row identifiers."
+                                        )
                                     values = [None] * len(union)
-                                    for index, value in zip(projection, row):
+                                    for index, value in zip(projection, row[1:]):
                                         values[index] = value
                                     writer.writerow(list(origin) + values)
                                 completed += len(rows)
@@ -282,6 +296,8 @@ def organize(collection):
                                         f"Copying records: {completed}/{expected} rows"
                                     )
                                     last_progress = now
+                            if copied != case.info["rows"]:
+                                raise ValueError("A source analysis has missing records.")
                     finally:
                         with collection._case_lock:
                             collection._active_case = None
@@ -304,6 +320,8 @@ def organize(collection):
                     state.organize_step()
                 collection.progress("Keeping original grids (memory limit)")
                 continue
+            # Register this staged grid for cleanup before writing its row references.
+            documents.append(document)
             references, first = [], 1
             for source, _origin in sources:
                 references.append(
@@ -321,7 +339,6 @@ def organize(collection):
                 )
             finally:
                 merged_case.close()
-            documents.append(document)
             if state is not None:
                 state.organize_step()
             collection.progress("Grid ready")
@@ -339,4 +356,5 @@ def organize(collection):
         for document in documents:
             if document["path"] not in original_paths:
                 Path(document["path"]).unlink(missing_ok=True)
+        shutil.rmtree(folder)
         raise

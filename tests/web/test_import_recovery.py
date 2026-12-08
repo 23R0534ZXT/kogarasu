@@ -150,15 +150,15 @@ def test_legacy_excel_worker_reports_an_exact_sheet_total(tmp_path, monkeypatch)
     source = tmp_path / "sample.xls"
     source.write_bytes(base64.b64decode(fixture["base64"]))
     reading, proceed = Event(), Event()
-    original = Sheet.row
+    original = Sheet.row_slice
 
-    def observe_row(self, row):
+    def observe_row(self, row, *args, **kwargs):
         if row == 1:
             reading.set()
             assert proceed.wait(10)
-        return original(self, row)
+        return original(self, row, *args, **kwargs)
 
-    monkeypatch.setattr(Sheet, "row", observe_row)
+    monkeypatch.setattr(Sheet, "row_slice", observe_row)
     library = Library(tmp_path / "cases")
     job = None
     try:

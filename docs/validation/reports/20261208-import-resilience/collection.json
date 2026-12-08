@@ -1,0 +1,196 @@
+{
+  "scope": "Collection orchestration, repair, organization and source identity; ordinary synthetic data and mocked filesystem errors",
+  "prior_report": "docs/validation/reports/20261208-import-audit/README.md",
+  "base": "96ebd4a",
+  "new_tests": 42,
+  "regressions_junit": {
+    "name": "pytest",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "34",
+    "time": "23.199",
+    "timestamp": "2026-12-08T17:48:25.220688+01:00",
+    "hostname": "b8fdc295f9f4"
+  },
+  "worker_oracle": {
+    "sources": 24,
+    "total_bytes": 486,
+    "workers": [
+      "fireblade-parse_0",
+      "fireblade-parse_1",
+      "fireblade-parse_2",
+      "fireblade-parse_3"
+    ],
+    "published": 18,
+    "summary": {
+      "files": 24,
+      "analyses": 18,
+      "complete": 18,
+      "duplicate": 6
+    },
+    "checked": {
+      "checked": 18,
+      "broken": 0,
+      "unchecked": 0
+    },
+    "values": [
+      "csv-000",
+      "csv-001",
+      "csv-002",
+      "csv-003",
+      "csv-004",
+      "csv-005",
+      "json-000",
+      "json-001",
+      "json-002",
+      "json-003",
+      "json-004",
+      "json-005",
+      "{\"Marker\":\"json-000\"}",
+      "{\"Marker\":\"json-001\"}",
+      "{\"Marker\":\"json-002\"}",
+      "{\"Marker\":\"json-003\"}",
+      "{\"Marker\":\"json-004\"}",
+      "{\"Marker\":\"json-005\"}"
+    ],
+    "source_sha256_file": "workers.json"
+  },
+  "source_fingerprints": {
+    "Marker\noriginal\n": "cb6ea6a1fa2546c3737f93bce903ca4190f05e9a9e6529e9d4524456c9b4544f",
+    "Marker\nreplaced\n": "6125150d0fe31e891500b19ac687d9d9f83df355e34200179f3425d8574677d9",
+    "Marker\nneighbor\n": "591af5cdd296194f897b816a9bd8057373de445e06d0a3fb002e19aef27a6afd",
+    "Name|Badge\nAda|001\nBen|002\n": "5aa2ab834d22aa4407d6e2f390dddba70ce41cb83228cb8e80c654ac1ef33db5",
+    "[{\"id\":\"0001\"},{\"id\":1.2300e+4}]\n": "65076b16d351bb2890f3d03f0512623d86499d7b0c4953e3a4c5f58293776510"
+  },
+  "fixtures": [
+    "Real same-byte SQLite main snapshots with one WAL, case-distinct filenames, committed base and wal-only rows; both primaries plus WAL hashed before and after the read.",
+    "Real 2-table SQLite acquisition with badges/001 and people/Ada, in-place analyst cell note on the live people grid; real DuckDB reconstruction, optional mocked EIO reading a generated badges CSV.",
+    "Synthetic files/directories renamed between selection and inventory; literal POSIX and hive-style case directory spellings; only scratch-owned generated grids used to simulate ordinary missing rows or mistaken analysis copy."
+  ],
+  "red_green": [
+    [
+      "red1.log",
+      "green1.log",
+      "4 failures: parallel cancellation silently accepted changed bytes, empty repair left stale session, vanished file/folder omitted"
+    ],
+    [
+      "red2.log",
+      "green3.log",
+      "1 failure: case-distinct SQLite base incorrectly claimed a WAL; coordinated generic_files companion resolver"
+    ],
+    [
+      "red3.log",
+      "green3.log",
+      "12 failures: ENOSPC, EIO and EACCES from final report/session atomic replace in parse and resume; journal/index marked success or durable receipt became complete before final session"
+    ],
+    [
+      "red4.log",
+      "green4.log",
+      "3 failures: cancelled secondary interpretation duplicated rows; two merged layouts lost cell annotation on resume after organization"
+    ],
+    [
+      "red5.log",
+      "green5.log",
+      "2 failures: generic dedup collapsed JSON with literal text and structured TXT with literal lines in persistent index. Structured reading keeps literal header row with null Badge, then 001/002."
+    ],
+    [
+      "red6.log",
+      "green6.log",
+      "1 failure, 1 control passed: sparse bridge read added unrequested Hive column; bracket-only path passed"
+    ],
+    [
+      "red7.log",
+      "green7.log",
+      "4 failures: dense merge accepted wrong closed DB of same schema or missing first/last rows; metadata ENOSPC left orphan database and staging"
+    ],
+    [
+      "red8.log",
+      "green8.log",
+      "1 failure: reconstruction of a missing SQLite table replaced its surviving sibling and discarded its cell annotation"
+    ],
+    [
+      "red9.log",
+      "green9.log",
+      "2 failures: recovery reordered sibling tables, and transient EIO lost the pending repair"
+    ],
+    [
+      "red10.log",
+      "green-final.log",
+      "1 failure: POSIX literal backslash + bracket names failed in sparse bridge"
+    ],
+    [
+      "red11.log",
+      "green-final.log",
+      "1 failure: old persisted cancelled manual interpretation caused duplicated rows"
+    ],
+    [
+      "archive agent RED",
+      "green-archive.log",
+      "Coordinated parse_linux password-capable dispatch on a real renamed archive; counted by archives family"
+    ],
+    [
+      "red12.log",
+      "green12.log",
+      "2 failures: missing manual TextReader/encoding or omitted SQLite table was falsely settled. A non-unique or absent historical output role retains its original missing references, reports attention and remains resumable. Full SQLite recovery succeeded on the next attempt."
+    ],
+    [
+      "red13.log",
+      "green13.log",
+      "2 failures: worker and case index incorrectly deduplicated JSON document and JSON Lines reads of identical one-line array bytes. Both interpretations now persist and a second JSONL acquisition remains deduplicated."
+    ],
+    [
+      "red14.log",
+      "green14.log",
+      "2 failures, 3 passing controls: real selected SQLite WAL/SHM and open rollback journal acquired as independent grids. Authenticated owner matching and header-based sidecar receipts suppress only associated inputs. Orphan, ambiguous and unrelated SQLite file remain independent."
+    ],
+    [
+      "red15.log",
+      "green15.log",
+      "1 failure: SQLite PERSIST journal header cleared on commit; associated journal remains available in the receipt alongside the committed owner row. Final 98/98."
+    ]
+  ],
+  "limits": [
+    "Fingerprint and companion receipts become available only after reading bytes; a source never fingerprinted before interruption cannot be distinguished from its replacement.",
+    "Controlled one-filesystem atomic replace and read errors; no machine power failure, permanent I/O outage, physical device, real media saturation, or globally atomic multi-file/fsync guarantee.",
+    "A closed grid with consistent row IDs, source metadata and independently modified cell payloads is outside this dense-layout check. The checks do not recalculate a full database checksum.",
+    "Annotations on a surviving grid and on an intact organized checkpoint were verified. A cell annotation existing only in a lost database cannot be recovered from source evidence.",
+    "Recovery preserves matched live analysis identities for unique reader/output/table, headers, rows and acquisition fingerprints, and keeps unmatched surviving interpretations as prior results.",
+    "Two-process cross-job index writers and arbitrary filesystem/decoder combinations are outside this collection matrix; actual four thread workers were verified in one process.",
+    "A repaired missing grid obtains a new timeline path. No general historical-reference mapping is claimed. A Host case that was already published with a now-missing session database remains refused. Core pre-publication checkpoint repair and preserved live sibling notes are the verified cases.",
+    "No general historical-output bijection or published reference relocation is claimed. Missing output roles must be confirmed uniquely by tool, reader, encoding, family and table or filename before staged results replace the earlier receipt. A missing additional interpretation may require the analyst to run its selected reader explicitly."
+  ],
+  "related_junit": {
+    "name": "pytest",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "163",
+    "time": "74.349",
+    "timestamp": "2026-12-08T17:39:21.705207+01:00",
+    "hostname": "b8fdc295f9f4"
+  },
+  "commands": "commands.txt",
+  "related_junit_scope": "163 cases before the final two missing-output regressions, 32 collection resilience tests and 131 neighbors. Final standalone suite 34/34.",
+  "json_kind_related_junit": {
+    "name": "pytest",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "65",
+    "time": "21.506",
+    "timestamp": "2026-12-08T17:50:01.269543+01:00",
+    "hostname": "b8fdc295f9f4"
+  },
+  "regressions_junit_scope": "Earlier regressions.xml contains 34 tests; companions-related.xml includes all 42 final collection resilience tests and 56 SQLite, orchestration, inventory and selection neighbors.",
+  "sqlite_companions_junit": {
+    "name": "pytest",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "98",
+    "time": "48.425",
+    "timestamp": "2026-12-08T18:00:06.031970+01:00",
+    "hostname": "b8fdc295f9f4"
+  }
+}

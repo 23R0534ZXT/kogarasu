@@ -534,8 +534,10 @@ def test_preview_and_import_generic_text_json_and_binary_inventory(empty_page, s
     report = _files(page, server)
     # Binary inventory has one generated CSV receipt in addition to the
     # acquired files. Distinguish it from the original evidence paths and bytes.
-    acquired = [f for f in report if Path(f["path"]).parent.name == "evidence"]
+    evidence = server[1] / page.evaluate("state.openCase.id") / "evidence"
+    acquired = [f for f in report if Path(f["path"]).is_relative_to(evidence)]
     assert {f["name"]: f["sha256"] for f in acquired} == expected
+    assert all(_hash(Path(f["path"])) == f["sha256"] for f in acquired)
     produced = [f for f in report if f not in acquired]
     assert len(produced) == 1 and produced[0]["name"] == "Files inventory.csv"
     assert _hash(Path(produced[0]["path"])) == produced[0]["sha256"]

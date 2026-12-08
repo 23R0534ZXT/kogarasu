@@ -1,0 +1,18 @@
+{
+  "container_sha256": "4563cc1a7b1191ca0b85299f4cb5669a80e53dcc1f114a91072da186c508a273",
+  "rpm_manifest": "xz cpio\n/usr/share/import-qualification/notes.txt 94ed753c0fcbf8da3f2650ed29e7e4d0cc936854119543f47f165905428ad60a\n/usr/share/import-qualification/south.csv bb0e2c431b69ac4ec7e4a6f1712d2464ec4b044696a804bc40ac339c70496602\n",
+  "cpio_bytes": 10240,
+  "cpio_sha256": "508737120d944c56f7c6fe8260c9c308d0c159acadc0cdab517e57c5a8398b35",
+  "regular_entries": {
+    "./usr/share/import-qualification/notes.txt": {
+      "bytes": 13,
+      "sha256": "94ed753c0fcbf8da3f2650ed29e7e4d0cc936854119543f47f165905428ad60a",
+      "contents": "ordinary log\n"
+    },
+    "./usr/share/import-qualification/south.csv": {
+      "bytes": 19,
+      "sha256": "bb0e2c431b69ac4ec7e4a6f1712d2464ec4b044696a804bc40ac339c70496602",
+      "contents": "site,count\nSouth,2\n"
+    }
+  }
+}

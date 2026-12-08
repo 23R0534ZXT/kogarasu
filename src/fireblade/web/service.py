@@ -1707,6 +1707,7 @@ class Library:
         """Write the case as a portable .fireblade archive and hand back a URL."""
         from fireblade.core.case_package import export_package
 
+        self._require_idle_case(identifier, imports_only=True)
         if progress:
             progress("Portable case · fingerprints of the analyses")
         data = self.library.read(identifier)
@@ -2794,6 +2795,13 @@ class Library:
         folder = self.library.folder(identifier)
         collections = []
         running = self._running_imports()
+        with self._lock:
+            active_import = bool(self._activities.get(identifier)) or any(
+                job.get("identifier") == identifier
+                and not job.get("finished")
+                and job.get("kind") in ("import", "disk")
+                for job in self._jobs.values()
+            )
         reports, receipts = self._recorded_import_reports(folder)
         for entry, data in reports:
             legacy_reviews = legacy_evtx_reviews(data, receipts)
@@ -2848,6 +2856,8 @@ class Library:
             for item in files:
                 counts[item["status"]] = counts.get(item["status"], 0) + 1
             active_job, question = running.get(str(entry), (None, None))
+            append_pending = self._append_publication_pending(data)
+            unfinished = not (entry / ".host-published.json").is_file()
             collections.append(
                 {
                     "name": self._collection_key(folder, entry),
@@ -2863,14 +2873,17 @@ class Library:
                         for item in data.get("files") or []
                     ),
                     "publication_pending": bool(data.get("host_publication"))
-                    and not (entry / ".host-published.json").is_file(),
+                    and (append_pending or unfinished),
                     "publication_error": str((data.get("host_publication") or {}).get("error", "")),
                     "waiting_job": active_job if question else None,
                     "waiting_archive": question["archive"] if question else None,
                     "resumable": (
-                        isinstance(data.get("host_import"), dict)
+                        not active_import
+                        and (
+                            append_pending
+                            or (isinstance(data.get("host_import"), dict) and unfinished)
+                        )
                         and str(entry) not in running
-                        and not (entry / ".host-published.json").is_file()
                     ),
                 }
             )
@@ -2979,31 +2992,22 @@ class Library:
         records = []
         try:
             if path.suffix.lower() == ".xls":
-                import xlrd
+                from fireblade.core.legacy_excel import sheet_rows
 
-                from fireblade.core.legacy_excel import cell_text
-
-                book = xlrd.open_workbook(str(path), on_demand=True)
-                try:
-                    page = book.sheet_by_name(chosen)
-                    records = [
-                        [cell_text(cell, book.datemode) for cell in page.row(number)]
-                        for number in range(min(page.nrows, self.PREVIEW_ROWS + 1))
-                    ]
-                finally:
-                    book.release_resources()
+                with sheet_rows(path, chosen) as (rows, _count):
+                    records = list(islice(rows, self.PREVIEW_ROWS + 1))
             else:
-                from fireblade.core.spreadsheets import actual_width, cell_text, load_workbook
+                from fireblade.core.spreadsheets import cell_text, data_dimensions, load_workbook
 
                 workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
                 try:
                     page = workbook[chosen]
-                    width = actual_width(page, lambda: None)
+                    width, height = data_dimensions(page, lambda: None)
                     if width:
                         records = [
                             [cell_text(value) for value in row]
                             for row in islice(
-                                page.iter_rows(max_col=width, values_only=True),
+                                page.iter_rows(max_col=width, max_row=height, values_only=True),
                                 self.PREVIEW_ROWS + 1,
                             )
                         ]
@@ -6330,6 +6334,8 @@ class Library:
         path = Path(source).resolve()
         if not path.is_file():
             raise ServiceError("The workbook to import is missing.")
+        if before_publish is None:
+            self.check_room(identifier, path)
         sheets = self.excel_sheets(path)["sheets"]
         chosen = sheet or sheets[0]
         chosen = next((name for name in sheets if name == chosen), None)
@@ -6339,6 +6345,7 @@ class Library:
         output = folder / "collections" / ("table-" + uuid.uuid4().hex)
         analysis = output / "analyses" / (uuid.uuid4().hex + ".duckdb")
         analysis.parent.mkdir(parents=True, exist_ok=True)
+        ready = False
         try:
             case = Case(analysis)
             try:
@@ -6369,6 +6376,7 @@ class Library:
                 "organization": "files",
                 "kind": "worksheet",
                 "status": "complete",
+                "host_publication": {"status": "pending", "mode": "append", "error": ""},
                 "files": [
                     {
                         "path": str(path),
@@ -6392,8 +6400,9 @@ class Library:
                 "summary": {"files": 1, "analyses": 1, "complete": 1},
             }
             atomic_json(output / "collection.json", receipt)
+            ready = True
             first, added = self._publish_import(identifier, output, before_publish=before_publish)
-        except BaseException:
+        except BaseException as exc:
             # An exception after the catalogue's commit is not permission to
             # remove a now-published analysis. If registration cannot be read,
             # retain the output rather than guessing that it was unpublished.
@@ -6403,9 +6412,15 @@ class Library:
             if registered is not None and not any(
                 Path(entry["path"]) == output for entry in registered
             ):
+                if ready and isinstance(exc, Exception) and not isinstance(exc, OperationCancelled):
+                    self._defer_append_publication(output, exc)
+                    raise ServiceError(
+                        f"The workbook was read in {output.name}, but could not be added to the case: {exc}. "
+                        "Resume its publication from Imports."
+                    ) from exc
                 shutil.rmtree(output, ignore_errors=True)
             raise
-        return {
+        result = {
             "status": "complete",
             "analyses": added,
             "first_analysis": first,
@@ -6416,6 +6431,12 @@ class Library:
             "rows": rows,
             "label": display_label,
         }
+        if not self._clear_append_publication(output):
+            result.update(
+                status="complete_with_warnings",
+                notice="The worksheet was published, but the publication receipt could not be updated. Replaying it is safe.",
+            )
+        return result
 
     # What an import needs on disk, against the size of what is read: the analyses are DuckDB
     # files, written next to the source's own bytes, with temporary chunks while they are read.
@@ -6425,19 +6446,34 @@ class Library:
     SPACE_PER_ANALYSIS = 1024 * 1024
 
     @staticmethod
-    def _source_bytes(source: Path) -> tuple[int, int]:
-        """Total size and number of files of what is about to be read."""
+    def _source_members(source: Path):
+        """Explicit files and the adjacent volumes/journals that their readers use."""
         if source.is_file():
-            return source.stat().st_size, 1
-        total = count = 0
+            from fireblade.core.external_archives import volume_paths
+            from fireblade.core.generic_files import companion_paths
+
+            yield source.absolute()
+            yield from (path.absolute() for path in volume_paths(source))
+            try:
+                with source.open("rb") as stream:
+                    magic = stream.read(16)
+                suffixes = (
+                    (".log1", ".log2")
+                    if magic.startswith(b"regf")
+                    else ("-wal", "-shm", "-journal")
+                    if magic == b"SQLite format 3\0"
+                    else ()
+                )
+                if suffixes:
+                    yield from (path.absolute() for path in companion_paths(source, suffixes))
+            except (OSError, ValueError):
+                # A reader will report unavailable or ambiguous companions.
+                # The space check is an estimate, not an acquisition.
+                pass
+            return
         for root, _dirs, names in os.walk(source):
             for name in names:
-                try:
-                    total += os.stat(os.path.join(root, name)).st_size
-                    count += 1
-                except OSError:
-                    continue
-        return total, count
+                yield (Path(root) / name).absolute()
 
     @staticmethod
     def _size_text(value: float) -> str:
@@ -6580,14 +6616,22 @@ class Library:
         paths = [path.expanduser() for path in paths]
         if not all(path.exists() for path in paths):
             return {"free": None, "size": 0, "files": 0, "status": "unknown"}
-        sizes = [self._source_bytes(path) for path in paths]
-        size, files = sum(value[0] for value in sizes), sum(value[1] for value in sizes)
+        members = {member for path in paths for member in self._source_members(path)}
+        size = files = 0
+        for member in members:
+            try:
+                metadata = member.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(metadata.st_mode):
+                size += metadata.st_size
+                files += 1
         try:
             free = shutil.disk_usage(folder).free
         except OSError:
             return {"free": None, "size": size, "files": files, "status": "unknown"}
         floor = int(size * self.SPACE_REFUSE) + self.SPACE_MARGIN
-        comfort = int(size * self.SPACE_WARN) + self.SPACE_MARGIN
+        comfort = int(size * self.SPACE_WARN) + self.SPACE_MARGIN + files * self.SPACE_PER_ANALYSIS
         info = {"free": free, "size": size, "files": files, "needed": floor, "status": "ok"}
         if free < floor:
             raise ServiceError(
@@ -6625,6 +6669,7 @@ class Library:
         on_collection=None,
         parsing_threads: int | None = None,
         output: Path | None = None,
+        begin_publication=None,
     ) -> dict:
         """Read a file or a folder into the case, the way the desktop does it.
 
@@ -6646,6 +6691,7 @@ class Library:
         settings = self._import_settings(parsing_threads)
         checkpointed = output is not None
         if output is None:
+            self.check_room(identifier, source)
             output = folder / "collections" / ("import-" + uuid.uuid4().hex)
         output.parent.mkdir(parents=True, exist_ok=True)
         pack = (
@@ -6664,12 +6710,11 @@ class Library:
             settings=settings,
         )
         collection.read_everything = True
-        if checkpointed:
-            collection.report["host_import"] = {
-                "delimiter": collection.delimiter,
-                "encoding": collection.encoding,
-                "parsing_threads": parsing_threads,
-            }
+        collection.report["host_import"] = {
+            "delimiter": collection.delimiter,
+            "encoding": collection.encoding,
+            "parsing_threads": parsing_threads,
+        }
         if callable(on_collection):
             # A running import can be interrupted from outside; the collection is the
             # object that knows how.
@@ -6681,7 +6726,12 @@ class Library:
             raise
         except Exception as exc:  # noqa: BLE001 — what was written before the failure is kept
             failure = exc
-        return self._finish_import(identifier, collection, failure, progress)
+        result = self._finish_import(
+            identifier, collection, failure, progress, begin_publication=begin_publication
+        )
+        if not checkpointed:
+            self._mark_import_published(output, result)
+        return result
 
     @_case_operation
     def _publish_import(
@@ -6720,13 +6770,114 @@ class Library:
             drop_under=output if replace_layout else None,
         )
 
-    def _finish_import(self, identifier, collection, failure, progress, *, replace_layout=False):
-        output, report = collection.output, collection.report
-        organization = report["organization"]
+    @staticmethod
+    def _mark_import_published(output, result):
+        if result.get("status") not in ("complete", "complete_with_warnings"):
+            return
+        try:
+            atomic_json(output / ".host-published.json", {"version": 1})
+        except OSError:
+            # The catalogue already committed. This advisory marker can be
+            # replayed without adding duplicate grids.
+            message = "The analyses were published, but the completion marker could not be written. Resume is safe."
+            result.update(status="complete_with_warnings", notice=message, message=message)
+
+    @staticmethod
+    def _restore_committed_collection_session(output, report=None):
+        """A collection session is a derived view of the last committed receipt."""
+        if report is None:
+            report = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+        documents = report.get("documents")
+        if (
+            report.get("format") != "fireblade-collection"
+            or report.get("version") != 1
+            or not isinstance(documents, list)
+        ):
+            raise ValueError("Invalid committed collection receipt.")
+        session = output / "collection.fireblade-session"
+        if not documents:
+            session.unlink(missing_ok=True)
+            return report
+        payload = {
+            "format": "fireblade-session",
+            "version": 1,
+            "active": 0,
+            "documents": documents,
+        }
+        current = None
+        with suppress(OSError, ValueError):
+            current = json.loads(session.read_text(encoding="utf-8"))
+        if current != payload:
+            atomic_json(session, payload)
+        return report
+
+    @staticmethod
+    def _append_publication_pending(report):
+        publication = report.get("host_publication")
+        return isinstance(publication, dict) and publication.get("mode") == "append"
+
+    @staticmethod
+    def _defer_append_publication(output, failure):
+        """A completed reader result may outlive a failed case catalogue commit."""
+        try:
+            recorded = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+            recorded["host_publication"] = {
+                "status": "pending",
+                "mode": "append",
+                "error": str(failure)[:500],
+            }
+            atomic_json(output / "collection.json", recorded)
+        except (OSError, ValueError):
+            pass  # Preserve the already saved receipt and its derived analysis.
+
+    def _clear_append_publication(self, output):
+        try:
+            report = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+            if self._append_publication_pending(report):
+                report.pop("host_publication")
+                atomic_json(output / "collection.json", report)
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def _finish_import(
+        self,
+        identifier,
+        collection,
+        failure,
+        progress,
+        *,
+        replace_layout=False,
+        begin_publication=None,
+    ):
+        output = collection.output
         session = output / "collection.fireblade-session"
         notice = ""
-        if failure is None and report.get("status") == "complete":
+        reason = ""
+        if failure is not None:
+            reason = (
+                "the disk is full"
+                if self._disk_full(failure)
+                else (str(failure) or failure.__class__.__name__)[:200]
+            )
+        elif collection.report.get("status") == "complete":
             notice = self._fit_session_limit(output, collection.pack, progress)
+        # A failed final save can leave a newer session file alongside an older
+        # receipt. Never publish analyses omitted from the committed report.
+        # A later resume can safely reconstruct/re-read the unfinished work.
+        try:
+            report = self._restore_committed_collection_session(output)
+        except (OSError, ValueError) as exc:
+            if failure is not None and not (output / "collection.json").is_file():
+                raise ServiceError(
+                    f"Import failed: {reason}. Nothing was imported: no analysis had been "
+                    "written yet."
+                ) from failure
+            raise ServiceError(
+                f"The committed import receipt could not be reopened: {exc}. "
+                "The saved work is kept; resume it from Imports."
+            ) from exc
+        organization = report["organization"]
         notes = list(report.get("organization_notes") or [])
         if notes:
             notice = (
@@ -6736,11 +6887,6 @@ class Library:
                 + "."
             )
         if failure is not None:
-            reason = (
-                "the disk is full"
-                if self._disk_full(failure)
-                else (str(failure) or failure.__class__.__name__)[:200]
-            )
             report["status"] = "interrupted"
             report["reason"] = reason
         files = report.get("files") or []
@@ -6762,14 +6908,7 @@ class Library:
         )
         incomplete_members = sum(1 for item in files for _ in unread_members(item))
         status = report.get("status", "complete")
-        if status == "complete" and (
-            incomplete_members
-            or warning_files
-            or any(
-                item.get("kind") == "archive" or "CatScale" in (item.get("tools") or ())
-                for item in failed_entries
-            )
-        ):
+        if status == "complete" and (incomplete_members or warning_files or failed_files):
             status = "complete_with_warnings"
         issue_counts = {
             "failed_files": failed_files,
@@ -6782,11 +6921,13 @@ class Library:
                     f"Import failed: {reason}. Nothing was imported: no analysis had been "
                     "written yet."
                 ) from failure
+            if begin_publication is not None and begin_publication():
+                status = "cancelled"
             # A completed or stopped report is part of the case even when
             # the selected evidence yielded no tabular records.
             self._publish_import(identifier, output)
             unreadable = sum(1 for item in files if item.get("status") in ("attention", "error"))
-            if report.get("status") == "cancelled":
+            if status == "cancelled":
                 message = "Import stopped before anything was written."
             elif unreadable:
                 message = (
@@ -6807,6 +6948,8 @@ class Library:
             }
         if progress is not None:
             progress("Opening the imported analyses…")
+        if begin_publication is not None and begin_publication() and failure is None:
+            status = "cancelled"
         collection.progress_state.publishing(0.15)
         try:
             first, added = self._publish_import(
@@ -7327,6 +7470,10 @@ class Library:
         )
         self.close_case(identifier)
         collection = Collection.reopen(report, pack)
+        if self._append_publication_pending(collection.report):
+            raise ServiceError(
+                "Resume the pending publication in Imports before reading this file again."
+            )
         if encoding is not None:
             # Encoding overrides apply only to evidence inventoried in this case. In
             # particular, an arbitrary file on the Host is not a re-decode candidate.
@@ -7341,15 +7488,21 @@ class Library:
             )
             if entry is None or entry.get("status") == "deleted":
                 raise ServiceError("Choose an original file recorded in this collection.")
+        # Save the publication intent with the verified reader result, not
+        # only after a later catalogue or diagnostic write fails.
+        collection.report["host_publication"] = {"status": "pending", "mode": "append", "error": ""}
         collection.analyse_single(source, reader, encoding=encoding)
         entry = collection.entry_for(source)
         first = None
         merged = 0
         try:
             first, merged = self._publish_import(identifier, report)
-        except (ServiceError, OSError, ValueError):
-            merged = 0
-        return {
+        except (ServiceError, OSError, ValueError) as exc:
+            self._defer_append_publication(report, exc)
+            raise ServiceError(
+                f"The reader result was saved but could not be added to the case: {exc}. Resume its publication from Imports."
+            ) from exc
+        result = {
             "path": str(source),
             "reader": reader,
             **({"encoding": encoding} if encoding else {}),
@@ -7359,6 +7512,11 @@ class Library:
             "analyses_added": merged,
             "first_analysis": first if merged else None,
         }
+        if not self._clear_append_publication(report):
+            result["notice"] = (
+                "The reader results were published, but the publication receipt could not be updated. Replaying it is safe."
+            )
+        return result
 
     @staticmethod
     def _selected_sources(source) -> list[Path]:
@@ -7370,49 +7528,66 @@ class Library:
             raise ServiceError("A selected file or folder is missing.")
         return normalise_sources(paths)
 
-    def _stage(self, identifier: str, sources: list) -> Path:
-        """One folder holding the files chosen together, so they are read as one collection.
-
-        The desktop reads the files of one selection as one collection, and the layout (one
-        grid per file, per artifact family, or for everything) applies to that collection. The
-        files are already in the case's evidence folder: they are linked, or copied when the
-        file system will not link them, into a folder of their own.
-        """
-        folder = self.library.folder(identifier)
-        root = (folder / "evidence").resolve()
-        paths = self._selected_sources(sources)
-        if any(not path.is_file() or root not in path.parents for path in paths):
-            raise ServiceError("A file of the selection is not in this case.")
-        stage = root / ("selection-" + uuid.uuid4().hex[:8])
-        stage.mkdir(parents=True)
-        # Preserve every original folder, even without basename collisions.
-        # Native readers rely on both the directory context and adjacent companions.
-        try:
-            for path in paths:
-                target = stage / path.relative_to(root)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                try:
-                    os.link(path, target)
-                except OSError:
-                    shutil.copy2(path, target)
-        except BaseException:
-            shutil.rmtree(stage, ignore_errors=True)
-            raise
-        return stage
-
+    @_case_operation
     def resume_import_job(self, identifier: str, name: str) -> dict:
-        if not re.fullmatch(r"import-[0-9a-f]{32}", name):
-            raise ServiceError("This collection cannot be resumed.")
-        output = self.library.folder(identifier) / "collections" / name
-        settings = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+        # A synchronous reader has a case activity, not a background job ID.
+        # Do not reopen its live checkpoint or race another case publication.
+        self._require_idle_case(identifier, imports_only=True)
+        try:
+            output = self._collection_directory(self.library.folder(identifier), name)
+            settings = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+        except (ServiceError, OSError, ValueError) as exc:
+            raise ServiceError("This collection cannot be resumed.") from exc
+        if self._append_publication_pending(settings):
+            return self.start_import_job(
+                identifier, output, resume_output=output, publication_only=True
+            )
         options = settings.get("host_import")
         if not isinstance(options, dict) or (output / ".host-published.json").is_file():
             raise ServiceError("This collection cannot be resumed.")
         return self.start_import_job(identifier, settings["source"], resume_output=output)
 
-    def _resume_collection(self, identifier, output, progress, remember):
+    def _resume_collection(
+        self,
+        identifier,
+        output,
+        progress,
+        remember,
+        begin_publication=None,
+        *,
+        publication_only=False,
+    ):
         from fireblade.core.collection_annotations import capture, restore
 
+        if publication_only:
+            report = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+            if not self._append_publication_pending(report):
+                raise ServiceError("This collection cannot be resumed.")
+            if begin_publication is not None and begin_publication():
+                return {"status": "cancelled", "analyses": 0, "collection": str(output)}
+            progress("Opening the imported analyses…")
+            try:
+                self._restore_committed_collection_session(output, report)
+                first, added = self._publish_import(identifier, output)
+            except (ServiceError, OSError, ValueError) as exc:
+                self._defer_append_publication(output, exc)
+                raise ServiceError(
+                    f"The reader result still could not be added to the case: {exc}"
+                ) from exc
+            result = {
+                "status": "complete",
+                "analyses": added,
+                "first_analysis": first,
+                "files": len(report.get("files") or []),
+                "read_files": 0,
+                "collection": str(output),
+            }
+            if not self._clear_append_publication(output):
+                result.update(
+                    status="complete_with_warnings",
+                    notice="The analyses were published, but the publication receipt could not be updated. Replaying it is safe.",
+                )
+            return result
         pack = ToolPack(self.tools_root or Path(tempfile.gettempdir()) / "fireblade-pack")
         collection = Collection.reopen(output, pack, progress=progress)
         report = collection.report
@@ -7471,7 +7646,14 @@ class Library:
         if layout and report["status"] == "cancelled":
             # Keep the earlier visible layout until its replacement and annotations are ready.
             return {"status": "cancelled", "analyses": 0, "collection": str(output)}
-        return self._finish_import(identifier, collection, None, progress, replace_layout=True)
+        return self._finish_import(
+            identifier,
+            collection,
+            None,
+            progress,
+            replace_layout=True,
+            begin_publication=begin_publication,
+        )
 
     @_case_operation
     def start_import_job(
@@ -7485,30 +7667,35 @@ class Library:
         parsing_threads: int | None = None,
         *,
         resume_output: Path | None = None,
+        publication_only=False,
     ) -> dict:
         """Run an import in the background, so the window stays usable and the run
         can be stopped: a collection of a few hundred files takes minutes."""
         self._require_live_case(identifier)
         if resume_output is None:
             paths = self._selected_sources(source)
+            if organization not in ("files", "artifacts", "combined"):
+                raise ServiceError("Choose a supported collection organization.")
+            if delimiter and delimiter not in self.CSV_DELIMITERS:
+                raise ServiceError("Choose a supported CSV delimiter.")
+            if encoding and encoding not in self.CSV_ENCODINGS:
+                raise ServiceError("Choose a supported source encoding.")
         else:
             paths = [Path(source)]
         if parsing_threads is not None:
             if not any(path.is_dir() for path in paths):
                 raise ServiceError("An import thread override is available for folders only.")
             self._import_settings(parsing_threads)
+        room = (
+            self.check_room(identifier, paths[0] if len(paths) == 1 else paths)
+            if resume_output is None
+            else {}
+        )
         if resume_output is None:
-            root = (self.library.folder(identifier) / "evidence").resolve()
-            if len(paths) == 1:
-                source = paths[0]
-            elif all(path.is_file() and root in path.parents for path in paths):
-                source = self._stage(identifier, paths)
-            else:
-                # A local selection is already a collection of source paths.
-                # Never copy or hard-link external evidence into a case merely
-                # to combine its rows.
-                source = paths
-        room = self.check_room(identifier, source) if resume_output is None else {}
+            # Collection accepts multiple real paths. Copying only the chosen
+            # files into another tree separates a database or archive from its
+            # implicit adjacent companions, and invents a source path.
+            source = paths[0] if len(paths) == 1 else paths
         job_id = uuid.uuid4().hex
         workbook = (
             resume_output is None and not isinstance(source, list) and self._is_workbook(source)
@@ -7553,7 +7740,7 @@ class Library:
         with self._lock:
             if resume_output is not None and (
                 str(output) in self._running_imports()
-                or (output / ".host-published.json").is_file()
+                or (not publication_only and (output / ".host-published.json").is_file())
             ):
                 raise ServiceError("This collection is already running or complete.")
             self._prune_jobs_locked()
@@ -7615,6 +7802,13 @@ class Library:
                     raise OperationCancelled()
                 job["committing"] = True
 
+        def begin_publication():
+            # A collection keeps already verified results when stopped. Once
+            # case publication begins, a new stop cannot undo that commit.
+            with self._lock:
+                job["committing"] = True
+                return cancel.is_set()
+
         def work():
             try:
                 with cancellation_scope(cancel):
@@ -7627,7 +7821,14 @@ class Library:
                             on_progress=workbook_progress,
                         )
                     elif resume_output is not None:
-                        result = self._resume_collection(identifier, output, progress, remember)
+                        result = self._resume_collection(
+                            identifier,
+                            output,
+                            progress,
+                            remember,
+                            begin_publication,
+                            publication_only=publication_only,
+                        )
                     else:
                         result = self.import_source(
                             identifier,
@@ -7640,9 +7841,10 @@ class Library:
                             on_collection=remember,
                             parsing_threads=parsing_threads,
                             output=output,
+                            begin_publication=begin_publication,
                         )
-                if not workbook and result.get("status") in ("complete", "complete_with_warnings"):
-                    atomic_json(output / ".host-published.json", {"version": 1})
+                if not workbook and not publication_only:
+                    self._mark_import_published(output, result)
                 with self._lock:
                     job["result"] = result
                     if result.get("status") == "cancelled":
@@ -7749,6 +7951,7 @@ class Library:
             "error": None,
             "log": [],
             "kind": "disk",
+            "output": str(workspace / "collection"),
             "collection": None,
             "cancel": None,
         }
@@ -7786,6 +7989,20 @@ class Library:
                     if self.tools_root
                     else ToolPack(Path(tempfile.gettempdir()) / "fireblade-pack")
                 )
+
+                def prepare_publication(report):
+                    if snapshot:
+                        verify_image(snapshot)
+                    with self._lock:
+                        if cancel.is_set():
+                            report["status"] = "cancelled"
+                        job["committing"] = True
+                    report["host_publication"] = {
+                        "status": "pending",
+                        "mode": "append",
+                        "error": "",
+                    }
+
                 with cancellation_scope(cancel):
                     collection = DiskCollection(
                         source,
@@ -7795,6 +8012,7 @@ class Library:
                         progress=progress,
                         source_kind=kind,
                         recovery_key=recovery_key,
+                        prepare_publication=prepare_publication,
                     )
                     with self._lock:
                         job["collection"] = collection
@@ -7806,37 +8024,72 @@ class Library:
                 with self._lock:
                     cancelled = collection.report.get("status") == "cancelled" or cancel.is_set()
                     job["committing"] = True
-                if snapshot:
-                    verify_image(snapshot)
-                _first, merged = self._publish_import(identifier, workspace / "collection")
+                output = workspace / "collection"
+                try:
+                    self._restore_committed_collection_session(output)
+                    _first, merged = self._publish_import(identifier, output)
+                except (ServiceError, OSError, ValueError) as exc:
+                    self._defer_append_publication(output, exc)
+                    raise ServiceError(
+                        f"The disk results were saved but could not be added to the case: {exc}. "
+                        "Resume their publication from Imports."
+                    ) from exc
+                receipt_updated = self._clear_append_publication(output)
                 disk = collection.report.get("disk") or {}
                 image = public_image(registered) if registered else None
+                image_warning = ""
                 if can_register and not registered and not cancelled:
                     try:
                         image = self._publish_disk_image(
                             identifier, snapshot, recovery_key=recovery_key
                         )
                     except (OSError, ValueError, DiskError, EWFError) as exc:
-                        progress(f"Disk explorer: {exc}")
+                        image_warning = f"Disk explorer: {exc}"
+                        progress(image_warning)
                 errors = []
                 for item in disk.get("errors", []):
                     location = item["partition"]
                     if item["path"]:
                         location += " " + item["path"]
                     errors.append(f"{location}: {_english_disk_message(item['reason'])}")
+                reader_warnings = any(
+                    item.get("status") == "error"
+                    or any(
+                        run.get("status") in ("error", "complete_with_warnings")
+                        for run in item.get("runs") or []
+                    )
+                    or any(unread_members(item))
+                    for item in collection.report.get("files") or []
+                )
+                warnings = bool(errors or reader_warnings or image_warning or not receipt_updated)
+                status = (
+                    "cancelled"
+                    if cancelled
+                    else "complete_with_warnings"
+                    if warnings
+                    else "complete"
+                )
                 with self._lock:
                     job["result"] = {
-                        "status": "cancelled" if cancelled else "complete",
+                        "status": status,
                         "disk": {**disk, "errors": errors},
                         "analyses_added": merged,
                         "workspace": str(workspace),
                     }
                     if image is not None:
                         job["result"]["image"] = image
-                    job["status"] = "cancelled" if cancelled else "complete"
+                    job["status"] = status
+                    if not receipt_updated:
+                        job["result"]["notice"] = (
+                            "The disk results were published, but the publication receipt could not be updated. Replaying it is safe."
+                        )
+                    if image_warning:
+                        job["result"]["image_warning"] = image_warning
                     job["message"] = (
                         "Disk analysis stopped: what was extracted stays in the case."
                         if cancelled
+                        else "Disk analysis finished with warnings. See Imports for details."
+                        if warnings
                         else "Disk analysis complete."
                     )
             except OperationCancelled:
@@ -7906,7 +8159,7 @@ class Library:
                 snapshot = dict(job["workbook_progress"])
                 if not job["finished"]:
                     snapshot["elapsed"] = round(clock.monotonic() - job["workbook_started"], 1)
-                if job["status"] == "complete":
+                if job["status"] in ("complete", "complete_with_warnings"):
                     rows = job["result"]["rows"]
                     snapshot.update(
                         rows=rows, done=rows, total=rows, percent=100.0, phase="done", finished=True

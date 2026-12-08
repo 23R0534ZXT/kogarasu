@@ -69,10 +69,14 @@ def rows(path, limit_pages=LIMIT_PAGES, limit_lines=LIMIT_LINES):
         read += 1
         try:
             text = document.pages[number - 1].extract_text() or ""
+        except OperationCancelled:
+            raise
         except Exception as error:  # a damaged page must not lose the readable ones
             warnings.append("Page %d : %s" % (number, error))
             failed += 1
             continue
+        if job_cancelled():
+            raise OperationCancelled()
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         if lines:
             text_pages += 1

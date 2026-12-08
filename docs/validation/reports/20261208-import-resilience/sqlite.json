@@ -1,0 +1,56 @@
+{
+  "rows": 125004,
+  "data_cells": 750020,
+  "base_rows": 110000,
+  "wal_rows": 15003,
+  "source_sha256": {
+    "SURVEY.DB-WAL": "8f928caee48193c0b77fbeabf244e032fc1278f2bc39ae8d0c495e593c890c13",
+    "Survey.db": "dd49f80082b50b9ec0f5bd7a2fe23f1299ce92ae4f09d39c74a194326f953ac2"
+  },
+  "source_bytes": {
+    "SURVEY.DB-WAL": 1046512,
+    "Survey.db": 7241728
+  },
+  "first_and_boundary_rows": {
+    "0": [
+      "0000000",
+      "zone 00",
+      "Mesure Ø 0,\n\"café\"",
+      "hex:00000000",
+      "0",
+      "1"
+    ],
+    "109999": [
+      "0109999",
+      "zone 05",
+      "Mesure Ø 109999,\n\"café\"",
+      "hex:0001adaf",
+      "109999",
+      "329998"
+    ],
+    "110000": [
+      "0110000",
+      "zone 06",
+      "Mesure Ø 110000,\n\"café\"",
+      "hex:0001adb0",
+      "110000",
+      "330001"
+    ],
+    "125002": [
+      "0125002",
+      "zone 01",
+      "Mesure Ø 125002,\n\"café\"",
+      "hex:0001e84a",
+      "125002",
+      "375007"
+    ]
+  },
+  "canonical_rows_sha256": "d532a7504f10ee0f7e830b8254ff824131697270a209b14f59cea5b9b062a605",
+  "csv_sha256": {
+    "000-Mesure _ ___.csv": "8c167e325dc09220025b8fec228f4d4229607614b7c6d0dd29f73e48bf17a889",
+    "001-case summary.csv": "4b2241d6440f3e30e2a3be7ba55352fb7e306d423c727f7cac6129f32ddf91bb"
+  },
+  "temporary_bytes_at_verification": 29473078,
+  "sqlite": "3.53.1",
+  "rows_checked_in_reopened_case": 125003
+}

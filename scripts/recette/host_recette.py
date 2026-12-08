@@ -240,15 +240,7 @@ def base_checks(
     observed: dict, files_in_pack: int, job: dict, *, pinned_dirty_hive: bool = False
 ) -> list[Check]:
     """What every import owes: it ends, every file has a line in the report, nothing is in error."""
-    checks = [
-        Check(
-            "import-completes",
-            "complete",
-            job.get("status"),
-            PASS if job.get("status") == "complete" else FAIL,
-            str(job.get("error") or "")[:200],
-        )
-    ]
+    checks = []
     # the files inventory the import writes for the binaries is not a file of the source
     accounted = len(
         [item for item in observed["files"] if "/results/inventory/" not in item.get("path", "")]
@@ -276,6 +268,20 @@ def base_checks(
     )
     known_limit = pinned_dirty_hive and _known_dirty_hive_refusal(
         observed, files_in_pack, job, bad, failed_files
+    )
+    # A known partial read must announce the partial result, not claim an
+    # unqualified success. The exemption is still the exact pinned receipt
+    # above, with its two reader dispositions, hash and 523 verified rows.
+    expected_status = "complete_with_warnings" if known_limit else "complete"
+    checks.insert(
+        0,
+        Check(
+            "import-completes",
+            expected_status,
+            job.get("status"),
+            PASS if job.get("status") == expected_status else FAIL,
+            str(job.get("error") or "")[:200],
+        ),
     )
     note = "; ".join(f"{item.get('name')}: {item.get('reason')}" for item in bad[:5])
     if known_limit:

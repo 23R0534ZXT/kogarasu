@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import json
 import os
 import re
 import shutil
 import tempfile
+import threading
 from contextlib import suppress
-from itertools import count
 from pathlib import Path, PureWindowsPath
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -107,18 +108,77 @@ def _whole(value, name="value") -> int:
     raise ValueError(f"A whole number is required for the {name}.")
 
 
+_UPLOAD_PUBLICATION_LOCK = threading.RLock()
+
+
+def _same_upload(existing: Path, incoming: Path) -> bool:
+    """A retried transfer is the same evidence only when its bytes agree."""
+    if not existing.is_file() or existing.is_symlink():
+        return False
+    try:
+        before = existing.stat()
+        if before.st_size != incoming.stat().st_size:
+            return False
+        with existing.open("rb") as left, incoming.open("rb") as right:
+            while block := left.read(1024 * 1024):
+                if block != right.read(len(block)):
+                    return False
+            if right.read(1):
+                return False
+        after = existing.stat()
+        return (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        ) == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+    except OSError:
+        return False
+
+
+def _publish_upload(incoming: Path, target: Path) -> None:
+    """Install a fully staged file without replacing existing evidence.
+
+    A hard link is an atomic exclusive publication. On a filesystem without
+    hard links, use its atomic rename while the Host serializes publication.
+    Never stage a second incomplete copy in the evidence tree.
+    """
+    try:
+        os.link(incoming, target)
+        return
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        if exc.errno not in (
+            errno.EXDEV,
+            errno.EPERM,
+            errno.EACCES,
+            errno.ENOSYS,
+            errno.ENOTSUP,
+            errno.EOPNOTSUPP,
+        ):
+            raise
+    if incoming.stat().st_dev != target.parent.stat().st_dev:
+        raise OSError(
+            errno.EXDEV,
+            "Upload staging and collected evidence must be on the same filesystem.",
+        )
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(str(target))
+    if os.name == "nt":
+        incoming.rename(target)  # Windows rename refuses an existing destination.
+    else:
+        incoming.replace(target)
+
+
 def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
-    """Write the sent file into the case's evidence folder under a free name.
+    """Publish complete evidence, preserving its original name and relative path.
 
-    Overwriting an existing evidence file would change the bytes an earlier import
-    recorded a hash for. Ordinary CSV/TSV exports retain their numbered-name
-    convention; other evidence keeps its submitted basename in a separate folder.
-    A forensic reader may depend on that basename (ActivitiesCache.db, SYSTEM,
-    a log channel or an archive volume). The collection detects repeated content by hash.
-
-    With a ``relative`` path — a folder sent from the browser — the tree is kept, because
-    a collection is a tree: the readers look for `C/Windows/System32/...`, not for a pile
-    of files that lost their path on the way.
+    A retry of the same folder member is idempotent when the bytes match.
+    Different bytes never replace a previously collected file. A repeated
+    standalone transfer gets a distinct upload directory: another acquisition's
+    companion cannot silently attach to it.
     """
     evidence = folder / "evidence"
     if evidence.is_symlink() or not evidence.resolve().is_relative_to(folder.resolve()):
@@ -131,45 +191,55 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
     if relative and not parts:
         raise HTTPException(status_code=400, detail="Invalid relative path.")
     if parts:
-        target = evidence.joinpath(*parts)
-        if not target.parent.resolve().is_relative_to(evidence.resolve()):
+        original = evidence.joinpath(*parts)
+        if not original.parent.resolve().is_relative_to(evidence.resolve()):
             raise HTTPException(status_code=400, detail="Invalid evidence directory.")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            stream = target.open("xb")
-        except FileExistsError as exc:
-            raise HTTPException(
-                status_code=409, detail="This collected file already exists."
-            ) from exc
     else:
-        from fireblade.core import catscale
-
         name = PureWindowsPath(file.filename or "evidence").name
         if not name or name in (".", ".."):
             raise HTTPException(status_code=400, detail="Invalid file name.")
         original = evidence / name
-        for number in count(1):
-            target = original if number == 1 else original.with_stem(f"{original.stem}-{number}")
-            try:
-                stream = target.open("xb")
-                break
-            except FileExistsError:
-                if original.suffix.casefold() not in (".csv", ".tsv") or catscale.recognized(
-                    original
-                ):
-                    # Keep the original name for forensic reader/companion selection.
-                    location = Path(tempfile.mkdtemp(dir=evidence, prefix="upload-"))
-                    target = location / name
-                    stream = target.open("xb")
-                    break
-                continue
+    incoming = location = None
     try:
-        with stream:
+        # A work file is outside the evidence tree until its complete transfer
+        # succeeds; another import cannot read a half-written evidence member.
+        staging = folder / ".upload-staging"
+        if staging.is_symlink():
+            raise HTTPException(status_code=400, detail="Invalid upload staging directory.")
+        staging.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=staging, prefix="upload-", suffix=".partial", delete=False
+        ) as stream:
+            incoming = Path(stream.name)
             shutil.copyfileobj(file.file, stream, length=1024 * 1024)
-    except OSError:
-        target.unlink(missing_ok=True)
-        raise
-    return target
+        expected = getattr(file, "size", None)
+        if type(expected) is int and incoming.stat().st_size != expected:
+            raise OSError(
+                "Incomplete upload: the received file length does not match the transfer."
+            )
+        with _UPLOAD_PUBLICATION_LOCK:
+            if not parts:
+                location = Path(tempfile.mkdtemp(dir=evidence, prefix="upload-"))
+                target = location / original.name
+                _publish_upload(incoming, target)
+                return target
+            original.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                _publish_upload(incoming, original)
+                return original
+            except FileExistsError as exc:
+                if _same_upload(original, incoming):
+                    return original
+                raise HTTPException(
+                    status_code=409,
+                    detail="This collected file already exists with different bytes.",
+                ) from exc
+    finally:
+        if incoming is not None:
+            incoming.unlink(missing_ok=True)
+        if location is not None:
+            with suppress(OSError):
+                location.rmdir()  # Only an empty, newly allocated upload directory.
 
 
 def _json_object(text: str, field: str = "live") -> dict | None:
@@ -521,12 +591,17 @@ def create_app(
                 if batch == "new":
                     evidence.mkdir(parents=True, exist_ok=True)
                     batch = Path(tempfile.mkdtemp(prefix="upload-", dir=evidence)).name
-                elif batch and (
-                    not re.fullmatch(r"upload-[a-z0-9_]+", batch)
-                    or not (evidence / batch).is_dir()
-                    or (evidence / batch).is_symlink()
-                ):
-                    raise HTTPException(status_code=400, detail="Unknown folder upload.")
+                elif batch:
+                    # New clients choose the acquisition ID before sending the
+                    # first bytes. Losing even its first response is retryable.
+                    if not re.fullmatch(r"upload-[a-z0-9_]+", batch):
+                        raise HTTPException(status_code=400, detail="Unknown folder upload.")
+                    directory = evidence / batch
+                    if re.fullmatch(r"upload-[0-9a-f]{32}", batch):
+                        with _UPLOAD_PUBLICATION_LOCK:
+                            directory.mkdir(parents=True, exist_ok=True)
+                    if not directory.is_dir() or directory.is_symlink():
+                        raise HTTPException(status_code=400, detail="Unknown folder upload.")
                 path = Path(batch, *parts)
                 target = _store_upload(folder, file, relative=str(path))
         except (ServiceError, ValueError, OSError, KeyError) as exc:

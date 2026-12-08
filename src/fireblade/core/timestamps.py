@@ -70,6 +70,11 @@ def stat_time(info, field):
     if ns is None:
         value = getattr(info, field, None)
         return datetime.fromtimestamp(value, UTC).isoformat() if value is not None else None
+    return time_from_ns(ns)
+
+
+def time_from_ns(ns):
+    """Format signed Unix nanoseconds as UTC without losing precision."""
     seconds, fraction = divmod(ns, 1_000_000_000)
     instant = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)
     if fraction % 1000:

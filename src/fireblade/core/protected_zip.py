@@ -20,6 +20,10 @@ class ArchiveCredentialSkipped(ValueError):
         super().__init__("Protected archive skipped by the examiner; original evidence retained")
 
 
+def archive_error_status(error):
+    return "skipped" if isinstance(error, ArchiveCredentialSkipped) else "error"
+
+
 class ImportPasswords:
     """Credentials verified by encrypted members during one import."""
 

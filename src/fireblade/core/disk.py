@@ -8,6 +8,7 @@ import copy
 import hashlib
 import os
 import re
+import tempfile
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -79,14 +80,16 @@ def image_segments(path):
             if index in numbered:
                 raise ValueError("Duplicate disk image segment: " + item.name)
             numbered[index] = item
-        if len(numbered) <= 1:
-            return [path]
+        if path not in numbered.values():
+            raise ValueError("Selected numbered image segment is missing: " + path.name)
         ordered = sorted(numbered)
         if ordered[0] not in (0, 1):
             raise ValueError("Incomplete raw image: first numbered segment is missing.")
         for expected, index in enumerate(ordered, ordered[0]):
             if expected != index:
                 raise ValueError(f"Incomplete raw image: numbered segment {expected} is missing.")
+            if numbered[index].stat().st_size == 0:
+                raise ValueError(f"Incomplete raw image: numbered segment {index} is empty.")
         return [numbered[index] for index in ordered]
     match = re.fullmatch(r"(?i)(.*)\.(e[0-9]{2}|[e-z][a-z]{2})", path.name)
     if not match or not path.is_file():
@@ -137,6 +140,23 @@ def image_segments(path):
                 "Fournissez tous les segments de l’acquisition."
             )
     return [files[index] for index in sorted(files)]
+
+
+def _image_segment_metadata(source):
+    result = []
+    for path in image_segments(source):
+        info = path.stat()
+        result.append(
+            dict(
+                name=path.name,
+                size=info.st_size,
+                modified_ns=info.st_mtime_ns,
+                changed_ns=info.st_ctime_ns,
+                device=info.st_dev,
+                inode=info.st_ino,
+            )
+        )
+    return result
 
 
 def open_device(path):
@@ -201,6 +221,7 @@ class DiskCollection(Collection):
         source_kind="mounted",
         *,
         recovery_key="",
+        prepare_publication=None,
     ):
         from fireblade.core.disk_browser import recovery_password
 
@@ -230,6 +251,7 @@ class DiskCollection(Collection):
             staging, self.workspace / "collection", pack, settings, progress, organization="files"
         )
         self.ready = ready
+        self._prepare_publication = prepare_publication
         self.report["disk"] = dict(
             source=self.disk_source,
             kind=source_kind,
@@ -248,6 +270,41 @@ class DiskCollection(Collection):
     def prepare_output(self):
         # This new, private directory was created with the artifact staging area.
         pass
+
+    def _verify_image_segments(self):
+        try:
+            current = _image_segment_metadata(self.disk_source)
+        except (OSError, ValueError):
+            current = None
+        if current == self.disk["segments_at_open"]:
+            self.disk["segment_metadata_check"] = "unchanged"
+            return
+        reason = "The disk image or its segments changed."
+        self.disk["segment_metadata_check"] = "changed"
+        self.disk["errors"].append(dict(partition="", path=self.disk_source, reason=reason))
+        for entry in self.report["files"]:
+            if entry["status"] == "pending":
+                entry.update(status="error", error=reason)
+        raise ValueError(reason)
+
+    def _finish_import(self, **fields):
+        try:
+            if self._prepare_publication is not None and self.report["status"] in (
+                "complete",
+                "cancelled",
+            ):
+                if "segments_at_open" in self.disk:
+                    try:
+                        self._verify_image_segments()
+                    finally:
+                        atomic_json(self.output / "disk-source.json", self.disk)
+                self._prepare_publication(self.report)
+        except BaseException as exc:
+            self.report.pop("host_publication", None)
+            self.report.update(status="error", error=str(exc))
+            raise
+        finally:
+            super()._finish_import(**fields)
 
     def _capture_metadata(self, entry):
         capture = self._captures.get(entry["path"])
@@ -345,18 +402,25 @@ class DiskCollection(Collection):
         from fireblade.core.disk_browser import disk_entry_times
 
         check_cancel()
-        parts = PurePosixPath(str(relative).replace("\\", "/")).parts
-        if not parts or any(p in ("..", "/", "") or ":" in p for p in parts):
+        path = relative.as_posix() if hasattr(relative, "as_posix") else str(relative)
+        parts = PurePosixPath(path).parts
+        if not parts or any(p in ("..", "/", "") or ":" in p or "\\" in p for p in parts):
             raise ValueError("Chemin source non sûr")
         target = self.root / partition / Path(*parts)
         target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(target.name + ".partial")
+        temporary = None
         digest = hashlib.sha256()
         before = source.stat()
         times = disk_entry_times(source, before)
         copied_bytes = 0
         try:
-            with source.open("rb") as reader, temporary.open("xb") as writer:
+            with (
+                source.open("rb") as reader,
+                tempfile.NamedTemporaryFile(
+                    dir=target.parent, suffix=".partial", delete=False
+                ) as writer,
+            ):
+                temporary = Path(writer.name)
                 while block := reader.read(1024 * 1024):
                     check_cancel()
                     writer.write(block)
@@ -367,9 +431,11 @@ class DiskCollection(Collection):
                 raise ValueError("Copie tronquée : taille différente de la source")
             if before.st_size != after.st_size or before.st_mtime_ns != after.st_mtime_ns:
                 raise ValueError("Source modifiée pendant la copie")
+            check_cancel()
             temporary.replace(target)
         finally:
-            temporary.unlink(missing_ok=True)
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
         self.disk["extracted"] += 1
         self.disk["artifacts"].append(
             dict(
@@ -394,15 +460,12 @@ class DiskCollection(Collection):
             if magic.startswith(b"regf")
             else (("-wal", "-shm", "-journal") if magic == b"SQLite format 3\0" else ())
         )
-        expected = {source.name.casefold() + suffix for suffix in suffixes}
-        companions = []
-        if expected:
-            for path in source.parent.iterdir():
-                if path.name.casefold() not in expected:
-                    continue
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError("Compagnon inaccessible ou lien non suivi : " + str(path))
-                companions.append(path)
+        from fireblade.core.generic_files import companion_paths
+
+        companions = companion_paths(source, suffixes) if suffixes else []
+        for path in companions:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Compagnon inaccessible ou lien non suivi : " + str(path))
         return sorted(companions, key=lambda p: p.name.casefold()), bool(suffixes)
 
     def copy_artifact_group(self, source, partition, root):
@@ -465,9 +528,12 @@ class DiskCollection(Collection):
                     raise ValueError("Le case doit être stocké hors du volume analysé")
                 roots = [("volume", root)]
             else:
-                from fireblade.core.disk_browser import BITLOCKER_LOCKED, open_image
+                from fireblade.core.disk_browser import BITLOCKER_LOCKED, image_root, open_image
 
                 self.progress("Ouverture du disque et détection des partitions…")
+                if self.source_kind == "image":
+                    self.disk["segments_at_open"] = _image_segment_metadata(self.disk_source)
+                    self.disk["segment_metadata_check"] = "incomplete"
                 target = resources.enter_context(
                     open_image(
                         self.disk_source,
@@ -477,14 +543,18 @@ class DiskCollection(Collection):
                     )
                 )
                 roots = []
-                for index, fs in enumerate(target.filesystems, 1):
+                for index, fs in target.by_partition.items():
                     partition = f"partition-{index}"
-                    if fs is None:
+                    if index in target.incomplete:
+                        self.disk["errors"].append(
+                            dict(partition=partition, path="/", reason=target.incomplete[index])
+                        )
+                    if fs is None and index in target.bitlocker:
                         self.disk["errors"].append(
                             dict(partition=partition, path="/", reason=BITLOCKER_LOCKED)
                         )
-                    else:
-                        roots.append((partition, fs.path("/")))
+                    elif fs is not None:
+                        roots.append((partition, image_root(fs)))
             for partition, root in roots:
 
                 def failed(error, partition=partition):
@@ -592,6 +662,8 @@ class DiskCollection(Collection):
                                     error=str(exc),
                                 )
                             )
+            if self.source_kind == "image":
+                self._verify_image_segments()
         finally:
             self._recovery_key = ""
             resources.close()

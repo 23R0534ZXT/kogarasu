@@ -70,7 +70,8 @@ BOMS = (
     (b"\xef\xbb\xbf", "utf-8-sig"),
 )
 
-CHARSET = re.compile(rb'charset\s*=\s*["\']?([\w-]+)', re.IGNORECASE)
+CHARSET = re.compile(r'(?:^|;)\s*charset\s*=\s*["\']?([\w.-]+)', re.IGNORECASE)
+XML_ENCODING = re.compile(rb"""^<\?xml\s+[^?>]*?\bencoding\s*=\s*["']([\w.-]+)["']""")
 
 # A leading date is worth keeping as a column, but only when it is unambiguous:
 # the reader never guesses a year, and never fills a timestamp from the file name.
@@ -91,7 +92,7 @@ LOG_LEVEL = re.compile(
 SYSLOG_MESSAGE = re.compile(
     r"^\s+(?P<Host>[\w.-]+)\s+(?P<Process>[\w./-]+)(?:\[(?P<PID>\d+)\])?:\s*(?P<Message>.*)$"
 )
-BLOCK_TAGS = ("p", "br", "div", "li", "tr", "h1", "h2", "h3", "h4", "td")
+BLOCK_TAGS = ("p", "br", "div", "li", "tr", "h1", "h2", "h3", "h4", "td", "th", "dt", "dd")
 
 
 class PageText(HTMLParser):
@@ -102,6 +103,7 @@ class PageText(HTMLParser):
         self.parts = []
         self.links = []
         self.title = ""
+        self.charset = None
         self._in_title = False
         self._skip = 0
 
@@ -111,11 +113,20 @@ class PageText(HTMLParser):
             self._skip += 1
         elif tag == "title":
             self._in_title = True
+        elif tag == "meta" and self.charset is None:
+            name = attributes.get("charset")
+            if not name and (attributes.get("http-equiv") or "").casefold() == "content-type":
+                match = CHARSET.search(attributes.get("content") or "")
+                name = match[1] if match else None
+            if name:
+                try:
+                    self.charset = codecs.lookup(name.strip()).name
+                except LookupError:
+                    pass
         elif tag == "a":
             href = attributes.get("href")
             if href:
                 self.links.append(href.strip())
-            self.parts.append(" ")
         elif tag in BLOCK_TAGS:
             self.parts.append("\n")
 
@@ -147,15 +158,19 @@ class PageText(HTMLParser):
 
 def sniff(path):
     """What the file is, by suffix first and by content when the suffix lies."""
-    path = Path(path)
-    suffix = path.suffix.casefold()
     try:
-        with path.open("rb") as stream:
-            head = stream.read(2048)
+        return _sniff(path)
     except OSError:
         return None
+
+
+def _sniff(path):
+    path = Path(path)
+    suffix = path.suffix.casefold()
+    with path.open("rb") as stream:
+        head = stream.read(2048)
     probe = head
-    declared = bom_encoding(head) or utf16_without_bom(head)
+    declared = bom_encoding(head) or unicode_without_bom(head)
     if declared:
         text, _ = decode_bytes(head, declared, partial=True)
         probe = text.encode("utf-8", "ignore")
@@ -182,6 +197,23 @@ def bom_encoding(data):
     return None
 
 
+def unicode_without_bom(data):
+    """Recognize unmarked UTF-16/32 only when the decoded sample looks printable."""
+    sample = data[:4096]
+    if len(sample) < 8 or b"\0" not in sample:
+        return None
+    wide = sample[: len(sample) // 4 * 4]
+    if wide[:4].count(0) >= 2:
+        for encoding in ("utf-32-le", "utf-32-be"):
+            try:
+                decoded = wide.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+            if sum(ch.isprintable() or ch in "\r\n\t" for ch in decoded) >= len(decoded) * 0.95:
+                return encoding
+    return utf16_without_bom(sample)
+
+
 def utf16_without_bom(data):
     """Recognize alternating zero bytes only when the decoded sample looks printable."""
     sample = data[:4096]
@@ -203,15 +235,12 @@ def utf16_without_bom(data):
 
 def page_encoding(data):
     """The charset a saved page declares, when it declares a usable one."""
-    match = CHARSET.search(data[:4096])
-    if not match:
+    sample = data[:4096]
+    if b"charset" not in sample.lower():
         return None
-    name = match.group(1).decode("ascii", "ignore").lower()
-    try:
-        codecs.lookup(name)
-    except LookupError:
-        return None
-    return name
+    parser = PageText()
+    parser.feed(sample.decode("latin-1"))
+    return parser.charset
 
 
 def decode_bytes(data, encoding=None, *, partial=False, force_encoding=False):
@@ -225,7 +254,7 @@ def decode_bytes(data, encoding=None, *, partial=False, force_encoding=False):
         decoder = codecs.getincrementaldecoder(codec)(errors="strict")
         text = decoder.decode(data, final=not partial)
         return text.removeprefix("\ufeff") if codec.startswith("utf-") else text, codec
-    declared = bom_encoding(data) or encoding or utf16_without_bom(data)
+    declared = bom_encoding(data) or encoding or unicode_without_bom(data) or xml_encoding(data)
     if declared and declared != "auto":
         try:
             decoder = codecs.getincrementaldecoder(declared)(errors="replace")
@@ -254,6 +283,11 @@ def decodes(data):
         except UnicodeDecodeError:
             continue
     return False
+
+
+def xml_encoding(data):
+    declaration = XML_ENCODING.match(data[:4096])
+    return declaration[1].decode("ascii") if declaration else None
 
 
 def read_text(path, encoding=None, limit_bytes=None, limit_lines=None, *, force_encoding=False):
@@ -420,11 +454,8 @@ def _rows_with_status(path, kind, limit_lines, encoding):
     produced = []
     if kind == "html":
         parser = PageText()
-        try:
-            with path.open("rb") as stream:
-                raw = stream.read(LIMIT_PAGE_BYTES + 1)
-        except OSError:
-            return [], False
+        with path.open("rb") as stream:
+            raw = stream.read(LIMIT_PAGE_BYTES + 1)
         partial = len(raw) > LIMIT_PAGE_BYTES
         page_bytes, mime_charset = _saved_page(path, raw[:LIMIT_PAGE_BYTES])
         override = encoding if encoding and encoding != "auto" else None
@@ -473,7 +504,7 @@ def stamp_of(line):
 
 def write_csv(path, target, kind=None, *, encoding=None):
     """Write the reader's rows to a CSV the importer accepts, and report the counts."""
-    resolved = kind or sniff(path)
+    resolved = kind or _sniff(path)
     size = Path(path).stat().st_size
     if resolved == "text" and Path(path).suffix.casefold() in STRUCTURED_SUFFIXES:
         table = text_table(path, encoding=encoding, force_encoding=bool(encoding))

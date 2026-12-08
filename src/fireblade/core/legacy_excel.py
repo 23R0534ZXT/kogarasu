@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import xlrd
+from openpyxl.styles.numbers import is_timedelta_format
+from openpyxl.utils.datetime import from_excel
 
 
 def sheet_names(source):
@@ -16,12 +18,14 @@ def sheet_names(source):
         book.release_resources()
 
 
-def cell_text(cell, datemode):
+def cell_text(cell, datemode, *, elapsed_formats=()):
     """Read the stored BIFF cell with the same conventions as workbook preview."""
     value = cell.value
     if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
         return ""
     if cell.ctype == xlrd.XL_CELL_DATE:
+        if cell.xf_index in elapsed_formats:
+            return str(from_excel(value, timedelta=True))
         stamp = xlrd.xldate.xldate_as_datetime(value, datemode)
         # As in XLSX, a fractional day below one represents a time without a
         # calendar date; the conversion epoch is not an evidence timestamp.
@@ -36,35 +40,68 @@ def cell_text(cell, datemode):
 
 
 @contextmanager
-def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
-    book, temporary = None, None
+def sheet_rows(source, sheet, check_cancelled=lambda: None):
+    """Provide formatted BIFF values and the actual data bounds to preview and import."""
+    book = xlrd.open_workbook(str(source), on_demand=True, formatting_info=True, ragged_rows=True)
     try:
-        book = xlrd.open_workbook(str(source), on_demand=True)
         page = book.sheet_by_name(sheet)
-        if not page.nrows or not page.ncols:
-            raise ValueError("La première ligne doit contenir des noms de colonnes")
-        total = max(0, page.nrows - 1)
-        if on_rows:
-            on_rows(0, total, False)
-        with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", newline="", dir=directory, suffix=".csv", delete=False
-        ) as out:
-            temporary = Path(out.name)
-            writer = csv.writer(out)
-            for number in range(page.nrows):
-                if number % 128 == 0:
-                    check_cancelled()
-                values = [cell_text(cell, book.datemode) for cell in page.row(number)]
-                if number == 0 and (not values or not any(values)):
-                    raise ValueError("La première ligne doit contenir des noms de colonnes")
-                writer.writerow(values)
-                if on_rows and number and number % 128 == 0:
-                    on_rows(number, total, False)
+        elapsed_formats = {
+            index
+            for index, xf in enumerate(book.xf_list)
+            if (fmt := book.format_map.get(xf.format_key)) and is_timedelta_format(fmt.format_str)
+        }
+        # xlrd includes formatting-only cells when asked for a date's number format.
+        height = width = 0
+        for number in range(page.nrows):
+            if number % 128 == 0:
+                check_cancelled()
+            types = page.row_types(number)
+            end = len(types)
+            while end and types[end - 1] in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+                end -= 1
+            if end:
+                height, width = number + 1, max(width, end)
+
+        def records():
+            for number in range(height):
+                cells = page.row_slice(number, end_colx=width)
+                values = [
+                    cell_text(cell, book.datemode, elapsed_formats=elapsed_formats)
+                    for cell in cells
+                ]
+                yield values + [""] * (width - len(cells))
+
+        yield records(), height
+    finally:
+        book.release_resources()
+
+
+@contextmanager
+def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
+    temporary = None
+    try:
+        with sheet_rows(source, sheet, check_cancelled) as (records, height):
+            if not height:
+                raise ValueError("La première ligne doit contenir des noms de colonnes")
+            total = height - 1
+            if on_rows:
+                on_rows(0, total, False)
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", newline="", dir=directory, suffix=".csv", delete=False
+            ) as out:
+                temporary = Path(out.name)
+                writer = csv.writer(out)
+                for number, values in enumerate(records):
+                    if number % 128 == 0:
+                        check_cancelled()
+                    if number == 0 and not any(values):
+                        raise ValueError("La première ligne doit contenir des noms de colonnes")
+                    writer.writerow(values)
+                    if on_rows and number and number % 128 == 0:
+                        on_rows(number, total, False)
         if on_rows:
             on_rows(total, total, False)
         yield temporary
     finally:
-        if book:
-            book.release_resources()
         if temporary:
             temporary.unlink(missing_ok=True)

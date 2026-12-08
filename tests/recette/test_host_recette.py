@@ -277,6 +277,7 @@ def _dirty_hive_receipt():
     "change",
     [
         "known",
+        "wrong_status",
         "unrelated",
         "wrong_hash",
         "wrong_error",
@@ -287,7 +288,10 @@ def _dirty_hive_receipt():
 )
 def test_only_the_pinned_dirty_hive_refusal_is_a_reported_known_limit(change):
     observed = _dirty_hive_receipt()
-    job = {"status": "complete", "result": {"failed_files": 1, "incomplete_members": 0}}
+    job = {
+        "status": "complete" if change == "wrong_status" else "complete_with_warnings",
+        "result": {"failed_files": 1, "incomplete_members": 0},
+    }
     file = observed["files"][0]
     if change == "wrong_hash":
         file["sha256"] = "0" * 64
@@ -302,6 +306,12 @@ def test_only_the_pinned_dirty_hive_refusal_is_a_reported_known_limit(change):
     checks = host_recette.base_checks(observed, 1, job, pinned_dirty_hive=change != "unrelated")
     failure_check = next(c for c in checks if c.name == "no-file-in-error")
     assert failure_check.actual == job["result"]["failed_files"]
-    assert failure_check.verdict == (host_recette.LIMIT if change == "known" else host_recette.FAIL)
+    assert failure_check.verdict == (
+        host_recette.LIMIT if change in ("known", "wrong_status") else host_recette.FAIL
+    )
+    completion = next(c for c in checks if c.name == "import-completes")
+    assert completion.verdict == (host_recette.PASS if change == "known" else host_recette.FAIL)
+    if change in ("known", "wrong_status"):
+        assert completion.expected == "complete_with_warnings"
     result = {"scenarios": [{"checks": [vars(c) for c in checks]}]}
     assert host_recette.verdict(result, strict=True) == (0 if change == "known" else 1)

@@ -50,7 +50,13 @@ def collection_sources(reports=(), directories=()):
         files = report.get("files", [])
         if not isinstance(disk, dict) or not isinstance(files, list):
             raise ValueError("Inventaire de collecte invalide")
-        for value in (report.get("source"), disk.get("source"), *(report.get("sources") or ())):
+        # Modern receipts carry the actual selection separately from the
+        # common parent used to display relative names. A single selected
+        # file does not reserve every sibling directory as evidence.
+        selected = report.get("sources") or [report.get("source")]
+        if not isinstance(selected, (list, tuple)):
+            raise ValueError("Inventaire de collecte invalide")
+        for value in (disk.get("source"), *selected):
             if isinstance(value, str) and value:
                 paths.add(value)
         for entry in files:
@@ -145,6 +151,7 @@ def ensure_export_destination(
                     "sources",
                     "working",
                     ".export-templates",
+                    ".upload-staging",
                 )
             )
             protected.update(folder.glob("session-*.fireblade-session"))
