@@ -2,15 +2,25 @@
 
 import calendar
 import re
+import sys
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytz
 
+_HOUR = r"(?:[01][0-9]|2[0-3])"
+_MINUTE = r"[0-5][0-9]"
+_OFFSET = rf"[+-]{_HOUR}(?::?{_MINUTE}(?::?{_MINUTE})?)?"
 _ISO = re.compile(
-    r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?((?:Z|[+-]\d{2}:?\d{2})?)$"
+    rf"^([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})[ T]({_HOUR}:{_MINUTE}:{_MINUTE})"
+    rf"(?:[.,]([0-9]+))?((?:Z|{_OFFSET})?)$"
 )
+_WALL = re.compile(
+    rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[ T]{_HOUR}:{_MINUTE}"
+    rf"(?::{_MINUTE}(?:[.,][0-9]+)?)?(?:Z| UTC|{_OFFSET})?"
+)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def case_zone(name):
@@ -28,7 +38,7 @@ def _clock_value(value, source_zone, display_zone, separator, *, preserve_format
     if value is None or value == "":
         return ""
     text = value.isoformat() if hasattr(value, "isoformat") else str(value)
-    if not re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", text):
+    if not _WALL.fullmatch(text.strip()):
         return text  # Calendar-only deadlines and source text keep their meaning.
     try:
         instant = datetime.fromisoformat(
@@ -66,6 +76,14 @@ def case_time(value, zone="UTC", *, preserve_format=False):
 
 def stat_time(info, field):
     """UTC ISO timestamp with the precision recorded by the host or image reader."""
+    if (
+        field == "st_birthtime"
+        and sys.platform == "win32"
+        and not hasattr(info, "st_birthtime")
+        and not hasattr(info, "st_birthtime_ns")
+    ):
+        # Python before 3.12 exposes Windows creation time as st_ctime.
+        field = "st_ctime"
     ns = getattr(info, field + "_ns", None)
     if ns is None:
         value = getattr(info, field, None)
@@ -87,14 +105,28 @@ def range_bound(value, zone, *, end=False):
     if len(value) > 64:
         raise ValueError("Invalid ISO date.")
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        day = date.fromisoformat(value) + timedelta(days=int(end))
-        return range_bound(day.isoformat() + "T00:00:00", zone) - int(end)
+        day = date.fromisoformat(value)
+        # A calendar day includes both occurrences of a repeated midnight.
+        # fold=0 also advances a missing midnight across the forward transition.
+        if end and day == date.max:
+            last = datetime.combine(day, datetime.max.time(), case_zone(zone))
+            delta = last - _EPOCH
+            return (delta.days * 86400 + delta.seconds) * 10**9 + delta.microseconds * 1000 + 999
+        midnight = datetime.combine(
+            day + timedelta(days=int(end)), datetime.min.time(), case_zone(zone)
+        )
+        delta = midnight - _EPOCH
+        return (delta.days * 86400 + delta.seconds) * 10**9 - int(end)
+    if not _WALL.fullmatch(value.strip()):
+        raise ValueError("Invalid ISO date.")
     stamp = canonical_time(value, zone)
     if not stamp.endswith("Z"):
         raise ValueError("Invalid ISO date.")
     dt = datetime.fromisoformat(stamp)
     delta = dt.replace(microsecond=0) - datetime(1970, 1, 1, tzinfo=UTC)
     digits = re.search(r"\.(\d+)", stamp)
+    if digits and digits[1][9:].strip("0"):
+        raise ValueError("Timestamp exceeds nanosecond precision.")
     ns = int(digits[1].ljust(9, "0")[:9]) if digits else 0
     return (delta.days * 86400 + delta.seconds) * 10**9 + ns
 
@@ -116,12 +148,23 @@ def display_timestamp(value, mode="source"):
     return date + " " + clock + ("." + fraction if fraction else "") + zone
 
 
+def calendar_text_sql(column):
+    """DuckDB also accepts words and normalizes impossible offsets. Require a calendar reading."""
+    year = r"(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])"
+    day = rf"{year}[-/][0-9]{{1,2}}[-/][0-9]{{1,2}}"
+    clock = rf"{_HOUR}:{_MINUTE}(?::{_MINUTE}(?:[.,][0-9]{{1,9}}0*)?)?"
+    zone = rf"(?:[ ]*(?:[Zz]|{_OFFSET})|[ ]+[A-Za-z][A-Za-z0-9_+/-]*)?"
+    pattern = rf"^{day}(?:[ T]{clock}{zone})?$"
+    text = f"replace(regexp_extract(trim(cast({column} AS VARCHAR)), '{pattern}'), ',', '.')"
+    return f"regexp_replace({text}, '([0-9])z$', '\\1Z')"
+
+
 def timestamp_key(column, instant=None):
     """UTC nanosecond order key, including dates outside TIMESTAMP_NS's range."""
-    instant = instant or f"try_cast({column} AS TIMESTAMPTZ)"
+    instant = instant or f"try_cast({calendar_text_sql(column)} AS TIMESTAMPTZ)"
     return (
         f"cast(epoch_us({instant}) AS HUGEINT)*1000 + "
-        f"try_cast(right(rpad(regexp_extract({column}, '\\.([0-9]+)',1),9,'0'),3) AS HUGEINT)"
+        f"try_cast(right(rpad(regexp_extract({column}, '[.,]([0-9]+)',1),9,'0'),3) AS HUGEINT)"
     )
 
 
@@ -161,6 +204,8 @@ def format_timestamp(value, pattern):
     _date, _clock, fraction, zone = match.groups()
     fraction = fraction or ""
     offset = zone if zone and zone != "Z" else "+00:00"
+    if len(offset) == 3:
+        offset += ":00"
     if len(offset) == 5:
         offset = offset[:3] + ":" + offset[3:]
     fields = {
@@ -184,9 +229,9 @@ def format_timestamp(value, pattern):
         "m": str(dt.minute),
         "ss": f"{dt.second:02}",
         "s": str(dt.second),
-        "zzz": offset,
-        "zz": offset[:3],
-        "z": offset[0] + str(int(offset[1:3])),
+        "zzz": offset if zone else "",
+        "zz": offset[:3] if zone else "",
+        "z": offset[0] + str(int(offset[1:3])) if zone else "",
         "K": zone,
         "tt": "AM" if dt.hour < 12 else "PM",
         "t": "A" if dt.hour < 12 else "P",

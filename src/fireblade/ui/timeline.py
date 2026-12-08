@@ -51,6 +51,12 @@ from fireblade.ui.language import add_data_item
 COLORS = ["#2d9cdb", "#e6a23c", "#27ae82", "#bb6bd9", "#eb6577", "#56bfc4", "#9fa8da", "#b4a34a"]
 
 
+def _time_at_pixel(data, x, width):
+    offset = max(0, min(width, x - TimelineCanvas.LEFT))
+    numerator, denominator = offset.as_integer_ratio()
+    return data["start"] + (data["end"] - data["start"]) * numerator // (width * denominator)
+
+
 class TimelineOverview(QWidget):
     centered = Signal(object)
 
@@ -103,18 +109,8 @@ class TimelineOverview(QWidget):
 
     def mousePressEvent(self, event):
         if self.histogram and event.position().x() >= TimelineCanvas.LEFT:
-            ratio = max(
-                0,
-                min(
-                    1,
-                    (event.position().x() - TimelineCanvas.LEFT)
-                    / max(1, self.width() - TimelineCanvas.LEFT - 24),
-                ),
-            )
-            self.centered.emit(
-                self.histogram["start"]
-                + int(ratio * (self.histogram["end"] - self.histogram["start"]))
-            )
+            width = max(1, self.width() - TimelineCanvas.LEFT - 24)
+            self.centered.emit(_time_at_pixel(self.histogram, event.position().x(), width))
 
 
 class TimelineCanvas(QWidget):
@@ -151,8 +147,7 @@ class TimelineCanvas(QWidget):
         data = self.histogram
         if not data:
             return None
-        ratio = max(0.0, min(1.0, (x - self.LEFT) / max(1, self.width() - self.LEFT - 24)))
-        return data["start"] + int(ratio * max(1, data["end"] - data["start"]))
+        return _time_at_pixel(data, x, max(1, self.width() - self.LEFT - 24))
 
     def lane_height(self):
         """Lanes share the free height: one source must not sit in a thin strip."""

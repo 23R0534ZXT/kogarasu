@@ -14,7 +14,7 @@ from fireblade.core.csv_chunks import csv_chunks, native_scan_path
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.models import View, analysis_label
 from fireblade.core.paths import evidence_name
-from fireblade.core.timestamps import case_time, case_zone, timestamp_key
+from fireblade.core.timestamps import calendar_text_sql, case_time, case_zone, timestamp_key
 from fireblade.core.workspace_reader import WorkspaceReader
 
 KINDS = {
@@ -133,11 +133,15 @@ def split_date_time(headers):
     IIS and W3C exports write `date` and `time` in two columns; indexing the
     date alone silently sets every event to midnight.
     """
-    normalized = normalized_headers(headers)
-    for date_name, time_name in SPLIT_NAMES:
-        if date_name in normalized and time_name in normalized:
-            return (normalized.index(date_name), normalized.index(time_name))
-    return None
+    return next(iter(_split_clocks(normalized_headers(headers))), None)
+
+
+def _split_clocks(names):
+    return [
+        (names.index(date), names.index(clock))
+        for date, clock in SPLIT_NAMES
+        if date in names and clock in names
+    ]
 
 
 # Only fields declaring an epoch and a unit qualify for integer conversion.
@@ -168,12 +172,9 @@ def time_candidates(headers, preferred=()):
     by_name = {}
     for i, name in enumerate(names):
         by_name.setdefault(name, i)
-    pair = split_date_time(headers)
-    candidates = [
-        pair if pair and i in pair else i
-        for i in preferred
-        if type(i) is int and 0 <= i < len(names)
-    ]
+    pairs = _split_clocks(names)
+    paired = {index: pair for pair in pairs for index in pair}
+    candidates = [paired.get(i, i) for i in preferred if type(i) is int and 0 <= i < len(names)]
     declared = {name.casefold() for profile in CATALOG for name in profile["timestamp"]}
     declared.update(EPOCH_SCALES)
     declared.update(
@@ -191,18 +192,13 @@ def time_candidates(headers, preferred=()):
         # A binary inventory row describes the file itself. Prefer its recorded UTC
         # modification time; fall back to the ZIP wall clock in the source timezone.
         candidates.extend((by_name["modifiedutc"], by_name["archivemodifiedlocal"]))
-    if pair:
-        candidates.append(pair)
+    candidates.extend(pairs)
     candidates.extend(
-        by_name[name]
-        for name in SINGLE_NAMES
-        if name in by_name and (not pair or by_name[name] not in pair)
+        by_name[name] for name in SINGLE_NAMES if name in by_name and by_name[name] not in paired
     )
     if {"sourcecreated", "sourcemodified", "targetcreated"} <= by_name.keys():
         candidates.append(by_name["sourcemodified"])
-    candidates.extend(
-        i for i, name in enumerate(names) if name in declared and (not pair or i not in pair)
-    )
+    candidates.extend(i for i, name in enumerate(names) if name in declared and i not in paired)
     candidates.extend(i for i, name in enumerate(names) if name.endswith("utc"))
     return list(dict.fromkeys(candidates))
 
@@ -257,18 +253,28 @@ def clock_choice_sql(case, candidates):
         literal = label.replace("'", "''")
         epoch = "NULL::HUGEINT"
         if name in EPOCH_SCALES:
-            integer = f"try_cast(trim({raw}) AS DECIMAL(20,0))::HUGEINT"
-            epoch = f"({integer} * {EPOCH_SCALES[name]})"
+            value = f"trim({raw})"
             filetime = name in ("filetime", "windowsfiletime")
+            places = len(str(EPOCH_SCALES[name])) - 1
+            shape = r"[+-]?[0-9]{1,21}"
+            if places and not filetime:
+                shape += rf"(\.[0-9]{{1,{places}}})?"
+                # Assemble the signed nanosecond integer directly, including
+                # negative fractions between -1 and zero.
+                epoch = (
+                    f"try_cast(split_part({value}, '.', 1) || "
+                    f"rpad(split_part({value}, '.', 2), {places}, '0') AS HUGEINT)"
+                )
+            else:
+                epoch = f"try_cast({value} AS DECIMAL(21,0))::HUGEINT"
             if filetime:
-                epoch = f"({epoch} - 11644473600000000000::HUGEINT)"
-            # Reject FILETIME sentinels, out-of-calendar values and untyped numbers.
+                epoch = f"(({epoch} - 116444736000000000::HUGEINT) * 100)"
             epoch = (
-                f"CASE WHEN regexp_full_match(trim({raw}), '-?[0-9]{{1,20}}') "
-                + (f"AND {integer} > 0 " if filetime else "")
+                f"CASE WHEN regexp_full_match({value}, '{shape}') "
+                + (f"AND try_cast({value} AS HUGEINT) > 0 " if filetime else "")
                 + f"AND {epoch} BETWEEN -62135596800000000000::HUGEINT AND 253402300799999999999::HUGEINT THEN {epoch} END"
             )
-        usable = f"(regexp_matches(trim({raw}), '{CALENDAR_PREFIX}') AND isfinite(try_cast({raw} AS TIMESTAMPTZ)))"
+        usable = f"isfinite(try_cast({calendar_text_sql(raw)} AS TIMESTAMPTZ))"
         if name in EPOCH_SCALES:
             usable += f" OR ({epoch}) IS NOT NULL"
         reading = f"struct_pack(raw := {raw}, field := '{literal}', epoch := {epoch}, utc := {name.endswith('utc')})"
@@ -286,13 +292,16 @@ def clock_choice_sql(case, candidates):
 def clock_time_sql(zone="UTC"):
     """UTC nanoseconds and offset assumption for the evidence reading named __clock."""
     raw = "__clock.raw"
-    clock = r"[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?"
-    suffix = r"(?:[Zz]|\s*[+-][0-9]{2}(?::?[0-9]{2})?|\s+[A-Za-z][A-Za-z0-9_+/-]*)\s*$"
+    clock = r"[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?"
+    suffix = (
+        r"(?:\s*[Zz]|\s*[+-][0-9]{2}(?::?[0-9]{2}(?::?[0-9]{2})?)?|\s+[A-Za-z][A-Za-z0-9_+/-]*)\s*$"
+    )
     naive = f"__clock.epoch IS NULL AND NOT __clock.utc AND NOT regexp_matches(coalesce({raw},''), '{clock}{suffix}')"
     zone = zone.replace("'", "''")
+    calendar = calendar_text_sql(raw)
     instant = (
-        f"CASE WHEN {naive} THEN timezone('{zone}', try_cast({raw} AS TIMESTAMP)) "
-        f"ELSE try_cast({raw} AS TIMESTAMPTZ) END"
+        f"CASE WHEN {naive} THEN timezone('{zone}', try_cast({calendar} AS TIMESTAMP)) "
+        f"ELSE try_cast({calendar} AS TIMESTAMPTZ) END"
         if zone != "UTC"
         else None
     )
@@ -774,8 +783,10 @@ class TimelineStore:
     def histogram(self, start, end, bins=120, **filters):
         if int(end) < int(start):
             raise ValueError("Période de chronologie invalide")
-        bins = max(1, min(512, int(bins), int(end) - int(start) + 1))
-        width = max(1, (int(end) - int(start) + 1 + bins - 1) // bins)
+        span = int(end) - int(start) + 1
+        bins = max(1, min(512, int(bins), span))
+        width = (span + bins - 1) // bins
+        bins = (span + width - 1) // width
         where, args = self.where(start=start, end=end, **filters)
         where += " AND time_ns IS NOT NULL"
         with self.lock:

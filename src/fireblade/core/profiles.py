@@ -159,31 +159,26 @@ def detect_profile(headers):
 
 def profile_view(profile, headers):
     lookup = {h.casefold(): i for i, h in enumerate(headers)}
-    # Tolerant index for declared timestamps only: the display order and the
-    # boolean mapping stay strictly name-based.
+    # Prefer an exact declared field. A punctuation-insensitive match
+    # must be unique, otherwise it may select an unrelated timestamp.
     tolerant = {}
     for index, header in enumerate(headers):
-        tolerant.setdefault(field_key(header), index)
-    timestamp = next(
-        (lookup[h.casefold()] for h in profile.timestamp if h.casefold() in lookup),
-        None,
-    )
-    if timestamp is None:
-        timestamp = next(
-            (tolerant[field_key(h)] for h in profile.timestamp if field_key(h) in tolerant),
-            None,
-        )
+        tolerant.setdefault(field_key(header), []).append(index)
+    declared = []
+    for name in profile.timestamp:
+        exact = lookup.get(name.casefold())
+        candidates = tolerant.get(field_key(name), [])
+        if exact is not None:
+            declared.append(exact)
+        elif len(candidates) == 1:
+            declared.append(candidates[0])
+    declared = list(dict.fromkeys(declared))
+    timestamp = declared[0] if declared else None
     view = View(
         sort_column=timestamp,
         sort_type="timestamp" if timestamp is not None else "text",
     )
-    view.timestamp_columns = [
-        lookup[h.casefold()] for h in profile.timestamp if h.casefold() in lookup
-    ]
-    if not view.timestamp_columns:
-        view.timestamp_columns = [
-            tolerant[field_key(h)] for h in profile.timestamp if field_key(h) in tolerant
-        ]
+    view.timestamp_columns = declared
     view.boolean_columns = [
         lookup[h.casefold()] for h in profile.booleans if h.casefold() in lookup
     ]
@@ -240,14 +235,7 @@ def profile_view(profile, headers):
         if d["operation"] == "timestamp" and d["name"].casefold() in lookup
     ]
     normalized += [
-        i
-        for i, h in enumerate(headers)
-        if (
-            h.startswith("Fireblade_UTC_")
-            or h.casefold() in {name.casefold() for name in profile.timestamp}
-            or field_key(h) in {field_key(name) for name in profile.timestamp}
-        )
-        and i not in normalized
+        i for i, h in enumerate(headers) if h.startswith("Fireblade_UTC_") and i not in normalized
     ]
     view.timestamp_columns = list(dict.fromkeys(normalized + view.timestamp_columns))
     if normalized:
@@ -286,6 +274,10 @@ def profile_transformations(profile, headers):
         return lookup.get(name.casefold()) or lookup.get(aliases.get(name, "").casefold())
 
     def timestamp(name, columns, fmt="invariant", zone_column=None):
+        # A parser explicitly naming a LOCAL clock has not established its
+        # UTC offset. The raw timestamp stays available for analyst conversion.
+        if name.casefold().endswith("local") and zone_column is None:
+            return
         if not all(columns):
             return
         if name.casefold() in lookup and name.casefold() not in {

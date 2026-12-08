@@ -18,6 +18,10 @@ The same 0.16.4 release now incorporates 256 additional regression cases beyond 
 
 Each upload acquisition keeps its own original filenames and companions; a retried browser batch keeps its identity even when the initial response was lost. Completed reader results are published only from committed receipts, verified partial disk results report warnings, and unfinished portable imports can be resumed without silently losing historical analyses. See the [second qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.4/docs/validation/reports/20261208-import-resilience/README.md) for measurements, validation and remaining limitations.
 
+## Timestamp integrity refresh
+
+This 0.16.4 refresh adds 80 independent passing timestamp regression cases. It preserves signed epochs and nanosecond boundaries, corrects timezone and daylight-saving handling, retains acquired file/media timestamps and original clock text, and verifies timeline selection, ordering, filtering and export through actual Chromium and Qt. See the [timestamp qualification report](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.4/docs/validation/reports/20261208-timestamps/README.md) for the precise coverage and limits.
+
 ## Investigation and delivery
 
 - More consistent case-local bookmarks, evidence links, process and graph correlations, finding and checklist state, and investigation tracking.

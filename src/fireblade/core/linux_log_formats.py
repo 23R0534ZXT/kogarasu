@@ -42,7 +42,10 @@ def utc_time(value, epoch=False):
             )
         if not re.search(r"(?:Z|[+-]\d{2}:?\d{2})$", value):
             return ""
-        result = datetime.fromisoformat(value).astimezone(UTC)
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            return ""
+        result = parsed.astimezone(UTC)
         fraction = re.search(r"\d{2}:\d{2}:\d{2}[.,](\d+)", value)
         if fraction:
             return result.replace(microsecond=0).isoformat()[:-6] + "." + fraction[1] + "+00:00"

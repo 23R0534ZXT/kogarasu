@@ -263,6 +263,7 @@ class DiskCollection(Collection):
         self.source_kind = source_kind
         # Report traversal problems separately without manufacturing parsed files.
         self.disk = self.report["disk"]
+        self._probed_stats = {}
         self._captures = {}
         self._capture_companions = {}
         self._archive_parents = {}
@@ -310,8 +311,16 @@ class DiskCollection(Collection):
         capture = self._captures.get(entry["path"])
         if capture:
             entry.update(
-                (key, capture[key])
-                for key in ("size", "sha256", "collected", "modified", "created")
+                (key, capture.get(key))
+                for key in (
+                    "size",
+                    "sha256",
+                    "collected",
+                    "modified",
+                    "created",
+                    "accessed",
+                    "changed",
+                )
             )
 
     def open_archives(self, pending):
@@ -398,7 +407,7 @@ class DiskCollection(Collection):
         if documents:
             self.ready(copy.deepcopy(documents))
 
-    def copy_artifact(self, source, partition, relative, *, original=None):
+    def copy_artifact(self, source, partition, relative, *, original=None, before=None):
         from fireblade.core.disk_browser import disk_entry_times
 
         check_cancel()
@@ -410,7 +419,8 @@ class DiskCollection(Collection):
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
         digest = hashlib.sha256()
-        before = source.stat()
+        if before is None:
+            before = source.stat()
         times = disk_entry_times(source, before)
         copied_bytes = 0
         try:
@@ -470,12 +480,17 @@ class DiskCollection(Collection):
 
     def copy_artifact_group(self, source, partition, root):
         """Copy SQLite/hive companions together and reject a changing group."""
+        # A header read can advance a mounted file's access time.
+        snapshot = self._probed_stats.pop(source, None) or source.stat()
         companions, has_companions = self.companion_sources(source)
         originals = [source] + companions
-        before = [(p.stat().st_size, p.stat().st_mtime_ns) for p in originals]
+        before = [snapshot, *(p.stat() for p in companions)]
         start = len(self.disk["artifacts"])
         try:
-            copied = [self.copy_artifact(p, partition, p.relative_to(root)) for p in originals]
+            copied = [
+                self.copy_artifact(p, partition, p.relative_to(root), before=state)
+                for p, state in zip(originals, before, strict=True)
+            ]
             current, current_has_companions = self.companion_sources(source)
             if current_has_companions != has_companions or [p.name for p in current] != [
                 p.name for p in companions
@@ -489,9 +504,10 @@ class DiskCollection(Collection):
                         check_cancel()
                         digest.update(block)
                 after = original.stat()
-                if (after.st_size, after.st_mtime_ns) != state or digest.hexdigest() != record[
-                    "sha256"
-                ]:
+                if (after.st_size, after.st_mtime_ns) != (
+                    state.st_size,
+                    state.st_mtime_ns,
+                ) or digest.hexdigest() != record["sha256"]:
                     raise ValueError("Source ou compagnon modifié pendant la copie")
             if has_companions:
                 self._capture_companions[str(copied[0])] = {
@@ -590,6 +606,7 @@ class DiskCollection(Collection):
                             and child.is_junction()
                         ):
                             dirs.remove(name)
+                    self._probed_stats.clear()
                     for name in names:
                         check_cancel()
                         source = directory / name
@@ -641,6 +658,8 @@ class DiskCollection(Collection):
                             if suffix:
                                 owner = source.with_name(name[: -len(suffix)])
                                 if owner.is_file() and not owner.is_symlink() and candidate(owner):
+                                    if owner not in self._probed_stats:
+                                        self._probed_stats[owner] = owner.stat()
                                     with owner.open("rb") as stream:
                                         if stream.read(16) == b"SQLite format 3\0":
                                             continue

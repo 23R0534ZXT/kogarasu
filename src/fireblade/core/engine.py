@@ -15,6 +15,7 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
@@ -31,6 +32,7 @@ from fireblade.core.summaries import (
     group_order,
     summary_expressions,
 )
+from fireblade.core.timestamps import stat_time
 
 
 class Case:
@@ -432,6 +434,16 @@ class Case:
                 return h.hexdigest()
 
             before = source.stat()
+            # A generated table's local filesystem clocks do not describe the
+            # original artifact. Its producer supplies the evidence clocks.
+            direct_times = {}
+            if not provenance or not {"artifact", "working_path"}.intersection(provenance):
+                direct_times = dict(
+                    collected=datetime.now(UTC).isoformat(),
+                    created=stat_time(before, "st_birthtime"),
+                    modified=stat_time(before, "st_mtime"),
+                    accessed=stat_time(before, "st_atime"),
+                )
             sha = digest(inspect_records=True)
             if encoding == "auto":
                 from fireblade.core.encodings import bom_encoding
@@ -668,6 +680,7 @@ class Case:
                     encoding=encoding,
                     delimiter=delimiter or "auto",
                     schema_version=1,
+                    **direct_times,
                 )
                 if provenance is not None:
                     info.update(provenance)

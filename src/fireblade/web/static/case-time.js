@@ -9,7 +9,11 @@ function caseTime(value, zone = state.openCase?.display_timezone || "UTC") {
   let offset = match[5] || "Z";
   if (offset.toUpperCase() === "UTC") offset = "Z";
   if (/^[+-]\d{2}$/.test(offset)) offset += ":00";
-  const instant = new Date(match[1] + "T" + match[2] + (match[3] || ":00") + offset);
+  const wall = match[1] + "T" + match[2] + (match[3] || ":00");
+  // Date rolls impossible days and 24:00 into a different calendar day.
+  const calendar = new Date(wall + "Z");
+  if (!Number.isFinite(calendar.getTime()) || calendar.toISOString().slice(0, 19) !== wall) return text;
+  const instant = new Date(wall + offset);
   if (!Number.isFinite(instant.getTime())) return text;
   const fraction = (match[4] || "").replace(/0+$/, "");
   let clock, suffix;

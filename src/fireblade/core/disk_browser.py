@@ -1,6 +1,7 @@
 """Read-only navigation of supported disk images."""
 
 import io
+import os
 import re
 from bisect import bisect_right
 from contextlib import ExitStack, contextmanager
@@ -469,6 +470,8 @@ def disk_entry_times(node, info):
 
         return {
             "modified": inode_clock(inode.i_mtime, inode.i_mtime_extra if extra_bytes >= 12 else 0),
+            "accessed": inode_clock(inode.i_atime, inode.i_atime_extra if extra_bytes >= 16 else 0),
+            "changed": inode_clock(inode.i_ctime, inode.i_ctime_extra if extra_bytes >= 8 else 0),
             "created": (
                 inode_clock(inode.i_crtime, inode.i_crtime_extra if extra_bytes >= 24 else 0)
                 if extra_bytes >= 20
@@ -482,6 +485,11 @@ def disk_entry_times(node, info):
         # fields, while a zero time on a recorded date means midnight.
         entry = getattr(node.get().entry, "dirent", None)
         return {
+            "accessed": (
+                dostimestamp(entry.DIR_LstAccDate << 16).date().isoformat()
+                if entry and entry.DIR_LstAccDate
+                else None
+            ),
             "created": (
                 dostimestamp(
                     entry.DIR_CrtDate << 16 | entry.DIR_CrtTime, entry.DIR_CrtTimeTenth
@@ -517,7 +525,7 @@ def disk_entry_times(node, info):
             instant = instant.replace(tzinfo=timezone(timedelta(minutes=offset)))
             return instant.astimezone(UTC).isoformat()
 
-        return {
+        clocks = {
             "created": clock(
                 metadata.create_time, metadata.create_offset, metadata.create_timezone
             ),
@@ -525,10 +533,22 @@ def disk_entry_times(node, info):
                 metadata.modified_time, metadata.modified_offset, metadata.modified_timezone
             ),
         }
-    return {
+        if hasattr(metadata, "access_time"):
+            clocks["accessed"] = clock(metadata.access_time, 0, metadata.access_timezone)
+        return clocks
+    clocks = {
         "created": stat_time(info, "st_birthtime"),
         "modified": stat_time(info, "st_mtime"),
+        "accessed": stat_time(info, "st_atime"),
     }
+    if getattr(fs, "__type__", None) == "ntfs":
+        # Dissect's stat ctime aliases creation. The MFT records inode change
+        # separately in the STANDARD_INFORMATION attribute.
+        stdinfo = node.get().entry.attributes.STANDARD_INFORMATION
+        clocks["changed"] = time_from_ns(stdinfo.last_change_time_ns)
+    elif fs is None and os.name == "posix":
+        clocks["changed"] = stat_time(info, "st_ctime")
+    return clocks
 
 
 def entry_info(node):

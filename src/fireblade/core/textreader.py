@@ -76,7 +76,7 @@ XML_ENCODING = re.compile(rb"""^<\?xml\s+[^?>]*?\bencoding\s*=\s*["']([\w.-]+)["
 # A leading date is worth keeping as a column, but only when it is unambiguous:
 # the reader never guesses a year, and never fills a timestamp from the file name.
 LEADING_DATE = re.compile(
-    r"^\s*\[?(?P<stamp>(?:\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?"
+    r"^\s*\[?(?P<stamp>(?:\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?"
     r"(?:Z|[+-]\d{2}:?\d{2})?"
     r"|\d{2}/\d{2}/\d{4} \d{2}:\d{2}(?::\d{2})?"
     r"|\d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2}))"

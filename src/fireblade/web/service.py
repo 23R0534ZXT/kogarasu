@@ -2997,20 +2997,20 @@ class Library:
                 with sheet_rows(path, chosen) as (rows, _count):
                     records = list(islice(rows, self.PREVIEW_ROWS + 1))
             else:
-                from fireblade.core.spreadsheets import cell_text, data_dimensions, load_workbook
+                from fireblade.core.spreadsheets import (
+                    data_dimensions,
+                    formatted_rows,
+                    load_workbook,
+                )
 
                 workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
                 try:
                     page = workbook[chosen]
                     width, height = data_dimensions(page, lambda: None)
                     if width:
-                        records = [
-                            [cell_text(value) for value in row]
-                            for row in islice(
-                                page.iter_rows(max_col=width, max_row=height, values_only=True),
-                                self.PREVIEW_ROWS + 1,
-                            )
-                        ]
+                        records = list(
+                            islice(formatted_rows(page, width, height), self.PREVIEW_ROWS + 1)
+                        )
                 finally:
                     workbook.close()
         except OperationCancelled:
@@ -5446,6 +5446,8 @@ class Library:
         is what the desktop does when the analyst has not chosen a column.
         """
         column_filters = timeline_column_options(column_filters, sort)
+        if start is not None and end is not None and int(start) > int(end):
+            raise ServiceError("The timeline window starts after its end.")
         store = self._timeline_store(
             identifier,
             dates,
@@ -5503,7 +5505,13 @@ class Library:
         if rows_only:
             return payload
         low, high, total, dated = store.extent(**filters)
-        payload["extent"] = {"start": low, "end": high, "rows": int(total), "dated": int(dated)}
+        payload["extent"] = {
+            "start": low,
+            "end": high,
+            "ns": [str(value) if value is not None else None for value in (low, high)],
+            "rows": int(total),
+            "dated": int(dated),
+        }
         if low is not None and high is not None:
             window_start = int(start if start is not None else low)
             window_end = int(end if end is not None else high)
@@ -5516,7 +5524,11 @@ class Library:
                 "bins": histogram["bins"],
                 "rows": [[int(a), int(b), int(c), int(d)] for a, b, c, d in histogram["rows"]],
             }
-            payload["window"] = {"start": window_start, "end": window_end}
+            payload["window"] = {
+                "start": window_start,
+                "end": window_end,
+                "ns": [str(window_start), str(window_end)],
+            }
         return payload
 
     def _timeline_store(
@@ -5786,6 +5798,8 @@ class Library:
         the SHA-256 of the content; a short write raises instead of returning.
         """
         column_filters = timeline_column_options(column_filters, sort)
+        if start is not None and end is not None and int(start) > int(end):
+            raise ServiceError("The timeline window starts after its end.")
         store = self._timeline_store(identifier, dates, respect_filters=respect_filters, live=live)
         filters = {
             "include_undated": bool(include_undated),

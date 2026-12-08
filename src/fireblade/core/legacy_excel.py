@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import xlrd
-from openpyxl.styles.numbers import is_timedelta_format
+from openpyxl.styles.numbers import is_datetime, is_timedelta_format
 from openpyxl.utils.datetime import from_excel
 
 
@@ -18,7 +18,7 @@ def sheet_names(source):
         book.release_resources()
 
 
-def cell_text(cell, datemode, *, elapsed_formats=()):
+def cell_text(cell, datemode, *, elapsed_formats=(), calendar_formats=()):
     """Read the stored BIFF cell with the same conventions as workbook preview."""
     value = cell.value
     if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
@@ -26,10 +26,13 @@ def cell_text(cell, datemode, *, elapsed_formats=()):
     if cell.ctype == xlrd.XL_CELL_DATE:
         if cell.xf_index in elapsed_formats:
             return str(from_excel(value, timedelta=True))
+        calendar = cell.xf_index in calendar_formats
+        if calendar and not datemode and 60 <= value < 61:
+            return str(int(value)) if value.is_integer() else str(value)
         stamp = xlrd.xldate.xldate_as_datetime(value, datemode)
-        # As in XLSX, a fractional day below one represents a time without a
-        # calendar date; the conversion epoch is not an evidence timestamp.
-        return stamp.time().isoformat() if 0 <= value < 1 else stamp.isoformat(" ")
+        if 0 <= value < 1 and not (calendar and datemode):
+            return stamp.time().isoformat()
+        return stamp.isoformat(" ")
     if cell.ctype == xlrd.XL_CELL_BOOLEAN:
         return "TRUE" if value else "FALSE"
     if cell.ctype == xlrd.XL_CELL_NUMBER and value.is_integer():
@@ -50,6 +53,12 @@ def sheet_rows(source, sheet, check_cancelled=lambda: None):
             for index, xf in enumerate(book.xf_list)
             if (fmt := book.format_map.get(xf.format_key)) and is_timedelta_format(fmt.format_str)
         }
+        calendar_formats = {
+            index
+            for index, xf in enumerate(book.xf_list)
+            if (fmt := book.format_map.get(xf.format_key))
+            and is_datetime(fmt.format_str.lower()) in ("date", "datetime")
+        }
         # xlrd includes formatting-only cells when asked for a date's number format.
         height = width = 0
         for number in range(page.nrows):
@@ -66,7 +75,12 @@ def sheet_rows(source, sheet, check_cancelled=lambda: None):
             for number in range(height):
                 cells = page.row_slice(number, end_colx=width)
                 values = [
-                    cell_text(cell, book.datemode, elapsed_formats=elapsed_formats)
+                    cell_text(
+                        cell,
+                        book.datemode,
+                        elapsed_formats=elapsed_formats,
+                        calendar_formats=calendar_formats,
+                    )
                     for cell in cells
                 ]
                 yield values + [""] * (width - len(cells))

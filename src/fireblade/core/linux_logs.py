@@ -177,6 +177,8 @@ def text_fields(text, path=""):
                 ]:
                     for key in keys:
                         if key in obj:
+                            if target == "Horodatage" and obj[key] is None:
+                                continue
                             fields[target] = (
                                 _encode_json_lexemes(obj[key])
                                 if isinstance(obj[key], (dict, list))
