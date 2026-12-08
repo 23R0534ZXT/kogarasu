@@ -1,6 +1,8 @@
 """The detection chain on the real image: Hayabusa, its findings, the graph, the rules, the
 context of an alert — every button pressed in a browser, every answer read on the screen."""
 
+from urllib.parse import parse_qs, urlsplit
+
 import httpx
 import pytest
 from conftest import SERVER_PACK, URL, analyses, create_case, import_path, unique
@@ -27,7 +29,12 @@ def _run(page, level="informational"):
     page.select_option("#hayabusa-level", level)
     page.click("#hayabusa-run")
     page.wait_for_function(
-        "document.getElementById('hayabusa-summary').innerText.includes('finding(s)')",
+        r"""level => {
+            const message = document.getElementById('status').innerText;
+            return /^Hayabusa: \d+ finding\(s\) at level /.test(message)
+                && message.endsWith(level + '+');
+        }""",
+        arg=level,
         timeout=300000,
     )
 
@@ -63,21 +70,42 @@ def test_show_opens_the_alerts_and_mark_bookmarks_them(detected, browse):
         _run(page)
         page.wait_for_selector("#hayabusa-rows tr button[data-want=show]", timeout=60000)
         first = page.locator("#hayabusa-rows tr").first
-        title = first.locator("td").nth(2).inner_text()
+        title_cell = first.locator("td").nth(2)
+        title = title_cell.inner_text().splitlines()[0].strip()
+        rule_id = title_cell.locator("small").inner_text()
+        count = int(first.locator("td").nth(4).inner_text())
+        assert title and rule_id and count > 0
         first.locator('button[data-want="show"]').click()
         page.wait_for_function(
             "document.getElementById('status').innerText.includes('alert(s) of this rule')"
         )
-        assert title in page.inner_text("#status")
-        assert page.locator("#body tr[data-row]").count() >= 1
+        assert page.inner_text("#status") == f"{count} alert(s) of this rule — {title}"
+        index = page.evaluate("state.analysis")
+        recorded_path = page.evaluate("currentAnalysis().recorded_path")
+        records = page.evaluate(
+            """() => {
+                const title = state.columns.indexOf('RuleTitle');
+                const rule = state.columns.indexOf('RuleID');
+                return state.rows.map(row => [row[0], row[title], row[rule]]);
+            }"""
+        )
+        assert len(records) == count
+        assert all(row[1:] == [title, rule_id] for row in records)
         _open_finding(page, "hayabusa")
-        page.locator("#hayabusa-rows tr").first.locator('button[data-want="mark"]').click()
+        assert title_cell.locator("small").inner_text() == rule_id
+        with page.expect_response(
+            lambda response: urlsplit(response.url).path.endswith("/bookmark-finding")
+        ) as marked:
+            first.locator('button[data-want="mark"]').click()
+        assert marked.value.ok, marked.value.text()
+        assert marked.value.request.post_data_json["finding"]["recorded_path"] == recorded_path
         page.wait_for_function(
             "document.getElementById('status').innerText.includes('alert(s) marked')"
         )
-    index = max(item["index"] for item in analyses(case) if "Hayabusa" in item["label"])
     marks = httpx.get(f"{URL}/api/cases/{case}/analyses/{index}/bookmarks", timeout=60).json()
-    assert marks["bookmarks"], "the alerts of the finding are bookmarked"
+    assert {str(row[0]) for row in records} <= {
+        str(mark["row_id"]) for mark in marks["bookmarks"]
+    }, "the exact alerts of the finding are bookmarked in their source analysis"
 
 
 def test_the_findings_screen_counts_the_findings_and_their_alerts(detected, browse):
@@ -202,14 +230,19 @@ def test_an_alert_context_menu_opens_its_exact_source_event(detected, browse):
         _run(page)
         page.wait_for_selector('#hayabusa-rows tr button[data-want="show"]', timeout=60000)
         page.locator('#hayabusa-rows tr button[data-want="show"]').first.click()
+        page.wait_for_function(
+            "document.getElementById('status').innerText.includes('alert(s) of this rule')"
+        )
         page.wait_for_function("state.columns.includes('Fireblade_EVTX_Source')", timeout=60000)
+        recorded_path = page.evaluate("currentAnalysis().recorded_path")
         page.locator("#body tr[data-row] td[data-cell]").nth(1).click(button="right")
         with page.expect_response(
-            lambda response: response.url.endswith("/alert-evidence")
+            lambda response: urlsplit(response.url).path.endswith("/alert-evidence")
         ) as link:
             page.click('#row-menu [data-act="alert-source"]')
         response = link.value
         assert response.ok, response.text()
+        assert parse_qs(urlsplit(response.url).query)["recorded_path"] == [recorded_path]
         comparison = response.json()
         source = comparison["source"]
         assert source, comparison["message"]
