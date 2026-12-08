@@ -56,7 +56,7 @@ class TleSessionExport:
     def tags(self, case):
         with case.operation():
             if case.info.get("format") == "tle-plugin":
-                count = case.db.execute("SELECT count(*) FROM bookmarks").fetchone()[0]
+                count = case.bookmark_count()
                 if not count:
                     return []
                 if count > 100000:
@@ -68,7 +68,7 @@ class TleSessionExport:
                 col = case.column(case.headers.index("TLE_SourceLine"))
                 records = case.db.execute(
                     f"SELECT try_cast({col} AS BIGINT),regexp_full_match(trim({col}), ?)"
-                    " FROM events e JOIN bookmarks b ON e.__row_id=b.row_id",
+                    " FROM events e JOIN bookmarks b ON e.__row_id=b.row_id AND b.column_id=-1",
                     ["[0-9]+"],
                 ).fetchall()
                 if any(line is None or line < 1 or not valid for line, valid in records):
@@ -77,7 +77,7 @@ class TleSessionExport:
                 # One TLE tag marks all rows carrying that source line. Refuse
                 # a partially marked duplicate instead of changing the selection.
                 partial = case.db.execute(
-                    f"SELECT 1 FROM events e LEFT JOIN bookmarks b ON e.__row_id=b.row_id"
+                    f"SELECT 1 FROM events e LEFT JOIN bookmarks b ON e.__row_id=b.row_id AND b.column_id=-1"
                     f" WHERE try_cast({col} AS BIGINT) IN (SELECT unnest(?::BIGINT[])) AND b.row_id IS NULL LIMIT 1",
                     [tags],
                 ).fetchone()
@@ -89,7 +89,7 @@ class TleSessionExport:
             tags = [
                 row[0]
                 for row in case.db.execute(
-                    "SELECT row_id FROM bookmarks ORDER BY row_id LIMIT 100001"
+                    "SELECT row_id FROM bookmarks WHERE column_id=-1 ORDER BY row_id LIMIT 100001"
                 ).fetchall()
             ]
             if len(tags) > 100000:

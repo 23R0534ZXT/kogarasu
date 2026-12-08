@@ -3,9 +3,20 @@
 from collections import Counter
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialogButtonBox, QPushButton, QToolButton
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QAbstractItemView,
+    QComboBox,
+    QDialogButtonBox,
+    QLabel,
+    QLineEdit,
+    QMenuBar,
+    QPushButton,
+    QTabBar,
+    QToolButton,
+)
 
 from fireblade.core.models import FilterGroup
 from fireblade.ui.advanced_dialogs import FilterDialog, RulesDialog, SortDialog
@@ -18,20 +29,70 @@ def luminance(rgb):
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 
 
+def text_target(widget, rect):
+    """Text expected in the exact captured region, with a way to blank it if safe."""
+    if isinstance(widget, (QAbstractButton, QLabel, QLineEdit)):
+        text = widget.text()
+        if isinstance(widget, QLineEdit) and not text:
+            text = widget.placeholderText()
+            return text, widget, widget.setPlaceholderText
+        return text, widget, widget.setText
+    if isinstance(widget, QComboBox):
+        return (
+            widget.currentText(),
+            widget,
+            lambda text: widget.setItemText(widget.currentIndex(), text),
+        )
+    if isinstance(widget, QMenuBar):
+        action = widget.actionAt(rect.center())
+        if action:
+            return action.text(), action, action.setText
+    if isinstance(widget, QTabBar):
+        index = widget.tabAt(rect.center())
+        if index >= 0:
+            return widget.tabText(index), widget, lambda text: widget.setTabText(index, text)
+    parent = widget.parentWidget()
+    if isinstance(parent, QAbstractItemView) and parent.viewport() is widget:
+        index = parent.indexAt(rect.center())
+        if index.isValid():
+            return str(index.data(Qt.DisplayRole) or ""), None, None
+    return "", None, None
+
+
 def rendered_contrast(widget, rect=None):
-    image = widget.grab().toImage().convertToFormat(QImage.Format_RGB32)
-    ratio = widget.devicePixelRatioF()
     r = rect or widget.rect().adjusted(5, 3, -5, -3)
+    expected, owner, setter = text_target(widget, r)
+    if not expected.strip():
+        raise AssertionError("No expected text in capture region")
+    image = widget.grab().toImage().convertToFormat(QImage.Format_RGB32)
+    reference = None
+    if setter is not None:
+        blocked = owner.blockSignals(True)
+        try:
+            # Render the same control without its caption to exclude icons,
+            # borders and decorations from the foreground candidates.
+            setter(" ")
+            reference = widget.grab().toImage().convertToFormat(QImage.Format_RGB32)
+        finally:
+            setter(expected)
+            owner.blockSignals(blocked)
+    ratio = widget.devicePixelRatioF()
     left, top = max(0, int(r.left() * ratio)), max(0, int(r.top() * ratio))
     right, bottom = (
         min(image.width(), int((r.right() + 1) * ratio)),
         min(image.height(), int((r.bottom() + 1) * ratio)),
     )
     colors = Counter()
+    changed = Counter()
+    if reference is not None and reference.size() != image.size():
+        raise AssertionError("Text capture geometry changed on reference rendering")
     for y in range(top, bottom):
         for x in range(left, right):
             c = image.pixelColor(x, y)
-            colors[(c.red(), c.green(), c.blue())] += 1
+            rgb = (c.red(), c.green(), c.blue())
+            colors[rgb] += 1
+            if reference is None or image.pixel(x, y) != reference.pixel(x, y):
+                changed[rgb] += 1
     if not colors:
         raise AssertionError("Empty text capture")
     background = colors.most_common(1)[0][0]
@@ -40,7 +101,7 @@ def rendered_contrast(widget, rect=None):
     # white-on-white and black-on-black regressions, not only palette settings.
     foreground = [
         (rgb, count)
-        for rgb, count in colors.items()
+        for rgb, count in changed.items()
         if (luminance(rgb) > 0.5 if bg < 0.3 else luminance(rgb) < 0.2)
     ]
     ink = sum(count for _, count in foreground)
@@ -55,7 +116,12 @@ def rendered_contrast(widget, rect=None):
         raise AssertionError(
             f"Illegible rendered text: ink={ink}, contrast={contrast:.2f}, background={background}"
         )
-    return dict(ink_pixels=ink, contrast=round(contrast, 2), background=background)
+    return dict(
+        ink_pixels=ink,
+        contrast=round(contrast, 2),
+        background=background,
+        method="caption-difference" if reference is not None else "model-text-region-contrast",
+    )
 
 
 def ensure_control_visible(app, scroll, widget):
@@ -75,6 +141,9 @@ def run_appearance(app, report_path):
     try:
         assert app.platformName() == "windows" and run.report["frozen"]
         run.report["scale_factor"] = run.window.devicePixelRatioF()
+        run.report["observed_theme"] = run.window.preferences.theme
+        color = run.window.palette().color(QPalette.Window)
+        run.report["palette_dark"] = luminance((color.red(), color.green(), color.blue())) < 0.3
 
         def welcome():
             run.window.workbench.setCurrentIndex(0)

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from fireblade.runtime.windows_paths import analyses_directory
+from fireblade.ui.language import add_data_item, verbatim
 
 
 class ImportDialog(QDialog):
@@ -38,7 +39,7 @@ class ImportDialog(QDialog):
             target = directory / f"{source.stem}-{number}.timeline"
             number += 1
         layout = QVBoxLayout(self)
-        filename = QLabel(source.name)
+        filename = verbatim(QLabel(source.name))
         filename.setToolTip(str(source))
         layout.addWidget(filename)
         form = QFormLayout()
@@ -61,7 +62,7 @@ class ImportDialog(QDialog):
             # A sheet name is data: it is displayed as written and read back
             # unchanged, even when a translation exists for that word.
             for name in sheet_names(source):
-                self.sheet.addItem(name, name)
+                add_data_item(self.sheet, name, name)
             form.addRow("Feuille Excel :", self.sheet)
             layout.addWidget(
                 QLabel(

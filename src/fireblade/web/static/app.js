@@ -5,6 +5,26 @@ const PAGE = 200;
 let filterTimer = null;
 const $ = (id) => document.getElementById(id);
 
+// Browser storage is an optional convenience. Keep preferences for this page even
+// when the browser denies storage or a quota has been reached.
+const browserPreferences = (() => {
+  const local = new Map();
+  return {
+    getItem(key) {
+      if (local.has(key)) return local.get(key);
+      try { return window.localStorage.getItem(key); } catch (_) { return null; }
+    },
+    setItem(key, value) {
+      try { window.localStorage.setItem(key, value); local.delete(key); }
+      catch (_) { local.set(key, String(value)); }
+    },
+    removeItem(key) {
+      try { window.localStorage.removeItem(key); local.delete(key); }
+      catch (_) { local.set(key, null); }
+    },
+  };
+})();
+
 /* A case is served by its own container under /case/<32 hex>/. Every absolute path
    the client asks for goes through url(), which leaves it alone when there is no
    prefix: the one-container Host behaves exactly as before. */
@@ -71,24 +91,26 @@ const state = {
 
 async function applyDetectedProfile() {
   if (!state.openCase) { say("Open a case first", true); return; }
+  const grid = capturedGrid();
   const note = $("profile-note");
   note.textContent = "Reading the profile…";
   try {
-    const found = await api(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/profile`);
+    const found = await api(`${grid.path}/profile${recordedQuery(grid.recordedPath)}`);
+    if (!grid.current()) return;
     if (!found.matched) {
       note.textContent = "No import profile matches the columns in this grid.";
       commandResult(note.textContent);
       return;
     }
-    const applied = await apiPost(
-      `/api/cases/${state.openCase.id}/analyses/${state.analysis}/profile`, {});
+    const applied = await apiPost(`${grid.path}/profile`, {recorded_path: grid.recordedPath});
+    if (!grid.current()) return;
     note.textContent = `${applied.profile}: ${applied.timestamps.length} date column(s), `
       + `${applied.booleans.length} boolean(s)`
       + (applied.sort ? `, sorted by ${applied.sort}` : "")
       + `, ${applied.rules} colour rule(s), ${applied.derived || 0} derived column(s) added`;
-    await loadRows(true);
-    commandResult(`Profile applied: ${note.textContent}`);
+    if (await loadRows(true) && grid.current()) commandResult(`Profile applied: ${note.textContent}`);
   } catch (error) {
+    if (!grid.current()) return;
     note.textContent = error.message;
     commandResult(error.message, true);
   }
@@ -138,13 +160,18 @@ async function startDiskAnalysis() {
     if (key) options.recovery_key = key;
   }
   if (diskCapacity?.available) options.parsing_threads = $("disk-threads").valueAsNumber;
-  closeModals();
+  const revision = caseOpenRevision;
+  const operation = createOperation("import", "Importing", caseId);
   say("Preparing the disk walk…");
   try {
     const started = await apiPost(`/api/cases/${caseId}/disk-jobs`, options);
     delete options.recovery_key;
-    const outcome = await followImportJob(started.job);
-    if (state.openCase?.id !== caseId) return;
+    const outcome = await followImportJob(started.job, operation);
+    finishOperation(operation);
+    if (state.openCase?.id !== caseId || revision !== caseOpenRevision || !operation.foreground) {
+      rememberMessage(`${operation.caseName}: disk analysis ${outcome.status}`, outcome.status !== "complete");
+      return;
+    }
     addAnalysedDisk(caseId, outcome.result?.image);
     await openCase(caseId);
     if (outcome.status === "complete") {
@@ -158,19 +185,20 @@ async function startDiskAnalysis() {
       say(outcome.message || outcome.error || outcome.status, true);
     }
   } catch (error) {
-    say(error.message, true);
+    finishOperation(operation, error.message, true);
   }
 }
 
 /* ---------- reading a file again ---------- */
 
-const retryState = { files: [], readers: [] };
+const retryState = { files: [], readers: [], caseId: null };
 
 function reportFilter() {
   return $("report-filter").value || "unread";
 }
 
 function renderRetryList() {
+  const caseId = retryState.caseId;
   const filter = reportFilter();
   const files = retryState.files.filter((item) => {
     if (filter === "all") return true;
@@ -208,45 +236,56 @@ function renderRetryList() {
   });
   $("retry-list").querySelectorAll("[data-report-aside]").forEach((node) => {
     node.addEventListener("click", () => setFileAside(node.dataset.collection,
-      node.dataset.reportAside, !node.dataset.ignored));
+      node.dataset.reportAside, !node.dataset.ignored, caseId));
   });
   $("retry-list").querySelectorAll("[data-report-remove]").forEach((node) => {
     node.addEventListener("click", async () => {
-      const outcome = await removeCollectedFile(node.dataset.collection, node.dataset.reportRemove);
+      const outcome = await removeCollectedFile(node.dataset.collection, node.dataset.reportRemove, caseId);
       if (outcome) say(outcome.text, Boolean(outcome.error));
     });
   });
 }
 
 async function loadReports() {
+  const caseId = state.openCase?.id;
+  const revision = caseOpenRevision;
+  if (!caseId) return;
   const [unread, files] = await Promise.all([
-    api(`/api/cases/${encodeURIComponent(state.openCase.id)}/unread`),
-    api(`/api/cases/${encodeURIComponent(state.openCase.id)}/collection-files`),
+    api(`/api/cases/${encodeURIComponent(caseId)}/unread`),
+    api(`/api/cases/${encodeURIComponent(caseId)}/collection-files`),
   ]);
+  if (state.openCase?.id !== caseId || revision !== caseOpenRevision) return;
+  retryState.caseId = caseId;
   retryState.files = (files.files || []).length ? files.files : (unread.files || []);
   retryState.readers = unread.readers || ["text"];
   renderRetryList();
 }
 
-async function setFileAside(collection, path, ignored) {
+async function setFileAside(collection, path, ignored, caseId = state.openCase?.id) {
+  if (!caseId || state.openCase?.id !== caseId) return;
   try {
-    await apiPost(`/api/cases/${state.openCase.id}/collection-files/aside`,
+    await apiPost(`/api/cases/${caseId}/collection-files/aside`,
       { collection, path, ignored });
-    await loadReports();
+    if (state.openCase?.id !== caseId) return;
+    if ($("retry-modal").classList.contains("show") && retryState.caseId === caseId) await loadReports();
+    if (state.openCase?.id !== caseId) return;
     say(ignored ? `Set aside: ${path.split(/[\\/]/).pop()}` : `Back in the counts: ${path.split(/[\\/]/).pop()}`);
   } catch (error) {
     say(error.message, true);
   }
 }
 
-async function removeCollectedFile(collection, path) {
+async function removeCollectedFile(collection, path, caseId = state.openCase?.id) {
+  if (!caseId || state.openCase?.id !== caseId) return null;
   const name = path.split(/[\\/]/).pop();
   if (!window.confirm(`Delete ${name} from the evidence tree? Its hash stays in the report, and the `
     + `deletion is refused if the file changed since the collection.`)) return null;
   try {
-    const payload = await apiPost(`/api/cases/${state.openCase.id}/collection-files/remove`,
+    const payload = await apiPost(`/api/cases/${caseId}/collection-files/remove`,
       { collection, path });
-    await loadReports();
+    if (state.openCase?.id !== caseId) return null;
+    if ($("retry-modal").classList.contains("show") && retryState.caseId === caseId) await loadReports();
+    if (state.openCase?.id !== caseId) return null;
     return { text: `Deleted: ${name} (${payload.status}, ${String(payload.sha256).slice(0, 12)}…)` };
   } catch (error) {
     return { text: error.message, error: true };
@@ -255,6 +294,8 @@ async function removeCollectedFile(collection, path) {
 
 async function openRetry() {
   if (!state.openCase) { say("Open a case first", true); return; }
+  retryState.caseId = null;
+  retryState.files = [];
   $("retry-list").innerHTML = '<div class="emptygrid">Reading the collection reports…</div>';
   $("retry-modal").classList.add("show");
   try {
@@ -267,40 +308,52 @@ async function openRetry() {
 
 /* Tick all / none, and one reader for every ticked file, as the desktop's import history does. */
 async function runRetryTicked() {
-  const ticked = [...$("retry-list").querySelectorAll("input[data-retry-tick]:checked")].map((box) => box.dataset.retryTick);
+  const caseId = retryState.caseId;
+  if (!caseId || state.openCase?.id !== caseId) return;
+  const revision = caseOpenRevision;
+  const ticked = [...$("retry-list").querySelectorAll("input[data-retry-tick]:checked")]
+    .map(box => retryState.files.find(entry => entry.path === box.dataset.retryTick)).filter(Boolean);
   if (!ticked.length) { say("Tick at least one file first", true); return; }
   const reader = $("retry-bulk-reader").value;
+  closeModals();
   let done = 0;
-  for (const path of ticked) {
-    const item = retryState.files.find((entry) => entry.path === path);
-    if (!item) continue;
+  for (const item of ticked) {
     try {
-      await apiPost(`/api/cases/${state.openCase.id}/collections/${encodeURIComponent(item.collection)}/retry`, { path, reader });
+      await apiPost(`/api/cases/${caseId}/collections/${encodeURIComponent(item.collection)}/retry`,
+        { path: item.path, reader });
       done += 1;
     } catch (error) {
-      say(`${path.split(/[\\/]/).pop()}: ${error.message}`, true);
+      rememberMessage(`${operationLabel(caseId)} — ${item.path.split(/[\\/]/).pop()}: ${error.message}`, true);
     }
   }
-  closeModals();
-  await openCase(state.openCase.id);
-  say(`${done} of ${ticked.length} file(s) read with ${reader}`);
+  const message = `${done} of ${ticked.length} file(s) read with ${reader}`;
+  if (state.openCase?.id === caseId && revision === caseOpenRevision) {
+    await openCase(caseId);
+    if (state.openCase?.id === caseId) say(message);
+  } else rememberMessage(`${operationLabel(caseId)}: ${message}`);
 }
 
 async function runRetry(path, reader) {
-  const item = retryState.files.find((entry) => entry.path === path);
-  if (!item) return;
+  const caseId = retryState.caseId;
+  const revision = caseOpenRevision;
+  const item = retryState.files.find(entry => entry.path === path);
+  if (!item || !caseId || state.openCase?.id !== caseId) return;
+  closeModals();
   say(`Reading ${item.path.split(/[\\/]/).pop()} with ${reader}…`);
   try {
     const payload = await apiPost(
-      `/api/cases/${state.openCase.id}/collections/${encodeURIComponent(item.collection)}/retry`,
+      `/api/cases/${caseId}/collections/${encodeURIComponent(item.collection)}/retry`,
       { path: item.path, reader });
-    closeModals();
-    await openCase(state.openCase.id, payload.first_analysis);
-    say(`Read with ${payload.reader}: ${payload.status}`
+    const message = `Read with ${payload.reader}: ${payload.status}`
       + (payload.error ? ` — ${payload.error}` : "")
-      + `, ${payload.analyses_added} analysis(es) added`);
+      + `, ${payload.analyses_added} analysis(es) added`;
+    if (state.openCase?.id === caseId && revision === caseOpenRevision) {
+      await openCase(caseId, payload.first_analysis);
+      if (state.openCase?.id === caseId) say(message);
+    } else rememberMessage(`${operationLabel(caseId)}: ${message}`);
   } catch (error) {
-    say(error.message, true);
+    rememberMessage(`${operationLabel(caseId)}: ${error.message}`, true);
+    if (state.openCase?.id === caseId) say(error.message, true);
   }
 }
 
@@ -312,7 +365,7 @@ const copyPrefs = { headers: true, dateFormat: "source", pattern: "", rightCopy:
 
 function loadCopyPrefs() {
   try {
-    const stored = JSON.parse(localStorage.getItem("fireblade.display") || "{}");
+    const stored = JSON.parse(browserPreferences.getItem("fireblade.display") || "{}");
     if (typeof stored.headers === "boolean") copyPrefs.headers = stored.headers;
     if (["source", "iso", "iso7", "custom"].includes(stored.dateFormat)) copyPrefs.dateFormat = stored.dateFormat;
     if (typeof stored.pattern === "string") copyPrefs.pattern = stored.pattern.slice(0, 120);
@@ -395,7 +448,7 @@ function wireTreeDockDrag() {
 
 function saveCopyPrefs() {
   try {
-    localStorage.setItem("fireblade.display", JSON.stringify(copyPrefs));
+    browserPreferences.setItem("fireblade.display", JSON.stringify(copyPrefs));
   } catch (_) { /* nothing to do: the choice lives for this page only */ }
 }
 
@@ -419,9 +472,9 @@ function formatTimestamp(text, mode) {
 /* The window's own log: every line the status bar showed, newest first. */
 const messageLog = [];
 
-function rememberMessage(text, error) {
+function rememberMessage(text, error, links = []) {
   messageLog.unshift({ when: caseTime(new Date()),
-                       text: String(text || ""), error: Boolean(error) });
+                       text: String(text || ""), error: Boolean(error), links });
   if (messageLog.length > 500) messageLog.length = 500;
 }
 
@@ -429,7 +482,8 @@ function openMessages() {
   $("messages-list").innerHTML = messageLog.length
     ? messageLog.map((item) => `<div class="message ${item.error ? "bad" : ""}">
         <span class="when">${escapeHtml(item.when)}</span>
-        <span>${escapeHtml(item.text)}</span></div>`).join("")
+        <span>${escapeHtml(item.text)}${item.links.map(link =>
+          ` · <a href="${escapeHtml(url(link.url))}" target="_blank" rel="noopener">${escapeHtml(link.label)}</a>`).join("")}</span></div>`).join("")
     : '<div class="emptygrid">Nothing reported yet.</div>';
   $("messages-modal").classList.add("show");
 }
@@ -534,78 +588,123 @@ function openPalette() {
 
 /* ---------- open analyses ---------- */
 
+let analysesDialog = null;
+
 async function openAnalysesDialog() {
-  if (!state.openCase) { say("Open a case first", true); return; }
-  const answers = await api(`/api/cases/${encodeURIComponent(state.openCase.id)}`);
-  renderAnalysesDialog(answers.analyses || []);
+  const caseId = state.openCase?.id;
+  if (!caseId) { say("Open a case first", true); return; }
+  const context = { caseId, revision: caseOpenRevision, busy: false, entries: [] };
+  analysesDialog = context;
+  $("analyses-list").textContent = "Reading analyses…";
+  $("analyses-save").disabled = true;
   $("analyses-modal").classList.add("show");
+  try {
+    const answers = await api(`/api/cases/${encodeURIComponent(caseId)}`);
+    if (!analysesDialogCurrent(context)) return;
+    context.entries = answers.analyses || [];
+    renderAnalysesDialog(context);
+  } catch (error) {
+    if (analysesDialogCurrent(context)) say(error.message, true);
+  }
 }
 
-function renderAnalysesDialog(entries) {
-  $("analyses-list").innerHTML = entries.map((item, position) => `
+function analysesDialogCurrent(context) {
+  return context && analysesDialog === context && state.openCase?.id === context.caseId &&
+    caseOpenRevision === context.revision && $("analyses-modal").classList.contains("show");
+}
+
+function arrangeAnalysisButtons(context) {
+  const lines = [...$("analyses-list").querySelectorAll("[data-analysis-line]")];
+  for (const line of lines) {
+    line.querySelector("[data-analysis-up]").disabled = context.busy || !line.previousElementSibling;
+    line.querySelector("[data-analysis-down]").disabled = context.busy || !line.nextElementSibling;
+    line.querySelector("[data-analysis-close]").disabled = context.busy;
+    line.querySelector("[data-analysis-open]").disabled = context.busy;
+  }
+  $("analyses-save").disabled = context.busy || !lines.length;
+}
+
+function renderAnalysesDialog(context) {
+  const entries = context.entries;
+  $("analyses-list").innerHTML = entries.map(item => `
     <div class="analysis-line" data-analysis-line="${item.index}">
-      <span class="analysis-name${item.index === state.analysis ? " sel" : ""}"
+      <span class="analysis-name${item.recorded_path === currentAnalysis()?.recorded_path ? " sel" : ""}"
         title="${escapeHtml(item.path || "")}">${escapeHtml(item.label)}</span>
       <span class="pin">
         <button class="btn" data-analysis-open="${item.index}">Open</button>
-        <button class="btn" data-analysis-up="${item.index}" aria-label="Move ${escapeHtml(item.label)} up" ${position === 0 ? "disabled" : ""}>↑</button>
-        <button class="btn" data-analysis-down="${item.index}" aria-label="Move ${escapeHtml(item.label)} down" ${position === entries.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="btn" data-analysis-up="${item.index}" aria-label="Move ${escapeHtml(item.label)} up">↑</button>
+        <button class="btn" data-analysis-down="${item.index}" aria-label="Move ${escapeHtml(item.label)} down">↓</button>
         <button class="btn" data-analysis-close="${item.index}">Close</button>
-      </span></div>`).join("")
-    || '<div class="emptygrid">No analysis in this case.</div>';
-  $("analyses-list").querySelectorAll("[data-analysis-open]").forEach((node) => {
+      </span></div>`).join("") || '<div class="emptygrid">No analysis in this case.</div>';
+  arrangeAnalysisButtons(context);
+  $("analyses-list").querySelectorAll("[data-analysis-open]").forEach(node => {
     node.addEventListener("click", async () => {
-      closeModals();
-      await selectReviewAnalysis(Number(node.dataset.analysisOpen));
-      say(`Analysis ${state.analysis + 1} opened`);
+      if (!analysesDialogCurrent(context) || context.busy) return;
+      const entry = entries.find(item => item.index === Number(node.dataset.analysisOpen));
+      context.busy = true;
+      arrangeAnalysisButtons(context);
+      try {
+        const detail = await api(`/api/cases/${context.caseId}`);
+        if (!analysesDialogCurrent(context)) return;
+        const resolved = detail.analyses.find(item => item.recorded_path === entry.recorded_path);
+        if (!resolved) throw new Error("The analysis is no longer open. Refresh the case.");
+        closeModals();
+        if (await openCase(context.caseId, entry.recorded_path) &&
+            state.openCase?.id === context.caseId && currentAnalysis()?.recorded_path === entry.recorded_path) {
+          say(`Analysis ${state.analysis + 1} opened`);
+        }
+      } catch (error) { if (state.openCase?.id === context.caseId) say(error.message, true); }
+      finally { if (analysesDialogCurrent(context)) { context.busy = false; arrangeAnalysisButtons(context); } }
     });
   });
-  $("analyses-list").querySelectorAll("[data-analysis-up], [data-analysis-down]").forEach((node) => {
+  $("analyses-list").querySelectorAll("[data-analysis-up], [data-analysis-down]").forEach(node => {
     node.addEventListener("click", () => {
+      if (!analysesDialogCurrent(context) || context.busy) return;
       const line = node.closest("[data-analysis-line]");
       if (node.hasAttribute("data-analysis-up")) line.previousElementSibling?.before(line);
       else line.nextElementSibling?.after(line);
-      for (const entry of $("analyses-list").children) {
-        entry.querySelector("[data-analysis-up]").disabled = !entry.previousElementSibling;
-        entry.querySelector("[data-analysis-down]").disabled = !entry.nextElementSibling;
-      }
+      arrangeAnalysisButtons(context);
       (node.disabled ? line.querySelector("[data-analysis-up]:enabled, [data-analysis-down]:enabled") : node)?.focus();
       say("Order changed — save it to keep it");
     });
   });
-  $("analyses-list").querySelectorAll("[data-analysis-close]").forEach((node) => {
+  $("analyses-list").querySelectorAll("[data-analysis-close]").forEach(node => {
     node.addEventListener("click", async () => {
+      if (!analysesDialogCurrent(context) || context.busy) return;
       const index = Number(node.dataset.analysisClose);
+      const entry = entries.find(item => item.index === index);
+      context.busy = true;
+      arrangeAnalysisButtons(context);
       try {
-        // The service closes with DELETE on the analysis itself; there is no
-        // "/close" route, and posting to one answered 404 while the tree kept
-        // listing the tab.
-        const response = await fetch(url(`/api/cases/${state.openCase.id}/analyses/${index}`),
-                                     { method: "DELETE", headers: { Accept: "application/json" } });
-        if (!response.ok) {
-          const detail = await response.json().catch(() => ({}));
-          throw new Error(detail.detail || response.statusText);
-        }
+        await apiDelete(`/api/cases/${context.caseId}/analyses/${index}${recordedQuery(entry.recorded_path)}`);
+        if (!analysesDialogCurrent(context)) return;
         closeModals();
-        await openCase(state.openCase.id);
-        say("Analysis closed in the case");
-      } catch (error) {
-        say(error.message, true);
-      }
+        await openCase(context.caseId);
+        if (state.openCase?.id === context.caseId) say("Analysis closed in the case");
+      } catch (error) { if (analysesDialogCurrent(context)) say(error.message, true); }
+      finally { if (analysesDialogCurrent(context)) { context.busy = false; arrangeAnalysisButtons(context); } }
     });
   });
 }
 
 async function saveAnalysesOrder() {
+  const context = analysesDialog;
+  if (!analysesDialogCurrent(context) || context.busy) return;
   const order = [...$("analyses-list").querySelectorAll("[data-analysis-line]")]
-    .map((item) => Number(item.dataset.analysisLine));
+    .map(item => Number(item.dataset.analysisLine));
+  context.busy = true;
+  arrangeAnalysisButtons(context);
   try {
-    const payload = await apiPost(`/api/cases/${state.openCase.id}/analyses/reorder`, { order });
-    await openCase(state.openCase.id);
+    const payload = await apiPost(`/api/cases/${context.caseId}/analyses/reorder`,
+      { order, expected_paths: context.entries.map(item => item.recorded_path) });
+    if (!analysesDialogCurrent(context)) return;
     closeModals();
-    say(`Order saved: ${payload.analyses} analysis(es)`);
+    await openCase(context.caseId);
+    if (state.openCase?.id === context.caseId) say(`Order saved: ${payload.analyses} analysis(es)`);
   } catch (error) {
-    say(error.message, true);
+    if (analysesDialogCurrent(context)) say(error.message, true);
+  } finally {
+    if (analysesDialogCurrent(context)) { context.busy = false; arrangeAnalysisButtons(context); }
   }
 }
 
@@ -650,17 +749,43 @@ async function restoreHistory(identifier, name) {
 
 /* ---------- small helpers ---------- */
 
-async function api(path, options = {}) {
-  const response = await fetch(url(path), { ...options, headers: { Accept: "application/json", ...options.headers } });
-  if (!response.ok) {
-    let detail = response.statusText;
-    try {
-      const payload = await response.json();
-      detail = payload.detail || payload.error || detail;
-    } catch (_) { /* keep the status text */ }
-    throw new Error(detail);
+function responseError(response, payload) {
+  const detail = payload?.detail ?? payload?.error ?? response.statusText;
+  const messageText = value => typeof value === "string" ? value : "";
+  const message = typeof detail === "string" ? detail
+    : Array.isArray(detail) ? detail.map(item => typeof item === "string" ? item :
+      [Array.isArray(item?.loc) ? item.loc.filter(part => ["string", "number"].includes(typeof part)).join(".") : "",
+        messageText(item?.msg) || messageText(item?.message) || "Invalid value"]
+        .filter(Boolean).join(": ")).join(" · ")
+    : messageText(detail?.message) || messageText(detail?.msg) || "The service could not complete the request.";
+  return Object.assign(new Error(message || `HTTP ${response.status}`), { status: response.status });
+}
+
+async function hostFetch(path, options) {
+  try { return await fetch(url(path), options); }
+  catch (error) {
+    if (error.name === "AbortError") throw error;
+    const message = error.name === "TimeoutError" ? "The service request timed out."
+      : "Could not connect to the service. Check the connection and try again.";
+    throw Object.assign(new Error(message, {cause: error}), {status: 0});
   }
-  return response.json();
+}
+
+async function apiJson(response) {
+  let payload;
+  try {
+    payload = response.status === 204 ? {} : await response.json();
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    if (response.ok) throw Object.assign(
+      new Error("The service returned an unreadable response.", {cause: error}), {status: response.status});
+  }
+  if (!response.ok) throw responseError(response, payload);
+  return payload;
+}
+
+async function api(path, options = {}) {
+  return apiJson(await hostFetch(path, { ...options, headers: { Accept: "application/json", ...options.headers } }));
 }
 
 async function apiAbortable(path, signal, body) {
@@ -670,16 +795,7 @@ async function apiAbortable(path, signal, body) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(url(path), options);
-  if (!response.ok) {
-    let detail = response.statusText;
-    try {
-      const payload = await response.json();
-      detail = payload.detail || payload.error || detail;
-    } catch (_) { /* keep the status text */ }
-    throw new Error(detail);
-  }
-  return response.json();
+  return apiJson(await hostFetch(path, options));
 }
 
 function say(message, error, view = "") {
@@ -810,31 +926,89 @@ function defaultWidth(name, index) {
 /* An import, a scan, a timeline, a detection, a report, a portable case: they all
    run as a job on the service, and the window shows the percentage the job knows.
    Without a count the bar slides — a fake number is worse than no number. */
-const taskState = { job: null, title: "", seq: 0 };
+const activeOperations = new Map();
+let operationCounter = 0;
+let displayedOperation = null;
+let modalDismissRevision = 0;
 
-function progressOpen(title) {
-  // The progress window replaces whatever dialog asked for the work: an import
-  // dialog left behind made the bar overlap the form it came from.
-  closeModals();
-  taskState.title = title || "Working…";
-  $("import-progress-title").textContent = taskState.title;
+function operationLabel(caseId) {
+  return state.cases.find(item => item.id === caseId)?.name || caseId;
+}
+
+function renderActiveOperations() {
+  $("background-jobs").hidden = !activeOperations.size;
+  $("background-jobs").textContent = `Jobs (${activeOperations.size})`;
+  $("background-job-list").replaceChildren(...[...activeOperations.values()].map(operation => {
+    const button = document.createElement("button");
+    button.className = "btn";
+    button.textContent = `${operation.caseName} — ${operation.title}: ${operation.payload?.message || operation.payload?.status || "Starting…"}`;
+    button.addEventListener("click", () => progressOpen(operation));
+    return button;
+  }));
+}
+
+function createOperation(kind, title, caseId, show = true) {
+  const operation = {
+    token: ++operationCounter, kind, title, caseId, caseName: operationLabel(caseId),
+    job: null, payload: null, stopping: false, stopRequested: false, foreground: false,
+  };
+  activeOperations.set(operation.token, operation);
+  renderActiveOperations();
+  if (show) progressOpen(operation);
+  return operation;
+}
+
+function operationVisible(operation) {
+  return displayedOperation === operation && $("import-progress-modal").classList.contains("show");
+}
+
+function progressOpen(operation) {
+  if (!activeOperations.has(operation.token)) return;
+  // Close the requesting dialog without treating this intentional transition as dismissal.
+  closeModals({ progressTransition: true });
+  displayedOperation = operation;
+  $("import-progress-title").textContent = operation.title;
+  $("import-progress-case").textContent = `Case: ${operation.caseName}`;
   $("import-progress-message").textContent = "Starting…";
   $("import-progress-info").textContent = "Starting…";
   const bar = $("import-progress-bar");
   bar.style.width = "0%";
   bar.classList.add("indeterminate");
   $("import-progress-log").innerHTML = "";
-  // The footnote belongs to what is running: an import keeps what it wrote, a
-  // task is a command on the service and only Stop ends it.
-  $("import-progress-note").textContent = title === "Importing"
-    ? "Stopping an import keeps what was already written in the case: nothing is "
-      + "deleted, the half-read file stays visible in the collection report."
-    : "The command runs on the service: closing this window does not stop it — "
-      + "Stop does, at the next checkpoint.";
-  $("import-progress-stop").disabled = false;
-  $("import-progress-stop").hidden = false;
+  $("import-progress-note").textContent = operation.note || (operation.kind === "import"
+    ? "Stopping an import keeps what was already written in this case: nothing is deleted."
+    : "The command runs on the service. Close this window to work elsewhere; Jobs lets you return to it.");
+  $("import-progress-stop").hidden = operation.kind === "erasure";
+  $("import-progress-stop").disabled = !operation.job || operation.stopping || operation.stopRequested;
   bar.parentElement.removeAttribute("aria-valuenow");
   $("import-progress-modal").classList.add("show");
+  if (operation.payload) progressPaint(operation.payload);
+}
+
+function updateOperation(operation, payload) {
+  operation.payload = payload;
+  renderActiveOperations();
+  if (!operationVisible(operation)) return;
+  $("import-progress-stop").disabled = !operation.job || operation.stopping || operation.stopRequested;
+  progressPaint(payload);
+}
+
+function finishOperation(operation, message, error = false) {
+  if (!activeOperations.has(operation.token)) {
+    if (message) rememberMessage(`${operation.caseName}: ${message}`, error);
+    return;
+  }
+  operation.foreground = operationVisible(operation);
+  activeOperations.delete(operation.token);
+  if (displayedOperation === operation) {
+    displayedOperation = null;
+    $("import-progress-modal").classList.remove("show");
+  }
+  renderActiveOperations();
+  if (message) {
+    if (operation.foreground && state.openCase?.id === operation.caseId) say(message, error);
+    else rememberMessage(`${operation.caseName}: ${message}`, error);
+  }
 }
 
 function progressPaint(payload) {
@@ -868,67 +1042,53 @@ function progressPaint(payload) {
     .map((line) => `<div>${escapeHtml(line)}</div>`).join("");
 }
 
-async function runTask(kind, params, title, caseId = state.openCase?.id) {
+async function runTask(kind, params, title, caseId = state.openCase?.id, context = {}) {
   if (!caseId) { say("Open a case first", true); return null; }
-  const token = ++taskState.seq;
-  taskState.job = null;
-  progressOpen(title);
+  const operation = createOperation("task", title, caseId, context.show !== false);
+  context.operation = operation;
   if (kind === "family-layout" || kind === "reorganize") {
-    progressPaint({message: "Preparing analysis grids", progress: {percent: null}});
-    $("import-progress-note").textContent = "Large cases can take several minutes or longer. "
+    operation.note = "Large cases can take several minutes or longer. "
       + "Progress follows completed layout stages and records, not a timer. "
       + "The original evidence stays intact. Stop ends the operation at the next checkpoint.";
+    if (operationVisible(operation)) $("import-progress-note").textContent = operation.note;
+    updateOperation(operation, {message: "Preparing analysis grids", progress: {percent: null}});
   }
-  let started;
   try {
-    started = await apiPost(`/api/cases/${caseId}/tasks`, { kind, params: params || {} });
+    const started = await apiPost(`/api/cases/${caseId}/tasks`, { kind, params: params || {} });
+    operation.job = started.job;
+    if (operationVisible(operation)) $("import-progress-stop").disabled = false;
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      let payload;
+      try {
+        payload = await api(`/api/tasks/${started.job}`);
+      } catch (error) {
+        if (error.status === 404) throw error;
+        // A connection failure does not terminate a server-side job.
+        updateOperation(operation, {message: `Progress unavailable — retrying: ${error.message}`});
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        continue;
+      }
+      updateOperation(operation, payload);
+      if (payload.status === "done") {
+        finishOperation(operation, `${title}: completed`);
+        return payload.result;
+      }
+      if (payload.status === "failed") throw new Error(payload.error || "The task failed");
+      if (payload.status === "cancelled") {
+        finishOperation(operation, `${title}: stopped`);
+        return null;
+      }
+    }
   } catch (error) {
-    if (token !== taskState.seq) return null;
-    $("import-progress-modal").classList.remove("show");
-    say(error.message, true);
+    finishOperation(operation, error.message, true);
     throw error;
-  }
-  if (token !== taskState.seq) return null;
-  taskState.job = started.job;
-  for (;;) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    if (token !== taskState.seq) return null;      // another command took the window
-    let payload;
-    try { payload = await api(`/api/tasks/${started.job}`); }
-    catch (error) {
-      if (token !== taskState.seq) return null;
-      // A job the service no longer knows cannot finish: stop asking.
-      $("import-progress-message").textContent = error.message;
-      $("import-progress-modal").classList.remove("show");
-      taskState.job = null;
-      say(error.message, true);
-      return null;
-    }
-    if (token !== taskState.seq) return null;
-    progressPaint(payload);
-    if (payload.status === "done") {
-      $("import-progress-modal").classList.remove("show");
-      taskState.job = null;
-      return payload.result;
-    }
-    if (payload.status === "failed") {
-      $("import-progress-modal").classList.remove("show");
-      taskState.job = null;
-      say(payload.error || "The task failed", true);
-      throw new Error(payload.error || "The task failed");
-    }
-    if (payload.status === "cancelled") {
-      $("import-progress-modal").classList.remove("show");
-      taskState.job = null;
-      say(`${taskState.title}: stopped`);
-      return null;
-    }
   }
 }
 
 /* ---------- import preview ---------- */
 
-const previewState = { items: [], capacity: null, folder: false };
+const previewState = { items: [], capacity: null, folder: false, reading: null };
 
 function currentPreview(caseId, items) {
   return state.openCase?.id === caseId && previewState.items === items &&
@@ -988,35 +1148,44 @@ async function loadHostOptions() {
   select.dataset.ready = "1";
 }
 
-const EXCEL_SUFFIX = /\.(xlsx|xlsm|xls)$/i;
+const previewWorkbook = item => Array.isArray(item.payload?.sheets) && item.payload.sheets.length > 0;
 
-/* The desktop's import asks which sheet; a workbook is a table, not an artefact. */
-async function offerSheets(payload, caseId, items) {
-  const row = $("preview-sheet-row");
-  if (!payload || !EXCEL_SUFFIX.test(String(payload.name || ""))) {
-    row.style.display = "none";
-    $("preview-sheet").innerHTML = "";
-    return;
-  }
-  try {
-    const sheets = await apiPost(`/api/cases/${caseId}/sheets`, { path: payload.path });
-    if (!currentPreview(caseId, items)) return;
-    $("preview-sheet").innerHTML = (sheets.sheets || []).map((name) =>
-      `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
-    row.style.display = "";
-    if (sheets.sheets && sheets.sheets.length > 1) {
-      $("preview-note").textContent = `${sheets.sheets.length} sheet(s) in this workbook: the first is chosen.`;
-    }
-  } catch (error) {
-    if (!currentPreview(caseId, items)) return;
-    row.style.display = "none";
-    say(error.message, true);
-  }
+function renderPreviewSheets() {
+  const workbooks = previewState.items.filter(previewWorkbook);
+  $("preview-sheet-row").style.display = workbooks.length ? "" : "none";
+  $("preview-sheets").replaceChildren(...workbooks.map((item, ordinal) => {
+    const row = document.createElement("div");
+    row.className = "row preview-sheet-row";
+    const select = document.createElement("select");
+    select.className = "select";
+    select.id = ordinal === 0 ? "preview-sheet" : `preview-sheet-${ordinal + 1}`;
+    select.replaceChildren(...item.payload.sheets.map(name => new Option(name, name)));
+    select.value = item.sheet || item.payload.sheet;
+    select.disabled = Boolean(previewState.reading);
+    const label = document.createElement("label");
+    label.htmlFor = select.id;
+    label.textContent = `${item.name} — Sheet`;
+    row.append(label, select);
+    select.addEventListener("change", () => {
+      item.sheet = select.value;
+      refreshPreviews([item]);
+    });
+    return row;
+  }));
 }
 
-function chosenSheet(payload) {
-  if (!payload || !EXCEL_SUFFIX.test(String(payload.name || ""))) return "";
-  return $("preview-sheet").value || "";
+function previewReading(items) {
+  if (previewState.reading) return null;
+  const reading = {};
+  previewState.reading = reading;
+  renderPreview();
+  return reading;
+}
+
+function finishPreviewReading(reading, caseId, items) {
+  if (previewState.reading !== reading || !currentPreview(caseId, items)) return;
+  previewState.reading = null;
+  renderPreview();
 }
 
 function openImportSourceChooser() {
@@ -1028,6 +1197,7 @@ function openImportSourceChooser() {
 function openImportDialog(folder = false) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   previewState.items = [];
+  previewState.reading = null;
   previewState.capacity = null;
   previewState.folder = folder;
   $("import-title").textContent = folder ? "Parse a folder" : "Import a file";
@@ -1038,7 +1208,7 @@ function openImportDialog(folder = false) {
   $("preview-delimiter").value = "";
   $("preview-encoding").value = "auto";
   $("preview-sheet-row").style.display = "none";
-  $("preview-sheet").replaceChildren();
+  $("preview-sheets").replaceChildren();
   fillCsvOptions();
   $("preview-note").textContent = folder
     ? "Choose a folder or enter its path on the server to preview its files."
@@ -1194,17 +1364,18 @@ async function importFolder(files) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   const identifier = state.openCase.id;
   $("import-modal").classList.add("show");
+  if (previewState.reading) return;
   previewState.items = [];
-  renderPreview();
   const note = $("preview-note");
   note.classList.remove("err");
   const items = previewState.items;
+  const reading = previewReading(items);
   const current = () => currentPreview(identifier, items);
   const size = files.reduce((total, file) => total + file.size, 0);
   note.textContent = `Estimating storage for ${files.length} file(s)…`;
   await refreshImportSpace("import", { kind: "folder", size, files: files.length });
   if (!current()) return;
-  if (!files.length) return;
+  if (!files.length) { finishPreviewReading(reading, identifier, items); return; }
   let root = "";
   let batch = "new";
   let next = 0;
@@ -1255,26 +1426,26 @@ async function importFolder(files) {
   }
   if (!current()) return;
   if (failure) {
-    previewState.items = [failure];
+    items.splice(0, items.length, failure);
     note.textContent = failure.error;
     note.classList.add("err");
-    renderPreview();
+    finishPreviewReading(reading, identifier, items);
     return;
   }
   note.textContent = `${files.length} file(s) sent — reading the folder…`;
   try {
     const payload = await apiPost(`/api/cases/${identifier}/preview`, { source: root, ...csvOptions() });
     if (!current()) return;
-    previewState.items = [{ name: payload.name || root, payload }];
+    items.splice(0, items.length, { name: payload.name || root, payload });
     showFolderPreviewSpace(payload);
     note.textContent = `${files.length} file(s) ready. Nothing has been read into the case yet.`;
   } catch (error) {
     if (!current()) return;
-    previewState.items = [{ name: root, error: error.message }];
+    items.splice(0, items.length, { name: root, error: error.message });
     note.textContent = error.message;
     note.classList.add("err");
   }
-  renderPreview();
+  finishPreviewReading(reading, identifier, items);
 }
 
 function uploadFilePreview(identifier, body, onProgress) {
@@ -1299,9 +1470,11 @@ function uploadFilePreview(identifier, body, onProgress) {
 async function previewFiles(files) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   $("import-modal").classList.add("show");
-  renderPreview();
   const identifier = state.openCase.id;
   const items = previewState.items;
+  const reading = previewReading(items);
+  if (!reading) return;
+  const options = csvOptions();
   let done = 0;
   for (const file of files) {
     if (!currentPreview(identifier, items)) return;
@@ -1309,7 +1482,6 @@ async function previewFiles(files) {
     $("preview-note").textContent = `Uploading ${file.name} (${done}/${files.length}) · ${storageSize(file.size)}…`;
     const body = new FormData();
     body.append("file", file);
-    const options = csvOptions();
     if (options.delimiter) body.append("delimiter", options.delimiter);
     if (options.encoding) body.append("encoding", options.encoding);
     try {
@@ -1322,7 +1494,7 @@ async function previewFiles(files) {
       });
       if (!currentPreview(identifier, items)) return;
       if (!payload.path) throw new Error("The server did not return a readable file preview.");
-      items.push({ name: file.name, payload, uploaded: true });
+      items.push({ name: file.name, payload, uploaded: true, sheet: payload.sheet || "" });
     } catch (error) {
       if (!currentPreview(identifier, items)) return;
       items.push({ name: file.name, error: error.message });
@@ -1332,28 +1504,31 @@ async function previewFiles(files) {
   const failed = items.length - ready;
   $("preview-note").textContent = `${ready} file(s) ready${failed ? ` · ${failed} could not be previewed` : ""}. Nothing has been read into the case yet.`;
   $("preview-note").classList.toggle("err", !ready);
-  await offerSheets(items.at(-1)?.payload, identifier, items);
-  renderPreview();
+  finishPreviewReading(reading, identifier, items);
 }
 
 async function previewServerPath() {
   const source = $("preview-server").value.trim();
   if (!source) { $("preview-note").textContent = "Give a path on the server first."; return; }
-  const identifier = state.openCase.id;
+  const identifier = state.openCase?.id;
+  if (!identifier) return;
   const items = previewState.items;
+  const reading = previewReading(items);
+  if (!reading) return;
+  $("preview-note").textContent = "Reading the preview…";
   try {
     const payload = await apiPost(`/api/cases/${identifier}/preview`, { source, ...csvOptions() });
     if (!currentPreview(identifier, items)) return;
-    previewState.items.push({ name: payload.name, payload });
+    items.push({ name: payload.name, payload, sheet: payload.sheet || "" });
     showFolderPreviewSpace(payload);
     $("preview-note").textContent = "Preview ready. Nothing has been read into the case yet.";
     $("preview-note").classList.remove("err");
-    await offerSheets(payload, identifier, items);
-    renderPreview();
   } catch (error) {
     if (!currentPreview(identifier, items)) return;
     $("preview-note").textContent = error.message;
     $("preview-note").classList.add("err");
+  } finally {
+    finishPreviewReading(reading, identifier, items);
   }
 }
 
@@ -1364,7 +1539,12 @@ function previewRoleLabel(role) {
 function renderPreview() {
   const box = $("preview-body");
   renderFolderCapacity();
-  $("preview-import").disabled = previewState.capacity?.loading ||
+  const busy = Boolean(previewState.reading);
+  for (const id of ["preview-choose", "preview-delimiter", "preview-encoding", "preview-server"])
+    $(id).disabled = busy;
+  document.querySelector('[data-act="preview-path"]').disabled = busy;
+  renderPreviewSheets();
+  $("preview-import").disabled = busy || previewState.capacity?.loading ||
     !previewState.items.some((item) => !item.error && item.payload?.path);
   if (!previewState.items.length) { box.innerHTML = ""; return; }
   box.innerHTML = previewState.items.map((item, index) => {
@@ -1426,33 +1606,46 @@ function renderPreview() {
 
 /* A new separator or encoding changes what the file would become: re-read the
    previews already on screen rather than importing under the old reading. */
-async function refreshPreviews() {
+async function refreshPreviews(changedItems) {
   if (!previewState.items.length) return;
   const identifier = state.openCase?.id;
+  if (!identifier) return;
   const items = previewState.items;
+  const reading = previewReading(items);
+  if (!reading) return;
   const options = csvOptions();
-  for (const item of items) {
-    if (!currentPreview(identifier, items)) return;
-    const source = item.payload && item.payload.path;
-    if (!source) continue;
-    try {
-      item.payload = await apiPost(`/api/cases/${identifier}/preview`, { source, ...options });
-      delete item.error;
-    } catch (error) {
-      item.error = error.message;
+  $("preview-note").textContent = "Re-reading the chosen preview…";
+  try {
+    for (const item of Array.isArray(changedItems) ? changedItems : items) {
+      if (!currentPreview(identifier, items)) return;
+      const source = item.payload?.path;
+      if (!source) continue;
+      try {
+        const sheet = item.sheet || item.payload.sheet;
+        const payload = await apiPost(`/api/cases/${identifier}/preview`, { source, ...options, sheet });
+        if (!currentPreview(identifier, items)) return;
+        if (sheet && payload.sheet !== sheet) throw new Error("The preview did not read the chosen sheet.");
+        item.payload = payload;
+        item.sheet = payload.sheet || "";
+        delete item.error;
+      } catch (error) {
+        if (!currentPreview(identifier, items)) return;
+        item.error = error.message;
+      }
     }
+    if (!currentPreview(identifier, items)) return;
+    const failed = items.filter(item => item.error).length;
+    $("preview-note").textContent = `Re-read with the chosen options: ${items.length - failed} file(s) ready`
+      + (failed ? `; ${failed} could not be previewed. They will not be imported.` : ". Nothing has been read into the case yet.");
+    $("preview-note").classList.toggle("err", Boolean(failed));
+  } finally {
+    finishPreviewReading(reading, identifier, items);
   }
-  if (!currentPreview(identifier, items)) return;
-  $("preview-note").textContent = `Re-read with the chosen options: ${previewState.items.length} file(s). Nothing has been read into the case yet.`;
-  $("preview-note").classList.remove("err");
-  renderPreview();
 }
-
-const importJobState = { job: null, stopped: false };
 
 /* An import runs on the server, in the background: the window stays usable, the
    progress is visible, and the run can be stopped without losing what was read. */
-async function startImportJob(source, layout, options, sheet, parsingThreads) {
+async function startImportJob(caseId, source, layout, options, sheet, parsingThreads) {
   const body = new FormData();
   body.append("organization", layout);
   if (Array.isArray(source)) source.forEach((item) => body.append("sources", item));
@@ -1461,32 +1654,40 @@ async function startImportJob(source, layout, options, sheet, parsingThreads) {
   if (options.encoding) body.append("encoding", options.encoding);
   if (sheet) body.append("sheet", sheet);
   if (Number.isInteger(parsingThreads)) body.append("parsing_threads", String(parsingThreads));
-  const response = await fetch(url(`/api/cases/${state.openCase.id}/import-jobs`), { method: "POST", body });
+  const response = await fetch(url(`/api/cases/${caseId}/import-jobs`), { method: "POST", body });
   const payload = await response.json();
   if (!response.ok) throw new Error(payload.detail || response.statusText);
   return payload.job;
 }
 
-async function followImportJob(job) {
-  importJobState.job = job;
-  importJobState.stopped = false;
-  progressOpen("Importing");
-  taskState.job = null;               // an import job, not a task: the stop differs
-  taskState.seq += 1;                 // no earlier poll may paint this window
+async function followImportJob(job, operation) {
+  const own = !operation;
+  operation ||= createOperation("import", "Importing", state.openCase?.id);
+  operation.job = job;
+  operation.stopRequested = false;
+  if (operationVisible(operation)) $("import-progress-stop").disabled = false;
   for (;;) {
-    let payload = null;
+    let payload;
     try {
       payload = await api(`/api/import-jobs/${job}`);
     } catch (error) {
-      importJobState.job = null;
-      $("import-progress-modal").classList.remove("show");
-      return { status: "error", error: error.message };
+      if (error.status === 404) {
+        const outcome = { status: "error", error: error.message };
+        if (own) finishOperation(operation, error.message, true);
+        return outcome;
+      }
+      updateOperation(operation, { message: `Import progress unavailable — retrying: ${error.message}` });
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      continue;
     }
-    // The collection counts files, bytes and records: the bar shows that number.
-    progressPaint({ message: payload.message || payload.status,
-                    progress: payload.progress || null, log: payload.log || [] });
-    if (payload.password_request) {
+    updateOperation(operation, payload);
+    if (payload.password_request && !operation.stopRequested) {
       const request = payload.password_request;
+      if (!operationVisible(operation) || askState.resolve) {
+        updateOperation(operation, { ...payload, message: "Waiting for the archive credentials. Reopen this job to respond." });
+        await new Promise(resolve => setTimeout(resolve, 1200));
+        continue;
+      }
       const password = await ask({
         title: "Unlock archive", label: request.identity ? "Key passphrase (if needed)" : "Password", password: true,
         note: (request.identity ? (request.retry ? "Identity or key passphrase rejected. Try again for " : "Private identity required for ") : request.retry ? (request.profiles ? "Incorrect password or encryption profile. Try again for " : "Incorrect password. Try again for ") : "Password required for ") + request.archive,
@@ -1494,6 +1695,8 @@ async function followImportJob(job) {
         identity: request.identity,
         allowSkip: true,
       });
+      // A different dialog taking the screen must not cancel a password request.
+      if (!operationVisible(operation)) continue;
       try {
         const answer = password === null ? { id: request.id, cancel: true } : { id: request.id, ...(typeof password === "object" ? password : { password }) };
         if (answer.identity instanceof File) {
@@ -1503,36 +1706,39 @@ async function followImportJob(job) {
           answer.identity = btoa(binary);
         }
         await apiPost(`/api/import-jobs/${job}/password`, answer);
-      } catch (error) { say(error.message, true); }
+      } catch (error) { if (operationVisible(operation)) say(error.message, true); }
       continue;
     }
-    if (payload.status !== "running" && payload.status !== "cancelling") {
-      importJobState.job = null;
-      // The job is over: the progress window goes with it, whatever the outcome.
-      $("import-progress-modal").classList.remove("show");
+    if (!["running", "cancelling", "pending", "queued"].includes(payload.status)) {
+      operation.job = null;
+      if (own) finishOperation(operation);
       return payload;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await new Promise(resolve => setTimeout(resolve, 1200));
   }
 }
 
 async function stopImportJob() {
-  if (taskState.job) {
-    $("import-progress-stop").disabled = true;
-    $("import-progress-message").textContent = "Stopping at the next checkpoint…";
-    try { await apiPost(`/api/tasks/${taskState.job}/cancel`, {}); }
-    catch (error) { say(error.message, true); }
-    return;
-  }
-  if (!importJobState.job) return;
+  const operation = displayedOperation;
+  const job = operation?.job;
+  if (!job || operation.stopping || operation.stopRequested || operation.kind === "erasure") return;
+  operation.stopping = true;
   $("import-progress-stop").disabled = true;
-  $("import-progress-message").textContent = "Stopping…";
+  $("import-progress-message").textContent = "Stopping at the next checkpoint…";
   try {
-    const result = await apiPost(`/api/import-jobs/${importJobState.job}/cancel`, {});
-    if (!result.cancelled) $("import-progress-message").textContent = "Finishing the import…";
+    const root = operation.kind === "task" ? "tasks" : "import-jobs";
+    const result = await apiPost(`/api/${root}/${job}/cancel`, {});
+    if (operation.job !== job) return;
+    operation.stopRequested = operation.kind === "task" ? result.stop_requested !== false : result.cancelled !== false;
+    if (operationVisible(operation) && !operation.stopRequested)
+      $("import-progress-message").textContent = "Finishing this operation…";
   } catch (error) {
-    $("import-progress-stop").disabled = false;
-    say(error.message, true);
+    if (operationVisible(operation) && operation.job === job) say(error.message, true);
+    else rememberMessage(`${operation.caseName}: Stop failed — ${error.message}`, true);
+  } finally {
+    operation.stopping = false;
+    if (operationVisible(operation))
+      $("import-progress-stop").disabled = !operation.job || operation.stopRequested;
   }
 }
 
@@ -1552,7 +1758,9 @@ function importReadIssues(result) {
 }
 
 async function confirmImport() {
-  if (!previewState.items.length || previewState.capacity?.loading) return;
+  const caseId = state.openCase?.id;
+  if (!caseId || !previewState.items.length || previewState.reading || previewState.capacity?.loading) return;
+  const revision = caseOpenRevision;
   const parsingThreads = previewState.capacity?.available ? $("import-threads").valueAsNumber : null;
   const layout = $("import-layout").value;
   const options = csvOptions();
@@ -1567,7 +1775,19 @@ async function confirmImport() {
     : `${imported} file(s) imported${notice ? " — " + notice : ""}`);
   const failedMessage = (outcome) => outcome.error || outcome.result?.message
     || "No analysis could be read. See Imports for file diagnostics.";
-  const ready = previewState.items.filter((item) => !item.error && item.payload && item.payload.path);
+  const ready = structuredClone(previewState.items.filter((item) => !item.error && item.payload?.path));
+  if (!ready.length) return;
+  const operation = createOperation("import", "Importing", caseId);
+  const refresh = async () => {
+    const message = finishedMessage();
+    finishOperation(operation);
+    if (state.openCase?.id === caseId && revision === caseOpenRevision && operation.foreground) {
+      await openCase(caseId);
+      if (state.openCase?.id === caseId) say(message, stopped || failures.length > 0);
+    } else {
+      rememberMessage(`${operation.caseName}: ${message}. Refresh that case to read its results.`, stopped || failures.length > 0);
+    }
+  };
   // Files chosen together are one collection: the layout (per file, per artifact family, or one
   // grid for everything) is how that collection is laid out, so it is imported in one go. A
   // workbook is read sheet by sheet and keeps its own import.
@@ -1580,8 +1800,8 @@ async function confirmImport() {
   if (together) {
     say(`Importing ${ready.length} files…`);
     try {
-      const job = await startImportJob(ready.map((item) => item.payload.path), layout, options, "");
-      const outcome = await followImportJob(job);
+      const job = await startImportJob(caseId, ready.map((item) => item.payload.path), layout, options, "");
+      const outcome = await followImportJob(job, operation);
       if (["complete", "complete_with_warnings"].includes(outcome.status) && outcome.result?.analyses) {
         imported = outcome.result.read_files ?? ready.length;
         const issues = importReadIssues(outcome.result);
@@ -1594,22 +1814,20 @@ async function confirmImport() {
         if (outcome.status === "interrupted") interruption = outcome.message || "";
       } else failures.push(failedMessage(outcome));
     } catch (error) {
-      say(error.message, true);
-      return;
+      failures.push(error.message);
     }
-    closeModals();
-    await openCase(state.openCase.id);
-    say(finishedMessage(), stopped || failures.length > 0);
+    await refresh();
     return;
   }
   for (const item of ready) {
     const source = item.payload && item.payload.path;
     if (!source) continue;
-    say(`Importing ${item.name}…`);
+    if (operation.stopRequested) { stopped = true; break; }
+    updateOperation(operation, {message: `Importing ${item.name}…`});
     try {
-      const job = await startImportJob(source, layout, options, chosenSheet(item.payload),
+      const job = await startImportJob(caseId, source, layout, options, item.sheet || item.payload.sheet || "",
         item.payload.kind === "folder" ? parsingThreads : null);
-      const outcome = await followImportJob(job);
+      const outcome = await followImportJob(job, operation);
       // A folder is one source holding several files: say how many were read, not "1".
       if (["complete", "complete_with_warnings"].includes(outcome.status) && outcome.result?.analyses) {
         notice = outcome.result.notice || notice;
@@ -1625,13 +1843,11 @@ async function confirmImport() {
         failures.push(`${item.name}: ${failedMessage(outcome)}`);
       }
     } catch (error) {
-      say(`${item.name}: ${error.message}`, true);
-      return;
+      failures.push(`${item.name}: ${error.message}`);
+      break;
     }
   }
-  closeModals();
-  await openCase(state.openCase.id);
-  say(finishedMessage(), stopped || failures.length > 0);
+  await refresh();
 }
 
 /* ---------- import ---------- */
@@ -1871,18 +2087,21 @@ async function runDestroy() {
     certificate_folder: $("destroy-certificate").value.trim(),
     ...template,
   };
-  closeModals();
-  progressOpen("Erasing case");
-  progressPaint({message: "Preparing erasure", progress: {percent: 0}});
-  $("import-progress-stop").hidden = true;
-  $("import-progress-note").textContent = "The certificate is written after the files have been processed.";
+  if ([...activeOperations.values()].some(op => op.caseId === caseId && op.kind === "erasure")) return;
+  const operation = createOperation("erasure", "Erasing case", caseId);
+  operation.note = "The certificate is written after the files have been processed.";
+  $("import-progress-note").textContent = operation.note;
+  updateOperation(operation, {message: "Preparing erasure", progress: {percent: 0}});
   try {
-    const payload = await followErasure(url(`/api/cases/${caseId}/destruction/jobs`), body, progressPaint);
-    $("import-progress-modal").classList.remove("show");
+    const payload = await followErasure(url(`/api/cases/${caseId}/destruction/jobs`), body,
+      snapshot => updateOperation(operation, snapshot));
+    finishOperation(operation);
     const partial = payload.status === "partial";
     if (state.openCase?.id === caseId) closeCase({ discardConfirmed: true });
-    if (CASE_PREFIX && !partial) {
-      // The driver removed this case and its API route. Update the visible list locally.
+    if (CASE_PREFIX && (!partial || payload.folder_removed === true)) {
+      // A removed case directory no longer has a routable API prefix, even if
+      // the Driver reports a partial outcome because other material remains.
+      // Keep that outcome truthful while removing only the unavailable case.
       driverCaseErased = true;
       state.cases = state.cases.filter(item => item.id !== caseId);
       const remainingHistory = reviewHistory.filter(place => place.caseId !== caseId);
@@ -1895,60 +2114,45 @@ async function runDestroy() {
     showTab("cases");
     const outside = payload.outside ? `, ${payload.outside} outside the folder` : "";
     const word = payload.certificate_word ? ` · Word: ${payload.certificate_word}` : "";
-    const error = payload.certificate_word_error ? ` · Word export failed: ${payload.certificate_word_error}` : "";
+    const diagnostics = [
+      payload.volume_error && `Volume: ${payload.volume_error}`,
+      payload.operation_error && `Operation: ${payload.operation_error}`,
+      payload.certificate_error && `Certificate: ${payload.certificate_error}`,
+      payload.journal_error && `Journal: ${payload.journal_error}`,
+      payload.certificate_word_error && `Word export failed: ${payload.certificate_word_error}`,
+      partial && payload.journal && `Journal: ${payload.journal}`,
+      partial && payload.residue?.length && `Reported residue: ${payload.residue.join(", ")}`,
+    ].filter(Boolean);
     const outcome = partial ? "Erasure incomplete" : "Case erased";
     const files = payload.method === "quick"
       ? `${payload.deleted_files}/${payload.files} file(s) deleted without overwrite`
       : `${payload.verified_files ?? payload.files}/${payload.files} file(s) verified and removed`;
-    say(`${outcome}: ${files}${outside}, certificate ${payload.certificate}${word}${error}`, partial || Boolean(error));
+    const details = diagnostics.length ? " · " + diagnostics.join(" · ") : "";
+    say(`${outcome}: ${files}${outside}, certificate ${payload.certificate || "unavailable"}${word}${details}`,
+      partial || Boolean(diagnostics.length));
   } catch (error) {
-    $("import-progress-modal").classList.remove("show");
-    say(error.message, true);
+    finishOperation(operation, error.message, true);
   }
 }
 
 async function apiPut(path, body) {
-  const response = await fetch(url(path), {
+  return apiJson(await hostFetch(path, {
     method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body ?? {}) });
-  if (!response.ok) {
-    let detail = response.statusText;
-    try {
-      const payload = await response.json();
-      detail = payload.detail || payload.error || detail;
-    } catch (_) { /* keep the status text */ }
-    throw new Error(detail);
-  }
-  return response.json();
+    body: JSON.stringify(body ?? {}) }));
 }
 
 async function apiDelete(path) {
-  const response = await fetch(url(path), { method: "DELETE", headers: { Accept: "application/json" } });
-  if (!response.ok) {
-    let detail = response.statusText;
-    try {
-      const payload = await response.json();
-      detail = payload.detail || payload.error || detail;
-    } catch (_) { /* keep the status text */ }
-    throw new Error(detail);
-  }
-  return response.json();
+  return apiJson(await hostFetch(path, { method: "DELETE", headers: { Accept: "application/json" } }));
 }
 
 async function apiPost(path, body, signal) {
-  const response = await fetch(url(path), { method: "POST", headers: { "Content-Type": "application/json" },
-                                       body: JSON.stringify(body), signal });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(payload.detail || response.statusText), { status: response.status });
-  return payload;
+  return apiJson(await hostFetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                       body: JSON.stringify(body), signal }));
 }
 
 async function apiPatch(path, body) {
-  const response = await fetch(url(path), { method: "PATCH", headers: { "Content-Type": "application/json" },
-                                       body: JSON.stringify(body) });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.detail || response.statusText);
-  return payload;
+  return apiJson(await hostFetch(path, { method: "PATCH", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify(body) }));
 }
 
 async function loadCases() {
@@ -2064,6 +2268,8 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     const keepTimeline = familyLayout && !changedCase && Boolean(timelineState.payload);
     const timelineVisible = keepTimeline && $("tab-timeline").classList.contains("active");
     if (analysisPathsChanged) {
+      resetCoverage();
+      if (!changedCase) $("coverage-modal").classList.remove("show");
       if (!keepTimeline || $("timeline-filters").checked || Object.keys(timelineState.dates).length) resetTimeline();
       else {
         sourceRowRequest++;
@@ -2074,6 +2280,18 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       resetGraph(!changedCase);
     }
     if (changedCase) {
+      if (displayedOperation) closeModals();
+      $("retry-modal").classList.remove("show");
+      $("analyses-modal").classList.remove("show");
+      analysesDialog = null;
+      retryState.caseId = null;
+      resetCoverage();
+      coverageTools = null;
+      $("coverage-modal").classList.remove("show");
+      $("coverage-plan-modal").classList.remove("show");
+      previewState.items = [];
+      previewState.reading = null;
+      $("import-modal").classList.remove("show");
       resetExportTemplate("tracking-template", detail.id);
       resetExportTemplate("tracking-report-template", detail.id);
       $("client-redactions").value = "";
@@ -2125,6 +2343,18 @@ function closeCase({ discardConfirmed = false } = {}) {
   caseOpenRevision += 1;
   const searchVisible = $("tab-search-results").classList.contains("active");
   state.openCase = null;
+  if (displayedOperation) closeModals();
+  $("retry-modal").classList.remove("show");
+  $("analyses-modal").classList.remove("show");
+  analysesDialog = null;
+  retryState.caseId = null;
+  resetCoverage();
+  coverageTools = null;
+  $("coverage-modal").classList.remove("show");
+  $("coverage-plan-modal").classList.remove("show");
+  previewState.items = [];
+  previewState.reading = null;
+  $("import-modal").classList.remove("show");
   searchResults.setCase(null);
   if (searchVisible) showTab("analyses");
   resetExportTemplate("tracking-template");
@@ -2211,29 +2441,35 @@ function currentDisplay() {
 async function loadLayout(signal, fetched) {
   if (!state.openCase) return;
   const { id } = state.openCase;
-  const analysis = state.analysis;
+  const analysis = state.analysis, source = gridSourceKey();
   try {
     const path = `/api/cases/${id}/analyses/${analysis}/display`;
-    const stored = pendingLayouts.get(gridSourceKey())?.display
+    const stored = pendingLayouts.get(source)?.display
       || fetched || (signal ? await apiAbortable(path, signal) : await api(path));
-    if (signal?.aborted || state.openCase?.id !== id || state.analysis !== analysis) return;
+    if (signal?.aborted || gridSourceKey() !== source) return;
     const payload = familyDisplay(stored);
+    state.layoutConfigured = Boolean(stored.configured);
     state.widths = payload.widths || {};
     restoreHiddenColumns(payload);
     state.pinned = new Set(payload.pinned || []);
     state.pinnedRight = new Set(payload.pinned_right || []);
     state.colOrder = Array.isArray(payload.order) ? payload.order : [];
-    if (!state.pinned.size && !state.pinnedRight.size && copyPrefs.pins.length) {
+    if (!stored.configured && !state.pinned.size && !state.pinnedRight.size && copyPrefs.pins.length) {
       // Preferences > default pinning: the named columns start frozen on the left of an analysis nobody has laid out.
       state.columns.slice(1).forEach((name, index) => { if (copyPrefs.pins.includes(name)) state.pinned.add(index); });
     }
     if (state.hideEmpty) {
       try { await scanEmptyColumns(signal); }
       catch (error) { if (!signal?.aborted) say(error.message, true); }
-      if (signal?.aborted || state.openCase?.id !== id || state.analysis !== analysis) return;
+      if (signal?.aborted || gridSourceKey() !== source) return;
     }
     renderGrid();
-  } catch (_) { /* no saved layout is not an error */ }
+  } catch (error) {
+    if (!signal?.aborted && gridSourceKey() === source) {
+      renderGrid(false, false);
+      say(`Could not read the saved layout: ${error.message}`, true);
+    }
+  }
 }
 
 function flushLayouts() {
@@ -2258,6 +2494,7 @@ function saveLayoutSoon() {
   if (!state.openCase) return;
   const path = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/display`;
   const key = gridSourceKey();
+  state.layoutConfigured = true;
   const display = { ...currentDisplay(), configured: true, recorded_path: currentAnalysis()?.recorded_path };
   clearTimeout(pendingLayouts.get(key)?.timer);
   const entry = { path, display };
@@ -2293,43 +2530,90 @@ function exportLayout() {
   say(`Layout exported: ${Object.keys(document_.widths || {}).length} column width(s)`);
 }
 
-async function importLayout(file) {
-  if (!state.openCase) { say("Open a case first", true); return; }
-  let document_ = null;
-  try {
-    document_ = JSON.parse(await file.text());
-  } catch (error) {
-    say(`This file is not a layout: ${error.message}`, true);
-    return;
+function validatedLayout(document_, columnCount) {
+  if (!document_ || document_.format !== "fireblade-layout" || document_.version !== 1)
+    throw new Error("This file is not a supported Kogarasu layout");
+  const positions = (field, minimum, maximum) => {
+    const indexes = document_[field] ?? [];
+    if (!Array.isArray(indexes) || indexes.some(index =>
+        !Number.isSafeInteger(index) || index < minimum || index > maximum) ||
+        new Set(indexes).size !== indexes.length)
+      throw new Error(`Invalid ${field} for this grid`);
+    return indexes;
+  };
+  const widths = document_.widths ?? {};
+  if (typeof widths !== "object" || Array.isArray(widths) || !widths ||
+      Object.entries(widths).some(([index, width]) => !/^\d+$/.test(index) ||
+        Number(index) >= columnCount || !Number.isSafeInteger(width) || width <= 0))
+    throw new Error("Invalid column widths for this grid");
+  const sort = document_.sort ?? null;
+  const sortTypes = ["text", "number", "timestamp"];
+  const dataIndex = index => Number.isSafeInteger(index) && index >= 0 && index < columnCount - 1;
+  if (sort !== null && !dataIndex(sort)) throw new Error("Invalid sort column for this grid");
+  const sortType = document_.sortType ?? "text";
+  const multiSort = document_.multiSort ?? [];
+  if (!sortTypes.includes(sortType) || !Array.isArray(multiSort) ||
+      multiSort.some(item => !item || !dataIndex(item.column) ||
+        typeof item.descending !== "boolean" || (item.kind != null && !sortTypes.includes(item.kind))))
+    throw new Error("Invalid sort keys for this grid");
+  const hidden = positions("hidden", 1, columnCount - 1);
+  const hidden_empty = positions("hidden_empty", 1, columnCount - 1);
+  const pinned = positions("pinned", 0, columnCount - 2);
+  const pinned_right = positions("pinned_right", 0, columnCount - 2);
+  if (pinned.some(index => pinned_right.includes(index)) ||
+      hidden_empty.some(index => !hidden.includes(index)))
+    throw new Error("Conflicting column layout");
+  for (const field of ["hide_empty", "descending"]) {
+    if (document_[field] !== undefined && typeof document_[field] !== "boolean")
+      throw new Error(`Invalid ${field} in layout`);
   }
-  if (!document_ || document_.format !== "fireblade-layout") {
-    say("This file is not a Kogarasu layout", true);
-    return;
-  }
-  state.widths = document_.widths || {};
-  restoreHiddenColumns(document_);
-  state.pinned = new Set(document_.pinned || []);
-  state.pinnedRight = new Set(document_.pinned_right || []);
-  state.colOrder = Array.isArray(document_.order) ? document_.order.filter(Number.isInteger) : [];
-  if (Number.isInteger(document_.sort)) state.sort = document_.sort;
-  state.descending = Boolean(document_.descending);
-  state.multiSort = Array.isArray(document_.multiSort) ? document_.multiSort : [];
-  state.sortType = ["text", "number", "timestamp"].includes(document_.sortType) ? document_.sortType : "text";
-  if (Array.isArray(document_.groups)) state.groups = document_.groups;
-  state.path = [];
-  await saveDisplayNow();
-  await loadRows(true);
-  say(`Layout imported: ${Object.keys(state.widths).length} column width(s), `
-    + `${allHiddenColumns().size} hidden, ${state.pinned.size + state.pinnedRight.size} pinned`);
+  return {
+    display: { widths, hidden, hidden_empty, hide_empty: document_.hide_empty ?? hidden_empty.length > 0,
+      shown_empty: positions("shown_empty", 1, columnCount - 1), pinned, pinned_right,
+      order: positions("order", 0, columnCount - 2), configured: true },
+    sort, sortType, multiSort, descending: Boolean(document_.descending),
+    groups: positions("groups", -3, columnCount - 2).map(index => {
+      if (index === -1) throw new Error("Invalid grouping field for this grid");
+      return index;
+    }),
+  };
 }
 
-async function saveDisplayNow() {
-  const path = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/display`;
-  const display = { ...currentDisplay(), recorded_path: currentAnalysis()?.recorded_path };
+async function importLayout(file) {
+  if (!state.openCase || !currentAnalysis()) { say("Open an analysis first", true); return; }
+  const source = gridSourceKey(), revision = treeNavigationRevision;
+  const path = activeAnalysisPath(), recordedPath = currentAnalysis()?.recorded_path;
+  const columns = state.columns.length;
+  const current = () => gridSourceKey() === source && treeNavigationRevision === revision;
   try {
+    const layout = validatedLayout(JSON.parse(await file.text()), columns);
+    if (!current()) return;
+    // Keep the current view unchanged until the validated display was actually stored.
     await flushLayouts();
-    await apiPost(path, display);
-  } catch (_) { /* a layout that cannot be saved must not interrupt the work */ }
+    if (!current()) return;
+    await apiPost(`${path}/display`, { ...layout.display, recorded_path: recordedPath });
+    if (!current()) return;
+    state.layoutConfigured = true;
+    state.path = [];
+    state.widths = layout.display.widths;
+    restoreHiddenColumns(layout.display);
+    state.pinned = new Set(layout.display.pinned);
+    state.pinnedRight = new Set(layout.display.pinned_right);
+    state.colOrder = layout.display.order;
+    state.sort = layout.sort;
+    state.descending = layout.descending;
+    state.multiSort = layout.multiSort;
+    state.sortType = layout.sortType;
+    state.groups = layout.groups;
+    state.groupBranches.clear();
+    state.path = [];
+    if (await loadRows(true) && current()) {
+      say(`Layout imported: ${Object.keys(state.widths).length} column width(s), `
+        + `${allHiddenColumns().size} hidden, ${state.pinned.size + state.pinnedRight.size} pinned`);
+    }
+  } catch (error) {
+    if (current()) say(`Layout not imported: ${error.message}`, true);
+  }
 }
 
 /* ---------- advanced filter ---------- */
@@ -2347,11 +2631,26 @@ const EXPR_OPERATORS = [
 ];
 const EXPR_MAX_DEPTH = 3;
 
+// Exact source predicates are supplied by the service. The general-purpose
+// editor must preserve them rather than turning their hidden row-id/identity
+// expression into a comparison on the first ordinary evidence column.
+function isExactSourceCondition(condition) {
+  return condition?.column === -1 && ["finding_members", "one_of"].includes(condition.operator);
+}
+
+function hasExactSourceCondition(condition) {
+  return isExactSourceCondition(condition) || Boolean(condition?.children?.some(hasExactSourceCondition));
+}
+
 function exprConditionNode(condition = {}) {
   const row = document.createElement("div");
   row.className = "row expr-row";
   row.dataset.kind = "condition";
-  row.innerHTML = `<select data-expr-col aria-label="Condition column">${state.columns.slice(1).map((name, index) =>
+  if (isExactSourceCondition(condition)) {
+    row.dataset.exactCondition = JSON.stringify(condition);
+    row.innerHTML = '<span class="note">Exact finding membership (source-bound). Add other conditions or remove this selection to change its scope.</span>'
+      + '<button class="btn" data-expr-remove title="Remove this condition">✕</button>';
+  } else row.innerHTML = `<select data-expr-col aria-label="Condition column">${state.columns.slice(1).map((name, index) =>
       `<option value="${index}" ${index === (condition.column ?? 0) ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>
     <select data-expr-op aria-label="Condition operator">${EXPR_OPERATORS.map(([code, label]) =>
       `<option value="${code}" ${code === (condition.operator || "contains") ? "selected" : ""}>${label}</option>`).join("")}</select>
@@ -2419,6 +2718,10 @@ function readExpressionGroup(node) {
     if (child.dataset.kind === "group") {
       const nested = readExpressionGroup(child);
       if (nested.children.length) children.push(nested);
+      continue;
+    }
+    if (child.dataset.exactCondition) {
+      children.push(JSON.parse(child.dataset.exactCondition));
       continue;
     }
     const operator = child.querySelector("[data-expr-op]").value;
@@ -2494,7 +2797,7 @@ function openRowHeight() {
 
 function rowHeightPrefs() {
   let stored = {};
-  try { stored = JSON.parse(localStorage.getItem("fireblade.rowHeightBox") || "{}"); } catch (_) { stored = {}; }
+  try { stored = JSON.parse(browserPreferences.getItem("fireblade.rowHeightBox") || "{}"); } catch (_) { stored = {}; }
   return { rows: stored.rows || 20, groups: stored.groups || 22, headers: stored.headers || 22,
            wrap: Boolean(stored.wrap), fit: Boolean(stored.fit) };
 }
@@ -2509,7 +2812,7 @@ function applyRowHeightPrefs() {
     wrap: $("rowheight-wrap").checked,
     fit: $("rowheight-fit").checked,
   };
-  localStorage.setItem("fireblade.rowHeightBox", JSON.stringify(prefs));
+  browserPreferences.setItem("fireblade.rowHeightBox", JSON.stringify(prefs));
   document.documentElement.style.setProperty("--row-height", `${prefs.rows}px`);
   document.documentElement.style.setProperty("--group-height", `${prefs.groups}px`);
   document.documentElement.style.setProperty("--head-height", `${prefs.headers}px`);
@@ -2569,6 +2872,11 @@ function resetAnalysisQuery() {
     state.rows = [];
     state.columns = [];
     state.payload = null;
+    state.layoutConfigured = false;
+    state.widths = {};
+    state.hidden = new Set(); state.hiddenEmpty = new Set(); state.shownEmpty = new Set();
+    state.pinned = new Set(); state.pinnedRight = new Set(); state.colOrder = [];
+    state.gridHideEmpty = false; state.hideEmpty = Boolean(state.openCase?.hide_empty_columns);
     state.bookmarks.clear();
     state.bookmarkCount = 0;
     state.total = 0;
@@ -2590,6 +2898,7 @@ function resetAnalysisQuery() {
   state.interval = ""; state.summaries = []; state.totalSummaries = []; state.order = ""; state.filterOps = {};
   state.sortType = "text"; state.footerMode = "hidden"; state.showTotal = true;
   state.offset = 0; state.selected = null;
+  state.selection.clear(); state.anchor = null;
   $("search").value = "";
   $("bookmarks-only").classList.remove("active");
   renderGroupBar();
@@ -2654,6 +2963,8 @@ function clearEveryFilter() {
 
 /* ---- the IOC hunt leaves as two files, as the desktop offers ---- */
 
+const RAW_CSV_NOTICE = "Raw CSV preserves source text. In spreadsheet software, import all columns as text and do not evaluate formulas. For grid review, Excel export writes text cells.";
+
 function downloadCsv(name, lines) {
   const csv = lines.map((line) => line.map((cell) =>
     '"' + String(cell === null || cell === undefined ? "" : cell).replace(/"/g, '""') + '"').join(",")).join("\n");
@@ -2663,6 +2974,7 @@ function downloadCsv(name, lines) {
   link.download = name;
   link.click();
   URL.revokeObjectURL(link.href);
+  commandResult(RAW_CSV_NOTICE);
 }
 
 function exportIocMatches() { exportHunt(false); }
@@ -2799,17 +3111,20 @@ function exportCollectedList() {
 }
 
 async function parkCollectedFile() {
+  const caseId = state.openCase?.id;
   const chosen = selectedCollectedFile();
   if (!chosen) { say("Select a file first", true); return; }
   await setFileAside(chosen.collection.name || chosen.file.collection,
-                     chosen.file.path, !chosen.file.ignored);
-  await loadImports();
+                     chosen.file.path, !chosen.file.ignored, caseId);
+  if (state.openCase?.id === caseId) await loadImports();
 }
 
 async function deleteCollectedFile() {
+  const caseId = state.openCase?.id;
   const chosen = selectedCollectedFile();
   if (!chosen) { say("Select a file first", true); return; }
-  const outcome = await removeCollectedFile(chosen.collection.name || chosen.file.collection, chosen.file.path);
+  const outcome = await removeCollectedFile(chosen.collection.name || chosen.file.collection, chosen.file.path, caseId);
+  if (state.openCase?.id !== caseId) return;
   importState.selected = null;
   await loadImports();
   // said after the table is read again: loading the report writes its own summary to the status
@@ -2844,7 +3159,8 @@ function exportRows(options) {
   }
   if (options.annotations) params.set("annotations", "true");
   if (options.format) params.set("format", options.format);
-  const path = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/export`;
+  const path = `${activeAnalysisPath()}/export`;
+  if (currentAnalysis()?.recorded_path) params.set("recorded_path", currentAnalysis().recorded_path);
   if (params.toString().length <= 6000) return downloadFrom(`${path}?${params.toString()}`);
   const body = {};
   const repeated = new Set(["column", "filter", "group", "sortkey", "summary", "total"]);
@@ -2856,14 +3172,15 @@ function exportRows(options) {
 }
 
 /* A file the server writes: fetched, so a refusal is said in the status line instead of replacing the page. */
-async function downloadFrom(path, options) {
+async function downloadFrom(path, options, validate) {
   try {
-    const response = await fetch(url(path), options);
+    const response = await hostFetch(path, options);
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
-      throw new Error(body.detail || response.statusText);
+      throw responseError(response, body);
     }
     const blob = await response.blob();
+    if (validate) await validate(response, blob);
     const disposition = response.headers.get("content-disposition") || "";
     const named = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
     const link = document.createElement("a");
@@ -2871,6 +3188,8 @@ async function downloadFrom(path, options) {
     link.download = named ? decodeURIComponent(named[1]) : "fireblade-export";
     link.click();
     URL.revokeObjectURL(link.href);
+    if (/\.csv$/i.test(link.download) || (response.headers.get("content-type") || "").includes("text/csv"))
+      commandResult(RAW_CSV_NOTICE);
     return true;
   } catch (error) {
     say(error.message, true);
@@ -3040,7 +3359,7 @@ function renderMergedSources(box, entry, sources) {
     const button = event.target.closest("[data-source-row]");
     if (!button) return;
     closeModals();
-    openSourceRow(entry.index, Number(button.dataset.sourceRow));
+    openSourceRow(entry.index, Number(button.dataset.sourceRow), false, [], null, null, null, entry.recorded_path);
   };
   draw();
 }
@@ -3232,7 +3551,7 @@ function shownFindings() {
     : findingState.groups;
   if (!term) return base;
   return base.filter((group) =>
-    [group.title, group.host, (group.event_ids || []).join(" "), group.tactics,
+    [group.title, group.host, group.channel, group.rule_id, group.rule_file, (group.event_ids || []).join(" "), group.tactics,
      group.techniques, group.level].join(" ").toLowerCase().includes(term));
 }
 
@@ -3240,21 +3559,24 @@ function renderFindingTable(groups) {
   findingState.shown = groups;
   $("hayabusa-rows").innerHTML = groups.length
     ? groups.map((group, position) => `<tr>
-        <td>${escapeHtml(caseTime(group.start) || "(undated)")}</td>
+        <td>${escapeHtml(caseTime(group.start) || "(undated)")}${group.end && group.end !== group.start
+          ? `<br><small>to ${escapeHtml(caseTime(group.end))}</small>` : ""}</td>
         <td>${escapeHtml(group.level || "")}</td>
-        <td title="${escapeHtml([group.source, group.details].filter(Boolean).join(" · "))}">${escapeHtml(group.title || "")}</td>
+        <td title="${escapeHtml([group.source, group.details].filter(Boolean).join(" · "))}">${escapeHtml(group.title || "")}
+          ${group.rule_id || group.rule_file ? `<br><small>${escapeHtml(group.rule_id || group.rule_file)}</small>` : ""}</td>
         <td>${escapeHtml(group.host || "")}</td>
         <td>${group.count || 0}</td>
         <td>${escapeHtml((group.event_ids || []).join(", "))}</td>
         <td title="${escapeHtml(group.tactics || "")}">${escapeHtml(group.techniques || "")}</td>
+        <td>${escapeHtml(group.channel || "(none)")}</td>
         <td><div class="finding-actions"><button class="btn" data-finding="${position}" data-want="show" ${group.analysis === null ? "disabled" : ""}
-            title="Open the alerts of this rule on this host in the grid">Show</button>
+            title="Open the exact alerts of this finding in the grid">Show</button>
           <button class="btn" data-finding="${position}" data-want="mark" ${group.analysis === null ? "disabled" : ""}
             title="Mark every alert of this finding">Mark</button>
           <button type="button" class="btn" data-finding="${position}" data-want="evidence"
             ${group.analysis === null || !group.samples?.length ? "disabled" : ""}>Compare evidence</button></div></td>
       </tr>`).join("")
-    : '<tr><td colspan="8" class="cellnull">No finding matches this filter.</td></tr>';
+    : '<tr><td colspan="9" class="cellnull">No finding matches this filter.</td></tr>';
 }
 
 /* The severity bar the desktop keeps under its table: one count per level, and how
@@ -3918,13 +4240,17 @@ function selectCell(tr, column, event) {
     if (selected.size) cellSelection.set(id, selected); else cellSelection.delete(id);
     cellAnchor = { id, column };
   }
-  activeCell = { id, column };
+  activeCell = cellSelection.get(id)?.has(column) ? { id, column } : null;
+  if (!activeCell && cellSelection.size) {
+    const [remainingId, remainingColumns] = cellSelection.entries().next().value;
+    activeCell = { id: remainingId, column: remainingColumns.values().next().value };
+  }
   state.anchor = null;
   state.selection = new Set(cellSelection.keys());
-  const row = state.rows.find(item => String(item[0]) === id);
+  const row = state.rows.find(item => String(item[0]) === activeCell?.id);
   state.selected = row ? row[0] : null;
-  contextRow = tr;
-  contextCell = column;
+  contextRow = activeCell ? $("body").querySelector(`tr[data-row="${CSS.escape(activeCell.id)}"]`) : null;
+  contextCell = activeCell?.column ?? null;
   paintSelection();
   if (event.shiftKey || toggle) window.getSelection()?.removeAllRanges();
   const count = [...cellSelection.values()].reduce((sum, cells) => sum + cells.size, 0);
@@ -3959,11 +4285,17 @@ function selectRow(tr, event) {
     state.selection = new Set([id]);
     state.anchor = id;
   }
-  state.selected = row ? row[0] : null;
+  const inspected = state.selection.has(id) ? row
+    : state.rows.find(item => state.selection.has(String(item[0])));
+  state.selected = inspected ? inspected[0] : null;
+  if (inspected !== row) {
+    contextRow = inspected ? $("body").querySelector(`tr[data-row="${CSS.escape(String(inspected[0]))}"]`) : null;
+    contextCell = null;
+  }
   paintSelection();
   if (event.shiftKey || event.ctrlKey || event.metaKey) window.getSelection()?.removeAllRanges();
-  const details = showDetails(row);
-  say(state.selection.size > 1 ? `${state.selection.size} rows selected` : "1 row selected");
+  const details = showDetails(inspected);
+  say(`${state.selection.size} row${state.selection.size === 1 ? "" : "s"} selected`);
   return details;
 }
 
@@ -3974,9 +4306,7 @@ async function editGridRowNote(tr) {
 }
 
 function selectedIds() {
-  const ids = [...state.selection];
-  if (ids.length) return ids;
-  return state.selected === null || state.selected === undefined ? [] : [String(state.selected)];
+  return [...state.selection];
 }
 
 /* Rows leave as a tab-separated table, the way the desktop copies them: a
@@ -3991,17 +4321,20 @@ async function copySelectedRows() {
   if (!ids.length) { say("Select a row first", true); return; }
   // As the desktop copies: the columns on screen, without the row number, one tab-separated
   // line per row, a cell quoted when it holds a tab, a quote or a line break.
+  const grid = capturedGrid(), rows = state.rows;
   const shown = visibleColumns().filter((item) => item.index > 0);
   const lines = [];
   if (copyPrefs.headers) lines.push(shown.map((item) => tabularCell(item.name)).join("\t"));
   for (const id of ids) {
-    let row = state.rows.find((item) => String(item[0]) === id);
+    if (!grid.current()) return;
+    let row = rows.find((item) => String(item[0]) === id);
     if (!row) continue;
     try { row = await completeRow(row); }
     catch (error) { say(error.message, true); return; }
-    if (!row) return;
+    if (!row || !grid.current()) return;
     lines.push(shown.map((item) => tabularCell(row[item.index])).join("\t"));
   }
+  if (!grid.current()) return;
   try {
     await navigator.clipboard.writeText(lines.join("\n"));
     say(`${ids.length} row(s) copied as a table`);
@@ -4011,7 +4344,7 @@ async function copySelectedRows() {
 }
 
 async function copySelectedCells() {
-  const source = gridSourceKey();
+  const grid = capturedGrid();
   const chosen = new Map([...cellSelection].map(([id, cells]) => [id, new Set(cells)]));
   const columns = visibleColumns().map(item => item.index - 1)
     .filter(column => column >= 0 && [...chosen.values()].some(cells => cells.has(column)));
@@ -4021,7 +4354,7 @@ async function copySelectedCells() {
     const selected = chosen.get(String(row[0]));
     try { row = await completeRow(row); }
     catch (error) { say(error.message, true); return; }
-    if (!row || gridSourceKey() !== source) return;
+    if (!row || !grid.current()) return;
     // Retain holes in a noncontiguous selection without copying unselected data.
     lines.push(columns.map(column => {
       if (!selected.has(column)) return "";
@@ -4030,7 +4363,7 @@ async function copySelectedCells() {
       return tabularCell(lastValue);
     }).join("\t"));
   }
-  if (!count) return;
+  if (!count || !grid.current()) return;
   try {
     await navigator.clipboard.writeText(count === 1 ? lastValue : lines.join("\n"));
     say(`${count} cell(s) copied`);
@@ -4043,6 +4376,49 @@ function activeAnalysisPath() {
 
 function gridSourceKey() {
   return `${activeAnalysisPath()}|${currentAnalysis()?.recorded_path || ""}`;
+}
+
+function capturedGrid() {
+  const source = gridSourceKey(), revision = caseOpenRevision, navigation = treeNavigationRevision;
+  const recordedPath = currentAnalysis()?.recorded_path;
+  return {
+    caseId: state.openCase?.id, index: state.analysis, path: activeAnalysisPath(), recordedPath,
+    current: () => caseOpenRevision === revision && treeNavigationRevision === navigation && gridSourceKey() === source,
+  };
+}
+
+function recordedQuery(recordedPath) {
+  return recordedPath ? "?" + new URLSearchParams({ recorded_path: recordedPath }) : "";
+}
+
+async function readSourceProof(caseId, index, rowId, recordedPath, reference = null, signal) {
+  if (!caseId || !recordedPath) throw new Error("The original source identity is unavailable. Refresh the case.");
+  const path = reference?.record
+    ? `/api/cases/${caseId}/tracking/source?${new URLSearchParams({record: reference.record, line: reference.line})}`
+    : `/api/cases/${caseId}/timeline/row/${index}/${rowId}${recordedQuery(recordedPath)}`;
+  const proof = await (signal ? apiAbortable(path, signal) : api(path));
+  if (!recordedPath || proof.recorded_path !== recordedPath || proof.analysis !== index ||
+      String(proof.row_id) !== String(rowId) ||
+      (reference?.record && (proof.reference?.record !== reference.record || proof.reference?.line !== reference.line))) {
+    throw new Error("The source record changed. Refresh the case before opening this row.");
+  }
+  return proof;
+}
+
+function verifiedSource(caseId, index, rowId, recordedPath, reference = null) {
+  const revision = caseOpenRevision;
+  return {
+    recordedPath,
+    current: () => state.openCase?.id === caseId && caseOpenRevision === revision,
+    confirm: signal => readSourceProof(caseId, index, rowId, recordedPath, reference, signal),
+  };
+}
+
+async function openVerifiedSource(proof, caseId, origin) {
+  if (state.openCase?.id !== caseId) return;
+  if (proof.analysis == null) return openSourceRow(null, proof.row_id, false, [], proof);
+  return openGridRecord(proof.analysis, proof.row_id, origin,
+    verifiedSource(caseId, proof.analysis, proof.row_id, proof.recorded_path, proof.reference));
 }
 
 let annotationRevision = 0;
@@ -4124,25 +4500,29 @@ function selectedAlertRow(node) {
     ? Number(contextRow.dataset.row) : state.selected;
 }
 
-async function showAlertContext(index = state.analysis, row = selectedAlertRow()) {
+async function showAlertContext(index = state.analysis, row = selectedAlertRow(),
+                                recordedPath = currentAnalysis()?.recorded_path) {
   const caseId = state.openCase?.id;
-  if (!caseId || !row) { say("Choose a Hayabusa alert first", true); return; }
+  if (!caseId || !row || !recordedPath) { say("Choose a Hayabusa alert first", true); return; }
+  const revision = caseOpenRevision, navigation = treeNavigationRevision;
+  const current = () => state.openCase?.id === caseId && caseOpenRevision === revision && treeNavigationRevision === navigation;
   try {
     const payload = await apiPost(
-      `/api/cases/${caseId}/analyses/${index}/rows/${row}/context`);
-    if (state.openCase?.id !== caseId) return;
-    rememberReviewPlace();
-    state.analysis = payload.analysis;
-    state.groups = []; state.path = []; state.interval = ""; state.expression = null;
-    state.summaries = []; state.order = "";
-    state.filters = []; state.search = ""; state.sort = null; state.multiSort = [];
-    showTab("analyses");
-    // The context is a new analysis of the case: refresh the tree before naming it.
+      `/api/cases/${caseId}/analyses/${index}/rows/${row}/context${recordedQuery(recordedPath)}`);
+    if (!current()) return;
+    // The context is a new analysis of the case: resolve its stable identity
+    // before changing the selected grid or exposing row actions.
     const detail = await api(`/api/cases/${caseId}`);
-    if (state.openCase?.id !== caseId) return;
+    if (!current()) return;
+    const target = detail.analyses.find(item => payload.recorded_path && item.recorded_path === payload.recorded_path);
+    if (!target) throw new Error("The created context analysis is no longer open. Refresh the case.");
+    rememberReviewPlace();
+    showTab("analyses");
     state.openCase = detail;
+    state.analysis = target.index;
+    resetAnalysisQuery();
     renderTree();
-    await loadRows(true);
+    if (!await loadRows(true)) return;
     const notes = (payload.notes || []).length ? ` — ${payload.notes.join(" · ")}` : "";
     say(`Context of "${payload.rule}" ±${payload.minutes} min: ${payload.events} event(s), `
       + `${payload.references} reference(s), association ${payload.association}${notes}`);
@@ -4875,6 +5255,7 @@ function graphItemHtml(item, analysis) {
   if (item.analysis !== undefined) analysis = item.analysis;
   const rows = (item.rows || []).map((row) => analysis !== null && analysis !== undefined
     ? `<button class="btn" data-act="graph-line" data-analysis="${analysis}" data-row="${row}"
+         data-path="${escapeHtml(item.recorded_path || "")}"
          title="Show this line exactly as the detection engine wrote it">row ${row}</button>`
     : `<span class="gm">line ${row}</span>`).join("");
   const more = item.rows_total > (item.rows || []).length
@@ -4889,8 +5270,9 @@ function graphItemHtml(item, analysis) {
       ${item.techniques ? " · " + escapeHtml(item.techniques) : ""}</div>
     <div class="grows">${rows}${more}
       ${analysis !== null && analysis !== undefined ? `<button class="btn gshow" data-act="graph-show"
-        data-analysis="${analysis}" data-title="${escapeHtml(item.title)}" data-host="${escapeHtml(item.host || "")}"
-        title="Open the alerts of this rule on this host in the grid">Show in the grid</button>` : ""}</div>
+        data-analysis="${analysis}" data-title="${escapeHtml(item.title)}" data-key="${escapeHtml(item.key || "")}"
+        data-path="${escapeHtml(item.recorded_path || "")}" data-count="${item.count}"
+        title="Open the exact alerts of this finding in the grid">Show in the grid</button>` : ""}</div>
     <div class="gslot"></div></div>`;
 }
 
@@ -4939,7 +5321,8 @@ async function graphOpenLine(analysis, row, button) {
   panel.querySelectorAll(".gslot").forEach((slot) => { if (slot !== target) slot.innerHTML = ""; });
   target.innerHTML = '<div class="gm">Reading the row…</div>';
   try {
-    const payload = await api(`/api/cases/${caseId}/timeline/row/${analysis}/${row}`);
+    const recordedPath = button.dataset.path;
+    const payload = await readSourceProof(caseId, analysis, row, recordedPath);
     if (state.openCase?.id !== caseId || !target.isConnected) return;
     const lines = payload.columns.map((name, position) => [name, payload.values[position]])
       .filter(([, value]) => value !== null && value !== "");
@@ -5003,83 +5386,113 @@ async function runHayabusa() {
   }
 }
 
-/* A finding is one rule on one host: its alerts are the rows of the alert analysis that name both. */
+/* A finding is one identified burst in one stable source analysis. */
+let findingActionRevision = 0;
+
 async function showFindingInGrid(group) {
-  const analysis = group.analysis === undefined ? findingState.analysis : group.analysis;
-  if (analysis === null || analysis === undefined) {
-    say("The alert analysis of this detection is not open in the case", true);
+  const id = state.openCase?.id;
+  const analysis = group.analysis;
+  const recordedPath = group.recorded_path;
+  if (!id || analysis == null || !group.key || !recordedPath) {
+    say("The exact finding source is not available. Refresh findings first.", true);
     return;
   }
-  rememberReviewPlace();
-  state.analysis = analysis;
-  state.groups = []; state.path = []; state.interval = ""; state.expression = null;
-  state.summaries = []; state.order = "";
-  state.filters = []; state.search = ""; state.sort = null; state.multiSort = [];
-  showTab("analyses");
-  renderTree();
-  await loadRows(true);
-  const filters = [];
-  for (const [name, value] of [["ruletitle", group.title], ["computer", group.host]]) {
-    const position = state.columns.findIndex((column) => column.toLowerCase() === name);
-    if (position > 0 && value) filters.push({ column: position - 1, operator: "eq", value });
+  const revision = caseOpenRevision, intent = ++findingActionRevision;
+  const tab = $("doctabs").querySelector(".active")?.dataset.tab, navigation = treeNavigationRevision;
+  const current = () => state.openCase?.id === id && caseOpenRevision === revision && findingActionRevision === intent;
+  try {
+    const scope = await apiPost(`/api/cases/${id}/analyses/${analysis}/finding-scope`,
+      {key: group.key, recorded_path: recordedPath});
+    if (!current() || treeNavigationRevision !== navigation || $("doctabs").querySelector(".active")?.dataset.tab !== tab) return;
+    if (scope.recorded_path !== recordedPath || scope.count !== group.count || !scope.expression)
+      throw new Error("This finding has changed. Refresh findings before opening it.");
+    const entry = state.openCase.analyses.find(item => item.index === analysis && item.recorded_path === recordedPath);
+    if (!entry) throw new Error("The source analysis has changed. Refresh the case.");
+    rememberReviewPlace();
+    showTab("analyses");
+    state.analysis = analysis;
+    resetAnalysisQuery();
+    state.expression = scope.expression;
+    renderTree();
+    if (await loadRows(true) && current() && state.analysis === analysis)
+      say(`${state.total} alert(s) of this rule — ${group.title}`);
+  } catch (error) {
+    if (current()) say(error.message, true);
   }
-  if (filters.length) {
-    state.filters = filters;
-    await loadRows(true);
-  }
-  say(`${state.total} alert(s) of this rule — ${group.title}`);
 }
 
 async function markFinding(group) {
-  const analysis = group.analysis === undefined ? findingState.analysis : group.analysis;
-  if (analysis === null || analysis === undefined) {
-    say("The alert analysis of this detection is not open in the case", true);
+  const id = state.openCase?.id;
+  if (!id || group.analysis == null || !group.key || !group.recorded_path) {
+    say("The exact finding source is not available. Refresh findings first.", true);
     return;
   }
-  const { id } = state.openCase;
+  const revision = caseOpenRevision;
   try {
-    const payload = await apiPost(
-      `/api/cases/${id}/analyses/${analysis}/bookmark-finding`,
-      { finding: { RuleTitle: group.title, Computer: group.host } });
-    if (state.openCase?.id !== id) return;
-    const capped = payload.matched > payload.marked ? ` of ${payload.matched}` : "";
-    say(`${payload.marked} alert(s) marked${capped}`);
+    const payload = await apiPost(`/api/cases/${id}/analyses/${group.analysis}/bookmark-finding`,
+      {finding: {key: group.key, recorded_path: group.recorded_path}});
+    const message = `${payload.marked} alert(s) marked` +
+      (payload.matched > payload.marked ? ` of ${payload.matched}` : "");
+    if (state.openCase?.id === id && revision === caseOpenRevision) {
+      if (currentAnalysis()?.recorded_path === group.recorded_path) await refreshBookmarksView();
+      say(message);
+    } else rememberMessage(`${operationLabel(id)}: ${message}`);
   } catch (error) {
-    if (state.openCase?.id !== id) return;
-    say(error.message, true);
+    if (state.openCase?.id === id && revision === caseOpenRevision) say(error.message, true);
   }
 }
 
 /* ---------- coverage and diagnostics ---------- */
 
-const coverageState = { report: null };
+const coverageState = { report: null, caseId: null, caseRevision: 0, revision: 0, note: "" };
+
+function resetCoverage(note = "") {
+  coverageState.revision++;
+  coverageState.report = null;
+  coverageState.caseId = state.openCase?.id ?? null;
+  coverageState.caseRevision = caseOpenRevision;
+  coverageState.note = note;
+  $("coverage-summary").textContent = "";
+  renderCoverage();
+  return coverageState.revision;
+}
+
+function currentCoverage(caseId, revision) {
+  return coverageState.revision === revision && state.openCase?.id === caseId &&
+    coverageState.caseRevision === caseOpenRevision;
+}
 
 async function openCoverage() {
-  if (!state.openCase) { say("Open a case first", true); return; }
+  const id = state.openCase?.id;
+  if (!id) { say("Open a case first", true); return; }
+  const revision = resetCoverage("Reading the last check kept with this case…");
   $("coverage-modal").classList.add("show");
-  $("coverage-rows").innerHTML = "";
-  $("coverage-note").textContent = "Reading the last check kept with this case…";
   try {
-    const payload = await api(`/api/cases/${encodeURIComponent(state.openCase.id)}/coverage?run=false`);
+    const payload = await api(`/api/cases/${encodeURIComponent(id)}/coverage?run=false`);
+    if (!currentCoverage(id, revision)) return;
     if (!payload.report) {
-      $("coverage-note").textContent = "No check kept yet: press \"Check the coverage\".";
-      $("coverage-summary").textContent = "";
+      coverageState.note = 'No check kept yet: press "Check the coverage".';
+      renderCoverage();
       return;
     }
     showCoverage(payload);
-  } catch (_) {
-    $("coverage-note").textContent = "No check kept yet: press \"Check the coverage\".";
-    $("coverage-summary").textContent = "";
+  } catch (error) {
+    if (!currentCoverage(id, revision)) return;
+    coverageState.note = `Could not read the coverage report: ${error.message}`;
+    renderCoverage();
+    say(error.message, true);
   }
 }
 
 function showCoverage(payload) {
+  coverageState.caseId = state.openCase?.id;
+  coverageState.caseRevision = caseOpenRevision;
   coverageState.report = payload.report || null;
-  const counts = (payload.report && payload.report.counts) || {};
+  const counts = payload.report?.counts || {};
   $("coverage-summary").textContent = payload.report
     ? `${counts.error || 0} error(s), ${counts.warning || 0} to verify, ${counts.info || 0} information`
     : "";
-  $("coverage-note").textContent = payload.report
+  coverageState.note = payload.report
     ? `Checked on ${caseTime(payload.report.created)} — ${payload.report.expected_profile} profile.`
       + " An absence is a point to verify, never a proof that the machine had nothing."
     : "";
@@ -5087,14 +5500,23 @@ function showCoverage(payload) {
 }
 
 function renderCoverage() {
-  const findings = (coverageState.report && coverageState.report.findings) || [];
+  const report = coverageState.caseId === state.openCase?.id && coverageState.caseRevision === caseOpenRevision
+    ? coverageState.report : null;
+  for (const id of ["coverage-export-json", "coverage-export-csv", "coverage-level", "coverage-search"])
+    $(id).disabled = !report;
+  const box = $("coverage-rows");
+  $("coverage-note").textContent = coverageState.note;
+  if (!report) {
+    box.replaceChildren();
+    return;
+  }
   const level = $("coverage-level").value;
   const needle = $("coverage-search").value.trim().toLowerCase();
-  const shown = findings.filter((item) =>
+  const shown = (report.findings || []).filter((item) =>
     (!level || item.severity === level)
-    && (!needle || `${item.stage} ${item.path} ${item.reason} ${item.code}`
+    && (!needle || `${item.stage} ${item.path} ${item.label} ${item.reason} ${item.code}`
       .toLowerCase().includes(needle)));
-  $("coverage-rows").innerHTML = shown.length
+  box.innerHTML = shown.length
     ? shown.slice(0, 800).map((item) => `<tr class="sev-${escapeHtml(item.severity)}">
         <td>${escapeHtml(item.stage || "")}</td>
         <td>${escapeHtml(item.severity || "")}</td>
@@ -5108,12 +5530,21 @@ function renderCoverage() {
   }
 }
 
+async function exportCoverage(csv = false) {
+  const { report, caseId, caseRevision } = coverageState;
+  if (!report || caseId !== state.openCase?.id || caseRevision !== caseOpenRevision) { say("Read the coverage report first", true); return; }
+  const params = new URLSearchParams({ created: report.created, csv: String(csv) });
+  await downloadFrom(`/api/cases/${encodeURIComponent(caseId)}/coverage/export?${params}`);
+}
+
 let coverageTools = null;   // the families the analyst expects, when the plan was adjusted
 
 async function openCoveragePlan() {
-  if (!state.openCase) { say("Open a case first", true); return; }
+  const id = state.openCase?.id, revision = caseOpenRevision;
+  if (!id) { say("Open a case first", true); return; }
   try {
     const plan = await api("/api/coverage-plan");
+    if (state.openCase?.id !== id || revision !== caseOpenRevision || !$("coverage-modal").classList.contains("show")) return;
     const chosen = new Set(coverageTools || plan.profiles[$("coverage-profile").value] || []);
     $("coverage-plan-list").innerHTML = plan.families.map((name) =>
       `<label><input type="checkbox" data-family="${escapeHtml(name)}" ${chosen.has(name) ? "checked" : ""}> ${escapeHtml(name)}</label>`).join("");
@@ -5132,21 +5563,30 @@ function applyCoveragePlan() {
 
 async function runCoverage() {
   if (!state.openCase) { say("Open a case first", true); return; }
+  const id = state.openCase.id;
+  const dismissal = modalDismissRevision, task = {};
+  const revision = resetCoverage("Checking…");
   say("Checking every analysis: this reads them again, it can take a while…");
-  $("coverage-note").textContent = "Checking…";
   try {
     const payload = await runTask("coverage", {
       expected: $("coverage-profile").value,
       tools: coverageTools,
       verify_hashes: $("coverage-hashes").checked,
       deep_checks: $("coverage-deep").checked,
-    }, "Coverage check");
+    }, "Coverage check", id, task);
+    if (!currentCoverage(id, revision) || modalDismissRevision !== dismissal || !task.operation?.foreground) return;
     $("coverage-modal").classList.add("show"); // the task's progress window had taken the screen
-    if (!payload) { $("coverage-note").textContent = "The check was stopped: the previous result stays."; return; }
+    if (!payload) {
+      coverageState.note = "The check was stopped: reopen coverage to read the last kept result.";
+      renderCoverage();
+      return;
+    }
     showCoverage(payload);
     commandResult(`Coverage checked · ${$("coverage-summary").textContent}`);
   } catch (error) {
-    $("coverage-note").textContent = error.message;
+    if (!currentCoverage(id, revision)) return;
+    coverageState.note = error.message;
+    renderCoverage();
     say(error.message, true);
   }
 }
@@ -5335,7 +5775,7 @@ async function saveResourcePrefs() {
 }
 
 async function openPreferences() {
-  $("prefs-scale").value = localStorage.getItem("fireblade.scale") || "1";
+  $("prefs-scale").value = interfaceScale();
   $("prefs-copy-headers").checked = copyPrefs.headers;
   $("prefs-date-format").value = copyPrefs.dateFormat;
   $("prefs-date-pattern").value = copyPrefs.pattern;
@@ -5442,25 +5882,28 @@ async function createProfileFromAnalysis() {
 
 /* ---------- saved views ---------- */
 
-async function loadViews() {
-  if (!state.openCase) return [];
-  try {
-    const payload = await api(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/views`);
-    return payload.views || [];
-  } catch (_) {
-    return [];
-  }
+async function loadViews(grid = capturedGrid()) {
+  if (!grid.caseId) return [];
+  const payload = await api(`${grid.path}/views${recordedQuery(grid.recordedPath)}`);
+  return payload.views || [];
 }
 
 async function openViewsDialog() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
-  const names = await loadViews();
+  const grid = capturedGrid(), dismissal = modalDismissRevision;
+  let names;
+  try { names = await loadViews(grid); }
+  catch (error) { if (grid.current()) say(error.message, true); return; }
+  if (!grid.current() || modalDismissRevision !== dismissal) return;
   $("views-list").innerHTML = names.map((name) => `
     <label><span>${escapeHtml(name)}</span>
       <span class="pin"><button class="btn" data-view-apply="${escapeHtml(name)}">Apply</button></span></label>`).join("")
     || '<div class="emptygrid">No saved view yet.</div>';
   $("views-list").querySelectorAll("[data-view-apply]").forEach((button) => {
-    button.addEventListener("click", () => applyView(button.dataset.viewApply));
+    button.addEventListener("click", () => {
+      if (grid.current()) applyView(button.dataset.viewApply);
+      else say("The analysis changed. Reopen saved views.", true);
+    });
   });
   $("views-modal").classList.add("show");
 }
@@ -5468,11 +5911,13 @@ async function openViewsDialog() {
 async function saveCurrentView() {
   const name = $("view-name").value.trim();
   if (!name) { say("A name is required", true); return; }
+  const grid = capturedGrid(), dismissal = modalDismissRevision;
   try {
-    await apiPost(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/views`, {
+    await apiPost(`${grid.path}/views`, {
       name,
-      view: currentViewFields(),
+      view: {...currentViewFields(), recorded_path: grid.recordedPath},
     });
+    if (!grid.current() || modalDismissRevision !== dismissal) return;
     say(`View saved: ${name}`);
     $("view-name").value = "";
     await openViewsDialog();
@@ -5533,14 +5978,16 @@ function applyViewFields(view) {
 }
 
 async function applyView(name) {
+  const grid = capturedGrid(), dismissal = modalDismissRevision;
+  const current = () => grid.current() && modalDismissRevision === dismissal;
   try {
-    const view = await api(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/views/${encodeURIComponent(name)}`);
+    const view = await api(`${grid.path}/views/${encodeURIComponent(name)}${recordedQuery(grid.recordedPath)}`);
+    if (!current()) return;
     applyViewFields(view);
     closeModals();
-    await loadRows(true);
-    say(`View applied: ${name}`);
+    if (await loadRows(true) && grid.current()) say(`View applied: ${name}`);
   } catch (error) {
-    say(error.message, true);
+    if (current()) say(error.message, true);
   }
 }
 
@@ -5567,24 +6014,36 @@ async function loadRuleValues() {
     return;
   }
   if (!Number.isInteger(column) || column < 0) return;
+  const source = gridSourceKey(), requested = $("rule-column").value;
+  const current = () => gridSourceKey() === source && $("rule-column").value === requested;
   box.innerHTML = '<div class="emptygrid">Reading the values…</div>';
   try {
     const params = new URLSearchParams({ offset: "0", limit: "12" });
     params.append("group", String(column));
-    const payload = await api(
-      `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows?${params}`);
+    if (currentAnalysis()?.recorded_path) params.set("recorded_path", currentAnalysis().recorded_path);
+    const payload = await api(`${activeAnalysisPath()}/rows?${params}`);
+    if (!current()) return;
     const rows = (payload.rows || []).map((row) => ({ value: row[0], count: Number(row[1]) || 0 }));
     const peak = Math.max(1, ...rows.map((row) => row.count));
-    box.innerHTML = rows.map((row) => {
-      const text = row.value === null || row.value === "" ? "(empty)" : String(row.value);
-      return `<div class="value-bar" data-value="${escapeHtml(text)}" title="${escapeHtml(text)}">
+    box.innerHTML = rows.map((row, index) => {
+      const text = row.value === null || row.value === "" ? "(empty)"
+        : row.value === "(empty)" ? '"(empty)"' : String(row.value);
+      return `<div class="value-bar" data-value-index="${index}" title="${escapeHtml(text)}">
         <span class="value-name">${escapeHtml(text)}</span>
         <span class="value-track"><span style="width:${Math.round((row.count / peak) * 100)}%"></span></span>
         <span class="value-count">${row.count}</span></div>`;
     }).join("") || '<div class="emptygrid">No value in this column.</div>';
     box.querySelectorAll(".value-bar").forEach((node) => {
       node.addEventListener("click", () => {
-        $("rule-value").value = node.dataset.value;
+        if (!current()) return;
+        const value = rows[Number(node.dataset.valueIndex)].value;
+        if (value === null || value === "") {
+          $("rule-operator").value = "empty";
+          $("rule-value").value = "";
+        } else {
+          if (["empty", "not_empty"].includes($("rule-operator").value)) $("rule-operator").value = "eq";
+          $("rule-value").value = String(value);
+        }
         previewRule();
         $("rule-value").focus();
       });
@@ -5593,6 +6052,7 @@ async function loadRuleValues() {
       `${rows.length} most frequent value(s) of ${state.columns[column + 1] || "this column"}`
       + " — click one to use it";
   } catch (error) {
+    if (!current()) return;
     box.innerHTML = "";
     $("rule-values-note").textContent = error.message;
   }
@@ -6254,18 +6714,20 @@ function renderImports() {
 
 async function resumeCollection(name, button, activeJob) {
   const id = state.openCase?.id;
-  if (!id || importJobState.job) return;
+  if (!id || [...activeOperations.values()].some(op => op.caseId === id && op.kind === "import")) return;
   button.disabled = true;
+  const operation = createOperation("import", "Importing", id);
   try {
     const job = activeJob || (await apiPost(`/api/cases/${id}/import-jobs/${name}/resume`, {})).job;
-    const outcome = await followImportJob(job);
-    if (state.openCase?.id !== id) return;
+    const outcome = await followImportJob(job, operation);
+    finishOperation(operation);
+    if (state.openCase?.id !== id || !operation.foreground) return;
     if (outcome.result?.analyses) await openCase(id);
     if (state.openCase?.id !== id) return;
     showTab("imports");
     say(outcome.error || outcome.message || outcome.status, outcome.status !== "complete");
   } catch (error) {
-    if (state.openCase?.id === id) say(error.message, true);
+    finishOperation(operation, error.message, true);
   } finally {
     button.disabled = false;
   }
@@ -6279,7 +6741,11 @@ async function runGlobalSearch() {
   if (!text) { say("Type something to search", true); return; }
   const scope = $("global-scope").value;
   const caseId = state.openCase.id;
-  const revision = ++reviewSearchRevision;
+  const revision = ++reviewSearchRevision, caseRevision = caseOpenRevision, dismissal = modalDismissRevision;
+  const task = {};
+  const current = () => revision === reviewSearchRevision && state.openCase?.id === caseId &&
+    caseOpenRevision === caseRevision && modalDismissRevision === dismissal &&
+    (task.operation ? task.operation.foreground : $("search-modal").classList.contains("show"));
   $("global-results").replaceChildren();
   $("global-show-grid").disabled = true;
   $("global-summary").textContent = "Searching…";
@@ -6287,20 +6753,20 @@ async function runGlobalSearch() {
     // The server checks the evidence/session identity, not just the string. A hit
     // skips the costly case scan (and the progress-task polling) entirely.
     const probe = await api(`/api/cases/${caseId}/search/cached?text=${encodeURIComponent(text)}&scope=${encodeURIComponent(scope)}`);
-    if (revision !== reviewSearchRevision || state.openCase?.id !== caseId) return;
+    if (!current()) return;
     // A case of hundreds of analyses takes a while: it runs as a job, with progress and a Stop.
     const payload = probe.cached ? probe.result : scope === "library"
-      ? await runTask("search-library", { text }, "Search across cases")
+      ? await runTask("search-library", { text }, "Search across cases", caseId, task)
       : state.openCase.analyses.length > 40
-        ? await runTask("search", { text }, "Search this case")
+        ? await runTask("search", { text }, "Search this case", caseId, task)
         : await api(`/api/cases/${caseId}/search?text=${encodeURIComponent(text)}&limit=8`);
-    if (revision !== reviewSearchRevision || state.openCase?.id !== caseId) return;
+    if (!current()) return;
     $("search-modal").classList.add("show");
     if (!payload) { $("global-summary").textContent = "Search stopped"; return; }
     renderReviewSearch(payload, scope);
     await searchResults.register(caseId, scope, payload, probe.cached);
   } catch (error) {
-    if (revision === reviewSearchRevision && state.openCase?.id === caseId) {
+    if (current()) {
       $("global-summary").textContent = error.message;
       $("search-modal").classList.add("show");
     }
@@ -6727,8 +7193,11 @@ async function saveActionEditor() {
     reference: $("ae-reference").value.trim(), detail: $("ae-detail").value,
   };
   const target = editingAction;
+  // A title-only edit should not resend an independently updated date or field.
+  const changed = Object.fromEntries(Object.entries(fields)
+    .filter(([key, value]) => value !== (target[key] ?? "")));
   try {
-    await apiPatch(`/api/cases/${target._caseId}/actions/${target.id}`, fields);
+    if (Object.keys(changed).length) await apiPatch(`/api/cases/${target._caseId}/actions/${target.id}`, changed);
     closeModals();
     await loadActions();
     say(`Action saved: ${title}`);
@@ -6766,7 +7235,8 @@ function resetIoc() {
    the column filters and the advanced filter, so it tells the server which they are. */
 function liveView() {
   return {
-    index: state.analysis, search: state.search, filters: state.filters,
+    index: state.analysis, recorded_path: currentAnalysis()?.recorded_path,
+    search: state.search, filters: state.filters,
     expression: state.expression && (state.expression.children || []).length ? state.expression : null,
     bookmarks_only: state.bookmarksOnly,
   };
@@ -6778,7 +7248,7 @@ function iocOptions() {
     filters: $("ioc-filters").checked,
     subdomains: $("ioc-subdomains").checked,
     limit: Number($("ioc-limit").value) || 250000,
-    index: state.analysis,
+    index: state.analysis, recorded_path: currentAnalysis()?.recorded_path,
     live: liveView(),
   };
 }
@@ -6845,10 +7315,10 @@ async function stopIocHunt() {
   }
 }
 
-function exportHunt(summary) {
+async function exportHunt(summary) {
   if (!state.openCase || !iocState.hunt) { say("Nothing to export: hunt first", true); return; }
-  downloadFrom(`/api/cases/${state.openCase.id}/hunts/${iocState.hunt}/export?summary=${summary ? "true" : "false"}`);
-  say(summary ? "Hunt summary exported" : "Hunt details exported");
+  if (await downloadFrom(`/api/cases/${state.openCase.id}/hunts/${iocState.hunt}/export?summary=${summary ? "true" : "false"}`))
+    say(summary ? "Hunt summary exported" : "Hunt details exported");
 }
 
 async function runIocScan() {
@@ -6992,10 +7462,11 @@ async function openIocMatch(row, button = null) {
   try {
     const source = await api(`/api/cases/${caseId}/hunts/${encodeURIComponent(hunt)}/hits/${hit.id}/source`);
     if (!current()) return;
-    if (button) await openGridRecord(source.analysis, source.row, "IOC hunting");
-    else await openSourceRow(source.analysis, source.row, false, [hit.column_name]);
+    if (button) await openGridRecord(source.analysis, source.row, "IOC hunting",
+      verifiedSource(caseId, source.analysis, source.row, source.recorded_path, source.reference));
+    else await openSourceRow(source.analysis, source.row, false, [hit.column_name], null, null, null, source.recorded_path);
   } catch (error) {
-    if (current()) say(error.message, true, "ioc");
+    if (state.openCase?.id === caseId && request === iocSourceRequest) say(error.message, true);
   } finally {
     if (button) button.disabled = false;
   }
@@ -7075,7 +7546,7 @@ async function migrateSourceClocks(detail) {
       ...choice, recorded_path: source.recorded_path, migrate: true,
     });
   }
-  try { localStorage.removeItem(key); } catch (_) { /* Browser storage is optional. */ }
+  try { browserPreferences.removeItem(key); } catch (_) { /* Browser storage is optional. */ }
 }
 
 function renderTimelineDates(payload) {
@@ -7161,12 +7632,15 @@ async function applyTimelineDates(event) {
 }
 
 /* One timeline entry, opened in its own analysis: the value the evidence holds. */
-async function openSourceRow(index, rowId, copy = false, fields = [], resolved = null, reopen = null, openVerified = null) {
+async function openSourceRow(index, rowId, copy = false, fields = [], resolved = null, reopen = null, openVerified = null, sourcePath = null) {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
+  const revision = caseOpenRevision;
+  const recordedPath = sourcePath || resolved?.recorded_path ||
+    state.openCase.analyses.find(item => item.index === index)?.recorded_path;
   const request = ++sourceRowRequest;
-  const current = () => request === sourceRowRequest && state.openCase?.id === caseId
-    && $("source-row-modal").classList.contains("show");
+  const current = () => request === sourceRowRequest && state.openCase?.id === caseId &&
+    caseOpenRevision === revision && $("source-row-modal").classList.contains("show");
   $("source-row-title").textContent = "The source line";
   $("source-row-grid").disabled = true;
   $("source-row-grid").onclick = null;
@@ -7180,8 +7654,7 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
   $("source-row-list").innerHTML = '<div class="emptygrid">Reading the row…</div>';
   $("source-row-modal").classList.add("show");
   try {
-    const payload = resolved || await api(
-      `/api/cases/${caseId}/timeline/row/${index}/${rowId}`);
+    const payload = await readSourceProof(caseId, index, rowId, recordedPath, resolved?.reference);
     if (!current()) return;
     const location = reopen ? `line ${payload.reference.line}` : `row ${payload.row_id}`;
     $("source-row-title").textContent = `${payload.label} — ${location}`;
@@ -7192,7 +7665,12 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
       if (reopen) {
         const active = () => state.openCase?.id === caseId && showGrid.onclick === show &&
           $("source-row-modal").classList.contains("show");
-        if (active()) reopen(active);
+        if (active()) {
+          showGrid.disabled = true;
+          try { await reopen(active); }
+          catch (error) { if (active()) say(error.message, true); }
+          finally { if (active()) showGrid.disabled = false; }
+        }
         return;
       }
       if (!current()) return;
@@ -7202,13 +7680,19 @@ async function openSourceRow(index, rowId, copy = false, fields = [], resolved =
         return;
       }
       closeModals();
-      openGridRecord(index, rowId);
+      try { await openVerifiedSource(payload, caseId, "Source row"); }
+      catch (error) { if (state.openCase?.id === caseId) say(error.message, true); }
     };
     showGrid.onclick = show;
     $("source-row-list").reviewDateContext = payload;
     if (payload.reference) {
       $("copy-evidence-link").disabled = false;
-      $("copy-evidence-link").onclick = () => copyEvidenceLink(caseId, {...payload.reference, columns: fields});
+      $("copy-evidence-link").onclick = async () => {
+        try {
+          await readSourceProof(caseId, index, rowId, recordedPath, payload.reference);
+          if (current()) await copyEvidenceLink(caseId, {...payload.reference, columns: fields});
+        } catch (error) { if (current()) say(error.message, true); }
+      };
       if (copy) await copyEvidenceLink(caseId, payload.reference);
       if (!current()) return;
     }
@@ -7468,7 +7952,11 @@ function renderTimelineRows(payload, preserveSelection) {
     });
     node.querySelector("[data-grid-record]").onclick = () => {
       const analysis = payload.sources.find(item => item.id === Number(node.dataset.tlSource));
-      openGridRecord(analysis.analysis_index, Number(node.dataset.tlRow) + analysis.row_offset);
+      const rowId = Number(node.dataset.tlRow) + analysis.row_offset;
+      const caseId = state.openCase?.id;
+      const verified = verifiedSource(caseId, analysis.analysis_index, rowId, analysis.recorded_path);
+      openGridRecord(analysis.analysis_index, rowId, "Timeline", verified)
+        .catch(error => { if (state.openCase?.id === caseId) say(error.message, true); });
     };
     node.addEventListener("dblclick", event => {
       if (event.target.closest("[data-row-note]")) editTimelineBookmarkNote();
@@ -7653,7 +8141,8 @@ function selectedTimelineRecord() {
   const caseId = state.openCase?.id;
   if (!caseId || !row) return null;
   const source = timelineState.payload?.sources.find(item => item.id === timelineState.source);
-  return { caseId, row: row + (source?.row_offset || 0), analysis: source?.analysis_index ?? timelineState.source };
+  return { caseId, row: row + (source?.row_offset || 0), analysis: source?.analysis_index ?? timelineState.source,
+    recordedPath: source?.recorded_path };
 }
 
 function selectedTimelineEvidence() {
@@ -7712,9 +8201,10 @@ async function writeTimelineBookmark(record, note, mode, action) {
   try {
     const saved = await postBookmark(path, record.row, note, mode, record.recordedPath);
     if (state.openCase?.id !== record.caseId) return;
-    if (path === activeAnalysisPath()) await refreshBookmarksView();
+    if (path === activeAnalysisPath() && currentAnalysis()?.recorded_path === record.recordedPath)
+      await refreshBookmarksView();
     const current = selectedTimelineRecord();
-    if (current?.row === record.row && current.analysis === record.analysis) {
+    if (current?.row === record.row && current.analysis === record.analysis && current.recordedPath === record.recordedPath) {
       const marked = saved.bookmarked ?? Boolean(saved.note);
       const noteFilter = timelineState.columnFilters.note?.toLowerCase();
       const bookmarkLevel = timelineGrouping.levels.indexOf("bookmark");
@@ -7749,19 +8239,22 @@ async function toggleTimelineBookmark() {
 async function openSelectedTimelineRow() {
   const record = selectedTimelineRecord();
   if (!record) { say("Select a row of the timeline first", true); return; }
-  await openSourceRow(record.analysis, record.row);
+  await openSourceRow(record.analysis, record.row, false, [], null, null, null, record.recordedPath);
 }
 
 async function tagSelectedTimelineRow() {
   const record = selectedTimelineRecord();
   if (!record) return;
-  const { caseId, analysis, row } = record;
-  const query = new URLSearchParams({ analysis, row });
+  const { caseId, analysis, row, recordedPath } = record;
+  if (!recordedPath) { say("The source identity is unavailable. Build the timeline again.", true); return; }
+  const query = new URLSearchParams({ analysis, row, recorded_path: recordedPath });
   try {
+    const proof = await readSourceProof(caseId, analysis, row, recordedPath);
     const source = await api(`/api/cases/${caseId}/tracking/row?${query}`);
+    await readSourceProof(caseId, analysis, row, recordedPath, proof.reference);
     const current = selectedTimelineRecord();
     if ($("timeline-body").offsetHeight && current?.caseId === caseId &&
-        current.analysis === analysis && current.row === row) {
+        current.analysis === analysis && current.row === row && current.recordedPath === recordedPath) {
       showObservation(record, source);
     }
   } catch (error) {
@@ -7772,6 +8265,13 @@ async function tagSelectedTimelineRow() {
 async function openGridRecord(index, rowId, origin = "Timeline", verified = null) {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
+  const entry = state.openCase.analyses.find(item => item.index === index);
+  if (!entry || (verified && (!verified.recordedPath || entry.recorded_path !== verified.recordedPath))) {
+    const error = new Error("The source analysis changed. Refresh the case before opening this row.");
+    if (verified) throw error;
+    say(error.message, true);
+    return;
+  }
   const current = () => state.openCase?.id === caseId && state.analysis === index &&
     (!verified || verified.current());
   showTab("analyses");
@@ -8097,7 +8597,7 @@ const treeState = { mode: "families", collapsed: new Set(), initialized: new Set
 
 function loadTreeMode() {
   try {
-    const stored = localStorage.getItem("fireblade.treeMode");
+    const stored = browserPreferences.getItem("fireblade.treeMode");
     if (["families", "flat", "folders"].includes(stored)) treeState.mode = stored;
   } catch (_) { /* a first visit */ }
 }
@@ -8458,7 +8958,9 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       }
       return true;
     }
-    await loadLayout(controller.signal, payload.display || { ...currentDisplay(), configured: true });
+    await loadLayout(controller.signal, payload.display || (needsLayout ? undefined : {
+      ...currentDisplay(), configured: state.layoutConfigured,
+    }));
     if (controller.signal.aborted || gridSourceKey() !== source) return false;
     paintedGrid = { caseId: state.openCase.id, label: currentAnalysis()?.label || "Analysis" };
     endGridTransition(source);
@@ -8714,6 +9216,7 @@ function renderGroupBar() {
   const clear = $("group-clear");
   if (!chips) return;
   $("recmd-review").hidden = !Object.keys(currentRecmdColumns()).length;
+  $("finding-scope-indicator").hidden = !hasExactSourceCondition(state.expression);
   renderGroupTrail($("group-path"), state.path, (value, depth) =>
     `${groupColumnName(state.groups[depth])}: ${groupPathValue(value)}`, returnToGridGroup);
   $("grid-group-back").hidden = !state.path.length;
@@ -9170,10 +9673,38 @@ function footerRowsHtml(columns, leading) {
 async function completeRow(row, readProvenance = false) {
   const projected = state.payload?.projection;
   if (!row || (!projected && !readProvenance) || row._complete) return row;
-  const caseId = state.openCase.id, analysis = state.analysis;
-  const payload = await api(`/api/cases/${caseId}/timeline/row/${analysis}/${row[0]}`);
-  if (state.openCase?.id !== caseId || state.analysis !== analysis) return null;
-  if (projected) payload.values.forEach((value, index) => { row[index + 1] = value; });
+  const grid = capturedGrid(), columns = state.columns;
+  const payload = await readSourceProof(grid.caseId, grid.index, row[0], grid.recordedPath);
+  if (!grid.current() || state.columns !== columns) return null;
+  if (projected) {
+    if (payload.values.length !== columns.length - 1) throw new Error("The source columns changed. Reload the analysis.");
+    const values = [...payload.values];
+    // The source endpoint is the raw evidence. Timestamp and translated reader
+    // representations can differ from that evidence in the displayed grid.
+    const formatted = new Set(copyPrefs.dateFormat === "source" ? [] : state.timestamps.map(index => index + 1));
+    for (const conversion of payload.date_conversions || []) {
+      const index = payload.columns.indexOf(conversion.name) + 1;
+      if (index > 0) formatted.add(index);
+    }
+    const artifact = columns.findIndex(name => ["Artifact", "Artefact"].includes(name));
+    if (artifact > 0) formatted.add(artifact);
+    const missing = [...formatted].filter(index => row[index] === undefined);
+    // Only missing display-sensitive fields need another read. Preserve all
+    // already mounted values verbatim, including null and formatted dates.
+    for (let start = 0; start < missing.length; start += 300) {
+      const params = new URLSearchParams({limit: "1", source_row: String(row[0]), recorded_path: grid.recordedPath,
+        date_format: copyPrefs.dateFormat, date_pattern: copyPrefs.pattern});
+      for (const index of missing.slice(start, start + 300)) params.append("column", String(index));
+      const page = await api(`${grid.path}/rows?${params}`);
+      if (!grid.current() || state.columns !== columns) return null;
+      if (page.recorded_path !== grid.recordedPath || String(page.rows[0]?.[0]) !== String(row[0]))
+        throw new Error("The source row changed. Reload the analysis.");
+      (page.projection || []).forEach((index, position) => {
+        if (index > 0) values[index - 1] = page.rows[0][position];
+      });
+    }
+    values.forEach((value, index) => { if (row[index + 1] === undefined) row[index + 1] = value; });
+  }
   row._complete = true;
   row.provenance = payload.provenance;
   return row;
@@ -9222,7 +9753,7 @@ async function showDetails(row) {
       <td class="k"><button class="btn" data-cellnote="${index - 1}" aria-label="${note ? "Edit" : "Add"} cell note for ${escapeHtml(name)}">${note ? "Edit cell note" : "Cell note"}</button>
       ${note ? `<span class="cellnote">${escapeHtml(note)}</span>` : ""}</td></tr>`;
   }).join("");
-  const id = String(row[0]);
+  const id = String(row[0]), grid = capturedGrid();
   const note = bookmarkNoteText(state.bookmarks.get(id));
   box.innerHTML = `<div class="detail-fields">${source}${dates}<table>${pairs}</table></div>
     <div class="note-editor">
@@ -9236,11 +9767,12 @@ async function showDetails(row) {
     button.addEventListener("click", () => editCellNote(id, Number(button.dataset.cellnote)));
   });
   const saveNote = (value) => {
+    if (!grid.current()) return;
     const text = value.trim();
     if (!text && !state.bookmarks.has(id)) return;
-    saveBookmarkEdits(activeAnalysisPath(), [[id, text]],
+    saveBookmarkEdits(grid.path, [[id, text]],
       text ? "saved with a bookmark note" : "kept as a bookmark without a note",
-      text ? undefined : "clear_note");
+      text ? undefined : "clear_note", grid.recordedPath);
   };
   $("note-save").addEventListener("click", () => saveNote($("note-input").value));
   $("note-clear").addEventListener("click", () => saveNote(""));
@@ -9528,7 +10060,7 @@ function openColumnManager() {
       const column = Number(box.dataset.bool);
       const set = booleanColumns();
       if (box.checked) set.add(column); else set.delete(column);
-      localStorage.setItem("fireblade.boolean", JSON.stringify([...set]));
+      browserPreferences.setItem("fireblade.boolean", JSON.stringify([...set]));
       renderGrid();
     });
   });
@@ -9807,13 +10339,13 @@ function applyPalette() {
 
 function savePalette() {
   try {
-    localStorage.setItem("fireblade.palette", JSON.stringify(paletteState));
+    browserPreferences.setItem("fireblade.palette", JSON.stringify(paletteState));
   } catch (_) { /* a full quota must not break the window */ }
 }
 
 function loadPalette() {
   try {
-    const saved = JSON.parse(localStorage.getItem("fireblade.palette") || "{}");
+    const saved = JSON.parse(browserPreferences.getItem("fireblade.palette") || "{}");
     if (typeof saved.theme === "string") paletteState.theme = saved.theme;
     if (saved.customBase === "dark") paletteState.customBase = "dark";
     if (saved.custom && typeof saved.custom === "object") paletteState.custom = saved.custom;
@@ -9840,7 +10372,7 @@ function applyRowHeight() {
 }
 
 function booleanColumns() {
-  try { return new Set(JSON.parse(localStorage.getItem("fireblade.boolean") || "[]")); }
+  try { return new Set(JSON.parse(browserPreferences.getItem("fireblade.boolean") || "[]")); }
   catch (_) { return new Set(); }
 }
 
@@ -9851,8 +10383,13 @@ function renderBoolean(column, text) {
   return escapeHtml(text);
 }
 
+function interfaceScale() {
+  const value = browserPreferences.getItem("fireblade.scale");
+  return [...$("scale").options].some(option => option.value === value) ? value : "1";
+}
+
 function applyScale() {
-  const value = localStorage.getItem("fireblade.scale") || "1";
+  const value = interfaceScale();
   document.documentElement.style.setProperty("--ui-scale", value);
   $("scale").value = value;
   syncArtifacts();
@@ -10072,6 +10609,11 @@ function wire() {
   });
   $("disk-kind").addEventListener("change", () => { updateDiskKeyField(); refreshDiskSpace(); });
   $("import-progress-stop").addEventListener("click", stopImportJob);
+  $("background-jobs").addEventListener("click", () => {
+    closeModals();
+    renderActiveOperations();
+    $("jobs-modal").classList.add("show");
+  });
   $("retry-open").addEventListener("click", openRetry);
   $("imports-encoding").onclick = () => {
     const choice = selectedCollectedFile();
@@ -10087,12 +10629,8 @@ function wire() {
   $("coverage-run").addEventListener("click", runCoverage);
   $("coverage-level").addEventListener("change", renderCoverage);
   $("coverage-search").addEventListener("input", renderCoverage);
-  $("coverage-export-json").addEventListener("click", () => {
-    if (state.openCase) window.location.href = url(`/api/cases/${encodeURIComponent(state.openCase.id)}/coverage/export`);
-  });
-  $("coverage-export-csv").addEventListener("click", () => {
-    if (state.openCase) window.location.href = url(`/api/cases/${encodeURIComponent(state.openCase.id)}/coverage/export?csv=true`);
-  });
+  $("coverage-export-json").addEventListener("click", () => exportCoverage());
+  $("coverage-export-csv").addEventListener("click", () => exportCoverage(true));
   $("rule-global-enabled").addEventListener("change", async (event) => {
     try {
       await apiPost("/api/global-rules/enabled", { enabled: event.target.checked });
@@ -10198,7 +10736,7 @@ function wire() {
   $("tree-mode").value = treeState.mode;
   $("tree-mode").addEventListener("change", (event) => {
     treeState.mode = event.target.value;
-    try { localStorage.setItem("fireblade.treeMode", treeState.mode); } catch (_) { /* kept for this page */ }
+    try { browserPreferences.setItem("fireblade.treeMode", treeState.mode); } catch (_) { /* kept for this page */ }
     renderTree();
   });
   $("retry-tick-all").addEventListener("click", () => $("retry-list").querySelectorAll("input[data-retry-tick]").forEach((box) => { box.checked = true; }));
@@ -10592,14 +11130,18 @@ function wire() {
   });
 
   $("pane-tabs").addEventListener("click", async (event) => {
-    if (!event.target.closest("#close-analysis") || !state.openCase) return;
+    const button = event.target.closest("#close-analysis");
+    if (!button || !state.openCase || button.disabled) return;
+    const grid = capturedGrid();
+    button.disabled = true;
     try {
-      await apiDelete(`/api/cases/${state.openCase.id}/analyses/${state.analysis}`);
-      say("Analysis closed — its file stays in the case");
-      await openCase(state.openCase.id);
+      await apiDelete(`${grid.path}${recordedQuery(grid.recordedPath)}`);
+      if (!grid.current()) return;
+      await openCase(grid.caseId);
+      if (state.openCase?.id === grid.caseId) say("Analysis closed — its file stays in the case");
     } catch (error) {
-      say(error.message, true);
-    }
+      if (grid.current()) say(error.message, true);
+    } finally { button.disabled = false; }
   });
 
   $("details-toggle").addEventListener("click", toggleDetails);
@@ -10856,7 +11398,7 @@ function wire() {
     const group = findingState.shown[Number(button.dataset.finding)];
     if (!group) return;
     if (button.dataset.want === "mark") markFinding(group);
-    else if (button.dataset.want === "evidence") alertEvidence.open(group.analysis, group.samples || []);
+    else if (button.dataset.want === "evidence") alertEvidence.open(group.analysis, group.samples || [], group.recorded_path);
     else showFindingInGrid(group);
   });
   $("hayabusa-summary").addEventListener("click", (event) => {
@@ -10902,7 +11444,8 @@ function wire() {
     const line = event.target.closest('[data-act="graph-line"]');
     if (line) { graphOpenLine(Number(line.dataset.analysis), Number(line.dataset.row), line); return; }
     const show = event.target.closest('[data-act="graph-show"]');
-    if (show) showFindingInGrid({ title: show.dataset.title, host: show.dataset.host, analysis: Number(show.dataset.analysis) });
+    if (show) showFindingInGrid({ title: show.dataset.title, key: show.dataset.key,
+      recorded_path: show.dataset.path, count: Number(show.dataset.count), analysis: Number(show.dataset.analysis) });
   });
   $("imports-refresh").addEventListener("click", loadImports);
   $("imports-status").addEventListener("change", renderImports);
@@ -10992,12 +11535,32 @@ function wire() {
     loadTimeline(true);
   });
   $("timeline-filters").addEventListener("change", () => loadTimeline(true));
-  $("timeline-export").addEventListener("click", () => {
+  $("timeline-export").addEventListener("click", async () => {
     if (!state.openCase) { say("Open a case first", true); return; }
+    const caseId = state.openCase.id;
     const params = timelineParams(timelineQuery());
-    // The run is verified server-side; the receipt comes back in the response headers.
-    window.location.href = url(`/api/cases/${state.openCase.id}/timeline/export?${params}`);
-    say("Timeline exported: the file carries only rows that were written and counted");
+    const button = $("timeline-export");
+    button.disabled = true;
+    try {
+      // A failure remains in this workspace rather than navigating to the JSON error response.
+      if (await downloadFrom(`/api/cases/${caseId}/timeline/export?${params}`, undefined,
+        async (response, blob) => {
+          const written = response.headers.get("X-Fireblade-Written");
+          const expected = response.headers.get("X-Fireblade-Expected");
+          const digest = response.headers.get("X-Fireblade-Sha256");
+          if (!/^\d+$/.test(written || "") || expected !== written || !/^[a-f0-9]{64}$/i.test(digest || ""))
+            throw new Error("The timeline export did not return a matching row-count and SHA-256 receipt.");
+          if (window.crypto?.subtle) {
+            const actual = [...new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))]
+              .map(byte => byte.toString(16).padStart(2, "0")).join("");
+            if (actual !== digest.toLowerCase()) throw new Error("The timeline export checksum did not match.");
+          }
+        })) {
+        const message = "Timeline exported: the file carries only rows that were written and counted";
+        if (state.openCase?.id === caseId) say(message);
+        else rememberMessage(`${operationLabel(caseId)}: ${message}`);
+      }
+    } finally { button.disabled = false; }
   });
   $("timeline-search").addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
@@ -11047,12 +11610,12 @@ function wire() {
     $(id).addEventListener("change", saveResourcePrefs);
   }
   $("prefs-scale").addEventListener("change", (event) => {
-    localStorage.setItem("fireblade.scale", event.target.value);
+    browserPreferences.setItem("fireblade.scale", event.target.value);
     applyScale();
     $("scale").value = event.target.value;
   });
   $("scale").addEventListener("change", (event) => {
-    localStorage.setItem("fireblade.scale", event.target.value);
+    browserPreferences.setItem("fireblade.scale", event.target.value);
     applyScale();
   });
   $("settings-modal").addEventListener("click", (event) => {
@@ -11068,7 +11631,10 @@ function wire() {
     const onTimeline = !document.querySelector(".modal.show") &&
       (event.target.closest?.("#timeline-view") || ($("tab-timeline").classList.contains("active") &&
         !event.target.closest?.("#analysis-view")));
-    const editing = event.target.closest?.("input, textarea, select, [contenteditable]");
+    const editing = event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+    const onGrid = !document.querySelector(".modal.show") &&
+      (event.target.closest?.("#analysis-view, #groupbar") ||
+        (event.target === document.body && $("tab-analyses").getAttribute("aria-selected") === "true"));
     if (onTimeline && !editing && shortcut === "mark-selection") {
       event.preventDefault();
       const record = selectedTimelineEvidence();
@@ -11084,18 +11650,14 @@ function wire() {
         }
         return;
       }
-      if (!event.shiftKey && !event.altKey && state.groups.length && ["m", "k"].includes(key)
-          && (event.target.closest?.("#gridbody, #groupbar") || (event.target === document.body
-            && $("tab-analyses").getAttribute("aria-selected") === "true" && !document.querySelector(".modal.show")))
-          && !event.target.closest?.("input, textarea, select, [contenteditable]")) {
+      if (onGrid && !editing && !event.shiftKey && !event.altKey && state.groups.length && ["m", "k"].includes(key)) {
         event.preventDefault();
         if (key === "m") expandEveryGroup(); else collapseEveryGroup();
         return;
       }
       // Ctrl+C copies selected cells or rows, unless the analyst selected text.
-      if (event.key.toLowerCase() === "c" && !event.shiftKey && !event.altKey
-          && !(window.getSelection && String(window.getSelection())) && !/^(INPUT|TEXTAREA|SELECT)$/.test(
-            (document.activeElement || {}).tagName || "") && state.selection && state.selection.size) {
+      if (onGrid && !editing && event.key.toLowerCase() === "c" && !event.shiftKey && !event.altKey
+          && !String(window.getSelection()) && state.selection.size) {
         event.preventDefault();
         (cellSelection.size ? copySelectedCells() : act("copy-row")).catch((error) => say(error.message, true));
         return;
@@ -11128,7 +11690,9 @@ function wire() {
   });
 }
 
-function closeModals() {
+function closeModals({ progressTransition = false } = {}) {
+  if (!progressTransition) modalDismissRevision++;
+  displayedOperation = null;
   $("disk-recovery-key").value = "";
   if (askState.resolve) answerAsk(null);
   document.querySelectorAll(".modal").forEach((node) => node.classList.remove("show"));
@@ -11308,6 +11872,18 @@ async function buildReport(asPdf, format = "") {
   if (!id) { say("Open a case first", true); return; }
   const template = exportTemplateOptions("report-template", id);
   if (!template) return;
+  const caseRevision = caseOpenRevision, dismissal = modalDismissRevision;
+  let task = {};
+  const current = () => state.openCase?.id === id && caseOpenRevision === caseRevision &&
+    modalDismissRevision === dismissal && (!task.operation || task.operation.foreground);
+  const deliver = (message, links = [], error = false) => {
+    if (current()) {
+      reportResult(message, links);
+      if (message) say(message, error);
+    } else if (message || links.length) {
+      rememberMessage(`${operationLabel(id)}: ${message}`, error, links);
+    }
+  };
   const client = $("report-type").value === "client";
   const params = client
     ? clientReportOptions(template)
@@ -11319,9 +11895,17 @@ async function buildReport(asPdf, format = "") {
         live: liveView() };
   try {
     if (!client && $("report-selection").checked) {
-      const ids = selectedIds();
-      if (!ids.length) { reportResult("Select rows in the grid first."); say("Select rows in the grid first", true); return; }
-      params.selected = { index: state.analysis, row_ids: ids };
+      const selection = selectedIds();
+      if (!selection.length) { reportResult("Select rows in the grid first."); say("Select rows in the grid first", true); return; }
+      // DOM selection uses textual row keys. The report API requires exact
+      // integer identifiers; never silently round an unrepresentable key.
+      const ids = selection.map(Number);
+      if (!ids.every((id, position) => Number.isSafeInteger(id) && id > 0 && String(id) === String(selection[position]))) {
+        throw new Error("A selected row identifier is not representable. Refresh the selection.");
+      }
+      const recordedPath = currentAnalysis()?.recorded_path;
+      if (!recordedPath) throw new Error("The source analysis identity is unavailable. Refresh the selection.");
+      params.selected = { index: state.analysis, recorded_path: recordedPath, row_ids: ids };
       params.bookmarks_only = false;
     }
     if (!client && $("report-timeline").checked) {
@@ -11338,36 +11922,35 @@ async function buildReport(asPdf, format = "") {
         return;
       }
       const options = reviewed ? { ...template, client: true, preview_token: clientPreview.token } : params;
-      const payload = await runTask("report", { ...options, pdf: asPdf, format }, "Client report", id);
-      if (!payload) { reportResult(""); return; }
+      const payload = await runTask("report", { ...options, pdf: asPdf, format }, "Client report", id, task);
+      if (!payload) return;
       const scope=payload.scope;
       const message=scope
         ? `Client report: ${scope.confirmed} cited observation(s), ${scope.actions_included} recorded action(s), ${scope.indicators_included} confirmed indicator(s)`+(scope.detector_summary_included?` · ${scope.detector_groups} detector groups (aggregate only)`:"")
         : `Client report: ${payload.findings} detection group(s), ${payload.actions} action(s), ${payload.indicators} indicator(s)`;
-      say(`${message} -> ${payload.name}`);
-      reportResult(message, [{ url: payload.url, label: `Open ${payload.name}` }]);
+      deliver(message, [{ url: payload.url, label: `Open ${payload.name}` }]);
       return;
     }
-    const payload = await runTask("report", params, asPdf ? "Report as PDF" : "Report", id);
-    if (!payload) { reportResult(""); return; }
+    const payload = await runTask("report", params, asPdf ? "Report as PDF" : "Report", id, task);
+    if (!payload) return;
     const empty = !payload.records
       ? " Nothing was selected: bookmark rows, or include every row, to fill the report." : "";
     if (!asPdf) {
-      say(`Report: ${payload.records} finding(s) -> ${payload.name}`);
-      reportResult(`Report: ${payload.records} finding(s).${empty}`,
-                   [{ url: payload.url, label: `Open ${payload.name}` }]);
+      deliver(`Report: ${payload.records} finding(s).${empty}`,
+        [{ url: payload.url, label: `Open ${payload.name}` }]);
       return;
     }
+    task = {show: current()};
     const converted = await runTask("report", { ...template, pdf: true, name: payload.name },
-                                    "Report as PDF", id);
-    if (!converted) { reportResult(""); return; }
-    say(`Report as PDF: ${payload.records} finding(s) -> ${converted.name}`);
-    reportResult(`Report as PDF: ${payload.records} finding(s).${empty}`,
-                 [{ url: converted.url, label: `Open ${converted.name}` },
-                  { url: payload.url, label: "HTML version" }]);
+      "Report as PDF", id, task);
+    if (!converted) {
+      deliver("PDF generation stopped; the HTML report was kept.", [{ url: payload.url, label: "HTML version" }]);
+      return;
+    }
+    deliver(`Report as PDF: ${payload.records} finding(s).${empty}`,
+      [{ url: converted.url, label: `Open ${converted.name}` }, { url: payload.url, label: "HTML version" }]);
   } catch (error) {
-    reportResult(error.message);
-    say(error.message, true);
+    deliver(error.message, [], true);
   }
 }
 
@@ -11401,8 +11984,7 @@ async function act(name, node) {
       break;
     case "export-xlsx":
       if (!state.openCase) { say("No case open", true); break; }
-      exportRows({ format: "xlsx" });
-      say("Excel export: the same rows, as a workbook");
+      if (await exportRows({ format: "xlsx" })) say("Excel export: the same rows, as a workbook");
       break;
     case "import-evidence": openImportSourceChooser(); break;
     case "import-file": openImportDialog(); break;
@@ -11655,7 +12237,7 @@ async function checkForUpdate() {
   try {
     const info = await api("/api/version");
     if (!info || !info.available) return;
-    if (localStorage.getItem("fb-update-dismissed") === info.latest) return;
+    if (browserPreferences.getItem("fb-update-dismissed") === info.latest) return;
     const commands = info.command || [];
     $("update-text").textContent = `Kogarasu ${info.latest} is available — you run ${info.current}.`;
     $("update-command").textContent = commands[0] || "";
@@ -11666,7 +12248,7 @@ async function checkForUpdate() {
     };
     $("update-link").onclick = () => { if (info.url) window.open(info.url, "_blank", "noreferrer"); };
     $("update-dismiss").onclick = () => {
-      localStorage.setItem("fb-update-dismissed", info.latest);
+      browserPreferences.setItem("fb-update-dismissed", info.latest);
       $("update-bar").hidden = true;
     };
     $("update-bar").hidden = false;

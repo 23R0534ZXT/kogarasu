@@ -19,3 +19,11 @@ public sealed class LegacyNative {
  public object Evaluate(params object[] values) {var details=values[0] as LegacyDetails;if(details==null)throw new InvalidOperationException("Typed CLR4 object required");return details.ReadSecret();}
  public Type ResultType(params Type[] values) {return typeof(int);}
 }
+
+public sealed class LegacyDictionaryReader {
+ public System.Collections.Generic.List<System.Collections.Generic.Dictionary<string,object>> DataList {get;}=new();
+ public void ProcessFile(string path) {
+  DataList.Add(new(){{"Label","first"},{"Count",null}});
+  DataList.Add(new(){{"Label","second"},{"Count",7},{"Comment","extra"}});
+ }
+}

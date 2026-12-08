@@ -3,7 +3,14 @@
 import copy
 from pathlib import Path
 
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QMessageBox,
+)
 
 
 class ExportCommandsMixin:
@@ -46,12 +53,23 @@ class ExportCommandsMixin:
             return
         grouped = False
         if self.view.groups:
-            choice, ok = QInputDialog.getItem(
-                self, "Export", "Contenu", ["Lignes filtrées", "Comptages par groupe"], 0, False
-            )
-            if not ok:
-                return
-            grouped = choice == "Comptages par groupe"
+            dialog = QDialog(self)
+            dialog.setWindowTitle("Export")
+            form = QFormLayout(dialog)
+            choice = QComboBox()
+            choice.addItem("Lignes filtrées", False)
+            choice.addItem("Comptages par groupe", True)
+            form.addRow("Contenu", choice)
+            buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            form.addRow(buttons)
+            try:
+                if dialog.exec() != QDialog.Accepted:
+                    return
+                grouped = bool(choice.currentData())
+            finally:
+                dialog.deleteLater()
         case, view = self.case, copy.deepcopy(self.view)
         self.statusBar().showMessage("Export en cours…")
         self.run(
@@ -62,8 +80,9 @@ class ExportCommandsMixin:
             coverage_context=target,
         )
 
-    def export_destination_is_safe(self, target):
+    def export_destination_is_safe(self, target, *, all_cases=False):
         from fireblade.core.paths import ensure_export_destination
+        from fireblade.core.sessions import read_session
 
         data = getattr(self, "active_investigation", None)
         current = [
@@ -74,21 +93,57 @@ class ExportCommandsMixin:
             )
             if collection
         ]
+        reports, directories = [], []
+        for collection in current:
+            report = self.collection_read_snapshot(collection)
+            if report is not None:
+                reports.append(report)
+            else:
+                directories.append(str(collection.output))
+                # Before the worker publishes its first checkpoint, still
+                # protect the selected root(s) and the output directory.
+                reports.append(
+                    dict(
+                        source=str(getattr(collection, "root", "")),
+                        sources=[str(path) for path in getattr(collection, "sources", ()) or ()],
+                        files=[],
+                        disk=dict(source=str(getattr(collection, "disk_source", ""))),
+                    )
+                )
         loaded = {str(collection.output.resolve()) for collection in current}
-        directories = [
+        directories.extend(
             entry["path"]
             for entry in getattr(self, "investigation_collections", [])
             if str(Path(entry["path"]).resolve()) not in loaded
-        ]
+        )
         try:
             ensure_export_destination(
                 target,
-                documents=self.documents,
+                documents=[*self.documents, *self.closed_documents],
                 rule_path=self.rule_store.path,
                 case_folder=self.investigation_library.folder(data["id"]) if data else None,
-                reports=[collection.report for collection in current],
+                reports=reports,
                 collection_directories=directories,
             )
+            if all_cases:
+                cases, errors = self.investigation_library.list()
+                if errors:
+                    raise ValueError("Inventaire des cases incomplet : " + "; ".join(errors[:3]))
+                for item in cases:
+                    if data and item["id"] == data["id"]:
+                        continue
+                    archive = item.get("storage_archive") or {}
+                    session = self.investigation_library.session_path(item)
+                    opened, _, closed = (
+                        read_session(session, with_closed=True) if session else ([], -1, [])
+                    )
+                    ensure_export_destination(
+                        target,
+                        documents=[*opened, *closed],
+                        case_folder=self.investigation_library.folder(item["id"]),
+                        collection_directories=[entry["path"] for entry in item["collections"]],
+                        protected=[archive["path"]] if archive.get("path") else [],
+                    )
         except (OSError, ValueError, TypeError, KeyError) as exc:
             self.error(str(exc))
             return False

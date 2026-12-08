@@ -70,7 +70,8 @@ class WorkspaceMixin:
         if current and not any(c["path"] == str(current.output) for c in collections):
             collections.append(dict(path=str(current.output), name=current.root.name))
         if current:
-            for context in current.report.get("contexts", []):
+            report = self.collection_read_snapshot(current)
+            for context in (report or {}).get("contexts", []):
                 self._analysis_labels[context["analysis"]] = (
                     str(context["rule"])[:120] + " · ± " + str(context["minutes"]) + " min"
                 )
@@ -111,7 +112,10 @@ class WorkspaceMixin:
         preview = getattr(self, "context_preview", None)
         compact = preview is not None and preview.isVisible() and self.width() < 1100
         self.navigator.setVisible(
-            (bool(self.documents) or getattr(self, "disk_job", None) is not None)
+            (
+                bool(self.documents or self.closed_documents)
+                or getattr(self, "disk_job", None) is not None
+            )
             and self.navigation_action.isChecked()
             and not compact
         )
@@ -134,7 +138,15 @@ class WorkspaceMixin:
 
     def track_case(self):
         snapshot = self.snapshot_analysis()
-        index = next((i for i, s in enumerate(self.documents) if s.path == snapshot.path), -1)
+        target = Path(snapshot.path).resolve()
+        # All attach paths (file dialog, collection results, session restoration)
+        # share the same open/closed identity invariant.
+        self.closed_documents = [
+            s for s in self.closed_documents if Path(s.path).resolve() != target
+        ]
+        index = next(
+            (i for i, s in enumerate(self.documents) if Path(s.path).resolve() == target), -1
+        )
         if index < 0:
             self.documents.append(snapshot)
             index = len(self.documents) - 1
@@ -157,7 +169,7 @@ class WorkspaceMixin:
             if not Path(snapshot.path).is_file():
                 raise FileNotFoundError(f"Analyse introuvable : {snapshot.path}")
             candidate = self.connection_work(lambda: Case(snapshot.path, settings=self.settings))
-            if candidate.info != snapshot.source_info:
+            if not candidate.matches_source_info(snapshot.source_info):
                 raise ValueError("Cette analyse a été remplacée par un autre jeu de données.")
             candidate.validate_view(snapshot.view)
         except Exception as exc:
@@ -179,7 +191,10 @@ class WorkspaceMixin:
         # A closed tab is not a deleted analysis: it stays in the case, listed by the
         # navigation tree, and one double-click brings it back.
         closed = self.documents[index]
-        if not any(item.path == closed.path for item in self.closed_documents):
+        if not any(
+            Path(item.path).resolve() == Path(closed.path).resolve()
+            for item in self.closed_documents
+        ):
             self.closed_documents.append(closed)
         del self.documents[index]
         self.active_document = next(
@@ -197,18 +212,24 @@ class WorkspaceMixin:
         """Bring a closed analysis back as a tab, in its saved view."""
         if not self.can_open_file():
             return False
-        snapshot = next((item for item in self.closed_documents if item.path == str(path)), None)
+        target = Path(path).resolve()
+        snapshot = next(
+            (item for item in self.closed_documents if Path(item.path).resolve() == target), None
+        )
         if snapshot is None:
             return False
-        if any(item.path == snapshot.path for item in self.documents):
-            self.closed_documents.remove(snapshot)
-            return self.switch_document(
-                next(i for i, item in enumerate(self.documents) if item.path == snapshot.path)
-            )
-        self.closed_documents.remove(snapshot)
-        self.documents.append(snapshot)
-        self.sync_tabs()
-        self.switch_document(len(self.documents) - 1)
+        candidate = None
+        try:
+            # Leave the closed entry intact until the analysis has been validated
+            # and attached. track_case performs the transition.
+            candidate = self.prepare_snapshot(snapshot)
+            self.detach()
+            self.attach(candidate, snapshot.view, snapshot.header_state, auto_layout=False)
+        except Exception as exc:
+            if candidate is not None and candidate is not self.case:
+                self.connection_work(candidate.close)
+            self.error(exc)
+            return False
         if getattr(self, "active_investigation", None) is not None:
             self.persist_investigation()
         self.refresh_navigation()
@@ -220,7 +241,7 @@ class WorkspaceMixin:
             self.switch_document((self.active_document + direction) % len(self.documents))
 
     def save_session(self, path=None):
-        if not self.can_open_file() or not self.documents:
+        if not self.can_open_file() or not (self.documents or self.closed_documents):
             return
         if not path and getattr(self, "active_investigation", None) is not None:
             return self.save_investigation()
@@ -251,7 +272,7 @@ class WorkspaceMixin:
     def validate_session(self, path, with_closed=False):
         if with_closed:
             snapshots, active, closed = read_session(path, with_closed=True)
-            self.validate_session_snapshots(snapshots or closed[:1])
+            self.validate_session_snapshots([*snapshots, *closed])
             return snapshots, active, closed
         snapshots, active = read_session(path)
         self.validate_session_snapshots(snapshots)
@@ -260,7 +281,7 @@ class WorkspaceMixin:
     def prepare_snapshot(self, snapshot):
         candidate = self.connection_work(lambda: Case(snapshot.path, settings=self.settings))
         try:
-            if candidate.info != snapshot.source_info:
+            if not candidate.matches_source_info(snapshot.source_info):
                 raise ValueError(f"Analyse remplacée : {snapshot.path}")
             candidate.validate_view(snapshot.view)
             return candidate
@@ -271,23 +292,34 @@ class WorkspaceMixin:
     def validate_session_snapshots(self, snapshots):
         for snapshot in snapshots:
             if self.case and self.case.path == Path(snapshot.path):
-                if self.case.info != snapshot.source_info:
+                if not self.case.matches_source_info(snapshot.source_info):
                     raise ValueError(f"Analyse remplacée : {snapshot.path}")
                 self.case.validate_view(snapshot.view)
             else:
                 candidate = self.prepare_snapshot(snapshot)
                 self.connection_work(candidate.close)
 
-    def install_session_snapshots(self, snapshots, active):
-        candidate = self.prepare_snapshot(snapshots[active])
+    def install_session_snapshots(self, snapshots, active, closed=None):
+        if closed is None:
+            # Collection refreshes install an updated open list; unrelated
+            # closed tabs remain part of the current case.
+            opened = {Path(item.path).resolve() for item in snapshots}
+            closed = [
+                item for item in self.closed_documents if Path(item.path).resolve() not in opened
+            ]
+        candidate = self.prepare_snapshot(snapshots[active]) if snapshots else None
         try:
             self.detach()
+            if getattr(self, "timeline_panel", None):
+                self.timeline_panel.reset_workspace()
             self.documents, self.active_document = list(snapshots), -1
+            self.closed_documents = list(closed)
             self.sync_tabs()
-            snapshot = snapshots[active]
-            self.attach(candidate, snapshot.view, snapshot.header_state, auto_layout=False)
+            if candidate is not None:
+                snapshot = snapshots[active]
+                self.attach(candidate, snapshot.view, snapshot.header_state, auto_layout=False)
         except BaseException:
-            if self.case is not candidate:
+            if candidate is not None and self.case is not candidate:
                 self.connection_work(candidate.close)
             raise
 
@@ -300,13 +332,10 @@ class WorkspaceMixin:
             )
         if not path:
             return
-        candidate = None
         try:
-            snapshots, active = self.validate_session(path)
-            self.install_session_snapshots(snapshots, active)
+            snapshots, active, closed = self.validate_session(path, with_closed=True)
+            self.install_session_snapshots(snapshots, active, closed)
             return True
         except Exception as exc:
-            if candidate:
-                self.connection_work(candidate.close)
             self.error(exc)
             return False

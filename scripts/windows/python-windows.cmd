@@ -2,13 +2,13 @@
 setlocal
 cd /d "%~dp0..\.."
 for %%V in (3.12 3.13 3.11) do (
-  py -%%V -c "import struct; assert struct.calcsize('P') == 8" >nul 2>&1
+  py -%%V -c "import platform,struct,sys; sys.exit(0 if struct.calcsize('P') == 8 and platform.machine().lower() in ('amd64','x86_64') else 1)" >nul 2>&1
   if not errorlevel 1 (
     py -%%V -m scripts.windows.source %*
     goto result
   )
 )
-python -c "import sys,struct; assert (3,11) <= sys.version_info[:2] < (3,14); assert struct.calcsize('P') == 8" >nul 2>&1
+python -c "import platform,sys,struct; sys.exit(0 if (3,11) <= sys.version_info[:2] < (3,14) and struct.calcsize('P') == 8 and platform.machine().lower() in ('amd64','x86_64') else 1)" >nul 2>&1
 if errorlevel 1 goto missing
 python -m scripts.windows.source %*
 :result

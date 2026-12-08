@@ -53,6 +53,7 @@ from fireblade.core.model_texts import (
     PRIORITY_LABELS,
     STATUS_LABELS,
 )
+from fireblade.ui.language import add_data_item
 
 ACTION_COLUMNS = ("Date", "Priorité", "État de l'action", "Type d'action", "Intervenant", "Détails")
 IOC_COLUMNS = ("Type", "Valeur", "Statut", "Machine", "Libellé", "Source")
@@ -134,7 +135,7 @@ class ActionDialog(QDialog):
         self.machine.setEditable(True)
         self.machine.addItem("")
         for label in machines:
-            self.machine.addItem(label)
+            add_data_item(self.machine, label)
         self.machine.setCurrentText(data.get("machine", ""))
         form.addRow("Machine / compte :", self.machine)
         self.reference = QLineEdit(data.get("reference", ""))
@@ -256,7 +257,7 @@ class IocDialog(QDialog):
         self.machine.setEditable(True)
         self.machine.addItem("")
         for name in machines:
-            self.machine.addItem(name)
+            add_data_item(self.machine, name)
         self.source = QLineEdit()
         self.source.setPlaceholderText("rapport, client, analyse…")
         for label, widget in (
@@ -694,6 +695,8 @@ class OperationsPanel(QWidget):
     def export_tracking(self):
         """The table as a file, for the client or for another tool."""
         import csv
+        import os
+        import tempfile
 
         from PySide6.QtWidgets import QFileDialog
 
@@ -705,13 +708,24 @@ class OperationsPanel(QWidget):
         if not path.casefold().endswith(".csv"):
             path += ".csv"
         all_cases = self.scope_all()
+        if not self.window.export_destination_is_safe(path, all_cases=all_cases):
+            return
         headers = (
             (["Case", "Client"] if all_cases else [])
             + list(ACTION_COLUMNS)
             + ["Machine", "Référence", "Échéance"]
         )
+        temporary = None
         try:
-            with open(path, "w", encoding="utf-8-sig", newline="") as stream:
+            with tempfile.NamedTemporaryFile(
+                "w",
+                dir=Path(path).parent,
+                encoding="utf-8-sig",
+                newline="",
+                suffix=".partial",
+                delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
                 writer = csv.writer(stream, delimiter=";")
                 writer.writerow(headers)
                 for identifier, name, item, client_name in self.action_rows:
@@ -732,9 +746,13 @@ class OperationsPanel(QWidget):
                         item.get("due") or "",
                     ]
                     writer.writerow(row)
+            os.replace(temporary, path)
         except OSError as exc:
             self.window.error(str(exc))
             return
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
         self.notice.setText("Suivi exporté : " + path)
 
     # ------------------------------------------------------------------- actions

@@ -67,6 +67,8 @@ def criteria(condition, headers, source_headers=None, originals=None):
         raise ValueError("Condition invalide")
     if condition.operator == "expression":
         return remap_expression(condition.value, source_headers or headers, headers)
+    if type(condition.column) is not int or not 0 <= condition.column < len(headers):
+        raise ValueError("Filtre sur un champ virtuel ou absent non exportable vers TLE")
     field = "[" + headers[condition.column].replace("]", "]]") + "]"
     value = quoted(condition.value)
     op = condition.operator
@@ -317,7 +319,21 @@ def build_tle_layout(headers, view, columns):
         else []
     )
     sort_map = {key.column: (i, key) for i, key in enumerate(sorts)}
-    groups = {key.column: key for key in view.group_sorts}
+    from fireblade.core.summaries import group_sort_terms
+
+    groups = {}
+    for index in view.groups:
+        if type(index) is not int or not 0 <= index < len(headers):
+            raise ValueError("Groupement sur un champ virtuel ou absent non exportable vers TLE")
+        keys = [
+            GroupSort(index, kind, summary, descending)
+            for kind, summary, descending in group_sort_terms(view, index)
+        ]
+        value_keys = [position for position, key in enumerate(keys) if key.kind == "value"]
+        # DevExpress encodes summary criteria before the final column-value sort.
+        if value_keys and value_keys != [len(keys) - 1]:
+            raise ValueError("Tri de groupe par valeur suivi d’un résumé non exportable vers TLE")
+        groups[index] = keys
     collection = prop(root, "Columns", count=len(columns))
     names = [
         view.tle_fields.get(str(i), {}).get("name", "col" + header)
@@ -339,9 +355,9 @@ def build_tle_layout(headers, view, columns):
         node = prop(collection, f"Item{ordinal}", container=True)
         group = view.groups.index(index) if index in view.groups else -1
         key = sort_map.get(index, (-1, None))[1]
-        group_key = groups.get(index)
+        group_key = next((key for key in groups.get(index, ()) if key.kind == "value"), None)
         descending = (
-            (group_key.descending if group_key else view.group_descending)
+            (group_key.descending if group_key else False)
             if group >= 0
             else key.descending
             if key
@@ -455,18 +471,16 @@ def build_tle_layout(headers, view, columns):
                 )
     state = []
     for index in view.groups:
-        group = groups.get(
-            index, GroupSort(index, view.group_order, view.group_summary, view.group_descending)
-        )
-        if group.kind in ("count", "summary"):
-            record = (
-                names[index]
-                + ","
-                + ("Descending" if group.descending else "Ascending")
-                + ",#"
-                + str(count_index if group.kind == "count" else group.summary)
-            )
-            state.append(str(len(record.encode("utf-16-le")) // 2) + ":" + record)
+        for group in groups[index]:
+            if group.kind in ("count", "summary"):
+                record = (
+                    names[index]
+                    + ","
+                    + ("Descending" if group.descending else "Ascending")
+                    + ",#"
+                    + str(count_index if group.kind == "count" else group.summary)
+                )
+                state.append(str(len(record.encode("utf-16-le")) // 2) + ":" + record)
     prop(root, "GroupSummarySortInfoState", "".join(state))
     rules = prop(root, "FormatRules", count=len(view.format_rules))
     for ordinal, rule in enumerate(view.format_rules, 1):

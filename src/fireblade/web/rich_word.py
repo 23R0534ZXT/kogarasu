@@ -205,6 +205,31 @@ def _number(value, default=1, maximum=63):
     )
 
 
+def _table_layout(node):
+    """Validate the logical grid before an editable report can lose cells."""
+    rows = node.xpath("./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr")
+    entries, width = [], 0
+    blocked_until = [0] * 63
+    for row_index, row in enumerate(rows):
+        column = 0
+        for cell in row.xpath("./th | ./td"):
+            raw_span = cell.get("colspan", "")
+            across = _number(raw_span, maximum=64)
+            down = min(_number(cell.get("rowspan"), maximum=len(rows)), len(rows) - row_index)
+            while column + across <= 63 and any(
+                blocked_until[c] > row_index for c in range(column, column + across)
+            ):
+                column += 1
+            if column + across > 63:
+                raise ValueError("Report tables support at most 63 columns, including spans.")
+            for c in range(column, column + across):
+                blocked_until[c] = row_index + down
+            entries.append((row_index, column, down, across, cell))
+            column += across
+        width = max(width, column)
+    return rows, entries, width
+
+
 class _Writer:
     def __init__(self, doc, model, headings, details, *, anonymous, writer_outline):
         self.doc = doc
@@ -362,65 +387,58 @@ class _Writer:
             numbering = self._writer_numbering(node)
             depth = 0
         for item in node.findall("li"):
-            direct = html.Element("li")
-            direct.text = item.text
-            nested = []
+            marker = f"{counter}." if node.tag == "ol" else "•"
+            item_css = _css(item, css)
+            first = True
+            pending = html.Element("p")
+            pending.text = item.text
+
+            def paragraph(block, styles, marker=marker):
+                nonlocal first
+                rendered = self._paragraph(
+                    container,
+                    block,
+                    styles,
+                    number=marker if first and not numbering else None,
+                    depth=depth,
+                )
+                if first and numbering:
+                    properties = rendered._p.get_or_add_pPr().get_or_add_numPr()
+                    properties.get_or_add_ilvl().val = depth
+                    properties.get_or_add_numId().val = numbering[0]
+                elif not first:
+                    rendered.paragraph_format.left_indent = Mm(6 * (depth + 1))
+                    rendered.paragraph_format.first_line_indent = Mm(0)
+                first = False
+
+            def flush(*, force=False, item_css=item_css):
+                nonlocal pending
+                if force or len(pending) or (pending.text and pending.text.strip()):
+                    paragraph(pending, item_css)
+                pending = html.Element("p")
+
             for child in item:
                 if child.tag in ("ol", "ul"):
-                    nested.append(child)
-                    if child.tail:
-                        if len(direct):
-                            direct[-1].tail = (direct[-1].tail or "") + child.tail
-                        else:
-                            direct.text = (direct.text or "") + child.tail
+                    flush(force=first)
+                    self._list(container, child, _css(child, item_css), depth + 1, numbering)
+                elif child.tag in _BLOCK:
+                    flush()
+                    if child.tag == "table":
+                        if first:
+                            flush(force=True)
+                        self._table(container, child, _css(child, item_css))
+                    else:
+                        paragraph(child, _css(child, item_css))
                 else:
-                    direct.append(deepcopy(child))
-            marker = f"{counter}." if node.tag == "ol" else "•"
-            paragraph = self._paragraph(
-                container,
-                direct,
-                _css(item, css),
-                number=None if numbering else marker,
-                depth=depth,
-            )
-            if numbering:
-                properties = paragraph._p.get_or_add_pPr().get_or_add_numPr()
-                properties.get_or_add_ilvl().val = depth
-                properties.get_or_add_numId().val = numbering[0]
-            for child in nested:
-                self._list(container, child, _css(child, css), depth + 1, numbering)
+                    pending.append(deepcopy(child))
+                    continue
+                pending.text = child.tail
+            flush(force=first)
             counter += 1
 
     def _table(self, container, node, css):
-        rows = node.xpath("./tr | ./thead/tr | ./tbody/tr | ./tfoot/tr")
-        if not rows:
-            return
-        entries = []
-        width = 0
-        occupied = set()
-        values = []
-        for row_index, row in enumerate(rows):
-            column = 0
-            row_values = []
-            row_css = _css(row, css)
-            for cell in row.xpath("./th | ./td"):
-                across = _number(cell.get("colspan"))
-                down = min(_number(cell.get("rowspan"), maximum=len(rows)), len(rows) - row_index)
-                while any((row_index, c) in occupied for c in range(column, column + across)):
-                    column += 1
-                if column >= 63:
-                    break
-                across = min(across, 63 - column)
-                occupied.update(
-                    (r, c)
-                    for r in range(row_index, row_index + down)
-                    for c in range(column, column + across)
-                )
-                entries.append((row_index, column, down, across, cell, _css(cell, row_css)))
-                row_values.append(cell.text_content())
-                column += across
-            width = max(width, column)
-            values.append(row_values)
+        rows, entries, width = _table_layout(node)
+        values = [[cell.text_content() for cell in row.xpath("./th | ./td")] for row in rows]
         if not width:
             return
         if (caption := node.find("caption")) is not None:
@@ -436,7 +454,8 @@ class _Writer:
         apply_column_widths(table, [_css(cell, {}).get("width") for cell in header_cells], sample)
         positions = [list(row.cells) for row in table.rows]
         cells = []
-        for row, col, down, across, node, styles in entries:
+        for row, col, down, across, node in entries:
+            styles = _css(node, _css(rows[row], css))
             cell = positions[row][col]
             if down > 1 or across > 1:
                 cell = cell.merge(positions[row + down - 1][col + across - 1])

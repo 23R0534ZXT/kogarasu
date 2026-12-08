@@ -3,9 +3,10 @@ import type {CSSProperties, ReactNode} from 'react';
 import {AbsoluteFill, Easing, Img, interpolate, Sequence, Series, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import chapters from './product-film.json';
 import focusData from './product-focus.json';
+import animation from './product-animation.json';
 
 export const productSeconds = chapters.reduce((n, c) => n + c.shots.reduce((s, v) => s + v.seconds, 0), 0);
-export const productFps = 24;
+export const productFps = animation.fps;
 type Shot = {id:string;kind:string;seconds:number;title:string;caption:string;file?:string;after?:string;motion?:string;motionSeconds?:number;motionStart?:number;eyebrow?:string;detail?:string};
 type Rectangle = {left:number; top:number; width:number; height:number};
 const focuses: Record<string, Rectangle> = focusData;
@@ -54,9 +55,9 @@ function SplitScene({chapter,title,caption,eyebrow,detail,index,total,children}:
 }
 function ProductWindow({shot}:{shot:Shot}) {
   const f=useCurrentFrame(),{fps}=useVideoConfig();
-  const motionFrom=Math.round((shot.motionStart??3)*fps);
-  const motionDuration=Math.round((shot.motionSeconds??2.25)*fps);
-  const cut=shot.motion?motionFrom+motionDuration:Math.ceil(shot.seconds*fps*.48);
+  const motionFrom=Math.round((shot.motionStart??animation.motionStart)*fps);
+  const motionDuration=Math.round((shot.motionSeconds??animation.motionSeconds)*fps);
+  const cut=shot.motion?motionFrom+motionDuration:Math.ceil(shot.seconds*fps*animation.stillCutFraction);
   const following=Boolean(shot.after&&f>=cut);
   const playing=Boolean(shot.motion&&f>=motionFrom&&f<cut);
   const rect=focuses[shot.id];
@@ -73,8 +74,8 @@ function InterfaceScene({shot,chapter,index,total}:{shot:Shot;chapter:string;ind
 }
 function OrbitArt({poster=false}:{poster?:boolean}){
   const f=useCurrentFrame(),{fps}=useVideoConfig();
-  const reveal=poster?1:interpolate(f,[0,2.1*fps],[0,1],easing);
-  const scale=poster?1:interpolate(f,[0,2.5*fps],[.94,1.045],clamp);
+  const reveal=poster?1:interpolate(f,[0,animation.orbitRevealSeconds*fps],[0,1],easing);
+  const scale=poster?1:interpolate(f,[0,animation.orbitScaleSeconds*fps],[.94,1.045],clamp);
   const points=[[143,115],[280,182],[482,105],[665,209],[690,420],[520,635],[281,720],[113,520],[370,383]];
   return <div style={{position:'absolute',right:105,top:90,width:770,height:820,opacity:reveal,scale}}>
     <svg viewBox="0 0 770 820" style={{position:'absolute',inset:0,width:'100%',height:'100%'}}>
@@ -89,7 +90,7 @@ function OrbitArt({poster=false}:{poster?:boolean}){
   </div>;
 }
 function Opening(){
-  const f=useCurrentFrame(),{fps}=useVideoConfig(); const t=interpolate(f,[.22*fps,1.1*fps],[0,1],easing);
+  const f=useCurrentFrame(),{fps}=useVideoConfig(); const t=interpolate(f,[animation.openingTextStart*fps,animation.openingTextEnd*fps],[0,1],easing);
   return <Surface><OrbitArt/>
     <div style={{position:'absolute',left:112,top:110,right:110,display:'flex',justifyContent:'space-between',alignItems:'center'}}><div style={{...mono,fontSize:19,color:C.gold}}>OPEN SOURCE &nbsp; / &nbsp; LOCAL-FIRST</div><div style={{...mono,fontSize:19,color:C.gold}}>HOST 0.16.3</div></div>
     <div style={{position:'absolute',left:110,top:258,width:1060,opacity:t,translate:`0 ${(1-t)*38}px`}}>
@@ -104,17 +105,17 @@ function Opening(){
 }
 function Montage({shot,chapter,index,total}:{shot:Shot;chapter:string;index:number;total:number}){
   const f=useCurrentFrame(),{fps}=useVideoConfig();
-  const cards=[{file:'checklist-review-queue.webp',label:'01 / Review evidence'},{file:'my-graphs-network-dark.webp',label:'02 / Connect observations'},{file:'report-studio.webp',label:'03 / Prepare the report'}];
+  const cards=animation.montageCards;
   const card=cards[Math.min(cards.length-1,Math.floor(f/(shot.seconds*fps/cards.length)))];
   return <SplitScene chapter={chapter} title={shot.title} caption={shot.caption} eyebrow="One workspace" detail={card.label} index={index} total={total}>
     <Img src={asset(card.file)} style={fullFrame}/>
   </SplitScene>;
 }
 function ReportFlow(){
-  const f=useCurrentFrame(),{fps}=useVideoConfig(); const items=[['01','Prepare','Reviewed case scope'],['02','Edit','Write the assessment'],['03','Review','Check the client copy'],['04','Deliver','Export the saved revision']];
+  const f=useCurrentFrame(),{fps}=useVideoConfig(); const items=animation.reportItems;
   return <Surface><div style={{position:'absolute',left:85,top:58,right:85,display:'flex',justifyContent:'space-between'}}><Brand size={46}/><div style={{...mono,fontSize:17,color:C.gold}}>REPORT STUDIO / BUILT INTO KOGARASU</div></div>
     <div style={{position:'absolute',left:86,top:150,right:86,...heading,fontSize:90}}>A clear narrative<span style={{color:C.red}}>.</span></div>
-    <div style={{position:'absolute',left:86,top:315,right:86,display:'flex',gap:19}}>{items.map((item,i)=>{const a=interpolate(f,[i*.35*fps,(i*.35+.5)*fps],[0,1],easing);return <div key={item[0]} style={{flex:1,height:248,borderTop:'3px solid #f16b4b',background:'#f3e9d609',borderLeft:'1px solid #deaa7744',padding:25,opacity:a,translate:`0 ${(1-a)*28}px`}}><div style={{...mono,fontSize:24,color:C.red}}>{item[0]}</div><div style={{...heading,fontSize:54,margin:'26px 0 12px'}}>{item[1]}</div><div style={{fontSize:26,color:C.gold}}>{item[2]}</div></div>})}</div>
+    <div style={{position:'absolute',left:86,top:315,right:86,display:'flex',gap:19}}>{items.map((item,i)=>{const a=interpolate(f,[i*animation.reportStaggerSeconds*fps,(i*animation.reportStaggerSeconds+animation.reportFadeSeconds)*fps],[0,1],easing);return <div key={item[0]} style={{flex:1,height:248,borderTop:'3px solid #f16b4b',background:'#f3e9d609',borderLeft:'1px solid #deaa7744',padding:25,opacity:a,translate:`0 ${(1-a)*28}px`}}><div style={{...mono,fontSize:24,color:C.red}}>{item[0]}</div><div style={{...heading,fontSize:54,margin:'26px 0 12px'}}>{item[1]}</div><div style={{fontSize:26,color:C.gold}}>{item[2]}</div></div>})}</div>
     <div style={{position:'absolute',left:86,top:640,right:86,display:'grid',gridTemplateColumns:'1fr 1fr',gap:40,borderTop:'1px solid #deaa7740',paddingTop:36}}><div><div style={{...mono,fontSize:17,color:C.red}}>IN THE CLIENT REPORT</div><div style={{fontSize:37,fontWeight:600,lineHeight:1.28,marginTop:20}}>Confirmed observations.<br/>Recorded assessment.<br/>Impact and next steps.</div></div><div><div style={{...mono,fontSize:17,color:C.red}}>IN THE TECHNICAL CASE</div><div style={{fontSize:37,fontWeight:600,lineHeight:1.28,marginTop:20}}>Raw detector output.<br/>Unresolved leads.<br/>False positives.</div></div></div>
     <div style={{position:'absolute',left:86,bottom:50,...mono,fontSize:18,color:C.gold}}>A report reflects the analyst's evidence-based judgment.</div>
   </Surface>;
@@ -125,7 +126,7 @@ function FutureRoadmap({shot,chapter,index,total}:{shot:Shot;chapter:string;inde
   </SplitScene>;
 }
 function Closing(){
-  const f=useCurrentFrame(),{fps}=useVideoConfig(); const a=interpolate(f,[0,.85*fps],[0,1],easing);
+  const f=useCurrentFrame(),{fps}=useVideoConfig(); const a=interpolate(f,[0,animation.closingTextEnd*fps],[0,1],easing);
   return <Surface><OrbitArt/><div style={{position:'absolute',left:114,top:144,width:990,opacity:a,translate:`0 ${(1-a)*26}px`}}><Brand size={62}/><div style={{...heading,fontSize:164,margin:'80px 0 30px'}}>Follow<br/>the evidence<span style={{color:C.red}}>.</span></div><div style={{fontSize:35,color:C.gold,maxWidth:800,lineHeight:1.45}}>An open-source workspace for analysts.<br/>Built for evidence, context and clarity.</div><div style={{background:C.red,color:C.ink,fontSize:27,fontWeight:600,display:'inline-block',padding:'17px 32px',marginTop:38}}>Explore Kogarasu Host 0.16.3</div></div><div style={{position:'absolute',left:114,right:114,bottom:79,borderTop:'1px solid #deaa7755',paddingTop:27,display:'flex',justifyContent:'space-between',fontSize:26,color:C.paper}}><span>github.com/23R0534ZXT/kogarasu</span><span>23r0534zxt.github.io/kogarasu/</span></div></Surface>;
 }
 export function ProductFilm(){ const {fps}=useVideoConfig(); const shots=chapters.flatMap(ch=>ch.shots.map(shot=>({shot,chapter:ch.title})));return <AbsoluteFill><Audio src={asset('product-score.mp3')} premountFor={fps} volume={1}/><Series>{shots.map(({shot,chapter},i)=><Series.Sequence key={shot.id} durationInFrames={shot.seconds*fps} name={`${chapter} / ${shot.title}`} premountFor={fps}>{shot.kind==='intro'?<Opening/>:shot.kind==='montage'?<Montage shot={shot} chapter={chapter} index={i} total={shots.length}/>:shot.kind==='report-flow'?<ReportFlow/>:shot.kind==='roadmap'?<FutureRoadmap shot={shot} chapter={chapter} index={i} total={shots.length}/>:shot.kind==='outro'?<Closing/>:<InterfaceScene shot={shot} chapter={chapter} index={i} total={shots.length}/>}</Series.Sequence>)}</Series></AbsoluteFill>}

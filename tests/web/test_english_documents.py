@@ -209,7 +209,7 @@ def test_evidence_inside_a_document_is_never_translated():
     assert "<code>Périmètre</code>" in translated
 
 
-def test_a_json_answer_is_translated_value_by_value_and_keys_stay():
+def test_a_json_answer_translates_diagnostic_roles_and_preserves_other_values():
     answer = {
         "stage": "Collecte",
         "reason": "Aucun inventaire de collecte",
@@ -218,7 +218,7 @@ def test_a_json_answer_is_translated_value_by_value_and_keys_stay():
     translated = english.data(answer)
     assert list(translated) == ["stage", "reason", "items"]
     assert translated["reason"] == "No collection inventory"
-    assert translated["items"] == ["Coverage check", 3]
+    assert translated["items"] == ["Contrôle de couverture", 3]
 
 
 def test_the_disk_errors_a_job_reports_are_in_english():

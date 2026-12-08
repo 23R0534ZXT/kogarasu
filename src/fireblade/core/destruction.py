@@ -183,15 +183,8 @@ def _tick(progress, base, span, path=None):
     return lambda done: progress(base + done, span, path)
 
 
-def destroy(
-    entries, method, *, operator="", witness="", reason="", progress=None, cancel=lambda: False
-):
-    """Remove planned files using the chosen method and return the certificate record.
-
-    Cancellation is honoured between files only: once a file's first pass has begun,
-    its whole scheme runs, so no file is left in a state whose remaining passes are
-    unknown. A failure on one file does not stop the others; it is recorded.
-    """
+def operation_record(entries, method, *, operator="", witness="", reason=""):
+    """Validate the certificate fields and describe the plan without changing files."""
     if method != QUICK and method not in METHODS:
         raise ValueError("Unknown destruction method")
     for field_name, value in (("operator", operator), ("witness", witness)):
@@ -201,8 +194,7 @@ def destroy(
         raise ValueError("reason must be text of at most 4000 characters")
     quick = method == QUICK
     scheme = () if quick else METHODS[method]["passes"]
-    total = len(entries) if quick else sum(entry["size"] for entry in entries) * (len(scheme) + 1)
-    record = dict(
+    return dict(
         id=uuid.uuid4().hex,
         method=method,
         label=QUICK_LABEL if quick else METHODS[method]["label"],
@@ -218,6 +210,29 @@ def destroy(
         limitations=QUICK_LIMITATIONS if quick else LIMITATIONS,
         attachments=[],
     )
+
+
+def destroy(
+    entries,
+    method,
+    *,
+    operator="",
+    witness="",
+    reason="",
+    progress=None,
+    cancel=lambda: False,
+    on_result=None,
+):
+    """Remove planned files using the chosen method and return the certificate record.
+
+    Cancellation is honoured between files only: once a file's first pass has begun,
+    its whole scheme runs, so no file is left in a state whose remaining passes are
+    unknown. A failure on one file does not stop the others; it is recorded.
+    """
+    record = operation_record(entries, method, operator=operator, witness=witness, reason=reason)
+    quick = method == QUICK
+    scheme = () if quick else METHODS[method]["passes"]
+    total = len(entries) if quick else sum(entry["size"] for entry in entries) * (len(scheme) + 1)
     base = 0
     span = total or 1
     for entry in entries:
@@ -236,6 +251,8 @@ def destroy(
                     finished=stamp(),
                 )
             )
+            if on_result is not None:
+                on_result(record["files"][-1])
             continue
         item = dict(
             entry,
@@ -294,12 +311,16 @@ def destroy(
         except OSError as exc:
             item.update(state="failed", error=str(exc))
         base += work
-        if progress:
-            progress(base, span, entry["path"])
         item["finished"] = stamp()
         if item["state"] == "failed":
             record["status"] = "partial"
         record["files"].append(item)
+        # An optional receipt sink durably records an outcome before callbacks
+        # or a subsequent file action can fail. A refused receipt aborts the run.
+        if on_result is not None:
+            on_result(item)
+        if progress:
+            progress(base, span, entry["path"])
     record["finished"] = stamp()
     return record
 

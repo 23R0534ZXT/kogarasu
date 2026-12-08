@@ -561,7 +561,7 @@ class GridModel(QAbstractItemModel):
             return (
                 translate("Ligne / groupe")
                 if section == 0
-                else translate(self.headers[section - 1])
+                else self.headers[section - 1]
                 if 0 < section <= len(self.headers)
                 else None
             )

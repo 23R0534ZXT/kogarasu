@@ -64,8 +64,8 @@
     </div>
 
     <div class="menu" data-for="exporter">
-      <div class="item" data-act="export-csv">Export…<span class="key">Ctrl+Shift+E</span></div>
-      <div class="item" data-act="export-xlsx">Export as Excel (.xlsx)…</div>
+      <div class="item" data-act="export-csv" title="Raw CSV keeps source text. Import all columns as text in spreadsheet software.">Export raw CSV…<span class="key">Ctrl+Shift+E</span></div>
+      <div class="item" data-act="export-xlsx" title="Grid evidence values are written as text cells.">Export as Excel (.xlsx)…</div>
       <div class="item" data-act="export-groups">Export the group counts…</div>
       <div class="item" data-act="export-annotations">Export bookmarks and their notes…</div>
       <div class="item" data-act="session-save">Save the session…</div>
@@ -266,6 +266,7 @@
         <div class="groupbar" id="groupbar">
           <div class="hint" id="group-label">Drag headers to reorder, group here, or hide at the top</div>
           <div class="chips" id="group-chips"></div>
+          <span class="chip" id="finding-scope-indicator" hidden title="This grid contains an exact source-bound finding membership filter. Use Clear the filters to return to every row.">Finding membership filter</span>
           <div class="hint group-trail" id="group-path" aria-live="polite"></div>
           <button class="btn" id="grid-group-back" hidden>← Parent group</button>
           <div class="grow"></div>
@@ -596,8 +597,8 @@
         <div class="gridwrap" style="flex:1" id="finding-table">
           <div class="gridbody">
             <table>
-              <colgroup><col style="width:170px"><col style="width:80px"><col style="width:26%"><col style="width:120px"><col style="width:60px"><col style="width:100px"><col><col style="width:236px"></colgroup>
-              <thead><tr><th>Time</th><th>Level</th><th>Rule</th><th>Host</th><th>Count</th><th>Event IDs</th><th>MITRE</th><th></th></tr></thead>
+              <colgroup><col style="width:170px"><col style="width:80px"><col style="width:26%"><col style="width:120px"><col style="width:60px"><col style="width:100px"><col><col style="width:100px"><col style="width:236px"></colgroup>
+              <thead><tr><th>Time</th><th>Level</th><th>Rule</th><th>Host</th><th>Count</th><th>Event IDs</th><th>MITRE</th><th>Channel</th><th></th></tr></thead>
               <tbody id="hayabusa-rows"></tbody>
             </table>
           </div>
@@ -1129,6 +1130,7 @@
   <output id="command-result" hidden></output>
   <div class="statusbar">
     <span id="status" role="status" aria-atomic="true">Ready</span>
+    <button class="btn" id="background-jobs" hidden>Jobs (0)</button>
     <div class="right"><span id="version">Kogarasu</span><span id="caseroot"></span></div>
   </div>
 </div>
@@ -1370,9 +1372,8 @@
         <div id="import-capacity-info" class="note" role="status"></div>
         <div id="import-space" class="note import-space" role="status" hidden></div>
       </div>
-      <div class="row" id="preview-sheet-row" style="display:none">
-        <label for="preview-sheet">Sheet</label>
-        <select class="select" id="preview-sheet"></select>
+      <div id="preview-sheet-row" style="display:none">
+        <div id="preview-sheets"></div>
         <span class="note" style="max-width:none">XLSX: formulas read as text. XLS: the remembered results. Styles and macros are not imported.</span>
       </div>
       <div class="note" id="preview-note"></div>
@@ -1625,6 +1626,7 @@
   <div class="dialog" style="--dialog-width:600px">
     <h3 id="import-progress-title">Importing</h3>
     <div class="body">
+      <p class="note" id="import-progress-case"></p>
       <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100">
         <div class="bar" id="import-progress-bar"></div>
       </div>
@@ -1636,7 +1638,16 @@
     </div>
     <div class="foot">
       <button class="btn" id="import-progress-stop">Stop</button>
+      <button class="btn" data-act="settings-close">Keep running in background</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="jobs-modal">
+  <div class="dialog" style="--dialog-width:560px">
+    <h3>Background jobs</h3>
+    <div class="body columns-list" id="background-job-list"></div>
+    <div class="foot"><button class="btn" data-act="settings-close">Close</button></div>
   </div>
 </div>
 
@@ -1748,7 +1759,8 @@
       <select class="select" id="shortcut-command"></select>
       <label for="shortcut-keys">Key combination</label>
       <input class="search" id="shortcut-keys" readonly placeholder="Press Ctrl or Alt with a letter or number">
-      <span class="note">On macOS, Command also works as Ctrl. Shortcuts are saved in this browser.</span>
+      <span class="note">On macOS, Command also works as Ctrl. Shortcuts are saved in this browser.
+        In a grouped analysis grid, Ctrl+K collapses groups and Ctrl+M expands groups. Outside the grid, Ctrl+K opens the command palette by default. Grid copy applies only while working in the grid.</span>
       <div id="shortcut-feedback" role="status" aria-live="polite"></div>
     </div>
     <div class="foot">
@@ -2461,6 +2473,7 @@
       <div class="foot">
         <button type="submit" class="btn" id="artifact-review-save">Save review</button>
         <button type="submit" class="btn" id="artifact-review-next">Save and next</button>
+        <button type="button" class="btn" id="artifact-review-reopen" hidden>Reopen saved review</button>
         <button type="button" class="btn" data-act="settings-close">Cancel</button>
       </div>
     </form>
@@ -2496,8 +2509,8 @@
       </div>
       <div class="row"><label for="ae-person">Person</label><input id="ae-person" placeholder="Who does it">
         <label for="ae-machine">Machine</label><input id="ae-machine" placeholder="Optional"></div>
-      <div class="row"><label for="ae-date">Date</label><input type="date" id="ae-date">
-        <label for="ae-due">Due</label><input type="date" id="ae-due">
+      <div class="row"><label for="ae-date">Date</label><input id="ae-date" placeholder="YYYY-MM-DD or ISO timestamp">
+        <label for="ae-due">Due</label><input id="ae-due" placeholder="YYYY-MM-DD or ISO timestamp">
         <label for="ae-reference">Reference</label><input id="ae-reference" placeholder="Ticket, mail…"></div>
       <div class="row"><label for="ae-detail">Details</label><textarea id="ae-detail" rows="4" style="flex:1"></textarea></div>
     </div>

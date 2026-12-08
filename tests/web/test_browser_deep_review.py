@@ -300,12 +300,27 @@ def test_timeline_correlation_button_and_report_selection_chart(timeline):  # no
     page.click('[data-tab="analyses"]')
     from _audit import select
 
+    expected_rows = page.eval_on_selector_all(
+        "#body tr[data-row]", "rows => rows.slice(0, 2).map(row => Number(row.dataset.row))"
+    )
+    expected_source = page.evaluate(
+        "({ index: state.analysis, recorded_path: currentAnalysis().recorded_path })"
+    )
     select(page, 0, 1)
     command(page, "report")
     page.select_option("#report-bookmarks", "false")
     page.check("#report-selection")
     page.check("#report-timeline")
-    page.click('[data-act="report-build"]')
+    with page.expect_request(
+        lambda request: request.url.endswith("/tasks")
+        and request.method == "POST"
+        and request.post_data_json["kind"] == "report"
+    ) as started:
+        page.click('[data-act="report-build"]')
+    assert started.value.post_data_json["params"]["selected"] == {
+        **expected_source,
+        "row_ids": expected_rows,
+    }
     page.wait_for_selector("#report-result a", timeout=60000)
     assert "2 finding(s)" in page.inner_text("#report-result")
     html = page.request.get(

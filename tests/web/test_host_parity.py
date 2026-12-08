@@ -27,13 +27,13 @@ def _test_names() -> set[str]:
     for path in TESTS.rglob("test_*.py"):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError:  # a half-written file is not this test's business
-            continue
-        for node in ast.walk(tree):
+        except SyntaxError as error:
+            raise AssertionError(f"Could not inventory tests in {path}") from error
+        for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
                 "test_"
             ):
-                names.add(node.name)
+                names.add(f"{path.relative_to(ROOT).as_posix()}::{node.name}")
     return names
 
 
@@ -48,7 +48,7 @@ def _labels_from_sources() -> dict[str, list[str]]:
         import parity_inventory
     finally:
         sys.path.pop(0)
-    return parity_inventory.collect(sorted(ui.glob("*.py")))
+    return parity_inventory.collect(sorted(ui.rglob("*.py")))
 
 
 def test_every_label_of_the_desktop_is_accounted_for():
@@ -68,6 +68,10 @@ def test_a_covered_command_names_a_test_that_exists():
         assert entry["where"].strip(), f"{entry['label']} claims coverage with no surface"
         assert entry["test"] in names, (
             f"{entry['label']} names a test that does not exist: {entry['test']}"
+        )
+        assert entry["evidence"] in ("browser", "backend")
+        assert "test_web_client.py::" not in entry["test"], (
+            "Source presence is not behavioral coverage"
         )
 
 

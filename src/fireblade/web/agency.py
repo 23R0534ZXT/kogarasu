@@ -34,6 +34,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 
 from fireblade.core.case_destruction import case_output_path, destroy_case, outside_entries
 from fireblade.core.destruction_certificate import verified_attachments
@@ -61,6 +62,7 @@ HOP_BY_HOP = {
     "upgrade",
     "content-length",
 }
+ACTIVE_STATES = {"running", "paused", "restarting"}
 
 
 class DockerError(RuntimeError):
@@ -263,6 +265,15 @@ class CaseContainer:
                 time.sleep(0.3)
         raise DockerError(f"case {self.identifier[:8]}: no answer on /health after {timeout:.0f}s")
 
+    def busy(self) -> bool:
+        """An idle report must be explicit. Unavailable/older services are not evictable."""
+        try:
+            with httpx.Client(timeout=2.0, trust_env=False) as client:
+                answer = client.get(f"{self.url}/health")
+                return answer.status_code != 200 or answer.json().get("busy") is not False
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return True
+
 
 def tagged(docker) -> list:
     """Every container that carries a case label, as (identifier, name)."""
@@ -399,8 +410,50 @@ class Volumes:
         return {"root": str(self.root), "cases": found, "errors": errors}
 
     def remove(self, identifier: str) -> None:
-        """The volume goes once its case is gone — the certificate lived outside it."""
-        shutil.rmtree(self.folder(identifier), ignore_errors=True)
+        """Finalize an already emptied volume; never erase unrecorded residual files."""
+        volume = self.folder(identifier).absolute()
+        if not volume.exists() and not volume.is_symlink():
+            return
+        if volume.resolve() != volume or not volume.is_dir():
+            raise VolumeIsolationError("The case volume is not a physical directory.")
+        directories = []
+
+        def failed(error):
+            raise error
+
+        # Validate the whole tree before removing any directory. rmdir, unlike
+        # recursive deletion, also refuses a new file appearing after validation.
+        for current, children, files in os.walk(volume, followlinks=False, onerror=failed):
+            root = Path(current)
+            if (
+                root.resolve() != root
+                or files
+                or any((root / child).resolve() != root / child for child in children)
+            ):
+                raise VolumeIsolationError(
+                    "The case volume still contains residual files or links."
+                )
+            directories.append(root)
+        for directory in sorted(directories, key=lambda path: len(path.parts), reverse=True):
+            directory.rmdir()
+        if volume.exists():
+            raise OSError("The case volume still exists after final cleanup.")
+
+
+class _CaseLease:
+    """A proxy reservation that remains active until its response stream closes."""
+
+    def __init__(self, agency, identifier, case):
+        self.agency, self.identifier, self.case = agency, identifier, case
+        self.released = False
+
+    def release(self):
+        with self.agency.lock:
+            if not self.released:
+                self.released = True
+                self.agency.active[self.identifier] -= 1
+                if not self.agency.active[self.identifier]:
+                    del self.agency.active[self.identifier]
 
 
 class Agency:
@@ -436,8 +489,10 @@ class Agency:
         self.network = network
         self.max_open = max(1, int(max_open))
         self.opened = collections.OrderedDict()
-        self.lock = threading.Lock()
-        self.waiting = {}
+        self.lock = threading.RLock()
+        self.active = collections.Counter()
+        self.erasing = set()
+        self.lifecycle_error = ""
 
     # -- one case, one container ------------------------------------------
 
@@ -509,63 +564,139 @@ class Agency:
 
     def open(self, identifier: str) -> CaseContainer:
         """The case's container, running and answering; created the first time it is needed."""
-        if not self.volumes.has(identifier):
-            raise KeyError(identifier)
         with self.lock:
-            gate = self.waiting.setdefault(identifier, threading.Lock())
-        with gate:
+            if identifier in self.erasing:
+                raise DockerError("This case has a running erasure.")
+            if not self.volumes.has(identifier):
+                raise KeyError(identifier)
             self._require_single_case(identifier, "Opening")
+            self._running_locked()
             case = self.container(identifier)
             instance = case.inspect_owned(case.name)
             if instance and not case.follows(instance.image):
                 # An upgrade stops the service cleanly and retains the library.
-                self.docker.run("stop", instance.identifier)
-                self.docker.run("rm", instance.identifier)
+                if instance.state in ACTIVE_STATES:
+                    if not self._idle(case, instance):
+                        raise DockerError("The case is busy; its image cannot be updated yet.")
+                    case.stop()
+                case.remove()
+                self.opened.pop(identifier, None)
                 case = self.container(identifier)
                 instance = None
-            if not instance:
-                case.create()
-            elif instance.state != "running":
-                self.docker.run("start", instance.identifier)
+            if instance is None or instance.state != "running":
+                if instance and instance.state in ACTIVE_STATES:
+                    raise DockerError("The existing case container is not ready.")
+                # Evict before starting, so a failed stop cannot temporarily
+                # (or permanently) exceed the real limit.
+                self._evict_locked(keep=identifier, limit=self.max_open - 1)
+                if len(self.opened) >= self.max_open:
+                    raise DockerError(
+                        self.lifecycle_error or "No idle case container can be stopped."
+                    )
+                if instance is None:
+                    case.create()
+                else:
+                    self.docker.run("start", instance.identifier)
+            self.opened.pop(identifier, None)
+            self.opened[identifier] = time.monotonic()
             case.wait_healthy()
-            with self.lock:
-                self.opened[identifier] = self.opened.pop(identifier, time.monotonic())
-        self.evict(keep=identifier)
-        return case
+            return case
+
+    def acquire(self, identifier):
+        with self.lock:
+            case = self.open(identifier)
+            self.active[identifier] += 1
+            return _CaseLease(self, identifier, case)
+
+    def _running_locked(self):
+        running = {}
+        for case, instance in self.managed_containers():
+            if instance.state not in ACTIVE_STATES:
+                continue
+            if case.identifier in running:
+                raise DockerError(
+                    "Several running containers claim one case. Reconcile before opening another case."
+                )
+            running[case.identifier] = (case, instance)
+        for identifier in list(self.opened):
+            if identifier not in running:
+                self.opened.pop(identifier)
+        for identifier in running:
+            self.opened.setdefault(identifier, time.monotonic())
+        return running
+
+    def _idle(self, case, instance):
+        return (
+            case.identifier not in self.erasing
+            and not self.active.get(case.identifier)
+            and instance.state == "running"
+            and not case.busy()
+        )
+
+    def _evict_locked(self, *, keep="", limit=None):
+        running = self._running_locked()
+        limit = self.max_open if limit is None else limit
+        victims, failures = [], []
+        for identifier in list(self.opened):
+            if len(self.opened) <= limit:
+                break
+            if identifier == keep:
+                continue
+            case, instance = running[identifier]
+            if not self._idle(case, instance):
+                continue
+            try:
+                case.stop()
+                after = case.inspect_owned(case.name)
+                if after and after.state in ACTIVE_STATES:
+                    raise DockerError("The case container did not stop.")
+            except (DockerError, ValueError) as exc:
+                failures.append(str(exc))
+                continue
+            self.opened.pop(identifier, None)
+            victims.append(identifier)
+        self.lifecycle_error = ""
+        if len(self.opened) > limit:
+            self.lifecycle_error = (
+                "No idle case container can be stopped safely; finish running work first."
+            )
+            if failures:
+                self.lifecycle_error += " " + "; ".join(failures)
+        return victims
 
     def evict(self, keep: str = "") -> list:
         """Keep at most ``max_open`` containers running; the oldest unused goes first."""
-        victims = []
         with self.lock:
-            while len(self.opened) > self.max_open:
-                oldest = next(iter(self.opened))
-                if oldest == keep and len(self.opened) == 1:
-                    break
-                self.opened.pop(oldest, None)
-                victims.append(oldest)
-        for identifier in victims:
-            try:
-                self.container(identifier).stop()
-            except (DockerError, ValueError):
-                continue
-        return victims
+            return self._evict_locked(keep=keep)
 
     def reconcile(self) -> list:
         """A container whose case is gone is removed; a folder without a case is reported."""
-        removed = []
-        for case, instance in self.managed_containers():
-            identifier = case.identifier
-            if self.volumes.has(identifier) and case.follows(instance.image):
-                continue
-            try:
-                self.docker.run("rm", "-f", instance.identifier)
-                removed.append(identifier)
-            except DockerError:
-                continue
         with self.lock:
-            for identifier in removed:
-                self.opened.pop(identifier, None)
-        return removed
+            removed, warnings = [], []
+            for case, instance in self.managed_containers():
+                identifier = case.identifier
+                if self.volumes.has(identifier) and case.follows(instance.image):
+                    continue
+                if (
+                    identifier in self.erasing
+                    or self.active.get(identifier)
+                    or (instance.state in ACTIVE_STATES and not self._idle(case, instance))
+                ):
+                    warnings.append(
+                        f"Case {identifier[:8]} is busy or not confirmed idle; its container was retained."
+                    )
+                    continue
+                try:
+                    if instance.state in ACTIVE_STATES:
+                        case.stop()
+                    case.remove()
+                    removed.append(identifier)
+                except DockerError as exc:
+                    warnings.append(str(exc))
+            self._evict_locked()
+            if warnings:
+                self.lifecycle_error = " ".join(filter(None, (self.lifecycle_error, *warnings)))
+            return removed
 
     def destroy(self, identifier: str, payload: dict | None = None, *, on_progress=None) -> dict:
         """Stop the container, wipe the volume, keep the certificate.
@@ -573,6 +704,19 @@ class Agency:
         The client's own destroy button lands here through the prefix: one destruction
         path, so a volume cannot outlive its case by accident.
         """
+        with self.lock:
+            if not CASE_ID.fullmatch(identifier or "") or not self.volumes.has(identifier):
+                raise KeyError(identifier)
+            if identifier in self.erasing or self.active.get(identifier):
+                raise DockerError("This case is busy. Finish its active requests first.")
+            self.erasing.add(identifier)
+        try:
+            return self._destroy_reserved(identifier, payload, on_progress=on_progress)
+        finally:
+            with self.lock:
+                self.erasing.discard(identifier)
+
+    def _destroy_reserved(self, identifier, payload, *, on_progress):
         payload = payload or {}
         # The certificate folder is the driver's own: it is mounted from the host, and a
         # path typed in a case would point inside the driver container, not at the host.
@@ -608,15 +752,37 @@ class Agency:
                     "Erasure paused because ownership of a legacy output is uncertain. "
                     f"Preserve or move {self.host_volumes / identifier / legacy.relative_to(library_root)} before erasure."
                 )
-        case = self.container(identifier)
-        if case.exists():
-            if on_progress:
-                on_progress("Stopping the case container", percent=1.0)
-            case.stop()
-            case.remove()
         with self.lock:
+            case = self.container(identifier)
+            instance = case.inspect_owned(case.name)
+            if instance:
+                if instance.state in ACTIVE_STATES and (instance.state != "running" or case.busy()):
+                    raise DockerError("This case is busy. Finish running work before erasure.")
+                if on_progress:
+                    on_progress("Stopping the case container", percent=1.0)
+                case.stop()
+                case.remove()
             self.opened.pop(identifier, None)
         extras = [str(path) for path in owned_outputs]
+
+        def finalize(record):
+            record["volume_removed"] = False
+            if not record.get("folder_removed") or record.get("status") != "complete":
+                record["status"] = "partial"
+                record["volume_error"] = (
+                    "The case volume was retained because erasure was incomplete."
+                )
+                return
+            try:
+                if on_progress:
+                    on_progress("Checking final empty case volume", percent=94.0)
+                self.volumes.remove(identifier)
+            except (OSError, ValueError) as exc:
+                record["status"] = "partial"
+                record["volume_error"] = str(exc)
+            else:
+                record["volume_removed"] = True
+
         record = destroy_case(
             self.volumes.case_folder(identifier),
             payload.get("method", "dod3"),
@@ -630,23 +796,33 @@ class Agency:
             attachments=attachments,
             on_certificate=write_word,
             on_progress=on_progress,
+            finalize_record=finalize,
         )
-        try:
+        if certificate.is_file():
             english.rewrite(certificate)
-        except FileNotFoundError:
-            pass
-        if record.get("folder_removed"):
-            if on_progress:
-                on_progress("Removing the case volume", percent=98.0)
-            self.volumes.remove(identifier)
+        residue = [
+            str(self.host_volumes / identifier / Path(path).relative_to(library_root))
+            for path in extras
+            if Path(path).exists()
+        ]
+        if not record.get("volume_removed"):
+            residue.append(str(self.host_volumes / identifier))
         return {
             "id": record.get("id"),
             "method": record.get("method"),
             "files": len(record.get("files") or []),
             "outside": int(record.get("outside") or 0),
-            "residue": extras,
-            "certificate": str(reported),
+            "residue": residue,
+            "certificate": str(reported) if certificate.is_file() else None,
             "status": record.get("status"),
+            "folder_removed": bool(record.get("folder_removed")),
+            "volume_removed": bool(record.get("volume_removed")),
+            "volume_error": record.get("volume_error"),
+            "operation_error": record.get("operation_error"),
+            "certificate_error": record.get("certificate_error"),
+            "journal": str(self.host_certificates / Path(record["journal"]).name)
+            if record.get("journal")
+            else None,
             "deleted_files": sum(bool(item.get("deleted")) for item in record["files"]),
             "verified_files": sum(
                 bool(item.get("verified") and item.get("deleted")) for item in record["files"]
@@ -844,6 +1020,7 @@ def create_app(
             "cases": len(catalogue["cases"]),
             "errors": len(catalogue["errors"]),
             "open": len(agency.opened),
+            "lifecycle_error": agency.lifecycle_error,
             "containers": sum(1 for _ in agency.managed_containers()),
             "update": updates.info(refresh=False),
         }
@@ -854,7 +1031,7 @@ def create_app(
             page(
                 agency.cases(),
                 version=version or _version(),
-                error=error,
+                error=error or agency.lifecycle_error,
                 update=updates.info(refresh=False),
             ),
             # Native form navigations need their same-origin Origin header for BrowserOrigin.
@@ -918,7 +1095,8 @@ def create_app(
 
     @app.post("/api/reconcile")
     def reconcile_now():
-        return {"removed": agency.reconcile()}
+        removed = agency.reconcile()
+        return {"removed": removed, "warning": agency.lifecycle_error}
 
     @app.api_route("/case/{identifier}", methods=["GET"])
     def case_root(identifier: str):
@@ -954,7 +1132,9 @@ def create_app(
                     payload = {}
             return JSONResponse(await destroy(identifier, payload))
         try:
-            case = await asyncio.to_thread(agency.open, identifier)
+            # Atomically open and reserve the case. A streaming response must
+            # keep its service until the upstream body has closed.
+            lease = await run_in_threadpool(agency.acquire, identifier)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Unknown case.") from exc
         except VolumeIsolationError as exc:
@@ -963,6 +1143,7 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except DockerError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        case = lease.case
         headers = [
             (key, value)
             for key, value in request.headers.items()
@@ -979,18 +1160,36 @@ def create_app(
             )
             answer = await client.send(upstream, stream=True)
         except httpx.HTTPError as exc:
+            lease.release()
             raise HTTPException(status_code=502, detail=f"case {identifier[:8]}: {exc}") from exc
+        except BaseException:
+            lease.release()
+            raise
         reply = {
             key: value for key, value in answer.headers.items() if key.lower() not in HOP_BY_HOP
         }
         location = reply.get("location")
         if location and location.startswith("/") and not location.startswith("/case/"):
             reply["location"] = f"/case/{identifier}{location}"
+
+        async def finish():
+            try:
+                await answer.aclose()
+            finally:
+                lease.release()
+
+        async def body():
+            try:
+                async for chunk in answer.aiter_raw():
+                    yield chunk
+            finally:
+                await finish()
+
         return StreamingResponse(
-            answer.aiter_raw(),
+            body(),
             status_code=answer.status_code,
             headers=reply,
-            background=BackgroundTask(answer.aclose),
+            background=BackgroundTask(finish),
         )
 
     return app

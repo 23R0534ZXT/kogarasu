@@ -1,0 +1,24 @@
+{
+  "fps": 24,
+  "motionStart": 3,
+  "motionSeconds": 2.25,
+  "stillCutFraction": 0.48,
+  "orbitRevealSeconds": 2.1,
+  "orbitScaleSeconds": 2.5,
+  "openingTextStart": 0.22,
+  "openingTextEnd": 1.1,
+  "closingTextEnd": 0.85,
+  "reportStaggerSeconds": 0.35,
+  "reportFadeSeconds": 0.5,
+  "reportItems": [
+    ["01", "Prepare", "Reviewed case scope"],
+    ["02", "Edit", "Write the assessment"],
+    ["03", "Review", "Check the client copy"],
+    ["04", "Deliver", "Export the saved revision"]
+  ],
+  "montageCards": [
+    {"file": "checklist-review-queue.webp", "label": "01 / Review evidence"},
+    {"file": "my-graphs-network-dark.webp", "label": "02 / Connect observations"},
+    {"file": "report-studio.webp", "label": "03 / Prepare the report"}
+  ]
+}

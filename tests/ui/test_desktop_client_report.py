@@ -21,6 +21,12 @@ def test_the_desktop_export_offers_only_optional_aggregate_counts(
         def graph_panel(self):
             pytest.fail("A client report must not infer an attack graph")
 
+        def export_destination_is_safe(self, target):
+            from fireblade.core.paths import ensure_export_destination
+
+            ensure_export_destination(target, documents=self.documents)
+            return True
+
         def run(self, work, done, *, exclusive):
             assert exclusive
             done(work())
@@ -45,6 +51,7 @@ def test_the_desktop_export_offers_only_optional_aggregate_counts(
     window = Window()
     window.active_investigation = {"name": "Acme", "id": "a" * 32}
     window.investigation_library = SimpleNamespace(folder=lambda identifier: tmp_path)
+    window.closed_documents = []
     window.documents = [
         SimpleNamespace(
             path=str(tmp_path / "import.timeline"),

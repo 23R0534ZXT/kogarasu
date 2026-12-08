@@ -10,7 +10,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from scripts.raw_pack.package import GIB, ROOT, digest
+from scripts.raw_pack.package import GIB, ROOT, digest, qualification_source_fingerprint
 from scripts.test_pack.package import APP_COMMIT, APP_SHA256
 from scripts.test_pack.validate_windows import extract_engines
 
@@ -38,6 +38,7 @@ def validate(directory, executable, output):
     output.mkdir(parents=True, exist_ok=True)
     os.environ["LOCALAPPDATA"] = str(output / "profile")
     manifest = json.loads((root / "MANIFEST.json").read_text(encoding="utf-8"))
+    source_fingerprint = qualification_source_fingerprint(manifest)
     verify_inputs(root, manifest)
     expected_linux = {
         item["path"]: item
@@ -49,6 +50,7 @@ def validate(directory, executable, output):
         status="running",
         application_commit=APP_COMMIT,
         application_sha256=APP_SHA256,
+        validation_source_sha256=source_fingerprint,
         raw_bytes=manifest["raw_bytes"],
         settings=dict(duckdb_memory_mb=512, threads=2, organization="files"),
         automation="Native engines; outputs opened in DuckDB; first successful output per reader rendered by real Qt Windows source UI",
@@ -126,7 +128,11 @@ def validate(directory, executable, output):
                                 rows += count
                             finally:
                                 case.close()
-                            if count and run["tool"] not in report["successful_readers"]:
+                            if (
+                                count
+                                and run["status"] in ("complete", "complete_with_warnings")
+                                and run["tool"] not in report["successful_readers"]
+                            ):
                                 with parser_result_display(app, settings) as display:
                                     display(parsed["analysis"], page)
                                 report["successful_readers"][run["tool"]] = relative
@@ -166,10 +172,8 @@ def validate(directory, executable, output):
             if number % 20 == 0:
                 print(f"Parsed raw input {number + 1}/{len(entries)}: {relative}", flush=True)
                 save()
-        missing = sorted(
-            (set(PARSERS) | {"Shellbags", "WebCache", "CatScale"})
-            - set(report["successful_readers"])
-        )
+        required_readers = set(PARSERS) | {"Shellbags", "WebCache", "CatScale"}
+        missing = sorted(required_readers - set(report["successful_readers"]))
         if missing:
             raise AssertionError(
                 "No successful reference output for readers: " + ", ".join(missing)
@@ -190,7 +194,9 @@ def validate(directory, executable, output):
         verify_inputs(root, manifest)
         report.update(
             status="completed_with_diagnostics" if report["errors"] else "passed",
-            scope="All raw inputs inventoried; source hashes checked; all 13 reader references succeeded; all synthetic log row counts matched. Public native-reader errors and warnings are listed, not treated as successful parsing.",
+            source_unchanged=True,
+            required_readers=sorted(required_readers),
+            scope=f"All raw inputs inventoried; source hashes checked; all {len(required_readers)} required reader references succeeded; all synthetic log row counts matched. Public native-reader errors and warnings are listed, not treated as successful parsing.",
             parsed_input_files=len(report["files"]),
             readers=sorted(report["successful_readers"]),
             run_statuses=dict(

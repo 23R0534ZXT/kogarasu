@@ -42,14 +42,22 @@ def version_tuple(text: str) -> tuple:
 
 def parse(payload: dict) -> dict:
     """The release payload, reduced to what a banner needs."""
-    tag = (payload.get("tag_name") or "").strip().lstrip("v")
+    if not isinstance(payload, dict):
+        raise ValueError("The release response is not an object.")
+    values = {}
+    for key in ("tag_name", "html_url", "name", "published_at"):
+        value = payload.get(key)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"The release response has an invalid {key}.")
+        values[key] = (value or "").strip()
+    tag = values["tag_name"].lstrip("v")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise ValueError("The release does not have a stable version tag.")
     return {
         "version": tag,
-        "url": (payload.get("html_url") or "").strip(),
-        "name": (payload.get("name") or "").strip(),
-        "published": (payload.get("published_at") or "").strip(),
+        "url": values["html_url"],
+        "name": values["name"],
+        "published": values["published_at"],
     }
 
 
@@ -103,8 +111,10 @@ class Checker:
         self.ttl = ttl
         self.retry = retry
         self.now = now or time.time
+        self.age_clock = now or time.monotonic
         self.lock = threading.Lock()
         self.checked_at = 0.0
+        self._last_check = None
         self.latest = ""
         self.url = ""
         self.name = ""
@@ -140,9 +150,8 @@ class Checker:
                 "disabled": True,
             }
         with self.lock:
-            age = self.now() - self.checked_at
             interval = self.retry if self.failure else self.ttl
-            due = (self.checked_at == 0) or (age > interval)
+            due = self._last_check is None or self.age_clock() - self._last_check > interval
             if refresh and due:
                 try:
                     release = parse(self.fetch())
@@ -156,6 +165,7 @@ class Checker:
                     self.failure = str(exc)
                 finally:
                     self.checked_at = self.now()
+                    self._last_check = self.age_clock()
             return {
                 "current": self.version(),
                 "latest": self.latest,

@@ -492,8 +492,6 @@ class AttackGraphPanel(QWidget):
 
     def export_navigator(self):
         """The techniques of this case, as a layer the official Navigator opens."""
-        import json
-        from pathlib import Path
 
         from fireblade.core.attack_graph import navigator_layer
 
@@ -526,8 +524,12 @@ class AttackGraphPanel(QWidget):
             return
         if not path.casefold().endswith(".json"):
             path += ".json"
+        if not self.window.export_destination_is_safe(path):
+            return
+        from fireblade.core.layout import write_json
+
         try:
-            Path(path).write_text(json.dumps(layer, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_json(path, layer)
         except OSError as exc:
             self.window.error("La couche n’a pas pu être enregistrée : " + str(exc))
             return
@@ -548,7 +550,16 @@ class AttackGraphPanel(QWidget):
             return
         if not path.casefold().endswith(".png"):
             path += ".png"
-        if self.canvas.grab().save(path, "PNG"):
+        if not self.window.export_destination_is_safe(path):
+            return
+        from PySide6.QtCore import QSaveFile
+
+        output = QSaveFile(path)
+        if not output.open(QSaveFile.WriteOnly):
+            self.window.error(output.errorString())
+            return
+        if self.canvas.grab().save(output, "PNG") and output.commit():
             self.status.setText("Graphe exporté : " + path)
         else:
+            output.cancelWriting()
             self.window.error("L'image n'a pas pu être enregistrée.")

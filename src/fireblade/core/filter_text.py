@@ -137,6 +137,10 @@ class Parser:
             values = []
             while True:
                 value, kind = self.literal()
+                if kind in ("number", "date"):
+                    # The typed expression compiler preserves numeric/date
+                    # equality for each member of a mixed-type IN list.
+                    raise ValueError("Liste de valeurs typée")
                 values.append(
                     Filter(
                         column, "empty" if kind == "null" else "eq", "" if kind == "null" else value
@@ -183,6 +187,10 @@ class Parser:
                 if code not in ("eq", "ne"):
                     raise ValueError("NULL doit être comparé par égalité")
                 code, value = ("empty" if code == "eq" else "not_empty"), ""
+            elif kind == "number" and code in ("eq", "ne"):
+                # A simple grid equality compares strings. Unquoted numbers
+                # are typed criteria and must match equivalent representations.
+                raise ValueError("Égalité numérique typée")
             elif kind == "date":
                 code = {
                     "gt": "date_after",

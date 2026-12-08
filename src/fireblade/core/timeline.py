@@ -168,7 +168,12 @@ def time_candidates(headers, preferred=()):
     by_name = {}
     for i, name in enumerate(names):
         by_name.setdefault(name, i)
-    candidates = [i for i in preferred if type(i) is int and 0 <= i < len(names)]
+    pair = split_date_time(headers)
+    candidates = [
+        pair if pair and i in pair else i
+        for i in preferred
+        if type(i) is int and 0 <= i < len(names)
+    ]
     declared = {name.casefold() for profile in CATALOG for name in profile["timestamp"]}
     declared.update(EPOCH_SCALES)
     declared.update(
@@ -186,7 +191,6 @@ def time_candidates(headers, preferred=()):
         # A binary inventory row describes the file itself. Prefer its recorded UTC
         # modification time; fall back to the ZIP wall clock in the source timezone.
         candidates.extend((by_name["modifiedutc"], by_name["archivemodifiedlocal"]))
-    pair = split_date_time(headers)
     if pair:
         candidates.append(pair)
     candidates.extend(
@@ -201,6 +205,25 @@ def time_candidates(headers, preferred=()):
     )
     candidates.extend(i for i, name in enumerate(names) if name.endswith("utc"))
     return list(dict.fromkeys(candidates))
+
+
+def selected_time_candidates(case, document, columns):
+    """Use an explicit clock choice, or evidence-named fallbacks for each row."""
+    if document.path in columns:
+        spec = columns[document.path]
+        if spec == DATE_TIME:
+            spec = split_date_time(case.headers)
+        parts = spec if isinstance(spec, tuple) else (spec,)
+        return (
+            [spec]
+            if len(parts) in (1, 2)
+            and all(type(i) is int and 0 <= i < len(case.headers) for i in parts)
+            else []
+        )
+    return time_candidates(
+        case.headers,
+        document.view.timestamp_columns or ([3] if case.sparse else []),
+    )
 
 
 def guess_time_columns(headers, preferred=()):
@@ -407,23 +430,7 @@ class TimelineStore:
                             # date column is resolved against this analysis's own
                             # headers, which is the only list the view indices
                             # refer to: a snapshot does not carry derived columns.
-                            if document.path in columns:
-                                spec = columns[document.path]
-                                if spec == DATE_TIME:
-                                    spec = split_date_time(case.headers)
-                                parts = spec if isinstance(spec, tuple) else (spec,)
-                                candidates = (
-                                    [spec]
-                                    if all(
-                                        type(i) is int and 0 <= i < len(case.headers) for i in parts
-                                    )
-                                    else []
-                                )
-                            else:
-                                candidates = time_candidates(
-                                    case.headers,
-                                    document.view.timestamp_columns or ([3] if case.sparse else []),
-                                )
+                            candidates = selected_time_candidates(case, document, columns)
                             selection, labels = clock_choice_sql(case, candidates)
                             first = candidates[0] if candidates else None
                             source["column"] = first[0] if isinstance(first, tuple) else first

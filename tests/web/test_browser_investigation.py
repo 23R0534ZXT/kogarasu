@@ -154,15 +154,41 @@ def test_process_links_open_source_records(server):
         server,
         name,
         "Timestamp,Host,Provider,EventID,ProcessGuid,Image,DestinationIp\n"
-        "2026-11-27T13:00:00Z,PC1,Microsoft-Windows-Sysmon,1,{abc},program.exe,\n"
-        "2026-11-27T13:00:01Z,PC1,Microsoft-Windows-Sysmon,3,{abc},program.exe,192.0.2.4\n",
+        "2026-11-27T13:00:00Z,PC1,Microsoft-Windows-Sysmon,1,{11111111-2222-4333-8444-555555555555},program.exe,\n"
+        "2026-11-27T13:00:01Z,PC1,Microsoft-Windows-Sysmon,3,{11111111-2222-4333-8444-555555555555},program.exe,192.0.2.4\n",
     )
     with browser_page(server[0], name, width=1100, height=720) as page:
+
+        def open_proven_connection():
+            from urllib.parse import parse_qs, urlsplit
+
+            with page.expect_response("**/scenario") as scenario:
+                page.get_by_text("Correlate process, network and file records").click()
+            (node,) = [
+                item
+                for item in scenario.value.json()["nodes"]
+                if item["kind"] == "Network connection"
+            ]
+            button = page.get_by_role("button", name="Network connection", exact=False)
+            assert button.get_attribute("data-path") == node["recorded_path"]
+            with page.expect_response(
+                lambda response: f"/timeline/row/{node['analysis']}/{node['row']}?" in response.url
+            ) as source:
+                button.click()
+            proof = source.value.json()
+            assert parse_qs(urlsplit(source.value.url).query) == {
+                "recorded_path": [node["recorded_path"]]
+            }
+            assert source.value.ok
+            assert proof["recorded_path"] == node["recorded_path"]
+            assert proof["row_id"] == node["row"]
+            assert proof["reference"]["record"] and proof["reference"]["line"] > 0
+            assert "192.0.2.4" in proof["values"]
+            page.locator("#scenario-edges .gline").get_by_text("192.0.2.4", exact=True).wait_for()
+
         page.click('[data-tab="actions"]')
         page.click('[data-sub="tracking"]')
-        page.get_by_text("Correlate process, network and file records").click()
-        page.get_by_role("button", name="Network connection", exact=False).click()
-        page.locator("#scenario-edges .gline").get_by_text("192.0.2.4", exact=True).wait_for()
+        open_proven_connection()
         page.click("#tab-analyses")
         page.select_option("#import-layout", "combined")
         page.wait_for_function(
@@ -173,9 +199,7 @@ def test_process_links_open_source_records(server):
         page.click('[data-sub="tracking"]')
         assert page.locator("#scenario-panel").get_attribute("open") is None
         assert page.locator("#scenario-edges").inner_text() == ""
-        page.get_by_text("Correlate process, network and file records").click()
-        page.get_by_role("button", name="Network connection", exact=False).click()
-        page.locator("#scenario-edges .gline").get_by_text("192.0.2.4", exact=True).wait_for()
+        open_proven_connection()
 
 
 def test_rewrite_suggestion_is_reviewed_before_replacing_the_description(page):

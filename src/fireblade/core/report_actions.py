@@ -15,6 +15,9 @@ The two rules that matter for an examiner:
 
 import csv
 import hashlib
+import os
+import re
+import tempfile
 from pathlib import Path
 
 # States that mean "this file was not turned into analyses".
@@ -44,22 +47,45 @@ def relative_to_root(path, root):
         return Path(path).name
 
 
-def export_rows(entries, target, translate=str):
-    """Write the visible rows to a CSV an examiner can hand over or keep."""
-    target = Path(target)
-    with target.open("w", encoding="utf-8-sig", newline="") as stream:
-        writer = csv.writer(stream)
-        writer.writerow([translate(column) for column in COLUMNS])
-        for entry in entries:
-            writer.writerow(
-                [
-                    translate(entry.get("status", "")),
-                    str(entry.get("path", "")),
-                    ", ".join(entry.get("tools", [])),
-                    entry.get("error", ""),
-                    entry.get("sha256", ""),
-                ]
-            )
+def export_rows(entries, target, translate=str, *, protected=()):
+    """Write the visible rows without replacing evidence or an incomplete report."""
+    from fireblade.core.paths import ensure_export_destination
+
+    entries = list(entries)
+    paths = [entry["path"] for entry in entries if entry.get("path")]
+    for entry in entries:
+        paths.extend(entry.get("companions") or {})
+    ensure_export_destination(target, protected=(*protected, *paths))
+    target = Path(target).resolve()
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8-sig",
+            newline="",
+            dir=target.parent,
+            suffix=".partial",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            writer = csv.writer(stream)
+            writer.writerow([translate(column) for column in COLUMNS])
+            for entry in entries:
+                writer.writerow(
+                    [
+                        translate(entry.get("status", "")),
+                        str(entry.get("path", "")),
+                        ", ".join(entry.get("tools", [])),
+                        entry.get("error", ""),
+                        entry.get("sha256", ""),
+                    ]
+                )
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return target
 
 
@@ -111,8 +137,10 @@ def remove_source(entry, recorded=None):
     if not path.is_file():
         raise FileNotFoundError(str(path))
     expected = recorded or entry.get("sha256")
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
+        raise ValueError("empreinte initiale indisponible : suppression refusée")
     actual = sha256_file(path)
-    if expected and actual.casefold() != str(expected).casefold():
+    if actual.casefold() != expected.casefold():
         raise ValueError("le fichier a changé depuis la collecte : suppression refusée")
     path.unlink()
     return {

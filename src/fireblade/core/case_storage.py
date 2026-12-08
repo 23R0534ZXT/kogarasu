@@ -6,7 +6,12 @@ import shutil
 import uuid
 from pathlib import Path
 
-from fireblade.core.case_package import export_package, import_package
+from fireblade.core.case_package import (
+    _collection_inputs,
+    _upload_member,
+    export_package,
+    import_package,
+)
 from fireblade.core.investigations import now
 from fireblade.core.layout import write_json
 from fireblade.core.sessions import read_session
@@ -29,28 +34,73 @@ def archive_and_release(library, identifier, target, settings=None):
         data = library.read(identifier)
         if data.get("storage_archive"):
             raise ValueError("Ce case est déjà conservé en archive.")
-        # Original acquisition folders must never be removed with generated work.
+        # Original acquisitions outside a case are left alone. Only the
+        # explicitly managed evidence directory is eligible for local source
+        # release, and its recorded files must all travel in the verified archive.
+        required_sources = {}
+        provenance = folder / "package-provenance.json"
+        verified_members = {}
+        if provenance.is_file():
+            from fireblade.core.case_package import MAX_MANIFEST, safe_member
+
+            if provenance.stat().st_size > MAX_MANIFEST:
+                raise ValueError("Manifeste portable trop volumineux")
+            manifest = json.loads(provenance.read_text(encoding="utf-8"))
+            if manifest.get("format") == "fireblade-case-package":
+                verified_members = {
+                    safe_member(item["path"]): item["sha256"]
+                    for item in manifest.get("files", [])
+                    if item["path"].startswith(("sources/", "working/"))
+                }
+
+        def local_source(value, generated=(), expected=None):
+            if not isinstance(value, str) or not value:
+                return
+            path = Path(value)
+            resolved = path.resolve()
+            if not path.is_relative_to(folder) and not resolved.is_relative_to(folder):
+                return
+            member = (
+                resolved.relative_to(folder).as_posix() if resolved.is_relative_to(folder) else ""
+            )
+            portable_hash = verified_members.get(member)
+            managed = _upload_member(path, folder) or (
+                portable_hash and path == resolved and not path.is_symlink()
+            )
+            if not (managed or any(resolved.is_relative_to(root) for root in generated)):
+                raise ValueError(
+                    "Une source originale est dans le case. Conservez-la hors du dossier de travail."
+                )
+            if not resolved.exists():
+                raise ValueError(
+                    "Une source locale ou son fichier compagnon est manquant : " + value
+                )
+            if resolved.is_file():
+                if portable_hash and expected and portable_hash != expected:
+                    raise ValueError("Empreintes incohérentes pour une source portable : " + value)
+                digest = expected or portable_hash or required_sources.get(str(resolved))
+                if digest and required_sources.get(str(resolved)) not in (None, digest):
+                    raise ValueError("Empreintes incohérentes pour une source locale : " + value)
+                required_sources[str(resolved)] = digest
+
         for entry in data["collections"]:
             report = Path(entry["path"]) / "collection.json"
             if report.is_file():
                 info = json.loads(report.read_text(encoding="utf-8"))
-                if not info.get("disk") and Path(info["source"]).resolve().is_relative_to(folder):
-                    raise ValueError(
-                        "Des preuves originales sont dans le case. Déplacez-les avant de libérer son espace."
-                    )
+                for value, expected in _collection_inputs(info):
+                    local_source(value, expected=expected)
         session = library.session_path(data)
         documents, active, closed = (
             read_session(session, with_closed=True) if session else ([], -1, [])
         )
         collections = [Path(entry["path"]).resolve() for entry in data["collections"]]
         for document in (*documents, *closed):
-            source = Path(document.source_info["path"]).resolve()
-            if source.is_relative_to(folder) and not any(
-                source.is_relative_to(p) for p in collections
-            ):
-                raise ValueError(
-                    "Une source originale est dans le case. Conservez-la hors du dossier de travail."
-                )
+            local_source(
+                document.source_info["path"], collections, document.source_info.get("sha256")
+            )
+            for companion, expected in (document.source_info.get("companions") or {}).items():
+                local_source(companion, collections, expected)
+            local_source(document.source_info.get("working_path"), collections)
         result = export_package(
             library,
             data,
@@ -62,8 +112,13 @@ def archive_and_release(library, identifier, target, settings=None):
             include_case_files=True,
             closed_documents=closed,
             include_unregistered_evidence=True,
+            required_sources=required_sources,
             max_bytes=4 * 1024**4,
         )
+        if any(Path(path).resolve().is_relative_to(folder) for path in result["missing_sources"]):
+            raise ValueError(
+                "L’archive ne contient pas toutes les sources locales ; espace conservé."
+            )
         # export_package reads back every SHA-256 and ZIP CRC before publishing.
         with target.open("rb") as stream:
             archive_hash = hashlib.file_digest(stream, "sha256").hexdigest()

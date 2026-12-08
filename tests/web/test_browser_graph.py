@@ -280,8 +280,10 @@ def test_every_claim_of_the_graph_names_rows_that_say_the_same_thing(graph):
                 assert values["Computer"] == item["host"], (entity["id"], values)
                 checked += 1
     assert checked >= len(ALERTS)
+    nodes = {node["id"]: node for node in payload["nodes"]}
     for edge in payload["edges"]:
         if edge["label"] == "alert":
-            host = edge["source"].split(":", 1)[1]
+            host = nodes[edge["source"]]
+            assert host["kind"] == "host"
             for item in edge["evidence"]["items"]:
-                assert item["host"].casefold().replace(" ", "-") == host
+                assert item["host"].strip().casefold() == host["label"].strip().casefold()

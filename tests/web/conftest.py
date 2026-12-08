@@ -15,83 +15,80 @@ import os
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
 
+from scripts.audit.control_tracking import TRACK
+
 FOLDER = os.environ.get("FIREBLADE_JS_COVERAGE")
 
-# The control an event reached: its nearest interactive ancestor, named by tag and by id, by
-# data-act (or another data- name) or by its first class. Same naming as the audit's inventory.
-TRACK = r"""
-(() => {
-  if (window.__fbTouched) return;
-  // A reload must not forget what was already touched in this tab.
-  let stored = [];
-  try { stored = JSON.parse(sessionStorage.getItem("__fbTouched") || "[]"); } catch (_) { /* no storage */ }
-  const touched = (window.__fbTouched = new Set(stored));
-  const interactive = (n) => n.matches &&
-    n.matches("button, a, input, select, textarea, summary, [role=button], [data-act], [data-menu], [data-tab], [data-sub]");
-  const key = (el) => {
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-      if (!interactive(n)) continue;
-      const tag = n.tagName.toLowerCase();
-      if (n.id) return tag + "#" + n.id;
-      for (const name of ["data-act", "data-menu", "data-tab", "data-sub"]) {
-        if (n.hasAttribute(name)) return tag + "[" + name + "=" + n.getAttribute(name) + "]";
-      }
-      const extra = n.getAttributeNames().find((a) => a.startsWith("data-"));
-      if (extra) return tag + "[" + extra + "]";
-      return tag + "." + (n.className || "").toString().split(" ")[0];
-    }
-    return null;
-  };
-  window.__fbKey = key;
-  for (const type of ["click", "dblclick", "change", "input", "keydown", "contextmenu", "mousedown"]) {
-    document.addEventListener(type, (event) => {
-      const k = key(event.target);
-      if (k && !touched.has(k)) {
-        touched.add(k);
-        try { sessionStorage.setItem("__fbTouched", JSON.stringify([...touched])); } catch (_) { /* no storage */ }
-      }
-    }, true);
-  }
-})();
-"""
 
 if FOLDER:
     try:
-        from playwright.sync_api import Browser, BrowserContext
+        from playwright.sync_api import Browser, BrowserContext, Page
     except ImportError:  # no Playwright here: the browser tests are skipped anyway
-        Browser = BrowserContext = None
+        Browser = BrowserContext = Page = None
 
     _recording: list = []
 
     def _record(page):
         """Start V8's precise block coverage on the page (Playwright for Python has no wrapper)."""
+        if any(existing is page for existing, _session, _record in _recording):
+            return
+        record = {
+            "revision": None,
+            "document_hashes": set(),
+            "document_error": False,
+            "capture_errors": [],
+        }
+        session = None
         try:
+            from scripts.audit.js_coverage import build_hash
+
             page.add_init_script(TRACK)
             session = page.context.new_cdp_session(page)
             session.send("Debugger.enable")
             session.send("Profiler.enable")
             session.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
-            _recording.append((page, session))
-        except Exception:  # noqa: BLE001 - coverage is a measure, never a reason to fail a test
-            pass
+            record["revision"] = build_hash()
 
-    def _dump_all():
+            def remember_document(response):
+                if response.request.resource_type != "document" or response.status != 200:
+                    return
+                try:
+                    if response.request.frame == page.main_frame:
+                        record["document_hashes"].add(hashlib.sha1(response.body()).hexdigest())
+                except Exception:  # noqa: BLE001 - an unverifiable page must not count as coverage
+                    record["document_error"] = True
+
+            page.on("response", remember_document)
+        except Exception as error:  # noqa: BLE001 - diagnose capture failure without failing the application test
+            record["capture_errors"].append(f"Could not start coverage: {error}")
+        _recording.append((page, session, record))
+        page.on("close", lambda *_args: _dump_selected(lambda candidate: candidate is page))
+
+    def _dump_selected(matches):
+        # One context may close while another is still collecting. Leave every
+        # unrelated page registered and preserve its subsequent events.
+        selected = [item for item in _recording if matches(item[0])]
+        _recording[:] = [item for item in _recording if not matches(item[0])]
+        if not selected:
+            return
         out = Path(FOLDER)
         out.mkdir(parents=True, exist_ok=True)
-        while _recording:
-            page, session = _recording.pop()
+        for page, session, record in selected:
             try:
                 touched = page.evaluate("[...(window.__fbTouched || [])]")
-            except Exception:  # noqa: BLE001 - a page that is closed or still loading
+            except Exception as error:  # noqa: BLE001 - a page that is closed or still loading
+                record["capture_errors"].append(f"Could not read touched controls: {error}")
                 touched = []
             try:
-                entries = session.send("Profiler.takePreciseCoverage")["result"]
-            except Exception:  # noqa: BLE001 - the page is already gone
-                continue
+                entries = session.send("Profiler.takePreciseCoverage")["result"] if session else []
+            except Exception as error:  # noqa: BLE001 - the page is already gone
+                record["capture_errors"].append(f"Could not read precise coverage: {error}")
+                entries = []
             kept = [
                 {
                     "url": entry["url"],
@@ -105,17 +102,29 @@ if FOLDER:
             hashes = {}
             verified = []
             for entry in kept:
-                name = entry["url"].rsplit("/static/", 1)[-1]
+                name = urlsplit(entry["url"]).path.rsplit("/static/", 1)[-1]
                 try:
                     source = session.send(
                         "Debugger.getScriptSource", {"scriptId": entry["scriptId"]}
                     )["scriptSource"]
-                    hashes[name] = hashlib.sha1(source.encode("utf-8")).hexdigest()
-                    verified.append(entry)
-                except Exception:  # noqa: BLE001 - do not label an unknown revision as the checkout
+                    digest = hashlib.sha1(source.encode("utf-8")).hexdigest()
+                    hashes[name] = digest
+                    verified.append({**entry, "sha1": digest})
+                except Exception as error:  # noqa: BLE001 - do not label an unknown revision as the checkout
+                    record["document_error"] = True
+                    record["capture_errors"].append(f"Could not verify script source: {error}")
                     continue
-            if kept or touched:
-                document = {"scripts": verified, "touched": touched, "hashes": hashes}
+            if kept or touched or record["capture_errors"]:
+                document = {
+                    "scripts": verified,
+                    "touched": touched,
+                    "hashes": hashes,
+                    "revision": record["revision"],
+                    "document_hashes": []
+                    if record["document_error"]
+                    else sorted(record["document_hashes"]),
+                    "capture_errors": record["capture_errors"],
+                }
                 (out / f"{uuid.uuid4().hex}.json").write_text(
                     json.dumps(document), encoding="utf-8"
                 )
@@ -125,6 +134,7 @@ if FOLDER:
         _browser_close = Browser.close
         _context_new_page = BrowserContext.new_page
         _context_close = BrowserContext.close
+        _page_close = Page.close
 
         def new_page(self, *args, **kwargs):
             page = _new_page(self, *args, **kwargs)
@@ -137,17 +147,22 @@ if FOLDER:
             return page
 
         def browser_close(self, *args, **kwargs):
-            _dump_all()
+            _dump_selected(lambda page: page.context.browser is self)
             return _browser_close(self, *args, **kwargs)
 
         def context_close(self, *args, **kwargs):
-            _dump_all()
+            _dump_selected(lambda page: page.context is self)
             return _context_close(self, *args, **kwargs)
+
+        def page_close(self, *args, **kwargs):
+            _dump_selected(lambda page: page is self)
+            return _page_close(self, *args, **kwargs)
 
         Browser.new_page = new_page
         BrowserContext.new_page = context_new_page
         Browser.close = browser_close
         BrowserContext.close = context_close
+        Page.close = page_close
 
 
 # -- The fixtures every browser test of the audit shares -------------------------------------------

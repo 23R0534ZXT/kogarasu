@@ -17,6 +17,10 @@ surface must not add French to the interface.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
+import secrets
 import time
 from pathlib import Path
 
@@ -61,8 +65,9 @@ from fireblade.core.explain import (
     read_answer,
     render_structured,
 )
-from fireblade.core.findings import group_alerts, group_alerts_sql, summarise
+from fireblade.core.findings import finding_rows, group_alerts, group_alerts_sql, summarise
 from fireblade.core.i18n import translate
+from fireblade.ui.language import add_data_item
 from fireblade.ui.maps import ChainMap, CircularMap, HeatMap
 
 COLUMNS = ("Time", "Level", "Rule", "Host", "Count", "Event IDs", "MITRE")
@@ -94,6 +99,9 @@ class HayabusaPanel(QWidget):
         self.summary = dict(groups=0, hits=0, levels={})
         self.assistant = Assistant()
         self.chat = None
+        self._case_scope = None
+        self._loaded_case = None
+        self._request_context = None
         self._build()
 
     # ---------------------------------------------------------------- interface
@@ -307,10 +315,9 @@ class HayabusaPanel(QWidget):
         QTimer.singleShot(0, self.reload_if_stale)
 
     def reload_if_stale(self):
+        self.ensure_assistant_scope()
         case = self.analysis()
-        current = getattr(case, "path", None)
-        if current != getattr(self, "_loaded_path", None) or not self.groups:
-            self._loaded_path = current
+        if case is not self._loaded_case or not self.groups:
             self.reload()
 
     def analysis(self):
@@ -323,10 +330,63 @@ class HayabusaPanel(QWidget):
             return case
         return None
 
-    def reload(self):
-        case = self.analysis()
+    def assistant_scope(self):
+        case = getattr(self.window, "case", None)
         if case is None:
-            self.groups, self.incidents, self.rows = [], [], []
+            return None
+        data = getattr(self.window, "active_investigation", None) or {}
+        # Keep different imports (including same-content files) distinct, as
+        # well as the same analysis used in different investigations.
+        return (
+            data.get("id", ""),
+            str(Path(case.path).resolve()),
+            case.info.get("sha256", ""),
+        )
+
+    def reset_assistant_context(self):
+        self._case_scope = self.assistant_scope()
+        self.chat = None
+        self._answers.clear()
+        self._pack = None
+        self.selected = -1
+        self._loaded_case = None
+        self.groups, self.incidents, self.rows = [], [], []
+        self.summary = summarise([])
+        self.explanation.clear()
+        self.ask.clear()
+        self.maps[ChainMap].set_pack(None)
+        self.refresh_conversations()
+        self.render()
+        self.refresh_suggestions()
+        self.update_assistant_controls()
+
+    def ensure_assistant_scope(self):
+        if self.assistant_scope() != self._case_scope:
+            self.reset_assistant_context()
+
+    def update_assistant_controls(self):
+        available = self._busy_since is None
+        has_pack = bool(getattr(self, "_pack", None) and self._pack.facts)
+        ready = available and self.assistant.status().can_answer
+        self.explain_button.setEnabled(ready and has_pack)
+        self.ask_button.setEnabled(ready and getattr(self.window, "case", None) is not None)
+        self.conversations.setEnabled(available)
+        self.new_conversation.setEnabled(available)
+
+    def reload(self):
+        self.ensure_assistant_scope()
+        case = self.analysis()
+        self._loaded_case = case
+        self.groups, self.incidents, self.rows = [], [], []
+        self.summary = summarise([])
+        self.selected = -1
+        self._pack = None
+        self.explanation.clear()
+        self.maps[ChainMap].set_pack(None)
+        self.update_assistant_controls()
+        self.mode = "none"
+        if case is None:
+            self.refresh_suggestions()
             self.state.setText(
                 "No Hayabusa analysis is loaded. Parse a collection in Imports, then click "
                 "Run Hayabusa; Fireblade keeps every alert and this tab reads them."
@@ -355,6 +415,7 @@ class HayabusaPanel(QWidget):
             except Exception as nested:
                 self.groups, self.incidents, self.rows = [], [], []
                 self.mode = "none"
+                self.refresh_suggestions()
                 self.state.setText("The Hayabusa table could not be read: %s (%s)" % (nested, exc))
                 self.render()
                 return
@@ -500,7 +561,7 @@ class HayabusaPanel(QWidget):
     def group_rows(self, group):
         """The alert rows of one finding, read by identifier, bounded by the pack."""
         case = self.analysis()
-        if case is None:
+        if case is None or case is not self._loaded_case:
             return []
         ids = [int(value) for value in group.samples][:200]
         if not ids:
@@ -555,9 +616,7 @@ class HayabusaPanel(QWidget):
         self._pack = pack
         chain = self.maps[ChainMap]
         chain.set_pack(pack)
-        able = self.assistant.status().can_answer and bool(pack.facts)
-        self.explain_button.setEnabled(able)
-        self.ask_button.setEnabled(able)
+        self.update_assistant_controls()
         text = describe_without_model(pack)
         remembered = self._answers.get(group.key)
         if remembered:
@@ -595,7 +654,7 @@ class HayabusaPanel(QWidget):
         self.chip_buttons = []
         workspace = None
         case = getattr(self.window, "active_investigation", None)
-        if case is not None:
+        if case is not None and getattr(self.window, "case", None) is not None:
             try:
                 from fireblade.core import case_workspace
 
@@ -623,8 +682,9 @@ class HayabusaPanel(QWidget):
 
     def ask_question(self):
         """Talk to the assistant: the whole case is in reach, a selection is not required."""
+        self.ensure_assistant_scope()
         text = self.ask.text().strip()
-        if not text:
+        if not text or self._busy_since is not None:
             return
         self.ask.clear()
         self.explanation.appendPlainText("\nYou: " + text)
@@ -675,8 +735,62 @@ class HayabusaPanel(QWidget):
         if case is None:
             return None
         try:
-            return History(case.path)
-        except OSError:
+            _, analysis, digest = self.assistant_scope()
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("The analysis has no verified source fingerprint")
+            data = getattr(self.window, "active_investigation", None)
+            # Old unscoped assistant/*.jsonl files have no demonstrable
+            # analysis identity. Leave them in place, but never attach them
+            # automatically to a different source's conversation.
+            if data:
+                from fireblade.core.layout import write_json
+
+                folder = self.window.investigation_library.folder(data["id"])
+                indices = [
+                    root / "assistant" / "scopes.json"
+                    for root in (folder, folder / "case-extra")
+                    if (root / "assistant" / "scopes.json").exists()
+                ]
+                if len(indices) > 1:
+                    raise ValueError("Ambiguous assistant history locations")
+                index = indices[0] if indices else folder / "assistant" / "scopes.json"
+                root = index.parent
+                if root.is_symlink() or index.is_symlink():
+                    raise ValueError("Linked assistant history location")
+                scopes = {}
+                if index.exists():
+                    if index.stat().st_size > 1024 * 1024:
+                        raise ValueError("Assistant history index too large")
+                    scopes = json.loads(index.read_text(encoding="utf-8"))
+                    if (
+                        not isinstance(scopes, dict)
+                        or any(
+                            not isinstance(path, str)
+                            or not isinstance(entry, dict)
+                            or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("key", "")))
+                            or not re.fullmatch(
+                                r"[0-9a-f]{64}", str(entry.get("source_sha256", ""))
+                            )
+                            for path, entry in scopes.items()
+                        )
+                        or len({entry["key"] for entry in scopes.values()}) != len(scopes)
+                    ):
+                        raise ValueError("Invalid assistant history identity index")
+                entry = scopes.get(analysis)
+                if entry is None or entry["source_sha256"] != digest:
+                    entry = dict(source_sha256=digest, key=secrets.token_hex(32))
+                    scopes[analysis] = entry
+                    root.mkdir(parents=True, exist_ok=True)
+                    write_json(index, scopes, max_bytes=1024 * 1024)
+                key = entry["key"]
+            else:
+                root = Path(case.path).resolve().parent / "assistant"
+                key = hashlib.sha256(json.dumps((analysis, digest)).encode("utf-8")).hexdigest()
+            if root.is_symlink() or (root / key).is_symlink():
+                raise ValueError("Linked assistant conversation location")
+            return History(case.path, folder=root / key)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            self.status.setText("Assistant history unavailable: " + str(exc))
             return None
 
     def refresh_conversations(self, select=""):
@@ -689,13 +803,16 @@ class HayabusaPanel(QWidget):
         for conversation in self._conversations:
             when = conversation.updated[11:16] if len(conversation.updated) >= 16 else ""
             label = conversation.title if not when else "%s  ·  %s" % (conversation.title, when)
-            self.conversations.addItem(label, conversation.identifier)
+            add_data_item(self.conversations, label, conversation.identifier)
         index = self.conversations.findData(select)
         self.conversations.setCurrentIndex(max(0, index))
         self.conversations.blockSignals(False)
 
     def open_conversation(self, index=0):
         """Reopen what was said in this case, and keep going from there."""
+        self.ensure_assistant_scope()
+        if self._busy_since is not None:
+            return
         identifier = self.conversations.itemData(index) or ""
         if not identifier:
             self.start_conversation()
@@ -719,8 +836,10 @@ class HayabusaPanel(QWidget):
         )
 
     def start_conversation(self):
-        if self.chat is not None:
-            self.chat.reset()
+        self.ensure_assistant_scope()
+        if self._busy_since is not None:
+            return
+        self.chat = None
         self.explanation.clear()
         self.explanation.setPlaceholderText("Ask anything about this case.")
         self.conversations.setCurrentIndex(0)
@@ -729,20 +848,29 @@ class HayabusaPanel(QWidget):
     def case_tools(self):
         """The case as the assistant can read it: a bounded query on the open connection."""
         case = getattr(self.window, "case", None)
-        findings = self.finding_rows
-        context = self.selection_brief
+        findings = self.finding_rows()
+        selection = self.selection_brief()
+        inventory = self.case_inventory()
         if case is None:
-            return CaseTools(lambda sql, params: [], findings=findings, context=context)
+            return CaseTools(lambda sql, params: [])
 
         def query(sql, params):
             with case.lock:
                 return case.db.execute(sql, params).fetchall()
 
-        return CaseTools(query, findings=findings, context=context, inventory=self.case_inventory)
+        return CaseTools(
+            query,
+            findings=lambda: findings,
+            context=lambda: selection,
+            inventory=lambda: inventory,
+        )
 
     def case_inventory(self):
         """The other analyses of the case, named: one analysis is not the whole case."""
-        documents = list(getattr(self.window, "documents", []) or [])
+        documents = [
+            *getattr(self.window, "documents", []),
+            *getattr(self.window, "closed_documents", []),
+        ]
         if len(documents) < 2:
             return ""
         active = str(getattr(getattr(self.window, "case", None), "path", ""))
@@ -769,6 +897,7 @@ class HayabusaPanel(QWidget):
 
     def run_chat(self, question):
         """One conversation turn from a worker thread, with the lookups the model asked for."""
+        self.ensure_assistant_scope()
         status = self.assistant.status()
         if self._busy_since is not None:
             self.progress_label.setText("An operation is already running; try again after it.")
@@ -776,35 +905,56 @@ class HayabusaPanel(QWidget):
                 "\nA question is already running: this one was not sent."
             )
             return
-        if not status.can_answer:
+        if not status.can_answer or getattr(self.window, "case", None) is None:
             self.explanation.appendPlainText(
-                "\nThe local assistant cannot answer: " + status.detail
+                "\nThe local assistant cannot answer in this context: " + status.detail
             )
             return
         if self.chat is None or self.chat.root != str(self.assistant.root):
             history = self.case_history()
-            conversation = history.latest() if history is not None else None
+            identifier = self.conversations.currentData()
+            conversation = history.load(identifier) if history is not None and identifier else None
             self.chat = Chat(
                 str(self.assistant.root),
                 self.case_tools(),
                 history=history,
                 conversation=conversation,
             )
+        else:
+            # A connection or selected finding may have changed since the last
+            # turn; rebind the read-only tools to this turn's actual evidence.
+            self.chat.tools = self.case_tools()
         self._busy_since = time.monotonic()
+        self._request_context = (self.assistant_scope(), self._pack)
         self._ticker.start()
-        self.explain_button.setEnabled(False)
-        self.ask_button.setEnabled(False)
+        self.update_assistant_controls()
         self.progress_label.setText("The local model is reading the case…")
         chat = self.chat
-        self.window.run(lambda: chat.ask(question), self.chat_ready, on_error=self.chat_failed)
+        self.window.run(
+            lambda: chat.ask(question),
+            self.chat_ready,
+            on_error=self.chat_failed,
+            on_cancel=lambda: self.chat_failed("Cancelled"),
+        )
 
-    def chat_ready(self, turn):
+    def finish_assistant_request(self):
+        scope, pack = self._request_context or (None, None)
+        self._request_context = None
         self._busy_since = None
         self._ticker.stop()
-        self._engine_used = True
         self.progress_label.setText("")
-        self.explain_button.setEnabled(bool(getattr(self, "_pack", None)))
-        self.ask_button.setEnabled(True)
+        self.update_assistant_controls()
+        # Even a group with the same key may belong to another document or a
+        # rebuilt snapshot. Never attribute its result to the new selection.
+        return scope == self.assistant_scope() and pack is self._pack
+
+    def chat_ready(self, turn):
+        belongs = self.finish_assistant_request()
+        self._engine_used = True
+        if not belongs:
+            self.progress_label.setText("Answer stored in its original conversation.")
+            self.refresh_conversations()
+            return
         if turn is None or not getattr(turn, "text", ""):
             self.explanation.appendPlainText("The local assistant did not answer.")
             return
@@ -819,12 +969,8 @@ class HayabusaPanel(QWidget):
         self.explanation.appendPlainText("\n" + "\n".join(lines))
 
     def chat_failed(self, error):
-        self._busy_since = None
-        self._ticker.stop()
-        self.ask_button.setEnabled(True)
-        self.explain_button.setEnabled(bool(getattr(self, "_pack", None)))
-        self.progress_label.setText("")
-        self.explanation.appendPlainText("\nThe local assistant failed: %s" % error)
+        if self.finish_assistant_request():
+            self.explanation.appendPlainText("\nThe local assistant failed: %s" % error)
 
     def explain_group(self):
         """Explain the selected finding with the local model, without freezing the window."""
@@ -835,6 +981,7 @@ class HayabusaPanel(QWidget):
 
     def run_assistant(self, question):
         """One model call from a worker thread; both the button and the box go through it."""
+        self.ensure_assistant_scope()
         pack = getattr(self, "_pack", None)
         status = self.assistant.status()
         if self._busy_since is not None:
@@ -853,9 +1000,9 @@ class HayabusaPanel(QWidget):
                 "\nLocal assistant, reading %d event(s) of this finding…" % len(pack.facts)
             )
         self._pending_question = question
-        self.explain_button.setEnabled(False)
-        self.ask_button.setEnabled(False)
         self._busy_since = time.monotonic()
+        self._request_context = (self.assistant_scope(), pack)
+        self.update_assistant_controls()
         self._ticker.start()
         first = not getattr(self, "_engine_used", False)
         self.progress_label.setText(
@@ -867,19 +1014,18 @@ class HayabusaPanel(QWidget):
             lambda: answer(str(self.assistant.root), pack, question, schema=SCHEMA),
             self.explanation_ready,
             on_error=self.explanation_failed,
+            on_cancel=lambda: self.explanation_failed("Cancelled"),
         )
 
     def explanation_ready(self, result):
-        self._busy_since = None
-        self._ticker.stop()
+        pack = self._request_context[1]
+        belongs = self.finish_assistant_request()
         self._engine_used = True
-        pack = getattr(self, "_pack", None)
         question = getattr(self, "_pending_question", "")
         self._pending_question = ""
-        able = self.assistant.status().can_answer and bool(pack and pack.facts)
-        self.explain_button.setEnabled(able)
-        self.ask_button.setEnabled(able)
-        self.progress_label.setText("")
+        if not belongs:
+            self.progress_label.setText("Selection changed; the previous answer was not attached.")
+            return
         if not result or not result.get("ok"):
             self.explanation.appendPlainText(
                 "The local assistant did not answer: %s"
@@ -923,11 +1069,9 @@ class HayabusaPanel(QWidget):
             self._answers[pack.group_key] = rendered
 
     def explanation_failed(self, message):
-        self._busy_since = None
-        self._ticker.stop()
-        self.explain_button.setEnabled(True)
-        self.progress_label.setText("")
-        self.explanation.appendPlainText("The local assistant failed: %s" % message)
+        self._pending_question = ""
+        if self.finish_assistant_request():
+            self.explanation.appendPlainText("The local assistant failed: %s" % message)
 
     # ---------------------------------------------------------------- installation
     def open_rules(self):
@@ -1003,7 +1147,14 @@ class HayabusaPanel(QWidget):
         group = self.groups[int(item.data(Qt.UserRole))]
         menu = QMenu(self)
         menu.addAction("Show the alerts in the grid", lambda: self.open_in_grid(group))
-        menu.addAction("Bookmark every alert of this finding", lambda: self.bookmark(group))
+        sample_count = len(group.samples)
+        whole = self.mode == "sql" and group.count <= 100_000 or sample_count == group.count
+        label = (
+            "Bookmark every alert of this finding"
+            if whole
+            else f"Bookmark {sample_count} sampled alerts of this finding ({group.count} total)"
+        )
+        menu.addAction(label, lambda: self.bookmark(group))
         menu.exec(self.table.viewport().mapToGlobal(point))
 
     def open_in_grid(self, group):
@@ -1032,23 +1183,37 @@ class HayabusaPanel(QWidget):
         window.workbench.setCurrentIndex(0)
 
     def bookmark(self, group):
-        case = getattr(self.window, "case", None)
-        if case is None:
-            return
-        ids = [
-            int(self.rows[index]["__row_id"])
-            for index in group.samples
-            if isinstance(self.rows[index].get("__row_id"), (int, str))
-        ]
-        if not ids:
-            self.status.setText("Bookmarking needs the row identifiers of this analysis.")
+        case = self.analysis()
+        if (
+            case is None
+            or case is not self._loaded_case
+            or not any(item is group for item in self.groups)
+        ):
             return
         try:
-            case.bookmark_many(ids, "Hayabusa: " + group.title, mode="mark")
+            # SQL findings can resolve their complete row population. Large
+            # findings and fallback samples are explicitly bounded.
+            if self.mode == "sql" and group.count <= 100_000:
+                with case.operation():
+                    recent, _ = group_alerts_sql(case)
+                    current = next((item for item in recent if item.key == group.key), None)
+                    if current is None or current.count != group.count:
+                        raise ValueError("The finding population changed; refresh the findings.")
+                    ids = finding_rows(case, current, limit=100_000)
+            else:
+                ids = list(dict.fromkeys(int(value) for value in group.samples))
+            if not ids:
+                self.status.setText("Bookmarking needs the row identifiers of this analysis.")
+                return
+            case.bookmark_many(ids, mode="mark")
         except Exception as exc:
             self.status.setText("Bookmarking failed: %s" % exc)
             return
-        self.status.setText("Bookmarked %d alert(s) of this finding." % len(ids))
+        self.window.apply()
+        self.status.setText(
+            "Bookmarked %d of %d alert(s) of this finding%s."
+            % (len(ids), group.count, " (sample only)" if len(ids) != group.count else "")
+        )
 
 
 class ModelChooser(QDialog):

@@ -104,6 +104,19 @@ def catalogue_ranges(data, wanted, folder, aliases):
     return owners
 
 
+class _SourceUnavailable(Exception):
+    """A registered candidate cannot currently be used to certify the alert."""
+
+
+def _candidate_case(library, identifier, entry):
+    from fireblade.web.service import ServiceError
+
+    try:
+        return library._case_for(identifier, entry["index"], entry)
+    except ServiceError as exc:
+        raise _SourceUnavailable from exc
+
+
 def source_ranges(library, identifier, wanted, folder, aliases):
     """Only ranges whose catalogue entry records this exact evidence file."""
     data = library.library.read(identifier)
@@ -126,8 +139,12 @@ def source_ranges(library, identifier, wanted, folder, aliases):
         if owner is None:
             continue
         originals, names = owner
-        case = library._case_for(identifier, entry["index"], entry)
-        for ref in grid_review.source_ranges(case):
+        case = _candidate_case(library, identifier, entry)
+        try:
+            references = grid_review.source_ranges(case)
+        except (OSError, ValueError, KeyError) as exc:
+            raise _SourceUnavailable from exc
+        for ref in references:
             raw_path = path_key(folder, names, ref["path"])
             original = originals.get(raw_path)
             if original is not None:
@@ -166,6 +183,14 @@ def channel_aliases(library):
 
 
 def timestamp(value):
+    # A parser's wall-clock reading is not an established UTC instant unless
+    # the original field records a zone. Do not certify naive equality.
+    if not re.search(
+        r"\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\s*(?:Z|UTC|[+-]\d{2}:?\d{2})$",
+        value.strip(),
+        flags=re.IGNORECASE,
+    ):
+        return None
     stamp = instant(re.sub(r"\s+UTC$", "+00:00", value, flags=re.IGNORECASE))
     if stamp is None:
         return None
@@ -260,59 +285,65 @@ def lookup(library, identifier, index, row_id):
         return {**result, "message": "The alert has no single usable EVTX record ID."}
 
     matches = {}
-    for entry, limits, original in source_ranges(
-        library, identifier, wanted.pop(), folder, aliases
-    ):
-        analysis = entry["index"]
-        candidate = library._case_for(identifier, analysis, entry)
-        columns = {name.casefold(): position for position, name in enumerate(candidate.headers)}
-        available = original_headers(original)
-        record_column = next(
-            (
-                columns[name]
-                for name in ("eventrecordid", "recordid", "recordnumber")
-                if name in available and name in columns
-            ),
-            None,
-        )
-        if record_column is None:
-            continue
-        if not candidate.matches_source_info(entry["source_info"]):
-            return {
-                **result,
-                "message": "The parsed source analysis has changed and could not be verified.",
-            }
-        expression = f"trim(CAST({candidate.column(record_column)} AS VARCHAR))"
-        first, end = limits["first_row"], limits["first_row"] + limits["rows"]
-        with candidate.lock, candidate.operation():
-            rows = candidate.db.execute(
-                f"SELECT __row_id FROM events WHERE __row_id>=? AND __row_id<? "
-                f"AND regexp_full_match({expression}, '[0-9]{{1,20}}') "
-                f"AND try_cast({expression} AS HUGEINT)=? ORDER BY __row_id LIMIT ?",
-                [first, end, int(record), MAX_RECORD_CANDIDATES + 1],
-            ).fetchall()
-        if len(rows) > MAX_RECORD_CANDIDATES:
-            return {
-                **result,
-                "message": "Too many rows in this source share the alert’s record ID to identify one.",
-            }
-        for (row,) in rows:
-            if analysis == index and row == row_id:
+    try:
+        for entry, limits, original in source_ranges(
+            library, identifier, wanted.pop(), folder, aliases
+        ):
+            analysis = entry["index"]
+            candidate = _candidate_case(library, identifier, entry)
+            columns = {name.casefold(): position for position, name in enumerate(candidate.headers)}
+            available = original_headers(original)
+            record_column = next(
+                (
+                    columns[name]
+                    for name in ("eventrecordid", "recordid", "recordnumber")
+                    if name in available and name in columns
+                ),
+                None,
+            )
+            if record_column is None:
                 continue
-            values = library._row_values(candidate, row)
-            original_values = {
-                key: value for key, value in values.items() if key.casefold() in available
-            }
-            fields = comparison(alert, original_values, channel_map)
-            if fields is None:
-                continue
-            identity = (path_key(folder, aliases, limits["path"]), row - first + 1)
-            matches.setdefault(identity, (analysis, row, fields, original_values))
-            if len(matches) > 1:
+            if not candidate.matches_source_info(entry["source_info"]):
                 return {
                     **result,
-                    "message": "Several original rows match this alert. A single exact source cannot be verified.",
+                    "message": "The parsed source analysis has changed and could not be verified.",
                 }
+            expression = f"trim(CAST({candidate.column(record_column)} AS VARCHAR))"
+            first, end = limits["first_row"], limits["first_row"] + limits["rows"]
+            with candidate.lock, candidate.operation():
+                rows = candidate.db.execute(
+                    f"SELECT __row_id FROM events WHERE __row_id>=? AND __row_id<? "
+                    f"AND regexp_full_match({expression}, '[0-9]{{1,20}}') "
+                    f"AND try_cast({expression} AS HUGEINT)=? ORDER BY __row_id LIMIT ?",
+                    [first, end, int(record), MAX_RECORD_CANDIDATES + 1],
+                ).fetchall()
+            if len(rows) > MAX_RECORD_CANDIDATES:
+                return {
+                    **result,
+                    "message": "Too many rows in this source share the alert’s record ID to identify one.",
+                }
+            for (row,) in rows:
+                if analysis == index and row == row_id:
+                    continue
+                values = library._row_values(candidate, row)
+                original_values = {
+                    key: value for key, value in values.items() if key.casefold() in available
+                }
+                fields = comparison(alert, original_values, channel_map)
+                if fields is None:
+                    continue
+                identity = (path_key(folder, aliases, limits["path"]), row - first + 1)
+                matches.setdefault(identity, (analysis, row, fields, original_values))
+                if len(matches) > 1:
+                    return {
+                        **result,
+                        "message": "Several original rows match this alert. A single exact source cannot be verified.",
+                    }
+    except _SourceUnavailable:
+        return {
+            **result,
+            "message": "The parsed source analysis has changed or is unavailable and could not be verified.",
+        }
 
     if not matches:
         return {
@@ -320,7 +351,15 @@ def lookup(library, identifier, index, row_id):
             "message": "No current analysis contains a verified record for this EVTX file and alert.",
         }
     analysis, row, fields, values = next(iter(matches.values()))
-    source = library.timeline_source_row(identifier, analysis, row)
+    from fireblade.web.service import ServiceError
+
+    try:
+        source = library.timeline_source_row(identifier, analysis, row)
+    except ServiceError:
+        return {
+            **result,
+            "message": "The parsed source analysis has changed or is unavailable and could not be verified.",
+        }
     source.update(
         file=paths[0],
         record_id=record,

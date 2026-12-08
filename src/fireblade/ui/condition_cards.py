@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from fireblade.core.models import OPERATORS, Filter, FilterGroup
+from fireblade.ui.language import add_data_items
 
 
 def button(text, callback, parent=None):
@@ -37,7 +38,7 @@ class ConditionRow(QFrame):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
         self.column = QComboBox()
-        self.column.addItems(editor.headers)
+        add_data_items(self.column, editor.headers)
         self.column.setCurrentIndex(condition.column)
         self.column.setAccessibleName("Colonne de la condition")
         self.column.setMinimumContentsLength(10)

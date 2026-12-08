@@ -5,15 +5,14 @@ import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import chapters from '../src/product-film.json' with {type:'json'};
 import french from '../src/product-captions-fr.json' with {type:'json'};
+import animation from '../src/product-animation.json' with {type:'json'};
+import {changingFrames} from './product-frame-plan.mjs';
 
 const root=fileURLToPath(new URL('../', import.meta.url));
 const require=createRequire(import.meta.url);
 const cli=join(dirname(require.resolve('@remotion/cli/package.json')),'remotion-cli.js');
 const output=resolve(root,'out/kogarasu-0.16.3-product-film.mp4');
-const fps=24;
-mkdirSync(dirname(output),{recursive:true});
-const temporary=mkdtempSync(join(dirname(output),'.product-film-'));
-const path=name=>join(temporary,name);
+const fps=animation.fps;
 const run=(binary,args)=>execFileSync(binary,args,{cwd:root,stdio:'inherit'});
 const srtTime=seconds=>new Date(seconds*1000).toISOString().slice(11,23).replace('.',',');
 
@@ -21,22 +20,16 @@ const srtTime=seconds=>new Date(seconds*1000).toISOString().slice(11,23).replace
 // then deliberately holds the screen for reading. Render every changing frame,
 // reuse the exact last Remotion frame during those stationary intervals, and
 // encode a continuous 24 fps stream. Real browser motion clips retain every frame.
-let time=0;
+let time=0,frameOffset=0;
 const frames=new Set(), metadata=[';FFMETADATA1'], subtitles=[], frenchSubtitles=[], webvtt=['WEBVTT',''], frenchVtt=['WEBVTT',''];
-const add=(offset,first,last,limit)=>{for(let f=Math.max(0,first);f<=Math.min(last,limit-1);f++)frames.add(offset+f);};
 for(const chapter of chapters){
   const start=time;
   for(const shot of chapter.shots){
-    const offset=time*fps,limit=shot.seconds*fps;
     // Interface views are fixed and readable: no camera movement or image crop.
     // Keep the actual motion recordings at native frame rate; still-to-still
     // cuts and teaser alternates need only their exact boundary frames.
-    const intro=shot.kind==='intro'||shot.kind==='outro'?2.6:shot.kind==='report-flow'?1.7:0;
-    add(offset,0,Math.ceil(intro*fps),limit);
-    if(shot.kind==='montage'){add(offset,Math.ceil(limit/3),Math.ceil(limit/3),limit);add(offset,Math.ceil(2*limit/3),Math.ceil(2*limit/3),limit);}
-    if(shot.motion){const begin=Math.round(shot.motionStart*fps),end=begin+Math.round(shot.motionSeconds*fps);add(offset,begin,end,limit);}
-    else if(shot.after){const cut=Math.ceil(shot.seconds*fps*.48);add(offset,cut,cut,limit);}
-    add(offset,limit-1,limit-1,limit);
+    for(const frame of changingFrames(shot,fps))frames.add(frameOffset+frame);
+    frameOffset+=shot.seconds*fps;
     const end=time+shot.seconds;
     subtitles.push(`${subtitles.length+1}\n${srtTime(time)} --> ${srtTime(end)}\n${shot.caption}\n`);
     webvtt.push(`${srtTime(time).replace(',','.')} --> ${srtTime(end).replace(',','.')}\n${shot.caption}\n`);
@@ -47,6 +40,10 @@ for(const chapter of chapters){
   }
   metadata.push('[CHAPTER]','TIMEBASE=1/1000',`START=${start*1000}`,`END=${time*1000}`,`title=${chapter.title}`);
 }
+// Validation above creates no temporary output.
+mkdirSync(dirname(output),{recursive:true});
+const temporary=mkdtempSync(join(dirname(output),'.product-film-'));
+const path=name=>join(temporary,name);
 try{
   const chrome=process.env.KOGARASU_CHROMIUM;
   const selected=[...frames].sort((a,b)=>a-b);
@@ -57,7 +54,7 @@ try{
   for(const name of readdirSync(path('selected'))){const match=/^frame-(\d+)\.(?:jpg|jpeg)$/.exec(name);if(match)rendered.set(Number(match[1]),join(path('selected'),name));}
   if(rendered.size!==selected.length||selected.some(f=>!rendered.has(f)))throw new Error(`Frame sequence mismatch: wanted ${selected.length}, got ${rendered.size}.`);
   let last;
-  for(let f=0;f<time*fps;f++){
+  for(let f=0;f<frameOffset;f++){
     if(rendered.has(f))last=rendered.get(f);
     if(!last)throw new Error(`Missing first frame ${f}`);
     linkSync(last,join(path('sequence'),`frame-${String(f).padStart(5,'0')}.jpg`));

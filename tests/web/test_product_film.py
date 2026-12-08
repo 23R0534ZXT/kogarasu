@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -52,7 +55,6 @@ def test_archived_films_and_planned_memory_analysis_are_preserved():
         "v0.16.1/kogarasu-demo.mp4",
         "v0.16.1/kogarasu-walkthrough.mp4",
         "v0.16.2/kogarasu-0.16.2-walkthrough.mp4",
-        "https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4",
     ):
         assert name not in readme and name in player
     assert "## Explore Kogarasu — the product film" not in readme
@@ -63,6 +65,104 @@ def test_archived_films_and_planned_memory_analysis_are_preserved():
     assert roadmap.index("VolWeb") < roadmap.index("AI analyst assistant")
     assert (ROOT / "docs/assets/host/kogarasu-product-cover.webp").is_file()
     assert (ROOT / "docs/assets/host/kogarasu-product-player.webp").is_file()
+
+
+def test_product_player_uses_local_media_and_downloads_it():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    import pytest
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    content = (DEMO / "product-player.html").read_text(encoding="utf-8")
+    payload = b"example video bytes"
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/subfolder/demo/":
+                mime, body = "text/html", content.encode()
+            elif self.path.startswith("/subfolder/demo/kogarasu-0.16.3-product-film.mp4"):
+                mime, body = "video/mp4", payload
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        origin = f"http://127.0.0.1:{server.server_port}/subfolder/demo/"
+        try:
+            with playwright.sync_playwright() as pw:
+                browser = pw.chromium.launch(
+                    executable_path=os.environ.get("FIREBLADE_CHROMIUM") or None
+                )
+                try:
+                    page = browser.new_page(accept_downloads=True)
+                    page.route(
+                        "**/*",
+                        lambda route: route.continue_()
+                        if route.request.url.startswith(origin)
+                        else route.abort(),
+                    )
+                    page.goto(origin, wait_until="domcontentloaded")
+                    source = page.locator("#film").evaluate("el => el.src")
+                    link = page.get_by_role("link", name="Download MP4")
+                    assert source.startswith(origin + "kogarasu-0.16.3-product-film.mp4")
+                    assert link.evaluate("el => el.href") == source
+                    with page.expect_download() as event:
+                        link.click()
+                    assert event.value.suggested_filename == "kogarasu-0.16.3-product-film.mp4"
+                    assert Path(event.value.path()).read_bytes() == payload
+                finally:
+                    browser.close()
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_chapter_selection_keeps_only_latest_pending_seek_and_reports_error():
+    import pytest
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("FIREBLADE_CHROMIUM") or None)
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.abort())
+            page.set_content((DEMO / "product-player.html").read_text(encoding="utf-8"))
+            # Drive the media element's asynchronous boundary independently of codec support.
+            page.evaluate("""() => {
+                const media = document.querySelector('#film');
+                window.mediaTest = {ready: 0, time: 0, loads: 0, seeks: []};
+                Object.defineProperties(media, {
+                    readyState: {get: () => mediaTest.ready},
+                    currentTime: {
+                        get: () => mediaTest.time,
+                        set: value => {mediaTest.seeks.push(value); mediaTest.time=value;}
+                    }
+                });
+                media.load = () => {mediaTest.loads++;};
+            }""")
+            page.locator('[data-time="20"]').click()
+            page.locator('[data-time="60"]').click()
+            page.evaluate("""() => {
+                mediaTest.ready=1;
+                document.querySelector('#film').dispatchEvent(new Event('loadedmetadata'));
+            }""")
+            assert page.evaluate("mediaTest.seeks") == [60]
+            assert page.evaluate("mediaTest.loads") == 1
+            assert page.locator('[data-time="60"]').get_attribute("aria-current") == "true"
+            page.evaluate("mediaTest.ready=0")
+            page.locator('[data-time="100"]').click()
+            page.locator("#film").evaluate("el => el.dispatchEvent(new Event('error'))")
+            assert "unable" in page.locator("#chapter-status").inner_text().lower()
+        finally:
+            browser.close()
 
 
 def test_product_capture_manifest_matches_the_committed_media():
@@ -84,3 +184,64 @@ def test_product_interface_is_full_frame_in_a_fixed_right_panel():
     assert "transformOrigin:origin" not in source
     assert "function SplitScene(" in source
     assert "<SplitScene" in source
+
+
+def test_sparse_frame_plan_includes_real_motion_and_cut_boundaries():
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required to check the rendering plan")
+    script = """
+import assert from 'node:assert/strict';
+import {changingFrames} from './media/demo/scripts/product-frame-plan.mjs';
+assert.deepEqual(changingFrames({id:'motion', seconds:8, motion:'clip.mp4'}),
+  [0, ...Array.from({length:55}, (_, i) => 72+i), 191]);
+assert.deepEqual(changingFrames({id:'still', seconds:8, after:'next.webp'}), [0,93,191]);
+assert.deepEqual(changingFrames({id:'montage', kind:'montage', seconds:8}), [0,64,128,191]);
+assert.equal(changingFrames({id:'opening', kind:'intro', seconds:8})[60], 60);
+assert.throws(() => changingFrames({id:'bad', seconds:1, motion:'clip.mp4'}), /Invalid motion/);
+"""
+    subprocess.run([node, "--input-type=module", "-e", script], cwd=ROOT, check=True, timeout=30)
+
+
+def test_guide_renderer_passes_real_os_path_to_bundler(tmp_path):
+    """Exercise the script's entrypoint contract without a heavy Remotion render."""
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required to check the guide renderer")
+    checkout = tmp_path / "Kogarasu Review é"
+    (checkout / "scripts").mkdir(parents=True)
+    (checkout / "src").mkdir()
+    shutil.copyfile(
+        DEMO / "scripts/render-guide-stills.mjs", checkout / "scripts/render-guide-stills.mjs"
+    )
+    (checkout / "src/index.tsx").write_text("// fixture entrypoint")
+    shutil.copyfile(DEMO / "src/timing.json", checkout / "src/timing.json")
+    for name, source in {
+        "bundler": """
+import {accessSync} from 'node:fs';
+export async function bundle({entryPoint}) { accessSync(entryPoint); return entryPoint; }
+""",
+        "renderer": """
+import {writeFileSync} from 'node:fs';
+export async function openBrowser() { return {close: async () => {}}; }
+export async function selectComposition() { return {fps:10, durationInFrames:173}; }
+export async function renderStill({output, frame}) { writeFileSync(output, String(frame)); }
+""",
+    }.items():
+        folder = checkout / "node_modules" / "@remotion" / name
+        folder.mkdir(parents=True)
+        (folder / "package.json").write_text('{"type":"module","exports":"./index.mjs"}')
+        (folder / "index.mjs").write_text(source)
+    output = checkout / "out"
+    subprocess.run(
+        [node, "scripts/render-guide-stills.mjs", str(output), "1"],
+        cwd=checkout,
+        check=True,
+        timeout=30,
+    )
+    assert (output / "guide-00.jpg").read_text() == "43"
+    assert (output / "guide-01.jpg").read_text() == "129"

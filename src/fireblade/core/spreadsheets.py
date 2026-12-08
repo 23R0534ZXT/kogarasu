@@ -36,18 +36,31 @@ def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
         if sheet not in workbook.sheetnames:
             raise ValueError(f"Feuille Excel introuvable : {sheet}")
         worksheet = workbook[sheet]
-        if worksheet.max_column and worksheet.max_column > 1024:
-            raise ValueError("Une feuille de plus de 1024 colonnes n’est pas prise en charge")
         estimate = max(0, worksheet.max_row - 1) if worksheet.max_row is not None else None
         if on_rows:
             on_rows(0, estimate, estimate is not None)
+        # The dimension stored by the exporter may be stale. Discover the real
+        # width without loading the sheet into memory, then stream rectangular rows.
+        # A two-pass read also avoids padding a small sheet to a false huge dimension.
+        worksheet.reset_dimensions()
+        width = 0
+        for number, row in enumerate(worksheet.iter_rows(values_only=True)):
+            if number % 256 == 0:
+                check_cancelled()
+                if on_rows and number:
+                    on_rows(number, estimate, estimate is not None)
+            width = max(width, len(row))
+            if width > 1024:
+                raise ValueError("Une feuille de plus de 1024 colonnes n’est pas prise en charge")
+        if not width:
+            raise ValueError("La première ligne doit contenir les noms des colonnes")
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", newline="", suffix=".csv", dir=directory, delete=False
         ) as output:
             temporary = Path(output.name)
             writer = csv.writer(output)
             number = 0
-            for number, row in enumerate(worksheet.iter_rows(values_only=True)):
+            for number, row in enumerate(worksheet.iter_rows(max_col=width, values_only=True)):
                 if number % 256 == 0:
                     check_cancelled()
                 values = [cell_text(value) for value in row]
@@ -55,8 +68,6 @@ def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
                     if not values or not any(values):
                         raise ValueError("La première ligne doit contenir les noms des colonnes")
                 writer.writerow(values)
-                if on_rows and number and number % 256 == 0:
-                    on_rows(number, estimate, estimate is not None)
         if on_rows:
             on_rows(number, number, False)
         yield temporary

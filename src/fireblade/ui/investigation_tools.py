@@ -148,6 +148,7 @@ class InvestigationToolsMixin:
             return
         if (
             self.busy
+            or getattr(self, "_case_destruction_in_progress", False)
             or self.jobs
             or self.pool.activeThreadCount()
             or self.open_queue
@@ -332,6 +333,7 @@ class InvestigationToolsMixin:
             return
         data = copy.deepcopy(self.active_investigation)
         documents = copy.deepcopy(self.documents)
+        closed = copy.deepcopy(self.closed_documents)
         active = self.active_document
         case = self.case
 
@@ -344,7 +346,8 @@ class InvestigationToolsMixin:
                 missing_sources=result["missing_sources"],
             )
             self.statusBar().showMessage(
-                f"Archive vérifiée créée · {result['files']} fichiers · {len(result['missing_sources'])} source(s) non incluse(s) : {result['path']}"
+                f"Archive vérifiée créée · {len(documents)} ouvertes + {len(closed)} fermées · "
+                f"{result['files']} fichiers · {len(result['missing_sources'])} source(s) non incluse(s) : {result['path']}"
             )
 
         self.statusBar().showMessage("Création puis vérification SHA-256 de l’archive portable…")
@@ -364,6 +367,7 @@ class InvestigationToolsMixin:
                 active_case=case,
                 settings=self.settings,
                 include_extra_files=True,
+                closed_documents=closed,
             ),
             done,
             exclusive=True,
@@ -430,7 +434,12 @@ class InvestigationToolsMixin:
 
                 applied = panel.applied_filters
                 caption = (
-                    "Vue visible de la chronologie, instantané après indexation. Corrélation : "
+                    (
+                        "ATTENTION : index à reconstruire. "
+                        if panel.store and not panel.is_current()
+                        else ""
+                    )
+                    + "Vue visible de la chronologie, instantané après indexation. Corrélation : "
                     + KINDS.get(applied.get("kind", "text"), "Tout le texte")
                     + " · "
                     + (applied.get("text") or "aucune")

@@ -14,7 +14,8 @@ from itertools import count
 from pathlib import Path, PureWindowsPath
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
+from fastapi.responses import JSONResponse as BaseJSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -25,15 +26,34 @@ from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
 
 
+class JSONResponse(BaseJSONResponse):
+    """Encode filesystem byte-preserving references as JSON escapes, not invalid UTF-8."""
+
+    def render(self, content) -> bytes:
+        return json.dumps(
+            content, ensure_ascii=True, allow_nan=False, separators=(",", ":")
+        ).encode("ascii")
+
+
 class TemporaryDownloadResponse(FileResponse):
     """A generated download owns its temporary file, including interrupted transfers."""
+
+    def __init__(self, *args, cleanup_parent=False, on_cleanup=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cleanup_parent = cleanup_parent
+        self.on_cleanup = on_cleanup
 
     async def __call__(self, scope, receive, send):
         try:
             await super().__call__(scope, receive, send)
         finally:
             with suppress(OSError):
-                Path(self.path).unlink(missing_ok=True)
+                target = Path(self.path)
+                target.unlink(missing_ok=True)
+                if self.cleanup_parent:
+                    target.parent.rmdir()
+            if self.on_cleanup is not None:
+                self.on_cleanup(self.path)
 
 
 STATIC = Path(__file__).with_name("static")
@@ -64,6 +84,7 @@ class ExportOptions(BaseModel):
     grouped: bool = False
     annotations: bool = False
     format: str = "csv"
+    recorded_path: str | None = None
 
 
 def _whole(value, name="value") -> int:
@@ -72,12 +93,11 @@ def _whole(value, name="value") -> int:
     ``int(None)`` raises TypeError, which the routes do not catch: a missing or null
     field would reach the analyst as a 500 and a traceback instead of a sentence.
     """
-    if isinstance(value, bool) or value is None:
-        raise ValueError(f"A whole number is required for the {name}.")
-    try:
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
         return int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"A whole number is required for the {name}.") from exc
+    raise ValueError(f"A whole number is required for the {name}.")
 
 
 def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
@@ -227,6 +247,7 @@ def create_app(
         version=version or "0",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
+        default_response_class=JSONResponse,
     )
 
     app.add_middleware(BrowserOrigin)
@@ -250,6 +271,7 @@ def create_app(
             "root": catalogue["root"],
             "cases": len(catalogue["cases"]),
             "errors": len(catalogue["errors"]),
+            "busy": library.driver_busy(),
             "update": updates.info(refresh=False),
         }
 
@@ -417,10 +439,10 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.delete("/api/cases/{identifier}/analyses/{index}")
-    def close_analysis(identifier: str, index: int):
+    def close_analysis(identifier: str, index: int, recorded_path: str | None = None):
         """Close one analysis of the workspace; the file stays in the case."""
         try:
-            return library.close_analysis(identifier, index)
+            return library.close_analysis(identifier, index, recorded_path=recorded_path)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -437,6 +459,7 @@ def create_app(
                 delimiter=(payload or {}).get("delimiter") or None,
                 encoding=(payload or {}).get("encoding") or None,
                 identifier=identifier,
+                sheet=(payload or {}).get("sheet") or "",
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -447,17 +470,19 @@ def create_app(
         file: UploadFile = File(...),
         delimiter: str | None = Form(None),
         encoding: str | None = Form(None),
+        sheet: str = Form(""),
     ):
         """The browser hands the file over, the preview reads it, nothing is imported.
 
         The bytes land in the case's own evidence folder, the same place the import
         reads them from: confirming the preview does not send them a second time.
         """
-        folder = library.library.folder(identifier)
         try:
-            return library.preview_source(
-                _store_upload(folder, file), delimiter=delimiter, encoding=encoding
-            )
+            with library.case_activity(identifier):
+                folder = library.library.folder(identifier)
+                return library.preview_source(
+                    _store_upload(folder, file), delimiter=delimiter, encoding=encoding, sheet=sheet
+                )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -474,24 +499,25 @@ def create_app(
         with its relative path, the tree is rebuilt in the case, and the folder is then
         previewed and imported exactly as the desktop imports a collection.
         """
-        folder = library.library.folder(identifier)
-        evidence = folder / "evidence"
         parts = Path(relative.replace("\\", "/")).parts
         if not parts or ".." in parts or parts[0] == "/":
             raise HTTPException(status_code=400, detail="Invalid relative path.")
         try:
-            if batch == "new":
-                evidence.mkdir(parents=True, exist_ok=True)
-                batch = Path(tempfile.mkdtemp(prefix="upload-", dir=evidence)).name
-            elif batch and (
-                not re.fullmatch(r"upload-[a-z0-9_]+", batch)
-                or not (evidence / batch).is_dir()
-                or (evidence / batch).is_symlink()
-            ):
-                raise HTTPException(status_code=400, detail="Unknown folder upload.")
-            path = Path(batch, *parts)
-            target = _store_upload(folder, file, relative=str(path))
-        except (ValueError, OSError) as exc:
+            with library.case_activity(identifier):
+                folder = library.library.folder(identifier)
+                evidence = folder / "evidence"
+                if batch == "new":
+                    evidence.mkdir(parents=True, exist_ok=True)
+                    batch = Path(tempfile.mkdtemp(prefix="upload-", dir=evidence)).name
+                elif batch and (
+                    not re.fullmatch(r"upload-[a-z0-9_]+", batch)
+                    or not (evidence / batch).is_dir()
+                    or (evidence / batch).is_symlink()
+                ):
+                    raise HTTPException(status_code=400, detail="Unknown folder upload.")
+                path = Path(batch, *parts)
+                target = _store_upload(folder, file, relative=str(path))
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         root = evidence / batch / parts[0]
         return {"path": str(target), "root": str(root), "batch": batch}
@@ -503,20 +529,24 @@ def create_app(
         file: UploadFile = File(...),
         delimiter: str | None = Form(None),
         encoding: str | None = Form(None),
+        sheet: str = Form(""),
     ):
         """The browser cannot hand over a server path: the file is sent, stored in
         the case's own evidence folder, then read by the same collection."""
-        folder = library.library.folder(identifier)
-        target = _store_upload(folder, file)
         try:
-            return library.import_source(
-                identifier,
-                target,
-                tools_root=tools_root,
-                organization=organization,
-                delimiter=delimiter,
-                encoding=encoding,
-            )
+            with library.case_activity(identifier):
+                folder = library.library.folder(identifier)
+                target = _store_upload(folder, file)
+                if target.suffix.lower() in library.EXCEL_SUFFIXES:
+                    return library.import_table(identifier, target, sheet=sheet)
+                return library.import_source(
+                    identifier,
+                    target,
+                    tools_root=tools_root,
+                    organization=organization,
+                    delimiter=delimiter,
+                    encoding=encoding,
+                )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -527,9 +557,17 @@ def create_app(
         limit: int = 50,
         index: int | None = None,
         offset: int = 0,
+        recorded_path: str | None = None,
     ):
         try:
-            return library.search(identifier, text, limit=limit, index=index, offset=offset)
+            return library.search(
+                identifier,
+                text,
+                limit=limit,
+                index=index,
+                offset=offset,
+                recorded_path=recorded_path,
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -573,7 +611,14 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
         headers = {f"X-Fireblade-{key}": str(value) for key, value in receipt.items()}
-        return FileResponse(target, media_type="text/csv", filename=target.name, headers=headers)
+        return TemporaryDownloadResponse(
+            target,
+            media_type="text/csv",
+            filename=target.name,
+            headers=headers,
+            cleanup_parent=True,
+            on_cleanup=library.release_download,
+        )
 
     @app.get("/api/cases/{identifier}/hunts/{name}/hits/{hit_id}/source")
     def hunt_hit_source(identifier: str, name: str, hit_id: int):
@@ -679,9 +724,9 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/analyses/{index}/views/{name}")
-    def view(identifier: str, index: int, name: str):
+    def view(identifier: str, index: int, name: str, recorded_path: str | None = None):
         try:
-            return library.view(identifier, index, name)
+            return library.view(identifier, index, name, recorded_path=recorded_path)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -708,7 +753,9 @@ def create_app(
         except (TypeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail="row_id is required.") from exc
         try:
-            return library.pivot(identifier, index, row_id)
+            return library.pivot(
+                identifier, index, row_id, recorded_path=(payload or {}).get("recorded_path")
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1093,25 +1140,33 @@ def create_app(
         return FileResponse(path, filename=name)
 
     @app.post("/api/cases/{identifier}/analyses/{index}/rows/{row_id}/context")
-    def alert_context(identifier: str, index: int, row_id: int, minutes: int = 5):
+    def alert_context(
+        identifier: str, index: int, row_id: int, minutes: int = 5, recorded_path: str | None = None
+    ):
         """The EVTX events around an alert, as a new analysis of the case."""
         try:
-            return library.alert_context(identifier, index, row_id, minutes=minutes)
+            return library.alert_context(
+                identifier, index, row_id, minutes=minutes, recorded_path=recorded_path
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cases/{identifier}/analyses/{index}/rows/{row_id}/source")
-    def alert_source_event(identifier: str, index: int, row_id: int):
+    def alert_source_event(
+        identifier: str, index: int, row_id: int, recorded_path: str | None = None
+    ):
         """Which analysis holds the event an alert came from, and how to filter on it."""
         try:
-            return library.alert_source_event(identifier, index, row_id)
+            return library.alert_source_event(
+                identifier, index, row_id, recorded_path=recorded_path
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/analyses/{index}/rows/{row_id}/alert-evidence")
-    def alert_evidence(identifier: str, index: int, row_id: int):
+    def alert_evidence(identifier: str, index: int, row_id: int, recorded_path: str | None = None):
         try:
-            return library.alert_evidence(identifier, index, row_id)
+            return library.alert_evidence(identifier, index, row_id, recorded_path=recorded_path)
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
@@ -1124,6 +1179,15 @@ def create_app(
         try:
             return library.bookmark_finding(
                 identifier, index, finding, note=(payload or {}).get("note") or None
+            )
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/cases/{identifier}/analyses/{index}/finding-scope")
+    def finding_scope(identifier: str, index: int, payload: dict):
+        try:
+            return library.finding_scope(
+                identifier, index, payload.get("key"), recorded_path=payload.get("recorded_path")
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1192,7 +1256,7 @@ def create_app(
                     status_code=400, detail="'dates' must be a JSON object."
                 ) from exc
         try:
-            data, receipt = library.timeline_export(
+            target, receipt = library.timeline_export(
                 identifier,
                 start=start,
                 end=end,
@@ -1210,6 +1274,7 @@ def create_app(
                 column_filters=_json_object(column_filters, "column_filters"),
                 sort=sort,
                 descending=descending,
+                return_path=True,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1219,19 +1284,28 @@ def create_app(
             "X-Fireblade-Expected": str(receipt.get("expected", "")),
             "X-Fireblade-Sha256": str(receipt.get("sha256", "")),
         }
-        return Response(content=data, media_type="text/csv", headers=headers)
+        return TemporaryDownloadResponse(
+            target,
+            media_type="text/csv",
+            filename="timeline.csv",
+            headers=headers,
+            cleanup_parent=True,
+            on_cleanup=library.release_download,
+        )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/profile")
-    def profile_for(identifier: str, index: int):
+    def profile_for(identifier: str, index: int, recorded_path: str | None = None):
         try:
-            return library.profiles_for(identifier, index)
+            return library.profiles_for(identifier, index, recorded_path=recorded_path)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/cases/{identifier}/analyses/{index}/profile")
-    def apply_profile(identifier: str, index: int):
+    def apply_profile(identifier: str, index: int, payload: dict | None = None):
         try:
-            return library.apply_profile(identifier, index)
+            return library.apply_profile(
+                identifier, index, recorded_path=(payload or {}).get("recorded_path")
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1250,7 +1324,11 @@ def create_app(
     @app.post("/api/cases/{identifier}/analyses/reorder")
     def reorder_analyses(identifier: str, payload: dict):
         try:
-            return library.reorder_analyses(identifier, (payload or {}).get("order") or [])
+            return library.reorder_analyses(
+                identifier,
+                (payload or {}).get("order") or [],
+                expected_paths=(payload or {}).get("expected_paths"),
+            )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1286,30 +1364,32 @@ def create_app(
         """Start an import in the background; the caller polls it and can stop it.
 
         `sources` is the files of one selection, read together as one collection."""
-        library.library.folder(identifier)
         try:
-            workers = (
-                _whole(parsing_threads, "import threads") if parsing_threads is not None else None
-            )
-            if file is not None:
-                if workers is not None:
-                    raise ValueError("An import thread override is available for folders only.")
-                target = _store_upload(library.library.folder(identifier), file)
-            elif sources:
-                target = sources
-            elif source:
-                target = source
-            else:
-                raise HTTPException(status_code=400, detail="A file or a 'source' is required.")
-            return library.start_import_job(
-                identifier,
-                target,
-                organization=organization,
-                delimiter=delimiter,
-                encoding=encoding,
-                sheet=sheet,
-                parsing_threads=workers,
-            )
+            with library.case_activity(identifier):
+                workers = (
+                    _whole(parsing_threads, "import threads")
+                    if parsing_threads is not None
+                    else None
+                )
+                if file is not None:
+                    if workers is not None:
+                        raise ValueError("An import thread override is available for folders only.")
+                    target = _store_upload(library.library.folder(identifier), file)
+                elif sources:
+                    target = sources
+                elif source:
+                    target = source
+                else:
+                    raise HTTPException(status_code=400, detail="A file or a 'source' is required.")
+                return library.start_import_job(
+                    identifier,
+                    target,
+                    organization=organization,
+                    delimiter=delimiter,
+                    encoding=encoding,
+                    sheet=sheet,
+                    parsing_threads=workers,
+                )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1573,36 +1653,41 @@ def create_app(
         }
 
     @app.get("/api/cases/{identifier}/coverage")
+    def coverage_read(identifier: str, run: bool = False):
+        """Read the last saved check; running a check requires an explicit write request."""
+        if run:
+            raise HTTPException(status_code=405, detail="Run a new coverage check with POST.")
+        try:
+            return library.coverage_report(identifier, missing_ok=True)
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/cases/{identifier}/coverage")
     def coverage(
         identifier: str,
         expected: str = "observed",
         verify_hashes: bool = False,
         deep_checks: bool = True,
-        run: bool = True,
         tools: list[str] | None = Query(default=None),
+        payload: dict | None = Body(default=None),
     ):
-        """Run the coverage audit, or read the last one kept with the case."""
+        """Run the coverage audit and save its report with the case."""
         try:
-            if not run:
-                try:
-                    return library.coverage_report(identifier)
-                except ServiceError:
-                    # Reading what is kept is not a failure when nothing is kept yet.
-                    return {"report": None, "kept": False}
+            body = payload or {}
             return library.coverage(
                 identifier,
-                expected=expected,
-                expected_tools=tools,
-                verify_hashes=verify_hashes,
-                deep_checks=deep_checks,
+                expected=body.get("expected", expected),
+                expected_tools=body.get("tools", tools),
+                verify_hashes=body.get("verify_hashes", verify_hashes),
+                deep_checks=body.get("deep_checks", deep_checks),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/coverage/export")
-    def coverage_export(identifier: str, csv: bool = False):
+    def coverage_export(identifier: str, csv: bool = False, created: str | None = None):
         try:
-            data = library.coverage_export(identifier, as_csv=csv)
+            data = library.coverage_export(identifier, as_csv=csv, created=created)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         name = "coverage.csv" if csv else "coverage.json"
@@ -1715,6 +1800,7 @@ def create_app(
             "include_subdomains": payload.get("subdomains", True) is not False,
             "declared_format": (payload.get("format") or None),
             "live": payload.get("live") or None,
+            "recorded_path": payload.get("recorded_path"),
             **({"limit": int(payload["limit"])} if payload.get("limit") else {}),
         }
 
@@ -1914,15 +2000,18 @@ def create_app(
         recorded_path = (payload or {}).get("recorded_path")
         if recorded_path is not None and not isinstance(recorded_path, str):
             raise HTTPException(status_code=400, detail="The recorded analysis path must be text.")
-        return library.bookmark(
-            identifier,
-            index,
-            row_id,
-            (payload or {}).get("note", ""),
-            None if column in (None, "") else int(column),
-            mode=mode,
-            recorded_path=recorded_path,
-        )
+        try:
+            return library.bookmark(
+                identifier,
+                index,
+                row_id,
+                (payload or {}).get("note", ""),
+                None if column in (None, "") else _whole(column, "column"),
+                mode=mode,
+                recorded_path=recorded_path,
+            )
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}/analyses/{index}/columns")
     def columns(identifier: str, index: int):
@@ -2104,12 +2193,13 @@ def create_app(
         grouped: bool = False,
         annotations: bool = False,
         format: str = "csv",
+        recorded_path: str | None = None,
     ):
         wanted = (format or "csv").lower()
         if wanted not in ("csv", "xlsx"):
             raise HTTPException(status_code=400, detail="The export format is csv or xlsx.")
         try:
-            target = library.export(
+            target, name = library.export_download(
                 identifier,
                 index,
                 as_xlsx=wanted == "xlsx",
@@ -2133,16 +2223,18 @@ def create_app(
                 order=order,
                 order_descending=order_descending,
                 order_summary=order_summary,
+                recorded_path=recorded_path,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
-        name = library.export_name(identifier, index, wanted)
         media = (
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             if wanted == "xlsx"
             else "text/csv"
         )
-        return TemporaryDownloadResponse(target, media_type=media, filename=name)
+        return TemporaryDownloadResponse(
+            target, media_type=media, filename=name, on_cleanup=library.release_download
+        )
 
     @app.post("/api/cases/{identifier}/analyses/{index}/export")
     def export_json(identifier: str, index: int, options: ExportOptions):

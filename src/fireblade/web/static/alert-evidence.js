@@ -52,8 +52,8 @@ const alertEvidence = (() => {
   }
 
   function isCurrent(view, request) {
-    return session === view && view.request === request && state.openCase?.id === view.caseId
-      && modal().classList.contains("show");
+    return session === view && view.request === request && state.openCase?.id === view.caseId &&
+      caseOpenRevision === view.caseRevision && modal().classList.contains("show");
   }
 
   async function load(view, row) {
@@ -64,7 +64,7 @@ const alertEvidence = (() => {
     $("alert-evidence-open").disabled = $("alert-evidence-context").disabled = true;
     status("Verifying the source record…");
     try {
-      const payload = await api(`/api/cases/${view.caseId}/analyses/${view.index}/rows/${row}/alert-evidence`);
+      const payload = await api(`/api/cases/${view.caseId}/analyses/${view.index}/rows/${row}/alert-evidence${recordedQuery(view.recordedPath)}`);
       if (!isCurrent(view, request)) return;
       view.result = payload;
       render(payload);
@@ -73,14 +73,14 @@ const alertEvidence = (() => {
     }
   }
 
-  function open(index, rows) {
+  function open(index, rows, recordedPath = state.openCase?.analyses.find(item => item.index === index)?.recorded_path) {
     const caseId = state.openCase?.id;
     const candidates = [...new Set(rows.map(Number).filter(row => Number.isSafeInteger(row) && row > 0))];
-    if (!caseId || !Number.isInteger(index) || !candidates.length) {
+    if (!caseId || !recordedPath || !Number.isInteger(index) || !candidates.length) {
       say("Choose a Hayabusa alert first", true);
       return;
     }
-    const view = { caseId, index, request: 0 };
+    const view = { caseId, index, recordedPath, caseRevision: caseOpenRevision, request: 0 };
     session = view;
     const select = $("alert-evidence-row");
     select.replaceChildren(...candidates.map(row => new Option(`Grid row ${row}`, row)));
@@ -107,19 +107,20 @@ const alertEvidence = (() => {
       if (!isCurrent(view, request)) return;
       if (target.analysis == null) throw new Error("Open an analysis of this source file first.");
       highlighted = {
-        caseId: view.caseId, analysis: target.analysis, row: String(target.row_id),
+        caseId: view.caseId, analysis: target.analysis, recordedPath: target.recorded_path, row: String(target.row_id),
         columns: new Set(fields.map(field => target.columns.indexOf(field.source_column)).filter(index => index >= 0)),
       };
       closeModals();
-      await openGridRecord(target.analysis, target.row_id, "Source event");
+      await openVerifiedSource(target, view.caseId, "Source event");
       if (state.openCase?.id === view.caseId && state.analysis === target.analysis &&
-          String(state.selected) === String(target.row_id)) {
+          currentAnalysis()?.recorded_path === target.recorded_path && String(state.selected) === String(target.row_id)) {
         $("body").querySelector("tr.sel td.alert-evidence-match")?.scrollIntoView({
           block: "nearest", inline: "nearest",
         });
       }
     } catch (error) {
       if (isCurrent(view, request)) status(error.message, false, true);
+      else if (state.openCase?.id === view.caseId) say(error.message, true);
     } finally {
       if (isCurrent(view, request)) button.disabled = false;
     }
@@ -127,7 +128,7 @@ const alertEvidence = (() => {
 
   function columnsForRow(row) {
     return highlighted && highlighted.caseId === state.openCase?.id && highlighted.analysis === state.analysis &&
-      highlighted.row === String(row) ? highlighted.columns : null;
+      highlighted.recordedPath === currentAnalysis()?.recorded_path && highlighted.row === String(row) ? highlighted.columns : null;
   }
 
   function wire() {
@@ -137,9 +138,9 @@ const alertEvidence = (() => {
     $("alert-evidence-open").addEventListener("click", jump);
     $("alert-evidence-context").addEventListener("click", () => {
       if (session?.result && state.openCase?.id === session.caseId) {
-        const { index, row } = session;
+        const { index, row, recordedPath } = session;
         closeModals();
-        showAlertContext(index, row);
+        showAlertContext(index, row, recordedPath);
       }
     });
   }

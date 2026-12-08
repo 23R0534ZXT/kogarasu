@@ -6,10 +6,40 @@ on:
     branches: [main]
     paths:
       - 'src/fireblade/core/linux*.py'
+      - 'src/fireblade/core/parse_pool.py'
       - 'src/fireblade/core/collection*.py'
+      - 'src/fireblade/core/catscale.py'
+      - 'src/fireblade/core/archives.py'
+      - 'src/fireblade/core/external_archives.py'
+      - 'src/fireblade/core/protected_zip.py'
+      - 'src/fireblade/core/import_*.py'
+      - 'src/fireblade/core/generic_files.py'
+      - 'src/fireblade/core/textreader.py'
+      - 'src/fireblade/core/pdfreader.py'
+      - 'src/fireblade/core/spreadsheets.py'
+      - 'src/fireblade/core/legacy_excel.py'
+      - 'src/fireblade/core/plugin_registry.py'
+      - 'src/fireblade/core/reader_detection.py'
+      - 'src/fireblade/core/derived.py'
+      - 'src/fireblade/core/encodings.py'
+      - 'src/fireblade/core/engine.py'
+      - 'src/fireblade/core/errors.py'
+      - 'src/fireblade/core/profile*.py'
       - 'src/fireblade/core/timeline.py'
-      - 'tests/core/test_linux_logs.py'
+      - 'src/fireblade/core/coverage.py'
+      - 'tests/core/test_linux_*.py'
+      - 'tests/core/test_parse_pool.py'
+      - 'tests/core/test_collection*.py'
+      - 'tests/core/test_catscale.py'
+      - 'tests/core/test_log_formats.py'
+      - 'tests/core/test_audit_fix_ingestion_*.py'
+      - 'tests/core/test_audit_fix_qualification_readers.py'
+      - 'tests/core/test_coverage.py'
       - 'tests/core/test_timeline.py'
+      - 'tests/ui/test_linux_logs_desktop.py'
+      - 'tests/fixtures/tle-exports/**'
+      - 'tests/fixtures/legacy-workbook.json'
+      - 'requirements/runtime.txt'
       - 'scripts/benchmarks/linux*.py'
       - '.github/workflows/linux-logs.yml'
 
@@ -41,7 +71,23 @@ jobs:
       - run: >-
           python -m pip install --only-binary=:all: -r requirements/runtime.txt pytest psutil pyzipper==0.4.0
       - name: Reader, corruption, provenance and collection regression tests
-        run: python -m pytest tests/core/test_linux_logs.py tests/ui/test_linux_logs_desktop.py tests/core/test_catscale.py tests/core/test_collection.py tests/core/test_coverage.py tests/core/test_timeline.py -q --junitxml=artifacts/linux-log-tests.xml
+        run: >-
+          python -m pytest
+          tests/core/test_linux_logs.py
+          tests/core/test_linux_slices.py
+          tests/core/test_parse_pool.py
+          tests/core/test_log_formats.py
+          tests/core/test_catscale.py
+          tests/core/test_collection.py
+          tests/core/test_collection_exhaustive_inventory.py
+          tests/core/test_audit_fix_ingestion_streams.py
+          tests/core/test_audit_fix_ingestion_readers.py
+          tests/core/test_audit_fix_ingestion_collection.py
+          tests/core/test_audit_fix_qualification_readers.py
+          tests/ui/test_linux_logs_desktop.py
+          tests/core/test_coverage.py
+          tests/core/test_timeline.py
+          -q --junitxml=artifacts/linux-log-tests.xml
       - name: Bounded parsing and persisted collection checks
         run: python -m scripts.benchmarks.linux_logs --directory artifacts/linux-stress --gib 1 --import-rows 20000 --report artifacts/linux-log-qualification.json
       - uses: actions/upload-artifact@v4

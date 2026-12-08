@@ -180,6 +180,9 @@ def test_the_window_of_analyses_opens_one_reorders_and_saves_the_order(page, ser
     before = _nodes(page)
     command(page, "open-analyses")
     page.wait_for_selector("#analyses-modal.show")
+    page.wait_for_function(
+        "document.querySelectorAll('#analyses-list [data-analysis-line]').length === 3"
+    )
     assert page.locator("#analyses-list [data-analysis-line]").count() == 3
     page.locator("[data-analysis-up]").nth(2).click()  # beta.csv moves above alpha.csv
     page.wait_for_function("document.getElementById('status').innerText.includes('Order changed')")
@@ -188,8 +191,13 @@ def test_the_window_of_analyses_opens_one_reorders_and_saves_the_order(page, ser
     after = _nodes(page)
     assert after != before and sorted(after) == sorted(before)
     command(page, "open-analyses")
+    page.wait_for_function(
+        "document.querySelectorAll('#analyses-list [data-analysis-line]').length === 3"
+    )
+    wanted = page.locator("#analyses-list .analysis-name").nth(2).inner_text()
     page.locator("[data-analysis-open]").nth(2).click()
     page.wait_for_function("document.getElementById('status').innerText.includes('opened')")
+    assert page.evaluate("currentAnalysis().label") == wanted
 
 
 def test_workspace_moves_analysis_down_and_retains_order(page, server):
@@ -197,6 +205,9 @@ def test_workspace_moves_analysis_down_and_retains_order(page, server):
     before = _nodes(page)
     command(page, "open-analyses")
     page.wait_for_selector("#analyses-modal.show")
+    page.wait_for_function(
+        "document.querySelectorAll('#analyses-list [data-analysis-line]').length === 3"
+    )
     assert page.locator("[data-analysis-down]").count() == 3
     page.locator("[data-analysis-down]").first.click()
     page.click("#analyses-save")

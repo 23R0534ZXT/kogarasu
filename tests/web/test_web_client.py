@@ -161,7 +161,12 @@ def test_the_palette_offers_presets_and_custom_colours():
         assert f'data-colour="{key}"' in html, key
     assert 'data-theme="dark"' in css and '[data-theme="dark"]' in css
     assert "function applyPalette(" in js and "function loadPalette(" in js
-    assert 'localStorage.setItem("fireblade.palette"' in js
+    # Preferences still read and write the same durable key, through the
+    # storage adapter that also handles browsers without usable storage.
+    assert 'browserPreferences.setItem("fireblade.palette", JSON.stringify(paletteState))' in js
+    assert 'browserPreferences.getItem("fireblade.palette")' in js
+    assert "window.localStorage.setItem(key, value)" in js
+    assert "window.localStorage.getItem(key)" in js
     assert "loadPalette();" in js
 
 
@@ -331,7 +336,10 @@ def test_the_display_preferences_are_remembered_and_applied():
     for name in ("loadCopyPrefs", "saveCopyPrefs", "formatTimestamp"):
         assert f"function {name}(" in js, name
     assert "copyPrefs.headers" in js and "state.timestamps" in js
-    assert 'localStorage.setItem("fireblade.display"' in js
+    assert 'browserPreferences.setItem("fireblade.display", JSON.stringify(copyPrefs))' in js
+    assert 'browserPreferences.getItem("fireblade.display")' in js
+    assert "window.localStorage.setItem(key, value)" in js
+    assert "window.localStorage.getItem(key)" in js
 
 
 def test_a_disk_can_be_analysed_from_the_window():
@@ -436,9 +444,21 @@ def test_a_layout_leaves_as_a_file():
     js, html = _read(APP), _read(INDEX)
     assert 'data-act="layout-export"' in html and 'data-act="layout-import"' in html
     assert 'id="layout-file"' in html
-    for name in ("exportLayout", "importLayout", "layoutDocument", "saveDisplayNow"):
+    for name in ("exportLayout", "importLayout", "layoutDocument", "validatedLayout"):
         assert f"function {name}(" in js, name
-    assert "fireblade-layout" in js
+    assert 'format: "fireblade-layout"' in js and "version: 1" in js
+    # Imported layouts must be validated and saved to the captured analysis
+    # before they replace the displayed column positions.
+    importer = js[js.index("async function importLayout(") : js.index("const EXPR_OPERATORS")]
+    assert (
+        importer.index("validatedLayout(JSON.parse(await file.text()), columns)")
+        < importer.index(
+            "await apiPost(`${path}/display`, { ...layout.display, recorded_path: recordedPath })"
+        )
+        < importer.index("state.widths = layout.display.widths")
+    )
+    assert "if (!current()) return;" in importer
+    assert "`Layout imported:" in importer
 
 
 def test_the_imports_panel_lists_files_like_the_desktop():
@@ -622,10 +642,18 @@ def test_the_timeline_is_worked_by_hand():
 
 def test_a_workbook_asks_which_sheet():
     js, html = _read(APP), _read(INDEX)
-    assert 'id="preview-sheet"' in html and 'id="preview-sheet-row"' in html
-    assert "function offerSheets(" in js and "function chosenSheet(" in js
-    assert "/sheets" in js
-    assert 'body.append("sheet"' in js
+    # Each previewed workbook gets its own dynamically generated selector,
+    # rather than the obsolete shared selector in the static markup.
+    assert 'id="preview-sheet-row"' in html and 'id="preview-sheets"' in html
+    assert "function renderPreviewSheets(" in js and "function refreshPreviews(" in js
+    assert '$("preview-sheets").replaceChildren(...workbooks.map' in js
+    assert "item.payload.sheets.map" in js
+    assert "item.sheet = select.value" in js and "refreshPreviews([item])" in js
+    # The selected sheet is used both for the new preview and for that same
+    # workbook's confirmed import, with the server's multipart field intact.
+    assert "{ source, ...options, sheet }" in js
+    assert 'item.sheet || item.payload.sheet || ""' in js
+    assert 'body.append("sheet", sheet)' in js
 
 
 def test_a_rule_can_be_a_bar_a_scale_or_an_icon_set():

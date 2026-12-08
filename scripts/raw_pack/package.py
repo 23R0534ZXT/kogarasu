@@ -21,6 +21,7 @@ SMALL_URL = "https://github.com/23R0534ZXT/kogarasu/releases/download/test-pack-
 SMALL_SHA256 = "a546e3eac159f6e9a9e9c90360f4f89bec5d9bd1ebe7d86bf7fc23a6d2dccb9f"
 GIB = 1024**3
 MIB = 1024**2
+VALIDATION_METADATA = {"validation-windows.json", "RESULTATS-ATTENDUS.md"}
 
 
 def digest(path):
@@ -44,9 +45,35 @@ def safe_relative(name):
     return Path(*parts)
 
 
+def qualification_source_fingerprint(manifest):
+    """Bind a native qualification to every original input and scenario pin."""
+    original = []
+    seen = {"manifest.json"}
+    for item in manifest["files"]:
+        name = item["path"]
+        safe_relative(name)
+        if name.casefold() in seen:
+            raise ValueError("Duplicate manifest path: " + name)
+        seen.add(name.casefold())
+        if item["origin"]["kind"] == "validation-metadata":
+            if name not in VALIDATION_METADATA:
+                raise ValueError("Unexpected validation metadata: " + name)
+            continue
+        if name in VALIDATION_METADATA:
+            raise ValueError("Unexpected original input metadata: " + name)
+        original.append(item)
+    payload = {key: manifest[key] for key in ("raw_bytes", "windows_bytes", "linux_raw_bytes")}
+    payload["files"] = sorted(original, key=lambda item: item["path"])
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def download(url, target, sha256, expected_bytes=None):
     target = Path(target)
     if target.exists() and digest(target) == sha256:
+        if expected_bytes is not None and target.stat().st_size != expected_bytes:
+            raise ValueError("Cached source size/SHA-256 metadata mismatch: " + url)
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(".partial")
@@ -165,7 +192,12 @@ def build(directory, cache, target_gib=3):
     def fetch(item):
         return download(item["url"], cache / item["git_blob"], item["sha256"], item["bytes"])
 
-    unique = {item["git_blob"]: item for item in sources}
+    unique = {}
+    for item in sources:
+        blob = item["git_blob"]
+        prior = unique.setdefault(blob, item)
+        if (prior["bytes"], prior["sha256"]) != (item["bytes"], item["sha256"]):
+            raise ValueError(f"Conflicting source metadata for {blob}")
     with ThreadPoolExecutor(max_workers=4) as pool:
         fetched = dict(zip(unique, pool.map(fetch, unique.values())))
     downloaded = [fetched[item["git_blob"]] for item in sources]
@@ -320,16 +352,20 @@ def build(directory, cache, target_gib=3):
     return manifest
 
 
-def archive_pack(directory):
+def archive_pack(directory, *, target=None, overrides=None):
     directory = Path(directory)
     root = directory / ROOT
-    target = directory / ARCHIVE
+    target = Path(target) if target is not None else directory / ARCHIVE
+    overrides = overrides or {}
     with zipfile.ZipFile(
         target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True
     ) as archive:
-        for path in sorted(root.rglob("*")):
-            if path.is_file():
-                archive.write(path, ROOT + "/" + path.relative_to(root).as_posix())
+        names = {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+        for name in sorted(names | overrides.keys()):
+            if name in overrides:
+                archive.writestr(ROOT + "/" + name, overrides[name])
+            else:
+                archive.write(root / name, ROOT + "/" + name)
     if target.stat().st_size >= 2 * GIB:
         raise ValueError(
             "Archive exceeds the GitHub asset size limit; split the pack before publication"

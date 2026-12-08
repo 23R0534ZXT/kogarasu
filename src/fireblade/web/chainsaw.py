@@ -82,14 +82,27 @@ def result_table(raw, table, origins):
             if len(line) > 16 * 1024 * 1024:
                 raise ValueError("A Chainsaw result exceeds the supported 16 MiB per record.")
             result = json.loads(line)
+            if not isinstance(result, dict):
+                raise ValueError("A Chainsaw result must be an object.")
             documents = (
                 result.get("documents")
                 if result.get("kind") == "aggregate"
-                else [result["document"]]
+                else [result.get("document")]
             )
+            if not isinstance(documents, list) or not documents:
+                raise ValueError("A Chainsaw result has no source document.")
             for doc in documents:
-                system = doc.get("data", {}).get("Event", {}).get("System", {})
-                path, digest = origins.get(doc.get("path"), ("", ""))
+                if not isinstance(doc, dict) or not isinstance(doc.get("path"), str):
+                    raise ValueError("A Chainsaw result has an invalid document reference.")
+                if doc["path"] not in origins:
+                    raise ValueError("A Chainsaw result references an unverified source document.")
+                try:
+                    system = doc.get("data", {}).get("Event", {}).get("System", {})
+                except AttributeError as exc:
+                    raise ValueError("A Chainsaw result has an invalid event record.") from exc
+                if not isinstance(system, dict):
+                    raise ValueError("A Chainsaw result has an invalid event record.")
+                path, digest = origins[doc["path"]]
                 count += 1
                 writer.writerow(
                     (

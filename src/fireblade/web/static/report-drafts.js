@@ -130,7 +130,7 @@ async function openReportDrafts() {
     if (!draftActive(workspace)) return;
     workspace.drafts = result.drafts || [];
     renderDraftList(workspace);
-    draftStatus("");
+    draftStatus((result.warnings || []).join(" · "), Boolean(result.warnings?.length));
   } catch (error) {
     if (draftActive(workspace)) draftStatus(error.message, true);
   }
@@ -715,6 +715,13 @@ function editDraftTable(action) {
   const cell = selectionElement(selection)?.closest("td,th");
   if (!cell) return;
   const table = cell.closest("table");
+  // DOM cellIndex is not a logical column when any cell spans rows or columns.
+  // Keep the imported table intact rather than performing an ambiguous edit.
+  if (action !== "table-delete" && [...table.querySelectorAll("td,th")].some(item =>
+      item.rowSpan !== 1 || item.colSpan !== 1)) {
+    draftStatus("This table contains merged cells. Row and column operations are unavailable until the cells are unmerged.", true);
+    return;
+  }
   const row = cell.parentElement;
   const clone = table.cloneNode(true);
   const rowIndex = row.rowIndex;
@@ -830,6 +837,12 @@ async function exportReportDraft(format, preview = false) {
   const fingerprint = JSON.stringify({ draftId, ...params });
   const needsReview = redactions.length > 0 && workspace.reviewed !== fingerprint;
   const previewOnly = preview || needsReview;
+  if (!previewOnly && redactions.length > 0 && workspace.confirmedPreview !== fingerprint) {
+    // Building the masked preview is not the same as the analyst acknowledging it.
+    draftExportStatus("Confirm that you reviewed this masked preview before delivery.");
+    $("draft-review-confirm").focus();
+    return;
+  }
   const request = {};
   workspace.exporting = request;
   setDraftExportBusy(true);

@@ -1,6 +1,8 @@
 """Alert-to-EVTX navigation in ordinary Fireblade analysis tabs."""
 
+import copy
 import json
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction
@@ -17,6 +19,7 @@ class AlertContextMixin:
     def setup_alert_context(self):
         self._context_bar = None
         self._context_navigation = None
+        self._alert_return_origin = None
         self._context_source_analysis = None
         self._context_source_role = None
         self._preview_result = None
@@ -151,6 +154,9 @@ class AlertContextMixin:
         self.context_return = QPushButton("Revenir aux alertes")
         self.context_return.clicked.connect(self.return_to_alerts)
         actions.addWidget(self.context_return)
+        self.context_restore = QPushButton("Restore previous alert view")
+        self.context_restore.clicked.connect(self.restore_alert_view)
+        actions.addWidget(self.context_restore)
         actions.addStretch()
         layout.addLayout(actions)
         self.content_stack.widget(1).layout().insertWidget(0, self._context_bar)
@@ -185,6 +191,7 @@ class AlertContextMixin:
         self.context_open.setEnabled(row is not None and associated)
         self.context_source.setVisible(metadata is not None)
         self.context_return.setVisible(not alert)
+        self.context_restore.setVisible(self.alert_return_origin() is not None)
         self.context_minutes.setVisible(alert)
         self.context_window_label.setVisible(alert)
         if alert:
@@ -214,6 +221,8 @@ class AlertContextMixin:
                 + str(self._context_source_role or "événement EVTX")
                 + ". Effacer les filtres permet de retrouver tous les événements de ce fichier."
             )
+        if self.alert_return_origin() is not None:
+            text += " · View focused on a source row. Restore the previous alert view to recover your filters and groups."
         self.context_summary.setText(text)
         self.context_summary.setToolTip("\n".join(metadata.get("notes", [])) if metadata else "")
 
@@ -429,16 +438,46 @@ class AlertContextMixin:
             self.update_alert_context_bar()
             self.select_evidence_row(path, number)
 
+    def alert_return_origin(self):
+        saved = self._alert_return_origin
+        if saved is None or self.case is None or self.collection is None:
+            return None
+        case_id, collection_path, origin = saved
+        if (
+            case_id != (self.active_investigation or {}).get("id")
+            or collection_path != str(self.collection.output.resolve())
+            or Path(origin.path) != self.case.path
+            or not self.case.matches_source_info(origin.source_info)
+        ):
+            return None
+        return origin
+
+    def restore_alert_view(self):
+        if not self.can_open_file():
+            return
+        origin = self.alert_return_origin()
+        if origin is None:
+            self.statusBar().showMessage("Previous alert view unavailable in this context.")
+            return
+        self._alert_return_origin = None
+        self.set_view(copy.deepcopy(origin.view))
+        if origin.header_state:
+            self.tree.header().restoreState(origin.header_state)
+            self.restore_pins()
+        self.update_alert_context_bar()
+        self.statusBar().showMessage("Previous alert view restored.")
+
     def return_to_alerts(self):
         if not self.can_open_file():
             return
         context = self.context_metadata() or self._context_navigation
         if context is None:
             return
+        report = self.collection_read_snapshot(self.collection)
         document = next(
             (
                 d
-                for d in self.collection.report["documents"]
+                for d in (report or {}).get("documents", [])
                 if d["path"] == context["alert_analysis"]
             ),
             None,
@@ -447,30 +486,116 @@ class AlertContextMixin:
             self.error("Analyse de l’alerte absente de cette collecte.")
             return
         try:
+            path = Path(document["path"]).resolve()
+            number = context["alert_row"]
+            if type(number) is not int or number < 1:
+                raise ValueError("Invalid alert source row identifier")
+            active = self.case
 
             def verify():
-                case = Case(document["path"], settings=self.settings, read_only=True)
+                own = active is None or active.path != path
+                case = Case(path, settings=self.settings, read_only=True) if own else active
                 try:
-                    if case.info != document["source"]:
+                    if not case.matches_source_info(document["source"]):
                         raise ValueError("Analyse des alertes remplacée depuis la collecte")
+                    with case.operation():
+                        if number not in case.rows_by_ids([number]):
+                            raise ValueError(f"Alert source row {number} is no longer available.")
                 finally:
-                    case.close()
+                    if own:
+                        case.close()
 
             self.connection_work(verify)
         except Exception as exc:
             self.error(exc)
             return
-        self.load_case(context["alert_analysis"])
-        self.select_evidence_row(context["alert_analysis"], context["alert_row"])
-
-    def select_evidence_row(self, path, number, attempt=0):
-        if not self.case or str(self.case.path) != path or not self.model:
+        self.load_case(path)
+        if (
+            not self.case
+            or self.case.path != path
+            or not self.case.matches_source_info(document["source"])
+        ):
+            self.statusBar().showMessage("The verified alert analysis could not be opened.")
             return
-        for i in range(self.model.rowCount()):
-            index = self.model.index(i, 0)
-            node = self.model.node(index)
-            if not node.group and node.values[0] == number:
-                self.tree.setCurrentIndex(index)
-                return
+        self.return_alert_when_ready(path, number, self._workspace_epoch, self.model.generation)
+
+    def return_alert_when_ready(self, path, number, epoch, generation, attempt=0):
+        if (
+            self.case is None
+            or self.case.path != path
+            or self.model is None
+            or epoch != self._workspace_epoch
+            or generation != self.model.generation
+        ):
+            return
+        if self.select_loaded_evidence_row(number):
+            return  # Keep a saved filter/group view that already exposes the target.
+        if self.model.jobs or self.jobs or self.pool.activeThreadCount():
+            if attempt < 50:
+                QTimer.singleShot(
+                    50,
+                    lambda: self.return_alert_when_ready(
+                        path, number, epoch, generation, attempt + 1
+                    ),
+                )
+            else:
+                self.statusBar().showMessage(
+                    f"Alert source row {number} is not yet available; retry."
+                )
+            return
+        # An existing page or collapsed group need not contain this row. Use a
+        # deliberate exact row-ID focus and retain the previous analytical view
+        # so the user can recover it explicitly rather than silently losing it.
+        if self.alert_return_origin() is None:
+            self._alert_return_origin = (
+                (self.active_investigation or {}).get("id"),
+                str(self.collection.output.resolve()),
+                self.snapshot_analysis(),
+            )
+        view = copy.deepcopy(self.view)
+        view.search = ""
+        view.filters = [Filter(-1, "eq", str(number))]
+        view.expression = None
+        view.groups = []
+        view.expand_all = False
+        view.bookmarks_only = False
+        self.set_view(view)
+        self.update_alert_context_bar()
+        self.statusBar().showMessage(
+            f"Alert source row {number}: exact row focus (restore the previous alert view to recover its filters)."
+        )
+        self.select_evidence_row(str(path), number)
+
+    def select_evidence_row(self, path, number, attempt=0, epoch=None, generation=None):
+        # A delayed selection must not override a new view or a new workspace.
+        if not self.case or str(self.case.path) != str(path) or not self.model:
+            return
+        if epoch is None:
+            epoch = self._workspace_epoch
+            generation = self.model.generation
+        if epoch != self._workspace_epoch or generation != self.model.generation:
+            return
+        if self.select_loaded_evidence_row(number):
+            return
         if attempt < 50:
-            QTimer.singleShot(50, lambda: self.select_evidence_row(path, number, attempt + 1))
+            QTimer.singleShot(
+                50, lambda: self.select_evidence_row(path, number, attempt + 1, epoch, generation)
+            )
+        else:
+            self.statusBar().showMessage(f"Source row {number} could not be displayed.")
+
+    def select_loaded_evidence_row(self, number):
+        pending = [self.model.index(i, 0) for i in range(self.model.rowCount())]
+        while pending:
+            index = pending.pop(0)
+            node = self.model.node(index)
+            if node.group:
+                if self.tree.isExpanded(index):
+                    pending.extend(
+                        self.model.index(i, 0, index) for i in range(self.model.rowCount(index))
+                    )
+            elif not node.footer and node.values and node.values[0] == number:
+                self.tree.setCurrentIndex(index)
+                self.tree.scrollTo(index)
+                return True
+        return False

@@ -167,9 +167,13 @@ class AnalysisNavigator(QWidget):
                 )
                 root_key = owner["path"] if owner else ""
                 if root_key not in roots:
-                    roots[root_key] = QTreeWidgetItem(
-                        self.tree, [collection_title(owner) if owner else "Analyses hors collecte"]
-                    )
+                    roots[root_key] = QTreeWidgetItem(self.tree)
+                    if owner:
+                        roots[root_key].setText(0, collection_title(owner))
+                    else:
+                        from fireblade.ui.language import set_item_label
+
+                        set_item_label(roots[root_key], "Analyses hors collecte", 0)
                     roots[root_key].setData(0, Qt.UserRole + 1, root_key)
                     roots[root_key].setToolTip(0, root_key)
                 source = Path(snapshot.source_info["path"])

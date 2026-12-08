@@ -63,13 +63,31 @@ def test_interrupt_stops_a_running_hunt_without_publishing_incomplete_results(se
         command(page, "show-ioc", menu="findings")
         page.fill("#ioc-input", "192.0.2.1\nalice")
         page.fill("#ioc-limit", "1000000")
-        page.click("#ioc-scan")
-        page.wait_for_function("taskState.job !== null")
+        with page.expect_response(
+            lambda response: response.url.endswith("/tasks")
+            and response.request.method == "POST"
+            and response.request.post_data_json["kind"] == "scan"
+        ) as started:
+            page.click("#ioc-scan")
+        job = started.value.json()["job"]
+        assert started.value.ok
+        # Wait for the real worker's first progress (the reader can be
+        # interrupted), not merely the acceptance of a task's start request.
+        page.wait_for_function(
+            "document.querySelector('#import-progress-modal.show') && "
+            "!document.querySelector('#import-progress-stop').disabled && "
+            "document.querySelector('#import-progress-message').innerText !== 'Starting…'"
+        )
         page.keyboard.press("Escape")
+        assert page.locator("#background-jobs").is_visible()
         with page.expect_response(lambda r: r.url.endswith("/ioc-stop")) as stopped:
             page.click("#ioc-stop")
         assert stopped.value.json()["stopped"] is True
-        page.wait_for_function("taskState.job === null", timeout=60000)
+        page.wait_for_function("document.querySelector('#background-jobs').hidden", timeout=60000)
+        terminal = page.request.get(page.url.rstrip("/") + f"/api/tasks/{job}")
+        assert terminal.ok
+        assert terminal.json()["status"] == "cancelled"
+        assert terminal.json()["result"] is None
         assert page.evaluate("iocState.count") == 0
         identifier = page.evaluate("state.openCase.id")
         assert (

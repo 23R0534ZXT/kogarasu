@@ -5,11 +5,14 @@ Windows GUI test or a performance comparison with Timeline Explorer.
 """
 
 import argparse
+import csv
 import hashlib
 import json
+import os
 import platform
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -18,45 +21,93 @@ from scripts.windows.existing_dataset import prepare
 REPEATS = 5
 
 
+def _header(stream):
+    """Measure the first logical CSV record, including quoted newlines."""
+    parts = []
+    length = 0
+
+    def lines():
+        nonlocal length
+        while line := stream.readline(65537 - length):
+            length += len(line)
+            if length > 65536:
+                raise ValueError("Unexpected fixture header size")
+            parts.append(line)
+            yield line.decode("utf-8-sig" if len(parts) == 1 else "utf-8")
+
+    try:
+        fields = next(csv.reader(lines(), strict=True))
+    except (StopIteration, csv.Error, UnicodeError) as error:
+        raise ValueError("Unexpected fixture header") from error
+    header = b"".join(parts)
+    if not fields or not header.endswith(b"\n"):
+        raise ValueError("Unexpected fixture header")
+    return header
+
+
 def replay(source, target, expected_hash, repeats=REPEATS):
     """One header, repeated original CSV record bytes, bounded copy buffers."""
     source, target = Path(source), Path(target)
     if target.exists():
         raise FileExistsError(target)
+    if not isinstance(repeats, int) or repeats < 1:
+        raise ValueError("Replay requires a positive number of copies")
     with source.open("rb") as stream:
-        header = stream.readline(65537)
-        if len(header) > 65536 or not header.endswith(b"\n"):
-            raise ValueError("Unexpected fixture header")
+        header = _header(stream)
         body_offset = len(header)
-    original = source.stat().st_size
-    required = original * repeats - body_offset * (repeats - 1)
+        original = stream.seek(0, os.SEEK_END)
+        if original <= body_offset:
+            raise ValueError("Fixture has no data records")
+        stream.seek(-1, os.SEEK_END)
+        separator = (
+            b""
+            if stream.read(1) in (b"\n", b"\r")
+            else (b"\r\n" if header.endswith(b"\r\n") else b"\n")
+        )
+    required = original * repeats + (len(separator) - body_offset) * (repeats - 1)
     if shutil.disk_usage(target.parent).free < required * 2 + 8 * 1024**3:
         raise RuntimeError("Replay plus database/spill requires more free disk space")
-    hash_input = hashlib.sha256()
     hash_output = hashlib.sha256()
+    # A failed exclusive open must never clean up a path owned by somebody else.
+    output = target.open("xb")
+    owned = os.fstat(output.fileno())
     try:
-        with target.open("xb") as output:
+        with output:
             for iteration in range(repeats):
+                hash_input = hashlib.sha256()
+                if iteration:
+                    output.write(separator)
+                    hash_output.update(separator)
                 with source.open("rb") as incoming:
-                    if iteration:
-                        incoming.seek(body_offset)
+                    current_header = incoming.read(body_offset)
+                    if current_header != header:
+                        raise ValueError("Published source header changed during replay")
+                    hash_input.update(current_header)
+                    if not iteration:
+                        output.write(current_header)
+                        hash_output.update(current_header)
                     while data := incoming.read(4 * 1024**2):
                         output.write(data)
                         hash_output.update(data)
-                        if not iteration:
-                            hash_input.update(data)
-        if hash_input.hexdigest() != expected_hash:
-            raise ValueError("Published source SHA-256 mismatch")
-        assert target.stat().st_size == required
+                        hash_input.update(data)
+                if hash_input.hexdigest() != expected_hash:
+                    raise ValueError("Published source SHA-256 mismatch")
+            if output.tell() != required:
+                raise ValueError("Replayed source size mismatch")
         return dict(
             bytes=required,
             sha256=hash_output.hexdigest(),
             repeats=repeats,
             header_bytes=body_offset,
-            construction="one original header plus repeated original record bytes; no regenerated base CSV",
+            added_separator_bytes=len(separator) * (repeats - 1),
+            construction="one original header plus repeated original record bytes; add record separators only when missing; no regenerated base CSV",
         )
     except BaseException:
-        target.unlink(missing_ok=True)
+        try:
+            if os.path.samestat(owned, target.stat()):
+                target.unlink()
+        except FileNotFoundError:
+            pass
         raise
 
 
@@ -65,9 +116,37 @@ def qualify(directory, report_path, archive=None):
     from fireblade.core.models import Filter, View
     from fireblade.core.settings import Settings
 
+    if not __debug__:
+        raise RuntimeError("Qualification requires Python assertions to be enabled")
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     report_path = Path(report_path).resolve()
+    reserved = {
+        directory / name
+        for name in (
+            "spec.json",
+            "Fireblade-test-3GiB.csv",
+            "Fireblade-test-3GiB.zip",
+            "replayed-15GiB.csv",
+            "replayed.timeline",
+            "replayed.timeline.wal",
+            "replayed.timeline.tmp",
+        )
+    }
+    if archive is not None:
+        reserved.add(Path(archive).resolve())
+    if any(
+        report_path == path.resolve() or path.resolve() in report_path.parents for path in reserved
+    ):
+        raise ValueError("Qualification report aliases a reserved input or output path")
+    for name in (
+        "replayed-15GiB.csv",
+        "replayed.timeline",
+        "replayed.timeline.wal",
+        "replayed.timeline.tmp",
+    ):
+        if (directory / name).exists():
+            raise FileExistsError(directory / name)
     report_path.parent.mkdir(parents=True, exist_ok=True)
     if report_path.exists():
         raise FileExistsError(report_path)
@@ -83,20 +162,29 @@ def qualify(directory, report_path, archive=None):
     )
 
     def flush():
-        report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Preserve the last complete report if the next write fails.
+        with tempfile.NamedTemporaryFile(
+            dir=report_path.parent, prefix=report_path.name + ".", suffix=".tmp", delete=False
+        ) as stream:
+            staged = Path(stream.name)
+        try:
+            staged.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            staged.replace(report_path)
+        finally:
+            staged.unlink(missing_ok=True)
 
     def check(name, operation):
         started = time.perf_counter()
-        value = operation()
-        report["checks"].append(
-            dict(
-                name=name,
-                status="passed",
-                seconds=round(time.perf_counter() - started, 3),
-                details=value,
-            )
-        )
-        flush()
+        result = dict(name=name, status="running")
+        report["checks"].append(result)
+        try:
+            result.update(status="passed", details=operation())
+        except BaseException as error:
+            result.update(status="failed", error=f"{type(error).__name__}: {error}")
+            raise
+        finally:
+            result["seconds"] = round(time.perf_counter() - started, 3)
+            flush()
 
     case = None
     try:
@@ -169,12 +257,17 @@ def qualify(directory, report_path, archive=None):
         check("close_and_reopen_persisted_analysis", reopen)
         report["status"] = "passed"
     except BaseException as error:
-        report.update(status="failed", error=str(error))
+        report.update(status="failed", error=f"{type(error).__name__}: {error}")
         raise
     finally:
-        if case is not None:
-            case.close()
-        flush()
+        try:
+            if case is not None:
+                case.close()
+        except Exception as error:
+            report.update(status="failed", close_error=f"{type(error).__name__}: {error}")
+            raise
+        finally:
+            flush()
 
 
 def main():

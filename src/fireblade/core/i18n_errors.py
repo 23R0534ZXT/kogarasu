@@ -7,6 +7,12 @@ puts in); a message added to the core without an entry here is caught by
 """
 
 ERRORS = {
+    "Liste de valeurs typée": "Typed value list",
+    "Égalité numérique typée": "Typed numeric equality",
+    "Analyse dupliquée : {}": "Duplicate analysis: {}",
+    "Journal de transaction modifié pendant le traitement, ou compagnon de source modifié": "Transaction journal or another source companion changed during processing",
+    "L’archive ne contient pas toutes les sources locales ; espace conservé.": "The archive does not contain all local sources; storage has been retained.",
+    "Manifeste portable trop volumineux": "Portable manifest is too large",
     "Nombre d’analyses fermées invalide": "Invalid number of closed analyses",
     "Format de stockage d’analyse invalide": "Invalid analysis storage format",
     # What the coverage audit says of an analysis

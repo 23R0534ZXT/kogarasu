@@ -23,22 +23,22 @@ def english():
             i18n.set_language(previous)
 
 
-def test_an_empty_jump_list_is_named_as_such(tmp_path):
+def test_an_unverified_jump_list_is_not_declared_empty(tmp_path):
     sample = tmp_path / "5a2098e080cf7ac4.automaticDestinations-ms"
     sample.write_bytes(b"\x00" * 32)
-    assert _no_output_reason(sample) == "No destination in this jump list"
+    assert _no_output_reason(sample) == "The parser wrote nothing"
 
 
-def test_a_prefetch_without_executable_says_so(tmp_path):
+def test_an_unverified_prefetch_is_not_declared_empty(tmp_path):
     sample = tmp_path / "EMPTY.PF-00000000.pf"
     sample.write_bytes(b"\x00" * 32)
-    assert _no_output_reason(sample) == "No executable in this prefetch file"
+    assert _no_output_reason(sample) == "The parser wrote nothing"
 
 
-def test_an_empty_evtx_is_an_empty_log_not_a_failure(tmp_path):
+def test_a_truncated_evtx_is_not_an_empty_log(tmp_path):
     sample = tmp_path / "System.evtx"
     sample.write_bytes(b"ElfFile\x00" + b"\x00" * 24)
-    assert _no_output_reason(sample) == "Empty log: no entry"
+    assert "truncated" in _no_output_reason(sample)
 
 
 def test_the_engine_tail_is_the_last_line_it_wrote(tmp_path):

@@ -10,6 +10,9 @@ from pathlib import Path
 
 from fireblade.core import case_workspace as ws
 from fireblade.core.models import View
+from fireblade.core.sessions import MAX_SESSION_BYTES
+
+MAX_MANIFEST = MAX_SESSION_BYTES
 
 LNK_CLOCKS = {
     "sourcecreated": "Creation time of the shortcut file read by the parser.",
@@ -119,25 +122,66 @@ def source_ranges(case):
     info = case.info
     references = info.get("row_sources") or []
     if case.sparse:
+        from fireblade.core.sparse_union import FORMAT
+
         manifest = Path(str(info.get("path", "")).replace("\\", "/"))
         if not manifest.is_file():
             manifest = case.path.parent.parent / "results" / manifest.parent.name / manifest.name
-        references = json.loads(manifest.read_text(encoding="utf-8"))["sources"]
+        try:
+            with manifest.open("rb") as stream:
+                content = stream.read(MAX_MANIFEST + 1)
+        except OSError as exc:
+            raise ValueError("The combined record references are unavailable.") from exc
+        if len(content) > MAX_MANIFEST:
+            raise ValueError("The combined record references exceed their memory budget.")
+        if sha256(content).hexdigest() != info.get("sha256"):
+            raise ValueError("The combined record references have changed since import.")
+        payload = json.loads(content)
+        if (
+            not isinstance(payload, dict)
+            or payload.get("format") != FORMAT
+            or payload.get("rows") != info.get("rows")
+            or not isinstance(payload.get("sources"), list)
+        ):
+            raise ValueError("Invalid combined record references.")
+        references = payload["sources"]
+        first = 1
+        for reference in references:
+            if (
+                not isinstance(reference, dict)
+                or not isinstance(reference.get("path"), str)
+                or not reference["path"]
+                or type(reference.get("first_row")) is not int
+                or reference["first_row"] != first
+                or type(reference.get("rows")) is not int
+                or reference["rows"] < 0
+            ):
+                raise ValueError("Invalid combined record references.")
+            first += reference["rows"]
+        if first - 1 != info["rows"]:
+            raise ValueError("Combined record references do not cover the recorded rows.")
+        return references
     return references or [{"path": str(case.path), "first_row": 1, "rows": info.get("rows", 0)}]
 
 
 def record_path(library, folder, case, recorded, aliases=None):
     path = Path(recorded.replace("\\", "/"))
     if not path.is_relative_to(folder):
-        member = (aliases or {}).get(recorded)
+        member = (aliases or {}).get(recorded) or (aliases or {}).get(path.as_posix())
         moved = (folder / member).resolve() if member else None
         if moved and moved.is_relative_to(folder) and moved.is_file():
             path = moved
+        elif not path.is_absolute() and (folder / path).is_file():
+            path = (folder / path).resolve()
+        elif path.is_absolute() and path.is_file():
+            path = path.resolve()
         else:
             repaired = library._resolve_analysis(case.path.parent, str(path))
             if repaired and Path(repaired).is_relative_to(folder):
                 path = Path(repaired)
-    return path.relative_to(folder).as_posix() if path.is_relative_to(folder) else path.name
+    # A Desktop case may register files outside its own folder. Their basename
+    # is not an identity: unrelated evidence files often share the same name.
+    return path.relative_to(folder).as_posix() if path.is_relative_to(folder) else path.as_posix()
 
 
 def portable_aliases(folder):

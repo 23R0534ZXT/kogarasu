@@ -6,10 +6,20 @@ the Host edition's status for it. The file is the source of truth:
 `tests/web/test_host_parity.py` refuses a claim that points at no test.
 
 Statuses
-  covered  — present in the browser, and named by a test that exists
+  covered  — linked to a specific functional regression, with evidence scope
   declared — cannot or must not exist behind a browser, with the reason
-  todo     — real desktop work the Host edition does not do yet, with a plan
+  todo     — needs implementation or verification, with a plan
 """
+
+import ast
+from pathlib import Path
+
+if __package__:
+    from .parity_inventory import collect
+else:
+    from parity_inventory import collect
+
+ROOT = Path(__file__).resolve().parents[1]
 
 T = "covered"
 D = "declared"
@@ -884,8 +894,37 @@ COMMANDS = {
 
 KINDS = {"parameter", "container"}
 
+# These former references established a different behavior or only source-text
+# presence. Use the actual functional regressions where available; otherwise
+# leave the claim pending rather than declaring unsupported parity.
+REFERENCE_OVERRIDES = {
+    "Exporter PNG…": "tests/web/test_browser_commands.py::test_the_graph_leaves_as_a_png",
+    "Règles globales": "tests/web/test_web_routes.py::test_global_rules_reach_every_analysis_that_has_the_column",
+    "Tri sur plusieurs colonnes…": "tests/web/test_browser_commands.py::test_multi_column_sort_orders_by_each_key_in_turn",
+    "Client et mission…": "tests/web/test_browser_parity_more.py::test_the_client_and_mission_are_written_and_read_back",
+    "Nœud libre…": "tests/web/test_browser_commands.py::test_a_free_node_joins_the_graph_and_stays_with_the_case",
+    "Couche ATT&CK Navigator…": None,
+    "Basculer l’affichage booléen": None,
+    "Voir le contexte EVTX de cette alerte": None,
+}
 
-def build():
+
+def test_nodeids(root=ROOT):
+    """Index actual top-level pytest functions, never just ambiguous leaf names."""
+    found = {}
+    for path in sorted((root / "tests" / "web").rglob("test_*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith(
+                "test_"
+            ):
+                found.setdefault(node.name, []).append(
+                    f"{path.relative_to(root).as_posix()}::{node.name}"
+                )
+    return found
+
+
+def build(root=ROOT):
     """Entries carry (kind, status, where, test, reason, plan).
 
     A tuple whose first field is not a parameter or a container describes a
@@ -893,7 +932,39 @@ def build():
     readable (T, T, ...) instead of a bare string repeated twice.
     """
     entries = []
-    for label, (kind, status, where, test, reason, plan) in COMMANDS.items():
+    inventory = collect(sorted((root / "src" / "fireblade" / "ui").rglob("*.py")))
+    references = test_nodeids(root)
+    all_references = {ref for candidates in references.values() for ref in candidates}
+    for label, sources in sorted(inventory.items()):
+        kind, status, where, test, reason, plan = COMMANDS.get(
+            label,
+            (
+                Q,
+                Q,
+                "",
+                "",
+                "",
+                "Identify the corresponding Host command and verify its behavior before claiming parity.",
+            ),
+        )
+        evidence = ""
+        if status == T:
+            if label in REFERENCE_OVERRIDES:
+                reference = REFERENCE_OVERRIDES[label]
+            else:
+                candidates = references.get(test, [])
+                reference = candidates[0] if len(candidates) == 1 else None
+            if (
+                reference
+                and reference in all_references
+                and "test_web_client.py::" not in reference
+            ):
+                test = reference
+                evidence = "browser" if "/test_browser" in reference else "backend"
+            else:
+                status = Q
+                test = ""
+                plan = "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
         entries.append(
             dict(
                 label=label,
@@ -901,6 +972,8 @@ def build():
                 status=status,
                 where=where,
                 test=test,
+                evidence=evidence,
+                sources=sources,
                 reason=reason,
                 plan=plan,
             )
@@ -910,12 +983,12 @@ def build():
 
 if __name__ == "__main__":
     import json
-    from pathlib import Path
 
-    path = Path(__file__).resolve().parents[1] / "docs" / "host" / "host-parity.json"
+    path = ROOT / "docs" / "host" / "host-parity.json"
+    entries = build()
     path.write_text(
         json.dumps(
-            {"format": "fireblade-host-parity", "version": 1, "commands": build()},
+            {"format": "fireblade-host-parity", "version": 1, "commands": entries},
             ensure_ascii=False,
             indent=2,
         )
@@ -923,6 +996,6 @@ if __name__ == "__main__":
         encoding="utf-8",
     )
     counts = {}
-    for entry in build():
+    for entry in entries:
         counts[entry["status"]] = counts.get(entry["status"], 0) + 1
     print(sum(counts.values()), "labels:", counts, "->", path)

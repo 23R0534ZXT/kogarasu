@@ -225,6 +225,7 @@ class ArchiveCaution(str):
 class ExtractionBudget:
     members: int = 0
     bytes: int = 0
+    tar_bytes: int = 0  # Also bound TAR traversal, including padding and refused members.
 
 
 def _extra_fields(extra):
@@ -481,15 +482,58 @@ def extract(
                     ):
                         break
         return files, problems
-    with tarfile.open(archive, mode="r:*") as tarred:
-        for member in tarred:
-            if not unpack(
-                member.name,
-                member.size,
-                member.isfile() and not member.issparse(),
-                member.isdir(),
-                lambda member=member: tarred.extractfile(member),
-                member,
-            ):
-                break
+    # Streaming TAR traversal must check the compression footer as well as its
+    # members: tarfile normally stops at the first TAR end marker.
+    from fireblade.core.catscale import CheckedTarInfo
+
+    with archive.open("rb") as source:
+        prefix = source.read(8)
+    compression = next((kind for magic, kind in STREAM_MAGIC if prefix.startswith(magic)), None)
+    if compression is None and archive.name.casefold().endswith(".lzma"):
+        compression = "lzma"
+    context = compressed_stream(archive, compression) if compression else archive.open("rb")
+    try:
+        with context as payload:
+
+            class Counted:
+                def read(self, size):
+                    check()
+                    data = payload.read(size)
+                    budget.tar_bytes += len(data)
+                    if budget.tar_bytes > MAX_BYTES:
+                        raise ValueError("Archive traversal limit reached")
+                    return data
+
+            counted = Counted()
+            stopped = False
+            with tarfile.open(fileobj=counted, mode="r|", tarinfo=CheckedTarInfo) as tarred:
+                for member in tarred:
+                    if not unpack(
+                        member.name,
+                        member.size,
+                        member.isfile() and not member.issparse(),
+                        member.isdir(),
+                        lambda member=member: tarred.extractfile(member),
+                        member,
+                    ):
+                        stopped = True
+                        break
+            if not stopped:
+                while counted.read(1024 * 1024):
+                    pass
+    except OperationCancelled:
+        raise
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        EOFError,
+        tarfile.TarError,
+        lzma.LZMAError,
+        ZstdError,
+        zlib.error,
+    ) as exc:
+        # The already recovered regular members remain evidence. The container
+        # is partial, never an integrity-verified success.
+        problems.append(str(exc))
     return files, problems

@@ -1,9 +1,9 @@
-"""Inventory the desktop edition's commands, so parity can be counted, not claimed.
+"""Inventory statically identifiable labels of the desktop edition's commands.
 
-Reads the Qt sources and lists every user-reachable action exactly once: menu and
-toolbar entries, context-menu entries, and the tabs the window exposes. The output
-is a markdown checklist the web edition is measured against — a feature counts as
-ported only when its line is ticked and a test covers it.
+Reads literal and uniquely bound labels of Qt actions, including the main menu's
+``action(menu, label, handler, ...)`` helper. Dynamic runtime controls and repeated
+labels in different contexts still need an interactive inventory; this is not proof
+that the Host implements every command.
 
     python scripts/parity_inventory.py --src src/fireblade/ui --out docs/development/PARITY.md
 """
@@ -16,25 +16,95 @@ import re
 from collections import Counter
 from pathlib import Path
 
-ACTION_CALLS = {"addAction", "addMenu", "addTab", "addItem"}
+ACTION_CALLS = {
+    "action",
+    "QAction",
+    "addAction",
+    "addMenu",
+    "addTab",
+    "addItem",
+    "insertAction",
+    "insertMenu",
+}
 
 
-def string_labels(node: ast.AST) -> list[str]:
-    """Literal French labels an action call carries, plus translate('...') calls."""
-    labels = []
-    for child in ast.walk(node):
-        if isinstance(child, ast.Constant) and isinstance(child.value, str):
-            text = child.value.strip()
-            if 2 <= len(text) <= 120 and not text.startswith(("fireblade", "Q", "%")):
-                labels.append(text)
-        elif isinstance(child, ast.Call) and getattr(child.func, "id", "") == "translate":
-            if (
-                child.args
-                and isinstance(child.args[0], ast.Constant)
-                and isinstance(child.args[0].value, str)
-            ):
-                labels.append(child.args[0].value.strip())
-    return labels
+def call_name(node):
+    return getattr(node.func, "attr", "") or getattr(node.func, "id", "")
+
+
+def text_value(node, bindings=None):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value.strip()
+    if isinstance(node, ast.Name):
+        return (bindings or {}).get(node.id)
+    if (
+        isinstance(node, ast.Call)
+        and call_name(node) in ("translate", "QKeySequence")
+        and node.args
+    ):
+        return text_value(node.args[0], bindings)
+    return None
+
+
+def literal_bindings(tree):
+    """Use only unambiguous, statically bound strings; do not invent dynamic labels."""
+    values = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    values.setdefault(target.id, set()).add(text_value(node.value))
+    return {
+        name: next(iter(items))
+        for name, items in values.items()
+        if len(items) == 1 and None not in items
+    }
+
+
+def string_labels(node: ast.Call, bindings=None) -> list[str]:
+    """Inspect the label arguments, never strings buried in callback expressions."""
+    name = call_name(node)
+    if name in ("action", "insertAction", "insertMenu"):
+        candidates = node.args[1:2]
+    elif name == "addTab":
+        candidates = node.args[1:3]
+    elif name in (
+        "addAction",
+        "QAction",
+        "QPushButton",
+        "QToolButton",
+        "QCheckBox",
+        "QRadioButton",
+        "QCommandLinkButton",
+        "addItem",
+    ):
+        # Qt overloads can put an icon before the label. The first resolved
+        # positional label is enough; subsequent strings may be callback keys.
+        candidates = node.args[:2]
+    else:
+        candidates = node.args[:1]
+    candidates = [
+        *candidates,
+        *(kw.value for kw in node.keywords if kw.arg in ("text", "title", "label")),
+    ]
+    for expr in candidates:
+        text = text_value(expr, bindings)
+        if text and 2 <= len(text) <= 160 and not text.startswith(("fireblade", "%")):
+            return [text]
+    return []
+
+
+def assigned_widgets(tree, constructors):
+    result = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call):
+            kind = constructors.get(call_name(node.value))
+            if kind:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    result[ast.unparse(target)] = kind
+    return result
 
 
 def collect(paths: list[Path]) -> dict[str, list[str]]:
@@ -42,15 +112,22 @@ def collect(paths: list[Path]) -> dict[str, list[str]]:
     for path in paths:
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
-            continue
+        except (SyntaxError, UnicodeDecodeError) as error:
+            raise ValueError(f"Cannot inventory {path}: {error}") from error
+        bindings = literal_bindings(tree)
+        widgets = assigned_widgets(tree, {"QAction": "action"})
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            name = getattr(node.func, "attr", "")
+            name = call_name(node)
             if name not in ACTION_CALLS:
-                continue
-            for label in string_labels(node):
+                if not (
+                    name == "setText"
+                    and isinstance(node.func, ast.Attribute)
+                    and widgets.get(ast.unparse(node.func.value)) == "action"
+                ):
+                    continue
+            for label in string_labels(node, bindings):
                 if not re.search(r"[A-Za-zÀ-ÿ]", label):
                     continue
                 if label in {"text", "number", "timestamp", "value", "year", "month", "day"}:
@@ -71,7 +148,7 @@ def main(argv=None) -> int:
     )
     args = parser.parse_args(argv)
 
-    entries = collect(sorted(args.src.glob("*.py")))
+    entries = collect(sorted(args.src.rglob("*.py")))
     covered = set()
     if args.host and args.host.is_file():
         covered = {
@@ -84,9 +161,9 @@ def main(argv=None) -> int:
     lines = [
         "# Desktop → Host parity",
         "",
-        "Generated by `scripts/parity_inventory.py` from the Qt sources. Every line is one",
-        "user-reachable command of the desktop edition. The port is complete when every line",
-        "is ticked, with a test that exercises it on the Host edition.",
+        "Generated by `scripts/parity_inventory.py` from statically identifiable Qt labels.",
+        "Repeated labels may refer to more than one action, and runtime labels are not",
+        "necessarily discoverable. This inventory is not a full behavioral parity test.",
         "",
         f"- commands found: **{len(entries)}**",
         f"- covered by Host: **{len([entry for entry in entries if entry in covered])}**",

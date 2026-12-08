@@ -14,6 +14,7 @@ generic reader of that kind:
 Nothing is decoded that the file does not state, and the source is only ever read.
 """
 
+import codecs
 import csv
 import hashlib
 import json
@@ -27,12 +28,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fireblade.core import textreader
+from fireblade.core.encodings import filesystem_display
 
 TEXT_BYTES = (
     4 * 1024 * 1024
 )  # a text file is read to here; the rest is counted, not dropped silently
 JSON_BYTES = 32 * 1024**2
-CELL = 32767
 
 INVENTORY_HEADER = [
     "Path",
@@ -75,9 +76,16 @@ def classify(path):
         return "mozlz4"
     if head[:2] == b"MZ":
         return "pe"
-    if textreader.bom_encoding(head) or (
-        path.suffix.casefold() in textreader.STRUCTURED_SUFFIXES
-        and textreader.utf16_without_bom(head)
+    if encoding := textreader.bom_encoding(head):
+        decoded = head.decode(encoding, errors="replace")
+        if path.suffix.casefold() in (".json", ".jsonl", ".js") and decoded.lstrip()[:1] in (
+            "{",
+            "[",
+        ):
+            return "json"
+        return "text"
+    if path.suffix.casefold() in textreader.STRUCTURED_SUFFIXES and textreader.utf16_without_bom(
+        head
     ):
         return "text"
     if b"\x00" in head[:2048]:
@@ -98,29 +106,43 @@ def classify(path):
         )
 
 
-def _text(raw):
-    if raw.startswith(b"\xff\xfe") or raw.startswith(b"\xfe\xff"):
-        return raw.decode("utf-16", errors="replace")
+def _text(raw, encoding=None, *, partial=False):
+    if encoding and encoding != "auto":
+        decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
+        return decoder.decode(raw, final=not partial).removeprefix("\ufeff")
+    declared = textreader.bom_encoding(raw)
+    if declared:
+        decoder = codecs.getincrementaldecoder(declared)(errors="strict")
+        return decoder.decode(raw, final=not partial)
     try:
-        return raw.decode("utf-8-sig")
+        return codecs.getincrementaldecoder("utf-8-sig")(errors="strict").decode(
+            raw, final=not partial
+        )
     except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace")
+        return raw.decode("cp1252", errors="strict")
 
 
 def _cell(value):
     if value is None:
         return ""
     if isinstance(value, (bytes, bytearray, memoryview)):
-        return "hex:" + bytes(value)[:256].hex()
-    return str(value)[:CELL]
+        return "hex:" + bytes(value).hex()
+    return str(value)
+
+
+def _path_key(key):
+    # Keep ordinary dotted paths, but escape literal separators in field names.
+    # Escaping the escape character first makes the mapping unambiguous.
+    return re.sub(r"([\\.\[\]])", r"\\\1", key) if key else r"\e"
 
 
 def _flatten(value, prefix=""):
     if isinstance(value, dict):
         for key, item in value.items():
-            yield from _flatten(item, f"{prefix}.{key}" if prefix else str(key))
+            key = _path_key(str(key))
+            yield from _flatten(item, f"{prefix}.{key}" if prefix else key)
     elif isinstance(value, list) and not (value and all(isinstance(item, dict) for item in value)):
-        yield prefix, json.dumps(value, ensure_ascii=False)[:CELL]
+        yield prefix, json.dumps(value, ensure_ascii=False)
     elif isinstance(value, list):
         for number, item in enumerate(value):
             yield from _flatten(item, f"{prefix}[{number}]")
@@ -185,7 +207,13 @@ def inventory_row(path):
 
 
 def write_inventory(
-    paths, target, label=lambda path: str(path), check=lambda: None, *, archive_entries=None
+    paths,
+    target,
+    label=filesystem_display,
+    check=lambda: None,
+    *,
+    archive_entries=None,
+    on_row=None,
 ):
     """One CSV for every file given: the inventory of what has no richer reader."""
     rows = 0
@@ -202,11 +230,19 @@ def write_inventory(
                 row = inventory_row(path)
             except OSError as exc:
                 row = {"Path": str(path), "Name": Path(path).name, "Note": f"unreadable: {exc}"}
+            if on_row:
+                on_row(path, row)
             row["Path"] = label(path)
             if path in archive_entries:
                 entry = archive_entries[path]
                 row["Modified (UTC)"] = entry.get("modified") or ""
                 row["Archive modified (local)"] = entry.get("archive_modified_local") or ""
+            for field in ("Name", "Extension"):
+                if row.get(field):
+                    row[field] = filesystem_display(row[field])
+            # The diagnostic can contain the original OS pathname.
+            if row.get("Note"):
+                row["Note"] = row["Note"].encode("utf-8", "backslashreplace").decode("utf-8")
             writer.writerow([row.get(name, "") for name in headers])
             rows += 1
     return rows
@@ -226,10 +262,19 @@ def _write_rows(target, header, rows):
 @contextmanager
 def _sqlite_connection(source, output):
     """Read committed WAL data on a private copy without modifying the evidence."""
-    wal = source.with_name(source.name + "-wal")
+    candidates = [
+        path
+        for path in source.parent.iterdir()
+        if path.name.casefold() == source.name.casefold() + "-wal"
+    ]
+    if len(candidates) > 1:
+        raise ValueError("Ambiguous SQLite WAL filenames")
+    wal = candidates[0] if candidates else source.with_name(source.name + "-wal")
     with ExitStack() as resources:
         working = source
         immutable = True
+        if candidates and (wal.is_symlink() or not wal.is_file()):
+            raise ValueError("SQLite WAL is not an accessible regular file; reader refused")
         if wal.is_file() and wal.stat().st_size:
             directory = resources.enter_context(
                 tempfile.TemporaryDirectory(prefix="sqlite-work-", dir=output)
@@ -246,7 +291,7 @@ def _sqlite_connection(source, output):
         yield connection
 
 
-def _json_text(source, compressed):
+def _json_text(source, compressed, encoding=None):
     """Bound the in-memory JSON reader before asking LZ4 to allocate an output buffer."""
     with source.open("rb") as stream:
         if compressed:
@@ -270,7 +315,7 @@ def _json_text(source, compressed):
             raw = stream.read(JSON_BYTES + 1)
             if len(raw) > JSON_BYTES:
                 raise ValueError("JSON exceeds the in-memory reader limit.")
-    return _text(raw)
+    return _text(raw, encoding)
 
 
 def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None, encoding=None):
@@ -309,7 +354,7 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
                 if count:
                     outputs.append(dict(csv=str(target), rows=count, table=table))
     elif kind in ("mozlz4", "json"):
-        text = _json_text(source, kind == "mozlz4")
+        text = _json_text(source, kind == "mozlz4", encoding)
         try:
             documents = [json.loads(text)]
         except ValueError:
@@ -342,6 +387,7 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
             limit_bytes=TEXT_BYTES,
             delimiter=delimiter,
             encoding=encoding,
+            force_encoding=bool(encoding and encoding != "auto"),
         )
         target = output / "lines.csv"
         count = _write_rows(target, table.headers, table.rows)
@@ -353,16 +399,21 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
             raw = stream.read(TEXT_BYTES + 1)
         if len(raw) > TEXT_BYTES:
             warnings.append(f"read the first {TEXT_BYTES} bytes of a larger file")
-        lines = _text(raw[:TEXT_BYTES]).splitlines()
+        lines = _text(raw[:TEXT_BYTES], encoding, partial=len(raw) > TEXT_BYTES).splitlines()
         target = output / "lines.csv"
         count = _write_rows(
             target,
             ["Line", "Text"],
-            ((number, line[:CELL]) for number, line in enumerate(lines, 1)),
+            ((number, line) for number, line in enumerate(lines, 1)),
         )
         outputs.append(dict(csv=str(target), rows=count, table=name))
     else:
         target = output / "inventory.csv"
-        count = write_inventory([source], target)
+
+        def inventory_warning(path, row):
+            if not row.get("SHA-256"):
+                warnings.append(row.get("Note") or f"Unreadable inventory file: {path}")
+
+        count = write_inventory([source], target, on_row=inventory_warning)
         outputs.append(dict(csv=str(target), rows=count, table=name))
     return dict(outputs=outputs, warnings=warnings, kind=kind)

@@ -1,6 +1,7 @@
 """Collect embedded metadata and installed license notices from the build venv."""
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -11,39 +12,43 @@ import tomllib
 from importlib.metadata import distribution
 from pathlib import Path
 
-DISTRIBUTIONS = (
-    "duckdb",
-    "PySide6-Essentials",
-    "shiboken6",
-    "openpyxl",
-    "Pillow",
-    "et-xmlfile",
-    "xlrd",
-    "numpy",
-    "idna",
-    "dissect.esedb",
-    "dissect.cstruct",
-    "dissect.util",
-    "lz4",
-    "zstandard",
-    "pyinstaller",
-    "dissect.target",
-    "dissect.fve",
-    "pycryptodome",
-    "dissect.database",
-    "dissect.eventlog",
-    "dissect.evidence",
-    "dissect.hypervisor",
-    "dissect.ntfs",
-    "dissect.regf",
-    "dissect.volume",
-    "dissect.fat",
-    "dissect.extfs",
-    "flow.record",
-    "defusedxml",
-    "structlog",
-    "msgpack",
-)
+from scripts.windows.source import runtime_pins
+
+# Start with the complete pinned runtime, plus the build tool. The dependency
+# closure below is taken from installed distribution metadata, not a hand list.
+ROOT = Path(__file__).resolve().parents[2]
+DISTRIBUTIONS = (*runtime_pins(ROOT / "requirements/runtime.txt"), "pyinstaller")
+
+
+def resolved_distributions(names):
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    pending = list(names)
+    resolved = {}
+    while pending:
+        name = pending.pop()
+        key = canonicalize_name(name)
+        if key in resolved:
+            continue
+        installed = distribution(name)
+        resolved[key] = installed
+        for value in installed.requires or []:
+            requirement = Requirement(value)
+            if requirement.marker is None or requirement.marker.evaluate({"extra": ""}):
+                pending.append(requirement.name)
+    return [resolved[key] for key in sorted(resolved)]
+
+
+def notice_destination(folder, relative):
+    """Allocate short explicit paths before the manifest is created."""
+    relative = str(relative).replace("\\", "/")
+    tag = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:12]
+    name = Path(relative).name
+    suffix = Path(name).suffix[:8]
+    return folder / (Path(name).stem[:32] + "-" + tag + suffix)
+
+
 RUNTIME_DLLS = ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
 
 
@@ -94,8 +99,10 @@ def stage_resources(root, destination):
     legal = destination / "legal"
     shutil.copytree(root / "licenses", legal, dirs_exist_ok=True)
     packages = []
-    for name in DISTRIBUTIONS:
-        installed = distribution(name)
+    for installed in resolved_distributions(
+        (*runtime_pins(root / "requirements/runtime.txt"), "pyinstaller")
+    ):
+        name = installed.metadata["Name"]
         notices = []
         for file in installed.files or []:
             license_file = any(
@@ -105,8 +112,7 @@ def stage_resources(root, destination):
             )
             source = installed.locate_file(file)
             if license_file and source.is_file():
-                safe_parts = [part for part in file.parts if part not in ("..", ".")]
-                target = legal / name / Path(*safe_parts)
+                target = notice_destination(legal / name, file)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
                 notices.append(str(target.relative_to(legal)).replace("\\", "/"))
@@ -117,6 +123,7 @@ def stage_resources(root, destination):
                 license=installed.metadata.get("License-Expression")
                 or installed.metadata.get("License"),
                 notices=notices,
+                scope="resolved Python build environment",
             )
         )
     for name in ("LICENSE.txt", "LICENSE"):
@@ -146,6 +153,7 @@ def stage_resources(root, destination):
         source_modified=modified,
         maturity="prototype",
         dependencies=[dict(name=p["name"], version=p["version"]) for p in packages],
+        runtime_requirements=runtime_pins(root / "requirements/runtime.txt"),
     )
     (destination / "build").mkdir(exist_ok=True)
     (destination / "build" / "build-info.json").write_text(

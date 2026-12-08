@@ -25,6 +25,8 @@ LEVEL_ORDER = ("critical", "high", "medium", "low", "informational")
 
 def _item(group, analysis):
     return {
+        "key": group.key,
+        "recorded_path": getattr(group, "recorded_path", None),
         "title": group.title,
         "level": group.level,
         "host": group.host,
@@ -40,7 +42,7 @@ def _item(group, analysis):
         "analysis": group.analysis if group.source else analysis,
         "source": group.source,
         "rows": [int(row) for row in list(group.samples)[:MAX_ROWS]],
-        "rows_total": len(group.samples),
+        "rows_total": int(group.count),
     }
 
 
@@ -84,31 +86,41 @@ def build(graph, groups, workspace, source):
     """Attach ``evidence`` to every node and edge of ``graph`` (in place) and return it."""
     analysis = source.get("analysis")
     by_host, by_technique, by_stage, by_pair = {}, {}, {}, {}
+    detected_hosts = {}
     for group in groups:
-        host_id = "host:" + ag._slug(str(group.host or "").strip() or "unattributed host")
+        host_label = str(group.host or "").strip() or "unattributed host"
+        host_id = ag.node_id("host", host_label)
+        detected_hosts[host_label.casefold()] = host_id
         stage = ag.tactic_name(group.tactics)
-        stage_id = "stage:" + ag._slug(stage) if stage else None
+        stage_id = ag.node_id("stage", stage) if stage else None
         by_host.setdefault(host_id, []).append(group)
         if stage_id:
             by_stage.setdefault(stage_id, []).append(group)
         for code, _label in ag._techniques(group.techniques):
-            technique_id = "technique:" + ag._slug(code)
+            technique_id = ag.node_id("technique", code)
             by_technique.setdefault(technique_id, []).append(group)
             by_pair.setdefault(("alert", host_id, technique_id), []).append(group)
             if stage_id:
                 by_pair.setdefault(("tactic", technique_id, stage_id), []).append(group)
 
     declared_entities = {
-        "host:" + ag._slug(entity.get("label") or entity.get("hostname") or ""): entity
+        ag.entity_node_id(entity, detected_hosts): entity
         for entity in workspace.get("entities") or []
         if entity.get("kind") in ("machine", "account")
     }
     declared_iocs = {
-        "ioc:" + ag._slug(f"{ioc.get('kind')}-{ioc.get('value')}"): ioc
+        ag.ioc_node_id(ioc.get("kind"), ioc.get("value")): ioc
         for ioc in workspace.get("iocs") or []
     }
     manual = {item.get("id"): item for item in (workspace.get("graph") or {}).get("nodes") or []}
     where = _where(source)
+
+    def declaration(record):
+        return {
+            key: record.get(key)
+            for key in ("kind", "label", "hostname", "ip", "os", "notes", "created", "tags")
+            if record.get(key)
+        }
 
     for node in graph["nodes"]:
         kind, identifier = node.get("kind"), node["id"]
@@ -124,6 +136,9 @@ def build(graph, groups, workspace, source):
                 f"Read from the Computer column of {where}. The rows behind each group are "
                 "listed below: open one to see the line exactly as the engine wrote it."
             )
+            if identifier in declared_entities:
+                block["declared"] = declaration(declared_entities[identifier])
+                block["how"] += " The analyst also recorded this machine in the case."
         elif kind == "technique":
             groups_of = by_technique.get(identifier, [])
             block = _bundle(groups_of, analysis)
@@ -168,8 +183,8 @@ def build(graph, groups, workspace, source):
                     for key in ("kind", "value", "label", "source", "status", "machine", "added")
                     if record.get(key)
                 }
-            elif identifier in declared_entities or kind in ("host", "account"):
-                record = declared_entities.get(identifier) or {}
+            elif identifier in declared_entities:
+                record = declared_entities[identifier]
                 block["what"] = f"The {kind} {label}, declared in the case."
                 block["how"] = (
                     "Declared by the analyst in Actions & tracking › Machines and accounts."
@@ -179,11 +194,7 @@ def build(graph, groups, workspace, source):
                         else " No alert names it: there is no source row to show."
                     )
                 )
-                block["declared"] = {
-                    key: record.get(key)
-                    for key in ("kind", "label", "hostname", "ip", "os", "notes", "created")
-                    if record.get(key)
-                }
+                block["declared"] = declaration(record)
             else:
                 entry = manual.get(identifier) or {}
                 block["what"] = f"A free node, “{label}”."

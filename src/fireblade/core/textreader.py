@@ -22,6 +22,8 @@ from html.parser import HTMLParser
 from itertools import islice
 from pathlib import Path
 
+from fireblade.core.encodings import filesystem_display
+
 HEADERS = ("Source", "Ligne", "Horodatage", "Texte", "Lien")
 HOST_HEADERS = ("Source", "Line", "Timestamp", "Text", "Link")
 STRUCTURED_SUFFIXES = {".txt", ".text"}
@@ -354,7 +356,7 @@ def text_table(
             if key in observed
         ]
 
-    source = str(path)
+    source = filesystem_display(path)
     blanks = ("",) * len(extra)
 
     def records():
@@ -387,7 +389,7 @@ def rows(path, kind=None, limit_lines=None, *, encoding=None):
     kind = kind or sniff(path)
     if kind is None:
         return []
-    source = str(path)
+    source = filesystem_display(path)
     produced = []
     if kind == "html":
         parser = PageText()

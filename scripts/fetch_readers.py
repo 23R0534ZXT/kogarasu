@@ -46,6 +46,35 @@ DEFAULT_TOOLS = (
 )
 
 
+def _publish(staging: Path, destination: Path, names):
+    """Promote fully validated files on the same filesystem, retaining the old pack on failure."""
+    destination.mkdir(parents=True, exist_ok=True)
+    backup = Path(tempfile.mkdtemp(prefix=".reader-backup-", dir=destination))
+    moved, installed = [], []
+    try:
+        for name in names:
+            target = destination / name
+            if target.exists() or target.is_symlink():
+                target.replace(backup / name)
+                moved.append(name)
+            (staging / name).replace(target)
+            installed.append(name)
+    except BaseException:
+        try:
+            for name in reversed(installed):
+                (destination / name).replace(staging / name)
+            for name in reversed(moved):
+                (backup / name).replace(destination / name)
+        except OSError as recovery:
+            # Do not delete the old install if even the rollback failed.
+            raise RuntimeError(
+                f"Reader update recovery required; previous files are in {backup}"
+            ) from recovery
+        shutil.rmtree(backup)
+        raise
+    shutil.rmtree(backup)
+
+
 def _transient(error):
     if isinstance(error, urllib.error.HTTPError):
         return error.code in {408, 429, 500, 502, 503, 504}
@@ -114,42 +143,43 @@ def fetch(entry: dict, timeout: int = 120) -> bytes:
 def install(tool: str, dest: Path, entry: dict) -> Path:
     """Extract one verified archive and keep the folder that holds its DLL."""
     payload = fetch(entry)
-    with tempfile.TemporaryDirectory() as temporary:
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".reader-stage-", dir=dest) as temporary:
         root = Path(temporary)
+        extracted = root / "extracted"
+        extracted.mkdir()
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            archive.extractall(root)
-        matches = list(root.rglob(f"{tool}.dll"))
+            archive.extractall(extracted)
+        matches = list(extracted.rglob(f"{tool}.dll"))
         if not matches:
             raise SystemExit(f"{tool}: {tool}.dll not found in the published archive")
         source = matches[0].parent
-        target = dest / tool
-        if target.exists():
-            shutil.rmtree(target)
+        target = root / tool
         shutil.copytree(source, target)
-    # A download that stopped half-way leaves an empty folder, and an empty folder
-    # makes the pack look complete to everyone except the tool that fails at run
-    # time. The dll is the contract: no dll, no tool.
-    dll = target / f"{tool}.dll"
-    if not dll.is_file() or dll.stat().st_size < 1024:
-        raise SystemExit(f"{tool}: {dll} is missing or empty after extraction")
-    return target
+        # Validate the replacement before touching an existing reader.
+        dll = target / f"{tool}.dll"
+        if not dll.is_file() or dll.stat().st_size < 1024:
+            raise SystemExit(f"{tool}: {dll} is missing or empty after extraction")
+        _publish(root, dest, [tool])
+    return dest / tool
 
 
 def install_hayabusa(dest: Path, entry: dict) -> Path:
     """The Linux detection engine, with its rules, in the layout ToolPack expects."""
     payload = fetch(entry, timeout=600)
-    target = dest / "Hayabusa"
-    if target.exists():
-        shutil.rmtree(target)
-    target.mkdir(parents=True)
-    with tempfile.TemporaryDirectory() as temporary:
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".reader-stage-", dir=dest) as temporary:
         root = Path(temporary)
+        extracted = root / "extracted"
+        extracted.mkdir()
+        target = root / "Hayabusa"
+        target.mkdir()
         with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            archive.extractall(root)
+            archive.extractall(extracted)
         binary = next(
             (
                 path
-                for path in root.iterdir()
+                for path in extracted.iterdir()
                 if path.is_file() and path.name.startswith("hayabusa-")
             ),
             None,
@@ -159,34 +189,49 @@ def install_hayabusa(dest: Path, entry: dict) -> Path:
         shutil.copyfile(binary, target / "hayabusa")
         (target / "hayabusa").chmod(0o755)
         for folder in ("rules", "config"):
-            source = root / folder
+            source = extracted / folder
             if source.is_dir():
                 shutil.copytree(source, target / folder)
-    return target
+        _publish(root, dest, ["Hayabusa"])
+    return dest / "Hayabusa"
 
 
 def install_chainsaw(dest: Path, entries: dict) -> Path:
     """Ship upstream's Linux executable, native EVTX rules, licence and corresponding source."""
-    target = dest / "Chainsaw"
-    target.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(io.BytesIO(fetch(entries["Chainsaw"], timeout=600))) as archive:
-        files = {
-            "chainsaw/chainsaw_x86_64-unknown-linux-gnu": "chainsaw",
-            "chainsaw/LICENCE": "LICENCE",
-        }
-        for path in archive.namelist():
-            if path.startswith("chainsaw/rules/evtx/") and path.endswith((".yml", ".yaml")):
-                files[path] = path.removeprefix("chainsaw/")
-        for source, name in files.items():
-            output = target / name
-            if not output.resolve().is_relative_to(target.resolve()):
-                raise ValueError("Invalid archive member")
-            output.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(source) as incoming, output.open("wb") as stream:
-                shutil.copyfileobj(incoming, stream)
-    (target / "chainsaw").chmod(0o755)
-    (target / "source.tar.gz").write_bytes(fetch(entries["Chainsaw source"], timeout=600))
-    return target
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".reader-stage-", dir=dest) as temporary:
+        root = Path(temporary)
+        target = root / "Chainsaw"
+        target.mkdir()
+        with zipfile.ZipFile(io.BytesIO(fetch(entries["Chainsaw"], timeout=600))) as archive:
+            files = {
+                "chainsaw/chainsaw_x86_64-unknown-linux-gnu": "chainsaw",
+                "chainsaw/LICENCE": "LICENCE",
+            }
+            for path in archive.namelist():
+                if path.startswith("chainsaw/rules/evtx/") and path.endswith((".yml", ".yaml")):
+                    files[path] = path.removeprefix("chainsaw/")
+            for source, name in files.items():
+                output = target / name
+                if not output.resolve().is_relative_to(target.resolve()):
+                    raise ValueError("Invalid archive member")
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(source) as incoming, output.open("wb") as stream:
+                    shutil.copyfileobj(incoming, stream)
+        (target / "chainsaw").chmod(0o755)
+        (target / "source.tar.gz").write_bytes(fetch(entries["Chainsaw source"], timeout=600))
+        _publish(root, dest, ["Chainsaw"])
+    return dest / "Chainsaw"
+
+
+def _installed_entry(root, name):
+    relative = {
+        "Kroll_Batch.reb": "RECmd/BatchExamples/Kroll_Batch.reb",
+        "Hayabusa": "Hayabusa/hayabusa",
+        "Chainsaw": "Chainsaw/chainsaw",
+        "Chainsaw source": "Chainsaw/source.tar.gz",
+    }.get(name, f"{name}/{name}.dll")
+    return (root / relative).is_file()
 
 
 def main(argv=None) -> int:
@@ -201,41 +246,72 @@ def main(argv=None) -> int:
         "--chainsaw", action="store_true", help="include Chainsaw and its native EVTX rules"
     )
     args = parser.parse_args(argv)
-    entries = json.loads(args.manifest.read_text(encoding="utf-8"))["linux_distribution"]
-
+    manifest_bytes = args.manifest.read_bytes()
+    distribution = json.loads(manifest_bytes)
+    entries = distribution["linux_distribution"]
     args.dest.mkdir(parents=True, exist_ok=True)
-    for tool in args.tools:
-        target = install(tool, args.dest, entries[tool])
-        print(f"{tool}: {len(list(target.glob('*')))} file(s) in {target}", flush=True)
+    manifest_path = args.dest / "manifest.json"
+    previous = json.loads(manifest_path.read_bytes()) if manifest_path.is_file() else {}
+    installed = {
+        name: pin
+        for name, pin in previous.get("linux_distribution", {}).items()
+        if _installed_entry(args.dest, name)
+    }
+    tools = list(dict.fromkeys(args.tools))
+    with tempfile.TemporaryDirectory(prefix=".pack-stage-", dir=args.dest) as temporary:
+        staging = Path(temporary)
+        names = []
+        # Prepare and verify the complete selected update before publishing any
+        # of it. Unselected readers retain their previous pins.
+        for tool in tools:
+            target = install(tool, staging, entries[tool])
+            print(f"{tool}: {len(list(target.glob('*')))} staged file(s)", flush=True)
+            names.append(tool)
+            installed[tool] = entries[tool]
 
-    batch = args.dest / "RECmd" / "BatchExamples"
-    batch.mkdir(parents=True, exist_ok=True)
-    (batch / "Kroll_Batch.reb").write_bytes(fetch(entries["Kroll_Batch.reb"]))
-    print(f"RECmd batch: {(batch / 'Kroll_Batch.reb').stat().st_size} bytes", flush=True)
+        if "RECmd" not in names:
+            if (args.dest / "RECmd").is_dir():
+                shutil.copytree(args.dest / "RECmd", staging / "RECmd")
+            names.append("RECmd")
+        batch = staging / "RECmd" / "BatchExamples"
+        batch.mkdir(parents=True, exist_ok=True)
+        (batch / "Kroll_Batch.reb").write_bytes(fetch(entries["Kroll_Batch.reb"]))
+        installed["Kroll_Batch.reb"] = entries["Kroll_Batch.reb"]
+        print(f"RECmd batch: {(batch / 'Kroll_Batch.reb').stat().st_size} bytes", flush=True)
 
-    missing = [tool for tool in args.tools if not (args.dest / tool / f"{tool}.dll").is_file()]
-    if missing:
-        raise SystemExit("incomplete pack, dll missing for: " + ", ".join(missing))
+        if args.hayabusa:
+            target = install_hayabusa(staging, entries["Hayabusa"])
+            names.append("Hayabusa")
+            installed["Hayabusa"] = entries["Hayabusa"]
+            print(
+                f"Hayabusa: {len(list((target / 'rules').rglob('*.yml')))} rule file(s)", flush=True
+            )
 
-    if args.hayabusa:
-        target = install_hayabusa(args.dest, entries["Hayabusa"])
-        print(
-            f"Hayabusa: {target} ({len(list((target / 'rules').rglob('*.yml')))} rule file(s))",
-            flush=True,
+        if args.chainsaw:
+            install_chainsaw(staging, entries)
+            names.append("Chainsaw")
+            for name in ("Chainsaw", "Chainsaw source"):
+                installed[name] = entries[name]
+
+        effective = {**distribution, "linux_distribution": installed}
+        if installed != entries and previous:
+            # The optional source descriptors must also not claim an updated
+            # revision for a reader which was left untouched.
+            if "parsers" in effective:
+                descriptors = {item["name"]: item for item in previous.get("parsers", [])}
+                effective["parsers"] = [
+                    descriptors.get(item["name"], item) if item["name"] not in tools else item
+                    for item in effective["parsers"]
+                ]
+            if not args.hayabusa and "hayabusa" in previous:
+                effective["hayabusa"] = previous["hayabusa"]
+        (staging / "manifest.json").write_bytes(
+            manifest_bytes
+            if effective == distribution
+            else (json.dumps(effective, indent=2) + "\n").encode("utf-8")
         )
-
-    if args.chainsaw:
-        print(f"Chainsaw: {install_chainsaw(args.dest, entries)}", flush=True)
-
-    if args.manifest.is_file():
-        shutil.copyfile(args.manifest, args.dest / "manifest.json")
-        print(f"manifest: {args.manifest} -> {args.dest / 'manifest.json'}", flush=True)
-    else:
-        print(
-            f"manifest: {args.manifest} not found, the pack will not record its toolchain",
-            file=sys.stderr,
-            flush=True,
-        )
+        _publish(staging, args.dest, list(dict.fromkeys([*names, "manifest.json"])))
+    print(f"manifest: installed readers -> {manifest_path}", flush=True)
     return 0
 
 

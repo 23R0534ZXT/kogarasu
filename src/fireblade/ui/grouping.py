@@ -75,6 +75,9 @@ class GroupHeader(QHeaderView):
             if section >= count:
                 for widget in self.controls.pop(section):
                     widget.deleteLater()
+                self.operators.pop(section).deleteLater()
+                self.operator_of.pop(section, None)
+                self.pending.pop(section - 1, None)
         for section in range(1, count):
             if section not in self.controls:
                 edit = QLineEdit(self.viewport())
@@ -90,16 +93,16 @@ class GroupHeader(QHeaderView):
                 edit.textEdited.connect(lambda text, c=section - 1: self.queue_filter(c, text))
                 edit.returnPressed.connect(self.flush_filters)
                 buttons = []
-                for descending, arrow in [(False, Qt.UpArrow), (True, Qt.DownArrow)]:
+                for direction, arrow in [(False, Qt.UpArrow), (True, Qt.DownArrow)]:
                     button = QToolButton(self.viewport())
                     button.setArrowType(arrow)
                     button.setAutoRaise(True)
                     button.setCheckable(True)
-                    label = translate("Tri décroissant" if descending else "Tri croissant")
+                    label = translate("Tri décroissant" if direction else "Tri croissant")
                     button.setToolTip(label)
                     button.setAccessibleName(label)
                     button.clicked.connect(
-                        lambda checked=False, c=section - 1, d=descending: self.sortRequested.emit(
+                        lambda checked=False, c=section - 1, d=direction: self.sortRequested.emit(
                             c, d
                         )
                     )
@@ -116,8 +119,9 @@ class GroupHeader(QHeaderView):
                     action.triggered.connect(
                         lambda checked=False,
                         c=section - 1,
+                        s=section,
                         code=code,
-                        label=label: self.set_operator(c, section, code, label)
+                        label=label: self.set_operator(c, s, code, label)
                     )
                 operator.setMenu(menu)
                 operator.setPopupMode(QToolButton.InstantPopup)
@@ -137,28 +141,38 @@ class GroupHeader(QHeaderView):
                 self.controls[section] = (edit, *buttons, close)
             for direction, button in zip((False, True), self.controls[section][1:]):
                 button.setChecked(sort_column == section - 1 and descending == direction)
-            value = next(
-                (f.value for f in filters if f.column == section - 1 and f.operator == "contains"),
-                "",
-            )
+            condition = next((f for f in filters if f.column == section - 1), None)
             if section - 1 not in self.pending:
-                self.controls[section][0].setText(value)
+                code = condition.operator if condition else "contains"
+                label = dict((key, name) for name, key in OPERATORS)[code]
+                self.show_operator(section, code, label)
+                self.controls[section][0].setText(condition.value if condition else "")
         self.position_controls()
 
-    def set_operator(self, column, section, code, label):
-        """The glyph in front of the field: what the text is compared with."""
+    def show_operator(self, section, code, label):
         self.operator_of[section] = code
         button = self.operators.get(section)
         if button is not None:
             button.setText(OPERATOR_GLYPHS.get(code, "?"))
             button.setToolTip(translate("Opérateur du filtre : {}").format(translate(label)))
-        edit = self.controls.get(section, (None,))[0]
-        text = edit.text() if edit is not None else ""
-        if text:
+        edit = self.controls[section][0]
+        edit.setReadOnly(code in ("empty", "not_empty"))
+
+    def set_operator(self, column, section, code, label):
+        """The glyph in front of the field: what the text is compared with."""
+        previous = self.operator_of.get(section)
+        self.show_operator(section, code, label)
+        edit = self.controls[section][0]
+        text = edit.text()
+        if code in ("empty", "not_empty"):
+            edit.clear()
+            text = ""
+        self.pending.pop(column, None)
+        if text or code in ("empty", "not_empty") or previous in ("empty", "not_empty"):
             self.filterChanged.emit(column, code, text)
 
-    def queue_filter(self, column, text):
-        self.pending[column] = (text, self.operator_of.get(column + 1, "contains"))
+    def queue_filter(self, column, text, operator=None):
+        self.pending[column] = (text, operator or self.operator_of.get(column + 1, "contains"))
         self.timer.start()
 
     def flush_filters(self):

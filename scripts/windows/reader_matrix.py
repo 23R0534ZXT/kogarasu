@@ -28,6 +28,10 @@ def verify(host, output):
 
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if (output / "reader-matrix.json").exists() or (output / "upstream-tests").exists():
+        raise ValueError("Choose a new reader-matrix result directory")
+    results_directory = output / "upstream-tests"
+    results_directory.mkdir()
     report = dict(
         status="running",
         platform=sys.platform,
@@ -68,15 +72,15 @@ def verify(host, output):
                     "--logger",
                     "trx",
                     "--results-directory",
-                    str(output / "upstream-tests"),
+                    str(results_directory),
                 ],
                 cwd=upstream,
                 check=False,
                 timeout=600,
             )
-            results = list((output / "upstream-tests").glob("*.trx"))
-            if not results:
-                raise RuntimeError("Aucun rapport des tests amont")
+            results = list(results_directory.glob("*.trx"))
+            if len(results) != 1:
+                raise RuntimeError("Expected exactly one fresh upstream test report")
             ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
             counters = ET.parse(results[0]).getroot().find(".//t:Counters", ns)
             if counters is None:
@@ -112,15 +116,16 @@ def verify(host, output):
                     digest = hashlib.sha256(source.read_bytes()).hexdigest()
                     case = Case(root / f"analysis-{index}.timeline")
                     import_plugin(case, source, plugin, reader)
-                    assert case.info["rows"] == 3
-                    assert case.count(View()) == 3
+                    if case.info["rows"] != 3 or case.count(View()) != 3:
+                        raise ValueError("Reader output row count differs from the fixture oracle")
                     line = case.headers.index("TLE_SourceLine")
-                    assert [int(row[line + 1]) for row in case.page(View())] == [1, 2, 3]
-                    assert (
-                        case.info["sha256"]
-                        == digest
-                        == hashlib.sha256(source.read_bytes()).hexdigest()
-                    )
+                    if [int(row[line + 1]) for row in case.page(View())] != [1, 2, 3]:
+                        raise ValueError("Reader source line identity differs")
+                    if (
+                        case.info["sha256"] != digest
+                        or hashlib.sha256(source.read_bytes()).hexdigest() != digest
+                    ):
+                        raise ValueError("Reader input provenance differs")
                     item.update(
                         status="passed", rows=3, columns=len(case.headers), source_sha256=digest
                     )

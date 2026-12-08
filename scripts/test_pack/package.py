@@ -243,10 +243,11 @@ def verify_archive(archive):
         if zipped.testzip() is not None:
             raise ValueError("ZIP CRC mismatch")
         names = zipped.namelist()
-        if len(names) != len(set(names)):
+        if len(names) != len({name.casefold() for name in names}):
             raise ValueError("Duplicate ZIP entries")
         manifest = json.loads(zipped.read(ROOT + "/MANIFEST.json"))
         expected = {ROOT + "/MANIFEST.json"}
+        canonical = {name.casefold() for name in expected}
         for item in manifest["files"]:
             relative = Path(item["path"])
             if (
@@ -257,6 +258,9 @@ def verify_archive(archive):
             ):
                 raise ValueError("Unsafe manifest path")
             name = ROOT + "/" + item["path"]
+            if name.casefold() in canonical:
+                raise ValueError("Duplicate manifest path: " + name)
+            canonical.add(name.casefold())
             expected.add(name)
             if zipped.getinfo(name).file_size != item["bytes"]:
                 raise ValueError("Entry size mismatch")

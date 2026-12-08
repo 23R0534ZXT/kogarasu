@@ -167,7 +167,14 @@ def observe(base: str, case_id: str) -> dict:
                 "parser": str(info.get("parser") or ""),
             }
         )
-    return {"analyses": analyses, "files": files, "statuses": statuses}
+    return {
+        "analyses": analyses,
+        "files": files,
+        "statuses": statuses,
+        "failed_files": sum(
+            int(collection.get("failed_files") or 0) for collection in report.get("collections", [])
+        ),
+    }
 
 
 def rows_of(observed: dict, label: str) -> int:
@@ -202,15 +209,30 @@ def base_checks(observed: dict, files_in_pack: int, job: dict) -> list[Check]:
             "each file of the source has a line, read or not, in the import report",
         )
     )
-    bad = [item for item in observed["files"] if item.get("status") in ("error", "failed")]
+    bad = [
+        item
+        for item in observed["files"]
+        if item.get("status") in ("error", "failed")
+        or any(run.get("status") in ("error", "failed") for run in item.get("runs") or [])
+    ]
+    # The compact /imports response intentionally need not include all reader
+    # runs. The result of the import job accounts for those failures as well.
+    result = job.get("result") or {}
+    failed_files = max(
+        len(bad), int(result.get("failed_files") or 0), int(observed.get("failed_files") or 0)
+    )
     checks.append(
         Check(
             "no-file-in-error",
             0,
-            len(bad),
-            PASS if not bad else FAIL,
+            failed_files,
+            PASS if not failed_files else FAIL,
             "; ".join(f"{item.get('name')}: {item.get('reason')}" for item in bad[:5]),
         )
+    )
+    incomplete = int(result.get("incomplete_members") or 0)
+    checks.append(
+        Check("no-incomplete-archive-members", 0, incomplete, PASS if not incomplete else FAIL)
     )
     return checks
 
@@ -298,7 +320,20 @@ def check_evtx(expected: dict, observed: dict) -> list[Check]:
     got = sum(item["rows"] for item in observed["analyses"] if "evtx" in item["label"].lower())
     checks = [item for item in [compare("evtx-events", expected.get("evtx_events"), got)] if item]
     detection = observed.get("detection")
+    if detection is None and expected.get("hayabusa_minimum_alerts") is not None:
+        checks.append(Check("hayabusa-completes", "complete", "missing", FAIL))
     if detection is not None:
+        checks.append(
+            Check(
+                "hayabusa-completes",
+                "complete",
+                detection.get("status"),
+                PASS
+                if detection.get("status") == "complete" and not detection.get("error")
+                else FAIL,
+                str(detection.get("error") or ""),
+            )
+        )
         wanted = expected.get("hayabusa_minimum_alerts")
         alerts = int(detection.get("total", 0))
         checks.append(
@@ -351,7 +386,13 @@ def run_detection(base: str, case_id: str) -> dict:
             break
         time.sleep(2)
     result = state.get("result") or {}
-    out = {"total": result.get("total", 0), "error": state.get("error") or ""}
+    out = {
+        "total": result.get("total", 0),
+        "status": state.get("status"),
+        "error": state.get("error") or "",
+    }
+    if out["status"] != "complete" and not out["error"]:
+        out["error"] = "Detection did not complete"
     if not out["error"]:
         graph = request(base, "GET", f"/api/cases/{case_id}/graph")
         out["graph_nodes"] = len(graph.get("nodes", []))
@@ -390,16 +431,63 @@ SCENARIOS = [
     ("windows-webcache", "01-Windows/03-WebCache", check_webcache, True),
 ]
 
+# A deliberately partial qualification pack can declare just a subset of
+# scenarios. Missing data for a scenario it *does* declare is not a skip.
+EXPECTED_KEYS = {
+    "catscale-folder": ("catscale",),
+    "catscale-archive": ("catscale",),
+    "volume": ("volume_rows",),
+    "exports": ("exports_rows",),
+    "windows-evtx": ("evtx_events", "hayabusa_minimum_alerts"),
+    "windows-shellbags": ("shellbags",),
+    "windows-webcache": ("webcache_rows_including_metadata",),
+}
+
 
 def count_files(source: Path) -> int:
     return sum(1 for path in source.rglob("*") if path.is_file())
 
 
 def load_expected(pack: Path) -> dict:
-    for candidate in [pack / "RESULTATS-ATTENDUS.json", *pack.rglob("RESULTATS-ATTENDUS.json")]:
-        if candidate.is_file():
-            return json.loads(candidate.read_text(encoding="utf-8"))
-    return {}
+    direct = pack / "RESULTATS-ATTENDUS.json"
+    if direct.is_file():
+        return json.loads(direct.read_text(encoding="utf-8"))
+    candidates = sorted(path for path in pack.rglob("RESULTATS-ATTENDUS.json") if path.is_file())
+    if len(candidates) > 1:
+        raise ValueError("Several expected-results manifests in the pack")
+    return json.loads(candidates[0].read_text(encoding="utf-8")) if candidates else {}
+
+
+def expected_problem(expected):
+    known = {key for keys in EXPECTED_KEYS.values() for key in keys}
+    if not isinstance(expected, dict) or not (known & expected.keys()):
+        return "No expected scenario declared in the pack."
+    for scenario, keys in EXPECTED_KEYS.items():
+        if not any(key in expected for key in keys):
+            continue
+        for key in keys:
+            if key not in expected or expected[key] is None:
+                return f"Missing expected result {key} for {scenario}."
+            value = expected[key]
+            if key == "catscale":
+                if (
+                    not isinstance(value, dict)
+                    or type(value.get("rows")) is not int
+                    or value["rows"] < 0
+                ):
+                    return "Invalid CatScale expected total."
+                families = value.get("families")
+                if (
+                    not isinstance(families, dict)
+                    or not families
+                    or any(type(n) is not int or n < 0 for n in families.values())
+                ):
+                    return "Missing or invalid CatScale family counts."
+                if sum(families.values()) != value["rows"]:
+                    return "CatScale expected total differs from family counts."
+            elif type(value) is not int or value < 0:
+                return f"Invalid expected count {key}."
+    return ""
 
 
 def upload(base: str, path: str, name: str, content: bytes, fields: dict | None = None):
@@ -477,14 +565,57 @@ def dialog_import(base: str) -> dict:
 
 def run(args) -> dict:
     pack = Path(args.pack).resolve()
-    expected = load_expected(pack)
+    try:
+        expected = load_expected(pack)
+        manifest_problem = expected_problem(expected)
+    except (OSError, ValueError) as error:
+        expected = {}
+        manifest_problem = f"Invalid expected-results manifest: {error}"
+
+    def failure(name, source, check, note, *, windows=False):
+        return {
+            "scenario": name,
+            "source": source,
+            "windows": windows,
+            "seconds": 0,
+            "statuses": {},
+            "analyses": [],
+            "checks": [asdict(Check(check, "present", "missing", FAIL, note))],
+        }
+
+    if manifest_problem:
+        return {
+            "pack": str(pack),
+            "image": args.image or "",
+            "expected": expected,
+            "scenarios": [
+                failure(
+                    "pack-manifest",
+                    str(pack),
+                    "expected-results",
+                    manifest_problem,
+                )
+            ],
+        }
 
     def against(base: str, server_pack: str) -> list[dict]:
         wait_for(base)
         scenarios = []
         for name, subpath, checker, windows_only in SCENARIOS:
             source = pack / subpath
-            if not source.exists():
+            required = any(expected.get(key) is not None for key in EXPECTED_KEYS[name])
+            files_in_source = count_files(source) if source.is_dir() else 0
+            if not files_in_source:
+                if required:
+                    scenarios.append(
+                        failure(
+                            name,
+                            subpath,
+                            "scenario-input",
+                            "Declared pack scenario has no input files.",
+                            windows=windows_only,
+                        )
+                    )
                 continue
             case = request(
                 base,
@@ -497,7 +628,9 @@ def run(args) -> dict:
             observed = observe(base, case["id"])
             if name == "windows-evtx":
                 observed["detection"] = run_detection(base, case["id"])
-            checks = base_checks(observed, count_files(source), job) + checker(expected, observed)
+            checks = base_checks(observed, files_in_source, job) + checker(expected, observed)
+            if not required:
+                checks.append(Check("expected-results", "declared counts", "absent", INFO))
             scenarios.append(
                 {
                     "scenario": name,
@@ -532,7 +665,8 @@ def verdict(result: dict, strict: bool) -> int:
     difference. A documented limit of the Linux edition never does."""
     failing = {FAIL, INFO} if strict else {FAIL}
     return int(
-        any(
+        not result["scenarios"]
+        or any(
             item["verdict"] in failing
             for scenario in result["scenarios"]
             for item in scenario["checks"]

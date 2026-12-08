@@ -384,8 +384,8 @@ const analystGraphs = (() => {
     const type=event.dataTransfer.getData("application/x-kogarasu-diagram");
     if(!choiceInfo(type))return;
     event.preventDefault();
-    const box=stage.getBoundingClientRect();
-    addChoice(type,(event.clientX-box.x)/zoom-40,(event.clientY-box.y)/zoom-20);
+    const point=canvasPoint(event);
+    addChoice(type,point.x-40,point.y-20);
   });
   // These are empty review frameworks, not assertions about a real case.
   const reviewTemplates = {
@@ -511,11 +511,12 @@ const analystGraphs = (() => {
   canvas.addEventListener("pointerdown",event=>{
     if(!(pan||event.button===1)||!event.isPrimary)return;
     event.preventDefault();event.stopPropagation();
-    panDrag={id:event.pointerId,x:event.clientX,y:event.clientY,left:canvas.scrollLeft,top:canvas.scrollTop};
+    const scale=canvas.getBoundingClientRect().width/canvas.offsetWidth||1;
+    panDrag={id:event.pointerId,x:event.clientX,y:event.clientY,left:canvas.scrollLeft,top:canvas.scrollTop,scale};
     canvas.setPointerCapture(event.pointerId);
   },true);
   canvas.addEventListener("pointermove",event=>{
-    if(panDrag?.id===event.pointerId)canvas.scrollTo(panDrag.left+panDrag.x-event.clientX,panDrag.top+panDrag.y-event.clientY);
+    if(panDrag?.id===event.pointerId)canvas.scrollTo(panDrag.left+(panDrag.x-event.clientX)/panDrag.scale,panDrag.top+(panDrag.y-event.clientY)/panDrag.scale);
   });
   canvas.addEventListener("lostpointercapture",event=>{if(panDrag?.id===event.pointerId)panDrag=null;});
   new ResizeObserver(()=>draw()).observe(canvas);
@@ -672,14 +673,18 @@ const analystGraphs = (() => {
   }
   function canvasPoint(event) {
     const box=stage.getBoundingClientRect();
-    return {x:(event.clientX-box.x)/zoom,y:(event.clientY-box.y)/zoom};
+    // Browser bounds are in physical CSS pixels; offsetWidth/Height exclude
+    // both the interface's CSS zoom and the diagram's own CSS zoom.
+    const sx=box.width/stage.offsetWidth||zoom, sy=box.height/stage.offsetHeight||zoom;
+    return {x:(event.clientX-box.x)/sx,y:(event.clientY-box.y)/sy};
   }
   // Full containment avoids selecting a large zone merely because it overlaps the box.
   function updateMarquee(event){
     const end=canvasPoint(event),start=marquee.start;
     const x=Math.min(start.x,end.x),y=Math.min(start.y,end.y);
     const w=Math.abs(end.x-start.x),h=Math.abs(end.y-start.y);
-    if(Math.hypot(w,h)*zoom<3&&!marquee.started)return;
+    const physical=stage.getBoundingClientRect().width/stage.offsetWidth||zoom;
+    if(Math.hypot(w,h)*physical<3&&!marquee.started)return;
     marquee.started=true;
     const box=$("diagram-marquee");
     box.hidden=false;Object.assign(box.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
@@ -725,7 +730,7 @@ const analystGraphs = (() => {
   }
   function drawPortDrag(event) {
     if(portDrag?.id!==event.pointerId)return;
-    const box=stage.getBoundingClientRect(),x=(event.clientX-box.x)/zoom,y=(event.clientY-box.y)/zoom;
+    const {x,y}=canvasPoint(event);
     $("diagram-link-preview").setAttribute("d",`M${portDrag.x} ${portDrag.y} L${x} ${y}`);
   }
   function finishPortDrag(event) {
@@ -829,11 +834,11 @@ const analystGraphs = (() => {
     }
   });
   $("diagram-attach").addEventListener("click",async()=>{
-    const id=owner,node=point(),graph=draft;
-    if(!node||state.selected==null||state.selection.size!==1)return;
+    const id=owner,node=point(),graph=draft,grid=capturedGrid(),selected=state.selected;
+    if(!node||selected==null||state.selection.size!==1||grid.caseId!==id)return;
     try {
-      const row=await api(`/api/cases/${id}/timeline/row/${state.analysis}/${state.selected}`);
-      if(owner!==id||draft!==graph||point()!==node)return;
+      const row=await readSourceProof(id,grid.index,selected,grid.recordedPath);
+      if(owner!==id||draft!==graph||point()!==node||!grid.current()||state.selected!==selected)return;
       if(!row.reference){status("This row has no original source reference.");return;}
       remember();node.reference=row.reference;changed();render();
     } catch(error){if(owner===id)status(error.message);}
@@ -844,8 +849,7 @@ const analystGraphs = (() => {
     try {
       const row=await api(`/api/cases/${id}/tracking/source?${new URLSearchParams(node.reference)}`);
       if(state.openCase?.id!==id||panel.hidden||point()!==node)return;
-      if(row.analysis==null)await openSourceRow(null,row.row_id,false,[],row);
-      else await openGridRecord(row.analysis,row.row_id,"My graphs");
+      await openVerifiedSource(row,id,"My graphs");
     } catch(error){if(owner===id)status(error.message);}
   });
   const xmlText=value=>escapeHtml(String(value).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g,""));

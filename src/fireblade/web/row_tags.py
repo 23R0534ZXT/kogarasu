@@ -26,6 +26,18 @@ MACHINE = ("machine", "computer", "computername", "hostname", "host", "devicenam
 DESCRIPTION = ("message", "description", "eventdescription", "summary", "commandline")
 
 
+def source_clock_candidates(headers, preferred, setting=None):
+    """The saved source clock choice, shared by evidence and graph readers."""
+    setting = setting or {}
+    column = setting.get("column", "auto")
+    if column == "auto":
+        return time_candidates(headers, preferred)
+    if column == "split":
+        pair = split_date_time(headers)
+        return [pair] if pair else []
+    return [headers.index(column)] if column != "none" and column in headers else []
+
+
 def observation_clock(case, row, info, setting=None):
     """Read the selected source clock exactly as the timeline reads it."""
     setting = setting or {}
@@ -33,14 +45,7 @@ def observation_clock(case, row, info, setting=None):
     preferred = getattr(case, "review_timestamps", []) or (
         [headers.index(info["event_clock"])] if info.get("event_clock") in headers else []
     )
-    column = setting.get("column", "auto")
-    if column == "auto":
-        candidates = time_candidates(headers, preferred)
-    elif column == "split":
-        pair = split_date_time(headers)
-        candidates = [pair] if pair else []
-    else:
-        candidates = [headers.index(column)] if column != "none" and column in headers else []
+    candidates = source_clock_candidates(headers, preferred, setting)
     if not candidates:
         return None, [], ""
     choice, labels = clock_choice_sql(case, candidates)
@@ -80,7 +85,9 @@ def local_fields(origin, values, info):
     def first(aliases):
         return next(([names[key]] for key in aliases if key in names), [])
 
-    machine = first(MACHINE)
+    # CatScale separates the collector's host from the event's declared host.
+    # Attribute the observation to the declared host when it is recorded.
+    machine = first(("htedclar", "hte", *MACHINE))
     if machine:
         add("machine", machine, str(values[machine[0]]).strip()[:200])
     text = [origin["column"]] if origin.get("value") else first(DESCRIPTION)
@@ -141,6 +148,7 @@ def evidence_fields(library, identifier, origin, values, info):
     if not keys:
         return fields, sources
     candidates = defaultdict(dict)
+    machines = set()
     for entry, case in indexed_cases(library, identifier):
         if case is None:
             return fields, sources
@@ -168,11 +176,17 @@ def evidence_fields(library, identifier, origin, values, info):
                 other_machine = found.get("machine", "").casefold()
                 if machine and other_machine and machine != other_machine:
                     continue
+                if other_machine:
+                    machines.add(other_machine)
                 for name, value in found.items():
                     if name in fields or (key in ("processguid", "deviceid") and name != "machine"):
                         continue
                     refs[name]["match"] = f"Same {keys[key][1]} ({keys[key][0]})"
                     candidates[name].setdefault(value, refs[name])
+    # An unknown local host is not consent to assemble complementary fields
+    # from conflicting machines. Leave the local observation alone.
+    if not machine and len(machines) > 1:
+        return fields, sources
     for name, matches in candidates.items():
         if len(matches) == 1:
             fields[name], sources[name] = next(iter(matches.items()))
@@ -210,7 +224,10 @@ def indexed_cases(library, identifier, record=None, *, analysis_path=None):
                 else nullcontext(library._case_for(identifier, entry["index"], entry))
             )
             with handle as case:
+                library._verify_source_fingerprint(case, info)
                 case.review_timestamps = (entry.get("view") or {}).get("timestamp_columns") or []
+                case.review_recorded_path = entry["recorded_path"]
+                case.review_closed_index = entry["index"] if closed else None
                 yield dict(entry, closed=closed), case
 
 

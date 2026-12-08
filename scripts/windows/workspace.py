@@ -47,6 +47,8 @@ def main():
     args = parser.parse_args()
     output = args.out.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if (output / "workspace.json").exists():
+        raise ValueError("Choose a new workspace report path")
     with tempfile.TemporaryDirectory(prefix="Fireblade workspace ") as temporary:
         root = Path(temporary)
         binary = root / "Application été"

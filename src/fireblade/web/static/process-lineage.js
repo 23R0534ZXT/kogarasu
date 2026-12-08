@@ -27,7 +27,7 @@ const processLineage = (() => {
   const readableTime = (time) => caseTime(time);
   const fileName = (path) => String(path || "").split(/[\\/]/).at(-1);
   const hasSource = (node) => Boolean((node?.reference?.record && node.reference.line > 0)
-    || (node?.analysis != null && node.row > 0));
+    || (node?.recorded_path && node.analysis != null && node.row > 0));
   const relationshipName = (edge) => edge.relation === "parent_of" ? "Recorded launch" : "Same process identity";
   const quantity = (count, singular, plural) => `${count} ${count === 1 ? singular : plural}`;
   const emptyLabel = (label) => `<p class="lineage-empty">${label}</p>`;
@@ -310,8 +310,9 @@ const processLineage = (() => {
     const revision = ++request;
     sourceRequest += 1;
     try {
-      const payload = await runTask("process-lineage", parameters, "Tracing process lineage", id);
-      if (!payload || revision !== request || state.openCase?.id !== id) return;
+      const task = {};
+      const payload = await runTask("process-lineage", parameters, "Tracing process lineage", id, task);
+      if (!payload || !task.operation?.foreground || revision !== request || state.openCase?.id !== id) return;
       caseId = id;
       opener = originalRow;
       fill(payload);
@@ -335,14 +336,14 @@ const processLineage = (() => {
         const proof = await api(`/api/cases/${caseId}/tracking/source?${params}`);
         if (!current()) return;
         closeModals();
-        if (proof.analysis == null) await openSourceRow(null, proof.row_id, false, [], proof);
-        else await openGridRecord(proof.analysis, proof.row_id, "Process lineage");
-      } else if (current()) {
+        await openVerifiedSource(proof, caseId, "Process lineage");
+      } else if (current() && record.recorded_path) {
         closeModals();
-        await openGridRecord(record.analysis, record.row, "Process lineage");
+        await openGridRecord(record.analysis, record.row, "Process lineage",
+          verifiedSource(caseId, record.analysis, record.row, record.recorded_path));
       }
     } catch (error) {
-      if (current()) say(error.message, true);
+      if (revision === sourceRequest && state.openCase?.id === caseId) say(error.message, true);
     }
   }
 

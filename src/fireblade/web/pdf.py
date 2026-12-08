@@ -5,13 +5,15 @@ report still has to leave the case as a file a client can open. This module writ
 the simplest thing that is a real PDF: Helvetica text, one page per screenful, and
 the report's own structure (headings, paragraphs, table rows) kept as lines.
 
-Nothing here tries to be a layout engine. A line that does not fit is wrapped; a
-page that fills up opens the next one; a character outside WinAnsi is replaced so
-the file always opens.
+A line that does not fit is wrapped; a page that fills up opens the next one.
+Pictures and characters the built-in font cannot represent use the Host's
+Unicode Writer renderer instead of silently losing content.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import html as html_module
 import re
 from html.parser import HTMLParser
@@ -96,50 +98,57 @@ _WIDE = set("MWmw@%")
 
 def _width(text: str, size: float) -> float:
     """Helvetica width by class of glyph: close enough to never overrun a column."""
-    total = 0.0
-    for char in text:
-        if char in _NARROW:
-            total += 0.3
-        elif char in _WIDE:
-            total += 0.85
-        elif char.isupper():
-            total += 0.7
-        elif char.isdigit():
-            total += 0.56
-        else:
-            total += 0.54
-    return total * size
+    return sum(_glyph_width(char) for char in text) * size
+
+
+def _glyph_width(char):
+    if char in _NARROW:
+        return 0.3
+    if char in _WIDE:
+        return 0.85
+    if char.isupper():
+        return 0.7
+    if char.isdigit():
+        return 0.56
+    return 0.54
 
 
 def wrap_width(text: str, points: float, size: float) -> list[str]:
     """Wrap on spaces so that no line is wider than `points`; a long token is cut."""
-    if not text:
-        return [""]
+    if "\n" in text:
+        return [line for raw in text.split("\n") for line in wrap_width(raw, points, size)]
+    if points < size:
+        raise ValueError("A PDF column is too narrow for readable text.")
     out, current = [], ""
+    current_width = 0.0
     for word in text.split(" "):
-        while _width(word, size) > points and len(word) > 1:
+        word_width = _width(word, size)
+        if word_width > points:
             if current:
                 out.append(current)
-                current = ""
-            cut = len(word)
-            while cut > 1 and _width(word[:cut], size) > points:
-                cut -= 1
-            out.append(word[:cut])
-            word = word[cut:]
-        candidate = f"{current} {word}" if current else word
-        if _width(candidate, size) <= points:
-            current = candidate
+                current, current_width = "", 0.0
+            start, measured = 0, 0.0
+            for i, char in enumerate(word):
+                width = _glyph_width(char) * size
+                if measured + width > points and i > start:
+                    out.append(word[start:i])
+                    start, measured = i, 0.0
+                measured += width
+            word, word_width = word[start:], measured
+        separator = size * _glyph_width(" ") if current else 0
+        if current_width + separator + word_width <= points:
+            current += (" " if current else "") + word
+            current_width += separator + word_width
         else:
             out.append(current)
-            current = word
+            current, current_width = word, word_width
     out.append(current)
     return out
 
 
 def _escape_pdf(text: str) -> bytes:
     """WinAnsi-safe bytes with the three characters a PDF string cannot hold raw."""
-    text = text.replace("\u2192", "->").replace("\u2190", "<-").replace("\u2194", "<->")
-    encoded = text.encode("cp1252", errors="replace")
+    encoded = text.encode("cp1252")
     return encoded.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
 
@@ -161,13 +170,16 @@ class _Blocks(HTMLParser):
         self._cell_open = False
         self._cell_head = False
         self._cell_width: float | None = None
+        self._preserve = False
 
     def _flush(self):
-        text = " ".join("".join(self._text).split())
+        raw = "".join(self._text)
+        text = raw if self._preserve else " ".join(raw.split())
         self._text = []
         if text:
             self.blocks.append((self._kind, text))
         self._kind = "p"
+        self._preserve = False
 
     @staticmethod
     def _width(attrs):
@@ -190,9 +202,27 @@ class _Blocks(HTMLParser):
         elif tag in ("td", "th") and self._row is not None:
             self._text, self._cell_open = [], True
             self._cell_head, self._cell_width = tag == "th", self._width(attrs)
+            self._preserve = False
+        elif tag == "img":
+            if self._cell_open:
+                raise ValueError("A report image inside a table is not supported by this renderer.")
+            source = dict(attrs).get("src", "")
+            prefix = "data:image/png;base64,"
+            if not source.startswith(prefix) or len(source) > len(prefix) + 3 * 1024 * 1024:
+                raise ValueError("Only a local embedded PNG report image can be exported.")
+            try:
+                image = base64.b64decode(source[len(prefix) :], validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise ValueError("The embedded PNG report image is invalid.") from exc
+            if len(image) > 2 * 1024 * 1024 or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError("The embedded PNG report image is invalid or too large.")
+            self._flush()
+            self.blocks.append(("image", image))
         elif self._cell_open:
             if tag == "br":
                 self._text.append(" ")
+            elif tag == "pre":
+                self._preserve = True
         elif tag in self.HEADINGS:
             self._flush()
             self._kind = f"h{self.HEADINGS[tag]}"
@@ -200,6 +230,7 @@ class _Blocks(HTMLParser):
             self._flush()
         elif tag in self.BLOCKS:
             self._flush()
+            self._preserve = tag == "pre"
             if tag == "li":
                 self._text.append("\u2022 ")
 
@@ -209,9 +240,11 @@ class _Blocks(HTMLParser):
         elif self._skip:
             return
         elif tag in ("td", "th") and self._cell_open and self._row is not None:
-            text = " ".join("".join(self._text).split())
+            raw = "".join(self._text)
+            text = raw if self._preserve else " ".join(raw.split())
             self._row.append((text, self._cell_head, self._cell_width))
             self._text, self._cell_open = [], False
+            self._preserve = False
         elif tag == "tr" and self._row is not None:
             if self._row:
                 self._table.append(self._row)
@@ -297,6 +330,7 @@ def _layout(blocks):
             need(leading * len(lines) + after + 2 * LEADING)
             page().y -= 4
             for line in lines:
+                need(leading)
                 page().y -= leading
                 page().text(MARGIN_LEFT, page().y, line, size, bold=True)
             page().y -= after
@@ -312,24 +346,27 @@ def _layout(blocks):
             header = rows[0] if all(cell[1] for cell in rows[0]) else None
             body = rows[1:] if header else rows
 
-            def draw(row, head=False, widths=widths, header=header):
-                cells = [
+            def wrapped(row, widths=widths):
+                return [
                     wrap_width(row[i][0], widths[i] - 2 * CELL_PAD, TABLE_SIZE)
                     if i < len(row)
                     else [""]
                     for i in range(len(widths))
                 ]
-                height = max(len(c) for c in cells) * TABLE_LEADING + 4
-                if page().y - height < MARGIN_BOTTOM + 14:
-                    pages.append(_Page())
-                    if header and not head:
-                        draw(header, True)
+
+            header_cells = wrapped(header) if header else None
+
+            def capacity():
+                return max(0, int((page().y - MARGIN_BOTTOM - 14 - 4) // TABLE_LEADING))
+
+            def segment(cells, start, count, head=False, widths=widths):
+                height = count * TABLE_LEADING + 4
                 top = page().y
                 if head:
                     page().fill(MARGIN_LEFT, top - height, TEXT_WIDTH, height, 0.92)
                 x = MARGIN_LEFT
                 for width, lines in zip(widths, cells, strict=True):
-                    for offset, line in enumerate(lines):
+                    for offset, line in enumerate(lines[start : start + count]):
                         page().text(
                             x + CELL_PAD,
                             top - 2 - TABLE_LEADING * (offset + 1) + 2.5,
@@ -340,6 +377,33 @@ def _layout(blocks):
                     x += width
                 page().rule(MARGIN_LEFT, top - height, MARGIN_LEFT + TEXT_WIDTH)
                 page().y = top - height
+
+            def new_page(*, repeat_header, header_cells=header_cells):
+                pages.append(_Page())
+                if repeat_header and header_cells:
+                    lines = max(map(len, header_cells))
+                    if lines + 2 <= capacity():
+                        segment(header_cells, 0, lines, True)
+
+            def draw(row, head=False):
+                cells = wrapped(row)
+                total = max(map(len, cells))
+                start = 0
+                # Keep ordinary short rows together; a row taller than a page
+                # must be drawn in bounded slices, never below the page.
+                if (
+                    total > capacity()
+                    and total <= (PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM - 18) // TABLE_LEADING
+                ):
+                    new_page(repeat_header=not head)
+                while start < total:
+                    if capacity() == 0:
+                        new_page(repeat_header=not head)
+                    count = min(capacity(), total - start)
+                    segment(cells, start, count, head)
+                    start += count
+                    if start < total:
+                        new_page(repeat_header=not head)
 
             page().y -= 2
             if header:
@@ -364,6 +428,31 @@ def text_pdf(markup: str, target: Path, title: str = "", subject: str = "") -> P
     parser.close()
     if not title:
         title = next((value for kind, value in parser.blocks if kind == "h1"), "Kogarasu")
+
+    # Use the installed Unicode and picture-capable renderer as soon as the
+    # lightweight font cannot represent the report. It must either deliver
+    # these features or explicitly report that conversion is unavailable.
+    def text_values():
+        yield title
+        for kind, value in parser.blocks:
+            if kind == "table":
+                for row in value:
+                    yield from (cell[0] for cell in row)
+            elif kind != "image":
+                yield value
+
+    writer_required = any(kind == "image" for kind, _ in parser.blocks)
+    if not writer_required:
+        try:
+            for value in text_values():
+                _escape_pdf(value)
+        except UnicodeEncodeError:
+            writer_required = True
+    if writer_required:
+        from fireblade.web import client_documents
+
+        client_documents.pdf(markup, title, target, subject=subject)
+        return target
     pages = _layout(parser.blocks)
 
     objects: list[bytes] = []

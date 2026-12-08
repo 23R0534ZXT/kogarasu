@@ -94,6 +94,7 @@ def correlate(library, identifier):
                 {
                     "id": f"{item['index']}:{row_id}",
                     "analysis": item["index"],
+                    "recorded_path": item["recorded_path"],
                     "row": row_id,
                     "source": item["label"],
                     "host": host,
@@ -135,7 +136,8 @@ def correlate(library, identifier):
 
 
 def process_identity(value, namespace):
-    value = str(value or "").strip().strip("{}").casefold()
-    if not value or len(value) > 160 or not value.strip("0-"):
-        return ""
-    return f"{namespace}:{value}"
+    from fireblade.web.process_lineage import _device_key, _guid
+
+    text = str(value or "").strip()
+    identity = _guid(text) if namespace == "guid" else _device_key(text)
+    return f"{namespace}:{identity}" if identity else ""

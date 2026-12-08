@@ -13,7 +13,12 @@ def write_json(path, payload, *, max_bytes=None):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", dir=path.parent, delete=False
+            "w",
+            encoding="utf-8",
+            errors="backslashreplace",
+            newline="\n",
+            dir=path.parent,
+            delete=False,
         ) as out:
             temporary = Path(out.name)
             json.dump(payload, out, ensure_ascii=False, indent=2)

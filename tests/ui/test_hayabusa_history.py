@@ -4,7 +4,6 @@ import time
 
 import pytest
 
-from fireblade.core.assistant_history import History
 from fireblade.core.engine import Case
 from fireblade.ui.app import Window
 
@@ -55,7 +54,7 @@ def test_a_conversation_saved_on_disk_can_be_reopened(qt_application, window):
     settle(qt_application, w)
     panel = w.hayabusa_panel
 
-    history = History(case.path)
+    history = panel.case_history()
     old = history.start("Question de la semaine derniere")
     history.append(
         old, "user", "Question de la semaine derniere", question="Question de la semaine derniere"
@@ -81,7 +80,7 @@ def test_a_new_conversation_clears_the_transcript_and_the_memory(qt_application,
     settle(qt_application, w)
     panel = w.hayabusa_panel
 
-    history = History(case.path)
+    history = panel.case_history()
     old = history.start("Ancienne question")
     history.append(old, "user", "Ancienne question", question="Ancienne question")
     panel.refresh_conversations()

@@ -199,7 +199,9 @@ class CollectionMixin(AlertContextMixin):
 
         self.collection_report = CollectionReport()
         self.collection_report.on_changed = self.save_collection_report
+        self.collection_report.on_export = self.export_destination_is_safe
         self.collection_report.on_analyse = self.analyse_with_reader
+        self.collection_report.on_retry = self.analyse_paths_with_reader
         # The table follows the run instead of waiting for its end: it used to stay
         # empty while the counters advanced, which reads as 'nothing is happening'.
         self.report_timer = QTimer(self)
@@ -234,10 +236,34 @@ class CollectionMixin(AlertContextMixin):
     def toolpack(self):
         return ToolPack(resource_path("forensic-tools"))
 
+    def collection_worker_owns(self, collection):
+        return collection is not None and (
+            (getattr(self, "disk_job", None) is not None and collection is self.disk_collection)
+            or (self.busy and collection is self.collection)
+        )
+
+    def collection_read_snapshot(self, collection):
+        if not self.collection_worker_owns(collection):
+            return collection.report if collection is not None else None
+        # Only read atomic checkpoints while the worker owns the mutable
+        # report. Progress has its own synchronized snapshot API.
+        import json
+
+        try:
+            checkpoint = collection.output / "collection.json"
+            if checkpoint.stat().st_size > 32 * 1024 * 1024:
+                return None
+            report = json.loads(checkpoint.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if hasattr(collection, "progress_state"):
+            report["progress"] = collection.progress_state.snapshot()
+        return report
+
     def save_collection_report(self):
         """Persist the examiner's decisions with the collection they belong to."""
         collection = getattr(self, "collection", None)
-        if collection is not None:
+        if collection is not None and not self.collection_worker_owns(collection):
             collection.save()
 
     def collection_report_text(self, report=None):
@@ -367,13 +393,19 @@ class CollectionMixin(AlertContextMixin):
         return "\n".join(lines)
 
     def show_collection_report(self, report=None):
+        owned = self.collection_worker_owns(self.collection)
+        if owned:
+            report = self.collection_read_snapshot(self.collection)
+        self.collection_report.set_read_only(owned)
         self.collection_report.set_report(report, self.collection_report_text(report))
         self.update_collection_controls()
         self.refresh_navigation()
 
     def refresh_collection_report_live(self):
         """Keep the Imports table in step with a collection that is still running."""
-        report = getattr(getattr(self, "collection", None), "report", None)
+        collection = getattr(self, "collection", None)
+        self.collection_report.set_read_only(self.collection_worker_owns(collection))
+        report = self.collection_read_snapshot(collection)
         if not report:
             return
         self.collection_report.refresh(report, self.collection_report_text(report))
@@ -387,7 +419,7 @@ class CollectionMixin(AlertContextMixin):
     def update_collection_controls(self):
         if not hasattr(self, "hayabusa_action"):
             return
-        report = self.collection.report if self.collection else None
+        report = self.collection_read_snapshot(self.collection)
         evtx = bool(
             report
             and any(
@@ -437,6 +469,14 @@ class CollectionMixin(AlertContextMixin):
     def collection_finished(self, report):
         self.watch_collection_report(False)
         self.coverage_panel.record_collection(report)
+        retry_errors = getattr(self, "_reader_retry_errors", [])
+        self._reader_retry_errors = []
+        if retry_errors:
+            for path, message in retry_errors:
+                self.coverage_notice("Collecte", "warning", message, path)
+            self.statusBar().showMessage(
+                f"{len(retry_errors)} fichier(s) n’ont pas pu être relus ; voir la couverture."
+            )
         self.show_collection_report(report)
         self.workbench.setCurrentIndex(1)
         if not report["documents"]:
@@ -457,14 +497,19 @@ class CollectionMixin(AlertContextMixin):
                 from fireblade.core.sessions import read_session, write_session
 
                 self.remember_active()
-                if self.documents:
+                if self.documents or self.closed_documents:
                     write_session(
                         collection.output / "previous-workspace.fireblade-session",
                         self.documents,
                         self.active_document,
+                        self.closed_documents,
                     )
                 incoming, active = read_session(collection.output / "collection.fireblade-session")
                 snapshots = incoming
+                closed = list(self.closed_documents)
+                explicit = getattr(self, "_reader_analysis", None) or (
+                    report.get("detection") or {}
+                ).get("analysis")
                 if getattr(self, "active_investigation", None) is not None:
                     existing = {snapshot.path for snapshot in self.documents}
                     # A merged layout replaces the per-file analyses it was built from. They
@@ -480,25 +525,48 @@ class CollectionMixin(AlertContextMixin):
                         ]
                     else:
                         snapshots = list(self.documents)
-                    snapshots += [
-                        snapshot for snapshot in incoming if snapshot.path not in existing
-                    ]
-                if len(snapshots) > 1000:
+                    closed_by_path = {item.path: item for item in closed}
+                    for snapshot in incoming:
+                        if snapshot.path in existing:
+                            continue
+                        previous = closed_by_path.get(snapshot.path)
+                        if previous is not None:
+                            if snapshot.path != explicit:
+                                # A collection refresh is not an instruction
+                                # to reopen every previously closed tab.
+                                continue
+                            if previous.source_info != snapshot.source_info:
+                                raise ValueError("Analyse fermée remplacée : " + snapshot.path)
+                            snapshots.append(previous)
+                            closed.remove(previous)
+                        else:
+                            snapshots.append(snapshot)
+                else:
+                    # A standalone collection replaces its prior workspace.
+                    closed = []
+                if len(snapshots) + len(closed) > 1000:
                     raise ValueError(
                         "Le case dépasserait 1000 analyses. Les résultats restent dans le dossier de collecte."
                     )
-                wanted = (
-                    getattr(self, "_reader_analysis", None)
-                    or (report.get("detection") or {}).get("analysis")
-                    or incoming[active].path
-                )
-                selected = next(
-                    i for i, snapshot in enumerate(snapshots) if snapshot.path == wanted
-                )
+                wanted = explicit or incoming[active].path
+                if snapshots:
+                    selected = next(
+                        (i for i, snapshot in enumerate(snapshots) if snapshot.path == wanted),
+                        next(
+                            (
+                                i
+                                for i, snapshot in enumerate(snapshots)
+                                if self.case and snapshot.path == str(self.case.path)
+                            ),
+                            0,
+                        ),
+                    )
+                else:
+                    selected = -1
                 self.validate_session_snapshots(snapshots)
-                self.install_session_snapshots(snapshots, selected)
+                self.install_session_snapshots(snapshots, selected, closed)
                 self._reader_analysis = None
-                if (report.get("detection") or {}).get("outputs"):
+                if self.case and (report.get("detection") or {}).get("outputs"):
                     self.select_evidence_row(str(self.case.path), 1)
                 self.workbench.setCurrentIndex(0)
                 if getattr(self, "active_investigation", None) is not None:
@@ -516,7 +584,18 @@ class CollectionMixin(AlertContextMixin):
     def start_collection_job(self, function):
         self.workbench.setCurrentIndex(1)
 
+        def cancelled():
+            self.watch_collection_report(False)
+            self.show_collection_report(self.collection.report)
+            self._reader_analysis = None
+            self._reader_retry_errors = []
+            self.statusBar().showMessage(
+                "Collecte interrompue ; les résultats terminés sont conservés."
+            )
+
         def failed(message):
+            self._reader_analysis = None
+            self._reader_retry_errors = []
             self.watch_collection_report(False)
             self.show_collection_report(self.collection.report)
             self.collection_report.setPlainText(
@@ -530,10 +609,12 @@ class CollectionMixin(AlertContextMixin):
             self.collection_finished,
             exclusive=True,
             on_error=failed,
+            on_cancel=cancelled,
             coverage_stage="Collecte",
         )
         if job is not None:
             self.collection.emit_text = job.signals.progress.emit
+            self.collection_report.set_read_only(True)
             self.watch_collection_report()
         self.cancel_action.setEnabled(True)
 
@@ -672,26 +753,47 @@ class CollectionMixin(AlertContextMixin):
         examiner can say what it is. The work happens on the collection's worker, so
         the window keeps drawing, and the new analysis is opened when it lands.
         """
+        self.analyse_paths_with_reader([path], reader)
+
+    def analyse_paths_with_reader(self, paths, reader):
         if self.collection is None:
             self.workbench.setCurrentIndex(1)
             self.statusBar().showMessage(
                 "Importez ou reprenez une collecte avant de relancer un fichier."
             )
             return
-        if not self.can_open_file():
+        if not self.can_open_file() or self.collection_worker_owns(self.collection):
+            return
+        requested = tuple(dict.fromkeys(str(path) for path in paths))
+        if not requested:
             return
         self.remember_collection_views()
+        collection = self.collection
+        self._reader_retry_errors = []
 
         def job():
-            entry = self.collection.analyse_single(path, reader)
-            outputs = (entry.get("runs") or [{}])[-1].get("outputs") or []
-            self._reader_analysis = outputs[-1]["analysis"] if outputs else None
-            return self.collection.report
+            from fireblade.core.errors import OperationCancelled, job_cancelled
+
+            self._reader_analysis = None
+            for path in requested:
+                if job_cancelled():
+                    raise OperationCancelled()
+                try:
+                    entry = collection.analyse_single(path, reader)
+                except OperationCancelled:
+                    raise
+                except (OSError, ValueError) as exc:
+                    self._reader_retry_errors.append((path, str(exc)))
+                    continue
+                outputs = (entry.get("runs") or [{}])[-1].get("outputs") or []
+                if outputs:
+                    self._reader_analysis = outputs[-1]["analysis"]
+            return collection.report
 
         self.start_collection_job(job)
 
     def analyze_collection(self):
-        if not self.can_open_file():
+        if not self.can_open_file() or self.collection_worker_owns(self.collection):
             return
         if self.collection is None:
             self.workbench.setCurrentIndex(1)
@@ -712,11 +814,15 @@ class CollectionMixin(AlertContextMixin):
         self.start_collection_job(lambda: self.collection.analyze(level))
 
     def remember_collection_views(self):
+        if self.collection_worker_owns(self.collection):
+            return
         import base64
         import json
 
         self.remember_active()
-        snapshots = {snapshot.path: snapshot for snapshot in self.documents}
+        snapshots = {
+            snapshot.path: snapshot for snapshot in [*self.documents, *self.closed_documents]
+        }
         for document in self.collection.report["documents"]:
             snapshot = snapshots.get(document["path"])
             if snapshot is not None:

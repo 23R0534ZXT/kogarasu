@@ -13,7 +13,9 @@ SHA-256 recorded here disagreeing.
 import base64
 import hashlib
 import html
+import os
 import shutil
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -216,6 +218,38 @@ def build(
         )
         + "</table>"
     )
+    if record.get("scope") == "case":
+        if record.get("remaining_folders"):
+            parts.append(
+                '<p class="ko">Remaining folders:</p><pre>'
+                + escape("\n".join(record["remaining_folders"]))
+                + "</pre>"
+            )
+        if "volume_removed" in record:
+            parts.append(
+                "<p>Case volume removed: " + ("Yes" if record["volume_removed"] else "No") + "</p>"
+            )
+        for key in ("operation_error", "volume_error", "journal_error", "certificate_error"):
+            if record.get(key):
+                parts.append('<p class="ko">' + escape(record[key]) + "</p>")
+        if record.get("folder_errors"):
+            parts.append(
+                '<p class="ko">Folder cleanup errors:</p><pre>'
+                + escape(
+                    "\n".join(f"{path}: {error}" for path, error in record["folder_errors"].items())
+                )
+                + "</pre>"
+            )
+        if record.get("journal"):
+            parts.append("<p>Operation journal: <code>" + escape(record["journal"]) + "</code></p>")
+        if record.get("skipped_links"):
+            parts.append(
+                "<p>Skipped links ("
+                + escape(record.get("skipped_links_total", len(record["skipped_links"])))
+                + "):</p><pre>"
+                + escape("\n".join(record["skipped_links"]))
+                + "</pre>"
+            )
     quick = record.get("method") == "quick"
     parts.append("<h2>1. Deleted files</h2>" if quick else "<h2>1. Fichiers détruits</h2>")
     files = record.get("files", [])
@@ -278,7 +312,7 @@ def build(
             # read them here. A portable case moves the folder, so the recorded
             # relative path wins over the absolute one taken on the destroying machine.
             data = (images or {}).get(item.get("sha256"))
-            if data is None:
+            if data is None and images is None:
                 source = (
                     Path(case_folder) / item["relative"]
                     if case_folder and item.get("relative")
@@ -291,6 +325,11 @@ def build(
                         '<p class="ko">Photo illisible : ' + escape(item.get("name")) + "</p>"
                     )
                     continue
+            if data is None:
+                cells.append(
+                    '<p class="ko">Photo unavailable: ' + escape(item.get("name")) + "</p>"
+                )
+                continue
             if hashlib.sha256(data).hexdigest() != item["sha256"]:
                 cells.append(
                     '<p class="ko">Photo modifiée depuis son enregistrement : '
@@ -345,24 +384,29 @@ def build(
 
 
 def write(target, document, *, pdf=False):
-    """Write the certificate next to the case, atomically."""
+    """Publish a complete certificate atomically, preserving any previous version."""
     target = Path(target)
-    temporary = target.with_name(target.name + ".partial")
+    temporary = None
     try:
+        with tempfile.NamedTemporaryFile(
+            "wb", dir=target.parent, suffix=".partial", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            if not pdf:
+                stream.write(document["html"].encode("utf-8"))
+                stream.flush()
+                os.fsync(stream.fileno())
         if pdf:
             from fireblade.core.pdf_export import html_to_pdf
 
             html_to_pdf(document["html"], temporary, title="Procès-verbal de destruction")
-        else:
-            temporary.write_text(document["html"], encoding="utf-8")
-        try:
-            temporary.replace(target)
-        except PermissionError:
-            target.unlink(missing_ok=True)
-            temporary.replace(target)
+            with temporary.open("rb") as stream:
+                os.fsync(stream.fileno())
+        os.replace(temporary, target)
         return str(target)
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def copy_into(target_folder, source):

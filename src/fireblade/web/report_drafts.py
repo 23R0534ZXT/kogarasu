@@ -195,6 +195,8 @@ def _attributes(node, *, keep_links, mask_pattern=None):
                 node.set(key, raw[key])
     for key in NUMERIC_ATTRIBUTES.get(node.tag, ()):
         value = raw.get(key, "")
+        if key == "colspan" and value.isdecimal() and (len(value) > 4 or int(value) > 63):
+            raise ValueError("Report tables support at most 63 columns, including spans.")
         if re.fullmatch(r"[0-9]{1,4}", value) and 0 < int(value) <= (
             9999 if key == "start" else 100
         ):
@@ -225,6 +227,10 @@ def _sanitize_tree(body, *, previous_title="", title="", keep_links=True, mask_p
             child.drop_tag()
         else:
             _attributes(child, keep_links=keep_links, mask_pattern=mask_pattern)
+    from fireblade.web.rich_word import _table_layout
+
+    for table in node.iter("table"):
+        _table_layout(table)
     if previous_title and previous_title != title:
         cover = node.find("section[@class='cover']/p")
         if cover is not None and cover.text_content() == previous_title:
@@ -354,7 +360,7 @@ def _path(folder, draft):
     raise HTTPException(404, "Report draft not found.")
 
 
-def _title(value, *, optional=False):
+def validate_title(value, *, optional=False):
     clean = _text(value, "Report title", 240, allow_empty=optional)
     if any(ord(character) < 32 for character in clean):
         raise ValueError("Report title must fit on one line.")
@@ -392,14 +398,11 @@ def _validate_scope(scope):
         raise ValueError("Invalid report generation rationale.")
 
 
-def _read(path):
-    if path.is_symlink() or path.stat().st_size > MAX_DRAFT_FILE:
-        raise ValueError("Invalid report draft file.")
-    draft = json.loads(path.read_text(encoding="utf-8"))
+def _validate_draft(draft, identifier):
     if (
         not isinstance(draft, dict)
         or draft.get("version") != 1
-        or draft.get("id") != path.stem
+        or draft.get("id") != identifier
         or draft.get("language") not in ("en", "fr")
         or type(draft.get("revision")) is not int
         or draft["revision"] < 1
@@ -407,11 +410,18 @@ def _read(path):
         or any(type(draft.get(key)) is not int or draft[key] < 0 for key in COUNTS)
     ):
         raise ValueError("Invalid report draft file.")
-    _title(draft["title"])
+    validate_title(draft["title"])
     if "scope" in draft:
         _validate_scope(draft["scope"])
     if datetime.fromisoformat(draft["updated"]).tzinfo is None:
         raise ValueError("Invalid report draft date.")
+
+
+def _read(path):
+    if path.is_symlink() or path.stat().st_size > MAX_DRAFT_FILE:
+        raise ValueError("Invalid report draft file.")
+    draft = json.loads(path.read_text(encoding="utf-8"))
+    _validate_draft(draft, path.stem)
     return draft
 
 
@@ -426,7 +436,7 @@ def _create(folder, source, title, language, body):
     draft = {
         "version": 1,
         "id": uuid4().hex,
-        "title": title,
+        "title": validate_title(title),
         "language": language,
         "revision": 1,
         "updated": now(),
@@ -434,8 +444,8 @@ def _create(folder, source, title, language, body):
         **{key: source[key] for key in COUNTS},
     }
     if "scope" in source:
-        _validate_scope(source["scope"])
         draft["scope"] = source["scope"]
+    _validate_draft(draft, draft["id"])
     directory = next(_locations(folder), folder / DIRECTORY)
     directory.mkdir(mode=0o700, exist_ok=True)
     write_json(directory / (draft["id"] + ".json"), draft, max_bytes=MAX_DRAFT_FILE)
@@ -447,7 +457,9 @@ def _import_writer(library, identifier, draft, revision, title, stream):
         current = _read(_path(folder, draft))
         _check_revision(current, revision)
         suffix = " — copie ODT" if current["language"] == "fr" else " — ODT copy"
-        title = _title(title, optional=True) or current["title"][: 240 - len(suffix)] + suffix
+        title = (
+            validate_title(title, optional=True) or current["title"][: 240 - len(suffix)] + suffix
+        )
     try:
         body = _sanitize(writer_import.editable_body(stream, allow_link=_link))
     except (ValueError, OSError) as exc:
@@ -483,12 +495,21 @@ def register(app, library):
     def list_drafts(identifier: str):
         with _case(library, identifier) as folder:
             drafts = {}
+            seen = set()
+            warnings = []
             for directory in _locations(folder):
                 for path in directory.glob("*.json"):
-                    if IDENTIFIER.fullmatch(path.stem) and path.stem not in drafts:
-                        drafts[path.stem] = _summary(_read(path))
+                    if IDENTIFIER.fullmatch(path.stem) and path.stem not in seen:
+                        seen.add(path.stem)
+                        try:
+                            drafts[path.stem] = _summary(_read(path))
+                        except (OSError, ValueError, KeyError, TypeError):
+                            warnings.append(
+                                f"Report draft {path.stem} is unreadable and was omitted. Its saved file was retained."
+                            )
             return {
-                "drafts": sorted(drafts.values(), key=lambda item: item["updated"], reverse=True)
+                "drafts": sorted(drafts.values(), key=lambda item: item["updated"], reverse=True),
+                **({"warnings": warnings} if warnings else {}),
             }
 
     @app.post(base, status_code=201)
@@ -501,7 +522,7 @@ def register(app, library):
             else:
                 generated = library.client_report(
                     identifier,
-                    title=_title(payload.get("title", ""), optional=True),
+                    title=validate_title(payload.get("title", ""), optional=True),
                     description=_text(
                         payload.get("description", ""), "Description", 10000, allow_empty=True
                     ),
@@ -597,9 +618,10 @@ def register(app, library):
             path = _path(folder, draft)
             current = _read(path)
             _check_revision(current, payload.get("revision"))
-            title = _title(payload.get("title"))
+            title = validate_title(payload.get("title"))
             body = _sanitize(payload.get("body"), previous_title=current["title"], title=title)
             current.update(title=title, body=body, revision=current["revision"] + 1, updated=now())
+            _validate_draft(current, draft)
             write_json(path, current, max_bytes=MAX_DRAFT_FILE)
             if request.headers.get("prefer") == "return=minimal":
                 return _summary(current)

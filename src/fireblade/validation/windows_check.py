@@ -33,6 +33,7 @@ from fireblade.ui.dialogs import ImportDialog
 def accept_import_when_ready(app, target, errors, sheet=None, timeout=30):
     """Metadata probing runs a nested Qt loop before the import dialog exists."""
     deadline = time.monotonic() + timeout
+    completed = [False]
 
     def attempt():
         dialog = app.activeModalWidget()
@@ -41,6 +42,7 @@ def accept_import_when_ready(app, target, errors, sheet=None, timeout=30):
                 QTimer.singleShot(10, attempt)
                 return
             errors.append("La fenêtre de confirmation d’import ne s’est pas ouverte.")
+            completed[0] = True
             if isinstance(dialog, QDialog):
                 dialog.reject()
             return
@@ -51,11 +53,19 @@ def accept_import_when_ready(app, target, errors, sheet=None, timeout=30):
             index = dialog.sheet.findData(sheet)
             if index < 0:
                 index = dialog.sheet.findText(sheet)
-            if index >= 0:
-                dialog.sheet.setCurrentIndex(index)
-        dialog.accept()
+            if index < 0:
+                errors.append("Expected Excel sheet is absent: " + sheet)
+                completed[0] = True
+                dialog.reject()
+                return
+            dialog.sheet.setCurrentIndex(index)
+        try:
+            dialog.accept()
+        finally:
+            completed[0] = True
 
     QTimer.singleShot(0, attempt)
+    return completed
 
 
 def windows_memory():
@@ -97,7 +107,35 @@ def windows_memory():
     )
 
 
+def workspace_idle(window):
+    """Shared completion contract for Qt QA operations."""
+    return not (
+        window.busy
+        or window.jobs
+        or window.pool.activeThreadCount()
+        or (window.model is not None and window.model.jobs)
+        or getattr(window, "disk_job", None) is not None
+        or (getattr(window, "disk_pool", None) and window.disk_pool.activeThreadCount())
+        or getattr(window, "_disk_pending", ())
+        or getattr(window, "_folder_queue", ())
+        or getattr(window, "open_queue", ())
+        or getattr(window, "_collection_open_pending", False)
+        or getattr(window, "_investigation_switching", False)
+        or getattr(getattr(window, "tabs", None), "pending", False)
+        or getattr(window, "_case_destruction_in_progress", False)
+        or (
+            getattr(window, "tree", None) is not None
+            and any(
+                getattr(grid.header(), "pending", {})
+                for grid in (window.tree, *window.tree.frozen_views)
+            )
+        )
+    )
+
+
 def run_check(app, report_path):
+    if not __debug__:
+        raise RuntimeError("QA requires Python assertions enabled")
     report_path = Path(report_path).resolve()
     if report_path.exists():
         raise ValueError("Le rapport existe déjà ; choisissez un nouveau fichier.")
@@ -128,21 +166,29 @@ def run_check(app, report_path):
     window, work = None, None
     readonly = []
     errors = []
+    pending_modals = []
+    previous_hook = sys.excepthook
+
+    def callback_error(error_type, error, _traceback):
+        errors.append(f"{error_type.__name__}: {error}")
 
     def expect(condition, message):
         if not condition:
             raise AssertionError(message)
 
-    def settle(timeout=30):
+    def settle(timeout=30, allow_errors=False):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             app.processEvents()
-            if (
-                not window.jobs
-                and not window.pool.activeThreadCount()
-                and (window.model is None or not window.model.jobs)
-            ):
-                return
+            if errors and not allow_errors:
+                raise AssertionError("UI errors: " + repr(errors))
+            pending_modals[:] = [token for token in pending_modals if not token[0]]
+            if workspace_idle(window) and not pending_modals:
+                app.processEvents()
+                if errors and not allow_errors:
+                    raise AssertionError("UI errors: " + repr(errors))
+                if workspace_idle(window):
+                    return
             time.sleep(0.005)
         raise TimeoutError("L’interface n’a pas terminé ses opérations en arrière-plan.")
 
@@ -158,6 +204,7 @@ def run_check(app, report_path):
         started = time.perf_counter()
         try:
             operation()
+            settle()
             expect(not errors, f"Erreurs de l’interface : {errors}")
             report["checks"].append(
                 dict(name=name, status="passed", seconds=round(time.perf_counter() - started, 4))
@@ -169,15 +216,19 @@ def run_check(app, report_path):
             flush_report()
 
     def import_with_dialog(source, target, sheet=None):
-        accept_import_when_ready(app, target, errors, sheet)
+        pending_modals.append(accept_import_when_ready(app, target, errors, sheet))
         window.open_path(source)
 
+    sys.excepthook = callback_error
     try:
         expect(
             os.name == "nt" and sys.platform == "win32",
             "Ce contrôle exige un véritable processus Windows.",
         )
-        expect(report["pointer_bits"] == 64, "Un Python ou exécutable 64 bits est requis.")
+        expect(
+            report["pointer_bits"] == 64 and report["machine"].casefold() in ("amd64", "x86_64"),
+            "Un Python ou exécutable Windows x64 est requis.",
+        )
         expect(
             app.platformName() == "windows",
             "Le plugin Qt Windows natif doit être utilisé, pas offscreen.",
@@ -282,10 +333,30 @@ def run_check(app, report_path):
                     resource_path("legal/DEPENDENCIES.json").read_text(encoding="utf-8")
                 )
                 expect(
-                    {"duckdb", "PySide6-Essentials", "openpyxl"}.issubset(
-                        {item["name"] for item in dependencies}
-                    ),
+                    {
+                        "duckdb",
+                        "pyside6-essentials",
+                        "openpyxl",
+                        "pypdf",
+                        "pytz",
+                        "pyyaml",
+                    }.issubset({item["name"].casefold() for item in dependencies}),
                     "Les notices des dépendances sont absentes.",
+                )
+                pinned = build_info().get("runtime_requirements") or {}
+                expect(bool(pinned), "Runtime dependency contract is missing")
+                versions = {(item["name"].casefold(), item["version"]) for item in dependencies}
+                expect(
+                    all((name.casefold(), version) in versions for name, version in pinned.items()),
+                    "Runtime dependency inventory differs from its declared lock",
+                )
+                expect(
+                    all(
+                        resource_path("legal/" + notice).is_file()
+                        for item in dependencies
+                        for notice in item.get("notices", [])
+                    ),
+                    "A declared license notice is missing",
                 )
                 expect(
                     resource_path("legal/qt/LGPL-3.0-only.txt").is_file(),
@@ -305,7 +376,7 @@ def run_check(app, report_path):
                     "Le programme ne doit pas dépendre de fichiers déposés à côté de lui.",
                 )
 
-        check("single_file_embedded_guide_defaults_and_licenses", embedded_resources)
+        check("onedir_embedded_guide_defaults_and_licenses", embedded_resources)
         if report["frozen"]:
             from fireblade.validation.forensic_tools import (
                 parser_result_display,
@@ -767,13 +838,9 @@ def run_check(app, report_path):
     finally:
         if window is not None:
             try:
-                if (
-                    window.jobs
-                    or window.pool.activeThreadCount()
-                    or (window.model and window.model.jobs)
-                ):
+                if not workspace_idle(window) or pending_modals:
                     window.interrupt_queries()
-                    settle(timeout=10)
+                    settle(timeout=10, allow_errors=True)
                 if not window.close():
                     raise RuntimeError("La fenêtre de contrôle n’a pas pu être fermée.")
             except Exception as exc:
@@ -790,6 +857,10 @@ def run_check(app, report_path):
             except OSError as exc:
                 report["status"] = "failed"
                 report["cleanup_error"] = str(exc)
+    sys.excepthook = previous_hook
+    report["ui_errors"] = list(errors)
+    if errors:
+        report["status"] = "failed"
     report["finished_utc"] = datetime.now(UTC).isoformat()
     report_path.parent.mkdir(parents=True, exist_ok=True)
     flush_report()

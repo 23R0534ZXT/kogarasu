@@ -3,6 +3,7 @@
 import copy
 import json
 import math
+from pathlib import Path
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPalette, QPen, QPolygonF
@@ -45,6 +46,7 @@ from fireblade.core.timeline import (
 )
 from fireblade.core.workspace_reader import WorkspaceReader
 from fireblade.ui.flow_layout import FlowLayout
+from fireblade.ui.language import add_data_item
 
 COLORS = ["#2d9cdb", "#e6a23c", "#27ae82", "#bb6bd9", "#eb6577", "#56bfc4", "#9fa8da", "#b4a34a"]
 
@@ -441,6 +443,7 @@ class TimelinePanel(QWidget):
         self.saved_sources = None
         self.applied_filters = {}
         self.built_respect = False
+        self.built_scope = None
         self.state_loaded = False
         layout = QVBoxLayout(self)
         heading = QHBoxLayout()
@@ -666,7 +669,21 @@ class TimelinePanel(QWidget):
                     "Réglages de chronologie non enregistrés : " + str(exc)
                 )
 
+    def reset_query_state(self):
+        self.columns = {}
+        self.query.clear()
+        self.kind.setCurrentIndex(max(0, self.kind.findData("text")))
+        self.exact.setChecked(False)
+        self.bookmarks.setChecked(False)
+        self.respect.setChecked(False)
+        self.undated.setChecked(True)
+        self.saved_bounds = None
+        self.saved_sources = None
+        self.pivot_note = None
+        self.pending_pivot = None
+
     def load_state(self):
+        self.reset_query_state()
         self.state_loaded = True
         path = self.state_path()
         if path and path.exists():
@@ -703,9 +720,7 @@ class TimelinePanel(QWidget):
                     raise ValueError("Sources de chronologie invalides")
                 self.saved_sources = sources
             except (OSError, ValueError, TypeError) as exc:
-                self.columns = {}
-                self.saved_bounds = None
-                self.saved_sources = None
+                self.reset_query_state()
                 self.window.statusBar().showMessage("Réglages de chronologie ignorés : " + str(exc))
 
     def configure(self):
@@ -761,7 +776,7 @@ class TimelinePanel(QWidget):
             if split_date_time(headers):
                 combo.addItem("Date + heure (colonnes séparées)", DATE_TIME)
             for index, header in enumerate(headers):
-                combo.addItem(header, index)
+                add_data_item(combo, header, index)
             guess = guess_time_columns(headers, document.view.timestamp_columns)
             default = DATE_TIME if type(guess) is tuple else guess
             value = self.columns.get(document.path, default)
@@ -831,6 +846,44 @@ class TimelinePanel(QWidget):
         ):
             widget.setEnabled(not value)
 
+    def scope_signature(self, documents=None, respect=None):
+        """The analytical population and annotations used by a timeline index."""
+        if documents is None:
+            self.window.remember_active()
+            documents = self.window.documents
+        respect = self.respect.isChecked() if respect is None else respect
+        active = self.window.case
+        signature = []
+        for document in documents:
+            paths = (Path(document.path), Path(document.path + ".wal"))
+            stamps = []
+            for path in paths:
+                try:
+                    stat_info = path.stat()
+                    stamps.append((stat_info.st_mtime_ns, stat_info.st_size))
+                except OSError:
+                    stamps.append(None)
+            revision = (
+                getattr(active, "_bookmark_revision", None)
+                if active and str(active.path) == document.path
+                else None
+            )
+            signature.append(
+                (
+                    document.path,
+                    document.source_info,
+                    document.view.timestamp_columns,
+                    document.view.to_json() if respect else "",
+                    self.columns.get(document.path, "automatic"),
+                    tuple(stamps),
+                    revision,
+                )
+            )
+        return (respect, getattr(self.window, "active_investigation", None) is not None, signature)
+
+    def is_current(self):
+        return self.store is not None and self.built_scope == self.scope_signature()
+
     def rebuild(self):
         if self.loading or not self.window.can_open_file():
             return
@@ -857,7 +910,12 @@ class TimelinePanel(QWidget):
         self.reader = reader
         filters = self.filters(False)
         respect = self.respect.isChecked()
-        wanted_bounds = self.bounds if self.store else self.saved_bounds
+        wanted_bounds = (
+            (self.bounds if self.bounds != self.full_bounds else None)
+            if self.store
+            else self.saved_bounds
+        )
+        built_scope = self.scope_signature(documents, respect)
         self.busy(True)
         self.stats.setText(
             "Construction de l’index sur disque… Les événements sources ne sont pas modifiés."
@@ -907,6 +965,7 @@ class TimelinePanel(QWidget):
             self.saved_sources = None
             self.applied_filters = copy.deepcopy(filters)
             self.built_respect = respect
+            self.built_scope = built_scope
             self.overview.display(overview, self.bounds)
             self.show_result(page, histogram)
             self.save_state()
@@ -939,6 +998,9 @@ class TimelinePanel(QWidget):
 
     def refresh(self, fit=False):
         if self.loading or not self.store or not self.window.can_open_file():
+            return
+        if not self.is_current():
+            self.rebuild()
             return
         filters = self.filters(not fit)
         store = self.store
@@ -1037,9 +1099,7 @@ class TimelinePanel(QWidget):
             return
         self.offset = 0
         self.pivot_note = None
-        if self.store and [(d.path, d.source_info) for d in self.documents] == [
-            (d.path, d.source_info) for d in self.window.documents
-        ]:
+        if self.is_current():
             self.refresh(fit=True)
         else:
             self.rebuild()
@@ -1165,6 +1225,9 @@ class TimelinePanel(QWidget):
     def open_source(self):
         if self.loading or not self.window.can_open_file():
             return
+        if not self.is_current():
+            self.stats.setText("L’analyse a changé ; reconstruisez la chronologie.")
+            return
         index = self.table.currentIndex()
         if not index.isValid():
             return
@@ -1265,9 +1328,12 @@ class TimelinePanel(QWidget):
         if self.store:
             self.store.close()
             self.store = None
-        self.columns = {}
+        self.reset_query_state()
         self.documents = []
         self.bounds = None
+        self.full_bounds = None
+        self.built_respect = False
+        self.built_scope = None
         self.source_filter = None
         self.offset = 0
         self.back_stack = []
@@ -1294,6 +1360,9 @@ class TimelinePanel(QWidget):
 
     def export_csv(self, path=None):
         if self.loading or not self.store or not self.window.can_open_file():
+            return
+        if not self.is_current():
+            self.stats.setText("La chronologie est ancienne ; actualisez-la avant l’export.")
             return
         if not path:
             path, _ = QFileDialog.getSaveFileName(
@@ -1338,11 +1407,7 @@ class TimelineMixin:
         self.timeline_tab_index = self.workbench.addTab(
             self.timeline_host, "Chronologie & corrélations"
         )
-        self.workbench.currentChanged.connect(
-            lambda index: self.timeline_panel.load_state()
-            if index == self.timeline_tab_index and not self.timeline_panel.state_loaded
-            else None
-        )
+        self.workbench.currentChanged.connect(self.timeline_tab_changed)
         menu = next(
             a.menu() for a in self.menuBar().actions() if a.text().replace("&", "") == "Analyse"
         )
@@ -1357,15 +1422,20 @@ class TimelineMixin:
         self.timeline_return_action.setVisible(False)
         self.main_toolbar.addAction(self.timeline_return_action)
 
+    def timeline_tab_changed(self, index):
+        if index != self.timeline_tab_index or getattr(self, "_closing_workspace", False):
+            return
+        panel = self.timeline_panel
+        if not panel.state_loaded:
+            panel.load_state()
+        if not self.documents and panel.store is not None and not panel.loading:
+            panel.reset_workspace()
+        elif self.documents and not panel.loading and not panel.is_current():
+            panel.rebuild()
+
     def show_timeline(self):
         self.workbench.setCurrentIndex(self.timeline_tab_index)
-        if (
-            not getattr(self, "_closing_workspace", False)
-            and self.documents
-            and not self.timeline_panel.store
-            and not self.timeline_panel.loading
-        ):
-            self.timeline_panel.rebuild()
+        self.timeline_tab_changed(self.timeline_tab_index)
 
     def restore_timeline_origin(self, refresh=True):
         origin = self._timeline_origin
@@ -1387,6 +1457,8 @@ class TimelineMixin:
                     if origin.header_state:
                         self.tree.header().restoreState(origin.header_state)
                 self.documents[index] = origin
+            else:
+                self.statusBar().showMessage("L’analyse d’origine n’est plus disponible.")
         self._timeline_origin = None
         self.timeline_return_action.setVisible(False)
 
@@ -1410,5 +1482,7 @@ class TimelineMixin:
         if value is None or not self.can_open_file():
             return
         kind = field_kind(self.case.headers[column]) or "text"
-        self.show_timeline()
+        # Open the tab without eagerly starting an unfiltered first build. The
+        # correlation sets the query and then chooses rebuild/refresh itself.
         self.timeline_panel.correlate(str(value), kind)
+        self.workbench.setCurrentIndex(self.timeline_tab_index)

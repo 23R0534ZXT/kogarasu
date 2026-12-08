@@ -211,6 +211,8 @@ def qualify(directory, gib=32, import_rows=200000):
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("Qualification requires Python assertions to be enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--gib", type=float, default=32)

@@ -334,7 +334,7 @@ The Reading column distinguishes the structured data from the preserved plain te
 
 Import the folder containing the `UsrClass.dat` / `NTUSER.DAT` hives and the ESE database `WebCacheV01.dat`. Keep the registry `.LOG1` / `.LOG2` next to their hive. The choice by artefact gives Shellbags and WebCache tabs, with the filters, notes and backups of the case.
 
-The registry references, the Shellbags bytes, the WebCache tables/containers and the raw dates are kept. The warnings indicate the dirty hives/databases or the unreadable elements. The Shellbags key dates are not certain visit times; the WebCache reader does not replay the ESE logs and does not recover the deleted data. See [the fields and limits of the tutorial](TUTORIEL-COMPLET-en.md#shellbags-and-webcache-windows).
+The registry references, the Shellbags bytes, the WebCache tables/containers and the raw dates are kept. The warnings indicate the dirty hives/databases or the unreadable elements. The Shellbags key dates are not certain visit times; the WebCache reader does not replay the ESE logs and does not recover the deleted data. See [the fields and limits of the tutorial](TUTORIEL-COMPLET-en.md#windows-shellbags-and-webcache).
 
 ## Timeline and advanced backups
 

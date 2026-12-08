@@ -38,7 +38,7 @@ def test_document_properties_use_the_report_heading_and_preserve_unicode(tmp_pat
 def test_a_table_keeps_its_columns_and_an_arrow_is_not_lost(tmp_path):
     text = read(text_pdf(REPORT, tmp_path / "r.pdf"))[0]
     assert "Level" in text and "Finding" in text
-    assert "10:02 -> 10:15" in text and "?" not in text
+    assert "10:02 → 10:15" in text and "?" not in text
 
 
 def test_every_page_says_where_it_is_and_a_long_table_repeats_its_header(tmp_path):

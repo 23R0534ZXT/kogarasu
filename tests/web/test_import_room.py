@@ -410,6 +410,7 @@ def test_layout_publication_keeps_other_collections_if_current_session_cannot_be
 
     library, identifier, grids = _family_case(lib)
     session = library.library.session_path(library.library.read(identifier))
+    before = session.read_bytes()
     read = service.read_session
 
     def inaccessible(path, *args, **kwargs):
@@ -419,9 +420,13 @@ def test_layout_publication_keeps_other_collections_if_current_session_cannot_be
 
     with monkeypatch.context() as fault:
         fault.setattr(service, "read_session", inaccessible)
-        with pytest.raises(OSError, match="Temporary session read failure"):
+        with pytest.raises(ServiceError, match="The original session has been kept") as failure:
             library.reorganize(identifier, "files")
+        assert isinstance(failure.value.__cause__, OSError)
+        assert str(failure.value.__cause__) == "Temporary session read failure"
     case = library.case(identifier)
+    assert library.library.session_path(library.library.read(identifier)) == session
+    assert session.read_bytes() == before
     assert case["layout"] == "artifacts"
     assert [item["path"] for item in case["analyses"]] == [item["path"] for item in grids]
 

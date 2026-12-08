@@ -149,13 +149,26 @@
     var bar = document.createElement("div");
     bar.className = "splitter " + kind;
     bar.setAttribute("role", "separator");
+    bar.tabIndex = 0;
+    bar.setAttribute("aria-controls", panel.id);
+    bar.setAttribute("aria-label", panel.id === "artifacts" ? "Resize artifacts panel" : "Resize row details");
     const parent = panel.parentElement;
+    function limits(size) {
+      const vertical = size === "width";
+      return [vertical ? 120 : 40,
+        Math.floor(vertical ? parent.clientWidth * 0.6 : parent.clientHeight * 0.7)];
+    }
     function orient() {
-      bar.setAttribute("aria-orientation", axis() === "width" ? "vertical" : "horizontal");
+      const size = axis();
+      bar.setAttribute("aria-orientation", size === "width" ? "vertical" : "horizontal");
+      const [min, max] = limits(size);
+      bar.setAttribute("aria-valuemin", String(min));
+      bar.setAttribute("aria-valuemax", String(Math.max(min, max)));
+      bar.setAttribute("aria-valuenow", String(size === "width" ? panel.offsetWidth : panel.offsetHeight));
     }
     new MutationObserver(orient).observe(parent, { attributes: true, attributeFilter: ["class"] });
     orient();
-    bar.title = "Drag to resize · double-click to reset";
+    bar.title = "Drag or use arrow keys to resize · double-click or press Enter to reset";
     panel.parentNode.insertBefore(bar, panel);
 
     function apply(size, value) {
@@ -168,7 +181,9 @@
         parent.style.setProperty(variable, value + "px");
       }
       save();
+      orient();
     }
+    new ResizeObserver(orient).observe(panel);
     for (const { key, variable } of Object.values(dimensions)) {
       if (Number.isFinite(layout[key])) parent.style.setProperty(variable, layout[key] + "px");
     }
@@ -200,6 +215,25 @@
       event.preventDefault();
     });
     bar.addEventListener("dblclick", function () { apply(axis(), null); });
+    bar.addEventListener("keydown", event => {
+      const size = axis(), vertical = size === "width", edge = vertical ? "left" : "top";
+      const keys = vertical ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
+      const [minimum, maximum] = limits(size);
+      if (event.key === "Enter") {
+        event.preventDefault();
+        apply(size, null);
+        return;
+      }
+      const step = keys.indexOf(event.key);
+      if (step < 0 && !["Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const direction = panel.getBoundingClientRect()[edge] < bar.getBoundingClientRect()[edge] ? 1 : -1;
+      const origin = vertical ? panel.offsetWidth : panel.offsetHeight;
+      const value = event.key === "Home" ? minimum : event.key === "End" ? maximum
+        : origin + direction * (step === 0 ? -1 : 1) * (event.shiftKey ? 40 : 12);
+      apply(size, clamp(value, minimum, Math.max(minimum, maximum)));
+    });
     return bar;
   }
 

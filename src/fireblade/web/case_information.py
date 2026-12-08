@@ -11,12 +11,23 @@ from fireblade.core import archives, case_workspace
 from fireblade.core.case_package import MAX_MANIFEST
 
 
+def portable_roots(folder):
+    """Case-local physical roots, including repeated portable handoffs."""
+    root = folder
+    for _ in range(64):
+        if not root.is_dir() or root.resolve() != root:
+            return
+        yield root
+        root = root / "case-extra"
+    if root.is_dir():
+        raise ValueError("The nested portable case directories exceed the supported depth.")
+
+
 def _archives(folder):
     """Use recorded measurements only. A source may have moved or been removed."""
     entries = {}
-    locations = ("collections/*/collection.json", "case-extra/collections/*/collection.json")
-    for pattern in locations:
-        for report in sorted(folder.glob(pattern)):
+    for root in portable_roots(folder):
+        for report in sorted(root.glob("collections/*/collection.json")):
             if not report.is_file() or report.is_symlink():
                 continue
             if any(

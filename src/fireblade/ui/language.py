@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QListWidgetItem,
     QMenu,
     QMenuBar,
     QPlainTextEdit,
@@ -32,12 +31,10 @@ from PySide6.QtWidgets import (
     QStatusBar,
     QTabBar,
     QTableWidget,
-    QTableWidgetItem,
     QTextEdit,
     QToolBar,
     QToolButton,
     QTreeWidget,
-    QTreeWidgetItem,
     QWidget,
 )
 
@@ -50,6 +47,9 @@ ITEMS = "source_items"
 HEADERS = "source_headers"
 TITLE = "source_title"
 TOOLTIP = "source_tooltip"
+VERBATIM = "evidence_text"
+DATA_ITEM = Qt.UserRole + 902
+UI_ITEM_SOURCE = Qt.UserRole + 903
 WIDGETS = (QLabel, QPushButton, QCheckBox, QRadioButton, QGroupBox, QToolButton)
 PLACEHOLDERS = (QLineEdit, QPlainTextEdit, QTextEdit)
 FILTER = "_fireblade_language_filter"
@@ -83,6 +83,8 @@ def set_text_of(widget, text):
 
 def apply_to_widget(widget):
     """Buttons, labels, group titles: same table, same idempotence."""
+    if widget.property(VERBATIM):
+        return
     current = text_of(widget)
     source = source_of(widget, SOURCE, current)
     displayed = translate(source) if source else source
@@ -99,6 +101,8 @@ def apply_to_placeholder(widget):
 
 
 def apply_to_tooltip(widget):
+    if widget.property(VERBATIM):
+        return
     current = widget.toolTip()
     if not current:
         return
@@ -108,6 +112,8 @@ def apply_to_tooltip(widget):
 
 
 def apply_to_title(widget):
+    if widget.property(VERBATIM):
+        return
     current = widget.windowTitle()
     if not current:
         return
@@ -133,6 +139,8 @@ def apply_to_tabbar(bar):
     every pass rewrite every tab — and rewriting a tab title costs a full
     relayout of the workbench.
     """
+    if bar.property(VERBATIM):
+        return
     current = [bar.tabText(index) for index in range(bar.count())]
     sources = bar.property(TABS)
     if sources is None or len(sources) != bar.count():
@@ -140,48 +148,60 @@ def apply_to_tabbar(bar):
     else:
         sources = [unescaped(source) for source in sources]
         for index, shown in enumerate(current):
-            if shown != escaped(translate(sources[index])):
+            if shown not in (escaped(sources[index]), escaped(english(sources[index]))):
                 sources[index] = unescaped(shown)  # the code replaced the title
     bar.setProperty(TABS, sources)
     for index, source in enumerate(sources):
         displayed = escaped(translate(source))
         if current[index] != displayed:
-            bar.setTabText(index, displayed)
-
-
-def item_sources(widget, current):
-    """Sources of a combo or a list, kept in step with the items on screen."""
-    recorded = widget.property(ITEMS)
-    if recorded and len(recorded) == len(current):
-        if all(
-            shown == source or shown == english(source) for shown, source in zip(current, recorded)
-        ):
-            return list(recorded)
-    sources = []
-    for index, shown in enumerate(current):
-        previous = recorded[index] if recorded and index < len(recorded) else None
-        if previous is not None and (shown == previous or shown == english(previous)):
-            sources.append(previous)
-        else:
-            sources.append(shown)
-    widget.setProperty(ITEMS, sources)
-    return sources
+            setter = HOOKED.get((QTabBar, "setTabText"), QTabBar.setTabText)
+            setter(bar, index, displayed)
 
 
 def apply_to_items(combo):
-    current = [combo.itemText(index) for index in range(combo.count())]
-    for index, source in enumerate(item_sources(combo, current)):
+    # The source follows the item itself, even after removal, insertion or
+    # reordering. Rendering a translated caption must not replace its source.
+    setter = HOOKED.get((QComboBox, "setItemText"), QComboBox.setItemText)
+    for index in range(combo.count()):
+        if combo.itemData(index, DATA_ITEM):
+            continue
+        current = combo.itemText(index)
+        source = combo.itemData(index, UI_ITEM_SOURCE)
+        if source is None:
+            source = current
+            combo.setItemData(index, source, UI_ITEM_SOURCE)
         displayed = translate(source)
-        if current[index] != displayed:
-            combo.setItemText(index, displayed)
+        if current != displayed:
+            setter(combo, index, displayed)
 
 
 def apply_to_list(widget):
-    current = [widget.item(index).text() for index in range(widget.count())]
-    for index, source in enumerate(item_sources(widget, current)):
-        displayed = translate(source)
-        if current[index] != displayed:
-            widget.item(index).setText(displayed)
+    for index in range(widget.count()):
+        item = widget.item(index)
+        source = _recall(item)
+        if source is not None:
+            item.setText(translate(source))
+
+
+def add_data_item(combo, text, *args):
+    """An evidence name, sheet or field in a combo, never a translated label."""
+    combo._adding_data_item = True
+    try:
+        combo.addItem(text, *args)
+        combo.setItemData(combo.count() - 1, True, DATA_ITEM)
+    finally:
+        combo._adding_data_item = False
+
+
+def add_data_items(combo, texts):
+    for text in texts:
+        add_data_item(combo, text)
+
+
+def verbatim(widget):
+    """Mark a widget showing literal evidence rather than a UI caption."""
+    widget.setProperty(VERBATIM, True)
+    return widget
 
 
 def apply_to_headers(table):
@@ -252,6 +272,11 @@ def translate_tree(root):
             apply_to_list(widget)
         elif isinstance(widget, QTableWidget):
             apply_to_headers(widget)
+            for row in range(widget.rowCount()):
+                for column in range(widget.columnCount()):
+                    item = widget.item(row, column)
+                    if item is not None and (source := _recall(item)) is not None:
+                        item.setText(translate(source))
     for bar in ([root] if isinstance(root, QTabBar) else []) + root.findChildren(QTabBar):
         apply_to_tabbar(bar)
     for tree in ([root] if isinstance(root, QTreeWidget) else []) + root.findChildren(QTreeWidget):
@@ -324,8 +349,6 @@ def install(app):
 
 
 ITEM_SOURCE = Qt.UserRole + 901  # the French label an item was built with
-ITEM_HOOKED = set()
-_ITEM_BUSY = [False]  # an item setter calling another one
 
 
 def _remember(item, text, column=None):
@@ -339,90 +362,13 @@ def _recall(item, column=None):
     return item.data(ITEM_SOURCE) if column is None else item.data(column, ITEM_SOURCE)
 
 
-def _hook_item_class(cls, tree_item):
-    """Items built with their label, or given one later, are translated too.
-
-    A tree node, a table cell or a list entry is not a widget: no event reaches
-    it. Its label is captured where the code writes it, and the French source is
-    kept on the item so switching back restores it.
-    """
-    if cls in ITEM_HOOKED:
-        return
-    ITEM_HOOKED.add(cls)
-    original_init = cls.__init__
-    original_set_text = cls.setText
-
-    def init(self, *args):
-        if _ITEM_BUSY[0]:
-            return original_init(self, *args)
-        for index, arg in enumerate(args):
-            if isinstance(arg, str):
-                forwarded = list(args)
-                forwarded[index] = translate(arg)
-                original_init(self, *forwarded)
-                _remember(self, arg)
-                return
-            if (
-                isinstance(arg, (list, tuple))
-                and arg
-                and all(isinstance(value, str) for value in arg)
-            ):
-                forwarded = list(args)
-                forwarded[index] = [translate(value) for value in arg]
-                original_init(self, *forwarded)
-                for column, text in enumerate(arg):
-                    _remember(self, text, column if tree_item else None)
-                return
-        original_init(self, *args)
-
-    def set_text(self, *args):
-        if _ITEM_BUSY[0]:
-            return original_set_text(self, *args)
-        _ITEM_BUSY[0] = True
-        try:
-            if tree_item:
-                column, text = args[0], args[1]
-                if isinstance(text, str):
-                    _remember(self, text, column)
-                    return original_set_text(self, column, translate(text))
-            else:
-                text = args[0]
-                if isinstance(text, str):
-                    _remember(self, text)
-                    return original_set_text(self, translate(text))
-            return original_set_text(self, *args)
-        finally:
-            _ITEM_BUSY[0] = False
-
-    original_set_data = cls.setData
-
-    def set_data(self, *args):
-        # Some tables write the label through the display role, not the text.
-        if _ITEM_BUSY[0]:
-            return original_set_data(self, *args)
-        wants = (
-            tree_item and len(args) == 3 and args[1] == Qt.DisplayRole and isinstance(args[2], str)
-        ) or (
-            not tree_item
-            and len(args) == 2
-            and args[0] == Qt.DisplayRole
-            and isinstance(args[1], str)
-        )
-        if not wants:
-            return original_set_data(self, *args)
-        _ITEM_BUSY[0] = True
-        try:
-            if tree_item:
-                _remember(self, args[2], args[0])
-                return original_set_data(self, args[0], args[1], translate(args[2]))
-            _remember(self, args[1])
-            return original_set_data(self, args[0], translate(args[1]))
-        finally:
-            _ITEM_BUSY[0] = False
-
-    cls.__init__ = init
-    cls.setText = set_text
-    cls.setData = set_data
+def set_item_label(item, text, column=None):
+    """Translate an interface caption explicitly. Ordinary item text is data."""
+    _remember(item, text, column)
+    if column is None:
+        item.setText(translate(text))
+    else:
+        item.setText(column, translate(text))
 
 
 def translate_items(tree):
@@ -461,7 +407,11 @@ def _translated_setter(key):
 
     def wrap(original):
         def setter(self, text, *args):
-            if not isinstance(text, str) or current_language() == SOURCE_LANGUAGE:
+            if (
+                not isinstance(text, str)
+                or current_language() == SOURCE_LANGUAGE
+                or self.property(VERBATIM)
+            ):
                 return original(self, text, *args)
             return original(self, translate(source_of(self, key, text)), *args)
 
@@ -472,75 +422,77 @@ def _translated_setter(key):
 
 def _translated_tab_text(original):
     def set_tab_text(self, index, text):
-        if not isinstance(text, str) or current_language() == SOURCE_LANGUAGE:
+        if (
+            not isinstance(text, str)
+            or current_language() == SOURCE_LANGUAGE
+            or self.property(VERBATIM)
+        ):
             return original(self, index, text)
         return original(self, index, translate(text))
 
     return set_tab_text
 
 
-def _remember_item(widget, index, source):
-    """Keep the French label of an item the moment the code adds it."""
-    recorded = widget.property(ITEMS)
-    sources = list(recorded) if recorded else []
-    while len(sources) <= index:
-        sources.append("")
-    sources[index] = source
-    widget.setProperty(ITEMS, sources)
+def _item_label_index(args):
+    if args and isinstance(args[0], str):
+        return 0
+    if len(args) > 1 and isinstance(args[1], str):
+        return 1  # overload: QIcon, label, optional data
+    return None
 
 
 def _translated_item(original):
-    """Combos and lists: the label is the first string argument."""
+    """Capture only UI captions. add_data_item opts out before this hook."""
 
     def add_item(self, *args):
-        if args and isinstance(args[0], str) and current_language() != SOURCE_LANGUAGE:
-            source = args[0]
-            _remember_item(self, self.count(), source)
-            args = (translate(source),) + args[1:]
-        return original(self, *args)
+        index = _item_label_index(args)
+        if index is None or getattr(self, "_adding_data_item", False):
+            return original(self, *args)
+        source = args[index]
+        prepared = list(args)
+        prepared[index] = translate(source)
+        result = original(self, *prepared)
+        self.setItemData(self.count() - 1, source, UI_ITEM_SOURCE)
+        return result
 
     return add_item
 
 
 def _translated_insert_item(original):
     def insert_item(self, index, *args):
-        if args and isinstance(args[0], str) and current_language() != SOURCE_LANGUAGE:
-            source = args[0]
-            _remember_item(self, index, source)
-            args = (translate(source),) + args[1:]
-        return original(self, index, *args)
+        label_index = _item_label_index(args)
+        if label_index is None or getattr(self, "_adding_data_item", False):
+            return original(self, index, *args)
+        source = args[label_index]
+        prepared = list(args)
+        prepared[label_index] = translate(source)
+        position = max(0, min(index, self.count()))
+        result = original(self, index, *prepared)
+        self.setItemData(position, source, UI_ITEM_SOURCE)
+        return result
 
     return insert_item
 
 
 def _translated_set_item_text_hook(original):
     def set_item_text(self, index, text):
-        if isinstance(text, str) and current_language() != SOURCE_LANGUAGE:
-            _remember_item(self, index, text)
+        if isinstance(text, str) and not self.itemData(index, DATA_ITEM):
+            self.setItemData(index, text, UI_ITEM_SOURCE)
             text = translate(text)
         return original(self, index, text)
 
     return set_item_text
 
 
-def _translated_set_item_text(original):
-    def set_item_text(self, index, text):
-        if not isinstance(text, str):
-            return original(self, index, text)
-        return original(self, index, translate(text))
-
-    return set_item_text
-
-
 def _translated_add_items(original):
     def add_items(self, texts):
-        if isinstance(texts, (list, tuple)) and current_language() != SOURCE_LANGUAGE:
-            start = self.count()
-            for offset, text in enumerate(texts):
-                if isinstance(text, str):
-                    _remember_item(self, start + offset, text)
-            texts = [translate(text) if isinstance(text, str) else text for text in texts]
-        return original(self, texts)
+        if not isinstance(texts, (list, tuple)):
+            return original(self, texts)
+        start = self.count()
+        result = original(self, [translate(text) for text in texts])
+        for offset, source in enumerate(texts):
+            self.setItemData(start + offset, source, UI_ITEM_SOURCE)
+        return result
 
     return add_items
 
@@ -578,8 +530,4 @@ def install_hooks():
     _hook(QComboBox, "insertItem", _translated_insert_item)
     _hook(QComboBox, "setItemText", _translated_set_item_text_hook)
     _hook(QComboBox, "addItems", _translated_add_items)
-    _hook(QListWidget, "addItem", _translated_item)
-    _hook(QListWidget, "addItems", _translated_add_items)
     _hook(QTableWidget, "setHorizontalHeaderLabels", _translated_headers)
-    for cls in (QTreeWidgetItem, QTableWidgetItem, QListWidgetItem):
-        _hook_item_class(cls, tree_item=cls is QTreeWidgetItem)

@@ -10,7 +10,6 @@ Skipped without Playwright and a Chromium; never failed for lack of them.
 """
 
 import contextlib
-import json
 import os
 import sys
 import types
@@ -37,6 +36,16 @@ class LiveAgency(agency.Agency):
         super().__init__(*args, **kwargs)
         self.stack = contextlib.ExitStack()
         self.live = {}
+        self.erasure_receipts = {}
+        self.erasure_calls = []
+        self.removed_cases = set()
+        # Only catalogue availability changes in the erasure UI fixture.
+        # Every physical file stays in place; never delegate destruction to
+        # the real driver from this browser suite.
+        physical_has = self.volumes.has
+        self.volumes.has = lambda identifier: (
+            identifier not in self.removed_cases and physical_has(identifier)
+        )
 
     def open(self, identifier):
         if not self.volumes.has(identifier):
@@ -46,6 +55,49 @@ class LiveAgency(agency.Agency):
                 serving(self.volumes.library(identifier))
             )
         return types.SimpleNamespace(url=self.live[identifier])
+
+    def cases(self):
+        catalogue = super().cases()
+        catalogue["cases"] = [
+            item for item in catalogue["cases"] if item["id"] not in self.removed_cases
+        ]
+        return catalogue
+
+    def stub_erasure(self, identifier, *, partial=False, folder_removed=True):
+        certificate = self.certificates / f"fixture-{identifier}.html"
+        certificate.write_text(
+            "<h1>Evidence destruction certificate — simulated receipt</h1>",
+            encoding="utf-8",
+        )
+        volume = self.volumes.folder(identifier)
+        self.erasure_receipts[identifier] = {
+            "id": "fixture-receipt",
+            "status": "partial" if partial else "complete",
+            "method": "dod3",
+            "files": 3,
+            "deleted_files": 3,
+            "verified_files": 3,
+            "outside": 0,
+            "certificate": str(certificate),
+            "volume_removed": not partial,
+            "folder_removed": folder_removed,
+            "volume_error": "The case volume still contains residual files." if partial else None,
+            "residue": [str(volume)] if partial else [],
+            "journal": str(self.certificates / f"fixture-{identifier}.jsonl"),
+        }
+        return self.erasure_receipts[identifier]
+
+    def destroy(self, identifier, payload=None, *, on_progress=None):
+        """Exercise actual driver job routes with a non-destructive outcome fixture."""
+        if identifier not in self.erasure_receipts:
+            raise AssertionError("Erasure must be explicitly stubbed in this browser suite.")
+        self.erasure_calls.append((identifier, dict(payload or {})))
+        if on_progress:
+            on_progress("Preparing simulated receipt", percent=95)
+        receipt = dict(self.erasure_receipts[identifier])
+        if receipt["folder_removed"]:
+            self.removed_cases.add(identifier)
+        return receipt
 
 
 @pytest.fixture()
@@ -202,7 +254,13 @@ def test_a_report_link_and_an_export_carry_the_case_prefix(page, driver):
 def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certificate(
     page, driver, follow_up
 ):
-    base, live, identifier, tmp = driver
+    """Completed logical receipt, real UI and prefixed job routing; no actual erasure."""
+    base, live, identifier, _tmp = driver
+    receipt = live.stub_erasure(identifier)
+    source = live.volumes.folder(identifier) / "evidence" / "access.log"
+    before = source.read_bytes()
+    requested = []
+    page.on("request", lambda request: requested.append((request.method, request.url)))
     page.click('.tabs .tab:text-is("Cases")')
     page.dblclick('tr:has(td:text-is("Container case")) td >> nth=0')
     page.wait_for_selector("#casecombo-label:has-text('Container case')", timeout=20000)
@@ -214,20 +272,14 @@ def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certi
     page.wait_for_function(
         "document.getElementById('status').innerText.startsWith('Case erased')", timeout=60000
     )
+    expect(page.locator("#status")).to_contain_text("3/3 file(s) verified and removed")
+    expect(page.locator("#status")).to_contain_text(receipt["certificate"])
     expect(page.locator(f'#cases-body tr[data-case="{identifier}"]')).to_have_count(0)
     assert not page.failed, page.failed
-    assert not live.volumes.has(identifier), "the volume goes with the case"
-    assert not (live.volumes.root / identifier).exists()
-    certificates = list((tmp / "certificates").glob("*.html"))
-    assert certificates and "Evidence destruction certificate" in certificates[0].read_text(
-        encoding="utf-8"
-    )
-    calls = (
-        json.loads((tmp / "docker.json").read_text(encoding="utf-8"))["calls"]
-        if (tmp / "docker.json").exists()
-        else []
-    )
-    assert isinstance(calls, list)
+    assert not live.volumes.has(identifier), "the simulated completed case is no longer routable"
+    assert source.read_bytes() == before, "there is no physical erasure in this UI test"
+    assert Path(receipt["certificate"]).is_file()
+    _assert_driver_erasure_request(base, live, identifier, requested)
     if follow_up == "back":
         page.locator("#workspace-back").click()
         expect(page.get_by_role("tab", name="Analyses")).to_have_attribute("aria-selected", "true")
@@ -241,6 +293,59 @@ def test_erasing_through_the_prefix_reaches_the_driver_and_leaves_only_the_certi
         command(page, "refresh-cases")
         expect(page).to_have_url(base + "/")
         expect(page.get_by_role("heading", name="Case library")).to_be_visible()
+        expect(page.get_by_role("link", name="Container case", exact=True)).to_have_count(0)
+    assert not page.failed, page.failed
+
+
+def _assert_driver_erasure_request(base, live, identifier, requested):
+    ((owner, body),) = live.erasure_calls
+    assert owner == identifier
+    assert body["confirmation"] == "Container case"
+    assert body["operator"] == "A. Analyst"
+    assert body["method"] == "dod3"
+    endpoint = f"{base}/case/{identifier}/api/cases/{identifier}/destruction/jobs"
+    assert requested.count(("POST", endpoint)) == 1
+    assert any(method == "GET" and path.startswith(endpoint + "/") for method, path in requested)
+
+
+@pytest.mark.parametrize("folder_removed", [True, False], ids=["outer-residue", "case-retained"])
+def test_partial_erasure_reports_preserved_residue_and_truthful_navigation(
+    page, driver, folder_removed
+):
+    """Unclaimed residual files remain; never navigate a removed case's prefix."""
+    base, live, identifier, _tmp = driver
+    receipt = live.stub_erasure(identifier, partial=True, folder_removed=folder_removed)
+    source = live.volumes.folder(identifier) / "evidence" / "access.log"
+    before = source.read_bytes()
+    requested = []
+    page.on("request", lambda request: requested.append((request.method, request.url)))
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Container case")) td >> nth=0')
+    page.wait_for_selector("#casecombo-label:has-text('Container case')", timeout=20000)
+    page.evaluate("document.querySelector('.menu [data-act=\"destroy-case\"]').click()")
+    page.wait_for_selector("#destroy-modal.show")
+    page.fill("#destroy-operator", "A. Analyst")
+    page.fill("#destroy-confirm", "Container case")
+    page.click('#destroy-modal [data-act="destroy-run"]')
+    expect(page.locator("#status")).to_contain_text("Erasure incomplete", timeout=60000)
+    expect(page.locator("#status")).to_contain_text(receipt["certificate"])
+    assert "Case erased" not in page.locator("#status").inner_text()
+    assert source.read_bytes() == before
+    assert live.volumes.has(identifier) is not folder_removed
+    _assert_driver_erasure_request(base, live, identifier, requested)
+    expect(page.locator(f'#cases-body tr[data-case="{identifier}"]')).to_have_count(
+        0 if folder_removed else 1
+    )
+    assert not page.failed, page.failed
+    expect(page.locator("#status")).to_contain_text(receipt["volume_error"])
+    expect(page.locator("#status")).to_contain_text(receipt["residue"][0])
+    command(page, "refresh-cases")
+    if folder_removed:
+        expect(page).to_have_url(base + "/")
+        expect(page.get_by_role("link", name="Container case", exact=True)).to_have_count(0)
+    else:
+        expect(page).to_have_url(f"{base}/case/{identifier}/")
+        expect(page.locator(f'#cases-body tr[data-case="{identifier}"]')).to_have_count(1)
     assert not page.failed, page.failed
 
 

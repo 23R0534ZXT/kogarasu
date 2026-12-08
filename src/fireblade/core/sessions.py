@@ -38,6 +38,12 @@ def write_session(path, snapshots, active, closed=()):
     ):
         raise ValueError("Onglet actif invalide")
     path = Path(path).resolve()
+    seen = set()
+    for snapshot in (*snapshots, *closed):
+        target = (path.parent / Path(snapshot.path)).resolve()
+        if target in seen:
+            raise ValueError(f"Analyse dupliquée : {target}")
+        seen.add(target)
     payload = dict(
         format="fireblade-session",
         version=1,
@@ -48,15 +54,19 @@ def write_session(path, snapshots, active, closed=()):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", dir=path.parent, suffix=".partial", delete=False
+            "wb", dir=path.parent, suffix=".partial", delete=False
         ) as output:
             temporary = Path(output.name)
             written = 0
             for fragment in json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(payload):
-                written += len(fragment.encode("utf-8"))
+                # POSIX paths can contain surrogateescaped filename bytes.
+                # Encode those as JSON escapes rather than changing identity
+                # or producing an invalid UTF-8 session.
+                encoded = fragment.encode("utf-8", errors="backslashreplace")
+                written += len(encoded)
                 if written > MAX_SESSION_BYTES:
                     raise ValueError("Session metadata exceeds its memory budget")
-                output.write(fragment)
+                output.write(encoded)
         if temporary.stat().st_size > MAX_SESSION_BYTES:
             raise ValueError("Session metadata exceeds its memory budget")
         os.replace(temporary, path)

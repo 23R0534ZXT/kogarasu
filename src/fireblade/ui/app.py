@@ -62,6 +62,7 @@ from fireblade.ui.help_dialogs import (
 )
 from fireblade.ui.investigation_tools import InvestigationToolsMixin
 from fireblade.ui.investigations import InvestigationMixin
+from fireblade.ui.language import add_data_item, add_data_items
 from fireblade.ui.menus import cell_menu, header_menu
 from fireblade.ui.pinned_grid import PinnedTree
 from fireblade.ui.shared_rules import SharedRulesMixin
@@ -743,6 +744,8 @@ class Window(
         return result[0]
 
     def can_open_file(self, allow_without_case=False):
+        if getattr(self, "_case_destruction_in_progress", False):
+            return False
         if not allow_without_case and not self.require_active_case():
             return False
         if getattr(self, "_collection_open_pending", False):
@@ -780,6 +783,8 @@ class Window(
         if self.model:
             self.model.deleteLater()
         self.case, self.model = None, None
+        if getattr(self, "hayabusa_panel", None):
+            self.hayabusa_panel.reset_assistant_context()
         self.content_stack.setCurrentIndex(0)
         self.source.clear()
         self.rules_summary.clear()
@@ -833,7 +838,7 @@ class Window(
         self.sort_column.clear()
         self.sort_column.addItem("Ordre source", None)
         for i, h in enumerate(case.headers):
-            self.sort_column.addItem(h, i)
+            add_data_item(self.sort_column, h, i)
         self.sort_column.blockSignals(False)
         name = Path(case.info["path"]).name
         self.setWindowTitle(f"{name} - Fireblade")
@@ -851,6 +856,8 @@ class Window(
         if use_auto_layout:
             self.restore_format_layout()
         self.track_case()
+        if getattr(self, "hayabusa_panel", None):
+            self.hayabusa_panel.ensure_assistant_scope()
         if not header_state:
             self.configure_context_columns()
         self.update_alert_context_bar()
@@ -880,9 +887,8 @@ class Window(
         self.filters.clear()
         for f in self.view.filters:
             label = dict((v, k) for k, v in OPERATORS)[f.operator]
-            self.filters.addItem(
-                f"{translate(self.case.headers[f.column])}  {translate(label)}  {f.value}"
-            )
+            name = translate("Ligne / groupe") if f.column == -1 else self.case.headers[f.column]
+            self.filters.addItem(f"{name}  {translate(label)}  {f.value}")
         if self.view.expression is not None:
             self.filters.addItem(
                 translate("Expression ET / OU / NON · ouvrir l’éditeur pour modifier")
@@ -998,7 +1004,7 @@ class Window(
         dialog.setWindowTitle("Ajouter un filtre · ET logique")
         form = QFormLayout(dialog)
         column, operator, value = QComboBox(), QComboBox(), QLineEdit()
-        column.addItems(self.case.headers)
+        add_data_items(column, self.case.headers)
         if type(column_index) is int and 0 <= column_index < len(self.case.headers):
             column.setCurrentIndex(column_index)
         for label, code in OPERATORS:
@@ -1069,12 +1075,15 @@ class Window(
             if header.logicalIndex(position) > 0
         ]
         order = [section - 1 for section in sections]
+        visible = set(self.visible_columns())
         state = dict(
             order=order,
-            hidden=[column for column in order if self.tree.isColumnHidden(column + 1)],
+            hidden=[column for column in order if column not in visible],
             left=list(self.view.pinned_columns),
             right=list(self.view.right_pinned_columns),
-            widths={column: self.tree.columnWidth(column + 1) for column in order},
+            widths={
+                column: self.tree.frozen_for(column + 1).columnWidth(column + 1) for column in order
+            },
         )
         dialog = ColumnManager(self.case.headers, state, self)
         try:
@@ -1097,16 +1106,13 @@ class Window(
         for column in range(len(self.case.headers)):
             section = column + 1
             hidden = column in result["hidden"]
-            self.tree.setColumnHidden(section, hidden)
+            pinned = column in result["left"] + result["right"]
+            self.tree.setColumnHidden(section, hidden or pinned)
             if hidden:
                 continue
             width = result["widths"].get(column)
-            if width is None:
-                continue
-            if column in result["left"] + result["right"]:
-                self.view.pinned_widths[str(column)] = width
-            else:
-                self.tree.setColumnWidth(section, width)
+            if width is not None:
+                self.tree.frozen_for(section).setColumnWidth(section, width)
         self.capture_pin_widths()
         self.save_format_layout()
 
@@ -1152,10 +1158,10 @@ class Window(
             return
         if self.busy:
             # Keep the edit pending while an import or query owns the interface.
-            self.tree.header().queue_filter(column, text)
+            self.tree.header().queue_filter(column, text, operator)
             return
         self.view.filters = [f for f in self.view.filters if f.column != column]
-        if text:
+        if text or operator in ("empty", "not_empty"):
             self.view.filters.append(Filter(column, operator or "contains", text))
         self.apply()
 
@@ -1595,6 +1601,9 @@ class Window(
         QApplication.clipboard().setText(out.getvalue())
 
     def closeEvent(self, event):
+        if getattr(self, "_case_destruction_in_progress", False):
+            event.ignore()
+            return
         if (
             getattr(self, "disk_job", None) is not None
             or self.disk_pool.activeThreadCount()

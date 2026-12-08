@@ -294,9 +294,11 @@ def test_resuming_an_import_from_the_imports_tab(tmp_path):
         page.click("#tab-imports")
         button = page.get_by_role("button", name="Resume import · Pending evidence (1 pending)")
         button.click()
-        page.wait_for_function(
-            "state.openCase.analyses.length === 2 && importJobState.job === null"
-        )
+        page.wait_for_function("state.openCase.analyses.length === 2")
+        # The completed operation must release the real job/progress controls;
+        # the old singleton importJobState was replaced by independent jobs.
+        page.locator("#background-jobs").wait_for(state="hidden")
+        page.locator("#import-progress-modal").wait_for(state="hidden")
         button.wait_for(state="hidden")
         payload = httpx.get(f"{base}/api/cases/{identifier}/imports").raise_for_status().json()
         assert payload["collections"][0]["counts"] == {"complete": 2}

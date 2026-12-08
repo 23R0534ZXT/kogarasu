@@ -1,18 +1,18 @@
-# Desktop → Host, the exhaustive audit
+# Desktop → Host, historical feature-level comparison
 
 This page exists because the first parity count was wrong. `HOST-PARITY.md` is built
-from `scripts/parity_inventory.py`, which reads **menu actions with literal labels**.
-It misses whole screens: a dialog opened by a button, a feature whose action is a
-`QAction('…')` constructor, a panel behind a tab.
+from `scripts/parity_inventory.py`, which inventories statically identifiable Qt
+labels, including the main menu's action helper. Dynamic controls and repeated
+labels in different contexts still require interactive verification.
 
-`scripts/desktop_surface.py` reads every Qt widget call that carries a literal:
-actions, buttons, checkboxes, tabs, dialog titles. On the desktop sources it finds
-**362 distinct labels** (148 actions, 152 buttons, 50 dialog titles, 19 tabs), against
-157 for the menu-only inventory. That is the surface this audit compares.
+`scripts/desktop_surface.py` extends the static inventory to identifiable
+buttons, checkboxes, tabs and dialog titles. The counts below describe the
+original comparison with its then-current inventory; the generated parity page
+now reports the corrected current inventory and its remaining qualification work.
 
 ## What the numbers mean
 
-| Inventory | Labels | What it sees |
+| Historical inventory | Labels | What it counted |
 | --- | --- | --- |
 | `parity_inventory.py` | 157 | menu and toolbar actions with literal labels |
 | `desktop_surface.py` | 362 | actions **and** buttons, dialogs, tabs |
@@ -23,17 +23,18 @@ names what the Host does for each.
 
 ## Verdict
 
-**No feature of the desktop is missing from the Host.** Twenty-one domains are
-covered, one feature is partial (`Import — cancel`, the stop lands at the
+The original feature-level comparison recorded twenty-one domains as
+covered, one feature as partial (`Import — cancel`, the stop lands at the
 collection's checkpoints), and six are declared with a reason — the .NET Timeline
 Explorer DLL, the AI assistant, French/English, file-manager and window-manager
-gestures, and destruction photo attachments. Every one of them is a decision about
-the edition, not a screen that was forgotten.
+gestures, and destruction photo attachments. These are historical scope decisions,
+not a guarantee that all present-day commands work correctly.
 
 This page began as an audit of 21 domains, and it found nineteen missing features.
 They were closed in eighteen batches, each proved by a real API call and a browser
 session, and each one is named at the end of this page. `HOST-PARITY.md` still counts
-**menu commands**, not features; its "nothing left" line is withdrawn and points here.
+statically identifiable labels, not features. Read its current evidence scope and
+unverified entries alongside the comparison below.
 
 ## The domains
 
@@ -93,12 +94,10 @@ Legend: **yes** = the Host does it, **partial** = it does part of it, **no** = m
 
 ## What this changes
 
-- `HOST-PARITY.md` stays as the **command-level** view (102 commands from the menu
-  inventory, 85 covered, 17 declared). It is not the whole story, and its "nothing
-  left" line is replaced by a pointer to this page.
-- This page, at feature level, is the one that decides. Its verdict today: **no
-  feature of the desktop is missing from the Host**, one is partial, and six are
-  declared with a reason.
+- `HOST-PARITY.md` is the generated static-label inventory. Its current counts
+  distinguish functional test references from declared limits and unverified labels.
+- This page records the earlier feature-level investigation; neither inventory
+  nor a test name alone certifies complete current behavioral parity.
 
 ### The one partial
 

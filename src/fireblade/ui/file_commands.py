@@ -342,8 +342,17 @@ class FileCommandsMixin:
         if not path.is_file():
             self.error("L’analyse est introuvable.")
             return
-        if self.case and path.resolve() == self.case.path:
+        path = path.resolve()
+        if self.case and path == self.case.path:
             self.statusBar().showMessage("Cette analyse est déjà ouverte.")
+            return
+        if any(Path(doc.path).resolve() == path for doc in self.closed_documents):
+            return self.reopen_closed_analysis(path)
+        existing = next(
+            (i for i, doc in enumerate(self.documents) if Path(doc.path).resolve() == path), -1
+        )
+        if existing >= 0:
+            self.switch_document(existing)
             return
         try:
             candidate = self.connection_work(lambda: Case(path, settings=self.settings))
@@ -352,13 +361,6 @@ class FileCommandsMixin:
                 raise ValueError("Base vide ou import inachevé")
         except Exception as exc:
             self.error(exc)
-            return
-        existing = next(
-            (i for i, doc in enumerate(self.documents) if doc.path == str(path.resolve())), -1
-        )
-        if existing >= 0:
-            self.connection_work(candidate.close)
-            self.switch_document(existing)
             return
         self.detach()
         self.attach(candidate)

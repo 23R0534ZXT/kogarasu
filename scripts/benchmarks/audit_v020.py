@@ -452,66 +452,150 @@ def large_oracle(root, directory):
         case.close()
 
 
+def pinned_local_fixture(directory, name, *, expanded=False):
+    """Verify both the locally retained pinned container and its expanded bytes."""
+    source = directory / name
+    container = directory / (name + ".gz") if expanded else source
+    expected = next(
+        (item[3] for item in PUBLIC_FIXTURES if Path(item[2]).name == container.name), None
+    )
+    if expected is None or not container.is_file():
+        raise ValueError(f"Pinned local fixture container is missing: {container.name}")
+    if sha(container) != expected:
+        raise ValueError(f"Public fixture SHA-256 mismatch: {container.name}")
+    source_hash = sha(source)
+    if expanded:
+        decoded, size = hashlib.sha256(), 0
+        with gzip.open(container, "rb") as incoming:
+            while block := incoming.read(1024**2):
+                size += len(block)
+                if size > 32 * 1024**2:
+                    raise ValueError("Expanded fixture exceeds its 32 MiB qualification budget")
+                decoded.update(block)
+        if size != source.stat().st_size or decoded.hexdigest() != source_hash:
+            raise ValueError(f"Expanded fixture differs from pinned gzip: {name}")
+    return dict(
+        status="pinned",
+        container=str(container),
+        container_sha256=expected,
+        source_sha256=source_hash,
+        source_bytes=source.stat().st_size,
+    )
+
+
 def disk_matrix(root, directory):
+    from dissect.evidence.ewf.ewf import EWF
     from dissect.target import Target
 
     results = []
-    for name in ("ext4.bin", "ntfs.bin"):
+    for name in ("ext4.bin", "ntfs.bin", "image.E01"):
         source = directory / name
-        before = sha(source)
-        item = dict(source=str(source))
+        item = dict(source=str(source), status="failed", source_unchanged=False)
+        before = None
         try:
-            target = Target.open(source)
-            try:
-                item["root_entries"] = [
-                    sorted(p.name for p in fs.path("/").iterdir()) for fs in target.filesystems
-                ]
+            item["provenance"] = pinned_local_fixture(directory, name, expanded=name != "image.E01")
+            before = item["provenance"]["source_sha256"]
+            if name == "image.E01":
+                item["scope"] = "container decoding only; fixture has no filesystem"
+                with source.open("rb") as incoming:
+                    ewf = EWF(incoming)
+                    if ewf.size != 4 * 1024**2 + 16:
+                        raise ValueError("Unexpected logical EWF size")
+                    with ewf.open() as stream:
+                        for n in range(1024):
+                            if stream.read(4096) != bytes([n % 256]) * 4096:
+                                raise ValueError(f"Unexpected EWF pattern at block {n}")
+                        if stream.read() != b"kusjes van SRT<3":
+                            raise ValueError("Unexpected EWF final record")
+            else:
+                item["scope"] = "filesystem traversal and artifact extraction; no parser pack"
+                target = Target.open(source)
+                mft_hash = None
+                try:
+                    item["root_entries"] = [
+                        sorted(p.name for p in fs.path("/").iterdir()) for fs in target.filesystems
+                    ]
+                    if not item["root_entries"]:
+                        raise ValueError("No browsable filesystem")
+                    if name == "ext4.bin":
+                        if (
+                            target.filesystems[0].path("/test_file").read_bytes()
+                            != b"dissect test file in ext4\n"
+                        ):
+                            raise ValueError("Ext4 reference file differs")
+                    else:
+                        with target.filesystems[0].path("/$MFT").open("rb") as stream:
+                            digest = hashlib.sha256()
+                            while block := stream.read(1024**2):
+                                digest.update(block)
+                            mft_hash = digest.hexdigest()
+                finally:
+                    for disk in target.disks:
+                        disk.close()
+                collector = DiskCollection(
+                    source, root / (name + "-work"), ToolPack(root / "none"), source_kind="image"
+                )
+                report = collector.parse()
+                disk = report["disk"]
+                item.update(
+                    collector_status=report["status"],
+                    visited=disk["visited"],
+                    extracted=disk["extracted"],
+                    errors=disk["errors"],
+                )
+                if report["status"] != "complete" or disk["errors"]:
+                    raise ValueError("Collection did not finish a clean traversal")
+                artifacts = disk.get("artifacts", [])
+                if disk["extracted"] != len(artifacts):
+                    raise ValueError("Extraction count disagrees with artifact receipts")
                 if name == "ext4.bin":
-                    assert (
-                        target.filesystems[0].path("/test_file").read_bytes()
-                        == b"dissect test file in ext4\n"
-                    )
-            finally:
-                for disk in target.disks:
-                    disk.close()
-            collector = DiskCollection(
-                source, root / (name + "-work"), ToolPack(root / "none"), source_kind="image"
-            )
-            report = collector.parse()
-            item.update(
-                status=report["status"],
-                extracted=report["disk"]["extracted"],
-                errors=report["disk"]["errors"],
-            )
+                    if disk["visited"] < 2 or disk["extracted"] != 0:
+                        raise ValueError(
+                            "Ext4 traversal/expected zero supported-artifact extraction differs"
+                        )
+                else:
+                    if disk["visited"] <= 10:
+                        raise ValueError("NTFS traversal visited too few files")
+                    matches = [
+                        entry for entry in artifacts if Path(entry["extracted"]).name == "$MFT"
+                    ]
+                    if len(matches) != 1:
+                        raise ValueError("Expected one extracted NTFS MFT")
+                    record = matches[0]
+                    if sha(Path(record["extracted"])) != mft_hash or record["sha256"] != mft_hash:
+                        raise ValueError("Extracted MFT differs from the independently read source")
+                for artifact in artifacts:
+                    path = Path(artifact["extracted"])
+                    if path.stat().st_size != artifact["size"] or sha(path) != artifact["sha256"]:
+                        raise ValueError("Extracted artifact differs from its receipt")
+            item["status"] = "passed"
         except Exception as error:
-            item.update(status="failed", error=repr(error), traceback=traceback.format_exc())
-        item["source_unchanged"] = sha(source) == before
+            item.update(status="failed", error=str(error), traceback=traceback.format_exc())
+        finally:
+            if before is not None:
+                try:
+                    item["source_unchanged"] = sha(source) == before
+                    provenance = item["provenance"]
+                    item["container_unchanged"] = (
+                        sha(Path(provenance["container"])) == provenance["container_sha256"]
+                    )
+                    if not item["container_unchanged"]:
+                        item["status"] = "failed"
+                        item.setdefault("error", "Pinned fixture container changed")
+                except OSError:
+                    item["source_unchanged"] = False
+            if not item["source_unchanged"]:
+                item["status"] = "failed"
+                item.setdefault("error", "Source integrity was not established")
         results.append(item)
-    from dissect.evidence.ewf.ewf import EWF
-
-    image = directory / "image.E01"
-    before = sha(image)
-    with image.open("rb") as incoming:
-        ewf = EWF(incoming)
-        assert ewf.size == 4 * 1024**2 + 16
-        stream = ewf.open()
-        for n in range(1024):
-            assert stream.read(4096) == bytes([n % 256]) * 4096
-        assert stream.read().startswith(b"kusjes van SRT<3")
-    assert sha(image) == before
-    results.append(
-        dict(
-            source=str(image),
-            status="passed",
-            scope="container decoding only; fixture has no filesystem",
-        )
-    )
     return dict(
-        finding=any(item["status"] == "failed" for item in results), priority="P1", results=results
+        finding=any(item["status"] != "passed" for item in results), priority="P1", results=results
     )
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("Qualification requires assertions enabled (do not use Python -O).")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--large-directory", type=Path)

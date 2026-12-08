@@ -17,7 +17,12 @@ import argparse
 import ast
 import json
 import os
+import stat
 import sys
+import tempfile
+from pathlib import Path
+
+from scripts.i18n_inventory import ROOT, _text_of, inventory
 
 I18N = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -41,15 +46,39 @@ def load_table(path=I18N):
     raise SystemExit("no EN table found in i18n.py")
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def known_sources():
+    # Include exact literal and dynamic templates from application code as well
+    # as inventory's display heuristic (e.g. errors later passed to a dialog).
+    labels = set(inventory())
+    for path in Path(ROOT).rglob("*.py"):
+        if path.name in {"i18n.py", "i18n_documents.py", "i18n_errors.py"}:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            text = _text_of(node)
+            if text is not None:
+                labels.add(text)
+    return labels
+
+
 def gather(paths, table):
     """Validated new entries, and every problem found on the way."""
     problems = []
     additions = {}
+    sources = known_sources() | set(table)
     for path in paths:
         with open(path, encoding="utf-8") as handle:
             try:
-                payload = json.load(handle)
-            except json.JSONDecodeError as exc:
+                payload = json.load(handle, object_pairs_hook=unique_object)
+            except ValueError as exc:
                 problems.append(f"{path}: not valid JSON ({exc})")
                 continue
         if not isinstance(payload, dict):
@@ -58,6 +87,9 @@ def gather(paths, table):
         for source, target in payload.items():
             if not isinstance(source, str) or not isinstance(target, str):
                 problems.append(f"{path}: non-string entry {source!r}")
+                continue
+            if source not in sources:
+                problems.append(f"{path}: source label not found in application code: {source!r}")
                 continue
             if not target.strip():
                 problems.append(f"{path}: empty translation for {source!r}")
@@ -107,7 +139,27 @@ def merge(path, additions, table):
     lines[closing:closing] = block
     updated = "".join(lines)
     ast.parse(updated)  # a broken table must never reach the file
-    open(path, "w", encoding="utf-8", newline="\n").write(updated)
+    target = Path(path)
+    staged = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            newline="\n",
+            dir=target.parent,
+            prefix=target.name + ".",
+            suffix=".partial",
+            delete=False,
+        ) as stream:
+            staged = Path(stream.name)
+            stream.write(updated)
+            stream.flush()
+            os.fsync(stream.fileno())
+        staged.chmod(stat.S_IMODE(target.stat().st_mode))
+        os.replace(staged, target)
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
     return len(fresh)
 
 

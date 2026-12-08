@@ -251,6 +251,9 @@ class CollectionReport(QWidget):
         self.report = None
         self.on_changed = None
         self.on_analyse = None
+        self.on_export = None
+        self.on_retry = None
+        self.read_only = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.summary = QLabel()
@@ -464,7 +467,7 @@ class CollectionReport(QWidget):
         model = self.model
         shown = model.entries
         if len(entries) < len(shown) or any(
-            entries[index] is not shown[index] for index in range(len(shown))
+            entries[index].get("path") != shown[index].get("path") for index in range(len(shown))
         ):
             model.beginResetModel()
             model.entries = entries
@@ -504,22 +507,36 @@ class CollectionReport(QWidget):
             return
         from fireblade.ui.import_history import ImportHistoryDialog
 
-        dialog = ImportHistoryDialog(self.report, on_retry=self.retry_paths, parent=self)
+        dialog = ImportHistoryDialog(
+            self.report,
+            on_retry=None if self.read_only else self.retry_paths,
+            parent=self,
+        )
         dialog.exec()
         dialog.deleteLater()
 
     def retry_paths(self, paths, reader):
         """Hand the ticked files to the window, one reader for all of them."""
-        for path in paths:
-            self.on_analyse(path, reader)
+        if self.read_only:
+            return
+        if callable(self.on_retry):
+            self.on_retry(paths, reader)
+        elif callable(self.on_analyse):
+            for path in paths:
+                self.on_analyse(path, reader)
+
+    def set_read_only(self, value):
+        self.read_only = bool(value)
+        self.refresh_buttons()
 
     def refresh_buttons(self):
         entry = self.current_entry()
         usable = entry is not None and entry.get("status") != "deleted"
         self.preview.setEnabled(usable)
-        self.analyse_button.setEnabled(usable and callable(self.on_analyse))
-        self.ignore_button.setEnabled(usable)
-        self.remove_button.setEnabled(usable)
+        editable = usable and not self.read_only
+        self.analyse_button.setEnabled(editable and callable(self.on_analyse))
+        self.ignore_button.setEnabled(editable)
+        self.remove_button.setEnabled(editable)
         self.ignore_button.setText(
             "Réintégrer au bilan" if entry and entry.get("ignored") else "Écarter du bilan"
         )
@@ -570,7 +587,7 @@ class CollectionReport(QWidget):
     def analyse_with_reader(self):
         """Ask how to read this file, then hand the decision to the collection."""
         entry = self.current_entry()
-        if not entry or not callable(self.on_analyse):
+        if self.read_only or not entry or not callable(self.on_analyse):
             return
         dialog = ReaderDialog(entry.get("path", ""), self)
         accepted = dialog.exec()
@@ -583,7 +600,11 @@ class CollectionReport(QWidget):
     def copy_unprocessed(self):
         if not self.report:
             return
-        pending = [e for e in self.model.entries if outcome(e) in ("unsupported", "errors")]
+        pending = [
+            e
+            for e in self.model.entries
+            if outcome(e) in ("unsupported", "errors") or e.get("status") == "no_output"
+        ]
         if not pending:
             QMessageBox.information(self, "Rien à copier", "Tous les fichiers ont été traités.")
             return
@@ -614,18 +635,22 @@ class CollectionReport(QWidget):
         target, _ = QFileDialog.getSaveFileName(
             self, "Exporter la liste des fichiers", "bilan-import.csv", "CSV (*.csv)"
         )
-        if not target:
+        if not target or (callable(self.on_export) and not self.on_export(target)):
             return
         visible = [
             self.model.entries[self.proxy.mapToSource(self.proxy.index(row, 0)).row()]
             for row in range(self.proxy.rowCount())
         ]
-        actions.export_rows(visible, target, translate)
+        try:
+            actions.export_rows(visible, target, translate)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, translate("Export impossible"), str(exc))
+            return
         QMessageBox.information(self, "Liste exportée", target)
 
     def toggle_ignored(self):
         entry = self.current_entry()
-        if not entry:
+        if self.read_only or not entry:
             return
         actions.set_ignored(entry, not entry.get("ignored"))
         self.refresh_buttons()
@@ -634,7 +659,7 @@ class CollectionReport(QWidget):
 
     def remove_current(self):
         entry = self.current_entry()
-        if not entry:
+        if self.read_only or not entry:
             return
         path = str(entry.get("path", ""))
         answer = QMessageBox.warning(
