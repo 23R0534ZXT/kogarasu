@@ -16,6 +16,7 @@ import time
 import uuid
 import zipfile
 from collections import deque
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -103,7 +104,21 @@ def normalise_sources(root):
     items = [root] if isinstance(root, (str, os.PathLike)) else list(root)
     if not items:
         raise ValueError("No source to import")
-    return [Path(item) for item in items]
+    # Selecting a folder and one of its descendants must not create two
+    # receipts for the same file. Deduplicate the selection itself, not the
+    # contents of distinct evidence paths. Keep a symlink's own identity.
+    unique = {}
+    for item in items:
+        path = Path(item)
+        unique.setdefault(Path(os.path.abspath(path)), path)
+    folders = [
+        absolute for absolute, path in unique.items() if path.is_dir() and not path.is_symlink()
+    ]
+    return [
+        path
+        for absolute, path in unique.items()
+        if not any(folder != absolute and folder in absolute.parents for folder in folders)
+    ]
 
 
 def common_root(sources):
@@ -225,6 +240,38 @@ def _empty_output(csv):
     return len(lines) <= 1
 
 
+def _amcache_inventory_database(path):
+    """Recognize the new Inventory*.db format, not an arbitrary inventory database."""
+    if not path.name.casefold().startswith("inventory") or path.suffix.casefold() != ".db":
+        return False
+    import sqlite3
+    from contextlib import closing
+
+    # The pinned Amcache SQLite reader reads ItemKey/LastModified as the
+    # hive-key identity and last-write FILETIME. Probe only schema metadata
+    # in immutable read-only mode; uncertainty leaves an ordinary SQLite read.
+    try:
+        uri = path.resolve().as_uri() + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0)) as database:
+            for (table,) in database.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' LIMIT 256"
+            ):
+                check_cancel()
+                if table.casefold().startswith("metadata_"):
+                    continue
+                columns = {
+                    name
+                    for (name,) in database.execute(
+                        "SELECT name FROM pragma_table_info(?)", (table,)
+                    )
+                }
+                if {"ItemKey", "LastModified"} <= columns:
+                    return True
+    except (OSError, ValueError, sqlite3.Error):
+        pass
+    return False
+
+
 def identify(path):
     """File signatures and well-known names; never execute an input file."""
     path = Path(path)
@@ -252,9 +299,9 @@ def identify(path):
                         return ["companion"]
     if magic.startswith(b"ElfFile\0") or name.endswith(".evtx"):
         return ["EvtxECmd"]
-    if name.startswith(("amcache", "inventory")) and (
-        magic.startswith(b"regf") or magic.startswith(b"SQLite format 3")
-    ):
+    if name.startswith(("amcache", "inventory")) and magic.startswith(b"regf"):
+        return ["AmcacheParser"]
+    if magic.startswith(b"SQLite format 3\0") and _amcache_inventory_database(path):
         return ["AmcacheParser"]
     if magic.startswith(b"regf"):
         if name.startswith(("usrclass", "ntuser")):
@@ -264,7 +311,9 @@ def identify(path):
         return ["WebCache"]
     if name.endswith(".pf"):
         return ["PECmd"]
-    if name.endswith(("$mft", "$j", "$boot")) or magic.startswith(b"FILE"):
+    if name.endswith(("$mft", "$j", "$boot", "$i30", "$sds", "$logfile")) or magic.startswith(
+        b"FILE"
+    ):
         return ["MFTECmd"]
     if magic.startswith(b"\x4c\x00\x00\x00\x01\x14\x02\x00") or name.endswith(".lnk"):
         return ["LECmd"]
@@ -275,7 +324,17 @@ def identify(path):
         return ["SrumECmd"] if WINDOWS else ["SRUM"]
     if name == "activitiescache.db":
         return ["WxTCmd"]
-    if name.startswith("$i") and len(name) > 2:
+    # Recycle-bin $I records begin with a version-one or version-two QWORD.
+    # A textual "$invoice.txt" is not one, nor is the NTFS $I30 index above.
+    if (
+        name.startswith("$i")
+        and len(name) > 2
+        and magic[:8]
+        in (
+            b"\x01\0\0\0\0\0\0\0",
+            b"\x02\0\0\0\0\0\0\0",
+        )
+    ):
         return ["RBCmd"]
     if name == "recentfilecache.bcf":
         return ["RecentFileCacheParser"]
@@ -288,12 +347,15 @@ def identify(path):
         or (path.suffix.casefold() == ".csv" and kind(path) == "timeline")
     ):
         return ["CatScale"]
+    # A normal tabular export in a collected /var/log directory is still a
+    # delimited table, rather than a raw Linux log. CatScale's explicit
+    # timeline route above remains an exception.
+    if path.suffix.casefold() in (".csv", ".tsv"):
+        return ["native"]
     from fireblade.core.linux_logs import recognized as linux_recognized
 
     if linux_recognized(path, magic):
         return ["LinuxLogs"]
-    if path.suffix.casefold() in (".csv", ".tsv"):
-        return ["native"]
     return []
 
 
@@ -344,11 +406,18 @@ class ToolPack:
 
     def arguments(self, name, source, output):
         args = self.command(name) + ["-f", str(source), "--csv", str(output)]
-        if name in ("SQLECmd", "WxTCmd"):
+        if name == "AmcacheParser":
+            # Old-format hives omit the associated program/file records by default.
+            args += ["-i"]
+        if name in ("SQLECmd", "WxTCmd", "AmcacheParser"):
             # The default is a shared Temp folder beside the installed DLL. That
             # location may be read-only, and parallel readers can remove each
             # other's copies. Every invocation already has its own writable output.
             args += ["--temp", str(Path(output) / "sqlite-temp")]
+        if name in ("AmcacheParser", "AppCompatCacheParser", "PECmd", "LECmd", "JLECmd", "RBCmd"):
+            # These readers default to second-resolution output even when the
+            # source contains FILETIMEs with seven fractional decimal places.
+            args += ["--dt", "yyyy-MM-dd HH:mm:ss.fffffff"]
         if name == "RECmd":
             batch = Path(self.root) / name / "BatchExamples" / "Kroll_Batch.reb"
             if not batch.is_file():
@@ -531,6 +600,57 @@ def _companion_digests(source):
                 raise ValueError("Companion inaccessible or not a regular file: " + str(path))
             companions[str(path)] = sha256(path)
     return companions
+
+
+@contextmanager
+def _isolated_amcache_input(source, output, digest, companions):
+    """Expose exactly one source and its verified companions to AmcacheParser.
+
+    On recent versions, even a single -f argument makes the tool discover
+    every adjacent SQLite database. That would attach unrelated rows to
+    this source's hash. Only a private per-run snapshot can be its input.
+    """
+    source = Path(source)
+    sqlite = source.suffix.casefold() == ".db"
+    name = source.name
+    if sqlite:
+        # Its typed-database paths/Inventory*.db discovery are case-sensitive
+        # on Linux although the original Windows directory is not.
+        typed = (
+            "InventoryApplication",
+            "InventoryApplicationFile",
+            "InventoryApplicationShortcut",
+            "InventoryDeviceContainer",
+            "InventoryDevicePnp",
+            "InventoryDriverBinary",
+            "InventoryDriverPackage",
+        )
+        stem = next(
+            (value for value in typed if value.casefold() == source.stem.casefold()),
+            "Inventory" + source.stem[len("Inventory") :],
+        )
+        name = stem + ".db"
+
+    with tempfile.TemporaryDirectory(prefix=".amcache-input-", dir=output) as folder:
+        folder = Path(folder)
+        for original, expected in [(source, digest), *((companions or {}).items())]:
+            check_cancel()
+            original = Path(original)
+            suffix = original.name[len(source.name) :] if original != source else ""
+            target = folder / (name + (suffix.casefold() if sqlite else suffix.upper()))
+            times = original.stat()
+            copied = hashlib.sha256()
+            # Exclusive temporary output: duplicate companion spellings are
+            # ambiguous, not permission to silently overwrite one of them.
+            with original.open("rb") as incoming, target.open("xb") as outgoing:
+                while chunk := incoming.read(4 * 1024 * 1024):
+                    check_cancel()
+                    outgoing.write(chunk)
+                    copied.update(chunk)
+            if copied.hexdigest() != expected:
+                raise ValueError("Amcache source or companion changed during working copy")
+            os.utime(target, ns=(times.st_atime_ns, times.st_mtime_ns))
+        yield folder / name
 
 
 def _successful_read(entry):
@@ -1136,17 +1256,11 @@ class Collection:
             if evidence:
                 provenance = dict(evidence)
                 provenance["working_path"] = str(csv)
-            generated_csv = kind in (
-                "organized",
-                "Files",
-                "TextReader",
-                "HTMLPage",
-                "PDFReader",
-                "CatScale",
-                "LinuxLogs",
-                "WebCache",
-                "SRUM",
-            )
+            # Every actual parser emits its own UTF-8 comma-delimited table.
+            # Only a native source CSV should inherit the analyst's requested
+            # source delimiter/encoding. Otherwise a mixed folder can corrupt
+            # an external reader's correctly produced rows.
+            generated_csv = kind != "native"
             case.import_csv(
                 csv,
                 delimiter="," if generated_csv else self.delimiter,
@@ -1212,10 +1326,10 @@ class Collection:
         report next to the hash it was made on, so the decision can be reviewed and
         the outcome reproduced. The source is read, never modified.
         """
-        if reader not in ("text", "html", "csv", "pdf"):
+        if reader not in ("text", "html", "csv", "pdf", "sqlite"):
             raise ValueError("Lecteur inconnu : " + str(reader))
-        if encoding and reader == "pdf":
-            raise ValueError("A PDF has its own text encoding; select a text or CSV reader.")
+        if encoding and reader in ("pdf", "sqlite"):
+            raise ValueError("This format has its own encoding; select a text or CSV reader.")
         path = Path(path).resolve()
         if not path.is_file():
             raise ValueError("Fichier introuvable : " + str(path))
@@ -1226,11 +1340,25 @@ class Collection:
         if entry.get("sha256") and entry["sha256"] != digest:
             raise ValueError("Le fichier a changé depuis la collecte ; analyse refusée")
         entry["sha256"] = digest
+        companions = None
+        if reader == "sqlite":
+            from fireblade.core import generic_files
+
+            if generic_files.classify(path) != "sqlite":
+                raise ValueError("The selected file is not a SQLite database.")
+            companions = _companion_digests(path)
+            if "companions" in entry and entry["companions"] != companions:
+                raise ValueError("The SQLite source companions changed since collection.")
+            entry["companions"] = companions
         # The tool name is what the report shows: two reads of one file must not look
         # like the same reader twice.
-        tool = {"text": "TextReader", "html": "HTMLPage", "csv": "native", "pdf": "PDFReader"}[
-            reader
-        ]
+        tool = {
+            "text": "TextReader",
+            "html": "HTMLPage",
+            "csv": "native",
+            "pdf": "PDFReader",
+            "sqlite": "SQLiteTables",
+        }[reader]
         run = dict(tool=tool, status="running", outputs=[], reader=reader)
         if encoding:
             run["encoding"] = encoding
@@ -1238,6 +1366,10 @@ class Collection:
         folder = self.output / "results" / uuid.uuid4().hex
         folder.mkdir(parents=True, exist_ok=True)
         previous_encoding = self.encoding
+        pending_documents = []
+        pending_outputs = []
+        published = False
+        reader_outputs = {}
         try:
             if reader == "csv":
                 if encoding:
@@ -1268,6 +1400,18 @@ class Collection:
                 if not result["rows"]:
                     raise ValueError("Aucune ligne lisible dans ce fichier")
                 csvs = [target]
+            elif reader == "sqlite":
+                from fireblade.core import generic_files
+
+                result = generic_files.parse(path, folder, self.progress, kind="sqlite")
+                run["files"] = result
+                run["warnings"] = result["warnings"]
+                reader_outputs = {item["csv"]: item for item in result["outputs"]}
+                csvs = [Path(item["csv"]) for item in result["outputs"]]
+                if not csvs:
+                    run.update(status="no_output", reason="No readable SQLite table records.")
+                    entry.update(status="attention", reason=entry_reason(entry))
+                    return entry
             else:
                 from fireblade.core import textreader
 
@@ -1304,12 +1448,33 @@ class Collection:
                     # Keep the original analysis/annotations and give this interpretation
                     # its own identity; the source fingerprint still describes the evidence.
                     evidence = dict(evidence or {}, encoding_override=encoding)
-                run["outputs"].append(
-                    dict(
-                        csv=str(csv_path),
-                        analysis=self.import_result(csv_path, tool, evidence=evidence),
+                if reader == "sqlite":
+                    metadata = reader_outputs[str(csv_path)]
+                    evidence.update(
+                        reader_table=metadata["table"],
+                        reader_table_count=len(reader_outputs),
+                        label=f"{self.label_for(path)} — raw table {metadata['table']}",
+                        companions=companions,
                     )
+                document = self.import_result(csv_path, tool, register=False, evidence=evidence)
+                expected = reader_outputs.get(str(csv_path), {}).get("rows")
+                if expected is not None and document["verification"]["rows"] != expected:
+                    pending_documents.append(document)
+                    raise ValueError("Selected reader and index disagree on the record count.")
+                pending_documents.append(document)
+                pending_outputs.append(dict(csv=str(csv_path), analysis=document["path"]))
+            # A generated CSV describes the original evidence, not only its
+            # own temporary bytes. Check the original after the selected
+            # reader and index have finished, before exposing any new grid.
+            if sha256(path) != digest:
+                raise ValueError("Source changed during the selected reader operation.")
+            if companions is not None and _companion_digests(path) != companions:
+                raise ValueError(
+                    "The SQLite source companions changed during the selected reading."
                 )
+            self.report["documents"].extend(pending_documents)
+            run["outputs"] = pending_outputs
+            published = True
             run["status"] = "complete_with_warnings" if run.get("warnings") else "complete"
         except OperationCancelled:
             run["status"] = "cancelled"
@@ -1317,7 +1482,7 @@ class Collection:
             raise
         except Exception as exc:
             run.update(status="error", error=str(exc))
-            entry.update(status="error", error=str(exc))
+            entry.update(status="error", error=str(exc), reason=str(exc))
         else:
             entry["tools"] = sorted(set(entry.get("tools", [])) | {tool})
             entry.pop("error", None)
@@ -1325,8 +1490,17 @@ class Collection:
             entry["status"] = "complete" if healthy else "attention"
             if not healthy:
                 entry["reason"] = entry_reason(entry)
+            elif reader == "sqlite" and entry.get("reader_scope") == "mapped-sqlite":
+                entry["reason"] = "Mapped records and raw SQLite tables are available."
+            else:
+                entry.pop("reason", None)
         finally:
             self.encoding = previous_encoding
+            if not published:
+                # These are exclusively new, unregistered derived analyses.
+                # Retain the original evidence and all older verified grids.
+                for document in pending_documents:
+                    Path(document["path"]).unlink(missing_ok=True)
             self.save()
         return entry
 
@@ -1403,6 +1577,22 @@ class Collection:
                     entry = dict(path=str(source), status="pending", tools=[])
                     self.report["files"].append(entry)
                     pending.append((source, entry))
+        previous = getattr(self, "_inventory_previous", {})
+        for _source, entry in pending:
+            entry.update(previous.get(entry["path"], {}))
+        if previous:
+            present = {entry["path"] for entry in self.report["files"]}
+            for path, fingerprint in previous.items():
+                if path not in present:
+                    self.report["files"].append(
+                        dict(
+                            path=path,
+                            tools=[],
+                            status="error",
+                            reason="Source no longer present.",
+                            **fingerprint,
+                        )
+                    )
         return self.open_archives(pending)
 
     def _read_archive(self, source, where, label, budget, entry):
@@ -1411,16 +1601,25 @@ class Collection:
         volumes = external_archives.volume_paths(source) or (source,)
         before_volumes = {part: part.stat() for part in volumes}
         before = source.stat()
-        if not entry.get("container"):
+        expected_digest = entry.get("sha256")
+        expected_companions = entry.get("companions")
+        if not entry.get("container") and not expected_digest:
             entry.update(evidence_times(source), size=before.st_size)
         member_times = {}
         try:
-            entry["sha256"] = sha256(source)
-            if len(volumes) > 1:
-                entry["companions"] = {
-                    str(part): (entry["sha256"] if part == source else sha256(part))
-                    for part in volumes
-                }
+            digest = sha256(source)
+            if expected_digest and digest != expected_digest:
+                raise ValueError("The recorded archive source changed before decoding.")
+            companions = (
+                {str(part): (digest if part == source else sha256(part)) for part in volumes}
+                if len(volumes) > 1
+                else {}
+            )
+            if expected_companions is not None and expected_companions != companions:
+                raise ValueError("The recorded archive volumes changed before decoding.")
+            entry["sha256"] = digest
+            if companions:
+                entry["companions"] = companions
             files, problems = archives.extract(
                 source,
                 where,
@@ -1451,8 +1650,15 @@ class Collection:
             except OSError:
                 unchanged = False
             if not unchanged:
-                entry.pop("size", None)
-                entry.pop("sha256", None)
+                if expected_digest:
+                    entry["sha256"] = expected_digest
+                else:
+                    entry.pop("size", None)
+                    entry.pop("sha256", None)
+                if expected_companions is not None:
+                    entry["companions"] = expected_companions
+                else:
+                    entry.pop("companions", None)
                 # The extractor opens each member exclusively and records only newly written files.
                 for member in member_times:
                     member.unlink(missing_ok=True)
@@ -1614,6 +1820,13 @@ class Collection:
 
         def inventory_receipt(source, row):
             entry = by_source[source]
+            if entry.get("sha256") and row.get("SHA-256") not in (None, entry["sha256"]):
+                # A replay is not a new acquisition. Retain the recorded hash
+                # and emit only the diagnostic, not claims about different bytes.
+                row.clear()
+                row.update(
+                    Path=str(source), Name=source.name, Note="Source changed since collection."
+                )
             if not row.get("SHA-256"):
                 reason = row.get("Note") or "File inventory could not read this file"
                 entry.update(
@@ -1636,15 +1849,29 @@ class Collection:
                 "file.done", path=str(source), status=entry["status"], reason=entry["reason"]
             )
 
-        generic_files.write_inventory(
-            [source for source, _entry in listed],
-            target,
-            label=self.label_for,
-            check=check_cancel,
-            archive_entries={source: entry for source, entry in listed if entry.get("container")},
-            on_row=inventory_receipt,
+        temporary = folder / (uuid.uuid4().hex + ".partial")
+        try:
+            generic_files.write_inventory(
+                [source for source, _entry in listed],
+                temporary,
+                label=self.label_for,
+                check=check_cancel,
+                archive_entries={
+                    source: entry for source, entry in listed if entry.get("container")
+                },
+                on_row=inventory_receipt,
+            )
+            check_cancel()
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        child = dict(
+            path=str(target),
+            status="pending",
+            tools=[],
+            family="Files inventory",
+            generated=True,
         )
-        child = dict(path=str(target), status="pending", tools=[], family="Files inventory")
         self.report["files"].append(child)
         rest.append((target, child))
         return rest
@@ -1665,6 +1892,7 @@ class Collection:
         """
         from fireblade.core import archives, linux_logs
 
+        label = self.label_for(source)
         if self.request_archive_password and source.name.casefold().endswith(
             archives.SUFFIXES + linux_logs.COMPRESSIONS
         ):
@@ -1674,7 +1902,7 @@ class Collection:
                 output,
                 self.progress,
                 request_password=self.request_archive_password,
-                label=self.label_for(source),
+                label=label,
             )
         try:
             pool = self.parser_pool()
@@ -1693,8 +1921,8 @@ class Collection:
 
                 spans = plan(source, pool.size)
                 if spans:
-                    return read_in_slices(pool, source, attempt, spans, self.progress)
-                return pool.run(source, attempt)
+                    return read_in_slices(pool, source, attempt, spans, self.progress, label=label)
+                return pool.run(source, attempt, label=label)
             except OperationCancelled:
                 shutil.rmtree(attempt)
                 raise
@@ -1707,7 +1935,7 @@ class Collection:
                     self._parse_pool_failed = True
         from fireblade.core.linux_logs import parse
 
-        return parse(source, output, self.progress)
+        return parse(source, output, self.progress, label=label)
 
     def parser_pool(self):
         """The processes that read Linux logs, started on first use."""
@@ -1767,6 +1995,25 @@ class Collection:
         """
         documents = []
         identity = None
+        verified = False
+
+        def retire_unverified(status, reason):
+            # These analysis files were created by this read, with register=False.
+            # Keep the original source and earlier verified analyses untouched.
+            if verified or not documents:
+                return
+            for document in documents:
+                try:
+                    Path(document["path"]).unlink(missing_ok=True)
+                except OSError as exc:
+                    self.progress(f"Could not retire unverified analysis: {exc}")
+            documents.clear()
+            for run in entry.get("runs", []):
+                if run.get("outputs"):
+                    run.update(status=status, outputs=[], reason=reason)
+                    if status == "error":
+                        run["error"] = reason
+
         check_cancel()
         self.progress("Collecte : " + self.label_for(source))
         try:
@@ -1789,8 +2036,9 @@ class Collection:
                 return documents
             _verify_replay_source(entry)
             if not entry.get("container"):
-                entry.update(evidence_times(source, follow_symlinks=not is_link))
-            entry["size"] = source.stat(follow_symlinks=not is_link).st_size
+                for key, value in evidence_times(source, follow_symlinks=not is_link).items():
+                    entry.setdefault(key, value)
+            entry.setdefault("size", source.stat(follow_symlinks=not is_link).st_size)
             link_target = os.readlink(source) if is_link else None
             if is_link:
                 entry.update(kind="symlink", target=link_target)
@@ -1798,16 +2046,16 @@ class Collection:
             if not tools and self.read_everything:
                 tools = ["Files"]
             entry["tools"] = tools
-            if not tools:
-                entry["status"] = "unsupported"
-                entry["reason"] = "No reader recognised this file"
-                return documents
             digest = (
                 hashlib.sha256(os.fsencode(link_target)).hexdigest() if is_link else sha256(source)
             )
             if entry.get("sha256") and entry["sha256"] != digest:
                 raise ValueError("Source changed since collection; reconstruction refused")
             entry["sha256"] = digest
+            if not tools:
+                entry["status"] = "unsupported"
+                entry["reason"] = "No reader recognised this file"
+                return documents
             if tools == ["companion"]:
                 entry.update(tools=[], status="companion", kind="registry_transaction_log")
                 return documents
@@ -1914,6 +2162,14 @@ class Collection:
                         csvs = [Path(item["csv"]) for item in result["outputs"]]
                         reader_outputs = {item["csv"]: item for item in result["outputs"]}
                     elif tool == "native":
+                        if entry.get("generated") or (
+                            entry.get("family") == "Files inventory"
+                            and source
+                            == self.output / "results" / "inventory" / "Files inventory.csv"
+                        ):
+                            # The inventory was generated as UTF-8 comma CSV;
+                            # source-file encoding/delimiter overrides do not apply.
+                            import_kind = "Inventory"
                         if filesystem_display(source) != str(source):
                             # DuckDB takes a UTF-8 path. Use a private working copy,
                             # retaining the true source path/hash in provenance.
@@ -1925,13 +2181,21 @@ class Collection:
                         else:
                             csvs = [source]
                     else:
-                        command = self.pack.arguments(tool, source, output)
-                        run["command"] = command
                         self.progress(tool + " : " + self.label_for(source))
                         try:
-                            execute(
-                                command, str(Path(self.pack.root) / tool), output / "parser.log"
+                            scope = (
+                                _isolated_amcache_input(source, output, digest, companions)
+                                if tool == "AmcacheParser"
+                                else nullcontext(source)
                             )
+                            with scope as parser_source:
+                                if tool == "AmcacheParser":
+                                    run["input_scope"] = "isolated-source-and-companions"
+                                command = self.pack.arguments(tool, parser_source, output)
+                                run["command"] = command
+                                execute(
+                                    command, str(Path(self.pack.root) / tool), output / "parser.log"
+                                )
                         except OperationCancelled:
                             raise
                         except Exception as exc:  # noqa: BLE001 - a partial CSV is still evidence
@@ -1990,6 +2254,16 @@ class Collection:
                         )
                         if evidence is not None and companions is not None:
                             evidence["companions"] = companions
+                        if (
+                            evidence is not None
+                            and (run.get("files") or {}).get("kind") == "sqlite"
+                            and str(csv) in reader_outputs
+                        ):
+                            table = reader_outputs[str(csv)]["table"]
+                            evidence["reader_table"] = table
+                            evidence["reader_table_count"] = len(reader_outputs)
+                            if len(reader_outputs) > 1:
+                                evidence["label"] = f"{self.label_for(source)} — {table}"
                         document = self.import_result(
                             csv, import_kind, register=False, evidence=evidence
                         )
@@ -2024,6 +2298,14 @@ class Collection:
                                 ),
                             )
                         )
+                    if tool in ("SQLECmd", "WxTCmd") and import_kind == tool and csvs:
+                        run["reader_scope"] = "mapped-sqlite"
+                        run["reason"] = (
+                            f"{tool} exported its mapped SQLite records. Tables and columns "
+                            "outside that mapping are not represented; the original database "
+                            "can be read separately as raw SQLite tables."
+                        )
+                        entry["reader_scope"] = "mapped-sqlite"
                     if (
                         tool == "CatScale"
                         and not any(catscale.unread_members(entry))
@@ -2048,7 +2330,8 @@ class Collection:
                             for line in stream:
                                 if (
                                     re.search(
-                                        r"(?i)(?:\bERR\]|\bWRN\]|failed to|error (?:processing|reading|loading)|could not)",
+                                        r"(?i)(?:\bERR\]|\bWRN\]|failed to|error (?:processing|reading|loading)|could not|"
+                                        r"\b[1-9][\d,]* problem\(s\) with pages or records were found and skipped)",
                                         line,
                                     )
                                     and len(warnings) < 100
@@ -2074,6 +2357,7 @@ class Collection:
             )
             if not unchanged:
                 raise ValueError("Source modifiée pendant le traitement ; résultats à vérifier")
+            verified = True
             entry["status"] = (
                 "complete" if all(r["status"] == "complete" for r in entry["runs"]) else "attention"
             )
@@ -2084,11 +2368,15 @@ class Collection:
                     entry.pop("reason", None)
                 else:
                     entry["reason"] = entry_reason(entry)
+            elif entry.get("reader_scope") == "mapped-sqlite":
+                entry["reason"] = entry_reason(entry)
         except OperationCancelled:
             entry["status"] = "cancelled"
+            retire_unverified("cancelled", "Read stopped before source verification.")
             raise
         except Exception as exc:
             entry.update(status="error", error=str(exc), reason=str(exc))
+            retire_unverified("error", str(exc))
         finally:
             if identity is not None:
                 with self._seen_ready:
@@ -2373,7 +2661,28 @@ class Collection:
             delimiter=self.delimiter, encoding=self.encoding, read_everything=self.read_everything
         )
         if restart_inventory:
+            self._inventory_previous = {
+                entry["path"]: {
+                    key: entry[key]
+                    for key in (
+                        "sha256",
+                        "companions",
+                        "size",
+                        "collected",
+                        "created",
+                        "modified",
+                        "accessed",
+                    )
+                    if key in entry
+                }
+                for entry in self.report.get("files", [])
+                if entry.get("path")
+                and entry.get("sha256")
+                and not entry.get("container")
+                and not entry.get("generated")
+            }
             self.report["files"] = []
+            self.report["inventory_complete"] = False
             # Interrupted inventory has no published members. Rebuild that staging area
             # before using exclusive creates, including any interrupted member copies.
             extracted = self.output / "extracted"
@@ -2435,6 +2744,20 @@ class Collection:
             self.report["status"] = "error"
             raise
         finally:
+            if restart_inventory:
+                # A second interruption during enumeration must not forget
+                # an identity already recorded by an earlier inventory.
+                if not self.report.get("inventory_complete"):
+                    by_path = {entry.get("path"): entry for entry in self.report["files"]}
+                    for path, fingerprint in self._inventory_previous.items():
+                        if path in by_path:
+                            for key, value in fingerprint.items():
+                                by_path[path].setdefault(key, value)
+                        else:
+                            self.report["files"].append(
+                                dict(path=path, status="pending", tools=[], **fingerprint)
+                            )
+                self._inventory_previous = {}
             # The index is part of the operation, so it is written before the line
             # that closes the record: the last event of a journal is its own ending.
             self.record_index()

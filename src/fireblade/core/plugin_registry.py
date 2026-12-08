@@ -53,9 +53,11 @@ def save(entries):
             temporary.unlink(missing_ok=True)
 
 
-def approve(path, *, analysis=None, source=None, reader=None):
+def approve(path, *, analysis=None, source=None, reader=None, expected_sha256=None):
     path = Path(path).resolve()
     sha = digest(path)
+    if expected_sha256 is not None and sha != expected_sha256:
+        raise ValueError("DLL modifiée avant son enregistrement : " + str(path))
     entries = read()
     entry = next((e for e in entries if e["path"] == str(path)), None)
     if entry is None:

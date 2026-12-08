@@ -46,6 +46,8 @@ def validate_plugin(data):
     if not isinstance(transforms, list) or len(transforms) > 64:
         raise ValueError("64 transformations par profil au maximum")
     transforms = [validate_definition(d) for d in transforms]
+    if len({item["name"].casefold() for item in transforms}) != len(transforms):
+        raise ValueError("Noms de transformations dupliqués")
     return (
         {"transforms": transforms}
         | {key: data.get(key, []) for key in ("signature", "timestamp", "booleans", "columns")}

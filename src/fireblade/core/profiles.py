@@ -106,7 +106,7 @@ PROFILES = (
 )
 
 
-def all_profiles():
+def _profile_groups():
     from fireblade.core.profile_catalog import CATALOG
     from fireblade.core.profile_plugins import load_plugins
 
@@ -129,23 +129,32 @@ def all_profiles():
             tuple(data.get("transforms", [])),
         )
 
-    return tuple(profile(p) for p in custom) + tuple(profile(p) for p in CATALOG) + PROFILES
+    return tuple(profile(p) for p in custom), tuple(profile(p) for p in CATALOG) + PROFILES
+
+
+def all_profiles():
+    custom, integrated = _profile_groups()
+    return custom + integrated
 
 
 def detect_profile(headers):
     present = {h.casefold() for h in headers}
-    best = None
-    for profile in all_profiles():
-        if not profile.signature:
-            continue
-        if not all(h.casefold() in present for h in profile.signature):
-            continue
-        # The most specific match wins. A subset test alone let a narrow profile
-        # swallow a detailed export: Hayabusa verbose columns were read as the
-        # standard profile, Chainsaw persistence as indicator removal, and so on.
-        if best is None or len(profile.signature) > len(best.signature):
-            best = profile
-    return best
+    # The analyst's installed profiles take precedence over the catalogue.
+    # Within either group, the most specific match wins.
+    for group in _profile_groups():
+        best = None
+        for profile in group:
+            if not profile.signature:
+                continue
+            if not all(h.casefold() in present for h in profile.signature):
+                continue
+            # A subset test alone let a narrow profile swallow a detailed
+            # export, for example Hayabusa's verbose vs. standard columns.
+            if best is None or len(profile.signature) > len(best.signature):
+                best = profile
+        if best is not None:
+            return best
+    return None
 
 
 def profile_view(profile, headers):
@@ -331,6 +340,42 @@ def profile_transformations(profile, headers):
                 time = headers[position + 1]
                 if sum(header.casefold() == time.casefold() for header in headers) == 1:
                     timestamp(target, list(headers[position : position + 2]))
+    elif profile.name == "AnalyzeMft":
+        for field in profile.timestamp:
+            if field.startswith("StdInfo") and actual(field):
+                timestamp(field, [actual(field)])
+        # Four filename attributes have their own four FN dates. Export
+        # headers repeat the same field names in each group. Name aliases
+        # alone map every date to the first attribute, changing the timeline.
+        for number in range(1, 5):
+            marker = f"filename #{number}"
+            positions = [i for i, header in enumerate(headers) if header.casefold() == marker]
+            if len(positions) != 1:
+                continue
+            start = positions[0] + 1
+            if number == 1:
+                # The first filename is followed by the standard information
+                # dates before that filename's own four dates.
+                standard = (
+                    "std info creation date",
+                    "std info modification date",
+                    "std info access date",
+                    "std info entry date",
+                )
+                if tuple(h.casefold() for h in headers[start : start + 4]) != standard:
+                    continue
+                start += 4
+            fields = headers[start : start + 4]
+            patterns = ("creation", "(?:modification|modify)", "access", "entry")
+            if len(fields) != 4 or not all(
+                re.fullmatch(r"fn info " + pattern + r" date(?:_\d+)?", header, re.I)
+                and sum(h.casefold() == header.casefold() for h in headers) == 1
+                for header, pattern in zip(fields, patterns)
+            ):
+                continue
+            suffix = str(number) if number > 1 else ""
+            for target, header in zip(("Created", "Modified", "Accessed", "EntryDate"), fields):
+                timestamp("FileName" + target + suffix, [header])
     else:
         for field in profile.timestamp:
             if actual(field):
@@ -393,7 +438,15 @@ def profile_transformations(profile, headers):
                         columns=[description, source, detail],
                     )
                 )
-    return [d for d in result if d["name"].casefold() not in lookup]
+    # Explicit declarative transformations come first. They may name the very
+    # UTC field the default planner would add, but declare a different source
+    # clock format. Keep that explicit definition, never add a duplicate.
+    unique = {}
+    for definition in result:
+        key = definition["name"].casefold()
+        if key not in lookup:
+            unique.setdefault(key, definition)
+    return list(unique.values())
 
 
 def prepare_case_profile(case, enabled=True):

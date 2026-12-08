@@ -15,6 +15,9 @@ dissect.cstruct==4.7
 dissect.util==3.24
 lz4==4.4.5
 zstandard==0.25.0
+# Dissect Hypervisor uses the standard-library Zstandard API in Python 3.14
+# and its separate backport on earlier versions (for compressed QCOW2).
+backports.zstd==1.8.1; python_version < "3.14"
 dissect.target==3.25.1
 dissect.fve==4.6
 pycryptodome==4.7.0

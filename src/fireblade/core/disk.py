@@ -14,7 +14,6 @@ from pathlib import Path, PurePosixPath
 
 from fireblade.core.collection import Collection, atomic_json, check_cancel
 from fireblade.core.errors import OperationCancelled
-from fireblade.core.timestamps import stat_time
 
 
 def candidate(path):
@@ -30,6 +29,9 @@ def candidate(path):
             "$boot",
             "$usnjrnl",
             "$logfile",
+            "$i30",
+            "$sds",
+            "$secure_$sds",
             "system",
             "software",
             "sam",
@@ -56,16 +58,45 @@ def candidate(path):
 
 
 def image_segments(path):
-    """Every segment of an EWF set, refusing a hole.
+    """Every member of a split EWF or numbered raw image, refusing a hole.
 
     ``.E01`` is not a single file when the acquisition was split: ``.E02``, ``.E03``…
     continue it. Reading only the first segment would silently truncate the disk, so a
-    gap is an error rather than a shorter image.
+    gap is an error rather than a shorter image. A numbered raw set may start at
+    zero or one; without an acquisition manifest its final segment cannot be inferred.
     """
     path = Path(path)
-    match = re.fullmatch(r"(?i)(.*)\.(e[0-9]{2})", path.name)
+    if re.fullmatch(r"[0-9]+", path.suffix[1:]) and path.is_file():
+        numbered = {}
+        for item in path.parent.iterdir():
+            if (
+                item.stem != path.stem
+                or not re.fullmatch(r"[0-9]+", item.suffix[1:])
+                or not item.is_file()
+            ):
+                continue
+            index = int(item.suffix[1:])
+            if index in numbered:
+                raise ValueError("Duplicate disk image segment: " + item.name)
+            numbered[index] = item
+        if len(numbered) <= 1:
+            return [path]
+        ordered = sorted(numbered)
+        if ordered[0] not in (0, 1):
+            raise ValueError("Incomplete raw image: first numbered segment is missing.")
+        for expected, index in enumerate(ordered, ordered[0]):
+            if expected != index:
+                raise ValueError(f"Incomplete raw image: numbered segment {expected} is missing.")
+        return [numbered[index] for index in ordered]
+    match = re.fullmatch(r"(?i)(.*)\.(e[0-9]{2}|[e-z][a-z]{2})", path.name)
     if not match or not path.is_file():
         return [path]
+    if match.group(2)[1:].isalpha():
+        # A rollover segment (EAA and following) may itself have been
+        # selected. Distinguish it from ordinary .raw/.img filenames.
+        with path.open("rb") as stream:
+            if stream.read(8) != b"EVF\x09\x0d\x0a\xff\x00":
+                return [path]
     base = match.group(1)
 
     def segment_number(extension):
@@ -210,10 +241,85 @@ class DiskCollection(Collection):
         self.source_kind = source_kind
         # Report traversal problems separately without manufacturing parsed files.
         self.disk = self.report["disk"]
+        self._captures = {}
+        self._capture_companions = {}
+        self._archive_parents = {}
 
     def prepare_output(self):
         # This new, private directory was created with the artifact staging area.
         pass
+
+    def _capture_metadata(self, entry):
+        capture = self._captures.get(entry["path"])
+        if capture:
+            entry.update(
+                (key, capture[key])
+                for key in ("size", "sha256", "collected", "modified", "created")
+            )
+
+    def open_archives(self, pending):
+        # A staging file is a copy of an already acquired artifact, not a new
+        # source. Seed its receipt before the ordinary readers (including archive
+        # expansion) can examine it. A change between copying and parsing must
+        # not silently replace the acquisition fingerprint.
+        from fireblade.core.external_archives import volume_paths
+
+        self._captures = {record["extracted"]: record for record in self.disk["artifacts"]}
+        archive_groups = {}
+        for source, entry in pending:
+            self._capture_metadata(entry)
+            if entry["path"] in self._capture_companions:
+                entry["companions"] = dict(self._capture_companions[entry["path"]])
+            volumes = volume_paths(source)
+            if volumes:
+                # The ordinary archive reader records its primary and every
+                # adjacent volume. Compare those hashes to the acquisition,
+                # not to a new snapshot taken only when decoding begins.
+                group = archive_groups.setdefault(str(volumes[0]), {})
+                for part in (*volumes, source):
+                    capture = self._captures.get(str(part))
+                    if capture:
+                        group[str(part)] = capture["sha256"]
+        for _source, entry in pending:
+            if entry["path"] in archive_groups:
+                entry["companions"] = archive_groups[entry["path"]]
+        try:
+            kept = super().open_archives(pending)
+        finally:
+            for _source, entry in pending:
+                # Secondary volumes are marked as companion rows by
+                # Collection; their receipt still describes the acquisition.
+                self._capture_metadata(entry)
+        self._archive_parents = {
+            entry["path"]: entry["container"]
+            for entry in self.report["files"]
+            if entry.get("container")
+        }
+        return kept
+
+    def _read_entry(self, source, entry):
+        try:
+            return super()._read_entry(source, entry)
+        finally:
+            # Collection timestamps describe the original evidence, not the
+            # later time at which the local staging file was opened.
+            self._capture_metadata(entry)
+
+    def _capture_origin(self, entry):
+        original = entry["path"]
+        while original not in self._captures:
+            original = self._archive_parents.get(original)
+            if original is None:
+                return None
+        origin = dict(self._captures[original])
+        if original != entry["path"]:
+            label = self.label_for(Path(original))
+            member = entry.get("label", "")
+            if member.startswith(label + "!/"):
+                # Retain the original archive's extraction receipt and use
+                # its full in-image member path for the navigation tree.
+                origin["relative"] += member[len(label) :]
+        return origin
 
     def publish_results(self, start, entry):
         if entry["status"] not in ("complete", "attention"):
@@ -222,9 +328,7 @@ class DiskCollection(Collection):
             return
         # Parser errors may coexist with successful independent outputs.
         documents = self.report["documents"][start:]
-        origin = next(
-            (item for item in self.disk["artifacts"] if item["extracted"] == entry["path"]), None
-        )
+        origin = self._capture_origin(entry)
         from fireblade.core.collection_organization import artifact_name
 
         for document in documents:
@@ -238,6 +342,8 @@ class DiskCollection(Collection):
             self.ready(copy.deepcopy(documents))
 
     def copy_artifact(self, source, partition, relative, *, original=None):
+        from fireblade.core.disk_browser import disk_entry_times
+
         check_cancel()
         parts = PurePosixPath(str(relative).replace("\\", "/")).parts
         if not parts or any(p in ("..", "/", "") or ":" in p for p in parts):
@@ -247,6 +353,7 @@ class DiskCollection(Collection):
         temporary = target.with_name(target.name + ".partial")
         digest = hashlib.sha256()
         before = source.stat()
+        times = disk_entry_times(source, before)
         copied_bytes = 0
         try:
             with source.open("rb") as reader, temporary.open("xb") as writer:
@@ -273,8 +380,7 @@ class DiskCollection(Collection):
                 sha256=digest.hexdigest(),
                 size=after.st_size,
                 collected=datetime.now(UTC).isoformat(),
-                modified=stat_time(before, "st_mtime"),
-                created=stat_time(before, "st_birthtime"),
+                **times,
             )
         )
         return target
@@ -297,17 +403,20 @@ class DiskCollection(Collection):
                 if path.is_symlink() or not path.is_file():
                     raise ValueError("Compagnon inaccessible ou lien non suivi : " + str(path))
                 companions.append(path)
-        return sorted(companions, key=lambda p: p.name.casefold())
+        return sorted(companions, key=lambda p: p.name.casefold()), bool(suffixes)
 
     def copy_artifact_group(self, source, partition, root):
         """Copy SQLite/hive companions together and reject a changing group."""
-        companions = self.companion_sources(source)
+        companions, has_companions = self.companion_sources(source)
         originals = [source] + companions
         before = [(p.stat().st_size, p.stat().st_mtime_ns) for p in originals]
         start = len(self.disk["artifacts"])
         try:
             copied = [self.copy_artifact(p, partition, p.relative_to(root)) for p in originals]
-            if [p.name for p in self.companion_sources(source)] != [p.name for p in companions]:
+            current, current_has_companions = self.companion_sources(source)
+            if current_has_companions != has_companions or [p.name for p in current] != [
+                p.name for p in companions
+            ]:
                 raise ValueError("Compagnons modifiés pendant la copie")
             for original, state, record in zip(originals, before, self.disk["artifacts"][start:]):
                 check_cancel()
@@ -321,6 +430,11 @@ class DiskCollection(Collection):
                     "sha256"
                 ]:
                     raise ValueError("Source ou compagnon modifié pendant la copie")
+            if has_companions:
+                self._capture_companions[str(copied[0])] = {
+                    record["extracted"]: record["sha256"]
+                    for record in self.disk["artifacts"][start + 1 :]
+                }
             return copied[0]
         except BaseException:
             for record in self.disk["artifacts"][start:]:
@@ -338,6 +452,8 @@ class DiskCollection(Collection):
         return [self.walk_sources(on_error)]
 
     def walk_sources(self, on_error):
+        from fireblade.core.disk_browser import is_volume_label, ntfs_artifact_stream
+
         target = None
         resources = ExitStack()
         try:
@@ -407,14 +523,39 @@ class DiskCollection(Collection):
                     for name in names:
                         check_cancel()
                         source = directory / name
-                        self.disk["visited"] += 1
-                        if self.disk["visited"] % 100 == 0:
-                            self.progress(
-                                f"Découverte : {self.disk['visited']} fichiers · {self.disk['extracted']} artefacts copiés · {source}"
-                            )
-                        if not candidate(source):
-                            continue
                         try:
+                            if directory == root and is_volume_label(source):
+                                continue
+                            self.disk["visited"] += 1
+                            if self.disk["visited"] % 100 == 0:
+                                self.progress(
+                                    f"Découverte : {self.disk['visited']} fichiers · {self.disk['extracted']} artefacts copiés · {source}"
+                                )
+                            wanted = candidate(source)
+                            named = ntfs_artifact_stream(source)
+                            if named:
+                                from dissect.target.exceptions import (
+                                    FileNotFoundError as NtfsMissing,
+                                )
+
+                                stream, stream_directory, attribute = named
+                                try:
+                                    stream.stat()
+                                except NtfsMissing:
+                                    pass
+                                else:
+                                    relative = source.relative_to(root)
+                                    original = f"{relative.as_posix()}:{attribute}"
+                                    staged = relative.parent / stream_directory / attribute
+                                    self.progress("Extraction en lecture seule : " + str(stream))
+                                    copied = self.copy_artifact(
+                                        stream, partition, staged, original=original
+                                    )
+                                    yield copied.parent, [], [copied.name]
+                            # A genuine $Secure (and some $UsnJrnl files) can
+                            # have a named stream without any unnamed $DATA.
+                            if not wanted:
+                                continue
                             if source.is_symlink() or not source.is_file():
                                 continue
                             # Do not parse a SQLite sidecar independently when
@@ -434,28 +575,6 @@ class DiskCollection(Collection):
                                         if stream.read(16) == b"SQLite format 3\0":
                                             continue
                             self.progress("Extraction en lecture seule : " + str(source))
-                            if (
-                                name.casefold() == "$usnjrnl"
-                                and getattr(getattr(root, "_fs", None), "__type__", None) == "ntfs"
-                            ):
-                                from dissect.target.exceptions import (
-                                    FileNotFoundError as NtfsMissing,
-                                )
-
-                                journal = source.with_name(source.name + ":$J")
-                                try:
-                                    journal.stat()
-                                except NtfsMissing:
-                                    pass
-                                else:
-                                    original = f"{source.relative_to(root).as_posix()}:$J"
-                                    staged = (
-                                        source.relative_to(root).parent / "$UsnJrnl-streams" / "$J"
-                                    )
-                                    copied = self.copy_artifact(
-                                        journal, partition, staged, original=original
-                                    )
-                                    yield copied.parent, [], [copied.name]
                             copied = self.copy_artifact_group(source, partition, root)
                             yield copied.parent, [], [copied.name]
                         except Exception as exc:

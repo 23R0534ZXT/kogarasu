@@ -42,6 +42,7 @@ from fireblade.core.collection import (
     atomic_json,
     legacy_evtx_receipts,
     legacy_evtx_reviews,
+    normalise_sources,
     settle_empty_runs,
 )
 from fireblade.core.engine import Case
@@ -423,21 +424,40 @@ class Library:
         summary = self._summary(data)
         summary["hide_empty_columns"] = data.get("hide_empty_columns")
         summary["analyses"] = self._analyses(data)
-        summary["collections"] = [
-            {"name": Path(entry.get("path", "")).name, "path": entry.get("path", "")}
-            for entry in data.get("collections") or []
-            if isinstance(entry, dict)
-        ]
         # What the Artifacts tree groups by: the collection an analysis came from and its family.
         folder = self.library.folder(identifier)
+        directories = [
+            Path(entry.get("path") or "")
+            for entry in data.get("collections") or []
+            if isinstance(entry, dict) and entry.get("path")
+        ]
+        directories = [path if path.is_absolute() else folder / path for path in directories]
+        # Report-only and older disk imports have durable receipts but were
+        # omitted from the catalogue. They remain discoverable without
+        # modifying the investigator's existing case merely to read it.
+        directories = list(
+            dict.fromkeys(
+                [
+                    *directories,
+                    *self._local_receipt_directories(folder),
+                ]
+            )
+        )
+        summary["collections"] = [
+            {"name": self._collection_key(folder, path) or path.name, "path": str(path)}
+            for path in directories
+        ]
+        summary["collection_count"] = len(summary["collections"])
         collection_cache = {}
         owners = {}
         for entry in summary["collections"]:
             directory = Path(entry["path"])
-            if directory.parent == folder / "collections":
-                metadata = self._collection_tree_info(directory)
-                collection_cache[directory.name] = metadata
-                owners.update(dict.fromkeys(metadata["documents"], directory.name))
+            key = self._collection_key(folder, directory)
+            if not key:
+                continue
+            metadata = self._collection_tree_info(directory, key=key)
+            collection_cache[key] = metadata
+            owners.update(dict.fromkeys(metadata["documents"], key))
         for item in summary["analyses"]:
             if (item.get("web_display") or {}).get("session_view"):
                 item["session_view"] = self._view_fields(View.from_json(json.dumps(item["view"])))
@@ -470,9 +490,9 @@ class Library:
         return summary
 
     @staticmethod
-    def _collection_tree_info(directory: Path) -> dict:
+    def _collection_tree_info(directory: Path, *, key=None) -> dict:
         """The collection folder an analysis lives under, named after its evidence."""
-        key = directory.name
+        key = key or directory.name
         name = key
         report = directory / "collection.json"
         layout = None
@@ -489,7 +509,7 @@ class Library:
                     shape = tuple(info.get("headers") or [])
                     source_name = str(info.get("label") or info.get("path") or "")
                     supporting.setdefault(shape, set()).add(source_name)
-            source = metadata.get("source")
+            source = (metadata.get("disk") or {}).get("source") or metadata.get("source")
             layout = metadata.get("organization")
             family_controls = family_layout.controls(metadata, key)
             tree_sources = family_layout.tree_sources(metadata)
@@ -718,6 +738,11 @@ class Library:
                     name = english.english_text(stem or name)
                 if name:
                     label = f"{name} — {sheet}" if sheet else name
+                    table = source.get("reader_table")
+                    if table and source.get("parser") == "SQLiteTables":
+                        label += f" — raw table {table}"
+                    elif table and source.get("reader_table_count", 0) > 1:
+                        label += f" — {table}"
                     if source.get("encoding_override"):
                         label += f" · {source['encoding_override']}"
                     return label
@@ -1685,6 +1710,23 @@ class Library:
         if progress:
             progress("Portable case · fingerprints of the analyses")
         data = self.library.read(identifier)
+        folder = self.library.folder(identifier)
+        # Earlier report-only imports also have durable case-local reports.
+        # Include those receipts in the portable manifest, not only in its
+        # extra files, without rewriting the original case on export.
+        registered = {(folder / entry["path"]).resolve() for entry in data["collections"]}
+        reports, _ = self._recorded_import_reports(folder)
+        for directory, report in reports:
+            if (
+                directory.resolve() not in registered
+                and report.get("status") not in ("running", "pending")
+                and report.get("format") == "fireblade-collection"
+                and report.get("version") == 1
+            ):
+                data["collections"].append(
+                    {"path": str(directory), "name": self._collection_key(folder, directory)}
+                )
+        self.library.validate(data)
         # DuckDB refuses a second connection to a file with another configuration, and the
         # grid keeps its own open: release them first, or reading the analyses below fails
         # with "Can't open a connection to same database file".
@@ -2581,6 +2623,18 @@ class Library:
                 yield from (run.get(key) or {}).get("members") or ()
 
     @staticmethod
+    def _generated_import_file(item: dict) -> bool:
+        # Older receipts already distinguish this derived inventory by its
+        # family and work-directory path, but did not carry an explicit flag.
+        return bool(
+            item.get("generated")
+            or (
+                item.get("family") == "Files inventory"
+                and "/results/inventory/" in str(item.get("path") or "").replace("\\", "/")
+            )
+        )
+
+    @staticmethod
     def _import_output_info(item: dict) -> dict:
         analyses = {
             output["analysis"]
@@ -2649,22 +2703,78 @@ class Library:
             "limit": limit,
         }
 
+    @staticmethod
+    def _collection_key(folder, directory):
+        """A unique, case-local key for ordinary and disk collection receipts."""
+        directory = Path(directory)
+        try:
+            relative = directory.absolute().relative_to(Path(folder).absolute())
+            if (
+                directory.is_symlink()
+                or directory.resolve().relative_to(Path(folder).resolve()) != relative
+            ):
+                return ""
+        except (OSError, ValueError):
+            return ""
+        parts = relative.parts
+        if len(parts) == 2 and parts[0] == "collections":
+            return parts[1]
+        if len(parts) == 2 and parts[0] == "Collectes":
+            return "desktop-collection-" + parts[1]
+        if len(parts) == 3 and parts[0] == "Disks" and parts[2] == "collection":
+            return "disk-" + parts[1]
+        if len(parts) == 3 and parts[0] == "Disques" and parts[2] == "collection":
+            return "desktop-disk-" + parts[1]
+        return ""
+
+    def _local_receipt_directories(self, folder):
+        """Host and Desktop's durable case-relative work directories."""
+        for directory, pattern in (
+            ("collections", "import-*"),
+            ("collections", "table-*"),
+            ("Disks", "*/collection"),
+            ("Collectes", "*"),
+            ("Disques", "*/collection"),
+        ):
+            for path in sorted((folder / directory).glob(pattern)):
+                if self._collection_key(folder, path) and (path / "collection.json").is_file():
+                    yield path
+
+    def _collection_directory(self, folder, key):
+        key = str(key)
+        if not key or Path(key).name != key or key in (".", ".."):
+            raise ServiceError("This collection is not in the case.")
+        candidates = [folder / "collections" / key]
+        if key.startswith("disk-"):
+            candidates.append(folder / "Disks" / key.removeprefix("disk-") / "collection")
+        if key.startswith("desktop-collection-"):
+            candidates.append(folder / "Collectes" / key.removeprefix("desktop-collection-"))
+        if key.startswith("desktop-disk-"):
+            candidates.append(folder / "Disques" / key.removeprefix("desktop-disk-") / "collection")
+        for directory in candidates:
+            if (
+                self._collection_key(folder, directory) == key
+                and (directory / "collection.json").is_file()
+            ):
+                return directory
+        raise ServiceError("This collection is not in the case.")
+
     def _recorded_import_reports(self, folder, selected=""):
         """Case-local receipts only, before any presentation-only repairs."""
-        base = folder / "collections"
         registered = self.library.read(folder.name).get("collections") or []
-        directories = set(base.glob("import-*"))  # resumable/unpublished collection receipts
+        directories = set(self._local_receipt_directories(folder))
         for entry in registered:
             candidate = Path(entry.get("path") or "")
             if not candidate.is_absolute():
                 candidate = folder / candidate
-            if candidate.parent == base:
+            if self._collection_key(folder, candidate):
                 directories.add(candidate)
         if selected:
-            directories.add(base / Path(selected).name)
+            with suppress(ServiceError):
+                directories.add(self._collection_directory(folder, selected))
         reports = []
         for directory in sorted(directories):
-            if directory.is_symlink() or directory.resolve().parent != base.resolve():
+            if not self._collection_key(folder, directory):
                 continue
             try:
                 payload = json.loads((directory / "collection.json").read_text(encoding="utf-8"))
@@ -2701,6 +2811,8 @@ class Library:
                             str(item.get("reason") or item.get("error") or "")
                         ),
                         "tools": list(item.get("tools") or []),
+                        **({"sheet": str(item["sheet"])} if item.get("sheet") else {}),
+                        **({"generated": True} if self._generated_import_file(item) else {}),
                         **self._import_output_info(item),
                         **legacy_reviews.get(str(item.get("path", "")), {}),
                     }
@@ -2738,7 +2850,7 @@ class Library:
             active_job, question = running.get(str(entry), (None, None))
             collections.append(
                 {
-                    "name": entry.name,
+                    "name": self._collection_key(folder, entry),
                     "status": str(data.get("status", "")),
                     "organization": data.get("organization", ""),
                     "source": str(data.get("source", "")),
@@ -2797,7 +2909,7 @@ class Library:
     CSV_DELIMITERS = (",", "\t", ";", "|")
 
     @staticmethod
-    def _decode_head(raw: bytes, encoding: str, *, truncated=False) -> str:
+    def _decode_head(raw: bytes, encoding: str, *, truncated=False, errors="replace") -> str:
         """Decode the first block the way the import will read the file.
 
         A byte-order mark is stripped: the import's reader is handed UTF-8 without
@@ -2809,10 +2921,7 @@ class Library:
             encoding = "utf-8-sig"
         import codecs
 
-        try:
-            decoder = codecs.getincrementaldecoder(encoding)(errors="replace")
-        except LookupError:
-            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        decoder = codecs.getincrementaldecoder(encoding)(errors=errors)
         return decoder.decode(raw, final=not truncated)
 
     @classmethod
@@ -2842,9 +2951,9 @@ class Library:
             else:
                 if truncated and text and not text.endswith(("\r", "\n")) and records:
                     records.pop()
-            records = [
-                record for record in records if record and any(field.strip() for field in record)
-            ]
+            # A physical blank line is not a record; an explicit delimiter or
+            # quoted empty cell is, and must be visible in the same preview.
+            records = [record for record in records if record]
             if not records:
                 continue
             width = len(records[0])
@@ -2872,50 +2981,42 @@ class Library:
             if path.suffix.lower() == ".xls":
                 import xlrd
 
+                from fireblade.core.legacy_excel import cell_text
+
                 book = xlrd.open_workbook(str(path), on_demand=True)
                 try:
                     page = book.sheet_by_name(chosen)
-                    for number in range(min(page.nrows, self.PREVIEW_ROWS + 1)):
-                        values = []
-                        for cell in page.row(number):
-                            value = cell.value
-                            if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
-                                value = ""
-                            elif cell.ctype == xlrd.XL_CELL_DATE:
-                                value = xlrd.xldate.xldate_as_datetime(
-                                    value, book.datemode
-                                ).isoformat(" ")
-                            elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
-                                value = "TRUE" if value else "FALSE"
-                            elif cell.ctype == xlrd.XL_CELL_NUMBER and value.is_integer():
-                                value = str(int(value))
-                            elif cell.ctype == xlrd.XL_CELL_ERROR:
-                                value = xlrd.error_text_from_code.get(value, "#ERROR")
-                            values.append(str(value))
-                        records.append(values)
+                    records = [
+                        [cell_text(cell, book.datemode) for cell in page.row(number)]
+                        for number in range(min(page.nrows, self.PREVIEW_ROWS + 1))
+                    ]
                 finally:
                     book.release_resources()
             else:
-                from fireblade.core.spreadsheets import cell_text, load_workbook
+                from fireblade.core.spreadsheets import actual_width, cell_text, load_workbook
 
                 workbook = load_workbook(path, read_only=True, data_only=False, keep_links=False)
                 try:
                     page = workbook[chosen]
-                    if page.max_column and page.max_column > 1024:
-                        raise ValueError("Worksheets of more than 1024 columns are not supported.")
-                    records = [
-                        [cell_text(value) for value in row]
-                        for row in islice(page.iter_rows(values_only=True), self.PREVIEW_ROWS + 1)
-                    ]
+                    width = actual_width(page, lambda: None)
+                    if width:
+                        records = [
+                            [cell_text(value) for value in row]
+                            for row in islice(
+                                page.iter_rows(max_col=width, values_only=True),
+                                self.PREVIEW_ROWS + 1,
+                            )
+                        ]
                 finally:
                     workbook.close()
-        except (OSError, ValueError, ImportError) as exc:
+        except OperationCancelled:
+            raise
+        except Exception as exc:
             raise ServiceError(f"This workbook cannot be read: {exc}") from exc
-        if not records or not any(records[0]):
-            raise ServiceError("The worksheet's first row must contain column names.")
+        importable = bool(records and any(records[0]))
         columns = [
             {"index": position, "name": str(name), "role": "column"}
-            for position, name in enumerate(records[0])
+            for position, name in enumerate(records[0] if importable else [])
         ]
         return {
             "kind": "table",
@@ -2925,14 +3026,22 @@ class Library:
             "readers": ["native"],
             "profile": None,
             "columns": columns,
-            "rows": records[1:],
+            "rows": records[1:] if importable else [],
+            "importable": importable,
             "sheet": chosen,
             "sheets": names,
             "delimiter": ",",
             "encoding": "utf-8",
             "note": (
-                f"Sheet {chosen!r} of a workbook: formulas are read as text, "
-                "and the styles and macros are not imported."
+                (
+                    f"Sheet {chosen!r} of a legacy workbook: stored formula results are read; "
+                    "formulas are not evaluated, and styles and macros are not imported."
+                    if path.suffix.casefold() == ".xls"
+                    else f"Sheet {chosen!r} of a workbook: formulas are read as text, "
+                    "and the styles and macros are not imported."
+                )
+                if importable
+                else "The selected worksheet has no readable column header. Choose another sheet."
             ),
         }
 
@@ -2953,11 +3062,20 @@ class Library:
         is the one `profile_view` would apply, so the preview cannot drift from the
         import. Nothing is copied, hashed or written here.
         """
+        from fireblade.core import generic_files, textreader
         from fireblade.core.archives import archive_kind, named_archive_kind
         from fireblade.core.collection import identify
         from fireblade.core.external_archives import KINDS, available
 
-        path = Path(source).resolve()
+        def fallback_readers(item):
+            kind = generic_files.classify(item)
+            return ["Inventory"] if kind in ("pe", "binary") else ["Files"]
+
+        if delimiter and delimiter not in self.CSV_DELIMITERS:
+            raise ServiceError("Choose a supported CSV delimiter.")
+        if encoding and encoding not in self.CSV_ENCODINGS:
+            raise ServiceError("Choose a supported source encoding.")
+        path = Path(source).expanduser().resolve()
         if not path.exists():
             raise ServiceError("The file to preview does not exist.")
         if path.is_dir():
@@ -2981,6 +3099,8 @@ class Library:
                 kind = archive_kind(item)
                 if kind and kind != named_archive_kind(item):
                     tools = []
+                elif not kind and not tools:
+                    tools = fallback_readers(item)
                 entries.append(
                     {
                         "name": str(item.relative_to(path)),
@@ -3004,7 +3124,8 @@ class Library:
         size = path.stat().st_size
         if not size:
             raise ServiceError("This file is empty; there is no data to import.")
-        if path.suffix.lower() in self.EXCEL_SUFFIXES:
+        kind = archive_kind(path)
+        if path.suffix.lower() in self.EXCEL_SUFFIXES and not kind:
             # A workbook has no reader among the collectors: it is a table, and the
             # question the desktop asks is which sheet to read.
             return self._preview_workbook(path, size, sheet)
@@ -3022,7 +3143,6 @@ class Library:
             "columns": [],
             "rows": [],
         }
-        kind = archive_kind(path)
         if kind:
             note = (
                 f"Recognised archive/encryption format: {kind}. No reader is available; the original evidence will be retained and the unread archive reported."
@@ -3036,8 +3156,6 @@ class Library:
                 note=note,
             )
             return preview
-        from fireblade.core import generic_files, textreader
-
         if (
             not tools
             and path.suffix.casefold() in textreader.STRUCTURED_SUFFIXES
@@ -3070,8 +3188,15 @@ class Library:
             )
             return preview
         if not tools:
-            preview["note"] = (
-                "No reader recognises this file: it would be recorded as not imported, with its reason."
+            readers = fallback_readers(path)
+            preview.update(
+                kind="inventory" if readers == ["Inventory"] else "artifact",
+                readers=readers,
+                note=(
+                    "The file will be listed in the inventory with its measured size and fingerprint."
+                    if readers == ["Inventory"]
+                    else "The general file reader reads this format on import and writes its own columns."
+                ),
             )
             return preview
         if tools != ["native"]:
@@ -3090,7 +3215,17 @@ class Library:
         with path.open("rb") as stream:
             raw = stream.read(self.PREVIEW_BYTES)
         truncated = size > len(raw)
-        text = self._decode_head(raw, chosen, truncated=truncated)
+        try:
+            text = self._decode_head(raw, chosen, truncated=truncated, errors="strict")
+            encoding_readable = True
+        except UnicodeError:
+            encoding_readable = False
+            # Show the sample so the analyst can pick the correct encoding,
+            # but never present replacement text as an importable reading.
+            try:
+                text = self._decode_head(raw, chosen, truncated=truncated)
+            except UnicodeError:
+                text = raw.decode("utf-8", errors="replace")
         lines = text.splitlines(keepends=True)
         skip = 0
         try:
@@ -3102,6 +3237,7 @@ class Library:
         if not records:
             preview["kind"] = "table"
             preview["note"] = "The file carries no readable header."
+            preview["importable"] = False
             return preview
         headers = [str(name).strip() for name in records[0]]
         rows = [
@@ -3166,14 +3302,18 @@ class Library:
         preview["delimiter"] = {"\t": "tab", ",": "comma", ";": "semicolon", "|": "pipe"}[delimiter]
         preview["encoding"] = chosen
         preview["encoding_detected"] = detected
-        if "\ufffd" in text and chosen.lower().replace("-", "").startswith("utf8"):
+        preview["importable"] = encoding_readable
+        if not encoding_readable:
             # An unmarked file is read as UTF-8 and is never guessed at: the analyst says so. The
             # preview says what the import will do, rather than showing damaged letters in silence.
-            preview["note"] = (
-                (preview.get("note") or "")
-                + " Some bytes are not valid UTF-8 (shown as �): an import under this encoding "
+            diagnostic = (
+                "Some bytes are not valid UTF-8 (shown as �): an import under this encoding "
                 "is refused. Choose Windows-1252 or Latin-1 in the CSV options."
-            ).strip()
+                if chosen in (None, "utf-8", "utf-8-sig", "auto")
+                else "The sample contains bytes that cannot be decoded using this encoding: "
+                "an import under this encoding is refused. Choose the source encoding."
+            )
+            preview["note"] = ((preview.get("note") or "") + " " + diagnostic).strip()
         preview["columns"] = columns
         preview["rows"] = rows
         preview["mapping"] = mapping
@@ -5734,6 +5874,8 @@ class Library:
             earlier_closed = [item for item in earlier_closed if keep(item)]
             removed = len(earlier) + len(earlier_closed) != original_count
         if not incoming:
+            if collections is not None:
+                self.library.record_collections(identifier, collections, data["revision"])
             return len(earlier), 0
         # A collection's session names every document it ever produced, so a second
         # run of the same collection would add the same analyses again. The path is
@@ -5745,6 +5887,8 @@ class Library:
             if str(Path(str(item.path))) not in known
         ]
         if not fresh and not removed:
+            if collections is not None:
+                self.library.record_collections(identifier, collections, data["revision"])
             return len(earlier), 0
         combined = list(earlier) + [item for _position, item in fresh]
         new_active = next(
@@ -5882,7 +6026,7 @@ class Library:
         entries = [
             entry
             for entry, receipt in self._recorded_import_reports(folder)[0]
-            if receipt.get("kind") != "worksheet"
+            if receipt.get("kind") != "worksheet" and not receipt.get("disk")
         ]
         if progress:
             progress("Preparing layout · large cases may take several minutes", percent=None)
@@ -5989,7 +6133,7 @@ class Library:
         collection = item["collection"]["key"]
         if not collection:
             raise ServiceError("The collection manifest is unavailable.")
-        folder = self.library.folder(identifier) / "collections" / collection
+        folder = self._collection_directory(self.library.folder(identifier), collection)
         report = json.loads((folder / "collection.json").read_text(encoding="utf-8"))
         document = next(
             (doc for doc in report["documents"] if doc["path"] == item["recorded_path"]), None
@@ -6115,6 +6259,18 @@ class Library:
         return {"collections": 1, "grids": len(after), "rows": rows, "first_path": after[0]["path"]}
 
     EXCEL_SUFFIXES = (".xlsx", ".xlsm", ".xls")
+
+    @classmethod
+    def _is_workbook(cls, source) -> bool:
+        from fireblade.core.archives import archive_kind
+
+        path = Path(source).expanduser()
+        return (
+            path.is_file()
+            and path.suffix.casefold() in cls.EXCEL_SUFFIXES
+            and archive_kind(path) is None
+        )
+
     WORKBOOK_PHASES = {
         "opening": "Opening the workbook…",
         "reading": "Reading the worksheet…",
@@ -6139,7 +6295,9 @@ class Library:
             else:
                 from fireblade.core.spreadsheets import sheet_names
             names = [str(name) for name in sheet_names(path)]
-        except (OSError, ValueError, ImportError) as exc:
+        except OperationCancelled:
+            raise
+        except Exception as exc:
             raise ServiceError(f"This workbook cannot be read: {exc}") from exc
         if not names:
             raise ServiceError("This workbook has no sheet.")
@@ -6391,22 +6549,26 @@ class Library:
     @staticmethod
     def _estimate_image(path):
         from fireblade.core.disk import image_segments
+        from fireblade.core.disk_browser import (
+            VIRTUAL_DISK_EXTENSIONS,
+            open_ewf_disk,
+            open_file_disk,
+        )
 
         size = sum(segment.stat().st_size for segment in image_segments(path))
-        if path.suffix.casefold() != ".e01":
+        suffix = path.suffix.casefold()
+        if suffix != ".e01" and suffix not in VIRTUAL_DISK_EXTENSIONS:
             return size, "image-segments"
         from dissect.evidence.exception import EWFError
         from dissect.target.exceptions import Error as DiskError
 
-        from fireblade.core.disk_browser import open_ewf_disk
-
         try:
-            with open_ewf_disk(path) as disk:
+            with open_ewf_disk(path) if suffix == ".e01" else open_file_disk(path) as disk:
                 return int(disk.size), "image-logical"
         except (OSError, ValueError, DiskError, EWFError, AttributeError):
             return size, "image-segments"
 
-    def check_room(self, identifier: str, source: str | Path) -> dict:
+    def check_room(self, identifier: str, source: str | Path | list) -> dict:
         """Refuse an import that cannot fit, before it writes anything.
 
         The case folder is where the analyses go: its free space is compared with the size of
@@ -6414,10 +6576,12 @@ class Library:
         level it starts, and says in its log that it may stop for lack of room.
         """
         folder = self.library.folder(identifier)
-        source = Path(str(source)).expanduser()
-        if not source.exists():
+        paths = normalise_sources(source)
+        paths = [path.expanduser() for path in paths]
+        if not all(path.exists() for path in paths):
             return {"free": None, "size": 0, "files": 0, "status": "unknown"}
-        size, files = self._source_bytes(source)
+        sizes = [self._source_bytes(path) for path in paths]
+        size, files = sum(value[0] for value in sizes), sum(value[1] for value in sizes)
         try:
             free = shutil.disk_usage(folder).free
         except OSError:
@@ -6452,7 +6616,7 @@ class Library:
     def import_source(
         self,
         identifier: str,
-        source: str | Path,
+        source: str | Path | list,
         tools_root: str | Path | None = None,
         organization: str = "files",
         progress=None,
@@ -6471,10 +6635,13 @@ class Library:
         desktop edition unchanged.
         """
         folder = self.library.folder(identifier)
-        source = Path(source).resolve()
-        if not source.exists():
-            raise ServiceError("The source to import is missing.")
-        if parsing_threads is not None and not source.is_dir():
+        if delimiter and delimiter not in self.CSV_DELIMITERS:
+            raise ServiceError("Choose a supported CSV delimiter.")
+        if encoding and encoding not in self.CSV_ENCODINGS:
+            raise ServiceError("Choose a supported source encoding.")
+        paths = self._selected_sources(source)
+        source = paths[0] if len(paths) == 1 else paths
+        if parsing_threads is not None and not any(path.is_dir() for path in paths):
             raise ServiceError("An import thread override is available for folders only.")
         settings = self._import_settings(parsing_threads)
         checkpointed = output is not None
@@ -6535,10 +6702,14 @@ class Library:
             collections.append(
                 {
                     "path": str(output),
-                    "name": output.name,
+                    "name": self._collection_key(self.library.folder(identifier), output)
+                    or output.name,
                     "imported": datetime.now(UTC).isoformat(),
                 }
             )
+        if not (output / "collection.fireblade-session").is_file():
+            self.library.record_collections(identifier, collections, data["revision"])
+            return int(data.get("analysis_count") or 0), 0
         return self._merge_session(
             identifier,
             output / "collection.fireblade-session",
@@ -6583,10 +6754,17 @@ class Library:
             )
         ]
         failed_files = len(failed_entries)
+        failed_ids = {id(item) for item in failed_entries}
+        warning_files = sum(
+            id(item) not in failed_ids
+            and any(run.get("status") == "complete_with_warnings" for run in item.get("runs") or [])
+            for item in files
+        )
         incomplete_members = sum(1 for item in files for _ in unread_members(item))
         status = report.get("status", "complete")
         if status == "complete" and (
             incomplete_members
+            or warning_files
             or any(
                 item.get("kind") == "archive" or "CatScale" in (item.get("tools") or ())
                 for item in failed_entries
@@ -6595,6 +6773,7 @@ class Library:
             status = "complete_with_warnings"
         issue_counts = {
             "failed_files": failed_files,
+            "warning_files": warning_files,
             "incomplete_members": incomplete_members,
         }
         if not session.is_file():
@@ -6603,6 +6782,9 @@ class Library:
                     f"Import failed: {reason}. Nothing was imported: no analysis had been "
                     "written yet."
                 ) from failure
+            # A completed or stopped report is part of the case even when
+            # the selected evidence yielded no tabular records.
+            self._publish_import(identifier, output)
             unreadable = sum(1 for item in files if item.get("status") in ("attention", "error"))
             if report.get("status") == "cancelled":
                 message = "Import stopped before anything was written."
@@ -6665,19 +6847,36 @@ class Library:
                 recorded = json.loads((output / "collection.json").read_text(encoding="utf-8"))
                 recorded.pop("host_publication", None)
                 atomic_json(output / "collection.json", recorded)
+
+        def has_analysis(item):
+            return any(
+                output.get("analysis")
+                for run in item.get("runs") or []
+                for output in run.get("outputs") or []
+            )
+
+        inventory_indexed = any(
+            self._generated_import_file(item) and has_analysis(item) for item in files
+        )
+        read_files = sum(
+            not self._generated_import_file(item)
+            and (
+                has_analysis(item)
+                or (
+                    inventory_indexed
+                    and item.get("kind") == "inventory"
+                    and item.get("status") == "complete"
+                    and bool(item.get("sha256"))
+                )
+            )
+            for item in files
+        )
         result = {
             "status": status,
             "analyses": added,
             "first_analysis": first,
             "files": len(files),
-            "read_files": sum(
-                any(
-                    output.get("analysis")
-                    for run in item.get("runs") or []
-                    for output in run.get("outputs") or []
-                )
-                for item in files
-            ),
+            "read_files": read_files,
             "collection": str(output),
             **issue_counts,
         }
@@ -6689,14 +6888,18 @@ class Library:
                 "stop are in the case; the rest was not imported."
             )
         elif status == "complete_with_warnings":
-            issues = []
+            unread = []
             if failed_files:
-                issues.append(f"{failed_files} file(s)")
+                unread.append(f"{failed_files} file(s)")
             if incomplete_members:
-                issues.append(f"{incomplete_members} archive member(s)")
+                unread.append(f"{incomplete_members} archive member(s)")
+            issues = [f"{' and '.join(unread)} could not be read."] if unread else []
+            if warning_files:
+                issues.append(
+                    f"{warning_files} file(s) were read with warnings or incomplete results."
+                )
             result["message"] = (
-                f"Import finished with warnings: {' and '.join(issues)} could not be read. "
-                "See Imports for details."
+                "Import finished with warnings: " + " ".join(issues) + " See Imports for details."
             )
         return result
 
@@ -6920,7 +7123,7 @@ class Library:
             "derived": len(definitions),
         }
 
-    RETRY_READERS = ("text", "html", "csv", "pdf")
+    RETRY_READERS = ("text", "html", "csv", "pdf", "sqlite")
 
     def unread_files(self, identifier: str) -> dict:
         """Every collected file whose read did not complete, with what the tools said."""
@@ -6936,17 +7139,21 @@ class Library:
                     continue
                 status = item.get("status")
                 generic = list(item.get("tools") or []) in (["Files"], ["Inventory"])
-                if status in ("complete", "companion") and not generic:
+                mapped = item.get("reader_scope") == "mapped-sqlite" and not any(
+                    run.get("tool") == "SQLiteTables" and run.get("status") == "complete"
+                    for run in item.get("runs") or []
+                )
+                if status in ("complete", "companion") and not (generic or mapped):
                     continue
                 # A file only the generic reader read (as text lines, JSON or an inventory line)
                 # stays on the list: a reader the analyst names may read it better (a CSV with a
                 # txt extension, a page, a PDF).
                 entries.append(
                     {
-                        "collection": report.name,
+                        "collection": self._collection_key(folder, report),
                         "path": str(item.get("path") or ""),
                         "status": "generic"
-                        if generic and status == "complete"
+                        if (generic or mapped) and status == "complete"
                         else (status or "unknown"),
                         "reason": _english(item.get("reason") or item.get("error") or ""),
                         "tools": list(item.get("tools") or []),
@@ -6956,7 +7163,7 @@ class Library:
         return {"files": entries, "count": len(entries), "readers": list(self.RETRY_READERS)}
 
     def _collection_report(self, folder: Path, collection_name: str) -> tuple[Path, dict]:
-        report = folder / "collections" / Path(str(collection_name)).name
+        report = self._collection_directory(folder, collection_name)
         file = report / "collection.json"
         if not file.is_file():
             raise ServiceError("This collection is not in the case.")
@@ -6986,7 +7193,8 @@ class Library:
         entries = []
         reports, receipts = self._recorded_import_reports(folder, collection)
         for report, payload in reports:
-            if collection and report.name != Path(collection).name:
+            key = self._collection_key(folder, report)
+            if collection and key != collection:
                 continue
             legacy_reviews = legacy_evtx_reviews(payload, receipts)
             settle_empty_runs(payload)
@@ -6995,7 +7203,7 @@ class Library:
                     continue
                 entries.append(
                     {
-                        "collection": report.name,
+                        "collection": key,
                         "path": str(item.get("path") or ""),
                         "name": item.get("label") or Path(str(item.get("path") or "")).name,
                         "status": item.get("status") or "unknown",
@@ -7005,6 +7213,8 @@ class Library:
                         "reason": _english(item.get("reason") or item.get("error") or ""),
                         "tools": item.get("tools") or [],
                         "sha256": item.get("sha256") or "",
+                        **({"sheet": str(item["sheet"])} if item.get("sheet") else {}),
+                        **({"generated": True} if self._generated_import_file(item) else {}),
                         "ignored": bool(item.get("ignored")),
                         **self._import_output_info(item),
                         **legacy_reviews.get(str(item.get("path", "")), {}),
@@ -7099,10 +7309,12 @@ class Library:
         self._require_idle_case(identifier, imports_only=True)
         if reader not in self.RETRY_READERS:
             raise ServiceError(f"Unknown reader: {reader}")
-        if encoding is not None and (encoding not in self.RETRY_ENCODINGS or reader == "pdf"):
+        if encoding is not None and (
+            encoding not in self.RETRY_ENCODINGS or reader in ("pdf", "sqlite")
+        ):
             raise ServiceError("Choose a supported text encoding and reader.")
         folder = self.library.folder(identifier)
-        report = folder / "collections" / Path(str(collection_name)).name
+        report = self._collection_directory(folder, collection_name)
         if not (report / "collection.json").is_file():
             raise ServiceError("This collection is not in the case.")
         source = Path(str(path))
@@ -7134,7 +7346,7 @@ class Library:
         first = None
         merged = 0
         try:
-            first, merged = self._merge_session(identifier, report / "collection.fireblade-session")
+            first, merged = self._publish_import(identifier, report)
         except (ServiceError, OSError, ValueError):
             merged = 0
         return {
@@ -7148,6 +7360,16 @@ class Library:
             "first_analysis": first if merged else None,
         }
 
+    @staticmethod
+    def _selected_sources(source) -> list[Path]:
+        items = source if isinstance(source, list) else [source]
+        if not items or any(not isinstance(item, (str, os.PathLike)) for item in items):
+            raise ServiceError("Select at least one file or folder.")
+        paths = [Path(item).expanduser().resolve() for item in items]
+        if not all(path.is_file() or path.is_dir() for path in paths):
+            raise ServiceError("A selected file or folder is missing.")
+        return normalise_sources(paths)
+
     def _stage(self, identifier: str, sources: list) -> Path:
         """One folder holding the files chosen together, so they are read as one collection.
 
@@ -7158,33 +7380,24 @@ class Library:
         """
         folder = self.library.folder(identifier)
         root = (folder / "evidence").resolve()
+        paths = self._selected_sources(sources)
+        if any(not path.is_file() or root not in path.parents for path in paths):
+            raise ServiceError("A file of the selection is not in this case.")
         stage = root / ("selection-" + uuid.uuid4().hex[:8])
         stage.mkdir(parents=True)
-        from fireblade.core.archives import archive_kind
-
-        for item in sources:
-            path = Path(str(item)).resolve()
-            if not path.is_file() or root not in path.parents:
-                raise ServiceError("A file of the selection is not in this case.")
-            target = stage / path.name
-            number = 1
-            if target.exists() and archive_kind(path):
-                # Keep the submitted archive name and its compound suffix,
-                # especially the CatScale host/date naming convention.
-                location = stage / f"archive-{number:04d}"
-                while location.exists():
-                    number += 1
-                    location = stage / f"archive-{number:04d}"
-                location.mkdir()
-                target = location / path.name
-            else:
-                while target.exists():
-                    number += 1
-                    target = stage / f"{path.stem} ({number}){path.suffix}"
-            try:
-                os.link(path, target)
-            except OSError:
-                shutil.copy2(path, target)
+        # Preserve every original folder, even without basename collisions.
+        # Native readers rely on both the directory context and adjacent companions.
+        try:
+            for path in paths:
+                target = stage / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link(path, target)
+                except OSError:
+                    shutil.copy2(path, target)
+        except BaseException:
+            shutil.rmtree(stage, ignore_errors=True)
+            raise
         return stage
 
     def resume_import_job(self, identifier: str, name: str) -> dict:
@@ -7276,15 +7489,30 @@ class Library:
         """Run an import in the background, so the window stays usable and the run
         can be stopped: a collection of a few hundred files takes minutes."""
         self._require_live_case(identifier)
+        if resume_output is None:
+            paths = self._selected_sources(source)
+        else:
+            paths = [Path(source)]
         if parsing_threads is not None:
-            if isinstance(source, list) or not Path(source).is_dir():
+            if not any(path.is_dir() for path in paths):
                 raise ServiceError("An import thread override is available for folders only.")
             self._import_settings(parsing_threads)
-        if isinstance(source, list):
-            source = source[0] if len(source) == 1 else self._stage(identifier, source)
+        if resume_output is None:
+            root = (self.library.folder(identifier) / "evidence").resolve()
+            if len(paths) == 1:
+                source = paths[0]
+            elif all(path.is_file() and root in path.parents for path in paths):
+                source = self._stage(identifier, paths)
+            else:
+                # A local selection is already a collection of source paths.
+                # Never copy or hard-link external evidence into a case merely
+                # to combine its rows.
+                source = paths
         room = self.check_room(identifier, source) if resume_output is None else {}
         job_id = uuid.uuid4().hex
-        workbook = resume_output is None and Path(source).suffix.lower() in self.EXCEL_SUFFIXES
+        workbook = (
+            resume_output is None and not isinstance(source, list) and self._is_workbook(source)
+        )
         output = resume_output or self.library.folder(identifier) / "collections" / (
             "import-" + job_id
         )
@@ -7492,7 +7720,7 @@ class Library:
         if image_id:
             if kind != "image":
                 raise ServiceError("A registered image requires the disk image source type.")
-            registered = get_image(folder, image_id)
+            registered = get_image(folder, image_id, recovery_key=recovery_key)
             source = registered["source"]
         if kind not in self.DISK_KINDS:
             raise ServiceError(f"Unknown disk source: {kind}")
@@ -7571,14 +7799,19 @@ class Library:
                     with self._lock:
                         job["collection"] = collection
                     collection.parse()
-                    if snapshot:
-                        verify_image(snapshot)
-                    _first, merged = self._merge_session(
-                        identifier, workspace / "collection" / "collection.fireblade-session"
-                    )
+                # Collection.parse records and retains a stopped partial
+                # session instead of necessarily raising OperationCancelled.
+                # Publish only the verified closed analyses, outside the
+                # cancelled reader context, and never report that as success.
+                with self._lock:
+                    cancelled = collection.report.get("status") == "cancelled" or cancel.is_set()
+                    job["committing"] = True
+                if snapshot:
+                    verify_image(snapshot)
+                _first, merged = self._publish_import(identifier, workspace / "collection")
                 disk = collection.report.get("disk") or {}
                 image = public_image(registered) if registered else None
-                if can_register and not registered:
+                if can_register and not registered and not cancelled:
                     try:
                         image = self._publish_disk_image(
                             identifier, snapshot, recovery_key=recovery_key
@@ -7593,14 +7826,19 @@ class Library:
                     errors.append(f"{location}: {_english_disk_message(item['reason'])}")
                 with self._lock:
                     job["result"] = {
+                        "status": "cancelled" if cancelled else "complete",
                         "disk": {**disk, "errors": errors},
                         "analyses_added": merged,
                         "workspace": str(workspace),
                     }
                     if image is not None:
                         job["result"]["image"] = image
-                    job["status"] = "complete"
-                    job["message"] = "Disk analysis complete."
+                    job["status"] = "cancelled" if cancelled else "complete"
+                    job["message"] = (
+                        "Disk analysis stopped: what was extracted stays in the case."
+                        if cancelled
+                        else "Disk analysis complete."
+                    )
             except OperationCancelled:
                 with self._lock:
                     job["status"] = "cancelled"

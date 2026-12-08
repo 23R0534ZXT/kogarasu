@@ -111,9 +111,10 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
     """Write the sent file into the case's evidence folder under a free name.
 
     Overwriting an existing evidence file would change the bytes an earlier import
-    recorded a hash for, so a second upload of the same name becomes `name-2.ext`.
-    An archive with a repeated name gets its own evidence folder so its receipt preserves
-    the submitted name. The collection detects repeated content by hash.
+    recorded a hash for. Ordinary CSV/TSV exports retain their numbered-name
+    convention; other evidence keeps its submitted basename in a separate folder.
+    A forensic reader may depend on that basename (ActivitiesCache.db, SYSTEM,
+    a log channel or an archive volume). The collection detects repeated content by hash.
 
     With a ``relative`` path — a folder sent from the browser — the tree is kept, because
     a collection is a tree: the readers look for `C/Windows/System32/...`, not for a pile
@@ -141,7 +142,7 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
                 status_code=409, detail="This collected file already exists."
             ) from exc
     else:
-        from fireblade.core.archives import named_archive_kind
+        from fireblade.core import catscale
 
         name = PureWindowsPath(file.filename or "evidence").name
         if not name or name in (".", ".."):
@@ -153,8 +154,10 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
                 stream = target.open("xb")
                 break
             except FileExistsError:
-                if named_archive_kind(original):
-                    # Keep both the submitted archive name and multi-part suffix for the reader.
+                if original.suffix.casefold() not in (".csv", ".tsv") or catscale.recognized(
+                    original
+                ):
+                    # Keep the original name for forensic reader/companion selection.
                     location = Path(tempfile.mkdtemp(dir=evidence, prefix="upload-"))
                     target = location / name
                     stream = target.open("xb")
@@ -418,7 +421,7 @@ def create_app(
         try:
             # A workbook is a table, not an artefact: the desktop asks which sheet
             # and reads it directly, and so does this route.
-            if Path(str(source)).suffix.lower() in library.EXCEL_SUFFIXES:
+            if isinstance(source, str) and library._is_workbook(source):
                 return library.import_table(
                     identifier,
                     str(source),
@@ -546,7 +549,7 @@ def create_app(
             with library.case_activity(identifier):
                 folder = library.library.folder(identifier)
                 target = _store_upload(folder, file)
-                if target.suffix.lower() in library.EXCEL_SUFFIXES:
+                if library._is_workbook(target):
                     return library.import_table(identifier, target, sheet=sheet)
                 return library.import_source(
                     identifier,

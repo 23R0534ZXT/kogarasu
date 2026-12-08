@@ -267,7 +267,14 @@ class Case:
             for separator in (",", ";", "\t", "|"):
                 incoming.seek(0)
                 try:
-                    header = next(csv.reader(incoming, delimiter=separator, strict=True), [])
+                    header = next(
+                        (
+                            row
+                            for row in csv.reader(incoming, delimiter=separator, strict=True)
+                            if row
+                        ),
+                        [],
+                    )
                 except csv.Error as exc:
                     raise ValueError(
                         "Détection CSV ambiguë. Choisissez le séparateur dans Options du CSV."
@@ -276,6 +283,83 @@ class Case:
                     raise ValueError(
                         "La détection automatique n’a pas trouvé de séparateur cohérent. Choisissez le séparateur dans Options du CSV."
                     )
+
+    def _csv_separator(self, path, skiprows):
+        """Use the native reader's dialect for validation and any bounded queries."""
+        return self.db.execute(
+            "SELECT Delimiter FROM sniff_csv(?, header=true, skip=?, comment='', "
+            "quote='\"', escape='\"', sample_size=20480, strict_mode=true, "
+            "ignore_errors=false, null_padding=false, all_varchar=true)",
+            [str(path), skiprows],
+        ).fetchone()[0]
+
+    def _fallback_csv_separator(self, path, skiprows):
+        """If native sniffing itself exhausts memory, use complete header records."""
+        with path.open(encoding="utf-8-sig", newline="") as incoming:
+            for _ in range(skiprows):
+                incoming.readline()
+            sample = incoming.read(65536)
+        try:
+            return csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+        except csv.Error:
+            candidates = []
+            for delimiter in (",", ";", "\t", "|"):
+                self.check_cancelled()
+                with path.open(encoding="utf-8-sig", newline="") as incoming:
+                    try:
+                        header = next(
+                            (
+                                record
+                                for record in csv.reader(incoming, delimiter=delimiter, strict=True)
+                                if record
+                            ),
+                            [],
+                        )
+                    except csv.Error:
+                        continue
+                    if len(header) > 1:
+                        candidates.append(delimiter)
+            if len(candidates) > 1:
+                raise ValueError(
+                    "Détection CSV ambiguë. Choisissez le séparateur dans Options du CSV."
+                ) from None
+            return candidates[0] if candidates else ","
+
+    def _validate_csv_records(self, path, separator, progress):
+        """Check complete quoted records and detect physically empty data records."""
+        csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024 * 1024))
+        blank = seen_header = False
+        with path.open(encoding="utf-8-sig", newline="") as quoted:
+            reader = csv.reader(quoted, delimiter=separator, strict=True)
+            try:
+                for position, record in enumerate(reader):
+                    if record:
+                        seen_header = True
+                    elif seen_header:
+                        blank = True
+                    if position % 1024 == 0:
+                        self.check_cancelled()
+                    if position and position % 100000 == 0:
+                        progress(f"Validating CSV · {position:,} records checked…")
+            except csv.Error as exc:
+                raise ValueError(
+                    f"CSV quoting is invalid near line {reader.line_num}: {exc}"
+                ) from exc
+        return blank
+
+    def _rollback_import(self):
+        """A failed checkpointed import must not leave committed partial events."""
+        with self.finalizing_transaction():
+            try:
+                self.db.execute("ROLLBACK")
+            except duckdb.TransactionException:
+                # BEGIN may itself have failed; preserve the original error.
+                pass
+            if self.streaming_chunks:
+                # Only the new import owns this table. Existing analyses were
+                # refused before BEGIN, and source evidence is never changed.
+                self.db.execute("DROP TABLE IF EXISTS events")
+                self.streaming_chunks = 0
 
     def import_csv(
         self, source, delimiter=None, encoding="utf-8", progress=lambda _: None, provenance=None
@@ -348,6 +432,8 @@ class Case:
             )
             if delimiter:
                 options["delimiter"] = delimiter
+            self.streaming_chunks = 0
+            self.single_pass_used = False
             try:
                 self.check_cancelled()
                 self.db.execute("BEGIN")
@@ -373,34 +459,11 @@ class Case:
                     self.check_cancelled()
                     if on_sheet_progress:
                         on_sheet_progress("indexing")
-                    if has_quotes:
-                        # The native reader can silently drop an unterminated final
-                        # quoted record beyond its sample. Validate quoting before
-                        # accepting its count as the complete evidence.
-                        separator = delimiter
-                        if not separator:
-                            with input_path.open(encoding="utf-8-sig", newline="") as sample:
-                                try:
-                                    separator = (
-                                        csv.Sniffer()
-                                        .sniff(sample.read(65536), delimiters=",;\t|")
-                                        .delimiter
-                                    )
-                                except csv.Error:
-                                    separator = ","
-                        csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024 * 1024))
-                        with input_path.open(encoding="utf-8-sig", newline="") as quoted:
-                            reader = csv.reader(quoted, delimiter=separator, strict=True)
-                            try:
-                                for position, _record in enumerate(reader):
-                                    if position % 1024 == 0:
-                                        self.check_cancelled()
-                                    if position and position % 100000 == 0:
-                                        progress(f"Validating CSV · {position:,} records checked…")
-                            except csv.Error as exc:
-                                raise ValueError(
-                                    f"CSV quoting is invalid near line {reader.line_num}: {exc}"
-                                ) from exc
+                    options["skiprows"] = csv_chunks.leading_blank_records(
+                        input_path, self.check_cancelled
+                    )
+                    separator = delimiter
+                    blank_records = clean_single_column = False
                     headers = None
                     relation = None
                     # Declared before the read: the memory fallback below runs even
@@ -416,12 +479,34 @@ class Case:
                     extra_names = [name for name, _value in provenance_columns]
                     extras = []
                     try:
+                        if has_quotes:
+                            # The native reader can silently drop an unterminated final
+                            # quoted record beyond its sample. Validate complete records
+                            # using its actual dialect, not a possibly cut Python sample.
+                            if not separator:
+                                separator = self._csv_separator(input_path, options["skiprows"])
+                                options["delimiter"] = separator
+                            blank_records = self._validate_csv_records(
+                                input_path, separator, progress
+                            )
                         relation = self.db.read_csv(str(input_path), **options)
                         headers = relation.columns
                         if not headers:
                             raise ValueError("Aucune colonne dans le CSV")
                         if delimiter is None and len(headers) == 1:
                             self.validate_single_column_header(input_path)
+                        if len(headers) == 1:
+                            if not separator:
+                                separator = self._csv_separator(input_path, options["skiprows"])
+                                options["delimiter"] = separator
+                            if not has_quotes:
+                                blank_records = self._validate_csv_records(
+                                    input_path, separator, progress
+                                )
+                            # DuckDB interprets a physically empty line as NULL in
+                            # a one-column table. Our other ingestion paths skip it,
+                            # keeping only real fields (including quoted empties).
+                            clean_single_column = blank_records
                         projections = [
                             f'"{h.replace(chr(34), chr(34) * 2)}" AS "c{i}"'
                             for i, h in enumerate(headers)
@@ -445,9 +530,7 @@ class Case:
                         # keeps uncommitted rows out of the checkpoint, so a 100 GB
                         # export dies whatever the memory. A huge file is committed
                         # chunk by chunk instead, which returns the memory as it goes.
-                        self.streaming_chunks = 0
-                        self.single_pass_used = False
-                        if size <= chunk_bytes:
+                        if size <= chunk_bytes and not clean_single_column:
                             relation.project(
                                 'row_number() OVER () AS "__row_id", '
                                 + ", ".join(projections + extras)
@@ -456,18 +539,13 @@ class Case:
                             # Release the original reader's sample buffers before the
                             # bounded queries. Explicit IDs preserve source order.
                             del relation
-                            separator = (
-                                delimiter
-                                or self.db.execute(
-                                    "SELECT Delimiter FROM sniff_csv(?, header=true, skip=0, comment='', "
-                                    "quote='\"', escape='\"', sample_size=20480)",
-                                    [str(input_path)],
-                                ).fetchone()[0]
-                            )
+                            if not separator:
+                                separator = self._csv_separator(input_path, options["skiprows"])
+                                options["delimiter"] = separator
                             # One pass over the file is three times faster than one import
                             # per temporary chunk; a file past the transaction threshold
                             # keeps the chunked path, which is what keeps memory flat.
-                            if not self._import_single_pass(
+                            if clean_single_column or not self._import_single_pass(
                                 input_path, headers, options, size, progress, extras
                             ):
                                 self._import_chunks(
@@ -488,35 +566,38 @@ class Case:
                         # and given it (one thread, a budget that follows the width) it reads
                         # the file in seconds where the row-by-row path below needs hours.
                         relation = None
-                        self.db.execute("ROLLBACK")
+                        self._rollback_import()
                         self.check_cancelled()
                         self.db.execute("BEGIN")
                         wide_done = bool(
                             headers
+                            and not clean_single_column
                             and self._import_wide(input_path, headers, options, extras, progress)
                         )
                         if not wide_done:
                             self.db.execute("ROLLBACK")
                             self.check_cancelled()
                             self.db.execute("BEGIN")
+                            if not separator:
+                                try:
+                                    separator = self._csv_separator(input_path, options["skiprows"])
+                                except duckdb.OutOfMemoryException:
+                                    self.db.execute("ROLLBACK")
+                                    self.check_cancelled()
+                                    self.db.execute("BEGIN")
+                                    csv.field_size_limit(
+                                        max(csv.field_size_limit(), 16 * 1024 * 1024)
+                                    )
+                                    separator = self._fallback_csv_separator(
+                                        input_path, options["skiprows"]
+                                    )
                             if not headers:
                                 with input_path.open(encoding="utf-8-sig", newline="") as probe:
-                                    if not delimiter:
-                                        sample = probe.read(65536)
-                                        probe.seek(0)
-                                        try:
-                                            delimiter = (
-                                                csv.Sniffer()
-                                                .sniff(sample, delimiters=",;\t|")
-                                                .delimiter
-                                            )
-                                        except csv.Error:
-                                            delimiter = ","
                                     headers = next(
                                         (
                                             row
                                             for row in csv.reader(
-                                                probe, delimiter=delimiter, strict=True
+                                                probe, delimiter=separator, strict=True
                                             )
                                             if row
                                         ),
@@ -529,6 +610,8 @@ class Case:
                                     or len({h.casefold() for h in headers}) != len(headers)
                                 ):
                                     raise
+                                if delimiter is None and len(headers) == 1:
+                                    self.validate_single_column_header(input_path)
                             relation = None
                             self.db.execute("ROLLBACK")
                             self.check_cancelled()
@@ -537,22 +620,12 @@ class Case:
                             self._import_csv_rows(
                                 input_path,
                                 headers,
-                                delimiter,
+                                separator,
                                 progress,
                                 provenance_columns,
                             )
                 headers = list(headers) + extra_names
                 count = self.db.execute("SELECT count(*) FROM events").fetchone()[0]
-                if count == 0:
-                    # Distinguish an empty file from a valid header-only file without
-                    # loading a potentially large whitespace-only source into memory.
-                    with source.open("rb") as stream:
-                        for block in iter(lambda: stream.read(1024 * 1024), b""):
-                            self.check_cancelled()
-                            if block.strip(b"\xef\xbb\xbf \t\r\n"):
-                                break
-                        else:
-                            raise ValueError("Fichier vide : aucune donnée à importer")
                 progress("Vérification de l’intégrité de la source…")
                 after_sha = digest()
                 after = source.stat()
@@ -589,12 +662,7 @@ class Case:
                 self.info, self.headers = info, headers
                 return info
             except BaseException:
-                with self.finalizing_transaction():
-                    try:
-                        self.db.execute("ROLLBACK")
-                    except duckdb.TransactionException:
-                        # BEGIN may itself have failed; preserve the original error.
-                        pass
+                self._rollback_import()
                 raise
 
     def huge_threshold(self):
@@ -707,7 +775,7 @@ class Case:
         try:
             for chunk, records in chunks:
                 self.check_cancelled()
-                batch_options = dict(options, delimiter=",")
+                batch_options = dict(options, delimiter=",", skiprows=0)
                 batch = self.db.read_csv(str(chunk), **batch_options)
                 batch = batch.project(
                     f'row_number() OVER () + {written} AS "__row_id", '

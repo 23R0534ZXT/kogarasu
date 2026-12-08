@@ -71,6 +71,8 @@ COMPRESSION_KINDS = frozenset({"compress"})
 ARCHIVE_KINDS = frozenset(ARCHIVE_SUFFIXES.values()) - COMPRESSION_KINDS
 ENCRYPTION_KINDS = frozenset(ENCRYPTION_SUFFIXES.values())
 KINDS = ARCHIVE_KINDS | ENCRYPTION_KINDS | COMPRESSION_KINDS
+_RAW_SPLIT_TYPES = "tar|tgz|gz|tbz|tbz2|bz2|txz|xz|lzma|tzst|zst|zstd|lz4|z|taz"
+_NUMBERED_SPLIT_TYPES = rf"(?:7z|zip|rar|{_RAW_SPLIT_TYPES})"
 
 # Salted OpenSSL enc does not identify its cipher/KDF in the file. Ask the
 # examiner for the known acquisition profile instead of guessing credentials.
@@ -135,11 +137,20 @@ def openpgp_message(prefix):
     return bool(next_packet and next_packet[0] in (1, 3, 9, 18, 20))
 
 
+def _openssl_base64(prefix):
+    """Recognize the ASCII form of the ordinary salted OpenSSL envelope."""
+    compact = b"".join(prefix[:64].split())[:12]
+    if len(compact) != 12 or not compact.startswith(b"U2FsdGVk"):
+        return False
+    try:
+        return base64.b64decode(compact, validate=True).startswith(b"Salted__")
+    except ValueError:
+        return False
+
+
 def split_kind(name):
     leaf = Path(str(name)).name.casefold()
-    if re.search(r"\.(?:7z|zip|rar|tar|tgz|gz|xz|bz2)\.\d{3,}$", leaf) or re.search(
-        r"\.z\d{2,}$", leaf
-    ):
+    if re.search(rf"\.{_NUMBERED_SPLIT_TYPES}\.\d{{3,}}$", leaf) or re.search(r"\.z\d{2,}$", leaf):
         return "7zip"
     if re.search(r"\.r\d{2,}$", leaf) or re.search(r"\.part\d+\.rar$", leaf):
         return "rar"
@@ -151,7 +162,7 @@ def volume_paths(path):
     path = Path(path)
     name = path.name.casefold()
     part = re.fullmatch(r"(.*)\.part(\d+)\.rar", name)
-    split = re.fullmatch(r"(.*\.(?:7z|zip|rar|tar|tgz|gz|xz|bz2))\.(\d{3,})", name)
+    split = re.fullmatch(rf"(.*\.{_NUMBERED_SPLIT_TYPES})\.(\d{{3,}})", name)
     old_rar = re.fullmatch(r"(.*)\.(?:rar|r\d{2,})", name)
     split_zip = re.fullmatch(r"(.*)\.(?:zip|z\d{2,})", name)
     if part:
@@ -192,8 +203,18 @@ def detect(prefix, name):
     for magic, kind in ARCHIVE_MAGIC + ENCRYPTION_MAGIC:
         if prefix.startswith(magic):
             return kind
+    # LHA/LArc identifies its compression method at offset two rather than
+    # the start of the header; the usual header levels store their level at 20.
+    if (
+        len(prefix) >= 21
+        and prefix[20] <= 3
+        and re.fullmatch(rb"-l(?:h[0-9d]|z[45s])-", prefix[2:7])
+    ):
+        return "lzh"
     if openpgp_message(prefix):
         return "openpgp"
+    if _openssl_base64(prefix):
+        return "openssl"
     name = PurePosixPath(str(name).replace("\\", "/")).name.casefold()
     suffix = Path(name).suffix
     if volume := split_kind(name):
@@ -380,6 +401,25 @@ def volume_source(source, check):
         yield source
         return
     volumes = volume_paths(source) or (source,)
+
+    # Check contiguous positions ourselves. A raw split decoder can otherwise
+    # successfully open only .001, silently ignoring a visible .003 across a
+    # missing .002. A later selected volume also cannot substitute for .001.
+    def position(path):
+        name = path.name.casefold()
+        if match := re.search(rf"\.{_NUMBERED_SPLIT_TYPES}\.(\d{{3,}})$", name):
+            return int(match[1])
+        if match := re.search(r"\.part(\d+)\.rar$", name):
+            return int(match[1])
+        if match := re.search(r"\.r(\d{2,})$", name):
+            return int(match[1]) + 2  # .rar first, then .r00, .r01...
+        if match := re.search(r"\.z(\d{2,})$", name):
+            number = int(match[1])
+            return number + 1 if number else 0  # .zip first, then .z01...
+        return 1
+
+    if [position(part) for part in volumes] != list(range(1, len(volumes) + 1)):
+        raise ValueError("Missing or nonconsecutive archive volumes")
     with tempfile.TemporaryDirectory(prefix="kogarasu-volumes-") as folder:
         target = Path(folder)
         for volume in volumes:
@@ -439,7 +479,7 @@ class Member:
     times: dict
 
 
-def _listing(stream, maximum):
+def _listing(stream, maximum, *, kind=None):
     """Strict machine listing: never interpret archive-controlled paths as commands."""
     records = []
     current = {}
@@ -447,18 +487,33 @@ def _listing(stream, maximum):
     def finish():
         if not current:
             return
-        if len(records) >= maximum:
-            raise ValueError("Archive member limit reached")
         if "Path" not in current or "Size" not in current:
             raise ValueError("Incomplete archive member metadata")
         name = current["Path"]
         if not name or "\0" in name or "\r" in name or "\n" in name:
             raise ValueError("Unsupported archive member name")
+        member_type = current.get("Type")
+        # 7-Zip exposes the XAR table of contents as a synthetic extra entry.
+        # Keep real members only (a similarly named real file has a type and ID).
+        if kind == "xar" and name == "[TOC].xml" and not member_type and not current.get("ID"):
+            current.clear()
+            return
+        if len(records) >= maximum:
+            raise ValueError("Archive member limit reached")
         attrs = current.get("Attributes", "").split()
-        directory = current.get("Folder") == "+" or bool(attrs and attrs[0].startswith("D"))
+        mode = current.get("Mode", "")
+        directory = (
+            current.get("Folder") == "+"
+            or bool(attrs and attrs[0].startswith("D"))
+            or mode.startswith("d")
+            or (kind == "xar" and member_type == "directory")
+        )
         unix = next((v for v in attrs if len(v) >= 10 and v[0] in "-dlbcps"), "")
+        if not unix and mode and mode[0] in "-dlbcps":
+            unix = mode
         regular = (
             not directory
+            and (kind != "xar" or member_type == "file")
             and not any(
                 current.get(k) not in (None, "", "-")
                 for k in ("Symbolic Link", "Hard Link", "Copy Link", "Alternate Stream")
@@ -466,7 +521,11 @@ def _listing(stream, maximum):
             and (not unix or unix[0] == "-")
         )
         try:
-            size = int(current["Size"] or ("0" if directory else "-1"))
+            # XAR files with no data element are legitimate zero-byte files.
+            # XAR directory/special entries also omit Size. Do not infer
+            # unknown sizes for regular data entries or other formats.
+            no_data = kind == "xar" and not current.get("Packed Size") and not current.get("Offset")
+            size = int(current["Size"] or ("0" if directory or no_data else "-1"))
         except ValueError:
             raise ValueError("Invalid archive member size") from None
         if size < 0:
@@ -499,12 +558,31 @@ def _listing(stream, maximum):
 class ExternalArchive:
     """List and read 7-Zip-supported members without extracting to their paths."""
 
-    def __init__(self, source, label, passwords, check, max_members):
+    def __init__(self, source, label, passwords, check, max_members, *, kind=None):
         self.source = str(Path(source).resolve())
         self.label, self.passwords, self.check = label, passwords, check
         self.command = tool("7zz")
         self.max_members = max_members
         self.header_encrypted = False
+        if kind is None:
+            with open(self.source, "rb") as incoming:
+                kind = detect(incoming.read(4096), self.source)
+        self.kind = kind
+        # 7-Zip silently opens an RPM's or Debian package's compressed
+        # payload by default, and may then list a nameless, unknown-size
+        # inner stream (or omit the package's control archive). Keep the
+        # outer payload members and let our bounded recursive readers open them.
+        if kind == "rpm":
+            self.format_options = ["-tRpm"]
+        elif kind == "ar":
+            self.format_options = ["-tAr"]
+        elif re.search(rf"\.(?:{_RAW_SPLIT_TYPES})\.\d{{3,}}$", Path(self.source).name.casefold()):
+            # The numbered parts of a raw compressed stream/TAR form an
+            # implicit outer split container. Reassemble exact bytes first;
+            # the subsequent native reader understands the stream's integrity.
+            self.format_options = ["-tSplit"]
+        else:
+            self.format_options = []
 
     def members(self):
         def listing(password):
@@ -512,6 +590,7 @@ class ExternalArchive:
                 [
                     self.command,
                     "l",
+                    *self.format_options,
                     "-slt",
                     "-ba",
                     "-sccUTF-8",
@@ -536,7 +615,7 @@ class ExternalArchive:
                     raise ValueError(
                         f"Archive listing failed (decoder status {rc}); check format and volume completeness"
                     )
-                return _listing(result, self.max_members)
+                return _listing(result, self.max_members, kind=self.kind)
 
         try:
             return listing(None)
@@ -551,6 +630,7 @@ class ExternalArchive:
                 [
                     self.command,
                     "x",
+                    *self.format_options,
                     "-so",
                     "-spd",
                     "-ssc",
@@ -620,19 +700,22 @@ def _gpg(source, maximum, check, password):
         rc, error, result = _run(args, maximum, check, password, home=home)
         if rc or b"[GNUPG:] DECRYPTION_OKAY" not in error:
             result.close()
-            if b"NO_SECKEY" in error:
-                raise ValueError(
-                    "OpenPGP public-key encryption requires the recipient's private key; a password alone cannot decrypt it"
-                )
-            if (
-                b"BAD_PASSPHRASE" in error
-                or b"Bad session key" in error
-                or b"NEED_PASSPHRASE_SYM" in error
-                and password is None
-            ):
-                raise BadArchivePassword()
-            if b"NEED_PASSPHRASE_SYM" in error and b"DECRYPTION_FAILED" in error:
-                raise BadArchivePassword()
+            # GnuPG also emits DECRYPTION_FAILED for truncated/corrupt
+            # ciphertext *after* the correct key opened the plaintext packet.
+            # Only retry an actual credential rejection; the partial plaintext
+            # has already been discarded. A mixed recipient/password envelope
+            # can legitimately report NO_SECKEY for its unused recipient too.
+            if b"[GNUPG:] PLAINTEXT " not in error and b"[GNUPG:] BADMDC" not in error:
+                if (
+                    b"BAD_PASSPHRASE" in error
+                    or b"Bad session key" in error
+                    or (b"NEED_PASSPHRASE_SYM" in error and password is None)
+                ):
+                    raise BadArchivePassword()
+                if b"NO_SECKEY" in error and b"NEED_PASSPHRASE_SYM" not in error:
+                    raise ValueError(
+                        "OpenPGP public-key encryption requires the recipient's private key; a password alone cannot decrypt it"
+                    )
             raise ValueError("OpenPGP decoding or integrity verification failed")
         return result
 
@@ -653,24 +736,64 @@ def _age(source, maximum, check, password):
     return result
 
 
+@contextlib.contextmanager
+def _openssl_source(source, maximum, check):
+    """Decode optional base64 transport wrapping into a private ciphertext spool."""
+    with source.open("rb") as incoming:
+        if not _openssl_base64(incoming.read(64)):
+            yield source
+            return
+        incoming.seek(0)
+        with tempfile.TemporaryDirectory(prefix="kogarasu-enc-") as folder:
+            target = Path(folder) / "envelope"
+            pending = b""
+            ended = False
+            with target.open("xb") as outgoing:
+                while block := incoming.read(64 * 1024):
+                    check()
+                    pending += b"".join(block.split())
+                    if ended and pending:
+                        raise ValueError("Invalid OpenSSL base64 envelope")
+                    count = len(pending) // 4 * 4
+                    encoded, pending = pending[:count], pending[count:]
+                    try:
+                        data = base64.b64decode(encoded, validate=True)
+                    except ValueError:
+                        raise ValueError("Invalid OpenSSL base64 envelope") from None
+                    ended |= b"=" in encoded
+                    # Allow only the small salt/header/CBC padding overhead
+                    # beyond the plaintext expansion budget.
+                    if len(data) > maximum + 64 - outgoing.tell():
+                        raise ValueError("Archive expansion limit reached")
+                    outgoing.write(data)
+                if pending:
+                    raise ValueError("Incomplete OpenSSL base64 envelope")
+            yield target
+
+
 def _openssl(source, maximum, check, password, profile):
     if profile not in dict(OPENSSL_PROFILES):
         raise ValueError("Unknown OpenSSL cipher/KDF profile")
     cipher, kdf = profile.split("-")
     bits = cipher.removeprefix("aes")
+    length = source.stat().st_size
+    if length < 32 or length % 16 not in (0, 8):
+        raise ValueError("OpenSSL enc ciphertext is incomplete or has an unsupported envelope")
     args = [tool("openssl"), "enc", "-d", f"-aes-{bits}-cbc", "-in", str(source), "-pass", "stdin"]
     if kdf == "pbkdf2":
         args.extend(["-pbkdf2", "-md", "sha256"])
         # OpenSSL 3.2+ can use 16-byte PBKDF2 salts; CBC length disambiguates
         # the two common salted envelope layouts (legacy salt was 8 bytes).
-        if source.stat().st_size % 16 == 8:
+        if length % 16 == 8:
             args.extend(["-saltlen", "16"])
     else:
+        if length % 16 == 8:
+            raise BadArchivePassword()  # legacy profile requires an 8-byte salt
         args.extend(["-md", kdf])
     rc, error, result = _run(args, maximum, check, password)
     if rc:
         result.close()
-        if b"bad decrypt" in error.lower() or b"wrong final block length" in error.lower():
+        if b"bad decrypt" in error.lower():
             raise BadArchivePassword()
         raise ValueError(
             "OpenSSL decryption failed; verify the acquisition cipher, KDF, salt and iteration parameters"
@@ -792,14 +915,18 @@ def _gpg_identity(source, maximum, check, password, identity):
             rc, error, result = _run(args, maximum, check, password, gpg_fd=True, home=home)
             if rc or b"[GNUPG:] DECRYPTION_OKAY" not in error:
                 result.close()
-                if any(
-                    marker in error
-                    for marker in (
-                        b"NO_SECKEY",
-                        b"BAD_PASSPHRASE",
-                        b"Bad passphrase",
-                        b"No secret key",
-                        b"public key decryption failed",
+                if (
+                    b"[GNUPG:] PLAINTEXT " not in error
+                    and b"[GNUPG:] BADMDC" not in error
+                    and any(
+                        marker in error
+                        for marker in (
+                            b"NO_SECKEY",
+                            b"BAD_PASSPHRASE",
+                            b"Bad passphrase",
+                            b"No secret key",
+                            b"public key decryption failed",
+                        )
                     )
                 ):
                     raise BadArchivePassword()
@@ -807,6 +934,44 @@ def _gpg_identity(source, maximum, check, password, identity):
             return result
         finally:
             _stop_gpg_agent(home)
+
+
+def _age_ssh_identity(identity, password, check):
+    """Unlock a supplied SSH identity in memory; age's TTY is unavailable."""
+    if not identity.lstrip().startswith(
+        (
+            b"-----BEGIN OPENSSH PRIVATE KEY-----",
+            b"-----BEGIN RSA PRIVATE KEY-----",
+            b"-----BEGIN PRIVATE KEY-----",
+            b"-----BEGIN ENCRYPTED PRIVATE KEY-----",
+        )
+    ):
+        return identity
+    from Crypto import IncorrectPassphraseError, PassphraseRequiredError
+    from Crypto.PublicKey import ECC, RSA
+
+    openssh = identity.lstrip().startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
+    for importer in (ECC.import_key, RSA.import_key):
+        check()
+        try:
+            key = importer(
+                identity,
+                passphrase=password or None,
+                max_iteration_count=1024 if openssh else None,
+                max_memory=64 * 1024**2,
+            )
+        except (IncorrectPassphraseError, PassphraseRequiredError):
+            raise BadArchivePassword() from None
+        except (ValueError, TypeError, IndexError):
+            continue
+        check()
+        if not key.has_private():
+            raise ValueError("A private SSH identity is required")
+        # age supports the unencrypted PEM encodings over stdin. The
+        # clear key is never written to a file, argument or environment.
+        exported = key.export_key(format="PEM")
+        return exported.encode("ascii") if isinstance(exported, str) else exported
+    raise ValueError("Unsupported SSH private identity format or resource limit")
 
 
 def _age_identity(source, maximum, check, password, identity):
@@ -827,6 +992,7 @@ def _age_identity(source, maximum, check, password, identity):
                     raise BadArchivePassword()
                 raise ValueError("Encrypted age identity could not be decoded")
             identity = decoded.read()
+    identity = _age_ssh_identity(identity, password, check)
     rc, error, result = _run(
         [tool("age"), "-d", "-i", "-", str(source)], maximum, check, input_data=identity
     )
@@ -872,13 +1038,14 @@ def decrypted(source, kind, label, passwords, maximum, check):
     elif kind == "openssl":
         # OpenSSL enc is not authenticated: padding success alone does not verify
         # a credential, so never promote that password into the verified cache.
-        result = _unlock(
-            passwords,
-            label,
-            lambda password, profile: _openssl(source, maximum, check, password, profile),
-            profiles=OPENSSL_PROFILES,
-            cache=False,
-        )
+        with _openssl_source(source, maximum, check) as binary:
+            result = _unlock(
+                passwords,
+                label,
+                lambda password, profile: _openssl(binary, maximum, check, password, profile),
+                profiles=OPENSSL_PROFILES,
+                cache=False,
+            )
     else:
         raise ValueError("Unsupported encryption format")
     with result:

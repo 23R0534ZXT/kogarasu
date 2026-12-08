@@ -91,6 +91,24 @@ def read_tle_layout(path, headers):
             ]
             if len(normalized) == 1:
                 return normalized[0]
+            if profile.name == "AnalyzeMft" and typed_name.startswith("FileName"):
+                # The derived filename-attribute dates have distinct names.
+                # Before normalization, consult their positional source map;
+                # falling back to the shared FN alias would select the first
+                # attribute for every date (and duplicate layout columns).
+                exact = [i for i, h in enumerate(headers) if h.casefold() == typed_name.casefold()]
+                if len(exact) == 1:
+                    return exact[0]
+                from fireblade.core.profiles import profile_transformations
+
+                for definition in profile_transformations(profile, headers):
+                    if (
+                        definition["name"].casefold() == typed_name.casefold()
+                        and definition["operation"] == "timestamp"
+                        and len(definition["columns"]) == 1
+                    ):
+                        return headers.index(definition["columns"][0])
+                raise ValueError(f"Colonne du layout absente ou ambiguë : {name}")
         if profile and profile.name in ("Sigcheck", "SigcheckTroy", "Autoruns"):
             boolean = [
                 i

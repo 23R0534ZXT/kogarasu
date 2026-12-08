@@ -13,11 +13,12 @@ key/value fields. Timestamps come from the source text.
 
 import codecs
 import csv
-import html
 import io
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from email import policy
+from email.parser import BytesParser
 from html.parser import HTMLParser
 from itertools import islice
 from pathlib import Path
@@ -90,6 +91,7 @@ LOG_LEVEL = re.compile(
 SYSLOG_MESSAGE = re.compile(
     r"^\s+(?P<Host>[\w.-]+)\s+(?P<Process>[\w./-]+)(?:\[(?P<PID>\d+)\])?:\s*(?P<Message>.*)$"
 )
+BLOCK_TAGS = ("p", "br", "div", "li", "tr", "h1", "h2", "h3", "h4", "td")
 
 
 class PageText(HTMLParser):
@@ -114,7 +116,7 @@ class PageText(HTMLParser):
             if href:
                 self.links.append(href.strip())
             self.parts.append(" ")
-        elif tag in ("p", "br", "div", "li", "tr", "h1", "h2", "h3", "h4", "td"):
+        elif tag in BLOCK_TAGS:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
@@ -122,6 +124,11 @@ class PageText(HTMLParser):
             self._skip -= 1
         elif tag == "title":
             self._in_title = False
+            self.parts.append("\n")
+        elif tag in BLOCK_TAGS:
+            # A following inline/plain text node belongs outside this block.
+            # Without the closing boundary "Section" and "Summary" concatenate.
+            self.parts.append("\n")
 
     def handle_data(self, data):
         if self._skip:
@@ -131,7 +138,9 @@ class PageText(HTMLParser):
         self.parts.append(data)
 
     def text(self):
-        raw = html.unescape("".join(self.parts))
+        # HTMLParser(convert_charrefs=True) already decodes entities. A second
+        # unescape changes literal document text, e.g. &amp;lt; into "<".
+        raw = "".join(self.parts)
         lines = (" ".join(line.split()) for line in raw.splitlines())
         return [line for line in lines if line]
 
@@ -140,10 +149,6 @@ def sniff(path):
     """What the file is, by suffix first and by content when the suffix lies."""
     path = Path(path)
     suffix = path.suffix.casefold()
-    if suffix in HTML_SUFFIXES:
-        return "html"
-    if suffix in TEXT_SUFFIXES:
-        return "text"
     try:
         with path.open("rb") as stream:
             head = stream.read(2048)
@@ -152,13 +157,20 @@ def sniff(path):
     probe = head
     declared = bom_encoding(head) or utf16_without_bom(head)
     if declared:
-        text, _ = decode_bytes(head, declared)
+        text, _ = decode_bytes(head, declared, partial=True)
         probe = text.encode("utf-8", "ignore")
-    lowered = probe.lower()
-    if b"<html" in lowered or b"<!doctype html" in lowered:
+    if suffix in (".mht", ".mhtml"):
+        # MIME related parts may themselves contain binary data.
         return "html"
     if b"\0" in probe:
         return None
+    if suffix in HTML_SUFFIXES:
+        return "html"
+    if suffix in TEXT_SUFFIXES:
+        return "text"
+    lowered = probe.lower()
+    if b"<html" in lowered or b"<!doctype html" in lowered:
+        return "html"
     return "text" if decodes(head) else None
 
 
@@ -216,14 +228,16 @@ def decode_bytes(data, encoding=None, *, partial=False, force_encoding=False):
     declared = bom_encoding(data) or encoding or utf16_without_bom(data)
     if declared and declared != "auto":
         try:
-            return data.decode(declared, errors="replace"), declared
+            decoder = codecs.getincrementaldecoder(declared)(errors="replace")
+            return decoder.decode(data, final=not partial), declared
         except (UnicodeError, LookupError):
             pass
     try:
-        return data.decode("utf-8"), "utf-8"
-    except UnicodeDecodeError as exc:
-        if partial and exc.end == len(data) and exc.reason == "unexpected end of data":
-            return data.decode("utf-8", errors="replace"), "utf-8"
+        # A deliberate byte cap is not a decoding error. Keep the complete
+        # characters and report truncation separately instead of adding U+FFFD.
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
+        return decoder.decode(data, final=not partial), "utf-8"
+    except UnicodeDecodeError:
         return data.decode("cp1252", errors="replace"), "cp1252"
 
 
@@ -231,9 +245,11 @@ def decodes(data):
     """True when the bytes look like text: a BOM, UTF-8, or the French code page."""
     if bom_encoding(data):
         return True
+    if data and sum(byte < 9 or 13 < byte < 32 for byte in data) >= len(data) * 0.02:
+        return False
     for encoding in ("utf-8", "cp1252"):
         try:
-            data.decode(encoding)
+            codecs.getincrementaldecoder(encoding)(errors="strict").decode(data, final=False)
             return True
         except UnicodeDecodeError:
             continue
@@ -382,29 +398,43 @@ def text_table(
     return TextTable((*headers, *extra), records(), used, delimiter, len(lines), truncated)
 
 
-def rows(path, kind=None, limit_lines=None, *, encoding=None):
-    """Rows in the same shape as every other source, ready for the importer."""
-    limit_lines = LIMIT_LINES if limit_lines is None else limit_lines
+def _saved_page(path, data):
+    """Decode the HTML body of an MHT/MHTML page, without loading related resources."""
+    if path.suffix.casefold() in (".mht", ".mhtml"):
+        message = BytesParser(policy=policy.default).parsebytes(data)
+        if message.get("Content-Type") or message.get("MIME-Version"):
+            part = message.get_body(preferencelist=("html",))
+            if part is None:
+                raise ValueError("MHTML saved page contains no HTML document")
+            return part.get_payload(decode=True) or b"", part.get_content_charset()
+    # Also accept a raw HTML page with a misleading extension.
+    return data, None
+
+
+def _rows_with_status(path, kind, limit_lines, encoding):
     path = Path(path)
     kind = kind or sniff(path)
     if kind is None:
-        return []
+        return [], False
     source = filesystem_display(path)
     produced = []
     if kind == "html":
         parser = PageText()
         try:
             with path.open("rb") as stream:
-                page_bytes = stream.read(LIMIT_PAGE_BYTES)
+                raw = stream.read(LIMIT_PAGE_BYTES + 1)
         except OSError:
-            return []
+            return [], False
+        partial = len(raw) > LIMIT_PAGE_BYTES
+        page_bytes, mime_charset = _saved_page(path, raw[:LIMIT_PAGE_BYTES])
+        override = encoding if encoding and encoding != "auto" else None
         # A page saved by a French machine is often cp1252, and one printed by a
         # Windows tool can be UTF-16: decode it for real instead of replacing.
         body, _ = decode_bytes(
             page_bytes,
-            encoding or page_encoding(page_bytes),
-            partial=path.stat().st_size > len(page_bytes),
-            force_encoding=bool(encoding),
+            override or mime_charset or page_encoding(page_bytes),
+            partial=partial,
+            force_encoding=bool(override),
         )
         parser.feed(body)
         lines = parser.text()
@@ -413,16 +443,26 @@ def rows(path, kind=None, limit_lines=None, *, encoding=None):
             produced.append((source, index, stamp, line, ""))
         for link in parser.links[:limit_lines]:
             produced.append((source, "", "", "", link))
-        return produced
+        truncated = partial or len(lines) > limit_lines or len(parser.links) > limit_lines
+        return produced, truncated
     if path.suffix.casefold() in STRUCTURED_SUFFIXES:
-        return list(
-            text_table(
-                path, limit_lines=limit_lines, encoding=encoding, force_encoding=bool(encoding)
-            ).rows
+        table = text_table(
+            path, limit_lines=limit_lines, encoding=encoding, force_encoding=bool(encoding)
         )
-    lines, _, _ = read_text(path, encoding, limit_lines=limit_lines, force_encoding=bool(encoding))
+        return list(table.rows), table.truncated
+    lines, _, read = read_text(
+        path, encoding, limit_lines=limit_lines + 1, force_encoding=bool(encoding)
+    )
+    truncated = path.stat().st_size > read or len(lines) > limit_lines
     for index, line in enumerate(lines[:limit_lines], start=1):
         produced.append((source, index, stamp_of(line), line, ""))
+    return produced, truncated
+
+
+def rows(path, kind=None, limit_lines=None, *, encoding=None):
+    """Rows in the same shape as every other source, ready for the importer."""
+    limit_lines = LIMIT_LINES if limit_lines is None else limit_lines
+    produced, _truncated = _rows_with_status(path, kind, limit_lines, encoding)
     return produced
 
 
@@ -444,10 +484,9 @@ def write_csv(path, target, kind=None, *, encoding=None):
             table.truncated,
         )
     else:
-        headers, produced = HEADERS, rows(path, resolved, encoding=encoding)
+        headers = HEADERS
+        produced, truncated = _rows_with_status(path, resolved, LIMIT_LINES, encoding)
         count = len(produced)
-        limit = LIMIT_PAGE_BYTES if resolved == "html" else LIMIT_BYTES
-        truncated = size > limit or count >= LIMIT_LINES
     target = Path(target)
     with target.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)

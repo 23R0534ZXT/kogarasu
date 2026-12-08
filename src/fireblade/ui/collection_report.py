@@ -127,18 +127,27 @@ class ReaderDialog(QDialog):
             "Le texte du document, page par page ; un scan reste non lu.",
         ),
         ("csv", "Tableau CSV / TSV", "Colonnes importées telles quelles, sans réinterprétation."),
+        (
+            "sqlite",
+            "SQLite (tables brutes)",
+            "Toutes les tables utilisateur lisibles, sans restriction de mappage de colonnes.",
+        ),
     )
 
-    def __init__(self, path, parent=None):
+    def __init__(self, path, parent=None, *, sources=None):
         super().__init__(parent)
         self.setWindowTitle(translate("Relancer avec un lecteur"))
-        self.resize(580, 330)
+        self.resize(580, 390)
         layout = QVBoxLayout(self)
         name = QLabel(str(path))
         name.setWordWrap(True)
         layout.addWidget(name)
-        from fireblade.core import pdfreader
+        from fireblade.core import generic_files, pdfreader
 
+        sources = [path] if sources is None else sources
+        sqlite_available = bool(sources) and all(
+            generic_files.classify(source) == "sqlite" for source in sources
+        )
         self._choices = []
         for code, label, hint in self.READERS:
             choice = QRadioButton(translate(label))
@@ -155,6 +164,9 @@ class ReaderDialog(QDialog):
                 reason.setText(
                     translate("Extension pypdf absente : installez-la pour lire un PDF.")
                 )
+            if code == "sqlite" and not sqlite_available:
+                choice.setEnabled(False)
+                reason.setText(translate("Choisissez uniquement des bases SQLite reconnues."))
         self._choices[0].setChecked(True)
         note = QLabel(
             translate(

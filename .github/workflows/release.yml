@@ -71,7 +71,12 @@ jobs:
       - name: Create the release
         env:
           PRERELEASE: ${{ steps.release_tag.outputs.stable != 'true' }}
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --target "$GITHUB_SHA" --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
+          fi
       - name: Build the images for the new tag
         if: github.event_name == 'workflow_dispatch'
         run: gh workflow run containers.yml --ref "$TAG"

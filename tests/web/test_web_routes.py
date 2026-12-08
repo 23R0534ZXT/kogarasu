@@ -1460,7 +1460,7 @@ def test_unread_files_are_listed_with_the_readers_that_can_retry(service):
     library, identifier = service
     listing = library.unread_files(identifier)
     assert listing["count"] == 0, "the fixture case read everything it was given"
-    assert set(listing["readers"]) == {"text", "html", "csv", "pdf"}
+    assert set(listing["readers"]) == {"text", "html", "csv", "pdf", "sqlite"}
     with pytest.raises(ServiceError):
         library.retry_file(identifier, "import-nope", "/tmp/whatever", "text")
     with pytest.raises(ServiceError):

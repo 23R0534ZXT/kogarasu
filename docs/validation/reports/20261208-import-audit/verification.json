@@ -1,0 +1,150 @@
+{
+  "base_commit": "04e295480132d28c7b0923c3211b14376992b15c",
+  "new_tests": 621,
+  "new_final": {
+    "passed": 621
+  },
+  "initial_integrated": {
+    "selected": 3786,
+    "passed": 3775,
+    "skipped": 8,
+    "failed": 3
+  },
+  "shards": {
+    "core-1": {
+      "passed": 1198,
+      "skipped": 5,
+      "failed": 1
+    },
+    "core-2": {
+      "passed": 1179,
+      "skipped": 1
+    },
+    "api-1": {
+      "passed": 391
+    },
+    "api-2": {
+      "passed": 418,
+      "failed": 1
+    },
+    "ui-1": {
+      "passed": 316,
+      "skipped": 2
+    },
+    "browser-1": {
+      "passed": 91,
+      "failed": 1
+    },
+    "browser-2": {
+      "passed": 91
+    },
+    "browser-3": {
+      "passed": 91
+    }
+  },
+  "focused_rechecks": {
+    "inventory-green": {
+      "passed": 93
+    },
+    "warning-final": {
+      "passed": 5
+    },
+    "cross-final": {
+      "passed": 80
+    },
+    "i18n-green": {
+      "passed": 43
+    },
+    "shellbags-final": {
+      "passed": 3
+    },
+    "srum-final": {
+      "passed": 10
+    },
+    "qt-native-final": {
+      "passed": 2
+    },
+    "allnew-core-final": {
+      "passed": 593
+    },
+    "allnew-browser-final": {
+      "passed": 29
+    }
+  },
+  "unique_final": {
+    "selected": 3791,
+    "passed": 3787,
+    "skipped": 4
+  },
+  "resolved_failed_or_skipped": [
+    {
+      "test": "tests/web/test_browser_import.py::test_the_delimiter_and_the_encoding_decide_how_a_file_is_read",
+      "previous": "failed",
+      "initial_run": "integrated-browser-1",
+      "recheck": "warning-final"
+    },
+    {
+      "test": "tests/test_error_messages.py::test_a_refusal_raised_by_the_module_reads_in_english[profile_plugins]",
+      "previous": "failed",
+      "initial_run": "integrated-core-1",
+      "recheck": "i18n-green"
+    },
+    {
+      "test": "tests/core/test_shellbags.py::test_actual_shellbags_host_parses_public_hive_without_modifying_it",
+      "previous": "skipped",
+      "initial_run": "integrated-core-1",
+      "recheck": "shellbags-final"
+    },
+    {
+      "test": "tests/test_srum_reader.py::test_a_real_srudb_becomes_one_table_per_provider_with_its_applications_and_dates",
+      "previous": "skipped",
+      "initial_run": "integrated-core-2",
+      "recheck": "srum-final"
+    },
+    {
+      "test": "tests/ui/test_browser_artifacts_desktop.py::test_actual_shellbags_and_webcache_render_and_restore_in_case",
+      "previous": "skipped",
+      "initial_run": "integrated-ui-1",
+      "recheck": "qt-native-final"
+    },
+    {
+      "test": "tests/ui/test_browser_artifacts_desktop.py::test_mixed_linux_windows_collections_survive_repeated_case_switches",
+      "previous": "skipped",
+      "initial_run": "integrated-ui-1",
+      "recheck": "qt-native-final"
+    },
+    {
+      "test": "tests/web/test_web_routes.py::test_unread_files_are_listed_with_the_readers_that_can_retry",
+      "previous": "failed",
+      "initial_run": "integrated-api-2",
+      "recheck": "allnew-core-final"
+    }
+  ],
+  "remaining": [
+    {
+      "test": "tests/core/test_audit_fix_ingestion_plugins.py::test_dictionary_reader_keeps_the_union_and_nonnull_types[FIREBLADE_LEGACY_PLUGIN_HOST-FIREBLADE_LEGACY_PLUGIN_FIXTURE-LegacyDictionaryReader]",
+      "status": "skipped",
+      "run": "integrated-core-1",
+      "reason": "Build the real helper and QA reader first"
+    },
+    {
+      "test": "tests/core/test_layout_appearance_assets.py::test_raster_wrappers_are_canonicalized_without_following_metadata[GIF]",
+      "status": "skipped",
+      "run": "integrated-core-1",
+      "reason": "Image encoder unavailable; decoding remains guarded by Qt"
+    },
+    {
+      "test": "tests/core/test_native_windows_storage.py::test_actual_unc_import_export_reopen_and_source_alias_protection",
+      "status": "skipped",
+      "run": "integrated-core-1",
+      "reason": "Requires an explicitly enabled disposable Windows SMB runner"
+    },
+    {
+      "test": "tests/core/test_native_windows_storage.py::test_windows_extended_long_unicode_paths",
+      "status": "skipped",
+      "run": "integrated-core-1",
+      "reason": "Native Windows long-path integration"
+    }
+  ],
+  "scope": "Previously qualified ordinary core/API tests, import-related browser/Desktop tests, all new audit tests; excludes unrelated destructive/adversarial exercises and native Windows/image packaging. Some integration failures were corrected during the audit and rechecked, not counted as additional unique cases."
+}

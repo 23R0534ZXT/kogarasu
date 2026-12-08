@@ -234,10 +234,10 @@ def test_inventory_read_failure_after_classification_is_not_complete(tmp_path, m
 
     original = generic_files.inventory_row
 
-    def fail(path):
+    def fail(path, **kwargs):
         if path == source:
             raise OSError("Synthetic late read failure")
-        return original(path)
+        return original(path, **kwargs)
 
     monkeypatch.setattr(generic_files, "inventory_row", fail)
     report = collection(tmp_path, root).parse()

@@ -151,6 +151,8 @@ def import_plugin(case, source, plugin, type_name, progress=lambda _: None):
         result = run_host(["convert", plugin, type_name, source, target], case.check_cancelled)
         if digest(source) != original or stat.st_size != source.stat().st_size:
             raise ValueError("La source a changé pendant son traitement par le plugin")
+        if digest(plugin) != plugin_hash:
+            raise ValueError("DLL modifiée pendant la conversion : " + str(plugin))
         provenance = dict(
             path=str(source),
             size=stat.st_size,
@@ -170,7 +172,13 @@ def import_plugin(case, source, plugin, type_name, progress=lambda _: None):
             raise ValueError("Comptage du plugin incohérent")
         from fireblade.core.plugin_registry import approve
 
-        approve(plugin, analysis=case.path, source=source, reader=type_name)
+        approve(
+            plugin,
+            analysis=case.path,
+            source=source,
+            reader=type_name,
+            expected_sha256=plugin_hash,
+        )
         return info
 
 

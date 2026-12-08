@@ -276,6 +276,7 @@ ERRORS = {
     "256 DLL de lecteurs au maximum": "At most 256 reader DLLs",
     "Le plugin doit préciser des colonnes de reconnaissance": "The plugin must name recognition columns",
     "64 transformations par profil au maximum": "At most 64 transformations per profile",
+    "Noms de transformations dupliqués": "Duplicate transformation names",
     "Champs de plugin dupliqués": "Duplicated plugin fields",
     "Plugin limité à 2 Mo": "Plugin limited to 2 MB",
     "Métadonnées de fonctions invalides": "Invalid function metadata",

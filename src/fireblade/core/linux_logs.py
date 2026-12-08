@@ -6,12 +6,14 @@ and malformed/truncated records are reported. Timestamps retain source semantics
 
 import bz2
 import csv
+import errno
 import gzip
 import io
 import ipaddress
 import json
 import lzma
 import math
+import os
 import re
 import stat
 import struct
@@ -20,9 +22,10 @@ import tempfile
 import zipfile
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
-from fireblade.core.catscale import CheckedTarInfo, check_cancel, safe_member
+from fireblade.core.catscale import CheckedTarInfo, check_cancel, check_tar_end, safe_member
 from fireblade.core.encodings import filesystem_display
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.protected_zip import ZipMembers
@@ -82,6 +85,10 @@ class ReadBudgetExceeded(ValueError):
     """Global traversal stopped; already emitted records remain usable."""
 
 
+def raw_warning(count):
+    return f"{count} ligne(s) non structurée(s), conservée(s) en texte brut"
+
+
 def plain_name(path):
     name = PurePosixPath(str(path).replace("\\", "/")).name.casefold()
     while name.endswith(COMPRESSIONS):
@@ -97,7 +104,7 @@ def recognized(path, magic=b""):
         in_var_log
         or "log" in parts[:-1]
         or KNOWN.fullmatch(name)
-        or re.fullmatch(r"(?:var[-_]log|linux[-_]logs).*\.(?:tar|tgz|zip)", name)
+        or re.fullmatch(r"(?:var[-_]log|linux[-_]logs).*\.(?:tar|tgz|tbz|tbz2|txz|tzst|zip)", name)
         or re.search(r"\.log(?:[.-].*)?$", name)
         or name.endswith((".journal", ".journal~"))
         or magic.startswith(b"LPKSHHRH")
@@ -112,6 +119,26 @@ def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+class _JSONNumber(str):
+    """Keep the original numeric token, including trailing zeros/exponents."""
+
+
+def _encode_json_lexemes(value):
+    if isinstance(value, _JSONNumber):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ",".join(_encode_json_lexemes(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return (
+            "{"
+            + ",".join(
+                encoded(key) + ":" + _encode_json_lexemes(item) for key, item in value.items()
+            )
+            + "}"
+        )
+    return encoded(value)
+
+
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
@@ -121,6 +148,11 @@ def _syslog_shape(text):
     return head[:3] in MONTHS or (head[4:5] == "-" and head[7:8] == "-")
 
 
+@lru_cache(maxsize=1024)
+def _package_log(path):
+    return bool(re.fullmatch(r"(?:dpkg|alternatives)\.log(?:[.-].*)?", plain_name(path)))
+
+
 def text_fields(text, path=""):
     """Decode one physical line without guessing a year, timezone or custom schema."""
     stripped = text.strip()
@@ -128,27 +160,43 @@ def text_fields(text, path=""):
         return {}
     if stripped.startswith("{"):
         try:
-            obj = json.loads(stripped)
+            obj = json.loads(stripped, parse_int=_JSONNumber, parse_float=_JSONNumber)
         except (ValueError, RecursionError):
             pass
         else:
             if isinstance(obj, dict):
-                fields = {"Format": "JSON Lines", "Champs": encoded(obj)}
+                fields = {"Format": "JSON Lines", "Champs": _encode_json_lexemes(obj)}
                 for keys, target in [
                     (("timestamp", "@timestamp", "time", "ts"), "Horodatage"),
                     (("hostname", "host", "_HOSTNAME"), "Hôte"),
                     (("message", "msg", "MESSAGE"), "Détail"),
                     (("pid", "_PID"), "PID"),
+                    (("SYSLOG_IDENTIFIER", "_COMM"), "Processus"),
+                    (("_UID",), "UID"),
                 ]:
                     for key in keys:
                         if key in obj:
                             fields[target] = (
-                                encoded(obj[key])
+                                _encode_json_lexemes(obj[key])
                                 if isinstance(obj[key], (dict, list))
                                 else str(obj[key])
                             )
                             break
+                if not fields.get("Horodatage"):
+                    # journalctl's JSON mode writes an explicit UNIX clock
+                    # in microseconds, not a date string or epoch seconds.
+                    realtime = str(obj.get("__REALTIME_TIMESTAMP", ""))
+                    if realtime.isascii() and realtime.isdigit():
+                        try:
+                            micros = int(realtime)
+                            fields["Horodatage"] = timestamp(micros // 1000000, micros % 1000000)
+                        except ValueError:
+                            pass
                 return fields
+    if stripped.startswith("CEF:"):
+        from fireblade.core.linux_log_formats import cef_fields
+
+        return cef_fields(stripped)
     audit = (
         re.match(r"(?:node=(\S+)\s+)?type=(\S+)\s+msg=audit\(([^:]+):(\d+)\):\s*(.*)", stripped)
         if "msg=audit(" in stripped
@@ -200,7 +248,10 @@ def text_fields(text, path=""):
                 {"priority": rfc5424[1], "version": rfc5424[2], "structured_data": structured_data}
             ),
         }
-    if _syslog_shape(stripped):
+    # A dpkg/alternatives log begins with a local date followed by its action
+    # and package name, e.g. "upgrade tzdata:all". The colon in a package
+    # architecture would otherwise be mistaken for a syslog process delimiter.
+    if _syslog_shape(stripped) and not _package_log(path):
         syslog = re.match(
             r"^(?:<\d{1,3}>)?(\w{3}\s+\d{1,2}\s+\d\d:\d\d:\d\d|"
             r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d\S*)\s+(\S+)\s+"
@@ -277,6 +328,87 @@ def text_fields(text, path=""):
             "Détail": apache[3],
         }
     return {}
+
+
+class TextLogDecoder:
+    """One text log's declaration state, shared by standalone and CatScale readers."""
+
+    def __init__(self, path):
+        self.path = path
+        self.columns = None
+        self.separator = None
+        self.table_format = ""
+
+    def decode(self, text):
+        declaration_text = False
+        fields = text_fields(text, self.path)
+        if text.startswith("#separator "):
+            token = text[len("#separator ") :]
+            match = re.fullmatch(r"\\x([0-9a-fA-F]{2})", token)
+            self.separator = chr(int(match[1], 16)) if match else token
+            if len(self.separator) != 1:
+                raise ValueError("Séparateur Zeek non reconnu")
+            self.table_format = "Zeek TSV"
+            self.columns = None
+        elif text.startswith("#fields") and self.separator:
+            self.columns = text.split(self.separator)[1:]
+        elif text.startswith("#Fields: "):
+            self.columns = text[len("#Fields: ") :].split()
+            self.separator = None
+            self.table_format = "W3C extended"
+        elif text.startswith(("#Software:", "#Version:", "#Date:", "#Remark:")):
+            # IIS writes four comment lines before #Fields; they describe the log, they
+            # are not events. Kept as declarations so the raw count stays the data's.
+            self.table_format = "W3C extended"
+            declaration_text = True
+        elif self.columns and not text.startswith("#"):
+            values = text.split(self.separator)
+            # After a declaration this record belongs to that schema; a
+            # short W3C row isn't a different application timestamp format.
+            fields = {}
+            if len(values) == len(self.columns):
+                obj = dict(zip(self.columns, values))
+                fields = {"Format": self.table_format, "Champs": encoded(obj)}
+                if self.table_format == "Zeek TSV":
+                    fields.update(
+                        Horodatage=obj.get("ts", ""),
+                        **{
+                            "Adresse distante": obj.get("id.orig_h", ""),
+                            "Adresse source": obj.get("id.orig_h", ""),
+                            "Adresse destination": obj.get("id.resp_h", ""),
+                            "Port source": obj.get("id.orig_p", ""),
+                            "Port destination": obj.get("id.resp_p", ""),
+                            "Protocole": obj.get("proto", ""),
+                        },
+                    )
+                else:
+                    fields.update(
+                        Horodatage=" ".join(obj.get(k, "") for k in ("date", "time")).strip(),
+                        **{
+                            "Adresse distante": obj.get("c-ip", ""),
+                            "Adresse locale": obj.get("s-ip", ""),
+                            "Adresse source": obj.get("c-ip", ""),
+                            "Adresse destination": obj.get("s-ip", ""),
+                            "Port destination": obj.get("s-port", ""),
+                            "Méthode": obj.get("cs-method", ""),
+                            "Chemin": obj.get("cs-uri-stem", ""),
+                            "Statut": obj.get("sc-status", ""),
+                            "Utilisateur": obj.get("cs-username", ""),
+                            "Agent": obj.get("cs(User-Agent)", ""),
+                            "Octets": obj.get("sc-bytes", "") or obj.get("cs-bytes", ""),
+                        },
+                    )
+        declaration = bool(declaration_text) or (
+            not fields and bool(self.table_format) and text.startswith("#")
+        )
+        if declaration:
+            # '#separator', '#fields', '#Software': a declaration of the format, not a
+            # record. Counting it as a raw line inflated the raw count of every Zeek
+            # and W3C file by its header, and showed declarations among the data rows.
+            fields = {"Format": self.table_format}
+        if "\0" in text:
+            fields = {}  # Later binary data is visibly raw, never structured text.
+        return fields, bool(declaration and fields)
 
 
 def timestamp(seconds, micros=0):
@@ -361,6 +493,82 @@ def binary_rows(stream, path, *, start_offset=0):
                 "Chemin": display(raw[8:40].split(b"\0")[0]),
             }
         yield dict(fields, Offset=str(offset), Lecture="Structured", **{"Texte brut": raw.hex()})
+
+
+def sparse_lastlog_file_rows(stream, path, consume):
+    """Use filesystem data extents for an extracted sparse glibc lastlog.
+
+    Return None when the filesystem cannot expose holes; the caller then
+    uses its ordinary sequential reader and read budget. Extents are aligned
+    to the accounting ABI, so a record crossing a filesystem block boundary
+    is reconstructed in full, with its original UID and byte offset.
+    """
+    if not hasattr(os, "SEEK_DATA") or not hasattr(os, "SEEK_HOLE"):
+        return None
+    width = 292
+    try:
+        fd = stream.fileno()
+        info = os.fstat(fd)
+        allocated = info.st_blocks * 512
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or not info.st_size
+            or info.st_size % width
+            or allocated >= info.st_size
+        ):
+            return None
+        # The stream may be buffered. Save and restore the *underlying*
+        # descriptor's position, so probing does not invalidate read-ahead.
+        saved = os.lseek(fd, 0, os.SEEK_CUR)
+    except (AttributeError, OSError):
+        return None
+    intervals = []
+    cursor = 0
+    try:
+        while cursor < info.st_size:
+            check_cancel()
+            try:
+                start = os.lseek(fd, cursor, os.SEEK_DATA)
+            except OSError as exc:
+                if exc.errno == errno.ENXIO:
+                    break  # no stored data remains
+                raise
+            end = os.lseek(fd, start, os.SEEK_HOLE)
+            if start < cursor or end <= start or end > info.st_size:
+                return None
+            first = start // width * width
+            last = min(info.st_size, (end + width - 1) // width * width)
+            if intervals and intervals[-1][1] >= first:
+                intervals[-1] = (intervals[-1][0], last)
+            else:
+                intervals.append((first, last))
+                if len(intervals) > MAX_MEMBERS:
+                    raise ValueError("Too many sparse lastlog record extents")
+            cursor = end
+    except OSError:
+        return None
+    finally:
+        os.lseek(fd, saved, os.SEEK_SET)
+
+    class Extent:
+        def __init__(self, first, last):
+            stream.seek(first)
+            self.remaining = last - first
+
+        def read(self, size):
+            check_cancel()
+            value = stream.read(min(size, self.remaining))
+            consume(len(value))
+            self.remaining -= len(value)
+            if not value and self.remaining:
+                raise ValueError("Truncated sparse lastlog extent")
+            return value
+
+    def records():
+        for start, end in intervals:
+            yield from binary_rows(Extent(start, end), path, start_offset=start)
+
+    return records(), dict(size=info.st_size, stored_size=allocated)
 
 
 def accounting_rows(stream):
@@ -578,6 +786,8 @@ def export_rows(stream):
                     else "",
                     "Hôte": values.get("_HOSTNAME", ""),
                     "PID": values.get("_PID", ""),
+                    "UID": values.get("_UID", ""),
+                    "Processus": values.get("SYSLOG_IDENTIFIER", values.get("_COMM", "")),
                     "Détail": values.get("MESSAGE", ""),
                     "Champs": encoded(fields),
                     "Texte brut": encoded(fields),
@@ -691,11 +901,9 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
             handle = target.open("x", encoding="utf-8", newline="")
             writer = csv.writer(handle)
             writer.writerow(HEADERS)
-        from fireblade.core.linux_log_formats import enrich, utc_time
+        from fireblade.core.linux_log_formats import enrich
 
         row.update(enrich(row, row.get("Texte brut", "")))
-        if row.get("Format") == "Zeek TSV":
-            row["Horodatage UTC"] = utc_time(row.get("Horodatage", ""), epoch=True)
         row["Source"] = filesystem_display(path)
         writer.writerow([row.get(name, "") for name in HEADERS])
         total += 1
@@ -710,9 +918,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
 
     def plain_lines(line_stream, path, entry, number, offset, stop, encoding):
         """One line at a time, from an absolute line number and byte offset."""
-        columns = None
-        separator = None
-        table_format = ""
+        decoder = TextLogDecoder(path)
         while True:
             check_cancel()
             if stop is not None and offset >= stop:
@@ -731,63 +937,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
             ).rstrip("\r\n")
             if number == 1:
                 text = text.removeprefix("\ufeff")
-            declaration_text = False
-            fields = text_fields(text, path)
-            if text.startswith("#separator "):
-                token = text[len("#separator ") :]
-                match = re.fullmatch(r"\\x([0-9a-fA-F]{2})", token)
-                separator = chr(int(match[1], 16)) if match else token
-                if len(separator) != 1:
-                    raise ValueError("Séparateur Zeek non reconnu")
-                table_format = "Zeek TSV"
-            elif text.startswith("#fields") and separator:
-                columns = text.split(separator)[1:]
-            elif text.startswith("#Fields: "):
-                columns = text[len("#Fields: ") :].split()
-                separator = None
-                table_format = "W3C extended"
-            elif text.startswith(("#Software:", "#Version:", "#Date:", "#Remark:")):
-                # IIS writes four comment lines before #Fields; they describe the log, they
-                # are not events. Kept as declarations so the raw count stays the data's.
-                table_format = "W3C extended"
-                declaration_text = True
-            elif columns and not text.startswith("#"):
-                values = text.split(separator)
-                if len(values) == len(columns):
-                    obj = dict(zip(columns, values))
-                    fields = {"Format": table_format, "Champs": encoded(obj)}
-                    if table_format == "Zeek TSV":
-                        fields.update(
-                            Horodatage=obj.get("ts", ""),
-                            **{"Adresse distante": obj.get("id.orig_h", "")},
-                        )
-                    else:
-                        fields.update(
-                            Horodatage=" ".join(obj.get(k, "") for k in ("date", "time")).strip(),
-                            **{
-                                "Adresse distante": obj.get("c-ip", ""),
-                                "Adresse locale": obj.get("s-ip", ""),
-                                "Adresse source": obj.get("c-ip", ""),
-                                "Adresse destination": obj.get("s-ip", ""),
-                                "Port destination": obj.get("s-port", ""),
-                                "Méthode": obj.get("cs-method", ""),
-                                "Chemin": obj.get("cs-uri-stem", ""),
-                                "Statut": obj.get("sc-status", ""),
-                                "Utilisateur": obj.get("cs-username", ""),
-                                "Agent": obj.get("cs(User-Agent)", ""),
-                                "Octets": obj.get("sc-bytes", "") or obj.get("cs-bytes", ""),
-                            },
-                        )
-            declaration = bool(declaration_text) or (
-                not fields and bool(table_format) and text.startswith("#")
-            )
-            if declaration:
-                # '#separator', '#fields', '#Software': a declaration of the format, not a
-                # record. Counting it as a raw line inflated the raw count of every Zeek
-                # and W3C file by its header, and showed declarations among the data rows.
-                fields = {"Format": table_format}
-            if "\0" in text:
-                fields = {}  # Later binary data is visibly raw, never structured text.
+            fields, declaration = decoder.decode(text)
             row = dict(
                 fields,
                 Lecture="Declaration"
@@ -853,13 +1003,11 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
             name = path.casefold()
             from fireblade.core import archives, external_archives
 
+            is_zip = prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+            is_tar = archives.tar_header(prefix, named=name.endswith(".tar"))
+            compression = None if is_zip or is_tar else archives.compression_kind(prefix)
             external_kind = external_archives.detect(prefix, "")
-            if (
-                not external_kind
-                and not prefix.startswith((b"PK\x03\x04", b"PK\x05\x06"))
-                and not archives.tar_header(prefix)
-                and not any(prefix.startswith(magic) for magic, _ in archives.STREAM_MAGIC)
-            ):
+            if not external_kind and not is_zip and not is_tar and not compression:
                 external_kind = external_archives.detect(b"", path)
             if external_kind:
                 if depth >= MAX_DEPTH:
@@ -872,7 +1020,12 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                 ):
                     if external_kind in external_archives.ARCHIVE_KINDS:
                         reader = external_archives.ExternalArchive(
-                            local, path, passwords, check_cancel, MAX_MEMBERS - member_count
+                            local,
+                            path,
+                            passwords,
+                            check_cancel,
+                            MAX_MEMBERS - member_count,
+                            kind=external_kind,
                         )
                         for ordinal, item in enumerate(reader.members(), 1):
                             check_cancel()
@@ -928,25 +1081,21 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             )
                 entry["status"] = "archive"
                 return
-            compression = None
-            if prefix.startswith(b"\x1f\x8b"):
-                compression = "gzip"
-            elif prefix.startswith(b"BZh"):
-                compression = "bzip2"
-            elif prefix.startswith(b"\xfd7zXZ\0") or name.endswith(".lzma"):
-                compression = "xz"
-            elif prefix.startswith(b"\x04\x22\x4d\x18") or name.endswith(".lz4"):
-                compression = "lz4"
-            elif prefix.startswith(b"\x28\xb5\x2f\xfd") or name.endswith((".zst", ".zstd", ".lz4")):
-                compression = "zstd"
-            if not compression and name.endswith(COMPRESSIONS):
-                raise ValueError("Signature de compression absente ou fichier tronqué")
+            if not compression and not (is_zip or is_tar):
+                if name.endswith(".lzma"):
+                    compression = "lzma"
+                elif name.endswith(".lz4"):
+                    compression = "lz4"
+                elif name.endswith((".zst", ".zstd")):
+                    compression = "zstd"
+                elif name.endswith(COMPRESSIONS):
+                    raise ValueError("Signature de compression absente ou fichier tronqué")
             if compression:
                 if depth >= MAX_DEPTH:
                     raise ValueError("Profondeur de compression/archives supérieure à 8")
                 child = path.rsplit(".", 1)[0] if name.endswith(COMPRESSIONS) else path + ".decoded"
-                if name.endswith(".tgz"):
-                    child = path[:-4] + ".tar"
+                if name.endswith((".tgz", ".tbz", ".tbz2", ".txz", ".tzst")):
+                    child = path.rsplit(".", 1)[0] + ".tar"
                 if compression == "gzip":
                     decoder = gzip.GzipFile(fileobj=incoming)
                 elif compression == "bzip2":
@@ -955,10 +1104,8 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                     decoder = io.BufferedReader(
                         StrictBlocks(incoming, bz2.BZ2Decompressor, "BZip2")
                     )
-                elif compression == "xz":
-                    decoder = io.BufferedReader(
-                        BoundedLzma(incoming, xz=prefix.startswith(b"\xfd7zXZ\0"))
-                    )
+                elif compression in ("xz", "lzma"):
+                    decoder = io.BufferedReader(BoundedLzma(incoming, xz=compression == "xz"))
                 elif compression == "lz4":
                     import lz4.frame
 
@@ -981,7 +1128,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                         pass
                 entry["status"] = "archive"
                 return
-            if prefix.startswith((b"PK\x03\x04", b"PK\x05\x06")) or name.endswith(".zip"):
+            if is_zip or (not is_tar and name.endswith(".zip")):
                 if depth >= MAX_DEPTH:
                     raise ValueError("Profondeur de compression/archives supérieure à 8")
                 # ZIP central-directory access requires a bounded disk spool.
@@ -1004,6 +1151,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                                     raise ReadBudgetExceeded(
                                         "Limite de 100000 membres Linux atteinte"
                                     )
+                                members.append(dict(path=member_path, status="directory"))
                                 continue
                             if (
                                 not safe_member(item.filename)
@@ -1047,7 +1195,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                                 read(Counted(child), member_path, depth + 1)
                 entry["status"] = "archive"
                 return
-            if name.endswith(".tar") or (len(prefix) > 262 and prefix[257:262] == b"ustar"):
+            if is_tar or name.endswith(".tar"):
                 if depth >= MAX_DEPTH:
                     raise ValueError("Profondeur de compression/archives supérieure à 8")
                 with tarfile.open(
@@ -1055,12 +1203,13 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                 ) as archive:
                     for ordinal, item in enumerate(archive, 1):
                         check_cancel()
+                        member_path = path + f"[entry {ordinal}]!/" + item.name
                         if item.isdir():
                             member_count += 1
                             if member_count > MAX_MEMBERS:
                                 raise ReadBudgetExceeded("Limite de 100000 membres Linux atteinte")
+                            members.append(dict(path=member_path, status="directory"))
                             continue
-                        member_path = path + f"[entry {ordinal}]!/" + item.name
                         if not safe_member(item.name) or not item.isfile() or item.issparse():
                             member_count += 1
                             if member_count > MAX_MEMBERS:
@@ -1075,13 +1224,17 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             continue
                         with archive.extractfile(item) as child:
                             read(child, member_path, depth + 1)
+                    check_tar_end(archive)
                 entry["status"] = "archive"
                 return
             if prefix.startswith(b"LPKSHHRH"):
                 if depth == 0:
                     # Plain files already support random access; avoid a second disk copy.
+                    stream.seek(0, 2)
+                    consume(stream.tell())
                     stream.seek(0)
                     for row in journal_rows(stream):
+                        consume(len(row["Texte brut"].encode("utf-8")))
                         emit(row, path, entry)
                 else:
                     with tempfile.TemporaryFile() as spool:
@@ -1091,13 +1244,24 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             spool.write(block)
                         spool.seek(0)
                         for row in journal_rows(spool):
+                            consume(len(row["Texte brut"].encode("utf-8")))
                             emit(row, path, entry)
                 entry["note"] = "Objets décodés ; scellement et hachages internes non vérifiés"
             elif re.fullmatch(r"(?:pacct|acct)(?:[.-].*)?", plain_name(path)):
                 for row in accounting_rows(Counted(incoming)):
                     emit(row, path, entry)
             elif re.fullmatch(r"(?:utmp|wtmp|btmp|lastlog)(?:[.-].*)?", plain_name(path)):
-                for row in binary_rows(Counted(incoming), path):
+                sparse = (
+                    sparse_lastlog_file_rows(stream, path, consume)
+                    if depth == 0 and plain_name(path).startswith("lastlog")
+                    else None
+                )
+                if sparse is None:
+                    records = binary_rows(Counted(incoming), path)
+                else:
+                    records, sizes = sparse
+                    entry.update(kind="sparse lastlog", **sizes)
+                for row in records:
                     emit(row, path, entry)
             elif prefix.startswith((b"__CURSOR=", b"__REALTIME_TIMESTAMP=")):
                 with tempfile.TemporaryFile() as spool:
@@ -1145,7 +1309,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
     if total:
         outputs.append(dict(csv=str(target), family="Journaux Linux", rows=total))
     if raw_count:
-        warnings.append(f"{raw_count} ligne(s) non structurée(s), conservée(s) en texte brut")
+        warnings.append(raw_warning(raw_count))
     for entry in members:
         if entry["status"] in ("error", "unsupported", "skipped"):
             warnings.append(entry["path"] + " : " + entry.get("reason", entry["status"]))

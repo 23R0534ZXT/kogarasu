@@ -21,7 +21,7 @@ class FileCommandsMixin:
             self,
             "Ouvrir des fichiers",
             "",
-            "Données (*.csv *.tsv *.txt *.xlsx *.xls);;Tous les fichiers (*)",
+            "Données (*.csv *.tsv *.txt *.xlsx *.xlsm *.xls);;Tous les fichiers (*)",
         )
         if paths:
             self.queue_files(paths)
@@ -168,7 +168,7 @@ class FileCommandsMixin:
                         ],
                     )
                     return ("Plugin TLE", view, None)
-                if path.suffix.lower() in (".xlsx", ".xls"):
+                if path.suffix.lower() in (".xlsx", ".xlsm", ".xls"):
                     candidate.import_excel(path, sheet, progress.progress.emit)
                 else:
                     candidate.import_csv(path, delimiter, encoding, progress.progress.emit)
@@ -176,7 +176,7 @@ class FileCommandsMixin:
 
                 return prepare_case_profile(candidate, self.preferences.auto_profiles)
             finally:
-                candidate.db.execute(f"SET threads={self.settings.threads}")
+                candidate.db.execute(f"SET threads={self.settings.effective_threads}")
 
         def imported(result):
             self.coverage_notice(
@@ -281,6 +281,7 @@ class FileCommandsMixin:
             ".tsv",
             ".txt",
             ".xlsx",
+            ".xlsm",
             ".xls",
             ".timeline",
             ".fireblade-session",
@@ -297,6 +298,7 @@ class FileCommandsMixin:
             ".tsv",
             ".txt",
             ".xlsx",
+            ".xlsm",
             ".xls",
             ".timeline",
             ".fireblade-session",

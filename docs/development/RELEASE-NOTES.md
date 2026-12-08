@@ -8,6 +8,10 @@ This maintenance release combines the corrective Host revisions since 0.16.3, th
 - Improved case persistence, portable transfers, import cancellation and recovery, annotation retention and diagnostics. Partial operations remain visible rather than being presented as complete.
 - Corrected analysis filtering, grouping, sorting, timeline clock handling and navigation back to original records.
 
+## Import audit refresh — 8 December 2026
+
+The 0.16.4 refresh includes the complete independent import audit and its corrections across single files, folders, multiple sources, archives, spreadsheets, SQLite, native readers, Linux logs, disk images and the Host/Desktop interfaces. Source hashes, companion identity, exact records, partial reads and resume behavior are verified. All 621 new regression cases passed; the reconciled local campaign recorded 3,787 distinct successes, four environment-dependent skips and no unresolved failures. See the [detailed qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.4/docs/validation/reports/20261208-import-audit/README.md) for scope and limitations.
+
 ## Investigation and delivery
 
 - More consistent case-local bookmarks, evidence links, process and graph correlations, finding and checklist state, and investigation tracking.

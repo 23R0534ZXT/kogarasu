@@ -194,6 +194,11 @@ async function startDiskAnalysis() {
 
 const retryState = { files: [], readers: [], caseId: null };
 
+const retryReaderOption = reader =>
+  `<option value="${reader}">${reader === "sqlite" ? "SQLite (raw tables)" : reader}</option>`;
+const retryFile = (path, collection) => retryState.files.find(entry =>
+  entry.path === path && entry.collection === collection);
+
 function reportFilter() {
   return $("report-filter").value || "unread";
 }
@@ -215,13 +220,12 @@ function renderRetryList() {
   $("report-summary").textContent = `${retryState.files.length} file(s) in the reports`
     + (aside ? `, ${aside} set aside` : "");
   $("retry-list").innerHTML = files.length
-    ? files.map((item) => `<div class="retry-line${item.ignored ? " aside" : ""}">
+    ? files.map((item) => `<div class="retry-line${item.ignored ? " aside" : ""}" data-collection="${escapeHtml(item.collection)}">
         <input type="checkbox" data-retry-tick="${escapeHtml(item.path)}" title="Tick to read it with the reader chosen above">
         <span class="retry-path" title="${escapeHtml(item.path)}">${escapeHtml(item.path.split(/[\\/]/).pop())}
           <em>${escapeHtml(["Files", "Inventory"].includes((item.tools || []).join()) && item.status === "complete" ? "read generically" : item.status)}${item.ignored ? " · set aside" : ""}${item.reason ? " — " + escapeHtml(item.reason) : ""}</em></span>
         <span class="pin">
-          <select data-retry-reader="${escapeHtml(item.path)}">${retryState.readers.map((reader) =>
-            `<option value="${reader}">${reader}</option>`).join("")}</select>
+          <select data-retry-reader="${escapeHtml(item.path)}">${retryState.readers.map(retryReaderOption).join("")}</select>
           <button class="btn" data-retry-run="${escapeHtml(item.path)}">Read</button>
           <button class="btn" data-report-aside="${escapeHtml(item.path)}"
             data-collection="${escapeHtml(item.collection)}" data-ignored="${item.ignored ? "1" : ""}"
@@ -230,10 +234,11 @@ function renderRetryList() {
             data-collection="${escapeHtml(item.collection)}">Remove</button>
         </span></div>`).join("")
     : '<div class="emptygrid">Nothing matches this filter in the collection reports.</div>';
-  $("retry-bulk-reader").innerHTML = retryState.readers.map((reader) => `<option value="${reader}">${reader}</option>`).join("");
+  $("retry-bulk-reader").innerHTML = retryState.readers.map(retryReaderOption).join("");
   $("retry-list").querySelectorAll("[data-retry-run]").forEach((node) => {
     node.addEventListener("click", () => runRetry(node.dataset.retryRun,
-      node.parentElement.querySelector("[data-retry-reader]").value));
+      node.parentElement.querySelector("[data-retry-reader]").value,
+      node.closest(".retry-line").dataset.collection));
   });
   $("retry-list").querySelectorAll("[data-report-aside]").forEach((node) => {
     node.addEventListener("click", () => setFileAside(node.dataset.collection,
@@ -313,7 +318,7 @@ async function runRetryTicked() {
   if (!caseId || state.openCase?.id !== caseId) return;
   const revision = caseOpenRevision;
   const ticked = [...$("retry-list").querySelectorAll("input[data-retry-tick]:checked")]
-    .map(box => retryState.files.find(entry => entry.path === box.dataset.retryTick)).filter(Boolean);
+    .map(box => retryFile(box.dataset.retryTick, box.closest(".retry-line").dataset.collection)).filter(Boolean);
   if (!ticked.length) { say("Tick at least one file first", true); return; }
   const reader = $("retry-bulk-reader").value;
   closeModals();
@@ -334,10 +339,10 @@ async function runRetryTicked() {
   } else rememberMessage(`${operationLabel(caseId)}: ${message}`);
 }
 
-async function runRetry(path, reader) {
+async function runRetry(path, reader, collection) {
   const caseId = retryState.caseId;
   const revision = caseOpenRevision;
-  const item = retryState.files.find(entry => entry.path === path);
+  const item = retryFile(path, collection);
   if (!item || !caseId || state.openCase?.id !== caseId) return;
   closeModals();
   say(`Reading ${item.path.split(/[\\/]/).pop()} with ${reader}…`);
@@ -1150,6 +1155,7 @@ async function loadHostOptions() {
 }
 
 const previewWorkbook = item => Array.isArray(item.payload?.sheets) && item.payload.sheets.length > 0;
+const previewImportable = item => !item.error && item.payload?.path && item.payload.importable !== false;
 
 function renderPreviewSheets() {
   const workbooks = previewState.items.filter(previewWorkbook);
@@ -1302,7 +1308,8 @@ function diskSourceEdited() {
 function showFolderPreviewSpace(payload) {
   if (payload?.kind !== "folder") return;
   importSpaceRequests.import = null;
-  if (payload.space) showImportSpace("import", payload.space);
+  if (payload.space) showImportSpace("import", payload.space, false,
+    `Estimate for ${payload.name}; additional selected sources may require more space`);
   else refreshImportSpace("import", { kind: "folder", source: payload.path });
 }
 
@@ -1501,7 +1508,7 @@ async function previewFiles(files) {
       items.push({ name: file.name, error: error.message });
     }
   }
-  const ready = items.filter(item => !item.error && item.payload?.path).length;
+  const ready = items.filter(previewImportable).length;
   const failed = items.length - ready;
   $("preview-note").textContent = `${ready} file(s) ready${failed ? ` · ${failed} could not be previewed` : ""}. Nothing has been read into the case yet.`;
   $("preview-note").classList.toggle("err", !ready);
@@ -1522,8 +1529,10 @@ async function previewServerPath() {
     if (!currentPreview(identifier, items)) return;
     items.push({ name: payload.name, payload, sheet: payload.sheet || "" });
     showFolderPreviewSpace(payload);
-    $("preview-note").textContent = "Preview ready. Nothing has been read into the case yet.";
-    $("preview-note").classList.remove("err");
+    $("preview-note").textContent = payload.importable === false
+      ? "This source cannot be imported with the chosen options. Choose another sheet or source."
+      : "Preview ready. Nothing has been read into the case yet.";
+    $("preview-note").classList.toggle("err", payload.importable === false);
   } catch (error) {
     if (!currentPreview(identifier, items)) return;
     $("preview-note").textContent = error.message;
@@ -1546,7 +1555,7 @@ function renderPreview() {
   document.querySelector('[data-act="preview-path"]').disabled = busy;
   renderPreviewSheets();
   $("preview-import").disabled = busy || previewState.capacity?.loading ||
-    !previewState.items.some((item) => !item.error && item.payload?.path);
+    !previewState.items.some(previewImportable);
   if (!previewState.items.length) { box.innerHTML = ""; return; }
   box.innerHTML = previewState.items.map((item, index) => {
     if (item.error) {
@@ -1584,7 +1593,7 @@ function renderPreview() {
       `<li>${escapeHtml(item.name || "")} — ${escapeHtml(item.operation || "")}${item.format ? " (" + escapeHtml(item.format) + ")" : ""}</li>`).join("");
     return `<div class="preview-card">
       <div class="preview-head"><b>${escapeHtml(payload.name)}</b>
-        <span class="${payload.profile ? "preview-ok" : "preview-neutral"}">${payload.profile ? "profile: " + escapeHtml(payload.profile) : "no declared profile"}</span>
+        <span class="${payload.importable === false ? "preview-bad" : payload.profile ? "preview-ok" : "preview-neutral"}">${payload.importable === false ? "not readable" : payload.profile ? "profile: " + escapeHtml(payload.profile) : "no declared profile"}</span>
         <span class="preview-size">${size}</span></div>
       <div class="note">${escapeHtml(payload.note || "")}</div>
       <div class="preview-columns"><table class="preview-table"><thead>
@@ -1635,7 +1644,7 @@ async function refreshPreviews(changedItems) {
       }
     }
     if (!currentPreview(identifier, items)) return;
-    const failed = items.filter(item => item.error).length;
+    const failed = items.filter(item => !previewImportable(item)).length;
     $("preview-note").textContent = `Re-read with the chosen options: ${items.length - failed} file(s) ready`
       + (failed ? `; ${failed} could not be previewed. They will not be imported.` : ". Nothing has been read into the case yet.");
     $("preview-note").classList.toggle("err", Boolean(failed));
@@ -1752,10 +1761,12 @@ function importStoppedMessage(files, kept) {
 }
 
 function importReadIssues(result) {
-  const issues = [];
-  if (result.failed_files) issues.push(`${result.failed_files} file(s)`);
-  if (result.incomplete_members) issues.push(`${result.incomplete_members} archive member(s)`);
-  return issues.length ? `${issues.join(" and ")} could not be read. See Imports.` : "";
+  const unread = [];
+  if (result.failed_files) unread.push(`${result.failed_files} file(s)`);
+  if (result.incomplete_members) unread.push(`${result.incomplete_members} archive member(s)`);
+  const issues = unread.length ? [`${unread.join(" and ")} could not be read.`] : [];
+  if (result.warning_files) issues.push(`${result.warning_files} file(s) were read with warnings or incomplete results.`);
+  return issues.length ? `${issues.join(" ")} See Imports.` : "";
 }
 
 async function confirmImport() {
@@ -1776,7 +1787,7 @@ async function confirmImport() {
     : `${imported} file(s) imported${notice ? " — " + notice : ""}`);
   const failedMessage = (outcome) => outcome.error || outcome.result?.message
     || "No analysis could be read. See Imports for file diagnostics.";
-  const ready = structuredClone(previewState.items.filter((item) => !item.error && item.payload?.path));
+  const ready = structuredClone(previewState.items.filter(previewImportable));
   if (!ready.length) return;
   const operation = createOperation("import", "Importing", caseId);
   const foreground = () => state.openCase?.id === caseId
@@ -1801,61 +1812,48 @@ async function confirmImport() {
   // Files chosen together are one collection: the layout (per file, per artifact family, or one
   // grid for everything) is how that collection is laid out, so it is imported in one go. A
   // workbook is read sheet by sheet and keeps its own import.
-  // Multiple uploaded archives form one operation even in per-file layout,
-  // so a password already accepted in this import can unlock its siblings.
-  const archiveSelection = ready.every((item) => item.uploaded) &&
-    ready.some((item) => item.payload.kind === "archive");
-  const together = (layout !== "files" || archiveSelection) && ready.length > 1 &&
-    ready.every((item) => item.payload.kind !== "folder" && !/\.(xlsx|xlsm|xls)$/i.test(item.payload.path));
-  if (together) {
-    say(`Importing ${ready.length} files…`);
-    try {
-      const job = await startImportJob(caseId, ready.map((item) => item.payload.path), layout, options, "");
-      const outcome = await followImportJob(job, operation);
-      if (["complete", "complete_with_warnings"].includes(outcome.status) && outcome.result?.analyses) {
-        imported = outcome.result.read_files ?? ready.length;
-        const issues = importReadIssues(outcome.result);
-        if (issues) failures.push(issues);
-        notice = outcome.result.notice || notice;
-      }
-      else if (outcome.status === "cancelled" || outcome.status === "interrupted") {
-        stopped = true;
-        kept = (outcome.result && outcome.result.analyses) || 0;
-        if (outcome.status === "interrupted") interruption = outcome.message || "";
-      } else failures.push(failedMessage(outcome));
-    } catch (error) {
-      failures.push(error.message);
-    }
-    await refresh();
-    return;
-  }
+  // Archives and folders form one operation even in per-file layout, so
+  // adjacent volumes, duplicate files and verified passwords are shared.
+  // A chosen worksheet must not prevent the other sources from being merged.
+  const collection = ready.filter(item => !previewWorkbook(item));
+  const together = collection.length > 1 && (layout !== "files" ||
+    collection.some(item => ["folder", "archive"].includes(item.payload.kind)));
+  const batches = [];
   for (const item of ready) {
-    const source = item.payload && item.payload.path;
-    if (!source) continue;
+    if (!together || previewWorkbook(item)) batches.push([item]);
+    else if (item === collection[0]) batches.push(collection);
+  }
+  for (const batch of batches) {
+    const item = batch[0];
+    const grouped = batch.length > 1;
+    const source = grouped ? batch.map(entry => entry.payload.path) : item.payload.path;
+    const name = grouped ? `${batch.length} sources` : item.name;
     if (operation.stopRequested) { stopped = true; break; }
-    const message = `Importing ${item.name}…`;
+    const message = `Importing ${name}…`;
     if (foreground()) say(message);
     updateOperation(operation, {message});
     try {
-      const job = await startImportJob(caseId, source, layout, options, item.sheet || item.payload.sheet || "",
-        item.payload.kind === "folder" ? parsingThreads : null);
+      const job = await startImportJob(caseId, source, layout, options,
+        grouped ? "" : item.sheet || item.payload.sheet || "",
+        batch.some(entry => entry.payload.kind === "folder") ? parsingThreads : null);
       const outcome = await followImportJob(job, operation);
       // A folder is one source holding several files: say how many were read, not "1".
       if (["complete", "complete_with_warnings"].includes(outcome.status) && outcome.result?.analyses) {
         notice = outcome.result.notice || notice;
-        imported += outcome.result.read_files ?? Math.max(1, Number((item.payload && item.payload.count) || 0));
+        imported += outcome.result.read_files ?? batch.reduce((count, entry) =>
+          count + Math.max(1, Number(entry.payload.count || 0)), 0);
         const issues = importReadIssues(outcome.result);
-        if (issues) failures.push(`${item.name} — ${issues}`);
+        if (issues) failures.push(grouped ? issues : `${name} — ${issues}`);
       } else if (outcome.status === "cancelled" || outcome.status === "interrupted") {
         stopped = true;
         kept = (outcome.result && outcome.result.analyses) || 0;
         if (outcome.status === "interrupted") interruption = outcome.message || "";
         break;
       } else {
-        failures.push(`${item.name}: ${failedMessage(outcome)}`);
+        failures.push(`${name}: ${failedMessage(outcome)}`);
       }
     } catch (error) {
-      failures.push(`${item.name}: ${error.message}`);
+      failures.push(`${name}: ${error.message}`);
       break;
     }
   }
@@ -3065,10 +3063,11 @@ async function viewCollectedFile() {
   const chosen = selectedCollectedFile();
   if (!chosen) { say("Select a file first", true); return; }
   const caseId = state.openCase.id;
-  const isCurrent = () => state.openCase?.id === caseId && importState.selected === chosen.file.path;
+  const isCurrent = () => state.openCase?.id === caseId && importState.selected === chosen.file.path
+    && importState.collection === chosen.collection.name;
   try {
     const payload = await apiPost(`/api/cases/${caseId}/preview`,
-      { source: chosen.file.path });
+      { source: chosen.file.path, ...(chosen.file.sheet ? { sheet: chosen.file.sheet } : {}) });
     if (!isCurrent()) return;
     const note = payload.kind === "table" ? payload.note : chosen.file.output_count > 0
       ? "Open the parsed analysis to view records from this file."
@@ -6677,16 +6676,25 @@ function renderImports() {
   }));
   const term = ($("imports-search").value || "").trim().toLowerCase();
   // What a file produced, when it produced an analysis: the desktop's "Outputs".
+  // The same source can be read by more than one import (e.g. different sheets).
+  // Associate an output with both its collection and its source path.
+  const sourceKey = (collection, path) => JSON.stringify([collection, path]);
   const outputs = new Map();
   for (const analysis of (state.openCase && state.openCase.analyses) || []) {
-    if (analysis.source) outputs.set(analysis.source, analysis.label);
+    if (analysis.source) {
+      const key = sourceKey(analysis.collection?.key || "", analysis.source);
+      const labels = outputs.get(key) || [];
+      labels.push(analysis.label);
+      outputs.set(key, labels);
+    }
   }
   const rows = [];
-  let imported = 0, failed = 0, companions = 0, partial = 0, parked = 0;
+  let imported = 0, failed = 0, companions = 0, partial = 0, parked = 0, generated = 0;
   for (const collection of importState.collections) {
     for (const file of collection.files || []) {
       const readState = importReadState(file);
-      if (readState === "parked") parked += 1;
+      if (file.generated) generated += 1;
+      else if (readState === "parked") parked += 1;
       else if (readState === "companion") companions += 1;
       else if (readState === "read") imported += 1;
       else if (readState === "partial") partial += 1;
@@ -6697,13 +6705,15 @@ function renderImports() {
       if (!wanted && file.ignored) continue;
       if (term && !`${file.name} ${file.path} ${file.reason} ${(file.tools || []).join(" ")}`
         .toLowerCase().includes(term)) continue;
+      const labels = outputs.get(sourceKey(collection.name, file.path));
+      const output = labels?.length === 1 && file.output_count <= 1 ? labels[0] : file.outputs;
       rows.push(`<tr data-import="${escapeHtml(file.path)}" data-collection="${escapeHtml(collection.name)}"
-          class="${importState.selected === file.path ? "sel" : ""}">
-        <td>${escapeHtml(file.status)}${file.ignored ? " · parked" : ""}</td>
+          class="${importState.selected === file.path && importState.collection === collection.name ? "sel" : ""}">
+        <td>${escapeHtml(file.status)}${file.generated ? " · generated output" : ""}${file.ignored ? " · parked" : ""}</td>
         <td title="${escapeHtml(file.path)}">${escapeHtml(file.name)}</td>
         <td>${escapeHtml((file.tools || []).join(", "))}</td>
         <td title="${escapeHtml(file.reason)}">${escapeHtml(file.reason)}</td>
-        <td title="${escapeHtml(file.sha256 || "")}">${escapeHtml(outputs.get(file.path) || file.outputs || "")}${file.member_count ? ` · ${file.member_count} members` : ""}</td></tr>`);
+        <td title="${escapeHtml(file.sha256 || "")}">${escapeHtml(output || "")}${file.member_count ? ` · ${file.member_count} members` : ""}</td></tr>`);
     }
   }
   $("imports-rows").innerHTML = rows.length ? rows.join("")
@@ -6719,7 +6729,8 @@ function renderImports() {
     `${importState.collections.length} import(s) — ${imported} file(s) read, ${failed} not read`
     + (partial ? `, ${partial} partially read` : "")
     + (companions ? `, ${companions} companion file(s) associated with their primary source` : "")
-    + (parked ? `, ${parked} parked` : "");
+    + (parked ? `, ${parked} parked` : "")
+    + (generated ? `, ${generated} generated reader output(s)` : "");
   $("imports-members").disabled = !selectedCollectedFile()?.file.member_count;
   if ($("imports-view").style.display !== "none") say($("imports-summary").textContent);
 }

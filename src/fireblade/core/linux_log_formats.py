@@ -59,6 +59,55 @@ def audit_value(value):
     return value
 
 
+def cef_fields(message):
+    """Decode one CEF header; a pipe after an escaped backslash is a delimiter."""
+    marker = re.search(r"(?:^|\s)CEF:(\d+)\|", message) if "CEF:" in message else None
+    if not marker:
+        return {}
+    content = message[marker.start() :].lstrip()
+    parts = []
+    start = index = 0
+    while index < len(content) and len(parts) < 7:
+        if content[index] == "\\" and index + 1 < len(content):
+            index += 2
+            continue
+        if content[index] == "|":
+            parts.append(content[start:index])
+            start = index + 1
+        index += 1
+    if len(parts) != 7:
+        return {}
+
+    def unescape(value, mapping):
+        return re.sub(r"\\(.)", lambda match: mapping.get(match[1], match[0]), value)
+
+    header = [unescape(value, {"|": "|", "\\": "\\"}) for value in parts]
+    extension_text = content[start:]
+    extension = {}
+    matches = list(re.finditer(r"(?:^| )([A-Za-z][A-Za-z0-9]*)=", extension_text))
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(extension_text)
+        extension[match[1]] = unescape(
+            extension_text[match.end() : end],
+            {"=": "=", "n": "\n", "r": "\r", "\\": "\\"},
+        )
+    fields = {
+        "Format": "CEF",
+        "Champs": json.dumps({"header": header, "extension": extension}, ensure_ascii=False),
+        "Événement": header[4],
+        "Statut": header[6],
+    }
+    for key, target in [
+        ("src", "Adresse source"),
+        ("dst", "Adresse destination"),
+        ("suser", "Utilisateur"),
+        ("request", "Chemin"),
+    ]:
+        if key in extension:
+            fields[target] = extension[key]
+    return fields
+
+
 def enrich(fields, text):
     fields = dict(fields)
     fmt = fields.get("Format", "")
@@ -78,8 +127,27 @@ def enrich(fields, text):
         fields["Clé de corrélation"] = (
             fields.get("Hôte", "") + "|" + fields["Horodatage"] + ":" + fields["Événement"]
         )
+    elif fmt == "Zeek TSV":
+        fields["Horodatage UTC"] = utc_time(fields.get("Horodatage", ""), epoch=True)
     else:
         fields["Horodatage UTC"] = utc_time(fields.get("Horodatage", ""))
+    if fields.get("Lecture") in ("Raw", "Declaration") or fmt in (
+        "Zeek TSV",
+        "W3C extended",
+        "utmp glibc LE",
+        "lastlog glibc LE",
+        "Linux acct_v3",
+    ):
+        return fields
+    # A message can itself resemble a firewall, sudo, SSH, or CEF record.
+    # Enrich its payload, not at the cost of replacing the enclosing native
+    # journal sequence number, JSON object, audit correlation or field list.
+    native = (
+        dict(fields)
+        if fmt in ("systemd journal", "Journal export", "JSON Lines", "Linux audit")
+        else None
+    )
+    rfc5424 = dict(fields) if fmt == "Syslog RFC5424" else None
     ssh = (
         re.search(
             r"\b(Accepted|Failed) (\S+) for (invalid user )?(\S+) from (\S+) port (\d+)", message
@@ -124,36 +192,19 @@ def enrich(fields, text):
         ]:
             fields[target] = pairs.get(key, "")
         fields["Champs"] = json.dumps(pairs, ensure_ascii=False)
-    cef = re.search(r"(?:^|\s)CEF:(\d+)\|", message) if "CEF:" in message else None
-    if cef:
-        # Split only unescaped pipes; preserve raw extension values in Champs.
-        parts = re.split(r"(?<!\\)\|", message[cef.start() :].lstrip(), maxsplit=7)
-        if len(parts) == 8:
-            fields["Format"] = "CEF"
-            header = [v.replace(r"\|", "|").replace("\\\\", "\\") for v in parts[:7]]
-            extension = {}
-            matches = list(re.finditer(r"(?:^| )([A-Za-z][A-Za-z0-9]*)=", parts[7]))
-            for index, match in enumerate(matches):
-                end = matches[index + 1].start() if index + 1 < len(matches) else len(parts[7])
-                extension[match[1]] = (
-                    parts[7][match.end() : end]
-                    .replace(r"\=", "=")
-                    .replace(r"\n", "\n")
-                    .replace(r"\r", "\r")
-                )
-            fields["Champs"] = json.dumps(
-                {"header": header, "extension": extension}, ensure_ascii=False
-            )
-            fields["Événement"] = header[4]
-            fields["Statut"] = header[6]
-            for key, target in [
-                ("src", "Adresse source"),
-                ("dst", "Adresse destination"),
-                ("suser", "Utilisateur"),
-                ("request", "Chemin"),
-            ]:
-                if key in extension:
-                    fields[target] = extension[key]
+    fields.update(cef_fields(message))
+    if native is not None:
+        fields.update(native)
+    if rfc5424 is not None and (
+        fields["Champs"] != rfc5424["Champs"] or fields["Événement"] != rfc5424["Événement"]
+    ):
+        # Payload-derived event identifiers and extension fields do not make
+        # the enclosing RFC5424 message ID/structured data disappear.
+        original = json.loads(rfc5424["Champs"])
+        original["message_id"] = rfc5424["Événement"]
+        if fields["Champs"] != rfc5424["Champs"]:
+            original.update(json.loads(fields["Champs"]))
+        fields["Champs"] = json.dumps(original, ensure_ascii=False, separators=(",", ":"))
     return fields
 
 

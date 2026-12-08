@@ -17,6 +17,7 @@ Nothing is decoded that the file does not state, and the source is only ever rea
 import codecs
 import csv
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -34,6 +35,7 @@ TEXT_BYTES = (
     4 * 1024 * 1024
 )  # a text file is read to here; the rest is counted, not dropped silently
 JSON_BYTES = 32 * 1024**2
+JSON_SUFFIXES = {".json", ".jsonl", ".js"}
 
 INVENTORY_HEADER = [
     "Path",
@@ -74,43 +76,45 @@ def classify(path):
         return "sqlite"
     if head.startswith(b"mozLz40\x00"):
         return "mozlz4"
-    if head[:2] == b"MZ":
+    if head[:2] == b"MZ" and pe_fields(path):
         return "pe"
-    if encoding := textreader.bom_encoding(head):
+    suffix = path.suffix.casefold()
+    textish = suffix in (*textreader.TEXT_SUFFIXES, *textreader.HTML_SUFFIXES) or (
+        suffix in JSON_SUFFIXES
+    )
+    encoding = textreader.bom_encoding(head) or (
+        textreader.utf16_without_bom(head) if textish else None
+    )
+    if encoding:
         decoded = head.decode(encoding, errors="replace")
-        if path.suffix.casefold() in (".json", ".jsonl", ".js") and decoded.lstrip()[:1] in (
-            "{",
-            "[",
-        ):
-            return "json"
-        return "text"
-    if path.suffix.casefold() in textreader.STRUCTURED_SUFFIXES and textreader.utf16_without_bom(
-        head
+    else:
+        if b"\x00" in head[:2048]:
+            return "binary"
+        # A prefix may end inside a perfectly valid UTF-8 character. Decode it
+        # as a sample, not a complete document, before checking the JSON token.
+        decoded, used = textreader.decode_bytes(head, partial=True)
+        controls = sum(byte < 9 or 13 < byte < 32 for byte in head)
+        if head and controls >= len(head) * 0.02 and (not textish or used != "utf-8"):
+            return "binary"
+    start = decoded.lstrip()
+    if suffix in JSON_SUFFIXES and start[:1] in ("{", "["):
+        return "json"
+    # JSON and JSON Lines also allow top-level strings, numbers and literals.
+    # Do not apply that rule to JavaScript files, which may contain source code.
+    if (
+        suffix in (".json", ".jsonl")
+        and start
+        and (start[0] in '"-0123456789' or start.startswith(("true", "false", "null")))
     ):
-        return "text"
-    if b"\x00" in head[:2048]:
-        return "binary"
-    try:
-        head.decode("utf-8")
-        return (
-            "json"
-            if head.lstrip()[:1] in (b"{", b"[")
-            and path.suffix.casefold() in (".json", ".jsonl", ".js")
-            else "text"
-        )
-    except UnicodeDecodeError:
-        return (
-            "text"
-            if sum(byte < 9 or 13 < byte < 32 for byte in head) < len(head) * 0.02
-            else "binary"
-        )
+        return "json"
+    return "text"
 
 
 def _text(raw, encoding=None, *, partial=False):
     if encoding and encoding != "auto":
         decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
         return decoder.decode(raw, final=not partial).removeprefix("\ufeff")
-    declared = textreader.bom_encoding(raw)
+    declared = textreader.bom_encoding(raw) or textreader.utf16_without_bom(raw)
     if declared:
         decoder = codecs.getincrementaldecoder(declared)(errors="strict")
         return decoder.decode(raw, final=not partial)
@@ -136,13 +140,44 @@ def _path_key(key):
     return re.sub(r"([\\.\[\]])", r"\\\1", key) if key else r"\e"
 
 
+class _JSONNumber(str):
+    """A JSON numeric token, kept exactly as written rather than rounded to float."""
+
+
+def _load_json(text):
+    return json.loads(text, parse_int=_JSONNumber, parse_float=_JSONNumber)
+
+
+def _dump_json(value):
+    # The ordinary JSON serializer would quote our numeric strings. Preserve the
+    # token as a number inside serialized arrays too (including mixed structures).
+    if isinstance(value, _JSONNumber):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_dump_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return (
+            "{"
+            + ", ".join(
+                json.dumps(key, ensure_ascii=False) + ": " + _dump_json(item)
+                for key, item in value.items()
+            )
+            + "}"
+        )
+    return json.dumps(value, ensure_ascii=False)
+
+
 def _flatten(value, prefix=""):
     if isinstance(value, dict):
+        if not value:
+            # Empty objects are evidence too: do not emit a zero-field CSV
+            # record (a physical empty line, which is ignored on import).
+            yield prefix or "Value", "{}"
         for key, item in value.items():
             key = _path_key(str(key))
             yield from _flatten(item, f"{prefix}.{key}" if prefix else key)
     elif isinstance(value, list) and not (value and all(isinstance(item, dict) for item in value)):
-        yield prefix, json.dumps(value, ensure_ascii=False)
+        yield prefix or "Value", _dump_json(value)
     elif isinstance(value, list):
         for number, item in enumerate(value):
             yield from _flatten(item, f"{prefix}[{number}]")
@@ -182,12 +217,13 @@ def pe_fields(path):
     return fields
 
 
-def inventory_row(path):
+def inventory_row(path, *, check=lambda: None):
     path = Path(path)
     stat = path.stat()
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(1 << 20), b""):
+            check()
             digest.update(block)
     kind = classify(path)
     row = {
@@ -203,6 +239,15 @@ def inventory_row(path):
         row.update(pe_fields(path))
     if not stat.st_size:
         row["Note"] = "empty file"
+    after = path.stat()
+    if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != (
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mtime_ns,
+        after.st_ctime_ns,
+    ):
+        raise OSError("The source changed while reading its inventory metadata.")
     return row
 
 
@@ -227,7 +272,7 @@ def write_inventory(
         for path in paths:
             check()
             try:
-                row = inventory_row(path)
+                row = inventory_row(path, check=check)
             except OSError as exc:
                 row = {"Path": str(path), "Name": Path(path).name, "Note": f"unreadable: {exc}"}
             if on_row:
@@ -259,14 +304,43 @@ def _write_rows(target, header, rows):
     return count
 
 
+def _incomplete_wal(path):
+    """Detect missing header/frame bytes in an ordinary incomplete WAL copy.
+
+    This is a structural check, not validation/recovery of every WAL checksum.
+    SQLite decides which committed transactions it can actually read.
+    """
+    size = path.stat().st_size
+    if size < 32:
+        return True
+    with path.open("rb") as stream:
+        magic, _version, page_size = struct.unpack(">III", stream.read(12))
+    if magic not in (0x377F0682, 0x377F0683) or not (
+        512 <= page_size <= 65536 and page_size & (page_size - 1) == 0
+    ):
+        return True
+    return (size - 32) % (24 + page_size) != 0
+
+
 @contextmanager
-def _sqlite_connection(source, output):
+def _sqlite_connection(source, output, warnings):
     """Read committed WAL data on a private copy without modifying the evidence."""
-    candidates = [
-        path
-        for path in source.parent.iterdir()
-        if path.name.casefold() == source.name.casefold() + "-wal"
-    ]
+    name = source.name.casefold()
+    candidates = []
+    for path in source.parent.iterdir():
+        companion = path.name.casefold()
+        if companion == name + "-wal":
+            candidates.append(path)
+        elif companion == name + "-journal":
+            try:
+                present = path.is_symlink() or not path.is_file() or bool(path.stat().st_size)
+            except OSError:
+                present = True
+            if present:
+                warnings.append(
+                    "SQLite rollback journal companion not replayed; "
+                    "the main database contents require verification."
+                )
     if len(candidates) > 1:
         raise ValueError("Ambiguous SQLite WAL filenames")
     wal = candidates[0] if candidates else source.with_name(source.name + "-wal")
@@ -281,7 +355,13 @@ def _sqlite_connection(source, output):
             )
             working = Path(directory) / "database.sqlite"
             shutil.copyfile(source, working)
-            shutil.copyfile(wal, working.with_name(working.name + "-wal"))
+            working_wal = working.with_name(working.name + "-wal")
+            shutil.copyfile(wal, working_wal)
+            if _incomplete_wal(working_wal):
+                warnings.append(
+                    "SQLite WAL is incomplete or unrecognized; "
+                    "only recoverable committed data will be read."
+                )
             # immutable=1 disables WAL reading. The private writable directory lets
             # SQLite rebuild its WAL index while the database is opened read-only.
             immutable = False
@@ -326,7 +406,7 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
     name = source.name
 
     if kind == "sqlite":
-        with _sqlite_connection(source, output) as connection:
+        with _sqlite_connection(source, output, warnings) as connection:
             connection.text_factory = lambda raw: raw.decode("utf-8", errors="replace")
             tables = [
                 row[0]
@@ -356,9 +436,13 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
     elif kind in ("mozlz4", "json"):
         text = _json_text(source, kind == "mozlz4", encoding)
         try:
-            documents = [json.loads(text)]
+            documents = [_load_json(text)]
         except ValueError:
-            documents = [json.loads(line) for line in text.splitlines() if line.strip()]
+            # splitlines() also splits U+2028, NEL and paragraph separators,
+            # which are valid characters inside a JSON string. JSONL boundaries
+            # are physical newline records, not Unicode presentation breaks.
+            with io.StringIO(text, newline=None) as lines:
+                documents = [_load_json(line) for line in lines if line.strip()]
         records = (
             documents[0]
             if len(documents) == 1

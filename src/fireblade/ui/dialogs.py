@@ -52,7 +52,7 @@ class ImportDialog(QDialog):
         form.addRow("Enregistrer l’analyse :", destination)
         layout.addLayout(form)
         self.sheet = None
-        excel = not plugin and source.suffix.lower() in (".xlsx", ".xls")
+        excel = not plugin and source.suffix.lower() in (".xlsx", ".xlsm", ".xls")
         if excel:
             from fireblade.core.spreadsheets import sheet_names
 

@@ -1,0 +1,264 @@
+{
+  "result": "passed",
+  "analyses": 17,
+  "rows": 197516,
+  "cells": 5932492,
+  "inputs": [
+    {
+      "source": "audit-work/native/upstream/boot/$Boot",
+      "sha256": "b05edd03da532c4a50bbc293675a843bd3737922c5b5b5daafcb0f11458486cd",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "MFTECmd",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/b1bc4d1a6d1d47ab8044e62b62565ba2/20261208113508_MFTECmd_$Boot_Output.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/ab499dd6366f42b89c616f1c0e32315a.timeline",
+              "rows": 1,
+              "profile": "Boot"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/usn/$J",
+      "sha256": "3927fdb4559997abec7d46f83ef9481607808ae79a5dae574799e2dbb5332d15",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "MFTECmd",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/26b5692186ed40c4ab9dcf749f7f665f/20261208113509_MFTECmd_$J_Output.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/a6a12db29cf94019b47e38330f9d4e80.timeline",
+              "rows": 82151,
+              "profile": "J"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/i30/$I30",
+      "sha256": "070caf5b4f88a7940537506db1a470a3bbf3b1bf94562b699b20cc74eee223d7",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "MFTECmd",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/f8c72e9bb0ae482f9c65fcdbca895cf5/20261208113514_MFTECmd_$I30_Output.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/8b0658b3d6004471888a70b9891efe2b.timeline",
+              "rows": 88,
+              "profile": "I30"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/sds/$Secure_$SDS",
+      "sha256": "bac95c15f21a4422696610f96bf01bd5035902ac2d01a4421cb115c8c9b9268b",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "MFTECmd",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/7325c844dd354979b781e8c124244e77/20261208113517_MFTECmd_$SDS_Output.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/265f597174254d9195554a4b8939e070.timeline",
+              "rows": 508,
+              "profile": "Sds"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/logfile/$LogFile",
+      "sha256": "3c7d35d9d974c9a6215c45428d2193fe2530f5007a1b8523bac9edd5581c4ac7",
+      "status": "attention",
+      "runs": [
+        {
+          "tool": "MFTECmd",
+          "status": "complete_with_warnings",
+          "warnings": [
+            "audit-work/native/upstream/logfile/$LogFile: 1 problem(s) with pages or records were found and skipped. Use --debug to see them"
+          ],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/e50d6bafc38a4b0aa8e5361dac98f7a7/20261208113518_MFTECmd_$LogFile_Output.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/1975d3699a6043e79ee10e8a0e906eae.timeline",
+              "rows": 113738,
+              "profile": "LogFile"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/amcache-modern/Amcache.hve",
+      "sha256": "87c40807d612640a818662904db5f558c215e03f83d6f050c2a5c4449ac8fede",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "AmcacheParser",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_AssociatedFileEntries.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/bf522dde88284423a8b3de8af375864b.timeline",
+              "rows": 123,
+              "profile": "AmcacheParserNewFiles"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_DeviceContainers.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/9279f91265f44fb18b6afff4e302faa5.timeline",
+              "rows": 15,
+              "profile": "AmcacheParserDeviceContainer"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_DevicePnps.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/3c63e748e64a4d789f4e6aae638dda0e.timeline",
+              "rows": 187,
+              "profile": "AmcacheParserNewDevicePnP"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_DriverBinaries.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/a2aaeb8570f94a8f890020762e8aa748.timeline",
+              "rows": 383,
+              "profile": "AmcacheParserDriverBinary"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_DriverPackages.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/481be73b19f54a2d94d63c87f58888e3.timeline",
+              "rows": 4,
+              "profile": "AmcacheParserDriverPackage"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_ProgramEntries.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/93dbc815d58c4396b725da5633f5bd48.timeline",
+              "rows": 109,
+              "profile": "AmcacheParserNewProgram"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_ShortCuts.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/b3660b91eb5b4f73b20422ea7a6486c2.timeline",
+              "rows": 44,
+              "profile": "AmcacheParserNewShortcut"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/1f4e904c81d44b6184e42d4a34303728/20261208113533_Amcache_UnassociatedFileEntries.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/8b21a0405cbc4797bc74dbf975942999.timeline",
+              "rows": 155,
+              "profile": "AmcacheParserNewFiles"
+            }
+          ]
+        }
+      ],
+      "companions": {
+        "audit-work/native/upstream/amcache-modern/Amcache.hve.LOG1": "bffb5f40ef937a7c44245fb3a170eb7b5eb284111391f245c570fd209211df7f",
+        "audit-work/native/upstream/amcache-modern/Amcache.hve.LOG2": "2cb3494f0a4d51e955d5701e83333f6d4994e8d1d429e2780b5d86dab111ae92"
+      }
+    },
+    {
+      "source": "audit-work/native/upstream/amcache-modern/Amcache.hve.LOG1",
+      "sha256": "bffb5f40ef937a7c44245fb3a170eb7b5eb284111391f245c570fd209211df7f",
+      "status": "companion",
+      "runs": [],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/amcache-modern/Amcache.hve.LOG2",
+      "sha256": "2cb3494f0a4d51e955d5701e83333f6d4994e8d1d429e2780b5d86dab111ae92",
+      "status": "companion",
+      "runs": [],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/custom-jump/590aee7bdd69b59b.customDestinations-ms",
+      "sha256": "1cc1d658d29e3c6be48510a1a5646897dd8b966acf9fabb0f48b381c470dea3c",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "JLECmd",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/ce7cf16fb2fb4bf8a1c3d63b97cb0576/20261208113541_CustomDestinations.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/2f427cfa64dc4b5ab34069188a3c10e2.timeline",
+              "rows": 3,
+              "profile": "JLECmdCustom"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/recycle-v1/$I6SODDB",
+      "sha256": "b21164d7a2ccd920c5425ebe29050290ef737f8ea8ecb2941ed9cb0dd865d794",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "RBCmd",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/0cb0de06ebfd4c88863382e7650d8886/20261208113545_RBCmd_Output.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/e7dbf5b2aaf149d29537b61ddebc9972.timeline",
+              "rows": 1,
+              "profile": "RBCmd"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    },
+    {
+      "source": "audit-work/native/upstream/prefetch-compressed/KAPE.EXE-07476F82.pf",
+      "sha256": "9fbf619716f5f00a37935876d9f27a189d2ab8be2850e8b9c8e65e96cd283dbd",
+      "status": "complete",
+      "runs": [
+        {
+          "tool": "PECmd",
+          "status": "complete",
+          "warnings": [],
+          "outputs": [
+            {
+              "csv": "audit-work/native/root-final-extra/results/695e7dcb198243bc9b3c301a22c7c7a9/20261208113547_PECmd_Output.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/afba6b1504654550aac16c3d78691d99.timeline",
+              "rows": 1,
+              "profile": "PECmd"
+            },
+            {
+              "csv": "audit-work/native/root-final-extra/results/695e7dcb198243bc9b3c301a22c7c7a9/20261208113547_PECmd_Output_Timeline.csv",
+              "analysis": "audit-work/native/root-final-extra/analyses/34ea434cea2940dbb5c03fc4ff6e667d.timeline",
+              "rows": 5,
+              "profile": "PECmdTimeline"
+            }
+          ]
+        }
+      ],
+      "companions": {}
+    }
+  ]
+}

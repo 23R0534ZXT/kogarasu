@@ -275,6 +275,18 @@ class InvestigationLibrary:
             write_json(self.folder(identifier) / "case.json", data)
         return data
 
+    def record_collections(self, identifier, collections, expected_revision=None):
+        """Register durable import receipts without rewriting an analysis session."""
+        with self.lock(identifier):
+            data = self.read(identifier)
+            self.check_revision(data, expected_revision)
+            if data["collections"] == collections:
+                return data
+            data.update(collections=collections, updated=now(), revision=uuid.uuid4().hex)
+            self.validate(data)
+            write_json(self.folder(identifier) / "case.json", data)
+        return data
+
     @staticmethod
     def check_revision(data, expected):
         if expected is not None and data["revision"] != expected:

@@ -1,0 +1,33 @@
+{
+  "status": "passed",
+  "boot": "raw BPB fields",
+  "usn": 82151,
+  "i30": {
+    "active": 50,
+    "slack": 38,
+    "raw_names": 88
+  },
+  "sds": {
+    "raw_physical": 1016,
+    "unique": 508
+  },
+  "logfile": {
+    "lsns_in_fixed_pages": 113738,
+    "partial": true,
+    "physical_offset_unqualified": 427
+  },
+  "amcache_modern": {
+    "auxiliary_raw_keys": {
+      "InventoryApplicationShortcut": 44,
+      "InventoryDeviceContainer": 15,
+      "InventoryDevicePnp": 187,
+      "InventoryDriverBinary": 383,
+      "InventoryDriverPackage": 4
+    },
+    "replayed_files": 278,
+    "replayed_programs": 109
+  },
+  "custom_jump": 3,
+  "recycle_v1": 1,
+  "compressed_prefetch": 5
+}

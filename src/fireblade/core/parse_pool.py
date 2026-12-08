@@ -105,7 +105,7 @@ class ParsePool:
             if lock.acquire(timeout=0.1):
                 return
 
-    def run(self, source, output, span=None):
+    def run(self, source, output, span=None, *, label=None):
         """Parse one file in a child process and return its report."""
         check_cancel()
         self.start()
@@ -116,6 +116,8 @@ class ParsePool:
             self._idle.release()
             raise RuntimeError("Bassin de lecture fermé")
         job = dict(source=str(source), output=str(output), span=span)
+        if label is not None:
+            job["label"] = str(label)
         target = self._new_output(job)
         try:
             result = self._send(worker, job)
