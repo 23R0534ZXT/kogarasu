@@ -30,6 +30,7 @@ from pathlib import Path
 
 from fireblade.core import textreader
 from fireblade.core.encodings import filesystem_display
+from fireblade.core.timestamps import canonical_time, stat_time
 
 TEXT_BYTES = (
     4 * 1024 * 1024
@@ -220,7 +221,9 @@ def pe_fields(path):
     fields = {
         "Machine": MACHINES.get(machine, hex(machine)),
         "Sections": str(sections),
-        "Compiled (UTC)": datetime.fromtimestamp(stamp, UTC).isoformat() if stamp else "",
+        "Compiled (UTC)": (
+            datetime.fromtimestamp(stamp, UTC).isoformat() if stamp not in (0, 0xFFFFFFFF) else ""
+        ),
     }
     optional = header[24 : 24 + size_optional]
     if len(optional) >= 70:
@@ -247,7 +250,7 @@ def inventory_row(path, *, check=lambda: None):
         "Name": path.name,
         "Extension": path.suffix.casefold(),
         "Size": str(stat.st_size),
-        "Modified (UTC)": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
+        "Modified (UTC)": stat_time(stat, "st_mtime"),
         "SHA-256": digest.hexdigest(),
         "Type": {"pe": "PE executable or library", "binary": "binary"}.get(kind, kind),
     }
@@ -280,6 +283,26 @@ def _new_csv(target):
         raise
 
 
+def _inventory_clocks(entry):
+    """Keep local filesystem clocks separate from instants recorded with an offset."""
+    clocks = {"Modified (UTC)": ""}
+    for field in ("modified", "created", "accessed"):
+        value = entry.get(field)
+        if not value:
+            continue
+        if re.search(r"(?:Z|[+-]\d\d:\d\d)$", value):
+            if not value.endswith(("Z", "+00:00")):
+                value = canonical_time(value)
+            clocks[f"{field.title()} (UTC)"] = (
+                value.removesuffix("Z") + "+00:00" if value.endswith("Z") else value
+            )
+        else:
+            clocks[f"{field.title()} (local)"] = value
+    if local := entry.get("archive_modified_local"):
+        clocks["Archive modified (local)"] = local
+    return clocks
+
+
 def write_inventory(
     paths,
     target,
@@ -287,14 +310,18 @@ def write_inventory(
     check=lambda: None,
     *,
     archive_entries=None,
+    evidence_entries=None,
     on_row=None,
 ):
     """One CSV for every file given: the inventory of what has no richer reader."""
     rows = 0
-    archive_entries = archive_entries or {}
-    headers = INVENTORY_HEADER
-    if any(entry.get("archive_modified_local") for entry in archive_entries.values()):
-        headers = [*headers, "Archive modified (local)"]
+    entries = evidence_entries or {}
+    if archive_entries:
+        entries = {**entries, **archive_entries}
+    optional = set()
+    for entry in entries.values():
+        optional.update(_inventory_clocks(entry))
+    headers = [*INVENTORY_HEADER, *sorted(optional.difference(INVENTORY_HEADER))]
     with _new_csv(target) as outgoing:
         writer = csv.writer(outgoing)
         writer.writerow(headers)
@@ -304,13 +331,11 @@ def write_inventory(
                 row = inventory_row(path, check=check)
             except OSError as exc:
                 row = {"Path": str(path), "Name": Path(path).name, "Note": f"unreadable: {exc}"}
+            if path in entries:
+                row.update(_inventory_clocks(entries[path]))
             if on_row:
                 on_row(path, row)
             row["Path"] = label(path)
-            if path in archive_entries:
-                entry = archive_entries[path]
-                row["Modified (UTC)"] = entry.get("modified") or ""
-                row["Archive modified (local)"] = entry.get("archive_modified_local") or ""
             for field in ("Name", "Extension"):
                 if row.get(field):
                     row[field] = filesystem_display(row[field])

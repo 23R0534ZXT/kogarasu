@@ -1285,10 +1285,11 @@ def create_app(
 
         try:
             zone = library.library.read(identifier)["display_timezone"]
-            return {
-                "start": str(range_bound(start, zone)),
-                "end": str(range_bound(end, zone, end=True)),
-            }
+            lower = range_bound(start, zone)
+            upper = range_bound(end, zone, end=True)
+            if lower > upper:
+                raise ValueError("The timeline window starts after its end.")
+            return {"start": str(lower), "end": str(upper)}
         except (ValueError, KeyError, OSError, OverflowError) as exc:
             raise HTTPException(
                 status_code=400, detail="Choose a valid ISO date or date and time."

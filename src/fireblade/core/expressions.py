@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass
 from functools import lru_cache
 
+from fireblade.core.timestamps import calendar_text_sql
+
 CUSTOM_FUNCTIONS = {}
 
 
@@ -337,7 +339,7 @@ class Compiler:
             return self.date_value(self.nanoseconds(value))
         if kind == "date":
             return Value(
-                f"try_cast({value.sql} AS TIMESTAMPTZ)",
+                f"try_cast({calendar_text_sql(value.sql)} AS TIMESTAMPTZ)",
                 "date",
                 value.parameters,
                 self.nanoseconds(value),
@@ -365,7 +367,7 @@ class Compiler:
                 )
             sql = f"try_cast({value.sql} AS DECIMAL(38,10))"
         elif kind == "date":
-            sql = f"try_cast({value.sql} AS TIMESTAMPTZ)"
+            sql = f"try_cast({calendar_text_sql(value.sql)} AS TIMESTAMPTZ)"
         elif kind == "boolean":
             sql = f"coalesce(try_cast({value.sql} AS BOOLEAN),FALSE)"
         else:
@@ -407,7 +409,12 @@ class Compiler:
         if node.kind in ("char", "guid"):
             return Value("?", "text", [node.value], native_tag=node.kind)
         if node.kind == "dateonly":
-            return Value("cast(? AS TIMESTAMPTZ)", "date", [node.value], native_tag="dateonly")
+            return Value(
+                f"try_cast({calendar_text_sql('?')} AS TIMESTAMPTZ)",
+                "date",
+                [node.value],
+                native_tag="dateonly",
+            )
         if node.kind == "time":
             sql = "try_cast(? AS TIME_NS)"
             return Value(
@@ -455,7 +462,7 @@ class Compiler:
             sql = {
                 "text": "?",
                 "number": "cast(? AS DECIMAL(38,10))",
-                "date": "cast(? AS TIMESTAMPTZ)",
+                "date": f"try_cast({calendar_text_sql('?')} AS TIMESTAMPTZ)",
                 "boolean": "cast(? AS BOOLEAN)",
             }[node.kind]
             value = Value(sql, node.kind, [node.value])

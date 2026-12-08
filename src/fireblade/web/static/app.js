@@ -8471,15 +8471,18 @@ function renderTimelineAxis(hist) {
   axis.hidden = !hist?.rows.length;
   if (axis.hidden) return;
   const { start, end } = timelineRange(hist);
-  const low = Number(hist.start) + start * Number(hist.width);
-  const high = Math.min(Number(hist.end), Number(hist.start) + (end + 1) * Number(hist.width) - 1);
-  const short = high - low < 24 * 60 * 60 * 1e9;
-  const points = [...new Set([low, Math.round((low + high) / 2), high])];
+  const [low, high] = bucketBounds(hist, start, end).map(BigInt);
+  const span = high - low;
+  const short = span < 86_400_000_000_000n;
+  const points = [...new Set([low, low + span / 2n, high])];
   axis.replaceChildren(...points.map(value => {
     const label = document.createElement("time");
-    const stamp = instantLabel(value);
+    const stamp = instantLabel(String(value));
     label.title = stamp;
-    label.textContent = short ? stamp.slice(11, 19) + " " + (stamp.endsWith("Z") ? "UTC" : stamp.slice(-6)) : stamp.slice(0, 10);
+    const [clock, offset] = stamp.slice(11).split(/(?=Z|[+-])/);
+    label.textContent = short
+      ? (span < 1_000_000_000n ? clock : clock.slice(0, 8)) + " " + (offset === "Z" ? "UTC" : offset)
+      : stamp.slice(0, 10);
     return label;
   }));
 }
@@ -8534,9 +8537,8 @@ function drawOverview(hist) {
 
 function timelineWindowLabel(hist) {
   const { start, end } = timelineRange(hist);
-  const low = hist.start + start * hist.width;
-  const high = hist.start + (end + 1) * hist.width;
-  const band = (ns) => instantLabel(ns).slice(0, 16);
+  const [low, high] = bucketBounds(hist, start, end);
+  const band = (ns) => instantLabel(ns);
   const whole = start === 0 && end === hist.bins - 1;
   const selection = timelineState.start !== null
     ? ` · selection ${band(timelineState.start)} → ${band(timelineState.end)}` : "";
@@ -8578,11 +8580,12 @@ function timelinePreset(seconds) {
   if (!seconds || !payload || !payload.extent || payload.extent.start === null) return;
   const selected = payload.rows && timelineState.row
     ? payload.rows.find((row) => row[0] === timelineState.source && row[1] === timelineState.row) : null;
-  const centre = selected && selected[2] !== null ? Number(selected[2]) : Math.round((payload.extent.start + payload.extent.end) / 2);
-  const half = seconds * 1e9 / 2;
+  const [low, high] = (payload.extent.ns || payload.histogram.ns).slice(0, 2).map(BigInt);
+  const centre = selected && selected[9] != null ? BigInt(selected[9]) : low + (high - low) / 2n;
+  const half = BigInt(seconds) * 500_000_000n;
   timelineState.rangeRecords = false;
-  timelineState.start = Math.round(centre - half);
-  timelineState.end = Math.round(centre + half);
+  timelineState.start = String(centre - half);
+  timelineState.end = String(centre + half);
   loadTimeline(true);
   say(`Duration: ${instantLabel(timelineState.start).slice(0, 16)} → ${instantLabel(timelineState.end).slice(0, 16)}`);
 }
@@ -11869,7 +11872,8 @@ function timelineChart() {
   }
   context.fillStyle = "#444";
   context.font = "11px sans-serif";
-  context.fillText(`${instantLabel(hist.start)} → ${instantLabel(hist.end)}`, 20, height - 10);
+  const [from, to] = bucketBounds(hist, start, end);
+  context.fillText(`${instantLabel(from)} → ${instantLabel(to)}`, 20, height - 10);
   const kinds = { text: "Any text", user: "User", ip: "IP address", path: "Path", hash: "Hash" };
   let caption = "Visible view of the timeline, a snapshot after indexing. Correlation: "
     + (kinds[timelineState.kind] || "Any text") + " · " + (timelineState.text || "none");

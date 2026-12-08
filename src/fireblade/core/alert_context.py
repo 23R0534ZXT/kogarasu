@@ -6,12 +6,12 @@ import json
 import os
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fireblade.core.collection_organization import column_keys
 from fireblade.core.engine import Case
 from fireblade.core.models import Filter, FormatRule, View
+from fireblade.core.timestamps import range_bound, time_from_ns, timestamp_key
 
 
 def path_key(value):
@@ -42,10 +42,9 @@ def parts(value):
     ]
 
 
-def instant(value):
+def _instant_ns(value):
     try:
-        stamp = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-        return stamp.replace(tzinfo=UTC) if stamp.tzinfo is None else stamp.astimezone(UTC)
+        return range_bound(str(value).strip(), "UTC")
     except (ValueError, TypeError, OverflowError):
         return None
 
@@ -118,7 +117,7 @@ def build_context(
         raise ValueError("Aucune analyse EvtxECmd disponible pour relier cette alerte")
     anchors = {}
     derived_machines = []
-    stamp = instant(parts(alert.get("Timestamp"))[0]) if parts(alert.get("Timestamp")) else None
+    stamp = _instant_ns(parts(alert.get("Timestamp"))[0]) if parts(alert.get("Timestamp")) else None
     total_candidates = 0
 
     def open_source(document):
@@ -157,7 +156,7 @@ def build_context(
             headers=tuple(case.headers),
             values=values,
             source=source,
-            time=instant(time_value),
+            time=_instant_ns(time_value),
             time_text=time_value,
             anchor=anchor,
         )
@@ -253,14 +252,8 @@ def build_context(
     neighbor_candidates = 0
     capacity = max_events - len(anchors)
     if stamp is not None and machines:
-        try:
-            start = stamp - timedelta(minutes=minutes)
-        except OverflowError:
-            start = datetime.min.replace(tzinfo=UTC)
-        try:
-            end = stamp + timedelta(minutes=minutes)
-        except OverflowError:
-            end = datetime.max.replace(tzinfo=UTC)
+        span = minutes * 60 * 10**9
+        start, end = stamp - span, stamp + span
         for document, source in expected:
             check_cancel()
             case = None
@@ -271,26 +264,26 @@ def build_context(
                         "Voisinage indisponible pour " + source + " : date ou machine manquante."
                     )
                     continue
-                time_sql = "TRY_CAST(" + case.column(columns["time"]) + " AS TIMESTAMPTZ)"
+                time_sql = "(" + timestamp_key(case.column(columns["time"])) + ")"
                 where = (
                     time_sql
-                    + " BETWEEN ? AND ? AND lower("
+                    + " BETWEEN CAST(? AS HUGEINT) AND CAST(? AS HUGEINT) AND lower("
                     + case.column(columns["machine"])
                     + ") IN ("
                     + ",".join("lower(?)" for _ in machines)
                     + ")"
                 )
-                args = [start, end] + machines
+                args = [str(start), str(end)] + machines
                 with case.operation():
                     cursor = case.db.execute(
                         "SELECT __row_id,"
                         + ",".join(case.column(i) for i in range(len(case.headers)))
                         + " FROM events WHERE "
                         + where
-                        + " ORDER BY abs(epoch("
+                        + " ORDER BY abs("
                         + time_sql
-                        + ")-?) LIMIT ?",
-                        args + [stamp.timestamp(), max_events + 1],
+                        + "-CAST(? AS HUGEINT)), __row_id LIMIT ?",
+                        args + [str(stamp), max_events + 1],
                     )
                     while rows := cursor.fetchmany(128):
                         check_cancel()
@@ -303,8 +296,8 @@ def build_context(
                                 continue
                             item = take(case, columns, row, source)
                             distance = (
-                                abs((item["time"] - stamp).total_seconds())
-                                if item["time"]
+                                abs(item["time"] - stamp)
+                                if item["time"] is not None
                                 else float("inf")
                             )
                             serial += 1
@@ -325,7 +318,8 @@ def build_context(
     events = list(anchors.values()) + [item for _, _, item in heap]
     events.sort(
         key=lambda item: (
-            item["time"] or datetime.min.replace(tzinfo=UTC),
+            item["time"] is not None,
+            item["time"] or 0,
             item["source"],
             item["row"],
         )
@@ -442,7 +436,7 @@ def build_context(
         notes=notes,
         association=("candidate" if ambiguous else "exact") if anchors else "unresolved",
         machines=machines,
-        timestamp=stamp.isoformat() if stamp else None,
+        timestamp=time_from_ns(stamp) if stamp is not None else None,
     )
     result["_document"] = document
     if register:

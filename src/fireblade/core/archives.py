@@ -19,7 +19,8 @@ import zipfile
 import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
+from decimal import ROUND_FLOOR, Decimal, localcontext
 from pathlib import Path, PurePosixPath
 
 from zstandard import ZstdError
@@ -27,6 +28,7 @@ from zstandard import ZstdError
 from fireblade.core import external_archives
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.protected_zip import ZipMembers
+from fireblade.core.timestamps import time_from_ns
 
 SUFFIXES = (
     ".zip",
@@ -414,32 +416,86 @@ class ArchiveZipMembers(ZipMembers):
             yield incoming
 
 
-def _recorded_times(member):
+def _pax_clock(value):
+    """POSIX pax clocks are signed decimal seconds, including before the epoch."""
+    text = str(value)
+    if not re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", text):
+        return None
+    with localcontext() as context:
+        context.prec = max(28, len(text) + 1)
+        stamp = Decimal(text)
+        seconds = stamp.to_integral_value(rounding=ROUND_FLOOR)
+        try:
+            whole = datetime(1970, 1, 1) + timedelta(seconds=int(seconds))
+        except (OverflowError, ValueError):
+            return None
+        fraction = format(stamp - seconds, "f").partition(".")[2]
+    return whole.isoformat() + ("." + fraction if fraction else "") + "+00:00"
+
+
+def _zip_local_extra(stream, member):
+    # Info-ZIP stores access/creation clocks only in the local extra field.
+    position = stream.tell()
+    try:
+        stream.seek(member.header_offset)
+        header = stream.read(30)
+        if len(header) != 30 or header[:4] != b"PK\x03\x04":
+            return b""
+        name_size, extra_size = struct.unpack_from("<HH", header, 26)
+        stream.seek(name_size, 1)
+        return stream.read(extra_size)
+    finally:
+        stream.seek(position)
+
+
+def _recorded_times(member, zip_source=None):
     if isinstance(member, external_archives.Member):
         return member.times.copy()
-    result = {"modified": None, "created": None}
-    try:
-        if isinstance(member, tarfile.TarInfo):
-            result["modified"] = datetime.fromtimestamp(member.mtime, UTC).isoformat()
-            return result
-        # A ZIP's DOS time has no timezone. NTFS and extended timestamps do.
-        for kind, field in _extra_fields(member.extra):
-            if kind == 0x5455 and len(field) >= 5 and field[0] & 1:
-                stamp = struct.unpack_from("<i", field, 1)[0]
-                result["modified"] = datetime.fromtimestamp(stamp, UTC).isoformat()
+    result = {"modified": None, "created": None, "accessed": None}
+    if isinstance(member, tarfile.TarInfo):
+        pax = member.pax_headers
+        result["modified"] = _pax_clock(pax.get("mtime", member.mtime))
+        for key, name in (
+            ("accessed", "atime"),
+            ("changed", "ctime"),
+            ("created", "LIBARCHIVE.creationtime"),
+        ):
+            if name in pax:
+                result[key] = _pax_clock(pax[name])
+        return result
+
+    # NTFS FILETIME is more precise than the Unix seconds often present in
+    # the same member. A later coarse extra must not erase the finer clock.
+    fields = ("modified", "accessed", "created")
+    ntfs = {}
+    local = _zip_local_extra(zip_source, member) if zip_source is not None else b""
+    for extra, is_local in ((local, True), (member.extra, False)):
+        for kind, field in _extra_fields(extra):
+            if kind == 0x5455 and field:
+                offset = 1
+                for bit, key in enumerate(fields if is_local else fields[:1]):
+                    if field[0] & (1 << bit):
+                        if len(field) < offset + 4:
+                            break
+                        stamp = struct.unpack_from("<i", field, offset)[0]
+                        result[key] = time_from_ns(stamp * 1_000_000_000)
+                        offset += 4
             elif kind == 0x000A:
                 for tag, data in _extra_fields(field[4:]):
                     if tag == 1 and len(data) == 24:
-                        modified, _, created = struct.unpack("<QQQ", data)
-                        for key, ticks in (("modified", modified), ("created", created)):
+                        for key, ticks in zip(fields, struct.unpack("<QQQ", data)):
                             if ticks:
-                                utc = datetime(1601, 1, 1, tzinfo=UTC) + timedelta(
-                                    microseconds=ticks // 10
-                                )
-                                result[key] = utc.isoformat()
+                                try:
+                                    ntfs[key] = time_from_ns(
+                                        (ticks - 116_444_736_000_000_000) * 100
+                                    )
+                                except (OverflowError, ValueError):
+                                    continue
+    result.update(ntfs)
+    try:
         result["archive_modified_local"] = datetime(*member.date_time).isoformat()
-    except (ValueError, OverflowError, OSError):
-        pass  # Leave an invalid or unrepresentable archive date unset.
+    except ValueError:
+        pass
     return result
 
 
@@ -463,7 +519,7 @@ def extract(
     files, problems = [], []
     budget = budget or ExtractionBudget()
 
-    def unpack(name, size, regular, directory, open_member, member):
+    def unpack(name, size, regular, directory, open_member, member, *, zip_source=None):
         check()
         budget.members += 1
         if budget.members > MAX_MEMBERS or size > MAX_BYTES - budget.bytes:
@@ -501,7 +557,7 @@ def extract(
                     outgoing.write(block)
             files.append(out)
             if member_times is not None:
-                member_times[out] = _recorded_times(member)
+                member_times[out] = _recorded_times(member, zip_source)
         except OperationCancelled:
             if created:
                 out.unlink(missing_ok=True)
@@ -658,6 +714,7 @@ def extract(
                         info.is_dir(),
                         lambda info=info: zipped.open(info),
                         info,
+                        zip_source=source,
                     ):
                         break
         return files, problems

@@ -19,6 +19,11 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Verify 4.2 million CSV rows (33.6 million cells) in a real 2.05 GiB source after 262 checkpoints and reopening the derived database; preserve the original SHA-256.
 - Make upload acquisition identity, committed collection receipts and publication recovery consistent across Host, browser, Desktop and portable cases. See the [second qualification record](docs/validation/reports/20261208-import-resilience/README.md).
 
+### Timestamp integrity refresh
+
+- Add 80 independent timestamp regression cases covering signed epochs and subsecond precision, timezone offsets and DST, source and media clocks, Excel calendars, temporal ordering and filtering, timeline boundaries and exports, and Chromium/Qt.
+- Preserve original clock metadata before reader probes, keep unknown local clocks distinct from verified UTC, and retain exact inclusive nanosecond boundaries. See the [timestamp qualification](docs/validation/reports/20261208-timestamps/README.md).
+
 ### Fixed
 
 - Improve import and reader reliability for nested archives, text, spreadsheets, Linux logs, native readers and plugins. Preserve source identities, fingerprints, partial-read dispositions and import progress.

@@ -41,11 +41,46 @@ from fireblade.core.timestamps import stat_time
 
 def evidence_times(source, *, follow_symlinks=True):
     stat = source.stat(follow_symlinks=follow_symlinks)
-    return dict(
+    result = dict(
         collected=datetime.now(UTC).isoformat(),
         modified=stat_time(stat, "st_mtime"),
         created=stat_time(stat, "st_birthtime"),
+        accessed=stat_time(stat, "st_atime"),
     )
+    if os.name != "nt":
+        result["changed"] = stat_time(stat, "st_ctime")
+    return result
+
+
+def _remember_evidence_times(source, entry, *, follow_symlinks=True):
+    # An initial probe may itself update access time. Capture before reading,
+    # and do not substitute a later observation for an existing receipt.
+    if entry.get("container") or entry.get("sha256"):
+        return
+    for key, value in evidence_times(source, follow_symlinks=follow_symlinks).items():
+        entry.setdefault(key, value)
+
+
+def _receipt_times(entry):
+    # Explicit None prevents the derived working file's filesystem clock from
+    # replacing an unavailable original timestamp (archive or historic receipt).
+    result = {
+        key: entry.get(key) for key in ("collected", "modified", "created", "accessed", "changed")
+    }
+    result.update(
+        (key, value)
+        for key, value in entry.items()
+        if key
+        in (
+            "archive_modified_local",
+            "archive_created_local",
+            "archive_accessed_local",
+            "modified_local",
+            "created_local",
+            "accessed_local",
+        )
+    )
+    return result
 
 
 PARSERS = (
@@ -1360,7 +1395,8 @@ class Collection:
             provenance = None
             if evidence:
                 provenance = dict(evidence)
-                provenance["working_path"] = str(csv)
+                if kind != "native" or provenance.get("path"):
+                    provenance["working_path"] = str(csv)
             # Every actual parser emits its own UTF-8 comma-delimited table.
             # Only a native source CSV should inherit the analyst's requested
             # source delimiter/encoding. Otherwise a mixed folder can corrupt
@@ -1441,6 +1477,7 @@ class Collection:
         entry = self.entry_for(path)
         if entry.get("status") == "deleted":
             raise ValueError("Fichier supprimé du bilan : " + str(path))
+        _remember_evidence_times(path, entry)
         digest = sha256(path)
         if entry.get("sha256") and entry["sha256"] != digest:
             raise ValueError("Le fichier a changé depuis la collecte ; analyse refusée")
@@ -1549,6 +1586,7 @@ class Collection:
                         parser=tool,
                     )
                 )
+                evidence = dict(evidence or {}, **_receipt_times(entry))
                 if encoding:
                     # Keep the original analysis/annotations and give this interpretation
                     # its own identity; the source fingerprint still describes the evidence.
@@ -1715,7 +1753,8 @@ class Collection:
         expected_digest = entry.get("sha256")
         expected_companions = entry.get("companions")
         if not entry.get("container") and not expected_digest:
-            entry.update(evidence_times(source), size=before.st_size)
+            _remember_evidence_times(source, entry)
+            entry.setdefault("size", before.st_size)
         member_times = {}
         try:
             digest = sha256(source)
@@ -1792,6 +1831,8 @@ class Collection:
             check_cancel()
             source, entry = queue.popleft()
             try:
+                if source.is_symlink() or source.is_file():
+                    _remember_evidence_times(source, entry, follow_symlinks=not source.is_symlink())
                 volumes = external_archives.volume_paths(source)
                 if volumes and source != volumes[0] and str(volumes[0].absolute()) in planned:
                     entry.update(
@@ -1988,6 +2029,7 @@ class Collection:
                 archive_entries={
                     source: entry for source, entry in listed if entry.get("container")
                 },
+                evidence_entries={source: entry for source, entry in listed},
                 on_row=inventory_receipt,
             )
             check_cancel()
@@ -2165,10 +2207,8 @@ class Collection:
                     status="skipped", error="Fichier spécial non lu (socket, FIFO ou périphérique)"
                 )
                 return documents
+            _remember_evidence_times(source, entry, follow_symlinks=not is_link)
             _verify_replay_source(entry)
-            if not entry.get("container"):
-                for key, value in evidence_times(source, follow_symlinks=not is_link).items():
-                    entry.setdefault(key, value)
             entry.setdefault("size", source.stat(follow_symlinks=not is_link).st_size)
             link_target = os.readlink(source) if is_link else None
             if is_link:
@@ -2393,7 +2433,8 @@ class Collection:
                                 parser=import_kind,
                             )
                         )
-                        if evidence is not None and companions is not None:
+                        evidence = dict(evidence or {}, **_receipt_times(entry))
+                        if companions is not None:
                             evidence["companions"] = companions
                         if (
                             evidence is not None
@@ -2922,6 +2963,7 @@ class Collection:
                         "created",
                         "modified",
                         "accessed",
+                        "changed",
                     )
                     if key in entry
                 }

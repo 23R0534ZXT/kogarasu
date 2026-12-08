@@ -3,12 +3,15 @@
 import csv
 import tempfile
 from contextlib import contextmanager
+from copy import copy
 from datetime import date, datetime, time
 from pathlib import Path
 from xml.etree import ElementTree
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell import WriteOnlyCell
+from openpyxl.styles.numbers import is_datetime
+from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_excel
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 
@@ -64,6 +67,44 @@ def actual_width(worksheet, check_cancelled, *, on_rows=None, estimate=None):
     return width
 
 
+def formatted_rows(worksheet, width, height):
+    """Keep the original serial until calendar and time-only formats can be distinguished."""
+    workbook = worksheet.parent
+    bounds = {"max_col": width, "max_row": height}
+    if not workbook._date_formats:
+        for row in worksheet.iter_rows(**bounds, values_only=True):
+            yield [cell_text(value) for value in row]
+        return
+    # openpyxl otherwise maps serials 59 and 60 to the same date, and any
+    # fractional first day to a time. This reader shares the streaming archive.
+    raw_sheet = copy(worksheet)
+    raw_sheet.parent = copy(workbook)
+    raw_sheet.parent._date_formats = set()
+    for row in raw_sheet.iter_rows(**bounds):
+        values = []
+        for cell in row:
+            value = cell.value
+            style = getattr(cell, "_style_id", None)
+            if cell.data_type == "n" and value is not None and style in workbook._date_formats:
+                elapsed = style in workbook._timedelta_formats
+                calendar = not elapsed and is_datetime(cell.number_format.lower()) in (
+                    "date",
+                    "datetime",
+                )
+                if calendar and workbook.epoch == CALENDAR_WINDOWS_1900 and 60 <= value < 61:
+                    # The fictitious 1900-02-29 has no Gregorian equivalent.
+                    values.append(str(value))
+                    continue
+                try:
+                    value = from_excel(value, workbook.epoch, timedelta=elapsed)
+                    if calendar and workbook.epoch == CALENDAR_MAC_1904 and isinstance(value, time):
+                        value = datetime.combine(workbook.epoch.date(), value)
+                except (OverflowError, ValueError):
+                    pass  # Keep the source serial outside the calendar's representable range.
+            values.append(cell_text(value))
+        yield values
+
+
 @contextmanager
 def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
     workbook, temporary = None, None
@@ -86,12 +127,9 @@ def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
             temporary = Path(output.name)
             writer = csv.writer(output)
             number = 0
-            for number, row in enumerate(
-                worksheet.iter_rows(max_col=width, max_row=height, values_only=True)
-            ):
+            for number, values in enumerate(formatted_rows(worksheet, width, height)):
                 if number % 256 == 0:
                     check_cancelled()
-                values = [cell_text(value) for value in row]
                 if number == 0:
                     if not values or not any(values):
                         raise ValueError("La première ligne doit contenir les noms des colonnes")
