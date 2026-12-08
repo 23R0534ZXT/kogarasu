@@ -164,26 +164,29 @@ function gridContext() {
   const row = Number(contextRow?.dataset.row);
   if (!id || !Number.isSafeInteger(row) || row < 1) throw new Error("Choose an analysis row.");
   const column = contextColumnIndex();
-  return { caseId: id, analysis: state.analysis, row, column: column >= 0 ? column : null };
+  const grid = capturedGrid();
+  return { caseId: id, analysis: grid.index, recordedPath: grid.recordedPath, current: grid.current,
+    row, column: column >= 0 ? column : null };
 }
 
 async function openTaggedRow() {
   try {
     const context = gridContext();
-    const { caseId, analysis, row, column } = context;
-    const query = new URLSearchParams({ analysis, row });
+    const { caseId, analysis, recordedPath, row, column } = context;
+    if (!recordedPath) throw new Error("The source analysis identity is unavailable.");
+    const query = new URLSearchParams({ analysis, row, recorded_path: recordedPath });
     if (column !== null) query.set("column", column);
     const record = await api(`/api/cases/${caseId}/tracking/row?${query}`);
-    if (state.openCase?.id === caseId && state.analysis === analysis) showObservation(context, record);
+    if (context.current() && String(contextRow?.dataset.row) === String(row)) showObservation(context, record);
   } catch (error) { say(error.message, true); }
 }
 
 async function importGridBookmarks() {
   try {
-    const caseId = state.openCase?.id, analysis = state.analysis;
+    const grid = capturedGrid(), { caseId } = grid;
     if (!caseId || !state.bookmarkCount) throw new Error("Bookmark a row in this analysis first.");
-    const result = await apiPost(`/api/cases/${caseId}/tracking/bookmarks`, { analysis });
-    if (state.openCase?.id !== caseId || state.analysis !== analysis) return;
+    const result = await apiPost(`/api/cases/${caseId}/tracking/bookmarks`, {analysis: grid.index, recorded_path: grid.recordedPath});
+    if (!grid.current()) return;
     say(`${result.added} observation(s) added from bookmarks · ${result.already_tagged} already in the log`);
     showTab("actions");
     showWorkspaceSub("tracking");
@@ -197,13 +200,13 @@ function looksLikeIP(value) {
 
 async function useGridIndicator(declare) {
   try {
-    const { caseId, analysis, row, column } = gridContext();
+    const { caseId, analysis, recordedPath, row, column, current } = gridContext();
     if (column === null || column < 0) throw new Error("Choose an evidence cell.");
     const result = await apiPost(`/api/cases/${caseId}/tracking/indicator`, {
-      analysis, row, column, recorded_path: currentAnalysis()?.recorded_path,
+      analysis, row, column, recorded_path: recordedPath,
       declare, kind: declare ? undefined : "ip",
     });
-    if (state.openCase?.id !== caseId) return;
+    if (!current()) return;
     if (declare) {
       say(`Tracking ${result.kind.toUpperCase()} ${result.value} with source provenance`);
     } else {
@@ -486,7 +489,7 @@ document.addEventListener("DOMContentLoaded", () => {
     showTab("graph");
   });
   for (const format of ["xlsx", "docx"]) {
-    $(`tracking-${format}`).addEventListener("click", () => {
+    $(`tracking-${format}`).addEventListener("click", async () => {
       const id = state.openCase?.id;
       if (!id) { say("Open a case first", true, "actions"); return; }
       const templateId = format === "xlsx" ? "tracking-template" : "tracking-report-template";
@@ -495,7 +498,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const params = trackingParams();
       if (template.template_token) params.set("template_token", template.template_token);
       if (format === "docx") params.set("language", $("tracking-report-language").value);
-      window.location.assign(url(`/api/cases/${id}/tracking/export/${format}?${params}`));
+      await downloadFrom(`/api/cases/${id}/tracking/export/${format}?${params}`);
     });
   }
   for (const id of ["tracking-rows", "tracking-network", "tracking-sequences"]) $(id).addEventListener("click", (event) => {
@@ -547,11 +550,17 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!context || state.openCase?.id !== context.caseId) return;
     const fields = Object.fromEntries(new FormData(event.target));
     fields.tags = observationTags(fields.tags);
-    const { caseId, ...record } = context;
+    const { caseId, recordedPath, current, ...record } = context;
+    if (!record.id && (!recordedPath || (current && !current()))) {
+      say("The source analysis changed. Reopen the source record before saving.", true);
+      return;
+    }
     const submit = event.submitter;
     submit.disabled = true;
     try {
-      await apiPost(`/api/cases/${caseId}/tracking/events`, { ...record, ...fields });
+      await apiPost(`/api/cases/${caseId}/tracking/events`, {
+        ...record, ...fields, recorded_path: recordedPath,
+      });
       if (state.openCase?.id !== caseId || editedObservation !== context) return;
       closeModals();
       say("Observation saved");
@@ -587,7 +596,8 @@ async function showScenario() {
     const result = await api(`/api/cases/${id}/scenario`);
     if (state.openCase?.id !== id || revision !== scenarioRevision) return;
     const nodes = new Map(result.nodes.map(node => [node.id, node]));
-    const card = node => `<div class="gitem"><button class="btn scenario-record" data-analysis="${node.analysis}" data-row="${node.row}">
+    const card = node => `<div class="gitem"><button class="btn scenario-record" data-analysis="${node.analysis}" data-row="${node.row}"
+      data-path="${escapeHtml(node.recorded_path || "")}" ${node.recorded_path ? "" : 'disabled title="The source identity is unavailable"'}>
       <b>${escapeHtml(node.kind)}</b> ${escapeHtml(node.detail)}
       <small>${escapeHtml([node.host, caseTime(node.time), node.source].filter(Boolean).join(" · "))}</small>
       </button><div class="gslot"></div></div>`;
@@ -644,7 +654,7 @@ document.addEventListener("DOMContentLoaded", () => {
       closeModals();
       const params = new URLSearchParams(template);
       const query = params.size ? `?${params}` : "";
-      window.location.assign(url(`/api/cases/${id}/incident-context.docx${query}`));
+      await downloadFrom(`/api/cases/${id}/incident-context.docx${query}`);
     } catch (error) { say(error.message, true); }
   });
 });

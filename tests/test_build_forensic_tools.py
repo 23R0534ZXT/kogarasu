@@ -49,7 +49,9 @@ def test_a_short_path_is_left_alone(tmp_path):
 
 
 def test_two_files_in_the_same_deep_folder_keep_distinct_names(tmp_path):
-    folder = tmp_path / "rules" / ("deep-folder-name-" * 5)
+    folder = (
+        tmp_path / "forensic-tools" / "Hayabusa" / "rules" / "sample" / ("deep-folder-name-" * 5)
+    )
     folder.mkdir(parents=True)
     first = folder / ("a" * 90 + ".yml")
     second = folder / ("a" * 89 + "b.yml")
@@ -65,7 +67,7 @@ def test_two_files_in_the_same_deep_folder_keep_distinct_names(tmp_path):
 
 
 def test_nothing_above_the_limit_survives(tmp_path):
-    folder = tmp_path / ("x" * 120)
+    folder = tmp_path / "forensic-tools" / "Hayabusa" / "rules" / "sample" / ("x" * 120)
     folder.mkdir(parents=True)
     for index in range(5):
         (folder / (("y" * 80) + f"-{index}.yml")).write_text("rule\n", encoding="utf-8")

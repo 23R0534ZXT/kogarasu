@@ -26,7 +26,7 @@ from fireblade.core.ioc_hunt import (
 from fireblade.core.models import View
 from fireblade.core.paths import evidence_name, protected_destination
 from fireblade.core.sessions import MAX_SESSION_BYTES
-from fireblade.core.timeline import guess_time_column
+from fireblade.core.timeline import clock_choice_sql, selected_time_candidates
 
 DEFAULT_HIT_LIMIT = 250_000
 MAX_HIT_LIMIT = 5_000_000
@@ -575,16 +575,12 @@ def hunt(
                     total = case.count(view)
                     reader.check()
                     where, args = case.where(view)
-                    time_column = (time_columns or {}).get(
-                        document.path,
-                        guess_time_column(
-                            case.headers,
-                            document.view.timestamp_columns or ([3] if case.sparse else []),
-                        ),
+                    candidates = selected_time_candidates(case, document, time_columns or {})
+                    selection, _labels = clock_choice_sql(case, candidates)
+                    cursor = case.db.execute(
+                        "SELECT *, (" + selection + ").raw AS __fb_source_time FROM events" + where,
+                        args,
                     )
-                    if type(time_column) is not int or not 0 <= time_column < len(case.headers):
-                        time_column = None
-                    cursor = case.db.execute("SELECT * FROM events" + where, args)
                     while records := cursor.fetchmany(32):
                         reader.check()
                         for record in records:
@@ -593,12 +589,8 @@ def hunt(
                             row_matches = set()
                             from fireblade.core.sparse_union import fields_from_record
 
-                            record_fields = dict(fields_from_record(case, record))
-                            date = (
-                                str(record_fields.get(time_column) or "")
-                                if time_column is not None
-                                else ""
-                            )
+                            record_fields = dict(fields_from_record(case, record[:-1]))
+                            date = str(record[-1] or "")
                             if len(date) > 512:
                                 date = date[:512] + " [abrégée]"
                             for column, value in record_fields.items():

@@ -202,8 +202,9 @@ def test_reindexing_an_old_report_does_not_claim_an_unread_empty_channel_was_rea
     assert legacy_evtx_reviews(collection.report)[second["path"]]["status"] == "attention"
     collection.record_index()
     records = load(index)
-    assert len(records) == 1
-    assert next(iter(records.values()))["path"] == first["path"]
+    # Neither historical receipt proves that the source was read successfully:
+    # the first only recorded a no-output message, the second was skipped.
+    assert records == {}
     assert collection.report["files"] == before
     assert legacy_evtx_reviews(collection.report)[second["path"]]["status"] == "attention"
     resumed = collection.resume()

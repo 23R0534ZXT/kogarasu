@@ -301,8 +301,8 @@ def test_tab_titles_do_not_accumulate_ampersands(qt_application):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
-def test_a_table_cell_and_a_tree_node_are_translated(qt_application):
-    """Items are not widgets: their label is caught where the code writes it."""
+def test_explicit_ui_item_labels_are_translated(qt_application):
+    """UI captions opt in; ordinary item values remain evidence verbatim."""
     from PySide6.QtWidgets import QTableWidgetItem, QTreeWidgetItem
 
     from fireblade.ui.language import install
@@ -310,11 +310,15 @@ def test_a_table_cell_and_a_tree_node_are_translated(qt_application):
     install(qt_application)
     try:
         set_language("en")
-        cell = QTableWidgetItem("Non précisé")
-        node = QTreeWidgetItem(["Analyses hors collecte"])
+        from fireblade.ui.language import set_item_label
+
+        cell = QTableWidgetItem()
+        node = QTreeWidgetItem()
+        set_item_label(cell, "Non précisé")
+        set_item_label(node, "Analyses hors collecte", 0)
         assert cell.text() == "Not specified"
         assert node.text(0) == "Analyses outside a collection"
-        cell.setText("Sans date")
+        set_item_label(cell, "Sans date")
         assert cell.text() == "Undated"
         # French again: the source stored on the item comes back.
         set_language("fr")

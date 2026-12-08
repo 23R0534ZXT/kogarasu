@@ -1,5 +1,6 @@
 """Correlate saved observations with structured fields in their original records."""
 
+import json
 from collections import defaultdict
 from contextlib import closing, nullcontext
 from dataclasses import dataclass
@@ -10,10 +11,11 @@ from uuid import UUID
 
 from duckdb import Error as DuckDBError
 
+from fireblade.core.case_package import MAX_MANIFEST
 from fireblade.core.engine import Case
 from fireblade.core.ioc_hunt import indicator
-from fireblade.core.timeline import clock_choice_sql, clock_time_sql, time_candidates, utc_label
-from fireblade.web import grid_review, row_tags, tracking
+from fireblade.core.timeline import clock_choice_sql, clock_time_sql, utc_label
+from fireblade.web import grid_review, row_tags, timeline_views, tracking
 from fireblade.web.service import ServiceError
 
 MAX_OBSERVATIONS = 240
@@ -32,6 +34,8 @@ ACCOUNTS = (
     "destinationusername",
 )
 PROCESS_FIELDS = ("processguid", "processuuid")
+COLLECTION_HOST = row_tags.normalized("Hôte")
+DECLARED_HOST = row_tags.normalized("Hôte déclaré")
 REMOTE_FIELDS = ("remoteip", "remoteaddress", "remoteipaddress")
 SOURCE_FIELDS = ("sourceip", "srcip", "sourceaddress", "srcaddr")
 DESTINATION_FIELDS = ("destinationip", "destip", "dstip", "destinationaddress", "dstaddr")
@@ -43,6 +47,8 @@ IOC_FIELDS = {name: "domain" for name in ("domain", "dnsquery", "queryname", "re
 IOC_FIELDS.update({name: "url" for name in ("url", "requesturl", "remoteurl", "targeturl")})
 STRUCTURED_FIELDS = {
     *row_tags.MACHINE,
+    COLLECTION_HOST,
+    DECLARED_HOST,
     *ACCOUNTS,
     *PROCESS_FIELDS,
     *SOURCE_FIELDS,
@@ -79,7 +85,7 @@ EXPLANATIONS = {
     "host_hash": "The original record names this host and contains this exact fingerprint in a hash field.",
     "host_indicator": "The original record names this host and contains this domain or URL in a structured field.",
     "same_process_id": "Both original records name the same host and exact process UUID. This identifies a shared process reference.",
-    "same_host_sequence": "These adjacent dated observations name the same host and fall within the selected time window. The link only represents time order.",
+    "same_host_sequence": "These adjacent observations have anchored timestamps using their selected source clocks, name the same host and fall within the selected time window. The link only represents time order.",
 }
 
 
@@ -92,7 +98,7 @@ class Reading:
     time: int | None
 
 
-def _read_rows(case, positions, preferred):
+def _read_rows(case, positions, preferred, setting=None):
     """Project only structured fields and the timeline's explicitly anchored clock."""
     derived = {field["name"] for field in case.derived}
     columns = [
@@ -101,9 +107,10 @@ def _read_rows(case, positions, preferred):
         if name not in derived and row_tags.normalized(name) in STRUCTURED_FIELDS
     ]
     fields = [f"left(CAST({case.column(position)} AS VARCHAR), 4097)" for _, position in columns]
-    candidates = time_candidates(case.headers, preferred)
+    setting = setting or {}
+    candidates = row_tags.source_clock_candidates(case.headers, preferred, setting)
     clock, _ = clock_choice_sql(case, candidates)
-    stamp, assumed = clock_time_sql()
+    stamp, assumed = clock_time_sql(setting.get("timezone", "UTC"))
     exact = f"CASE WHEN NOT ({assumed}) AND (__clock.epoch IS NOT NULL OR length(trim(__clock.raw)) > 10) THEN {stamp} END"
     query = (
         f"SELECT {', '.join(['__row_id', exact, *fields])} "
@@ -116,6 +123,30 @@ def _read_rows(case, positions, preferred):
         yield row, time, {name: value for (name, _), value in zip(columns, cells, strict=True)}
 
 
+def _original_documents(folder, session, aliases):
+    """Registered original schemas and view clocks, including merged families."""
+    documents = {}
+    for collection in session["collections"]:
+        receipt = Path(collection["path"]) / "collection.json"
+        try:
+            if receipt.resolve() != receipt or not receipt.is_relative_to(folder):
+                continue
+            with receipt.open("rb") as stream:
+                content = stream.read(MAX_MANIFEST + 1)
+            if len(content) > MAX_MANIFEST:
+                continue
+            report = json.loads(content)
+            for document in report.get("raw_documents") or report.get("documents") or []:
+                name = document["path"]
+                path = Path(aliases.get(name, name).replace("\\", "/"))
+                path = path if path.is_absolute() else folder / path
+                if path.is_relative_to(folder):
+                    documents[path] = document
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return documents
+
+
 def _read_sources(library, identifier, folder, keys):
     if not keys:
         return {}
@@ -125,6 +156,8 @@ def _read_sources(library, identifier, folder, keys):
     names = {Path(record).name for record in lines}
     aliases = grid_review.portable_aliases(folder)
     session = library.library.read(identifier)
+    clocks = timeline_views.saved_clocks(folder)
+    originals = None
     readings, ambiguous = {}, set()
     for closed in (False, True):
         for entry in library._analyses(session, closed=closed):
@@ -143,31 +176,87 @@ def _read_sources(library, identifier, folder, keys):
                     else nullcontext(library._case_for(identifier, entry["index"], entry))
                 )
                 with context as case:
-                    positions = {}
-                    for source in grid_review.source_ranges(case):
-                        path = source["path"]
-                        record = grid_review.record_path(library, folder, case, path, aliases)
-                        for line in lines.get(record, ()):
-                            key = (record, line)
-                            if line <= source["rows"] and key not in ambiguous:
-                                previous = readings.get(key)
-                                if previous is None:
-                                    positions[source["first_row"] + line - 1] = (key, path)
-                                elif previous.path != path:
-                                    ambiguous.add(key)
-                    if not positions:
+                    if not case.matches_source_info(info):
                         continue
                     preferred = entry["view"].get("timestamp_columns") or (
                         [3] if case.sparse else []
                     )
-                    for row, time, values in _read_rows(case, positions, preferred):
-                        key, path = positions[row]
-                        previous = readings.setdefault(
-                            key,
-                            Reading(path, None if closed else entry["index"], row, values, time),
+                    source_ranges = grid_review.source_ranges(case)
+                    first = 1
+                    for source in source_ranges:
+                        if source["first_row"] != first or source["rows"] < 0:
+                            raise ValueError("Invalid source range")
+                        first += source["rows"]
+                    if first - 1 != info["rows"]:
+                        continue
+                    for source in source_ranges:
+                        record = grid_review.record_path(
+                            library, folder, case, source["path"], aliases
                         )
-                        if previous.path != path:
-                            ambiguous.add(key)
+                        wanted = sorted(
+                            line for line in lines.get(record, ()) if 1 <= line <= source["rows"]
+                        )
+                        if not wanted:
+                            continue
+                        setting = clocks.get(
+                            record, clocks.get(timeline_views.clock_path(folder, case.path), {})
+                        )
+                        row_offset = source["first_row"] - 1
+                        raw = folder / record
+                        # Ordinary layouts and closed grids read their own source.
+                        # A merged grid may have renamed columns. Read its registered
+                        # original schema so saved column names (and split clocks)
+                        # are resolved exactly as they were before regrouping.
+                        if raw == case.path:
+                            rows = _read_rows(case, wanted, preferred, setting)
+                        else:
+                            if originals is None:
+                                originals = _original_documents(folder, session, aliases)
+                            original = originals.get(raw)
+                            if original is None or not raw.is_file() or raw.resolve() != raw:
+                                # Legacy grids without a registered original schema
+                                # cannot establish which clock their row used.
+                                rows = (
+                                    (row - row_offset, time, values)
+                                    for row, time, values in _read_rows(
+                                        case,
+                                        [row_offset + line for line in wanted],
+                                        preferred,
+                                        {"column": "none"},
+                                    )
+                                )
+                            else:
+                                with closing(
+                                    Case(raw, settings=library._settings(), shared_read=True)
+                                ) as member:
+                                    if (
+                                        not member.matches_source_info(original["source"])
+                                        or member.info["rows"] != source["rows"]
+                                        or source.get("source_sha256")
+                                        and member.info.get("sha256") != source["source_sha256"]
+                                    ):
+                                        continue
+                                    rows = list(
+                                        _read_rows(
+                                            member,
+                                            wanted,
+                                            (original.get("view") or {}).get("timestamp_columns")
+                                            or [],
+                                            setting,
+                                        )
+                                    )
+                        for line, time, values in rows:
+                            key = (record, line)
+                            reading = Reading(
+                                source["path"],
+                                None if closed else entry["index"],
+                                row_offset + line,
+                                values,
+                                time,
+                            )
+                            previous = readings.setdefault(key, reading)
+                            if (previous.path, previous.values) != (reading.path, reading.values):
+                                ambiguous.add(key)
             except (DuckDBError, ServiceError, OSError, ValueError, KeyError):
                 # If an analysis cannot be read, it cannot support a relationship.
                 continue
@@ -186,9 +275,13 @@ def _value(value, limit=200):
 
 
 def _host(values):
+    declared = [raw for column, raw in values if column == DECLARED_HOST and raw.strip()]
+    if declared:
+        names = {name.casefold(): name for raw in declared if (name := _value(raw))}
+        return next(iter(names.values())) if len(names) == 1 else ""
     names = {}
     for column, raw in values:
-        if column in row_tags.MACHINE and (name := _value(raw)):
+        if column in (*row_tags.MACHINE, COLLECTION_HOST) and (name := _value(raw)):
             names.setdefault(name.casefold(), name)
     return next(iter(names.values())) if len(names) == 1 else ""
 
@@ -339,7 +432,7 @@ class Graph:
                 if node["kind"] != "observation":
                     node["records"].setdefault(identity, record)
 
-    def result(self, observations, minutes):
+    def result(self, observations, minutes, unresolved):
         def finish(item):
             records = item["records"]
             return dict(item, count=len(records), records=list(records.values())[:MAX_RECORDS])
@@ -355,6 +448,7 @@ class Graph:
                 nodes=len(nodes),
                 edges=len(edges),
                 omitted=self.omitted,
+                unresolved=unresolved,
             ),
         )
 
@@ -378,11 +472,13 @@ def correlate(library, identifier, minutes, include_false_positives):
 
     graph = Graph()
     graph.omitted = len(selected) - len(events)
+    unresolved = 0
     by_host, by_process = defaultdict(list), defaultdict(list)
     signals = []
     for event in events:
         key = tracking.observation_record(event)
         reading = sources.get(key)
+        unresolved += reading is None
         record, machine, values = _observation(event, reading)
         node = graph.node("observation", event["id"], record["description"] or "Saved observation")
         node["records"][key if reading else event["id"]] = record
@@ -416,4 +512,4 @@ def correlate(library, identifier, minutes, include_false_positives):
                     previous, current, "same_host_sequence", [first, second], confidence="candidate"
                 )
 
-    return graph.result(len(selected), minutes)
+    return graph.result(len(selected), minutes, unresolved)

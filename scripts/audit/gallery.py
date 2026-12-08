@@ -1,17 +1,18 @@
 """A screenshot tour of the Host tabs, menus and commands.
 
-The tour opens a case, visits each workspace tab, opens the cell menu and tries each menu
-command except those in SKIP. For each state it
+The tour opens a disposable case, visits each workspace tab, opens the cell menu and
+dispatches only explicitly listed view/dialog commands. For each observed state it
 
 * saves a screenshot (``<out>/NN-<name>.png``),
 * lints the page: text cut off by its box, controls outside the window, controls on top of one
   another, controls with no name, duplicate ids, French words in the chrome, low contrast,
 * records the console errors, the page errors and the requests the server refused.
 
-The result is ``<out>/report.md`` and ``<out>/findings.json``. It is a tool for a person with
-eyes: the lints find what a program can see, the screenshots are for the rest.
+The result is ``<out>/report.md`` and ``<out>/findings.json``. It is a visual diagnostic,
+not proof of a command's business outcome. Navigation and views may be saved by
+the app; never run this against an original investigation.
 
-    python -m scripts.audit.gallery --url http://127.0.0.1:8080 --case "My case" --out shots/
+    python -m scripts.audit.gallery --url http://127.0.0.1:8080 --case "My test case" --disposable-case --out shots/
 """
 
 from __future__ import annotations
@@ -147,10 +148,13 @@ class Tour:
         self.console: list[str] = []
         self.failed: list[str] = []
         self.page_errors: list[str] = []
+        self.commands: list[dict] = []
+        self.aborted = False
         page.on("console", self._console)
         page.on("pageerror", lambda e: self.page_errors.append(str(e)))
         page.on("response", self._response)
-        page.on("dialog", lambda d: d.accept())
+        page.on("requestfailed", self._request_failed)
+        page.on("dialog", lambda d: d.dismiss())
 
     def _console(self, message):
         if message.type in ("error", "warning"):
@@ -161,6 +165,9 @@ class Tour:
     def _response(self, response):
         if response.status >= 400 and "/api/" in response.url:
             self.failed.append(f"{response.status} {response.request.method} {response.url}")
+
+    def _request_failed(self, request):
+        self.failed.append(f"{request.failure} {request.method} {request.url}")
 
     def shot(self, name: str, lint: bool = True) -> str:
         self.count += 1
@@ -180,24 +187,78 @@ class Tour:
 
     def close_windows(self):
         self.page.keyboard.press("Escape")
-        self.page.evaluate(
-            "document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show'))"
-        )
-        self.page.evaluate(
-            "document.querySelectorAll('.menu.show').forEach(m => m.classList.remove('show'))"
-        )
-        self.page.evaluate(
-            "(() => { const r = document.getElementById('row-menu'); if (r) r.hidden = true; })()"
+        # Let normal handlers release transient state. A failed dismissal stops
+        # the tour rather than hiding a dialog and dispatching behind its back.
+        self.page.wait_for_function(
+            "() => !document.querySelector('.modal.show, .menu.show, #row-menu:not([hidden])')",
+            timeout=5000,
         )
 
 
-SKIP = ("destroy-case", "close-case", "disk-open", "import-folder")
+VIEW_COMMANDS = frozenset(
+    {
+        "cases-list",
+        "case-information",
+        "case-history",
+        "report",
+        "report-drafts",
+        "show-ioc",
+        "detrules-open",
+        "summaries",
+        "row-height",
+        "sort-priority",
+        "details-toggle",
+        "open-analyses",
+        "messages",
+        "preferences",
+        "display-settings",
+        "workspace-guide",
+        "profiles-plugins",
+        "legend",
+        "expression-text",
+        "expression-andor",
+        "add-filter",
+        "global-search",
+        "analysis-layout",
+        "group-column",
+        "columns",
+        "views",
+        "rules",
+        "show-timeline",
+        "show-imports",
+        "derived",
+        "derived-check",
+        "cell-json",
+        "integrity",
+        "highlight-text",
+        "date-filter",
+        "feature-directory",
+        "palette",
+        "shortcuts",
+        "help-coverage",
+        "help-ioc",
+        "help-timeline",
+        "help-licenses",
+        "about",
+    }
+)
 
 
-def run(url: str, case: str, out: Path, width: int, height: int, tabs_only: bool) -> Tour:
+def run(
+    url: str,
+    case: str,
+    out: Path,
+    width: int,
+    height: int,
+    tabs_only: bool,
+    *,
+    disposable_case: bool = False,
+) -> Tour:
     from playwright.sync_api import sync_playwright
 
-    out.mkdir(parents=True, exist_ok=True)
+    if not disposable_case:
+        raise ValueError("Gallery requires an explicitly disposable case")
+    out.mkdir(parents=True, exist_ok=False)
     with sync_playwright() as playwright:
         import os
 
@@ -206,67 +267,82 @@ def run(url: str, case: str, out: Path, width: int, height: int, tabs_only: bool
         )
         page = browser.new_page(viewport={"width": width, "height": height}, accept_downloads=True)
         tour = Tour(page, out)
-        page.goto(url.rstrip("/") + "/")
-        page.wait_for_selector("#menubar")
-        page.wait_for_timeout(1200)
-        tour.shot("start")
-        page.click('.tabs .tab:text-is("Cases")')
-        tour.shot("cases tab")
-        page.dblclick(f'tr:has(td:text-is("{case}")) td >> nth=0')
-        page.wait_for_selector("#body tr[data-row]", timeout=120000)
-        page.wait_for_timeout(1500)
-        tour.shot("case open")
-        page.locator("#body tr[data-row]").first.locator("td[data-cell]").first.click()
-        tour.shot("row selected")
-        # the tabs
-        for tab in page.eval_on_selector_all(
-            ".tabs .tab", "els => els.map(e => e.innerText.trim())"
-        ):
-            page.click(f'.tabs .tab:text-is("{tab}")')
-            page.wait_for_timeout(900)
-            tour.shot(f"tab {tab}")
-        page.click('.tabs .tab:text-is("Analyses")')
-        # the cell menu and a header
-        page.locator("#body tr[data-row]").first.locator("td[data-cell]").nth(1).click(
-            button="right"
-        )
-        tour.shot("cell menu")
-        tour.close_windows()
-        if tabs_only:
-            browser.close()
-            return tour
-        # every menu, every command
-        menus = page.eval_on_selector_all(".menubar .m", "els => els.map(e => e.dataset.menu)")
-        for menu in menus:
-            page.click(f'.menubar .m[data-menu="{menu}"]')
-            tour.shot(f"menu {menu}")
-            acts = page.eval_on_selector_all(
-                f'.menu[data-for="{menu}"] [data-act]',
-                "els => els.map(e => [e.dataset.act, e.innerText.trim().split('\\n')[0]])",
+        try:
+            page.goto(url.rstrip("/") + "/")
+            page.wait_for_selector("#menubar")
+            page.wait_for_timeout(1200)
+            tour.shot("start")
+            page.click('.tabs .tab:text-is("Cases")')
+            tour.shot("cases tab")
+            matches = page.get_by_role("row").filter(
+                has=page.get_by_role("cell", name=case, exact=True)
             )
-            tour.close_windows()
-            for act, _label in acts:
-                if act in SKIP:
-                    continue
-                page.click('.tabs .tab:text-is("Analyses")')
-                page.click(f'.menubar .m[data-menu="{menu}"]')
-                try:
-                    page.click(f'.menu.show [data-act="{act}"]', timeout=3000)
-                except Exception as exc:  # noqa: BLE001
-                    tour.findings.append(
-                        {
-                            "shot": "",
-                            "state": f"{menu}/{act}",
-                            "kind": "command not pressable",
-                            "what": str(exc)[:100],
-                        }
-                    )
-                    tour.close_windows()
-                    continue
+            matches.first.wait_for()
+            if matches.count() != 1:
+                raise ValueError("The disposable case name must identify exactly one case")
+            matches.locator("td").first.dblclick()
+            page.wait_for_selector("#body tr[data-row]", timeout=120000)
+            page.wait_for_timeout(1500)
+            tour.shot("case open")
+            page.locator("#body tr[data-row]").first.locator("td[data-cell]").first.click()
+            tour.shot("row selected")
+            # the tabs
+            for tab in page.eval_on_selector_all(
+                ".tabs .tab", "els => els.map(e => e.innerText.trim())"
+            ):
+                page.click(f'.tabs .tab:text-is("{tab}")')
                 page.wait_for_timeout(900)
-                tour.shot(f"{menu} {act}")
+                tour.shot(f"tab {tab}")
+            page.click('.tabs .tab:text-is("Analyses")')
+            # the cell menu and a header
+            page.locator("#body tr[data-row]").first.locator("td[data-cell]").nth(1).click(
+                button="right"
+            )
+            tour.shot("cell menu")
+            tour.close_windows()
+            if tabs_only:
+                return tour
+            # every menu, every command
+            menus = page.eval_on_selector_all(".menubar .m", "els => els.map(e => e.dataset.menu)")
+            for menu in menus:
+                page.click(f'.menubar .m[data-menu="{menu}"]')
+                tour.shot(f"menu {menu}")
+                acts = page.eval_on_selector_all(
+                    f'.menu[data-for="{menu}"] [data-act]',
+                    "els => els.map(e => [e.dataset.act, e.innerText.trim().split('\\n')[0]])",
+                )
                 tour.close_windows()
-        browser.close()
+                for act, _label in acts:
+                    item = {"menu": menu, "command": act, "label": _label}
+                    tour.commands.append(item)
+                    if act not in VIEW_COMMANDS:
+                        item["status"] = "not_exercised"
+                        continue
+                    page.click('.tabs .tab:text-is("Analyses")')
+                    page.click(f'.menubar .m[data-menu="{menu}"]')
+                    try:
+                        page.click(f'.menu.show [data-act="{act}"]', timeout=3000)
+                    except Exception as exc:  # noqa: BLE001
+                        item["status"] = "not_pressable"
+                        tour.findings.append(
+                            {
+                                "shot": "",
+                                "state": f"{menu}/{act}",
+                                "kind": "command not pressable",
+                                "what": str(exc)[:100],
+                            }
+                        )
+                        tour.close_windows()
+                        continue
+                    page.wait_for_timeout(900)
+                    tour.shot(f"{menu} {act}")
+                    item["status"] = "observed_after_dispatch"
+                    tour.close_windows()
+        except Exception as error:
+            tour.aborted = True
+            tour.page_errors.append(f"Tour stopped: {type(error).__name__}: {error}")
+        finally:
+            browser.close()
     return tour
 
 
@@ -278,6 +354,9 @@ def write_report(tour: Tour, out: Path) -> None:
                 "console": tour.console,
                 "failed_requests": tour.failed,
                 "page_errors": tour.page_errors,
+                "commands": tour.commands,
+                "aborted": tour.aborted,
+                "scope": "disposable case visual diagnostics, not business-result qualification",
             },
             indent=1,
             ensure_ascii=False,
@@ -287,7 +366,15 @@ def write_report(tour: Tour, out: Path) -> None:
     by_kind: dict[str, list[dict]] = {}
     for item in tour.findings:
         by_kind.setdefault(item["kind"], []).append(item)
-    lines = [f"# Gallery report\n\n{tour.count} screenshots, {len(tour.findings)} lint findings.\n"]
+    lines = [
+        f"# Gallery report\n\n{tour.count} screenshots, {len(tour.findings)} lint findings.\n",
+        "Visual diagnostics only; a command dispatch does not establish its business result.\n",
+    ]
+    lines.append(f"\n## Commands ({len(tour.commands)})\n")
+    lines += [
+        f"- {item['menu']}/{item['command']}: {item.get('status', 'unfinished')}"
+        for item in tour.commands
+    ]
     for kind, items in sorted(by_kind.items()):
         lines.append(f"\n## {kind} ({len(items)})\n")
         seen = set()
@@ -314,12 +401,33 @@ def main(argv=None) -> int:
     parser.add_argument("--width", type=int, default=1500)
     parser.add_argument("--height", type=int, default=900)
     parser.add_argument("--tabs-only", action="store_true", help="the tabs and the cell menu only")
+    parser.add_argument(
+        "--disposable-case",
+        action="store_true",
+        help="confirm a disposable synthetic copy; views may be saved",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="nonzero exit when a visual or runtime diagnostic is reported",
+    )
     args = parser.parse_args(argv)
+    if not args.disposable_case:
+        parser.error(
+            "Use a disposable case and pass --disposable-case; never point a gallery at original evidence"
+        )
     out = Path(args.out)
-    tour = run(args.url, args.case, out, args.width, args.height, args.tabs_only)
+    tour = run(
+        args.url, args.case, out, args.width, args.height, args.tabs_only, disposable_case=True
+    )
     write_report(tour, out)
     print(f"{tour.count} screenshots, {len(tour.findings)} findings -> {out / 'report.md'}")
-    return 0
+    return (
+        1
+        if tour.aborted
+        or (args.strict and (tour.findings or tour.failed or tour.page_errors or tour.console))
+        else 0
+    )
 
 
 if __name__ == "__main__":

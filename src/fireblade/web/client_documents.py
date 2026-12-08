@@ -469,6 +469,13 @@ def render_client_report(
     if coverage is not None:
         heading("Collection coverage", "Couverture de la collecte", 3)
     if coverage is not None and coverage.get("available", True):
+        if coverage.get("stale"):
+            paragraph(
+                tr(
+                    f"Outdated collection check ({date(coverage.get('created')) or 'date unavailable'}). Refresh it before relying on current coverage.",
+                    f"Contrôle de collecte à actualiser ({date(coverage.get('created')) or 'date indisponible'}). Il ne démontre pas la couverture actuelle.",
+                )
+            )
         diagnostics = coverage.get("findings", [])
         warnings = sum(r.get("severity") == "warning" for r in diagnostics)
         errors = sum(r.get("severity") == "error" for r in diagnostics)
@@ -649,6 +656,19 @@ def tracking_report(
                 ),
             )
         )
+        if not tracking.citation_resolved(origin):
+            source = " · ".join(
+                filter(
+                    None,
+                    (
+                        source,
+                        tr(
+                            "Historical reference — unresolved",
+                            "Référence historique — non résolue",
+                        ),
+                    ),
+                )
+            )
         assessment = " · ".join(
             filter(
                 None,
@@ -797,6 +817,7 @@ def tracking_report(
         for event, row in zip(events, observation_rows, strict=True)
         if event["verdict"] == "confirmed"
         and row[3]
+        and tracking.citation_resolved(event["origin"])
         and (stamp := tracking.event_time(event["time"]))
         and stamp.tzinfo
     ]
@@ -1021,12 +1042,19 @@ def tracking_report(
     paragraph(context.get("limitations"))
     paragraph(
         tr(
-            f"The case time zone is {display_timezone}. Source references identify the original records. Corroborate detections and time correlations with independent evidence.",
-            f"Le fuseau du dossier est {display_timezone}. Les références identifient les sources originales. Recoupez les détections et les rapprochements temporels avec des preuves indépendantes.",
+            f"The case time zone is {display_timezone}. Source citations are recorded references, not a new verification that the original row is currently available. Corroborate detections and time correlations with independent evidence.",
+            f"Le fuseau du dossier est {display_timezone}. Les citations sont des références enregistrées, pas une nouvelle vérification de la disponibilité actuelle des lignes originales. Recoupez les détections et les rapprochements temporels avec des preuves indépendantes.",
         )
     )
     if coverage:
         heading("Collection coverage", "Couverture de la collecte", 4)
+        if coverage.get("stale"):
+            paragraph(
+                tr(
+                    f"Outdated collection check ({local_time(coverage.get('created')) or 'date unavailable'}). Refresh it before relying on current coverage.",
+                    f"Contrôle de collecte à actualiser ({local_time(coverage.get('created')) or 'date indisponible'}). Il ne démontre pas la couverture actuelle.",
+                )
+            )
         paragraph(coverage.get("scope"))
         for item in coverage.get("findings", []):
             if item.get("severity") in ("error", "warning"):
@@ -1169,6 +1197,30 @@ def _generic_word():
 _RICH_DRAFT = re.compile(r"""<html\b[^>]*\bdata-report-draft\s*=\s*(?:"true"|'true')""", re.I)
 
 
+def add_embedded_png(doc, data):
+    """Embed only the report's local, bounded timeline picture."""
+    from io import BytesIO
+
+    from docx.shared import Emu, Mm
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(data)) as image:
+            width, height = image.size
+            if image.format != "PNG" or not width or not height or width * height > 16_000_000:
+                raise ValueError("The report image is too large or is not a PNG.")
+            image.verify()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValueError("The report image could not be verified.") from exc
+    page = doc.sections[-1]
+    horizontal = page.page_width - page.left_margin - page.right_margin
+    vertical = page.page_height - page.top_margin - page.bottom_margin - Mm(12)
+    scale = min(horizontal / width, vertical / height)
+    if scale <= 0:
+        raise ValueError("The report layout has no room for its timeline image.")
+    doc.add_picture(BytesIO(data), width=Emu(int(width * scale)), height=Emu(int(height * scale)))
+
+
 def word(markup, title, *, subject="Client report", template: bytes | None = None):
     """Render the reviewed text in a generic or locally selected Word layout."""
     from docx.oxml import OxmlElement
@@ -1197,6 +1249,8 @@ def word(markup, title, *, subject="Client report", template: bytes | None = Non
     for kind, value in parser.blocks:
         if kind == "page-break":
             doc.add_page_break()
+        elif kind == "image":
+            add_embedded_png(doc, value)
         elif kind == "h1":
             p = doc.add_paragraph(style="Title")
             p.paragraph_format.space_before = Mm(64)
@@ -1277,6 +1331,6 @@ def _writer_export(markup, title, target, output, *, template, subject):
             from fireblade.web.writer_export import include_list_styles
 
             editable = folder / "editable.odt"
-            if include_list_styles(rendered, editable):
+            if include_list_styles(rendered, editable, markup=markup):
                 rendered = editable
         rendered.replace(target)

@@ -9,6 +9,9 @@ class DocumentTabBar(QTabBar):
 
     def __init__(self, owner):
         super().__init__(owner.content)
+        from fireblade.ui.language import verbatim
+
+        verbatim(self)
         self.owner = owner
 
     def mousePressEvent(self, event):

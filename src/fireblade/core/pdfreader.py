@@ -12,6 +12,8 @@ says so instead of failing halfway through a file.
 import csv
 from pathlib import Path
 
+from fireblade.core.encodings import filesystem_display
+
 HEADERS = ("Source", "Page", "Horodatage", "Texte", "Lien")
 
 # A document is read page by page; the cap keeps a 4000-page bundle from becoming a
@@ -41,7 +43,7 @@ def rows(path, limit_pages=LIMIT_PAGES, limit_lines=LIMIT_LINES):
     from fireblade.core.textreader import stamp_of
 
     path = Path(path)
-    source = str(path)
+    source = filesystem_display(path)
     try:
         document = reader_class(str(path))
         if getattr(document, "is_encrypted", False):
@@ -56,45 +58,53 @@ def rows(path, limit_pages=LIMIT_PAGES, limit_lines=LIMIT_LINES):
     if not pages:
         return [], dict(kind="pdf", status="empty", pages=0, text_pages=0, warnings=[])
     read = 0
-    try:
-        for number, page in enumerate(document.pages[:limit_pages], start=1):
-            read += 1
-            try:
-                text = page.extract_text() or ""
-            except Exception as error:  # a damaged page must not lose the readable ones
-                warnings.append("Page %d : %s" % (number, error))
-                continue
-            lines = [line.strip() for line in text.splitlines()]
-            lines = [line for line in lines if line]
-            if lines:
-                text_pages += 1
-            for line in lines:
-                produced.append((source, number, stamp_of(line), line, ""))
-                if len(produced) >= limit_lines:
-                    warnings.append("Texte arrêté à %d lignes" % limit_lines)
-                    return produced, dict(
-                        kind="pdf",
-                        status="ok",
-                        pages=pages,
-                        text_pages=text_pages,
-                        warnings=warnings,
-                    )
-    except Exception as error:
-        return produced, dict(
-            kind="pdf",
-            status="unreadable",
-            pages=pages,
-            text_pages=text_pages,
-            warnings=warnings + [str(error)],
-        )
-    if text_pages:
-        status = "ok"
-    elif warnings and len(warnings) >= read:
+    failed = 0
+    if pages > limit_pages:
+        warnings.append(f"Only the first {limit_pages} of {pages} PDF pages were read")
+    from fireblade.core.errors import OperationCancelled, job_cancelled
+
+    for number in range(1, min(pages, limit_pages) + 1):
+        if job_cancelled():
+            raise OperationCancelled()
+        read += 1
+        try:
+            text = document.pages[number - 1].extract_text() or ""
+        except Exception as error:  # a damaged page must not lose the readable ones
+            warnings.append("Page %d : %s" % (number, error))
+            failed += 1
+            continue
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines:
+            text_pages += 1
+        for line in lines:
+            if len(produced) >= limit_lines:
+                warnings.append("Texte arrêté à %d lignes" % limit_lines)
+                return produced, dict(
+                    kind="pdf",
+                    status="partial",
+                    pages=pages,
+                    pages_read=read,
+                    text_pages=text_pages,
+                    warnings=warnings,
+                )
+            produced.append((source, number, stamp_of(line), line, ""))
+    if warnings and produced:
+        status = "partial"
+    elif failed >= read and failed:
         status = "unreadable"
+    elif warnings:
+        status = "partial"
+    elif text_pages:
+        status = "ok"
     else:
         status = "scanned"
     return produced, dict(
-        kind="pdf", status=status, pages=pages, text_pages=text_pages, warnings=warnings
+        kind="pdf",
+        status=status,
+        pages=pages,
+        pages_read=read,
+        text_pages=text_pages,
+        warnings=warnings,
     )
 
 

@@ -283,6 +283,27 @@ def certificate_tables(record, client, *, french):
             ("Passes", record.get("passes", missing)),
             (tr("Status", "Statut"), record.get("status", missing)),
             (tr("Files remaining", "Fichiers restants"), len(files) - removed),
+            *(
+                [
+                    (
+                        tr("Final case volume", "Volume final du dossier"),
+                        tr("Removed", "Supprimé")
+                        if record["volume_removed"]
+                        else tr("Retained", "Conservé"),
+                    )
+                ]
+                if "volume_removed" in record
+                else []
+            ),
+            *(
+                (tr(label, french_label), record[key])
+                for key, label, french_label in (
+                    ("volume_error", "Volume cleanup error", "Erreur de retrait du volume"),
+                    ("operation_error", "Operation error", "Erreur de l’opération"),
+                    ("journal", "Operation journal", "Journal de l’opération"),
+                )
+                if record.get(key)
+            ),
             (
                 tr("Start / finish (UTC)", "Début / fin (UTC)"),
                 f"{record.get('started') or missing} / {record.get('finished') or missing}",

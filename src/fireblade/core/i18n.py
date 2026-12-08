@@ -1880,6 +1880,30 @@ EN = {
     "Étiquettes": "Tags",
     "Étiquettes (séparées par des virgules) :": "Tags (comma-separated):",
     "Étiquettes du nœud": "Node tags",
+    # Added for the full English interface: one entry per French label
+    # the application can display.
+    "Actif": "Asset",
+    "Collectes": "Collections",
+    "Empreinte": "Hash",
+    "Groupe": "Group",
+    "Heure": "Hour",
+    "Indexation en cours ; attendez la fin avant de changer de collecte.": "Indexing in progress; wait for it to finish before changing collection.",
+    "Le case doit être vérifié avant toute réouverture.": "The case must be verified before reopening.",
+    "Lignes filtrées": "Filtered rows",
+    "Ouvert": "Open",
+    "Signet": "Bookmark",
+    "{}\nLe case doit être vérifié avant toute réouverture.": "{}\nThe case must be verified before reopening.",
+    # Added for the full English interface: one entry per French label
+    # the application can display.
+    "ATTENTION : index à reconstruire.": "WARNING: index must be rebuilt.",
+    "Case détruit": "Case erased",
+    "Collecte interrompue ; les résultats terminés sont conservés.": "Collection interrupted; completed results are retained.",
+    "Destruction partielle ou non vérifiée": "Partial or unverified erasure",
+    "Erreur de l’opération": "Operation error",
+    "Journal de l’opération": "Operation journal",
+    "Le case actif a changé ; opération refusée.": "The active case has changed; operation refused.",
+    "{} fichier(s) n’ont pas pu être relus ; voir la couverture.": "{} file(s) could not be reread; see Coverage.",
+    "{}Vue visible de la chronologie, instantané après indexation. Corrélation :": "{}Visible timeline view, snapshot after indexing. Correlation:",
 }
 
 # The documents' own sentences: added to the table without replacing a label that is already there.

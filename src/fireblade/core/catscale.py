@@ -26,6 +26,7 @@ from tempfile import SpooledTemporaryFile
 from zstandard import ZstdError
 
 from fireblade.core import archives, external_archives
+from fireblade.core.encodings import filesystem_display
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.protected_zip import ZipMembers
 
@@ -666,6 +667,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             writers[family] = writer
             outputs[family] = dict(csv=str(target), family=family, rows=0)
             used[family] = set()
+        if row.get("Source"):
+            row["Source"] = filesystem_display(row["Source"])
         writers[family].writerow(row)
         outputs[family]["rows"] += 1
         used[family].update(key for key, value in row.items() if value or value == 0)
@@ -680,8 +683,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             "Type": category,
             "Lecture": "Metadata",
             "Source": path,
-            "Chemin": path.rsplit("!/", 1)[-1],
-            "Cible": target,
+            "Chemin": filesystem_display(path.rsplit("!/", 1)[-1]),
+            "Cible": filesystem_display(target),
             "Taille": size,
             "SHA256": digest,
             "Détail": detail,
@@ -1181,9 +1184,12 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             for row in records(
                 numbered_lines(lines, budget, encoding), path, warnings, headers=headers
             ):
+                observed_host = row.get("Hôte", "")
+                if observed_host and record_host and observed_host != record_host:
+                    row["Hôte déclaré"] = observed_host
                 row.update(
                     {
-                        "Hôte": record_host or row.get("Hôte", ""),
+                        "Hôte": record_host or observed_host,
                         "Collecte": record_collection,
                         "Famille": family,
                         "Type": mode,

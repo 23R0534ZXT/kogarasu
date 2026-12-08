@@ -27,6 +27,7 @@ MAX_ACTIVITY = 100
 MAX_DEPTH = 12
 MAX_PAYLOAD = 65536
 HOST = (*row_tags.MACHINE, "machinename", "csname", "pscomputername")
+DECLARED_HOST = ("declaredhost",)
 PROVIDER = ("provider", "providername", "channel")
 EVENT = ("eventid", "eventcode")
 ACTION = ("actiontype", "eventtype")
@@ -120,6 +121,7 @@ STRUCTURED = {
     *START_CLOCK,
     "epid",
     *HOST,
+    *DECLARED_HOST,
     *PROVIDER,
     *EVENT,
     *ACTION,
@@ -155,6 +157,14 @@ STRUCTURED = {
     *MAPPED,
 }
 UNKNOWN_HOSTS = {"", "-", "?", "unknown", "n/a", "none", "null", "localhost"}
+UNKNOWN_IDENTITIES = UNKNOWN_HOSTS | {
+    "na",
+    "undefined",
+    "unspecified",
+    "missing",
+    "not_available",
+    "not-available",
+}
 HEX_DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 DEVICE_KEY = re.compile(r"[a-z0-9][a-z0-9._:-]{0,159}\Z")
 FIELD_SPELLING = re.compile(r"[a-zA-Z0-9]+(?:[ _-][a-zA-Z0-9]+)*\Z")
@@ -196,6 +206,7 @@ SYSTEM_PATHS = {
 }
 EXPORT_PATHS = {
     "Hôte".casefold(): "host",
+    "Hôte déclaré".casefold(): "declaredhost",
     "horodatage": "timestamp",
     "commande": "command",
     "processus": "process",
@@ -309,7 +320,11 @@ def _guid(text):
 
 def _device_key(text):
     value = text.casefold()
-    return value if DEVICE_KEY.fullmatch(value) and value.strip("0-") else ""
+    # Endpoint lifetime identifiers may be opaque. An absence marker, though,
+    # is not an identity and must never connect two independent records.
+    if value in UNKNOWN_IDENTITIES or not DEVICE_KEY.fullmatch(value) or not value.strip("0-"):
+        return ""
+    return value
 
 
 def _provider(value):
@@ -683,7 +698,7 @@ def _record(row, values, reference, analysis, file, digest):
         values, UNIQUE if creation else (*UNIQUE, "initiatingprocessuniqueid"), _device_key
     )
     devices = _unique(values, ("deviceid",), _device_key)
-    hosts = _unique(values, HOST)
+    hosts = _unique(values, DECLARED_HOST) or _unique(values, HOST)
     host_key, host = next(iter(hosts.items())) if len(hosts) == 1 else ("", "")
     if len(host_key) > 200 or host_key.strip("<>()") in UNKNOWN_HOSTS:
         host_key = host = ""
@@ -891,7 +906,7 @@ class Projection:
             needle = _image(identities[0])
             checks.extend(f"contains(lower(CAST({column} AS VARCHAR)), ?)" for column in columns)
             return " OR ".join(checks), [*args, *([needle] * len(columns))]
-        hosts = self.columns(HOST)
+        hosts = self.columns((*DECLARED_HOST, *HOST))
         searchable = (
             (*PID, *PACKED_FIELDS)
             if phase in ("pid", "history")
@@ -1060,7 +1075,10 @@ def _scan(library, identifier, folder, entries, host, phase, progress, *, ids=()
                 or raw_text
                 or any(lineage_context.configuration_images(header_fields))
                 or (
-                    bool(header_fields.intersection(EVENT_DATA))
+                    (
+                        bool(header_fields.intersection(EVENT_DATA))
+                        or any(ARRAY_FIELD.fullmatch(name) for name in headers)
+                    )
                     and bool(header_fields.intersection(EVENT))
                 )
             )

@@ -125,7 +125,7 @@ const correlationGraph = (() => {
   function sourceCard(record, index) {
     const details = [record.machine, caseTime(record.time)].filter(Boolean);
     const hasReference = record.record && record.line > 0;
-    const hasPosition = record.analysis != null && record.row > 0;
+    const hasPosition = record.recorded_path && record.analysis != null && record.row > 0;
     const name = record.description || "Source record";
     const fields = Object.entries(record.fields || {});
     const fileName = record.file?.split(/[\\/]/).at(-1);
@@ -190,6 +190,7 @@ const correlationGraph = (() => {
       : `${formatter.format(links.length)} of ${quantity(total, "relationship")} visible`;
     $("correlation-summary").textContent = [
       quantity(observations, "saved observation"), linkCount,
+      payload.summary?.unresolved ? `${formatter.format(payload.summary.unresolved)} observation(s) without verified source rows` : "",
       payload.summary?.omitted ? "Graph size limit reached" : "",
     ].filter(Boolean).join(" · ");
   }
@@ -276,16 +277,13 @@ const correlationGraph = (() => {
         const params = new URLSearchParams({ record: record.record, line: record.line });
         const proof = await api(`/api/cases/${id}/tracking/source?${params}`);
         if (!current()) return;
-        if (proof.analysis == null) {
-          await openSourceRow(null, proof.row_id, false, [], proof);
-          return;
-        }
-        await openGridRecord(proof.analysis, proof.row_id, "Evidence correlations");
-      } else if (current() && record.analysis != null && record.row > 0) {
-        await openGridRecord(record.analysis, record.row, "Evidence correlations");
+        await openVerifiedSource(proof, id, "Evidence correlations");
+      } else if (current() && record.recorded_path && record.analysis != null && record.row > 0) {
+        await openGridRecord(record.analysis, record.row, "Evidence correlations",
+          verifiedSource(id, record.analysis, record.row, record.recorded_path));
       }
     } catch (error) {
-      if (current()) say(error.message, true);
+      if (revision === sourceRevision && caseIsCurrent(id)) say(error.message, true);
     }
   }
 

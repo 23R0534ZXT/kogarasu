@@ -295,6 +295,7 @@ const artifactChecklist = (() => {
     $("artifact-review-result").textContent = "";
     $("artifact-review-save").disabled = false;
     $("artifact-review-next").disabled = !nextCheck(matchingChecks(), key);
+    $("artifact-review-reopen").hidden = true;
     $("artifact-review-modal").classList.add("show");
     $("artifact-review-status").focus();
   }
@@ -310,6 +311,7 @@ const artifactChecklist = (() => {
     $("artifact-review-save").disabled = true;
     $("artifact-review-next").disabled = true;
     $("artifact-review-result").textContent = "Saving…";
+    let conflicted = false;
     try {
       const saved = await apiPatch("/api/cases/" + encodeURIComponent(caseId) + "/checklist/" + encodeURIComponent(check.id), {
         previous: {status: check.status, note: check.note, follow_up: Boolean(check.follow_up)},
@@ -339,11 +341,21 @@ const artifactChecklist = (() => {
       say(check.label + " review saved");
     } catch (error) {
       if (current()) {
+        conflicted = error.status === 409;
         $("artifact-review-result").textContent = error.message;
         await load(true);
+        if (conflicted && current()) {
+          const saved = workspaceState.checklist.find(item => item.id === check.id);
+          review.conflicted = true;
+          $("artifact-review-reopen").hidden = false;
+          $("artifact-review-result").textContent = error.message +
+            (saved ? ` Saved review: ${statuses[saved.status] || saved.status}; ${saved.note || "(no note)"}`
+              + (saved.follow_up ? " (follow-up flagged)." : ".") : "")
+            + " Your unsaved text is still in this form. Reopen the saved review to reconcile it.";
+        }
       }
     } finally {
-      if (current()) {
+      if (current() && !conflicted) {
         $("artifact-review-save").disabled = false;
         $("artifact-review-next").disabled = !nextCheck(matchingChecks(), check.id);
       }
@@ -388,6 +400,13 @@ const artifactChecklist = (() => {
       if (button?.dataset.checkAreas) checklistEvidence.relatedTo(button.dataset.checkAreas);
     });
     $("artifact-review-form").addEventListener("submit", saveReview);
+    $("artifact-review-reopen").addEventListener("click", async () => {
+      const review = editing;
+      if (!review?.conflicted || state.openCase?.id !== review.caseId) return;
+      await load(true);
+      if (editing === review && state.openCase?.id === review.caseId)
+        edit(review.check.id);
+    });
     $("checklist-toggle").addEventListener("click", () => setOpen(!$("artifact-checklist").open));
     $("artifact-checklist").addEventListener("toggle", event => {
       $("checklist-toggle").setAttribute("aria-expanded", String(event.target.open));

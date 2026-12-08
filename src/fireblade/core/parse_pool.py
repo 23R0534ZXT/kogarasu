@@ -16,6 +16,15 @@ import os
 import subprocess
 import sys
 import threading
+from contextvars import copy_context
+from pathlib import Path
+
+from fireblade.core.errors import OperationCancelled, job_cancelled
+
+
+def check_cancel():
+    if job_cancelled():
+        raise OperationCancelled()
 
 
 class ParsePool:
@@ -74,65 +83,113 @@ class ParsePool:
                     self._free.append(self._spawn())
             except OSError:
                 for worker in self._free:
-                    self._kill(worker)
-                    worker.wait()
+                    self._retire(worker)
                 self._free.clear()
                 raise
             self._started = True
             self._idle.release(len(self._free))
         return self
 
+    @staticmethod
+    def _new_output(job):
+        # The Linux reader opens this fixed target exclusively. Never clean a
+        # caller-owned pre-existing CSV when a job fails.
+        path = Path(job["output"]) / "Linux — journaux.csv"
+        return None if path.exists() or path.is_symlink() else path
+
+    def _acquire(self, lock):
+        while True:
+            check_cancel()
+            if self._closed:
+                raise RuntimeError("Bassin de lecture fermé")
+            if lock.acquire(timeout=0.1):
+                return
+
     def run(self, source, output, span=None):
         """Parse one file in a child process and return its report."""
+        check_cancel()
         self.start()
-        self._idle.acquire()
+        self._acquire(self._idle)
         with self._mutex:
             worker = self._free.pop() if self._free else None
         if worker is None:
             self._idle.release()
             raise RuntimeError("Bassin de lecture fermé")
         job = dict(source=str(source), output=str(output), span=span)
+        target = self._new_output(job)
         try:
             result = self._send(worker, job)
         except BaseException:
             self._replace(worker)
+            if target is not None:
+                target.unlink(missing_ok=True)
             raise
         self._release(worker)
         return result
 
     def run_many(self, jobs):
-        """Read several ranges of one file at once, answering in the order given.
-
-        The caller hands every job the same file with a different span. The batch
-        waits for the whole pool, holds it, then runs one job per worker: taking the
-        pool in one gesture is what keeps two big files from each holding half of it
-        and waiting for ever.
-        """
+        """Read several ranges of one file at once, answering in the order given."""
         jobs = list(jobs)
         if not jobs:
             return []
-        with self._batch:
+        self._acquire(self._batch)
+        try:
             workers = self._take_all()
             if not workers:
                 raise RuntimeError("Aucun processus de lecture disponible")
             broken = set()
+            targets = [self._new_output(job) for job in jobs]
             try:
-                return self._dispatch(workers, jobs, broken)
+                results = self._dispatch(workers, jobs, broken)
+                check_cancel()
+                return results
+            except BaseException:
+                for target in targets:
+                    if target is not None:
+                        target.unlink(missing_ok=True)
+                raise
             finally:
                 for worker in workers:
                     if worker in broken:
                         self._replace(worker)
                     else:
                         self._release(worker)
+        finally:
+            self._batch.release()
 
     def _send(self, worker, job):
-        """One job on one worker: the result, or the reason it failed."""
+        """A blocking pipe read lives on a helper thread; the owner can cancel it."""
+        done = threading.Event()
+        answers = []
+        failures = []
+
+        def read():
+            try:
+                worker.stdin.write(json.dumps(job) + "\n")
+                worker.stdin.flush()
+                answers.append(worker.stdout.readline())
+            except (OSError, ValueError) as exc:
+                failures.append(exc)
+            finally:
+                done.set()
+
+        check_cancel()
+        pending = threading.Thread(target=read, daemon=True)
+        pending.start()
         try:
-            worker.stdin.write(json.dumps(job) + "\n")
-            worker.stdin.flush()
-            answer = worker.stdout.readline()
-        except (OSError, ValueError) as exc:
-            raise RuntimeError("Lecture interrompue : %s" % exc) from exc
+            while not done.wait(0.05):
+                check_cancel()
+            check_cancel()
+        except OperationCancelled:
+            # Killing only this owned process unblocks the reader on either OS.
+            # Join before replacement so no old job can write a late result.
+            self._kill(worker)
+            raise
+        finally:
+            pending.join()
+        if failures:
+            raise RuntimeError("Lecture interrompue : %s" % failures[0]) from failures[0]
+        answer = answers[0] if answers else ""
         if not answer:
             raise RuntimeError("Le processus de lecture s'est arrêté")
         payload = json.loads(answer)
@@ -141,19 +198,23 @@ class ParsePool:
         return payload["result"]
 
     def _take_all(self):
-        """Every free worker at once, waiting for the busy ones to finish."""
+        """Every free worker at once, waiting interruptibly for busy workers."""
         self.start()
         taken = []
-        for _ in range(self.size):
-            if not self._idle.acquire(timeout=120):
-                break
-            with self._mutex:
-                worker = self._free.pop() if self._free else None
-            if worker is None:
-                self._idle.release()
-                break
-            taken.append(worker)
-        return taken
+        try:
+            for _ in range(self.size):
+                self._acquire(self._idle)
+                with self._mutex:
+                    worker = self._free.pop() if self._free else None
+                if worker is None:
+                    self._idle.release()
+                    break
+                taken.append(worker)
+            return taken
+        except BaseException:
+            for worker in taken:
+                self._release(worker)
+            raise
 
     def _dispatch(self, workers, jobs, broken):
         results = [None] * len(jobs)
@@ -177,13 +238,14 @@ class ParsePool:
                     return
 
         threads = [
-            threading.Thread(target=work, args=(worker,), daemon=True)
+            threading.Thread(target=copy_context().run, args=(work, worker), daemon=True)
             for worker in workers[: len(jobs)]
         ]
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join()
+        check_cancel()
         if failures:
             raise failures[0]
         if any(result is None for result in results):
@@ -196,7 +258,7 @@ class ParsePool:
                 self._free.append(worker)
                 self._idle.release()
                 return
-        self._kill(worker)
+        self._retire(worker)
 
     def _kill(self, worker):
         try:
@@ -204,8 +266,22 @@ class ParsePool:
         except OSError:
             pass
 
-    def _replace(self, worker):
+    def _retire(self, worker):
         self._kill(worker)
+        worker.wait()
+        self._close_pipes(worker)
+
+    @staticmethod
+    def _close_pipes(worker):
+        for stream in (worker.stdin, worker.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
+    def _replace(self, worker):
+        self._retire(worker)
         replacement = None
         if not self._closed:
             try:
@@ -233,6 +309,9 @@ class ParsePool:
             try:
                 worker.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                worker.kill()
+                self._kill(worker)
+                worker.wait()
             except OSError:
                 pass
+            finally:
+                self._close_pipes(worker)

@@ -31,31 +31,42 @@ class ReportParts(list):
         super().append(value)
 
 
-def describe_view(view, headers):
-    operators = {code: label for label, code in OPERATORS}
+def describe_view(view, headers, *, language="fr"):
+    from fireblade.core.i18n import lookup
+
+    def tr(fr, en):
+        return en if language == "en" else fr
+
+    operators = {code: tr(label, lookup(label)) for label, code in OPERATORS}
 
     def condition(item):
         if isinstance(item, FilterGroup):
             values = [condition(child) for child in item.children]
             if item.logic == "not":
-                return "NON (" + " ; ".join(values) + ")"
-            return "(" + (" ET " if item.logic == "and" else " OU ").join(values) + ")"
+                return tr("NON (", "NOT (") + " ; ".join(values) + ")"
+            return (
+                "("
+                + (tr(" ET ", " AND ") if item.logic == "and" else tr(" OU ", " OR ")).join(values)
+                + ")"
+            )
         name = (
             headers[item.column]
             if 0 <= item.column < len(headers)
-            else {-1: "Ligne source", -2: "Signet", -3: "Note"}.get(
-                item.column, "Colonne " + str(item.column)
-            )
+            else {
+                -1: tr("Ligne source", "Source row"),
+                -2: tr("Signet", "Bookmark"),
+                -3: "Note",
+            }.get(item.column, tr("Colonne ", "Column ") + str(item.column))
         )
         return name + " " + operators.get(item.operator, item.operator) + " " + item.value
 
-    parts = ["Recherche : " + view.search] if view.search else []
+    parts = [tr("Recherche : ", "Search: ") + view.search] if view.search else []
     parts += [condition(item) for item in view.filters]
     if view.expression is not None:
         parts.append(condition(view.expression))
     if view.bookmarks_only:
-        parts.append("Signets uniquement")
-    return "\n".join(parts) or "Aucun filtre"
+        parts.append(tr("Signets uniquement", "Bookmarked rows only"))
+    return "\n".join(parts) or tr("Aucun filtre", "No filter")
 
 
 def _read_receipt(path):
@@ -162,7 +173,9 @@ def build_report(
     coverage=None,
     collection_directories=(),
     display_timezone="UTC",
+    language="fr",
 ):
+    from fireblade.core.i18n import english_text
     from fireblade.core.timestamps import case_time
 
     if not isinstance(title, str) or not title.strip() or len(title) > 500:
@@ -173,9 +186,22 @@ def build_report(
     def escape(value):
         return html.escape("" if value is None else str(value), quote=True)
 
+    if language not in ("en", "fr"):
+        raise ValueError("Choose English or French for the report.")
+
+    def tr(fr, en):
+        return en if language == "en" else fr
+
+    def diagnostic(value):
+        # Only these fields are generated diagnostic sentences. The source
+        # path, title, caption, column names and every evidence value below
+        # are escaped without any localization pass.
+        return english_text(str(value)) if language == "en" and value is not None else value
+
+    unavailable = tr("Indisponible", "Unavailable")
     result = ReportParts()
     for part in [
-        '<!doctype html><html lang="fr"><head><meta charset="utf-8">',
+        f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">',
         "<title>" + escape(title) + "</title><style>",
         "body{font:11pt sans-serif;color:#182333;max-width:1100px;margin:35px auto;padding:20px}",
         "h1{color:#174b73}h2{border-bottom:2px solid #457b9d;padding-top:20px}",
@@ -185,32 +211,63 @@ def build_report(
         ".note{background:#fff3c4;padding:10px}.warning{color:#8b320c}.muted{color:#4f6074}",
         "@media print{body{margin:0;padding:0}h2{page-break-before:auto}table{page-break-inside:avoid}}",
         "</style></head><body><h1>" + escape(title) + "</h1>",
-        "<p>Généré le " + escape(case_time(datetime.now(UTC), display_timezone)) + "</p>",
+        "<p>"
+        + tr("Généré le ", "Generated on ")
+        + escape(case_time(datetime.now(UTC), display_timezone))
+        + "</p>",
         "<pre>" + escape(description) + "</pre>",
-        '<p class="muted">Les constats ci-dessous sont des éléments à examiner. Les empreintes sources sont celles enregistrées à l’import ; leur présence ne prouve pas une nouvelle vérification de la source.</p>',
-        "<p>Périmètre : "
-        + ("signets et notes" if bookmarks_only else "enregistrements")
-        + (" · filtres de chaque analyse appliqués" if respect_filters else " · filtres ignorés")
-        + (" · sélection explicite de lignes" if row_ids is not None else "")
-        + f" · maximum {limit} constats.</p>",
+        '<p class="muted">'
+        + tr(
+            "Les constats ci-dessous sont des éléments à examiner. Les empreintes sources sont celles enregistrées à l’import ; leur présence ne prouve pas une nouvelle vérification de la source.",
+            "The findings below are evidence for review. Source fingerprints were recorded at import; they do not establish that the source has been verified again.",
+        )
+        + "</p>",
+        "<p>"
+        + tr("Périmètre : ", "Scope: ")
+        + (
+            tr("signets et notes", "bookmarks and notes")
+            if bookmarks_only
+            else tr("enregistrements", "records")
+        )
+        + (
+            tr(" · filtres de chaque analyse appliqués", " · each analysis's filters applied")
+            if respect_filters
+            else tr(" · filtres ignorés", " · filters ignored")
+        )
+        + (
+            tr(" · sélection explicite de lignes", " · explicit row selection")
+            if row_ids is not None
+            else ""
+        )
+        + tr(f" · maximum {limit} constats.</p>", f" · maximum {limit} findings.</p>"),
     ]:
         result.append(part)
-    result.append("<h2>Contrôle de couverture</h2>")
+    result.append("<h2>" + tr("Contrôle de couverture", "Coverage check") + "</h2>")
     if coverage is None:
         result.append(
-            '<p class="warning">Aucun contrôle de couverture joint. Ce rapport ne démontre pas la complétude de la collecte.</p>'
+            '<p class="warning">'
+            + tr(
+                "Aucun contrôle de couverture joint. Ce rapport ne démontre pas la complétude de la collecte.",
+                "No coverage check attached. This report does not demonstrate collection completeness.",
+            )
+            + "</p>"
         )
     else:
         result.append(
-            "<p>Instantané du "
+            "<p>"
+            + tr("Instantané du ", "Snapshot of ")
             + escape(case_time(coverage.get("created"), display_timezone))
             + " · "
-            + ("à actualiser" if coverage.get("stale") else "dernier contrôle réalisé")
+            + (
+                tr("à actualiser", "outdated — refresh required")
+                if coverage.get("stale")
+                else tr("dernier contrôle réalisé", "last check performed")
+            )
             + "</p>"
         )
         result.append(
             "<p>"
-            + escape(coverage.get("scope", ""))
+            + escape(diagnostic(coverage.get("scope", "")))
             + "</p><pre>"
             + escape(json.dumps(coverage.get("counts", {}), ensure_ascii=False))
             + "</pre>"
@@ -223,26 +280,39 @@ def build_report(
         for item in issues[:100]:
             result.append(
                 '<p class="warning">'
-                + escape(item.get("stage"))
+                + escape(diagnostic(item.get("stage")))
                 + " · "
                 + escape(item.get("path"))
                 + " : "
-                + escape(item.get("reason"))
+                + escape(diagnostic(item.get("reason")))
                 + "</p><p>"
-                + escape(item.get("action"))
+                + escape(diagnostic(item.get("action")))
                 + "</p>"
             )
         if len(issues) > 100:
             result.append(
-                '<p class="warning">Détail limité aux 100 premiers points ; exporter le bilan JSON complet.</p>'
+                '<p class="warning">'
+                + tr(
+                    "Détail limité aux 100 premiers points ; exporter le bilan JSON complet.",
+                    "Details limited to the first 100 findings; export the complete JSON report.",
+                )
+                + "</p>"
             )
     if timeline is not None:
         image = base64.b64decode(timeline["png"], validate=True)
         if len(image) > 2 * 1024 * 1024 or not image.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("Capture de chronologie invalide ou trop volumineuse")
-        result.append("<h2>Chronologie graphique</h2><p>" + escape(timeline["caption"]) + "</p>")
         result.append(
-            '<img alt="Vue graphique de la chronologie" width="680" style="max-width:100%;height:auto" src="data:image/png;base64,'
+            "<h2>"
+            + tr("Chronologie graphique", "Timeline chart")
+            + "</h2><p>"
+            + escape(timeline["caption"])
+            + "</p>"
+        )
+        result.append(
+            '<img alt="'
+            + tr("Vue graphique de la chronologie", "Graphical view of the timeline")
+            + '" width="680" style="max-width:100%;height:auto" src="data:image/png;base64,'
             + timeline["png"]
             + '">'
         )
@@ -259,16 +329,19 @@ def build_report(
             + "".join(
                 "<tr><th>" + escape(label) + "</th><td><pre>" + escape(value) + "</pre></td></tr>"
                 for label, value in [
-                    ("Analyse", document.path),
+                    (tr("Analyse", "Analysis"), document.path),
                     ("Source", info["path"]),
-                    ("SHA-256 à l’import", info.get("sha256", "Indisponible")),
-                    ("Taille source", info.get("size", "Indisponible")),
-                    ("Lignes importées", info.get("rows", "Indisponible")),
                     (
-                        "Filtres appliqués",
-                        describe_view(document.view, info.get("headers", []))
+                        tr("SHA-256 à l’import", "SHA-256 at import"),
+                        info.get("sha256", unavailable),
+                    ),
+                    (tr("Taille source", "Source size"), info.get("size", unavailable)),
+                    (tr("Lignes importées", "Imported rows"), info.get("rows", unavailable)),
+                    (
+                        tr("Filtres appliqués", "Filters applied"),
+                        describe_view(document.view, info.get("headers", []), language=language)
                         if respect_filters
-                        else "Aucun filtre",
+                        else tr("Aucun filtre", "No filter"),
                     ),
                 ]
             )
@@ -292,9 +365,18 @@ def build_report(
                 if clauses:
                     where += (" AND " if where else " WHERE ") + " AND ".join(clauses)
                 count = case.db.execute("SELECT count(*) FROM events" + where, args).fetchone()[0]
-                result.append(f"<p>{count} correspondance(s) dans cette analyse.</p>")
+                result.append(
+                    "<p>"
+                    + tr(
+                        f"{count} correspondance(s) dans cette analyse.",
+                        f"{count} match(es) in this analysis.",
+                    )
+                    + "</p>"
+                )
                 cursor = case.db.execute(
-                    "SELECT events.*, (SELECT note FROM bookmarks b WHERE b.row_id=events.__row_id AND b.column_id=-1) "
+                    "SELECT events.*, (SELECT note FROM bookmarks b WHERE b.row_id=events.__row_id AND b.column_id=-1), "
+                    "(SELECT list(struct_pack(field_index := b.column_id, text := b.note) ORDER BY b.column_id) "
+                    " FROM bookmarks b WHERE b.row_id=events.__row_id AND b.column_id>=0) "
                     "FROM events" + where + " ORDER BY __row_id LIMIT ?",
                     args + [remaining],
                 )
@@ -308,10 +390,19 @@ def build_report(
                         start, path, source_hash = ranges[bisect_right(starts, row_id) - 1]
                         row_id -= start - 1
                         source_path = row[2] or path
-                    label = "Enregistrement source nº " if ranges != [] else "Ligne d’analyse nº "
+                    label = (
+                        tr("Enregistrement source nº ", "Source record no. ")
+                        if ranges != []
+                        else tr("Ligne d’analyse nº ", "Analysis row no. ")
+                    )
                     result.append(f"<h3>{label}{row_id}</h3>")
-                    if row[-1] is not None:
-                        result.append('<pre class="note">Note : ' + escape(row[-1]) + "</pre>")
+                    if row[-2] is not None:
+                        result.append(
+                            '<pre class="note">'
+                            + tr("Note : ", "Note: ")
+                            + escape(row[-2])
+                            + "</pre>"
+                        )
                     result.append("<table>")
                     if source_path:
                         result.append(
@@ -319,18 +410,20 @@ def build_report(
                         )
                     if starts:
                         result.append(
-                            "<tr><th>SHA-256 à l’import</th><td><pre>"
-                            + escape(source_hash or "Indisponible")
+                            "<tr><th>"
+                            + tr("SHA-256 à l’import", "SHA-256 at import")
+                            + "</th><td><pre>"
+                            + escape(source_hash or unavailable)
                             + "</pre></td></tr>"
                         )
-                    for column, value in fields_from_record(case, row[:-1]):
+                    for column, value in fields_from_record(case, row[:-2]):
                         name = case.headers[column]
                         value = "∅" if value is None else str(value)
                         if len(value) > 20000:
                             abbreviated += 1
-                            value = (
-                                value[:20000]
-                                + "\n[Valeur abrégée dans le rapport ; valeur complète dans l’analyse.]"
+                            value = value[:20000] + tr(
+                                "\n[Valeur abrégée dans le rapport ; valeur complète dans l’analyse.]",
+                                "\n[Value shortened in the report; the complete value is in the analysis.]",
                             )
                         result.append(
                             "<tr><th>"
@@ -339,13 +432,33 @@ def build_report(
                             + escape(value)
                             + "</pre></td></tr>"
                         )
+                    for annotation in row[-1] or []:
+                        column = annotation["field_index"]
+                        name = (
+                            case.headers[column]
+                            if 0 <= column < len(case.headers)
+                            else tr("Colonne ", "Column ") + str(column)
+                        )
+                        result.append(
+                            '<tr class="cell-note"><th>'
+                            + tr("Note de cellule (", "Cell note (")
+                            + escape(name)
+                            + ")</th><td><pre>"
+                            + escape(annotation["text"])
+                            + "</pre></td></tr>"
+                        )
                     result.append("</table>")
                 records += included
                 remaining -= included
                 omitted += max(0, count - included)
                 if count > included:
                     result.append(
-                        '<p class="warning">Résultats partiels : limite du rapport atteinte. Les autres constats restent dans les analyses.</p>'
+                        '<p class="warning">'
+                        + tr(
+                            "Résultats partiels : limite du rapport atteinte. Les autres constats restent dans les analyses.",
+                            "Partial results: report limit reached. Other findings remain in the analyses.",
+                        )
+                        + "</p>"
                     )
         except Exception as exc:
             from fireblade.core.errors import OperationCancelled
@@ -353,9 +466,19 @@ def build_report(
             if isinstance(exc, OperationCancelled):
                 raise
             errors.append(str(exc))
-            result.append('<p class="warning">Analyse non incluse : ' + escape(exc) + "</p>")
+            result.append(
+                '<p class="warning">'
+                + tr("Analyse non incluse : ", "Analysis not included: ")
+                + escape(exc)
+                + "</p>"
+            )
     result.append(
-        f"<hr><p>{records} constat(s) inclus · {len(errors)} analyse(s) en erreur.</p></body></html>"
+        "<hr><p>"
+        + tr(
+            f"{records} constat(s) inclus · {len(errors)} analyse(s) en erreur.",
+            f"{records} finding(s) included · {len(errors)} analysis/analyses in error.",
+        )
+        + "</p></body></html>"
     )
     reader.check()
     return dict(

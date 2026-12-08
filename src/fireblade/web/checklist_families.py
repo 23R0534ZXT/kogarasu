@@ -9,8 +9,8 @@ import duckdb
 from fireblade.core import artifact_checklist as guide
 from fireblade.core import case_workspace as ws
 from fireblade.core.collection_organization import artifact_name
+from fireblade.web import case_information, english, row_tags, tracking
 from fireblade.web import checklist_evidence as evidence
-from fireblade.web import english, row_tags, tracking
 
 
 @lru_cache(maxsize=8)
@@ -30,7 +30,7 @@ def _report_sources(report, signature):
 
 def _collection_origins(folder, aliases, notes):
     origins = {}
-    for parent in (folder, folder / "case-extra"):
+    for parent in case_information.portable_roots(folder):
         for report in parent.glob("collections/*/collection.json"):
             if report.resolve() != report:
                 continue

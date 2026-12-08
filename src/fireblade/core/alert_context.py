@@ -50,6 +50,38 @@ def instant(value):
         return None
 
 
+def _reference_paths(report, paths):
+    """Resolve historical evidence paths without guessing by basename."""
+    recorded = {}
+    for entry in report.get("files", []):
+        if isinstance(entry.get("path"), str):
+            digest = entry.get("sha256")
+            digest = (
+                digest.lower()
+                if isinstance(digest, str) and re.fullmatch(r"[0-9a-fA-F]{64}", digest)
+                else None
+            )
+            recorded.setdefault(path_key(entry["path"]), set()).add(digest)
+    aliases = report.get("portable_source_relocation") or {}
+    resolved, ambiguous = set(), False
+    for value in paths:
+        key = path_key(value)
+        matches = {key} if key in recorded else set()
+        for old, ref in aliases.items():
+            if path_key(old) != key or not isinstance(ref, dict):
+                continue
+            path, digest = ref.get("path"), ref.get("sha256")
+            if not isinstance(path, str) or not isinstance(digest, str) or not digest:
+                continue
+            new = path_key(path)
+            hashes = recorded.get(new)
+            if re.fullmatch(r"[0-9a-fA-F]{64}", digest) and hashes == {digest.lower()}:
+                matches.add(new)
+        ambiguous |= len(matches) > 1
+        resolved.update(matches or {key})
+    return resolved, ambiguous
+
+
 def build_context(
     collection, alert, alert_analysis, alert_row, minutes=5, max_events=1000, register=True
 ):
@@ -66,7 +98,7 @@ def build_context(
         raise ValueError("Référence EVTX de l’alerte invalide") from exc
     if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p for p in paths):
         raise ValueError("Référence EVTX de l’alerte absente")
-    referenced = {path_key(p) for p in paths}
+    referenced, ambiguous_source = _reference_paths(collection.report, paths)
     record_parts = parts(alert.get("RecordID"))
     records = [int(v) for v in record_parts if re.fullmatch(r"\d{1,20}", v)]
     machines = parts(alert.get("Computer"))
@@ -80,7 +112,7 @@ def build_context(
         records = records[:1000]
     if len(machines) > 1000 or len(event_ids) > 1000:
         raise ValueError("Alerte agrégée trop volumineuse pour ce contexte")
-    ambiguous = len(paths) > 1 or len(record_parts) > 1
+    ambiguous = ambiguous_source or len(paths) > 1 or len(record_parts) > 1
     expected = sources(collection.report)
     if not expected:
         raise ValueError("Aucune analyse EvtxECmd disponible pour relier cette alerte")

@@ -12,9 +12,22 @@ so a second import can ask what the first already read.
 
 import json
 import os
+import tempfile
+import threading
 from pathlib import Path
 
 NAME = "import-index.json"
+_LOCKS = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def _update_lock(target):
+    # Cooperating writers in this process serialize the read/merge/replace.
+    # Separate processes can still race; missing index receipts cost rereads,
+    # never modification of evidence or already-published analyses.
+    key = os.path.normcase(str(target.parent.resolve() / target.name))
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(key, threading.Lock())
 
 
 def path_for(folder):
@@ -30,32 +43,54 @@ def load(folder):
         return {}
     if not isinstance(data, dict) or data.get("format") != "fireblade-import-index":
         return {}
-    return {
-        str(key): value
-        for key, value in (data.get("files") or {}).items()
-        if isinstance(value, dict)
-    }
+    if not isinstance(data.get("files"), dict):
+        return {}
+    return {str(key): value for key, value in data["files"].items() if isinstance(value, dict)}
+
+
+def usable(record):
+    """A durable completed receipt, not an attempt, duplicate, or warning."""
+    if record.get("empty_verified") is True:
+        return record.get("status") in ("attention", "complete")
+    analyses = record.get("analyses")
+    return (
+        record.get("status") == "complete"
+        and isinstance(analyses, list)
+        and bool(analyses)
+        and all(isinstance(path, str) and Path(path).is_file() for path in analyses)
+    )
 
 
 def update(folder, records):
-    """Merge new records atomically, keeping the first sighting of a digest."""
+    """Merge durable new receipts atomically for writers in this process."""
     target = path_for(folder)
-    files = load(folder)
-    added = 0
-    for digest, record in records.items():
-        if not digest or digest in files:
-            continue
-        files[digest] = record
-        added += 1
-    if not added and target.is_file():
+    with _update_lock(target):
+        files = load(folder)
+        added = 0
+        for digest, record in records.items():
+            if not digest or usable(files.get(digest, {})):
+                continue
+            files[digest] = record
+            added += 1
+        if not added and target.is_file():
+            return added
+        payload = dict(format="fireblade-import-index", version=1, files=files)
+        temporary = None
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                "w",
+                encoding="utf-8",
+                errors="backslashreplace",
+                dir=target.parent,
+                prefix=target.name + ".",
+                suffix=".partial",
+                delete=False,
+            ) as stream:
+                temporary = Path(stream.name)
+                json.dump(payload, stream, ensure_ascii=False, indent=2)
+            os.replace(temporary, target)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
         return added
-    payload = dict(format="fireblade-import-index", version=1, files=files)
-    temporary = target.with_name(target.name + ".partial")
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporary, target)
-    except OSError:
-        temporary.unlink(missing_ok=True)
-        raise
-    return added

@@ -72,9 +72,13 @@ def approve(path, *, analysis=None, source=None, reader=None):
             entry["analyses"].append(name)
     if source and reader:
         binding = dict(source=str(Path(source).resolve()), type=reader)
-        entry["readers"] = [
-            b for b in entry.setdefault("readers", []) if b["source"] != binding["source"]
-        ] + [binding]
+        # An explicit binding is current across the registry, not per DLL.
+        # Keep independent historical approvals for analyses that used the old one.
+        for candidate in entries:
+            candidate["readers"] = [
+                b for b in candidate.get("readers", []) if b["source"] != binding["source"]
+            ]
+        entry["readers"].append(binding)
     save(entries)
     return sha
 

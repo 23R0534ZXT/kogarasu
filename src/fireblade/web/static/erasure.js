@@ -19,6 +19,8 @@ async function followErasure(endpoint, body, paint) {
   }
 }
 
+let activeDriverErasure = null;
+
 document.addEventListener("submit", async event => {
   const form = event.target.closest("form.erase-form");
   if (!form || event.defaultPrevented) return;
@@ -28,6 +30,13 @@ document.addEventListener("submit", async event => {
   const bar = result.querySelector("progress");
   const detail = result.querySelector("output");
   const button = form.querySelector("button");
+  if (activeDriverErasure || button.disabled) return;
+  const transaction = {};
+  activeDriverErasure = transaction;
+  const preventDismissal = event => {
+    if (activeDriverErasure === transaction) event.preventDefault();
+  };
+  result.addEventListener("cancel", preventDismissal);
   button.disabled = true;
   result.showModal();
   bar.value = 0;
@@ -51,6 +60,8 @@ document.addEventListener("submit", async event => {
     close.onclick = () => result.close();
     button.disabled = false;
   } finally {
+    result.removeEventListener("cancel", preventDismissal);
+    if (activeDriverErasure === transaction) activeDriverErasure = null;
     close.disabled = false;
   }
 });

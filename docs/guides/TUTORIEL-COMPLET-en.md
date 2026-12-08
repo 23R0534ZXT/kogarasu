@@ -33,7 +33,7 @@ Start with your entry path, then use the reference sections as needed. Commands 
 - [Resources and storage](#resources-and-storage)
 - [Interrupting an operation](#interrupting-an-operation)
 - [Complete exercise with expected results](#complete-exercise-with-expected-results)
-- [Reference for all commands](#reference-for-all-commands)
+- [Reference for all commands](#reference-of-all-commands)
 - [Keyboard shortcuts — reference](#keyboard-shortcuts--reference)
 - [Troubleshooting by symptom](#troubleshooting-by-symptom)
 - [Fidelity, storage and limits](#fidelity-storage-and-limits)
@@ -238,7 +238,7 @@ The embedded Hayabusa rules are those of the 4.3.1 distribution. This version us
 
 The working folder contains the original CSV of the parsers, their enriched copies with provenance, the analysis databases, the logs, `collection.json` and the `collection.fireblade-session` session. The sources remain necessary to re-run Hayabusa; their fingerprints are verified before copying. The data already imported stays in the databases. Cancelling keeps the processing completed; the maximum delay of each engine is one hour. A missing engine, an invalid output or a modified EVTX does not become a successful result.
 
-The engines and their runtime are embedded in the single Windows EXE; the results are saved separately. This build is more voluminous and requires temporary space for its extraction and the working copies. **Help → Export the Hayabusa sources…** provides the sources distributed with this engine; the notices remain accessible in Licences. The details and the resume path are in [the collection guide](UTILISATION-en.md#importer-une-collecte-dartefacts-et-lancer-hayabusa).
+The engines and their runtime are embedded in the single Windows EXE; the results are saved separately. This build is more voluminous and requires temporary space for its extraction and the working copies. **Help → Export the Hayabusa sources…** provides the sources distributed with this engine; the notices remain accessible in Licences. The details and the resume path are in [the collection guide](UTILISATION-en.md#importing-a-collection-of-artefacts-and-running-hayabusa).
 
 ### Artifacts and engines
 
@@ -353,7 +353,7 @@ The **Open the source EVTX event** button opens the saved EvtxECmd analysis and 
 
 The preview is read-only; keep it as a tab to use filters, notes, bookmarks and exports on this timeline.
 
-A context kept as a tab, its parameters and its link with the alert are saved in the collection. A resume can rely only on the imported databases; the absence of the raw EVTX prevents a new Hayabusa run, not the reading of the existing context. The details are in [the EVTX context path](UTILISATION-en.md#comprendre-une-alerte-avec-son-contexte-evtx).
+A context kept as a tab, its parameters and its link with the alert are saved in the collection. A resume can rely only on the imported databases; the absence of the raw EVTX prevents a new Hayabusa run, not the reading of the existing context. The details are in [the EVTX context path](UTILISATION-en.md#understanding-an-alert-with-its-evtx-context).
 
 ![EVTX preview without leaving the alerts](../assets/fireblade-context-preview.png)
 

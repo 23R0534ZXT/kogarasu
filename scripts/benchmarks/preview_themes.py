@@ -19,6 +19,8 @@ from fireblade.validation.theme_gallery import check_theme_gallery
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("Qualification requires Python assertions to be enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()

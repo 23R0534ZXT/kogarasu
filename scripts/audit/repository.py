@@ -186,6 +186,39 @@ def media_details(data, suffix, signals):
     return detail
 
 
+def workflow_details(doc):
+    """Describe declared refs and explicit write grants, not comment tokens."""
+    if not isinstance(doc, dict):
+        return "workflow unrecognized schema"
+    jobs = [job for job in (doc.get("jobs") or {}).values() if isinstance(job, dict)]
+    scopes = [doc, *jobs]
+    references = [
+        obj["uses"]
+        for job in jobs
+        for obj in [job, *(job.get("steps") or [])]
+        if isinstance(obj, dict) and isinstance(obj.get("uses"), str)
+    ]
+    external = [ref for ref in references if not ref.startswith("./") and "@" in ref]
+    pinned = sum(bool(re.fullmatch(r"[0-9a-fA-F]{40}", ref.rsplit("@", 1)[1])) for ref in external)
+    grants = 0
+    for scope in scopes:
+        permissions = scope.get("permissions")
+        if permissions == "write-all":
+            grants += 1  # one explicit write-all declaration, not an invented scope count
+        elif isinstance(permissions, dict):
+            grants += sum(value == "write" for value in permissions.values())
+    triggers = doc.get("on", doc.get(True, {})) or {}
+    trigger_target = (
+        triggers == "pull_request_target"
+        if isinstance(triggers, str)
+        else ("pull_request_target" in triggers)
+    )
+    return (
+        f"workflow external-actions={len(external)} sha-pinned={pinned} "
+        f"write-grants={grants} pull_request_target={trigger_target}"
+    )
+
+
 def inspect_file(path, data, mode):
     suffix = path.suffix.lower()
     if mode == "120000":
@@ -243,17 +276,8 @@ def inspect_file(path, data, mode):
     elif suffix in {".yaml", ".yml"}:
         doc = yaml.safe_load(text)
         checks.append("safe YAML parse")
-        if str(path).startswith(".github/workflows/"):
-            references = re.findall(r"^\s*(?:-\s*)?uses:\s*([^#\s]+)", text, re.M)
-            external = [ref for ref in references if "@" in ref]
-            pinned = sum(
-                bool(re.fullmatch(r"[0-9a-f]{40}", ref.rsplit("@", 1)[1])) for ref in external
-            )
-            triggers = doc.get("on", doc.get(True, {})) if isinstance(doc, dict) else {}
-            grants = len(re.findall(r"\bwrite\b", text))
-            checks.append(
-                f"workflow external-actions={len(external)} sha-pinned={pinned} write-grants={grants} pull_request_target={'pull_request_target' in (triggers or {})}"
-            )
+        if path.as_posix().startswith(".github/workflows/"):
+            checks.append(workflow_details(doc))
     elif suffix == ".toml":
         checks.append(f"TOML sections={len(tomllib.loads(text))}")
     elif suffix in (".csv", ".tsv"):

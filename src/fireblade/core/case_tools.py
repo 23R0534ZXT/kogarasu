@@ -126,6 +126,42 @@ class CaseTools:
                 return columns[candidate]
         return ""
 
+    def _clock_query(self):
+        """The timeline's per-row clock selection and UTC nanosecond order key."""
+        from types import SimpleNamespace
+
+        from fireblade.core.timeline import clock_choice_sql, clock_time_sql, time_candidates
+
+        headers = self.labels()
+        columns = [name for name in self.physical() if not name.startswith("__")]
+        candidates = time_candidates(headers)
+        if not candidates:
+            return None
+
+        def column(index):
+            name = '"' + columns[index].replace('"', '""') + '"'
+            return f"cast({name} AS VARCHAR)"
+
+        source = SimpleNamespace(headers=headers, sparse=False, column=column)
+        selection, _labels = clock_choice_sql(source, candidates)
+        key, _naive = clock_time_sql("UTC")
+        return f"(SELECT *, {selection} AS __clock FROM events) events", key
+
+    @staticmethod
+    def _time_window(stamp, minutes):
+        from fireblade.core.timestamps import range_bound
+
+        try:
+            center = range_bound(stamp, "UTC")
+        except (ValueError, OverflowError):
+            return None
+        radius = minutes * 60 * 10**9
+        return [str(center - radius), str(center + radius)]
+
+    def _time_order(self, key):
+        tie = ", __row_id" if "__row_id" in self.physical() else ""
+        return key + " ASC NULLS LAST" + tie
+
     def _count(self, sql, params=()):
         try:
             rows = self.query(sql, list(params))
@@ -169,9 +205,13 @@ class CaseTools:
                 parts.append(
                     "Hosts: " + ", ".join("%s (%d)" % (_clip(r[0], 40), r[1]) for r in rows)
                 )
-        time = self.column(TIME_COLUMNS)
-        if time:
-            rows = self.query("SELECT min(%s), max(%s) FROM events" % (time, time), [])
+        clock = self._clock_query()
+        if clock:
+            source, key = clock
+            rows = self.query(
+                f"SELECT arg_min(__clock.raw, {key}), arg_max(__clock.raw, {key}) FROM {source}",
+                [],
+            )
             if rows and rows[0][0]:
                 parts.append("Time span: %s to %s" % (_clip(rows[0][0], 30), _clip(rows[0][1], 30)))
         source = self.column(SOURCE_COLUMNS)
@@ -362,9 +402,10 @@ class CaseTools:
 
     def around(self, host="", timestamp="", minutes=5, limit=0):
         """What else happened on that host in the same few minutes: the first real pivot."""
-        column = self.column(TIME_COLUMNS)
-        if not column:
+        clock = self._clock_query()
+        if not clock:
             return "This case has no timestamp column.", 0
+        source, key = clock
         stamp = str(timestamp or "").strip()
         if not stamp:
             return "No time was given to look around.", 0
@@ -372,38 +413,47 @@ class CaseTools:
             minutes = max(1, min(int(minutes or 5), 240))
         except (TypeError, ValueError):
             minutes = 5
-        where = [
-            "CAST(%s AS TIMESTAMP) BETWEEN CAST(? AS TIMESTAMP) - INTERVAL %d MINUTE "
-            "AND CAST(? AS TIMESTAMP) + INTERVAL %d MINUTE" % (column, minutes, minutes)
-        ]
-        params = [stamp, stamp]
+        params = self._time_window(stamp, minutes)
+        if params is None:
+            return "Invalid timestamp; give an ISO date or instant.", 0
+        where = [f"({key}) BETWEEN cast(? AS HUGEINT) AND cast(? AS HUGEINT)"]
         host_column = self.column(HOST_COLUMNS)
         if host and host_column:
             where.append("%s ILIKE ?" % host_column)
             params.append(host)
         limit = min(max(int(limit or 0), 10), ROW_LIMIT)
         return self._render(
-            "SELECT * FROM events WHERE %s ORDER BY %s LIMIT %d"
-            % (" AND ".join(where), column, limit),
+            f"SELECT * EXCLUDE (__clock) FROM {source} WHERE "
+            + " AND ".join(where)
+            + " ORDER BY "
+            + self._time_order(key)
+            + f" LIMIT {limit}",
             params,
             title="around %s (%d min)" % (stamp, minutes),
         )
 
     def timeline(self, host="", limit=0):
-        """Where the activity is: one line per hour, the shape of the day before the detail."""
-        column = self.column(TIME_COLUMNS)
-        if not column:
+        """The busiest UTC hours, with events whose source clock could not be read."""
+        clock = self._clock_query()
+        if not clock:
             return "This case has no timestamp column.", 0
+        source, key = clock
         where, params = [], []
         host_column = self.column(HOST_COLUMNS)
         if host and host_column:
             where.append("%s ILIKE ?" % host_column)
             params.append(host)
-        bucket = "strftime(CAST(%s AS TIMESTAMP), '%%Y-%%m-%%d %%H:00')" % column
-        sql = "SELECT %s AS bucket, count(*) FROM events %s GROUP BY 1 ORDER BY 2 DESC LIMIT %d" % (
-            bucket,
-            ("WHERE " + " AND ".join(where)) if where else "",
-            min(max(int(limit or 0), 10), 40),
+        # Calendar hours do not require TIMESTAMP_NS's limited year range.
+        # Round down to microseconds for dates before the epoch, not toward zero.
+        micros = (
+            f"(({key}) // 1000 - CASE WHEN ({key}) < 0 AND ({key}) % 1000 <> 0 THEN 1 ELSE 0 END)"
+        )
+        bucket = f"strftime(make_timestamp(cast({micros} AS BIGINT)), '%Y-%m-%d %H:00')"
+        sql = (
+            f"SELECT {bucket} AS bucket, count(*) FROM {source} "
+            + ("WHERE " + " AND ".join(where) if where else "")
+            + " GROUP BY 1 ORDER BY (bucket IS NULL) DESC, 2 DESC, bucket LIMIT "
+            + str(min(max(int(limit or 0), 10), 40))
         )
         try:
             rows = self.query(sql, params)
@@ -411,8 +461,11 @@ class CaseTools:
             return "The timeline could not be read: %s" % error, 0
         if not rows:
             return "Nothing matches in this case.", 0
-        lines = ["%d busiest hour(s):" % len(rows)]
+        lines = ["%d busiest hour(s) (UTC):" % sum(stamp is not None for stamp, _ in rows)]
         for stamp, count in rows:
+            if stamp is None:
+                lines.append("  Undated rows: %s" % count)
+                continue
             try:
                 bar = "#" * min(40, max(1, int(count)))
             except (TypeError, ValueError):
@@ -421,10 +474,11 @@ class CaseTools:
         return "\n".join(lines), len(rows)
 
     def sequence(self, host="", timestamp="", minutes=15, limit=0):
-        """The order of what happened on a host: a case is read as a sequence, not a set."""
-        column = self.column(TIME_COLUMNS)
-        if not column:
+        """The order of events by actual UTC instant, retaining undated rows last."""
+        clock = self._clock_query()
+        if not clock:
             return "This case has no timestamp column.", 0
+        source, key = clock
         where, params = [], []
         host_column = self.column(HOST_COLUMNS)
         if host and host_column:
@@ -436,18 +490,20 @@ class CaseTools:
                 minutes = max(1, min(int(minutes or 15), 240))
             except (TypeError, ValueError):
                 minutes = 15
-            where.append(
-                "CAST(%s AS TIMESTAMP) BETWEEN CAST(? AS TIMESTAMP) - INTERVAL %d MINUTE "
-                "AND CAST(? AS TIMESTAMP) + INTERVAL %d MINUTE" % (column, minutes, minutes)
-            )
-            params += [stamp, stamp]
+            bounds = self._time_window(stamp, minutes)
+            if bounds is None:
+                return "Invalid timestamp; give an ISO date or instant.", 0
+            where.append(f"({key}) BETWEEN cast(? AS HUGEINT) AND cast(? AS HUGEINT)")
+            params += bounds
         limit = min(max(int(limit or 0), 15), 25)
-        sql = "SELECT * FROM events %s ORDER BY %s LIMIT %d" % (
-            ("WHERE " + " AND ".join(where)) if where else "",
-            column,
-            limit,
+        sql = (
+            f"SELECT * EXCLUDE (__clock) FROM {source} "
+            + ("WHERE " + " AND ".join(where) if where else "")
+            + " ORDER BY "
+            + self._time_order(key)
+            + f" LIMIT {limit}"
         )
-        return self._render(sql, params, title="in order")
+        return self._render(sql, params, title="in order (UTC; undated rows last)")
 
     def rare(self, column="", limit=0):
         """The least frequent values: a process that ran once is where hunting starts."""

@@ -453,51 +453,132 @@ def test_splitters_follow_the_tree_on_the_left_and_details_above_the_grid(page):
 
 
 def test_every_dialog_a_menu_opens_keeps_its_buttons_on_screen(page):
-    """A dialog that fills in after it opens must not slide its buttons below the page.
+    """Each available dialog opens, fills and fits; never execute its submit action.
 
-    Every available command of every menu is run; whichever dialog it opens, each of its visible
-    buttons has to lie inside the viewport (or inside the dialog's own scrolling body).
+    Use explicit command/destination pairs so a slow read cannot be silently skipped.
+    Do not run menu actions that immediately write, export, remove or start work.
+    The ordinary CSV fixture has no detector-specific EVTX links or existing
+    bookmark notes to replace. The add-note dialog still checks the same editor.
     """
     page.set_viewport_size({"width": 1400, "height": 760})
-    menus = page.eval_on_selector_all(".menubar .m", "els => els.map(e => e.dataset.menu)")
+    dialogs = [
+        ("case", "new-case", "case-modal"),
+        ("case", "import-evidence", "import-source-modal"),
+        ("case", "case-autosave", "help-modal"),
+        ("case", "case-information", "case-information-modal"),
+        ("case", "case-history", "history-modal"),
+        ("case", "resume-investigation", "resume-investigation-modal"),
+        ("case", "report", "report-modal"),
+        ("case", "report-drafts", "report-drafts-modal"),
+        ("detection", "detrules-open", "detrules-modal"),
+        ("exporter", "report", "report-modal"),
+        ("edit", "track-row", "tracking-modal"),
+        ("edit", "note-selection", "ask-modal"),
+        ("view", "summaries", "summaries-modal"),
+        ("view", "row-height", "rowheight-modal"),
+        ("view", "sort-priority", "sort-modal"),
+        ("view", "open-analyses", "analyses-modal"),
+        ("view", "messages", "messages-modal"),
+        ("view", "preferences", "prefs-modal"),
+        ("view", "display-settings", "settings-modal"),
+        ("view", "workspace-guide", "help-modal"),
+        ("view", "profiles-plugins", "compat-modal"),
+        ("view", "legend", "help-modal"),
+        ("filters", "expression-text", "ask-modal"),
+        ("filters", "expression-andor", "expression-modal"),
+        ("filters", "add-filter", "ask-modal"),
+        ("filters", "global-search", "search-modal"),
+        ("analysis", "group-column", "group-modal"),
+        ("analysis", "columns", "columns-modal"),
+        ("analysis", "views", "views-modal"),
+        ("analysis", "rules", "rules-modal"),
+        ("analysis", "derived", "derived-modal"),
+        ("analysis", "derived-check", "derived-check-modal"),
+        ("analysis", "cell-json", "cell-modal"),
+        ("analysis", "integrity", "integrity-modal"),
+        ("analysis", "highlight-text", "ask-modal"),
+        ("analysis", "coverage-open", "coverage-modal"),
+        ("analysis", "date-filter", "date-modal"),
+        ("help", "feature-directory", "feature-dialog"),
+        ("help", "palette", "palette-modal"),
+        ("help", "shortcuts", "shortcuts-modal"),
+        ("help", "help-coverage", "help-modal"),
+        ("help", "help-ioc", "help-modal"),
+        ("help", "help-timeline", "help-modal"),
+        ("help", "help-licenses", "help-modal"),
+        ("help", "about", "about-modal"),
+    ]
+    # Wait for contents that are read after opening, not a fixed millisecond
+    # delay and not merely a visible (possibly still empty) progress frame.
+    ready = {
+        "case-information-modal": "document.querySelector('#case-info-save:enabled')",
+        "history-modal": "!document.querySelector('#history-list').innerText.startsWith('Reading')",
+        "resume-investigation-modal": "['resume-observations', 'resume-files'].every(id => document.getElementById(id).innerText !== 'Loading…')",
+        "report-drafts-modal": "document.querySelector('#draft-status').innerText !== 'Loading drafts…'",
+        "detrules-modal": "document.querySelector('#detrules-summary').innerText.trim() !== ''",
+        "analyses-modal": "document.querySelector('#analyses-list [data-analysis-line]')",
+        "prefs-modal": "document.querySelector('#prefs-runtime label') && document.querySelector('#prefs-profiles label') && document.querySelector('#prefs-query-threads').value !== ''",
+        "compat-modal": "document.querySelector('#compat-where').innerText.startsWith('Presentation plugins folder:')",
+        "integrity-modal": "document.querySelector('#integrity-body .integrity-table')",
+        "coverage-modal": "!document.querySelector('#coverage-note').innerText.startsWith('Reading')",
+        "feature-dialog": "document.querySelector('#feature-dialog .fd-group')",
+    }
     seen = set()
-    for name in menus:
-        count = page.locator(f'.menu[data-for="{name}"] [data-act]').count()
-        for position in range(count):
-            _press(page, f'.menubar .m[data-menu="{name}"]')
-            item = page.locator(".menu.show [data-act]").nth(position)
-            if not item.is_visible():
-                page.mouse.click(700, 500)
-                continue
-            label = item.inner_text().strip()
-            if any(word in label for word in ("Erase", "Close the case")):
-                page.mouse.click(700, 500)
-                continue
-            action = item.get_attribute("data-act")
-            item.click()
-            page.wait_for_timeout(350)
-            geometry = page.locator(".modal.show .dialog").evaluate_all(
-                """dialogs => {
-                  if (dialogs.length !== 1) return null;
-                  const dialog = dialogs[0];
-                  const bounds = dialog.getBoundingClientRect();
-                  return {
-                    top: bounds.top, bottom: bounds.bottom,
-                    buttons: [...dialog.querySelectorAll(".foot button, button.close")]
-                      .filter(button => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden")
-                      .map(button => [button.innerText, button.getBoundingClientRect().bottom])
-                  };
-                }"""
-            )
-            if geometry is not None and action not in seen:
-                seen.add(action)
-                assert geometry["top"] >= 0 and geometry["bottom"] <= 761, (label, geometry)
-                for text, bottom in geometry["buttons"]:
-                    assert bottom <= 761, (label, text)
-            page.evaluate(
-                "document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show'))"
-            )
-    assert len(seen) >= 25, "too few dialogs were reached: " + ", ".join(sorted(seen))
+    for menu, action, target in dialogs:
+        if menu == "edit" or action == "cell-json":
+            page.locator("#body tr[data-row] td[data-cell]").first.click()
+        page.locator(f'.menubar .m[data-menu="{menu}"]').click()
+        popup = page.locator(f'.menu[data-for="{menu}"].show')
+        popup.wait_for()
+        if action == "note-selection":
+            assert popup.locator('[data-act="note-replace"]').is_hidden()
+        popup.locator(f'[data-act="{action}"]').click()
+        native = target == "feature-dialog"
+        shown = page.locator(f"#{target}" + ("[open]" if native else ".show"))
+        shown.wait_for()
+        if target in ready:
+            try:
+                page.wait_for_function(ready[target])
+            except Exception as error:
+                raise AssertionError(
+                    f"{action} did not finish reading: {shown.inner_text()[:800]} | "
+                    + page.inner_text("#status")
+                ) from error
+        page.evaluate(
+            "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+        )
+        dialog = shown if native else shown.locator(".dialog").first
+        geometry = dialog.evaluate(
+            """dialog => {
+                const rect = element => {
+                    const {left, top, right, bottom} = element.getBoundingClientRect();
+                    return {left, top, right, bottom};
+                };
+                return {
+                    bounds: rect(dialog),
+                    buttons: [...dialog.querySelectorAll(
+                        ".foot button, button.close, #draft-close, .draft-document-bar button, .fd-titlebar button"
+                    )].filter(button => button.getClientRects().length && getComputedStyle(button).visibility !== "hidden")
+                      .map(button => [button.innerText || button.getAttribute("aria-label"), rect(button)])
+                };
+            }"""
+        )
+        bounds = geometry["bounds"]
+        assert bounds["left"] >= -1 and bounds["top"] >= -1, (action, geometry)
+        assert bounds["right"] <= 1401 and bounds["bottom"] <= 761, (action, geometry)
+        assert geometry["buttons"], (action, "no visible dialog controls")
+        for label, button in geometry["buttons"]:
+            assert button["left"] >= -1 and button["top"] >= -1, (action, label, button)
+            assert button["right"] <= 1401 and button["bottom"] <= 761, (action, label, button)
+        seen.add((menu, action, target))
+        # Real keyboard dismissal, including ask-cancellation and native dialogs.
+        # Do not remove CSS classes behind the application's back.
+        page.keyboard.press("Escape")
+        shown.wait_for(state="hidden")
+        page.locator(".modal.show").wait_for(state="hidden")
+        page.locator(".menu.show").wait_for(state="hidden")
+    assert seen == set(dialogs)
+    assert len(seen) == len(dialogs) >= 25
 
 
 def test_every_shortcut_a_menu_announces_is_wired(page):

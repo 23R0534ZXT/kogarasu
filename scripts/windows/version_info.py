@@ -1,7 +1,22 @@
 """Generate and inspect Windows PE version resources from the application version."""
 
 import re
+import struct
 from pathlib import Path
+
+
+def pe_is_x64(path):
+    """Read the COFF Machine field in an existing PE image; no execution."""
+    with Path(path).open("rb") as incoming:
+        header = incoming.read(64)
+        if len(header) != 64 or header[:2] != b"MZ":
+            return False
+        offset = struct.unpack_from("<I", header, 0x3C)[0]
+        if offset < 64:
+            return False
+        incoming.seek(offset)
+        pe = incoming.read(6)
+    return len(pe) == 6 and pe[:4] == b"PE\0\0" and struct.unpack_from("<H", pe, 4)[0] == 0x8664
 
 
 def version_tuple(version):

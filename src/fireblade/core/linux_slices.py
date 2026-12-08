@@ -15,6 +15,8 @@ analysis, silently.
 import re
 from pathlib import Path
 
+from fireblade.core.catscale import check_cancel
+
 MIN_SLICE_BYTES = 64 << 20
 BLOCK = 8 << 20
 CHUNK = 4 << 20
@@ -29,6 +31,23 @@ MAGIC = (
     b"LPKSHHRH",
 )
 BINARY_NAMES = re.compile(r"(?:pacct|acct|utmp|wtmp|btmp|lastlog)(?:[.-].*)?$")
+
+
+CONTEXT_HEADERS = (
+    b"#separator ",
+    b"#fields",
+    b"#Fields:",
+    b"#Software:",
+    b"#Version:",
+    b"#Date:",
+    b"#Remark:",
+)
+
+
+def contextual(data):
+    # Be conservative: a declaration, even one following earlier records, can
+    # change how all subsequent rows are interpreted. A false refusal only costs speed.
+    return any(marker in data for marker in CONTEXT_HEADERS)
 
 
 def refusal(path, size):
@@ -52,14 +71,16 @@ def refusal(path, size):
         return "binary or UTF-16"
     if head.startswith(b"\xef\xbb\xbf"):
         return "byte-order mark"
-    first = head.split(b"\n", 1)[0].decode("utf-8", "replace").lstrip("\ufeff")
-    if first.startswith(("#separator", "#fields", "#Fields:")):
+    if head.startswith((b"__CURSOR=", b"__REALTIME_TIMESTAMP=")):
+        return "journal export format"
+    if contextual(head):
         return "header-driven format"
     return None
 
 
 def plan(path, parts):
     """The ranges to read, each starting on a line boundary with its line number."""
+    check_cancel()
     path = Path(path)
     try:
         size = path.stat().st_size
@@ -71,11 +92,16 @@ def plan(path, parts):
     targets = [size * index // parts for index in range(1, parts)]
     boundaries = [(0, 1)]
     position = lines = pending = 0
+    tail = b""
     with path.open("rb") as stream:
         while True:
+            check_cancel()
             block = stream.read(BLOCK)
             if not block:
                 break
+            if contextual(tail + block):
+                return []
+            tail = block[-max(map(len, CONTEXT_HEADERS)) :]
             end = position + len(block)
             while pending < len(targets) and targets[pending] <= end:
                 cut = block.find(b"\n", max(0, targets[pending] - position))
@@ -156,6 +182,7 @@ def _concatenate(target, sources):
                         if not header or header.endswith(b"\n"):
                             break
                 while True:
+                    check_cancel()
                     block = stream.read(CHUNK)
                     if not block:
                         break

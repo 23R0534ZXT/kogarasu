@@ -21,6 +21,23 @@ def sha256(path):
         return hashlib.file_digest(incoming, "sha256").hexdigest()
 
 
+def validate_reference(manifest, reference):
+    mandatory = ("sha256", "bytes", "rows")
+    optional = ("format", "seed", "headers", "reference", "source", "description")
+    if (
+        any(
+            key not in manifest or key not in reference or manifest[key] != reference[key]
+            for key in mandatory
+        )
+        or any(manifest.get(key) != reference.get(key) for key in optional)
+        or type(manifest["rows"]) is not int
+        or manifest["rows"] <= 0
+        or type(manifest["bytes"]) is not int
+        or manifest["bytes"] <= 0
+    ):
+        raise ValueError("CSV reference and published manifest differ")
+
+
 def prepare(directory, out=None, archive=None, manifest=None, reference=None):
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=True)
@@ -30,8 +47,7 @@ def prepare(directory, out=None, archive=None, manifest=None, reference=None):
     reference = reference or json.loads(
         (ROOT / "docs/validation/datasets/3gib-reference.json").read_text(encoding="utf-8")
     )
-    if reference["sha256"] != manifest["sha256"] or reference["bytes"] != manifest["bytes"]:
-        raise ValueError("CSV reference and published manifest differ")
+    validate_reference(manifest, reference)
     source = directory / "Fireblade-test-3GiB.csv"
     # Older qualification runs used another filename. Reuse their verified
     # source rather than downloading a second copy of the same dataset.

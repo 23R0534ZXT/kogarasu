@@ -104,8 +104,10 @@ La comparaison indépendante se lance avec
 Les fixtures externes sont celles de `fox-it/dissect.target`, révision
 `b2378f1504ac9dc87ea511d52bf73fe2b40b545c`, répertoire
 `tests/_data/plugins/os/unix/log/journal/`, téléchargées séparément depuis Git LFS.
-Elles ne sont pas redistribuées dans Fireblade ; leur provenance et leurs SHA-256
-figurent dans le rapport. Les fixtures publiques suivent la licence du dépôt
+Elles ne sont pas redistribuées dans Fireblade. Le rapport mesure les SHA-256 des
+fichiers fournis localement avant et après la comparaison ; sans manifeste de
+référence épinglé, il ne vérifie pas leur attribution à cette révision amont et
+l'indique explicitement. Les fixtures publiques suivent la licence du dépôt
 amont (AGPL-3.0), indépendamment du code MIT de Fireblade.
 
 Les deux fichiers sains totalisent 18 238 entrées : tous leurs champs décodés

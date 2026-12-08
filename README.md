@@ -1,6 +1,6 @@
 # [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.16.3](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.3)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.16.4](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.4)
 
 [![GitHub stars](https://img.shields.io/github/stars/23R0534ZXT/kogarasu?style=flat-square&logo=github&logoColor=F5EEE2&label=stars&labelColor=18191B&color=E76B50)](https://github.com/23R0534ZXT/kogarasu/stargazers)
 [![Approximate README badge loads](https://hits.sh/github.com/23R0534ZXT/kogarasu/README.svg?style=flat-square&label=README%20loads&color=E76B50&labelColor=18191B)](https://hits.sh/ "Approximate badge loads, not unique visitors; affected by GitHub caching")
@@ -16,6 +16,10 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+
+## Reliability and offline operation in 0.16.4
+
+The maintenance release incorporates the earlier Host corrections, a repository-wide reliability review and the air-gapped Host distribution. It improves evidence import and provenance, case continuity, investigation and report workflows, and reader and qualification tooling. See the [release notes](docs/development/RELEASE-NOTES.md), [qualification record](docs/validation/reports/0.16.4.md) and [offline installation guide](deploy/offline/README.md).
 
 ## Network diagrams and artifact reviews in 0.16.3
 
@@ -343,7 +347,7 @@ check makes an outbound request. Disable it with `FIREBLADE_UPDATE_CHECK=off`.
 
 ## Qualification and scope
 
-The 0.16.3 qualification covers the report studio, the rules for including evidence in client reports, the diagram editor, the grid and the artifact review queue. The previous record documents 0.16.2 and its defensive review. [0.16.3 qualification](docs/validation/reports/0.16.3.md) · [0.16.2 qualification](docs/validation/reports/0.16.2.md)
+The 0.16.4 qualification documents the repository-wide review, independent regression cases and the local and CI qualification scope. The 0.16.3 qualification covers the report studio, the rules for including evidence in client reports, the diagram editor, the grid and the artifact review queue. [0.16.4 qualification](docs/validation/reports/0.16.4.md) · [0.16.3 qualification](docs/validation/reports/0.16.3.md) · [0.16.2 qualification](docs/validation/reports/0.16.2.md)
 
 The [0.15.0 GUI qualification report](docs/validation/reports/20261127-host-0150/README.md) records the browser workflows exercised before the 0.15.1 rename.
 

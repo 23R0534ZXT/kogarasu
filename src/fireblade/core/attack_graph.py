@@ -20,7 +20,9 @@ a screenshot in a report reproducible.
 
 from __future__ import annotations
 
+import hashlib
 import html
+import json
 import re
 
 from fireblade.core.case_workspace import NODE_KINDS
@@ -130,6 +132,51 @@ def _slug(value):
     return re.sub(r"[^a-z0-9]+", "-", str(value).casefold()).strip("-")[:80] or "node"
 
 
+def node_id(kind, identity):
+    """Stable, lossless node identity; punctuation is not interchangeable.
+
+    The canonical ATT&CK stage and technique codes already had unique legacy
+    spellings, so preserve their identifiers for existing workspaces.
+    """
+    if not isinstance(identity, tuple):
+        identity = str(identity or "").strip().casefold()
+        if kind == "stage" and identity in {name.casefold() for name in TACTICS}:
+            return kind + ":" + _slug(identity)
+        if kind == "technique" and _TECHNIQUE.fullmatch(identity.upper()):
+            return kind + ":" + _slug(identity)
+    payload = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return kind + ":v2:" + hashlib.sha256(payload).hexdigest()
+
+
+def ioc_node_id(kind, value):
+    # A URL's path can be case-sensitive; its normalized value is already the
+    # identity validated by the indicator parser.
+    return node_id("ioc", (kind, value))
+
+
+def _host_alias(value):
+    return str(value or "").strip().casefold()
+
+
+def entity_node_id(entity, hosts):
+    """Resolve a declaration against uniquely named finding hosts, never accounts."""
+    kind = entity.get("kind")
+    label = str(entity.get("label") or entity.get("hostname") or "")
+    hostname = str(entity.get("hostname") or "")
+    if kind != "machine":
+        return node_id("account", label)
+    matches = set()
+    for value in (label, hostname):
+        existing = hosts.get(_host_alias(value))
+        if existing:
+            matches.add(existing["id"] if isinstance(existing, dict) else existing)
+    if len(matches) == 1:
+        return next(iter(matches))
+    if matches:
+        return node_id("host", ("declared", entity.get("id"), label, hostname))
+    return node_id("host", hostname or label)
+
+
 def empty_graph():
     return dict(nodes=[], edges=[])
 
@@ -168,22 +215,41 @@ def build(findings=(), workspace=None, *, max_nodes=MAX_NODES):
 
     stages = {}
     hosts = {}
+    host_aliases = {}
+    legacy = {}
+    labels_by_id = {}
+
+    def alias(old_id, entry, *labels):
+        legacy.setdefault(old_id, set()).add(entry["id"])
+        labels_by_id.setdefault(entry["id"], set()).update(
+            _host_alias(label) for label in (entry["label"], *labels) if label
+        )
+
+    def host_aliases_for(entry, *values):
+        for value in values:
+            if value:
+                host_aliases.setdefault(_host_alias(value), set()).add(entry["id"])
+
     for group in findings:
         host_label = str(getattr(group, "host", "") or "").strip() or "unattributed host"
-        host = hosts.get(host_label.casefold())
+        host = hosts.get(_host_alias(host_label))
         if host is None:
-            host = hosts[host_label.casefold()] = node(
-                "host:" + _slug(host_label), host_label, "host"
+            host = hosts[_host_alias(host_label)] = node(
+                node_id("host", host_label), host_label, "host"
             )
+        alias("host:" + _slug(host_label), host)
+        host_aliases_for(host, host_label)
         stage = tactic_name(getattr(group, "tactics", ""))
         tactic_node = None
         if stage:
             tactic_node = stages.get(stage) or node(
-                "stage:" + _slug(stage), stage, "stage", order=TACTICS.index(stage)
+                node_id("stage", stage), stage, "stage", order=TACTICS.index(stage)
             )
             stages[stage] = tactic_node
+            alias("stage:" + _slug(stage), tactic_node)
         for code, label in _techniques(getattr(group, "techniques", "")):
-            technique = node("technique:" + _slug(code), label, "technique", code=code)
+            technique = node(node_id("technique", code), label, "technique", code=code)
+            alias("technique:" + _slug(code), technique, code)
             if tactic_node is not None:
                 edge(technique["id"], tactic_node["id"], "tactic")
             edge(host["id"], technique["id"], "alert")
@@ -194,55 +260,59 @@ def build(findings=(), workspace=None, *, max_nodes=MAX_NODES):
         kind = entity.get("kind")
         if kind not in ("machine", "account"):
             continue
-        # A declared machine is the same node as the host a finding names: one host must
-        # not appear twice because the analyst spelled it in the case as well. The label
-        # is matched before the hostname, since ``SRV01`` and ``SRV01.corp.local`` are
-        # the same machine written two ways.
         prefix = "host" if kind == "machine" else "account"
         label = entity.get("label") or entity.get("hostname") or ""
-        existing = None
-        for candidate in (entity.get("label"), entity.get("hostname")):
-            if candidate and str(candidate).strip().casefold() in hosts:
-                existing = hosts[str(candidate).strip().casefold()]
-                break
-        node_id = existing["id"] if existing is not None else prefix + ":" + _slug(label)
-        entry = node(node_id, label, prefix)
+        # Match only against finding hosts. Do not merge two declarations just
+        # because they share a display label but have different hostnames.
+        entry = node(entity_node_id(entity, hosts), label, prefix)
         entry["tags"] = list(entity.get("tags") or [])
         entry["auto"] = False
+        alias(prefix + ":" + _slug(label), entry, label, entity.get("hostname"))
+        if kind == "machine":
+            host_aliases_for(entry, label, entity.get("hostname"))
 
     for ioc in workspace.get("iocs") or []:
-        entry = node(
-            "ioc:" + _slug(ioc.get("kind") + "-" + ioc.get("value")),
-            ioc.get("value"),
-            "ioc",
-            code=ioc.get("kind"),
-        )
+        kind, value = ioc.get("kind"), ioc.get("value")
+        entry = node(ioc_node_id(kind, value), value, "ioc", code=kind)
+        alias("ioc:" + _slug(f"{kind}-{value}"), entry)
         entry["level"] = ioc.get("status")
-        machine = str(ioc.get("machine") or "").strip().casefold()
-        if machine:
-            target = hosts.get(machine) or next(
-                (item for key, item in hosts.items() if key == machine), None
-            )
-            if target is not None:
-                edge(entry["id"], target["id"], "observed on")
+        machine = _host_alias(ioc.get("machine"))
+        targets = host_aliases.get(machine, set())
+        if len(targets) == 1:
+            edge(entry["id"], next(iter(targets)), "observed on")
 
     # The analyst's own nodes keep their tags, position and kind.
+    manual_ids = {}
     for entry in manual:
-        node_id = entry.get("id")
-        if not node_id:
+        old_id = entry.get("id")
+        if not old_id:
             continue
-        current = nodes.get(node_id)
+        target = old_id
+        if old_id not in nodes:
+            # Old slug IDs may refer to several distinct identities. Match the
+            # saved node's kind and label as well; preserve an unresolved manual
+            # node rather than moving its tags or edges to a guessed host.
+            matches = [
+                item
+                for item in legacy.get(old_id, ())
+                if nodes[item]["kind"] == entry.get("kind")
+                and _host_alias(entry.get("label")) in labels_by_id[item]
+            ]
+            if len(matches) == 1:
+                target = matches[0]
+        manual_ids[old_id] = target
+        current = nodes.get(target)
         if current is None:
             if len(nodes) >= max_nodes:
                 continue
-            current = nodes[node_id] = dict(
-                id=node_id,
-                label=entry.get("label") or node_id,
+            current = nodes[target] = dict(
+                id=target,
+                label=entry.get("label") or target,
                 kind=entry.get("kind") if entry.get("kind") in NODE_KINDS else "custom",
                 tags=list(entry.get("tags") or []),
                 auto=False,
             )
-            order.append(node_id)
+            order.append(target)
         else:
             current["tags"] = list(entry.get("tags") or current.get("tags") or [])
             current["auto"] = False
@@ -255,7 +325,10 @@ def build(findings=(), workspace=None, *, max_nodes=MAX_NODES):
                 current[field] = entry[field]
 
     for entry in (workspace.get("graph") or {}).get("edges") or []:
-        edge(entry.get("source"), entry.get("target"), entry.get("label") or "")
+        source, target = entry.get("source"), entry.get("target")
+        edge(
+            manual_ids.get(source, source), manual_ids.get(target, target), entry.get("label") or ""
+        )
 
     return dict(
         nodes=[nodes[item] for item in order],

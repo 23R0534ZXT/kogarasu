@@ -1,47 +1,109 @@
 # Validation Windows
 
-Le workflow `.github/workflows/windows.yml` est la référence des vérifications manuelles. Le Desktop est gelé à la version 0.7.9 : ce workflow est limité à la qualification, et ne publie ni release ni modification du README. Les descriptions ci-dessous sont historiques.
+Le workflow manuel `.github/workflows/windows.yml` qualifie **la révision actuellement
+checkoutée**, sans publier de release. Le Desktop est gelé depuis la version 0.7.9 ;
+la qualification des sources présentes dans ce dépôt ne constitue pas une
+requalification du binaire historique 0.7.9. Pour reproduire celui-ci, utiliser
+le tag correspondant et ses dépendances d'époque.
 
 ## Sources
 
-Les mêmes tests sont exécutés sur Windows natif avec Python 3.11, 3.12 et 3.13. Qt utilise le plugin `windows`, pas `offscreen`. Les rapports JUnit sont publiés dans les artefacts de l’exécution.
+Le job de tests installe `requirements/development.txt`, qui reprend les
+contrats de dépendances Desktop, Host et Driver. Il utilise Qt natif (`windows`,
+pas `offscreen`) et produit un rapport JUnit. Python 3.12 x64 est utilisé par
+défaut ; l'option `full_validation` ajoute les versions 3.11 et 3.13 et installe
+Chromium pour les tests Playwright. Les skips restent visibles dans le rapport :
+un test ignoré, notamment s'il dépend d'un environnement Linux, ne qualifie pas
+la fonctionnalité correspondante.
 
-Les tests couvrent le moteur, les transactions et annulations, les filtres et tris, la pagination, les groupes, les vues et sessions, XLSX, les règles globales, les notes de sélection et les contraintes de fichiers Windows.
+## Distribution autonome (dossier onedir)
 
-## Exécutable autonome
+`scripts/windows/build.py` construit un dossier PyInstaller `onedir` pour AMD64
+(x86-64), avec `Fireblade.exe` et son répertoire `_internal`.
+`scripts/windows/verify.py` :
 
-Après les tests des sources, `scripts/windows/build.py` construit un exécutable PyInstaller `onefile`. `scripts/windows/verify.py` :
+1. Vérifie l'architecture PE et les ressources de version par rapport à la version
+   de la source ; inventorie les fichiers du dossier avec taille et SHA-256.
+2. Copie le dossier **entier** dans un emplacement temporaire contenant espaces
+   et accents, puis compare les octets à l'inventaire.
+3. Retire les chemins du Python hôte et des plugins Qt de l'environnement et
+   utilise un profil utilisateur ainsi qu'un cache temporaires isolés.
+4. Lance la fenêtre Windows native et exige tous les contrôles nommés de la
+   qualification, leur succès et une fin de processus observée.
+5. Vérifie que l'arbre déplacé et le candidat n'ont pas changé pendant le contrôle.
 
-1. Copie uniquement ce fichier dans un dossier vide dont le chemin contient espaces et accents.
-2. Retire les chemins du Python hôte et des plugins Qt de l’environnement.
-3. Utilise un profil utilisateur et un dossier temporaire isolés.
-4. Lance la fenêtre Windows réelle et les contrôles intégrés.
-5. Vérifie qu’il n’existe toujours que le `.exe` à côté du programme et que son dossier d’extraction temporaire est nettoyé.
-6. Enregistre le rapport et le SHA-256 du binaire effectivement exécuté.
+La distribution préparée n'est publiée localement qu'après cette vérification.
+Le ZIP est relu (membres, tailles, SHA-256 des octets décompressés) et comparé à
+l'inventaire complet. Le dossier, le ZIP et son manifeste sont préparés avant
+tout remplacement ; les livrables précédents sont conservés jusqu'au succès
+des renommages, avec restauration en cas d'échec.
 
-Les contrôles intégrés couvrent notamment le démarrage natif, les ressources intégrées, CSV en lecture seule et Unicode, groupes et précision numérique, export verrouillé puis repris, presse-papiers, réouverture, annulation d’import, couleurs, onglets/sessions, XLS/XLSX, règles globales et annotations collectives. Ils vérifient aussi les fixtures Plaso et layouts officiels, les colonnes dérivées, fuseaux, nanosecondes, le dépliage complet et les nouveaux formats statistiques/graphiques. Le helper .NET intégré est réellement exécuté avec une DLL de qualification, y compris annulation et rechargement des fonctions. Le build compile et exécute également le lecteur GenericCsv amont épinglé.
+- Programme : `dist/Fireblade/Fireblade.exe` (garder `_internal` à côté).
+- Archive : `dist/Fireblade-<version>-win64.zip`.
+- Manifeste : `dist/Fireblade-<version>-win64.manifest.json`, empreinte de
+  l'archive et empreintes de tous les fichiers.
+- Rapport développeur : `artifacts/windows-bundle.json` après succès.
+  En cas d'échec avant promotion, conserver aussi les rapports
+  `artifacts/windows-bundle-*.json`.
 
-La construction ne copie le fichier dans `dist/Fireblade.exe` qu’après succès. Le rapport reste dans `artifacts/windows-single-file.json`, destiné aux développeurs. Il n’est pas requis à côté du programme.
+Les contrôles couvrent notamment le démarrage natif, les ressources intégrées,
+CSV en lecture seule et Unicode, groupes et précision numérique, export
+verrouillé puis repris, presse-papiers, réouverture, annulation d'import,
+couleurs, onglets/sessions, XLS/XLSX, règles globales, annotations collectives,
+fixtures Plaso, layouts officiels et transformations temporelles. Le helper
+.NET intégré est réellement exécuté avec les DLL de qualification, y compris
+annulation et rechargement. Les versions et notices collectées proviennent du
+graphe résolu des dépendances de construction ; l'inventaire de fichiers et
+leurs empreintes attestent le contenu distribué, sans constituer à eux seuls
+une revue de conformité des licences.
 
 ## Reproduire
 
-Depuis la racine du dépôt, sous Windows :
+Depuis la racine du dépôt, sous Windows x64 :
 
 ```powershell
 python -m scripts.windows.build
-python -m scripts.windows.verify --exe dist/Fireblade.exe --report artifacts/verification-manuelle.json
+python -m scripts.windows.verify --exe dist/Fireblade/Fireblade.exe --report artifacts/verification-manuelle.json
 ```
 
-Le chemin du rapport doit être nouveau. Pour exécuter directement les contrôles du programme :
+Le chemin du rapport de vérification doit être nouveau. Pour lancer directement
+les contrôles internes (sans la comparaison exhaustive du bundle par
+`scripts.windows.verify`) :
 
 ```powershell
-.\dist\Fireblade.exe --self-test-report "$env:TEMP\fireblade-controle.json"
+.\dist\Fireblade\Fireblade.exe --self-test-report "$env:TEMP\fireblade-controle.json"
 ```
+
+Le lanceur `scripts\windows\Verifier.cmd` utilise également le dossier onedir.
+
+## Qualification visuelle et volumétrique
+
+La matrice visuelle teste les profils **applicatifs** clair et sombre à quatre
+facteurs Qt relatifs (1, 1,25, 1,5 et 2). Chaque exécution utilise un profil
+LocalAppData distinct, sans modifier le registre de l'utilisateur. Le rapport
+vérifie le thème réellement appliqué, le contraste, les captures et le ratio
+DPI effectivement observé par rapport au facteur de base du runner. Il ne
+démontre pas le changement physique de DPI d'un moniteur ni la compatibilité
+avec chaque préférence globale de Windows.
+
+Le parcours de charge utilise uniquement le CSV synthétique publié d'environ
+3 GiB, sans régénération. Les deux contrats de métadonnées indépendants et le
+SHA-256 sont vérifiés avant utilisation. `--gib 3` désigne cette taille fixe ;
+une autre taille est refusée. Le mode lecture seule d'origine est restauré
+après le test. La qualification exige l'identité du dataset et les familles
+de contrôles attendues, pas seulement le statut « passed ».
 
 ## Limites
 
-Les runners GitHub utilisent leur propre version de Windows, actuellement Windows Server pour les exécutions déjà réalisées. Un job séparé vérifie un partage UNC/SMB temporaire sur le runner et les chemins Unicode de plus de 260 caractères ; il bloque aussi la publication. Le parcours de charge utilise le CSV synthétique de 3 GiB déjà publié, contrôlé par SHA-256, sans régénération.
+Les runners GitHub utilisent leur propre version de Windows (Windows Server
+lors d'exécutions précédentes), pas une VM vierge de tout SDK/runtime installé.
+Un job séparé vérifie UNC/SMB temporaire et chemins Unicode longs. Les contrôles
+automatisés ne remplacent pas les gestes physiques dans l'Explorateur, tous les
+dialogues natifs, les partages d'entreprise et leurs politiques
+d'authentification, les sessions prolongées sur Windows 10/11 ou les mesures sur
+des preuves réelles de plusieurs Go. Les vérifications de scripts avec fichiers
+factices sur Linux ne sont pas une qualification Windows native.
 
-Ces contrôles automatisés ne remplacent pas les gestes physiques dans l’Explorateur, tous les dialogues natifs, les partages d’entreprise et leurs politiques d’authentification, les sessions prolongées sur Windows 10/11 ou les mesures sur de vrais CSV forensic de plusieurs Go.
-
-Les performances historiques du moteur sont archivées séparément. Aucune comparaison instrumentée avec Timeline Explorer n’a encore établi un gain sur une charge Windows représentative.
+Les performances historiques du moteur sont archivées séparément. Aucune
+comparaison instrumentée avec Timeline Explorer n'a encore établi un gain sur
+une charge Windows représentative.

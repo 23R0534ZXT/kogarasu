@@ -92,6 +92,11 @@ def test_ntfs_extend_journal_stream_is_browsed_and_extracted(tmp_path):
         [record] = UsnJrnl(stream).records()
         assert record.filename == "synthetic-file.txt"
         assert int(record.record.Reason) == 0x100
+        # The published synthetic USN_RECORD_V2 carries literal references 42/5.
+        file_ref = record.record.FileReferenceNumber
+        parent_ref = record.record.ParentFileReferenceNumber
+        assert (file_ref.SegmentNumberHighPart << 32) | file_ref.SegmentNumberLowPart == 42
+        assert (parent_ref.SegmentNumberHighPart << 32) | parent_ref.SegmentNumberLowPart == 5
     assert extracted["modified"] == extracted["created"] == instant
     assert extracted["sha256"] == hashlib.sha256(expected).hexdigest()
     assert hashlib.sha256(image.read_bytes()).hexdigest() == original

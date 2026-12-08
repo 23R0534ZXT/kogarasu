@@ -67,6 +67,7 @@ def _report_roles(root):
 
 def render(markup, title, subject, template):
     """Translate recognized anchors and re-create every paragraph and table from the report."""
+    from fireblade.web.client_documents import add_embedded_png
     from fireblade.web.incident_documents import serialize
     from fireblade.web.pdf import _Blocks
 
@@ -90,6 +91,8 @@ def render(markup, title, subject, template):
             role = cover_roles[0] if has_cover else "title"
             model.before(role, paged=paged)
             model.paragraph(value, role=role, style="Title", cover_index=0)
+        elif kind == "image":
+            add_embedded_png(model.doc, value)
         elif kind.startswith("h"):
             active = headings.get(value, "heading:" + label_key(value))
             model.before(active, paged=paged)

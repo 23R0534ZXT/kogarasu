@@ -7,6 +7,22 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.16.4] — 2026-12-08
+
+### Fixed
+
+- Improve import and reader reliability for nested archives, text, spreadsheets, Linux logs, native readers and plugins. Preserve source identities, fingerprints, partial-read dispositions and import progress.
+- Improve case storage, transfers, annotation persistence, cancellation and recovery; keep incomplete operations distinguishable from completed work.
+- Correct filtering, sorting, grouping, timeline clocks and source navigation, evidence correlations, findings, investigation notes and review state.
+- Improve the Host and Driver's asynchronous workflows, case isolation, grid identity, dialog lifecycle, tracking and report generation, including document exchange and masked delivery.
+- Correct shared-core and legacy Desktop behavior, diagnostic reporting, reader installation, build scripts, benchmark oracles, documentation and qualification tooling.
+- Add independent regression coverage across the core, API, browser, Desktop and development tooling.
+
+### Distribution
+
+- Incorporate the corrective Host revisions since 0.16.3 and the subsequent air-gapped Host distribution. The Linux/amd64 offline package is qualified by the container workflow before attachment to the release with its SHA-256 checksum.
+- Publish the matching online Host and per-case Driver images. The native Windows Desktop distribution remains frozen at 0.7.9.
+
 ## [0.16.3] — 2026-12-03
 
 ### Container revision 4
@@ -530,7 +546,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.3...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.4...HEAD
+[0.16.4]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.15.6...v0.16.1

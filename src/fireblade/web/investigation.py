@@ -400,12 +400,15 @@ def register(app, library):
 
             return update_workspace(folder, edit)
 
+        index = int(payload["analysis"])
+        case = library._recorded_case(identifier, index, payload.get("recorded_path"))
         origin, values, info = source_record(
             library,
             identifier,
-            int(payload["analysis"]),
+            index,
             int(payload["row"]),
             payload.get("column"),
+            case=case,
         )
         suggested, sources = row_tags.evidence_fields(library, identifier, origin, values, info)
         fields.update({key: value for key, value in suggested.items() if key not in payload})
@@ -437,7 +440,7 @@ def register(app, library):
     def import_bookmarks(library, identifier: str, payload: dict):
         folder = library.library.folder(identifier)
         index = int(payload["analysis"])
-        case = library._case_for(identifier, index)
+        case = library._recorded_case(identifier, index, payload.get("recorded_path"))
         with case.lock, case.operation():
             marks = case.db.execute(
                 "SELECT row_id,note FROM bookmarks WHERE column_id=? ORDER BY row_id LIMIT 501",
@@ -485,8 +488,16 @@ def register(app, library):
 
     @app.get(base + "/tracking/row")
     @operation
-    def get_record(library, identifier: str, analysis: int, row: int, column: int | None = None):
-        origin, values, info = source_record(library, identifier, analysis, row, column)
+    def get_record(
+        library,
+        identifier: str,
+        analysis: int,
+        row: int,
+        column: int | None = None,
+        recorded_path: str | None = None,
+    ):
+        case = library._recorded_case(identifier, analysis, recorded_path)
+        origin, values, info = source_record(library, identifier, analysis, row, column, case=case)
         folder = library.library.folder(identifier)
         data = row_tags.load_tracking(library, identifier)
         tracking.restore_observation_rows(folder, data)
@@ -605,11 +616,37 @@ def register(app, library):
         if captured is None:
             raise HTTPException(status_code=404, detail="This file is not in the case.")
         relative = Path("Disks") / "explorer" / record_id / "evidence.bin"
-        path = folder / relative
-        if not path.is_file():
-            path = folder / "case-extra" / relative
-        if not path.is_file() or not path.resolve().is_relative_to(folder):
+        copies = [
+            path
+            for root in case_information.portable_roots(folder)
+            if (path := root / relative).is_file() and path.resolve() == path
+        ]
+        if not copies:
             raise HTTPException(status_code=404, detail="The case copy is unavailable.")
+        if len(copies) != 1:
+            raise HTTPException(
+                status_code=409, detail="Several case copies match this collection receipt."
+            )
+        path = copies[0]
+        with path.open("rb") as stream:
+            before = path.stat()
+            if before.st_size != captured["size"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The case copy has a different size from its collection receipt.",
+                )
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        after = path.stat()
+        if digest != captured["sha256"] or (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        ) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise HTTPException(
+                status_code=409, detail="The case copy does not match its recorded fingerprint."
+            )
         return FileResponse(path, media_type="application/octet-stream", filename=captured["name"])
 
     @app.get(base + "/disk-images/{image_id}/files")
@@ -786,7 +823,15 @@ def source_record(library, identifier, index, row, column=None, *, case=None, va
         if references and match is None:
             raise ServiceError("The original row could not be located.")
         file = str(values.get(columns[1]) or source) if references else source
-        machine = next(
+        declared = next(
+            (
+                str(values[name]).strip()
+                for name in ("Hôte déclaré", "Hôte")
+                if name in info["headers"] and values.get(name) and str(values[name]).strip()
+            ),
+            "",
+        )
+        machine = declared or next(
             (
                 str(value)
                 for key, value in values.items()

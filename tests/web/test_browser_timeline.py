@@ -282,27 +282,63 @@ def test_switching_cases_resets_timeline_filters_and_sources(timeline, server):
 def test_an_old_task_poll_cannot_clear_the_new_timeline_task(timeline):
     page = timeline
     task_start = "**/api/cases/*/tasks"
-    held = []
-    page.route(
-        "**/api/tasks/*", lambda route: held.append(route) if not held else route.continue_()
-    )
-    with page.expect_request("**/api/tasks/*") as polled:
-        page.evaluate("void loadTimeline(true, true)")
-    first_poll = polled.value.url
+    held = {}
+    hold_polls = True
 
-    with page.expect_response(task_start) as started:
-        page.evaluate("void loadTimeline(true, true)")
-    second = started.value.json()["job"]
-    page.wait_for_function("job => taskState.job === job", arg=second)
-    with page.expect_response(first_poll) as response:
-        held[0].fulfill(json={"status": "done", "result": {}})
-    response.value.finished()
-    page.evaluate(
-        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
-    )
-    assert page.evaluate("taskState.job") == second
-    page.wait_for_function("taskState.job === null")
-    assert not page.failed, page.failed
+    def hold(route):
+        if hold_polls:
+            held[route.request.url] = route
+        else:
+            route.continue_()
+
+    page.route("**/api/tasks/*", hold)
+    previous = page.evaluate("timelineState.payload")
+    try:
+        with page.expect_request("**/api/tasks/*") as polled:
+            page.evaluate("void loadTimeline(true, true)")
+        first_poll = polled.value.url
+        with page.expect_request(
+            lambda request: "/api/tasks/" in request.url and request.url != first_poll
+        ) as polled_again:
+            with page.expect_response(task_start) as started:
+                page.evaluate("void loadTimeline(true, true)")
+        second_poll = polled_again.value.url
+        assert second_poll.endswith("/" + started.value.json()["job"])
+        assert page.locator("#background-jobs").inner_text() == "Jobs (2)"
+
+        # Give the current job an identifiable progress message and keep its
+        # subsequent poll pending while the earlier task finishes.
+        with page.expect_response(second_poll):
+            held.pop(second_poll).fulfill(
+                json={"status": "running", "message": "New timeline still running"}
+            )
+        page.wait_for_function(
+            "document.querySelector('#import-progress-message').innerText === 'New timeline still running'"
+        )
+        with page.expect_response(first_poll) as response:
+            held.pop(first_poll).fulfill(json={"status": "done", "result": previous})
+        response.value.finished()
+        page.wait_for_function(
+            "document.querySelector('#background-jobs').innerText === 'Jobs (1)'"
+        )
+        assert page.locator("#import-progress-modal").is_visible()
+        assert page.locator("#import-progress-message").inner_text() == "New timeline still running"
+        assert page.locator("#import-progress-stop").is_enabled()
+
+        hold_polls = False
+        if second_poll in held:
+            held.pop(second_poll).continue_()
+        page.wait_for_function(
+            "document.querySelector('#background-jobs').hidden && !timelineState.loading"
+        )
+        assert page.locator("#import-progress-modal").is_hidden()
+        assert _count(page) == 704
+        assert not page.failed, page.failed
+    finally:
+        hold_polls = False
+        for route in held.values():
+            route.continue_()
+        page.unroute("**/api/tasks/*")
 
 
 def test_a_duration_that_is_not_one_is_refused(timeline):
@@ -572,14 +608,30 @@ def test_hiding_every_source_empties_both_events_and_export(timeline):
 
 
 def test_a_late_source_row_cannot_replace_the_row_opened_after_it(timeline):
+    from urllib.parse import parse_qs, urlsplit
+
     page = timeline
     first = page.locator("#timeline-rows tr").first
     first_id = first.get_attribute("data-tl-row")
-    source = first.get_attribute("data-tl-source")
+    source = page.evaluate(
+        "id => timelineState.payload.sources.find(item => item.id === Number(id))",
+        arg=first.get_attribute("data-tl-source"),
+    )
+    row = int(first_id) + source["row_offset"]
+    pattern = re.compile(rf"/timeline/row/{source['analysis_index']}/{row}\?")
     held = []
-    page.route(f"**/timeline/row/{source}/{first_id}", lambda route: held.append(route))
-    with page.expect_request(f"**/timeline/row/{source}/{first_id}"):
+
+    def hold(route):
+        # Delay a real, verified proof of the first record. A malformed response
+        # could be rejected even without the stale-response guard.
+        held.append((route, route.fetch()))
+
+    page.route(pattern, hold)
+    with page.expect_request(pattern) as requested:
         first.dblclick()
+    assert parse_qs(urlsplit(requested.value.url).query) == {
+        "recorded_path": [source["recorded_path"]]
+    }
     page.locator('#source-row-modal [data-act="settings-close"]').click()
     second = page.locator("#timeline-rows tr").nth(1)
     second_id = second.get_attribute("data-tl-row")
@@ -589,17 +641,15 @@ def test_a_late_source_row_cannot_replace_the_row_opened_after_it(timeline):
         arg=second_id,
     )
     wanted = page.inner_text("#source-row-list")
-    with page.expect_response(f"**/timeline/row/{source}/{first_id}") as delayed:
-        held[0].fulfill(
-            json={
-                "label": "Stale source",
-                "row_id": int(first_id),
-                "columns": ["Time"],
-                "values": ["old row"],
-            }
-        )
+    route, proof = held[0]
+    assert proof.ok
+    assert proof.json()["recorded_path"] == source["recorded_path"]
+    with page.expect_response(pattern) as delayed:
+        route.fulfill(response=proof)
     delayed.value.finished()
-    page.wait_for_timeout(100)
+    page.evaluate(
+        "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
     assert page.inner_text("#source-row-list") == wanted
     assert page.inner_text("#source-row-title").endswith("row " + second_id)
 

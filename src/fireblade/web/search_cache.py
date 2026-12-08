@@ -23,15 +23,15 @@ def search_identity(record, entries):
         tuple(
             (
                 item["index"],
+                item.get("closed", False),
                 item["recorded_path"],
                 item["label"],
-                file_identity(item["path"]),
+                file_identity(item["path"]) if item["found"] else None,
                 # Reading a row may create its index, and saving bookmarks/layouts also
                 # writes a WAL. Neither changes the searchable source values. The Host's
                 # explicit derived-column mutation invalidates its case cache instead.
             )
             for item in entries
-            if item["found"]
         ),
     )
 
@@ -55,7 +55,7 @@ class SearchCache:
         return json.loads(value)
 
     def put(self, key, result):
-        value = json.dumps(result, ensure_ascii=False).encode("utf-8")
+        value = json.dumps(result, ensure_ascii=True).encode("ascii")
         if len(value) > self.max_bytes:
             return
         with self.lock:

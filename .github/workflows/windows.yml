@@ -2,7 +2,8 @@ name: Windows tests and standalone EXE
 
 # The Desktop is frozen at 0.7.9: nothing of it is released any more, so this workflow no longer
 # runs on every push and pull request. It stays, to be started by hand, for the day the frozen
-# build has to be reproduced or checked again. The Host is checked by host.yml.
+# checked-out Desktop source needs qualification. Reproducing 0.7.9 requires its tag and
+# historical dependencies; this workflow qualifies only the checkout. The Host is checked by host.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -57,11 +58,23 @@ jobs:
         with:
           python-version: '${{ matrix.python }}'
           cache: pip
-          cache-dependency-path: requirements/development.txt
+          cache-dependency-path: |
+            requirements/development.txt
+            requirements/runtime.txt
+            requirements-core.txt
+            requirements-driver.txt
       - run: >-
           python -m pip install --only-binary=:all: -r requirements/development.txt
         # The whole development set: the suite imports the web driver, which needs
         # fastapi and httpx. A missing one is a collection error for every test.
+      - name: Install Chromium for optional browser checks
+        if: ${{ inputs.full_validation }}
+        shell: pwsh
+        run: |
+          python -m pip install "playwright>=1.48,<2"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Install Writer for Host client PDF tests
         shell: pwsh
         run: |
@@ -121,12 +134,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Build one EXE and run it alone in an empty folder
+      - name: Build standalone folder bundle and verify relocated complete contents
         run: python -m scripts.windows.build
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows-single-file-verification
+          name: Windows-bundle-verification
           path: artifacts/
           retention-days: 14
       - uses: actions/upload-artifact@v4
@@ -245,7 +258,7 @@ jobs:
         with:
           name: Fireblade-exe
           path: dist
-      - name: Render light and dark Windows preferences at 100 125 150 200 percent
+      - name: Render isolated light and dark application profiles at four relative DPI scales
         run: python -m scripts.windows.visual_matrix --exe dist/Fireblade/Fireblade.exe --out artifacts/visual
       - uses: actions/upload-artifact@v4
         if: always()

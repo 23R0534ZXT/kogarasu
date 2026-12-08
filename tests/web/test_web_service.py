@@ -689,21 +689,21 @@ def test_scenario_links_exact_process_identity_between_artifacts(tmp_path):
     files.mkdir()
     (files / "sysmon-process.csv").write_text(
         "Timestamp,Host,Provider,EventID,ProcessGuid,Image\n"
-        "2026-11-27T13:00:00Z,PC1,Microsoft-Windows-Sysmon,1,{a123},program.exe\n"
-        "2026-11-27T13:00:00Z,PC2,Microsoft-Windows-Sysmon,1,{a123},elsewhere.exe\n"
+        "2026-11-27T13:00:00Z,PC1,Microsoft-Windows-Sysmon,1,{84a0f4bd-b4fe-4fd7-9e90-d57ed37e6122},program.exe\n"
+        "2026-11-27T13:00:00Z,PC2,Microsoft-Windows-Sysmon,1,{84a0f4bd-b4fe-4fd7-9e90-d57ed37e6122},elsewhere.exe\n"
     )
     (files / "edr-network.csv").write_text(
         "Timestamp,DeviceName,ActionType,ProcessGuid,RemoteIP\n"
-        "2026-11-27T13:01:00Z,PC1,ConnectionSuccess,A123,192.0.2.4\n"
+        "2026-11-27T13:01:00Z,PC1,ConnectionSuccess,84A0F4BD-B4FE-4FD7-9E90-D57ED37E6122,192.0.2.4\n"
     )
     (files / "edr-file.csv").write_text(
         "Timestamp,DeviceName,ActionType,ProcessGuid,FileName\n"
-        "2026-11-27T13:02:00Z,PC1,FileCreated,A123,note.txt\n"
-        "2026-11-27T12:55:00Z,PC1,FileCreated,A123,older.txt\n"
+        "2026-11-27T13:02:00Z,PC1,FileCreated,84A0F4BD-B4FE-4FD7-9E90-D57ED37E6122,note.txt\n"
+        "2026-11-27T12:55:00Z,PC1,FileCreated,84A0F4BD-B4FE-4FD7-9E90-D57ED37E6122,older.txt\n"
     )
     (files / "unrelated-namespace.csv").write_text(
         "Timestamp,DeviceName,ActionType,InitiatingProcessUniqueId,FileName\n"
-        "2026-11-27T13:02:00Z,PC1,FileCreated,A123,different-id-space.txt\n"
+        "2026-11-27T13:02:00Z,PC1,FileCreated,84A0F4BD-B4FE-4FD7-9E90-D57ED37E6122,different-id-space.txt\n"
     )
     base = f"/api/cases/{identifier}"
     with TestClient(create_app(root)) as client:
@@ -719,6 +719,21 @@ def test_scenario_links_exact_process_identity_between_artifacts(tmp_path):
         assert len(result["edges"]) == 2
         assert {nodes[e["target"]]["detail"] for e in result["edges"]} == {"192.0.2.4", "note.txt"}
         assert {nodes[e["source"]]["host"] for e in result["edges"]} == {"PC1"}
+        analyses = {
+            item["index"]: item["recorded_path"]
+            for item in client.get(base).raise_for_status().json()["analyses"]
+        }
+        for node in nodes.values():
+            assert node["recorded_path"] == analyses[node["analysis"]]
+            proof = client.get(
+                base + "/tracking/row",
+                params={
+                    "analysis": node["analysis"],
+                    "row": node["row"],
+                    "recorded_path": node["recorded_path"],
+                },
+            )
+            assert proof.is_success, proof.text
 
 
 def test_rewrite_rejects_a_proposal_that_changes_identifiers(monkeypatch):

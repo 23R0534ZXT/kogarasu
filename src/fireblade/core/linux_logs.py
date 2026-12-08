@@ -22,7 +22,8 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
-from fireblade.core.catscale import check_cancel, safe_member
+from fireblade.core.catscale import CheckedTarInfo, check_cancel, safe_member
+from fireblade.core.encodings import filesystem_display
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.protected_zip import ZipMembers
 
@@ -48,6 +49,8 @@ HEADERS = [
     "Utilisateur",
     "UID",
     "Adresse distante",
+    "Adresse locale",
+    "Agent",
     "Méthode",
     "Chemin",
     "Statut",
@@ -73,6 +76,10 @@ KNOWN = re.compile(
     r"audit\.log|access\.log|error\.log|dpkg\.log|alternatives\.log|"
     r"fail2ban\.log|ufw\.log|wtmp|btmp|utmp|lastlog|pacct|acct)(?:[.-].*)?$"
 )
+
+
+class ReadBudgetExceeded(ValueError):
+    """Global traversal stopped; already emitted records remain usable."""
 
 
 def plain_name(path):
@@ -660,7 +667,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
         nonlocal expanded
         expanded += size
         if expanded > MAX_EXPANDED:
-            raise ValueError("Budget Linux de 1 Tio de données lues/décompressées atteint")
+            raise ReadBudgetExceeded("Budget Linux de 1 Tio de données lues/décompressées atteint")
 
     class Counted:
         def __init__(self, incoming):
@@ -689,7 +696,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
         row.update(enrich(row, row.get("Texte brut", "")))
         if row.get("Format") == "Zeek TSV":
             row["Horodatage UTC"] = utc_time(row.get("Horodatage", ""), epoch=True)
-        row["Source"] = path
+        row["Source"] = filesystem_display(path)
         writer.writerow([row.get(name, "") for name in HEADERS])
         total += 1
         is_raw = row.get("Lecture") in ("Brute", "Raw")
@@ -760,6 +767,9 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             **{
                                 "Adresse distante": obj.get("c-ip", ""),
                                 "Adresse locale": obj.get("s-ip", ""),
+                                "Adresse source": obj.get("c-ip", ""),
+                                "Adresse destination": obj.get("s-ip", ""),
+                                "Port destination": obj.get("s-port", ""),
                                 "Méthode": obj.get("cs-method", ""),
                                 "Chemin": obj.get("cs-uri-stem", ""),
                                 "Statut": obj.get("sc-status", ""),
@@ -810,7 +820,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
         check_cancel()
         member_count += 1
         if member_count > MAX_MEMBERS:
-            raise ValueError("Limite de 100000 membres Linux atteinte")
+            raise ReadBudgetExceeded("Limite de 100000 membres Linux atteinte")
         entry = dict(path=path, status="pending", rows=0, raw_rows=0)
         members.append(entry)
         try:
@@ -870,7 +880,9 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             if item.directory or not item.regular or not safe_member(item.name):
                                 member_count += 1
                                 if member_count > MAX_MEMBERS:
-                                    raise ValueError("Limite de 100000 membres Linux atteinte")
+                                    raise ReadBudgetExceeded(
+                                        "Limite de 100000 membres Linux atteinte"
+                                    )
                                 members.append(
                                     dict(
                                         path=member_path,
@@ -887,7 +899,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                                 consume(item.size)
                                 with reader.open(item) as child:
                                     read(child, member_path, depth + 1)
-                            except OperationCancelled:
+                            except (OperationCancelled, ReadBudgetExceeded):
                                 raise
                             except (OSError, ValueError, RuntimeError) as exc:
                                 members.append(
@@ -961,7 +973,12 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                     decoder = io.BufferedReader(StrictZstd(incoming))
                 child = path + "!/" + PurePosixPath(child.replace("\\", "/")).name
                 with decoder:
-                    read(Counted(decoder), child, depth + 1)
+                    counted = Counted(decoder)
+                    read(counted, child, depth + 1)
+                    # TAR stops at its own marker, not necessarily the end of the
+                    # compression frame. Verify EOF/CRC even if all data rows fit.
+                    while counted.read(1024 * 1024):
+                        pass
                 entry["status"] = "archive"
                 return
             if prefix.startswith((b"PK\x03\x04", b"PK\x05\x06")) or name.endswith(".zip"):
@@ -984,7 +1001,9 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             if item.is_dir():
                                 member_count += 1
                                 if member_count > MAX_MEMBERS:
-                                    raise ValueError("Limite de 100000 membres Linux atteinte")
+                                    raise ReadBudgetExceeded(
+                                        "Limite de 100000 membres Linux atteinte"
+                                    )
                                 continue
                             if (
                                 not safe_member(item.filename)
@@ -993,7 +1012,9 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             ):
                                 member_count += 1
                                 if member_count > MAX_MEMBERS:
-                                    raise ValueError("Limite de 100000 membres Linux atteinte")
+                                    raise ReadBudgetExceeded(
+                                        "Limite de 100000 membres Linux atteinte"
+                                    )
                                 members.append(
                                     dict(
                                         path=member_path,
@@ -1016,7 +1037,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                                 ) as exc:
                                     member_count += 1
                                     if member_count > MAX_MEMBERS:
-                                        raise ValueError(
+                                        raise ReadBudgetExceeded(
                                             "Limite de 100000 membres Linux atteinte"
                                         ) from exc
                                     members.append(
@@ -1029,19 +1050,21 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
             if name.endswith(".tar") or (len(prefix) > 262 and prefix[257:262] == b"ustar"):
                 if depth >= MAX_DEPTH:
                     raise ValueError("Profondeur de compression/archives supérieure à 8")
-                with tarfile.open(fileobj=Counted(incoming), mode="r|") as archive:
+                with tarfile.open(
+                    fileobj=Counted(incoming), mode="r|", tarinfo=CheckedTarInfo
+                ) as archive:
                     for ordinal, item in enumerate(archive, 1):
                         check_cancel()
                         if item.isdir():
                             member_count += 1
                             if member_count > MAX_MEMBERS:
-                                raise ValueError("Limite de 100000 membres Linux atteinte")
+                                raise ReadBudgetExceeded("Limite de 100000 membres Linux atteinte")
                             continue
                         member_path = path + f"[entry {ordinal}]!/" + item.name
                         if not safe_member(item.name) or not item.isfile() or item.issparse():
                             member_count += 1
                             if member_count > MAX_MEMBERS:
-                                raise ValueError("Limite de 100000 membres Linux atteinte")
+                                raise ReadBudgetExceeded("Limite de 100000 membres Linux atteinte")
                             members.append(
                                 dict(
                                     path=member_path,
@@ -1100,14 +1123,22 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
             entry["status"] = "complete" if entry["rows"] else "empty"
         except OperationCancelled:
             raise
+        except ReadBudgetExceeded as exc:
+            entry.update(status="error", reason=str(exc))
+            raise
         except Exception as exc:
             entry.update(status="error", reason=str(exc))
-            if expanded > MAX_EXPANDED or member_count > MAX_MEMBERS:
-                raise
 
     try:
         with source.open("rb") as stream:
             read(stream, label or str(source))
+    except ReadBudgetExceeded as exc:
+        # Stop traversal, not the receipt. A limit before the first member still
+        # has an explicit source disposition; previous complete rows are kept.
+        if not members:
+            members.append(
+                dict(path=label or str(source), status="error", reason=str(exc), rows=0, raw_rows=0)
+            )
     finally:
         if handle:
             handle.close()

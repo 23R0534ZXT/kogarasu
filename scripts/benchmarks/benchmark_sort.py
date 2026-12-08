@@ -30,8 +30,12 @@ def main():
     args = parser.parse_args()
     if not args.case.is_file() or any(offset < 0 for offset in args.offsets):
         parser.error("Choose an existing analysis and nonnegative offsets")
-    if args.output.resolve() == args.case.resolve():
-        parser.error("The output cannot replace the case")
+    if (
+        args.output.exists()
+        or args.output.is_symlink()
+        or args.output.resolve() == args.case.resolve()
+    ):
+        parser.error("Choose a new output that cannot replace the case")
     process = psutil.Process()
     peak = [process.memory_info().rss]
     stop = threading.Event()
@@ -46,11 +50,13 @@ def main():
     case = None
     results, expected = {}, {}
     try:
-        case = Case(args.case, settings=settings)
+        case = Case(args.case, settings=settings, read_only=True)
         if not case.info:
             parser.error("The analysis has no completed import")
         if args.output.resolve() == Path(case.info["path"]).resolve():
             parser.error("The output cannot replace the CSV source")
+        if not any(offset < case.info["rows"] for offset in args.offsets):
+            parser.error("Choose at least one offset inside the imported rows")
         column = case.column(args.column)
         view = View(sort_column=args.column, sort_type="number")
         for name in ("native_decimal", "integer_path_no_cache", "integer_path_with_cache"):
@@ -79,7 +85,11 @@ def main():
                 results[name].append(
                     dict(offset=offset, seconds=round(elapsed, 4), rows=len(rows), sha256=digest)
                 )
-                print(f"  {elapsed:.4f} s; {len(rows)} rows; identical values", flush=True)
+                print(
+                    f"  {elapsed:.4f} s; {len(rows)} rows; "
+                    + ("identical values" if rows else "empty page"),
+                    flush=True,
+                )
         report = dict(
             python=sys.version.split()[0],
             duckdb=duckdb.__version__,
@@ -87,12 +97,13 @@ def main():
             source_bytes=case.info["size"],
             source_rows=case.info["rows"],
             memory_limit_mb=settings.memory_mb,
-            threads=settings.threads,
+            threads=int(case.db.execute("SELECT current_setting('threads')").fetchone()[0]),
             timings=results,
             peak_process_rss_mib=round(peak[0] / 1024**2, 1),
             caveat="Synthetic/repetitive case; same process and sequential warm-cache phases; no Windows or real artefact measurements.",
         )
-        args.output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        with args.output.open("x", encoding="utf-8") as stream:
+            json.dump(report, stream, indent=2)
         print(json.dumps(report, indent=2), flush=True)
     finally:
         stop.set()

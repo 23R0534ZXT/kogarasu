@@ -146,12 +146,40 @@ def rewrite(path) -> None:
     partial.replace(path)
 
 
+_DIAGNOSTIC_TEXT = frozenset(
+    ("stage", "reason", "impact", "action", "scope", "error", "message", "msg", "detail")
+)
+_DIAGNOSTIC_GROUPS = frozenset(
+    ("findings", "events", "diagnostics", "sources", "errors", "warnings")
+)
+
+
 def data(value):
-    """A JSON-shaped value with every string it holds in English (keys are left alone)."""
+    """Localize generated diagnostic messages, not arbitrary JSON values.
+
+    A bare string/list of messages is supplied by the error handler. In a
+    structured answer only explicitly known diagnostic roles are translated;
+    paths, filters, column names, samples and all metrics remain unchanged.
+    """
     if isinstance(value, str):
         return english_text(value)
     if isinstance(value, list):
         return [data(item) for item in value]
     if isinstance(value, dict):
-        return {key: data(item) for key, item in value.items()}
+        return {
+            key: data(item)
+            if key in _DIAGNOSTIC_TEXT
+            and isinstance(item, str)
+            or key in _DIAGNOSTIC_GROUPS
+            and isinstance(item, (dict, list))
+            or key == "observed_families"
+            and isinstance(item, list)
+            else item
+            for key, item in value.items()
+        }
     return value
+
+
+def coverage(report):
+    """A coverage answer whose diagnostics are localized, evidence retained."""
+    return data(report)

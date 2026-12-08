@@ -19,7 +19,10 @@ import zstandard
 
 from fireblade.core import linux_logs as linux
 from fireblade.core.collection import Collection, ToolPack, identify, sha256
+from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, cancellation_scope
+from fireblade.core.models import View
+from fireblade.core.settings import Settings
 
 LINE = b"Nov  3 12:00:00 host sshd[42]: Accepted password for alice from 192.0.2.1 port 22 ssh2\n"
 
@@ -269,21 +272,70 @@ def test_journal_export_repeated_binary_fields_and_truncation(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "limit,value,data,name",
+    "limit,value,data,name,reason",
     [
-        ("MAX_LINE", 16, LINE, "auth.log"),
-        ("MAX_DEPTH", 0, gzip.compress(LINE), "auth.log.gz"),
-        ("MAX_EXPANDED", 10, LINE, "auth.log"),
-        ("MAX_MEMBERS", 0, LINE, "auth.log"),
+        ("MAX_LINE", 16, LINE, "auth.log", "Ligne 1 supérieure"),
+        ("MAX_DEPTH", 0, gzip.compress(LINE), "auth.log.gz", "Profondeur de compression/archives"),
+        ("MAX_EXPANDED", 10, LINE, "auth.log", "Budget Linux"),
+        ("MAX_MEMBERS", 0, LINE, "auth.log", "Limite de 100000 membres Linux"),
     ],
 )
-def test_limits_are_explicit(tmp_path, monkeypatch, limit, value, data, name):
+def test_limits_are_explicit(tmp_path, monkeypatch, limit, value, data, name, reason):
     monkeypatch.setattr(linux, limit, value)
+    result, rows = parsed(tmp_path, data, name)
+    assert rows == []
+    assert result["structured"] == result["raw"] == 0
+    assert result["outputs"] == []
+    assert any(m["status"] == "error" and reason in m.get("reason", "") for m in result["members"])
+    assert any(reason in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize("limit", ["MAX_LINE", "MAX_EXPANDED", "MAX_MEMBERS"])
+def test_collection_retains_complete_rows_before_explicit_limit(tmp_path, monkeypatch, limit):
+    first = b"Nov  3 12:00:00 host app[7]: first record\n"
+    second = b"Nov  3 12:00:01 host app[8]: second record\n"
+    if limit == "MAX_MEMBERS":
+        # The root TAR and the first member exactly exhaust the allowance.
+        monkeypatch.setattr(linux, limit, 2)
+        source = tmp_path / "linux-logs.tar"
+        with tarfile.open(source, "w") as archive:
+            for name, content in [("first.log", first), ("second.log", second)]:
+                item = tarfile.TarInfo(name)
+                item.size = len(content)
+                archive.addfile(item, io.BytesIO(content))
+        expected_reason = "Limite de 100000 membres Linux"
+    else:
+        source = tmp_path / "auth.log"
+        source.write_bytes(first + second)
+        # First row fits exactly; the next row crosses the selected budget.
+        monkeypatch.setattr(linux, limit, len(first))
+        expected_reason = "Ligne 2 supérieure" if limit == "MAX_LINE" else "Budget Linux"
+
+    original = source.read_bytes()
+    work = Collection(
+        source, tmp_path / "work", ToolPack(tmp_path / "none"), settings=Settings(threads=1)
+    )
+    # Exercise the normal in-process fallback so the reduced test budget is
+    # applied to the real Linux reader rather than a separate interpreter.
+    monkeypatch.setattr(work, "parser_pool", lambda: None)
+    report = work.parse()
+    assert report["status"] == "complete"
+    entry = report["files"][0]
+    assert entry["status"] == "attention"
+    run = entry["runs"][0]
+    assert run["status"] == "complete_with_warnings"
+    assert any(expected_reason in w for w in run["warnings"])
+    assert run["linux_logs"]["structured"] == 1
+    assert len(report["documents"]) == 1
+    case = Case(report["documents"][0]["path"])
     try:
-        result, _ = parsed(tmp_path, data, name)
-    except ValueError:
-        return
-    assert any(m["status"] == "error" for m in result["members"])
+        [row] = case.page(View())
+        values = dict(zip(case.headers, row[1:]))
+        assert values["Texte brut"] == first.decode().strip()
+        assert values["PID"] == "7" and values["Détail"] == "first record"
+    finally:
+        case.close()
+    assert source.read_bytes() == original
 
 
 def test_cancel_and_source_integrity(tmp_path):

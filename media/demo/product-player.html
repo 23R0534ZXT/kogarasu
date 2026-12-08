@@ -33,9 +33,10 @@
     <p class="meta" style="margin:22px 0 0">Product film / 0.16.3</p>
     <h1 id="film-title">Every trace. One coherent case.</h1>
     <p class="lead">Explore the complete Kogarasu workspace: evidence collection, timeline and record-level analysis, verified findings, network diagrams, actions and client reporting. Real application views, synthetic evidence, original instrumental score.</p>
-    <div class="video-shell"><video id="film" controls playsinline preload="metadata" poster="../site-assets/product-player.webp" src="https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4?layout=full-frame" aria-label="Kogarasu Host 0.16.3 product film"><track kind="subtitles" src="product-film.en.vtt" srclang="en" label="English"><track kind="subtitles" src="product-film.fr.vtt" srclang="fr" label="Français"></video><div class="video-meta"><span>4:20 · Full HD · English / French subtitles · Original instrumental</span><span>Actual Host 0.16.3 views</span></div></div>
-    <div class="actions"><a class="primary" href="https://23r0534zxt.github.io/kogarasu/demo/kogarasu-0.16.3-product-film.mp4?layout=full-frame">Download MP4</a><a href="https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.3">Release notes</a><a href="https://github.com/23R0534ZXT/kogarasu#quick-start">Run Kogarasu</a></div>
+    <div class="video-shell"><video id="film" controls playsinline preload="metadata" poster="../site-assets/product-player.webp" src="kogarasu-0.16.3-product-film.mp4?layout=full-frame" aria-label="Kogarasu Host 0.16.3 product film"><track kind="subtitles" src="product-film.en.vtt" srclang="en" label="English"><track kind="subtitles" src="product-film.fr.vtt" srclang="fr" label="Français"></video><div class="video-meta"><span>4:20 · Full HD · English / French subtitles · Original instrumental</span><span>Actual Host 0.16.3 views</span></div></div>
+    <div class="actions"><a class="primary" href="kogarasu-0.16.3-product-film.mp4?layout=full-frame" download="kogarasu-0.16.3-product-film.mp4">Download MP4</a><a href="https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.3">Release notes</a><a href="https://github.com/23R0534ZXT/kogarasu#quick-start">Run Kogarasu</a></div>
     <h2>Jump to a chapter</h2>
+    <p id="chapter-status" role="status" aria-live="polite" class="meta"></p>
     <div class="chapters" aria-label="Video chapters"><button type="button" data-time="0"><span class="time">0:00</span> The full picture</button><button type="button" data-time="20"><span class="time">0:20</span> Collect &amp; organize</button><button type="button" data-time="60"><span class="time">1:00</span> Analyze &amp; navigate</button><button type="button" data-time="100"><span class="time">1:40</span> Review &amp; verify</button><button type="button" data-time="140"><span class="time">2:20</span> Connect &amp; coordinate</button><button type="button" data-time="190"><span class="time">3:10</span> Prepare &amp; deliver</button><button type="button" data-time="230"><span class="time">3:50</span> Your workspace</button></div>
   </section>
   <section class="archive" aria-labelledby="archive-title"><h2 id="archive-title">Film archive</h2><p>Earlier walkthroughs are preserved. They document the interface in their original release.</p><div class="archive-grid">
@@ -46,9 +47,32 @@
   <footer><span>Open-source digital forensics · Kogarasu Host</span><a href="../">Back to Kogarasu</a></footer>
 </main>
 <script>
-  const film=document.getElementById('film');const buttons=[...document.querySelectorAll('[data-time]')];
+  const film=document.getElementById('film');
+  const buttons=[...document.querySelectorAll('[data-time]')];
+  const status=document.getElementById('chapter-status');
+  let pending=null,loading=false;
   const select=()=>{const current=buttons.findLast(b=>Number(b.dataset.time)<=film.currentTime)||buttons[0];buttons.forEach(b=>b.setAttribute('aria-current',String(b===current)));};
-  buttons.forEach(b=>b.addEventListener('click',()=>{const seek=()=>{film.currentTime=Number(b.dataset.time);select();film.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});};if(film.readyState)seek();else{film.addEventListener('loadedmetadata',seek,{once:true});film.load();}}));film.addEventListener('timeupdate',select);select();
+  const unavailable=()=>{loading=false;status.textContent='Unable to load or seek the film. Try again or use Download MP4.';};
+  function seek(){
+    if(pending===null)return;
+    try{
+      film.currentTime=pending;
+      pending=null;
+      status.textContent='';
+      select();
+      film.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+    }catch(_){unavailable();}
+  }
+  buttons.forEach(b=>b.addEventListener('click',()=>{
+    pending=Number(b.dataset.time);
+    if(film.readyState){seek();return;}
+    status.textContent='Loading chapter…';
+    if(!loading){loading=true;film.load();}
+  }));
+  film.addEventListener('loadedmetadata',()=>{loading=false;seek();});
+  film.addEventListener('error',unavailable);
+  film.addEventListener('timeupdate',select);
+  select();
 </script>
 </body>
 </html>

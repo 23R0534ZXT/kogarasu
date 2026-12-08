@@ -110,7 +110,6 @@ internal static class Program
     static object WriteConverted(Type type,object reader,IEnumerable data,Type contract,string source,Stream file)
     {
         PropertyDescriptorCollection? columns=null;
-        var listType=contract.GetProperty("DataList")!.PropertyType;
         var typed=contract.GetProperty("DataList")!.GetValue(reader) as ITypedList;
         if(typed!=null)columns=typed.GetItemProperties(null);
         if(columns==null || columns.Count==0)
@@ -121,25 +120,72 @@ internal static class Program
         long count=0;
         using var output=new StreamWriter(file,new UTF8Encoding(true),4096,leaveOpen:true);
         string[]? names=null;string[]? types=null;bool[]? complex=null;
+        // DataList may contain dynamic dictionaries. Discover their combined
+        // schema on all rows before emitting a header; one dictionary is not
+        // a declaration that later rows contain no other fields.
+        List<Dictionary<string,string>>? dynamicRows=null;
+        var dynamicNames=new List<string>();
+        var dynamicTypes=new Dictionary<string,Type?>(StringComparer.Ordinal);
         foreach(var row in data)
         {
             if(row==null)throw new InvalidOperationException("Enregistrement null dans le plugin");
-            var dictionary=row as IDictionary<string,object>;
+            if(row is IDictionary<string,object> dictionary)
+            {
+                if(names!=null)throw new InvalidOperationException("Mixed typed and dictionary plugin rows");
+                dynamicRows ??= new List<Dictionary<string,string>>();
+                // Snapshot each cell now: IEnumerable readers may reuse and
+                // mutate the same dictionary or contained values at each yield.
+                var snapshot=new Dictionary<string,string>(StringComparer.Ordinal);
+                foreach(var field in dictionary)
+                {
+                    if(field.Key=="Tag")continue; // tags are owned by the analysis
+                    snapshot.Add(field.Key,Cell(field.Value));
+                    var observed=field.Value?.GetType();
+                    if(!dynamicTypes.TryGetValue(field.Key,out var previous))
+                    {
+                        dynamicNames.Add(field.Key);dynamicTypes.Add(field.Key,observed);
+                    }
+                    else if(previous==null && observed!=null)dynamicTypes[field.Key]=observed;
+                    else if(previous!=null && observed!=null && previous!=observed)
+                    {
+                        // The protocol has one CLR type per column. Refuse an
+                        // unrepresentable type change rather than lying in metadata.
+                        throw new InvalidOperationException("Incompatible CLR type in dictionary column: "+field.Key);
+                    }
+                }
+                dynamicRows.Add(snapshot);
+                continue;
+            }
+            if(dynamicRows!=null)throw new InvalidOperationException("Mixed typed and dictionary plugin rows");
             if(names==null)
             {
-                if(dictionary!=null) {names=dictionary.Keys.ToArray();types=names.Select(n=>dictionary[n]?.GetType().FullName ?? "System.Object").ToArray();}
-                else {
-                    if(columns==null || columns.Count==0)columns=TypeDescriptor.GetProperties(row);
-                    names=columns.Cast<PropertyDescriptor>().Select(p=>p.Name).ToArray();
-                    types=columns.Cast<PropertyDescriptor>().Select(p=>p.PropertyType.FullName ?? "System.String").ToArray();
-                }
-                complex=names.Select((n,i)=>dictionary!=null ? dictionary[n]==null || ComplexType(dictionary[n]!.GetType()) : ComplexType(columns![n]!.PropertyType)).ToArray();
+                if(columns==null || columns.Count==0)columns=TypeDescriptor.GetProperties(row);
+                names=columns.Cast<PropertyDescriptor>().Select(p=>p.Name).ToArray();
+                types=columns.Cast<PropertyDescriptor>().Select(p=>p.PropertyType.FullName ?? "System.String").ToArray();
+                complex=names.Select(n=>ComplexType(columns[n]!.PropertyType)).ToArray();
                 if(names.Length==0)throw new InvalidOperationException("Schéma du plugin vide");
                 // The native grid owns editable tags. Preserve plugin line IDs as evidence.
                 var visible=names.Select(n=>n=="Line"?"TLE_SourceLine":n).Where(n=>n!="Tag");
                 Record(output,visible);
             }
-            Record(output,names.Where(n=>n!="Tag").Select(n=>Cell(dictionary!=null ? (dictionary.TryGetValue(n,out var field) ? field : null) : columns![n]!.GetValue(row))));count++;
+            Record(output,names.Where(n=>n!="Tag").Select(n=>Cell(columns![n]!.GetValue(row))));count++;
+        }
+        if(dynamicRows!=null)
+        {
+            names=dynamicNames.ToArray();
+            if(names.Length==0)throw new InvalidOperationException("Schéma du plugin vide");
+            var visible=names.Select(n=>n=="Line"?"TLE_SourceLine":n).ToArray();
+            if(visible.Any(string.IsNullOrWhiteSpace) ||
+                visible.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=visible.Length)
+                throw new InvalidOperationException("Ambiguous dictionary column names");
+            types=names.Select(n=>(dynamicTypes[n] ?? typeof(object)).FullName ?? "System.Object").ToArray();
+            complex=names.Select(n=>dynamicTypes[n]==null || ComplexType(dynamicTypes[n]!)).ToArray();
+            Record(output,visible);
+            foreach(var dictionary in dynamicRows)
+            {
+                Record(output,names.Select(n=>dictionary.TryGetValue(n,out var value) ? value : ""));
+                count++;
+            }
         }
         if(names==null)
         {
@@ -203,7 +249,13 @@ internal static class Program
                 if(Rows==null)throw new InvalidOperationException("Lecteur CLR non chargé");
                 var row=value.GetProperty("row").GetInt64();
                 if(row<1 || row>Rows.Count)throw new InvalidOperationException("Enregistrement CLR absent");
-                return Member(Rows[(int)row-1],value.GetProperty("column").GetString()!);
+                var sourceRow=Rows[(int)row-1];
+                var column=value.GetProperty("column").GetString()!;
+                // A missing dictionary field is the same null represented by a
+                // blank CSV cell in the union schema, not a failed CLR lookup.
+                if(sourceRow is IDictionary<string,object> dictionary)
+                    return dictionary.TryGetValue(column,out var field) ? field : null;
+                return Member(sourceRow,column);
             }
             if(tag.GetString()=="clr_single") {
                 var target=Resolve(value.GetProperty("parent"),used,depth+1);
@@ -316,7 +368,13 @@ internal static class Program
                     var readerAssembly=Load(path);VerifyFile(readerAssembly.Location,root.GetProperty("sha256").GetString()!);
                     var (reader,data,contract)=ReadObjects(readerAssembly,root.GetProperty("type").GetString()!,source);
                     VerifyFile(path,root.GetProperty("sha256").GetString()!);VerifyFile(source,root.GetProperty("source_sha256").GetString()!);
-                    var rows=data as IList ?? data.Cast<object>().ToList();
+                    // Snapshot dynamic dictionaries when materializing an iterator.
+                    // A reader mutating nested objects may still be unable to reproduce
+                    // its projection; the converted hash below refuses that attachment.
+                    var rows=data as IList ?? data.Cast<object>().Select(row=>
+                        row is IDictionary<string,object> dictionary
+                            ? (object)new Dictionary<string,object>(dictionary,StringComparer.Ordinal)
+                            : row).ToList();
                     if(rows.Count!=root.GetProperty("rows").GetInt64())throw new InvalidOperationException("Comptage du lecteur CLR différent de l’import");
                     if(root.TryGetProperty("converted_sha256",out var expectedProjection) && expectedProjection.ValueKind==JsonValueKind.String) {
                         using var hash=SHA256.Create();

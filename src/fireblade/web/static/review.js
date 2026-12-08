@@ -74,9 +74,10 @@ async function showCaseBookmarks(offset = 0) {
           if (!current()) return;
           closeModals();
           if (found.reopened || state.openCase.analyses.find(item => item.index === found.analysis)?.recorded_path !== found.recorded_path) {
-            if (!await openCase(caseId, found.analysis)) return;
+            if (!await openCase(caseId, found.recorded_path)) return;
           }
-          await openGridRecord(found.analysis, found.row, "Case bookmarks");
+          await openGridRecord(found.analysis, found.row, "Case bookmarks",
+            verifiedSource(caseId, found.analysis, found.row, found.recorded_path, {record: entry.record, line: entry.line}));
         } catch (error) {
           if (current()) status.textContent = error.message;
         } finally { open.disabled = note.disabled = false; }
@@ -508,6 +509,7 @@ async function selectReviewAnalysis(index, filter = null) {
 let reviewSearchRevision = 0;
 
 function openReviewSearch(scope, text = $("search").value) {
+  reviewSearchRevision++;
   $("global-scope").value = scope;
   $("global-text").value = text;
   $("search-modal").classList.add("show");
@@ -525,23 +527,27 @@ function renderReviewSearch(payload, scope) {
   const cases = payload.cases || [payload];
   const count = cases.reduce((sum, item) => sum + item.analyses.filter(analysis => analysis.count).length, 0);
   const skipped = payload.skipped || [];
+  const unavailable = cases.flatMap(item => item.unavailable || []);
   $("global-summary").textContent = `${payload.total} hit(s) in ${count} analysis(es)`
     + (scope === "library" ? ` · ${cases.length} matching case(s) of ${payload.searched}` : "")
-    + (skipped.length ? ` · ${skipped.length} unreadable case(s)` : "");
+    + (skipped.length ? ` · ${skipped.length} unreadable case(s)` : "")
+    + (unavailable.length ? ` · ${unavailable.length} unavailable analysis(es)` : "");
   const term = payload.text;
   $("global-results").innerHTML = cases.map(item => {
     const analyses = item.analyses.filter(analysis => analysis.count);
     if (!analyses.length) return "";
     const contents = analyses.map(analysis => {
-      const path = `data-review-case="${escapeHtml(item.case)}" data-review-index="${analysis.index}"
+      const path = `data-review-case="${escapeHtml(item.case)}" data-review-index="${analysis.index ?? ""}"
         data-review-path="${escapeHtml(analysis.recorded_path || "")}"`;
-      return `<div class="analysis-hit"><header><b>${escapeHtml(analysis.label)}</b>
-        <button class="btn" ${path} data-review-grid>Open filtered grid</button></header>
+      return `<div class="analysis-hit"><header><b>${escapeHtml(analysis.label)}${analysis.closed ? " · closed" : ""}</b>
+        ${analysis.closed ? '<span class="note">Open a matching row to inspect or reopen its source.</span>'
+          : `<button class="btn" ${path} data-review-grid>Open filtered grid</button>`}</header>
         ${reviewSearchRows(analysis, term, path)}</div>`;
     }).join("");
     return scope === "library" ? `<section><h4>${escapeHtml(item.case_name)}</h4>${contents}</section>` : contents;
-  }).join("") + skipped.map(item => `<p class="note">${escapeHtml(item.case)} · ${escapeHtml(item.error)}</p>`).join("");
-  if (!payload.total && !skipped.length) $("global-results").textContent = "No matching row.";
+  }).join("") + skipped.map(item => `<p class="note">${escapeHtml(item.case)} · ${escapeHtml(item.error)}</p>`).join("")
+    + unavailable.map(item => `<p class="note">${escapeHtml(item.label)} — source unavailable</p>`).join("");
+  if (!payload.total && !skipped.length && !unavailable.length) $("global-results").textContent = "No matching row.";
   $("global-results").dataset.term = term;
 }
 
@@ -566,7 +572,8 @@ async function pageReviewSearch(button, id, index, term) {
   const page = button.closest(".review-search-page");
   const offset = Number(button.dataset.reviewOffset);
   const previous = button.textContent === "Previous";
-  const params = new URLSearchParams({ text: term, index, limit: 8, offset });
+  const params = new URLSearchParams({ text: term, recorded_path: button.dataset.reviewPath, limit: 8, offset });
+  if (index != null) params.set("index", String(index));
   page.querySelectorAll("button[data-review-offset]").forEach(control => {
     control.dataset.wasDisabled = String(control.disabled);
     control.disabled = true;
@@ -578,7 +585,7 @@ async function pageReviewSearch(button, id, index, term) {
     if (button.dataset.reviewPath && result.analyses[0]?.recorded_path !== button.dataset.reviewPath) {
       throw new Error("The original analysis changed. Refresh the search.");
     }
-    const path = `data-review-case="${escapeHtml(id)}" data-review-index="${index}"
+    const path = `data-review-case="${escapeHtml(id)}" data-review-index="${index ?? ""}"
       data-review-path="${escapeHtml(result.analyses[0]?.recorded_path || "")}"`;
     page.outerHTML = reviewSearchRows(result.analyses[0], term, path, offset);
     const buttons = section.querySelectorAll("button[data-review-offset]:not([disabled])");
@@ -1168,7 +1175,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("global-results").addEventListener("click", async event => {
     const button = event.target.closest("[data-review-case]");
     if (!button) return;
-    const index = Number(button.dataset.reviewIndex), id = button.dataset.reviewCase;
+    const index = button.dataset.reviewIndex === "" ? null : Number(button.dataset.reviewIndex), id = button.dataset.reviewCase;
     const term = $("global-results").dataset.term;
     if (button.hasAttribute("data-review-offset")) {
       await pageReviewSearch(button, id, index, term);
@@ -1365,7 +1372,7 @@ document.addEventListener("DOMContentLoaded", () => {
     iocPage(-iocState.offset);
   });
   const tables = {
-    "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique" }],
+    "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique", 7: "Channel" }],
     "imports-rows": [null, { 0: "Status", 1: "File", 2: "Reader", 3: "Reason" }],
     "tracking-rows": [null, { 1: "Interest level", 3: "Information source", 4: "Impacted machine", tags: "Tags", confidence: "Confidence", verdict: "Verdict" }],
     "action-rows": [null, { 1: "Status", 2: "Priority", 3: "Owner" }],

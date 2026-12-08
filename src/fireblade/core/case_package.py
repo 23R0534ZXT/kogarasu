@@ -11,7 +11,7 @@ import stat
 import tempfile
 import zipfile
 from contextlib import nullcontext
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from fireblade.core.analysis_storage import connect_analysis
 from fireblade.core.engine import Case
@@ -117,6 +117,7 @@ def relocate(value, mapping, key=None):
         "context",
         "alert_analysis",
         "source_analysis",
+        "working_path",
         "documents",
         "sources",
         "extracted",
@@ -129,21 +130,76 @@ def relocate(value, mapping, key=None):
     return value
 
 
+def _source_relocations(report, mapping, member_hashes, relocation):
+    """Verified identities of relocated originals, separate from stored event text."""
+    records = {}
+    for entry in report.get("files", []):
+        if isinstance(entry.get("path"), str):
+            digest = entry.get("sha256")
+            recorded = (
+                digest.lower()
+                if isinstance(digest, str) and re.fullmatch(r"[0-9a-fA-F]{64}", digest)
+                else None
+            )
+            records.setdefault(entry["path"], set()).add(recorded)
+    aliases = {}
+    for old, expected in records.items():
+        digest = member_hashes.get(relocation.get(old))
+        if digest and old in mapping and expected == {digest}:
+            aliases[old] = {"path": mapping[old], "sha256": digest}
+    # Carry earlier references through further portable transfers. Only retain an
+    # alias when it still identifies a recorded source, and the newly packed copy
+    # (if present) has the same verified digest.
+    for old, previous in report.get("portable_source_relocation", {}).items():
+        if not isinstance(previous, dict):
+            continue
+        path, digest = previous.get("path"), previous.get("sha256")
+        if not isinstance(path, str) or path not in records or not isinstance(digest, str):
+            continue
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            continue
+        digest = digest.lower()
+        if records[path] != {digest}:
+            continue
+        moved = aliases.get(path)
+        if path in mapping and (not moved or moved["sha256"] != digest):
+            continue
+        candidate = moved or {"path": path, "sha256": digest}
+        if old not in aliases or aliases[old] == candidate:
+            aliases[old] = candidate
+        else:
+            # A historical path also names a new, different recorded source.
+            # Do not guess which one the original alert or context referred to.
+            aliases.pop(old)
+    return aliases
+
+
 def portable_row_relocations(folder):
-    """Map a saved relative row reference to its member in the verified package."""
+    """Map saved relative and absolute row references to verified package members.
+
+    External analyses may share a basename. Only their full recorded paths, or
+    paths relative to the original case directory, identify one analysis.
+    """
     path = folder / "package-provenance.json"
     if not path.is_file():
         return {}
     manifest = json.loads(path.read_text(encoding="utf-8"))
     original_id = manifest["case"]["id"]
-    relocated = {}
+    candidates = {}
     for old, member in manifest["relocation"].items():
-        parts = PurePosixPath(old.replace("\\", "/")).parts
+        member = safe_member(member)
+        normalized = old.replace("\\", "/")
+        parts = PurePosixPath(normalized).parts
+        keys = set()
+        if PurePosixPath(normalized).is_absolute() or PureWindowsPath(old).is_absolute():
+            keys.update((old, normalized))
         if original_id in parts:
             tail = parts[parts.index(original_id) + 1 :]
             if tail:
-                relocated[PurePosixPath(*tail).as_posix()] = safe_member(member)
-    return relocated
+                keys.add(PurePosixPath(*tail).as_posix())
+        for key in keys:
+            candidates.setdefault(key, set()).add(member)
+    return {key: next(iter(values)) for key, values in candidates.items() if len(values) == 1}
 
 
 def rebind_observation_rows(data, relocations, uncertain=()):
@@ -151,7 +207,13 @@ def rebind_observation_rows(data, relocations, uncertain=()):
     for event in data.get("evidence_events", []):
         for ref in event.get("field_sources", {}).values():
             path = ref.get("record")
-            if path in relocations:
+            resolution = ref.get("record_resolution")
+            if resolution == "ambiguous":
+                continue
+            if path in uncertain and resolution != "bound":
+                ref["record_resolution"] = "ambiguous"
+                changed = True
+            elif path in relocations:
                 ref.update(record=relocations[path], record_resolution="bound")
                 changed = True
         origin = event["origin"]
@@ -194,30 +256,93 @@ def rebind_row_references(destination, members):
         for old, moved in prior.items()
         if old not in destinations and moved in destinations
     }
-    changed = rebind_observation_rows(data, destinations | carried, uncertain)
+    resolved = destinations | carried
+    changed = rebind_observation_rows(data, resolved, uncertain)
     for review in reviews:
-        records = [destinations.get(record, record) for record in review["source_records"]]
+        records = [resolved.get(record, record) for record in review["source_records"]]
         if records != review["source_records"]:
             review["source_records"] = records
             changed = True
     for ref in graph_refs:
-        if ref["record"] in destinations:
-            ref["record"] = destinations[ref["record"]]
+        if ref["record"] in resolved:
+            ref["record"] = resolved[ref["record"]]
         else:
             ref["unavailable"] = True
         changed = True
     if marks:
         rebound = {}
         for record, entries in marks.items():
-            rebound.setdefault(destinations.get(record, record), {}).update(entries)
+            rebound.setdefault(resolved.get(record, record), {}).update(entries)
         data["row_marks"] = rebound
     if clocks:
         data["timeline_clocks"] = {
-            destinations.get(path, members.get(path, path)): choice
-            for path, choice in clocks.items()
+            resolved.get(path, members.get(path, path)): choice for path, choice in clocks.items()
         }
     if changed or marks or clocks:
         workspace.save(destination, data)
+
+
+def _assistant_scope_folder(folder):
+    """Find the single active assistant scope index, including portable case extras."""
+    roots = []
+    folder = Path(folder)
+    while True:
+        assistant = folder / "assistant"
+        if (assistant / "scopes.json").is_file():
+            if assistant.is_symlink() or (assistant / "scopes.json").is_symlink():
+                raise ValueError("The assistant scope index cannot be a symbolic link")
+            roots.append(assistant)
+        extra = folder / "case-extra"
+        if not extra.is_dir() or extra.is_symlink():
+            break
+        folder = extra
+    if len(roots) > 1:
+        raise ValueError("Several assistant scope indexes are present; preserve them separately")
+    return roots[0] if roots else None
+
+
+def _read_assistant_scopes(path):
+    if path.stat().st_size > MAX_MANIFEST:
+        raise ValueError("Assistant scope metadata exceeds its memory budget")
+    scopes = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(scopes, dict):
+        raise ValueError("Invalid assistant scope index")
+    for old, entry in scopes.items():
+        if (
+            not isinstance(old, str)
+            or not isinstance(entry, dict)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", str(entry.get("source_sha256", "")))
+            or not re.fullmatch(r"[0-9a-f]{64}", str(entry.get("key", "")))
+        ):
+            raise ValueError("Invalid assistant scope identity")
+    return scopes
+
+
+def _rebind_assistant_scopes(destination, mapping, original_infos):
+    assistant = _assistant_scope_folder(destination)
+    if assistant is None:
+        return
+    path = assistant / "scopes.json"
+    scopes = _read_assistant_scopes(path)
+    resolved = {}
+    for old, entry in scopes.items():
+        new = mapping.get(old)
+        info = original_infos.get(new, {})
+        # Apply only a verified analysis relocation and matching evidence hash.
+        # A stale or untransported scope remains attributed to its old identity;
+        # never guess from a basename or copy its history to another analysis.
+        target = new if info.get("sha256") == entry["source_sha256"] else old
+        resolved.setdefault(target, []).append((old, entry))
+    rebound = {}
+    for target, entries in resolved.items():
+        if len(entries) == 1:
+            rebound[target] = entries[0][1]
+        else:
+            for old, entry in entries:
+                rebound[old] = entry
+    from fireblade.core.layout import write_json
+
+    write_json(path, rebound, max_bytes=MAX_MANIFEST)
 
 
 def export_package(
@@ -234,6 +359,7 @@ def export_package(
     include_extra_files=False,
     closed_documents=(),
     include_unregistered_evidence=False,
+    required_sources=None,
     max_bytes=None,
 ):
     documents = list(documents)
@@ -265,6 +391,7 @@ def export_package(
         raise ValueError("Enregistrez l’archive hors du dossier des chasses IOC")
     mapping, files, missing = {}, [], []
     upload_directories, upload_parents, upload_hashes = {}, set(), {}
+    companion_hashes = {}
     temporary = None
     total_bytes = 0
 
@@ -398,6 +525,53 @@ def export_package(
                         )
                 else:
                     missing.append(str(source))
+                source_key = str(source.resolve())
+                for value, expected in (document.source_info.get("companions") or {}).items():
+                    companion = Path(value)
+                    resolved = str(companion.resolve())
+                    if expected and companion_hashes.setdefault(resolved, expected) != expected:
+                        raise ValueError("Conflicting fingerprints for a source companion")
+                    if include_sources and companion.is_file():
+                        # Adjacent raw inputs retain their relationship on the
+                        # receiver, including an external SQLite/WAL or hive pair.
+                        parent_member = PurePosixPath(
+                            mapping.get(source_key, source_member(number, source))
+                        ).parent
+                        member = _upload_member(companion, case_folder) or safe_member(
+                            (parent_member / companion.name).as_posix()
+                        )
+                        if resolved not in mapping:
+                            add(archive, companion, member, expected)
+                        elif (
+                            companion.parent == source.parent
+                            and PurePosixPath(mapping[resolved]).parent != parent_member
+                        ):
+                            raise ValueError(
+                                "A source companion has an ambiguous portable location"
+                            )
+                    else:
+                        missing.append(value)
+                working_path = document.source_info.get("working_path")
+                if isinstance(working_path, str) and working_path:
+                    working = Path(working_path)
+                    if (
+                        include_sources
+                        and working.is_file()
+                        and str(working.resolve()) not in mapping
+                    ):
+                        # A collection's own outputs are packed below under its
+                        # registered root; standalone parser outputs need a copy.
+                        if not any(
+                            working.resolve().is_relative_to(Path(entry["path"]).resolve())
+                            for entry in data["collections"]
+                        ):
+                            add(
+                                archive,
+                                working,
+                                _upload_member(working, case_folder)
+                                or "working/" + f"{number:04}/" + working.name,
+                            )
+                    missing.append(working_path)
             collections = []
             for number, entry in enumerate(data["collections"]):
                 folder = Path(entry["path"]).resolve()
@@ -510,6 +684,18 @@ def export_package(
                 workspace = path_of(folder)
                 if workspace.is_file():
                     add(archive, workspace, f"case-extra/{FILENAME}")
+                assistant = _assistant_scope_folder(folder)
+                if assistant:
+                    _read_assistant_scopes(assistant / "scopes.json")
+                    for item in assistant.rglob("*"):
+                        if item.is_symlink():
+                            raise ValueError("Link in assistant history: " + str(item))
+                        if item.is_file():
+                            add(
+                                archive,
+                                item,
+                                "case-extra/assistant/" + item.relative_to(assistant).as_posix(),
+                            )
                 # Everything already packed above must not be packed twice: an open
                 # analysis database cannot be read a second time on Windows, and a copy
                 # under case-extra would shadow the real one after an import.
@@ -555,12 +741,22 @@ def export_package(
                     if str(resolved) not in mapping:
                         add(archive, extra, "case-extra/" + relative.as_posix())
             by_member = {item["path"]: item for item in files}
+            for source, expected in (required_sources or {}).items():
+                member = mapping.get(str(Path(source).resolve()))
+                if member not in by_member:
+                    raise ValueError("Source locale non incluse dans l’archive : " + str(source))
+                if expected and by_member[member]["sha256"] != expected:
+                    raise ValueError("Empreinte source locale différente : " + str(source))
             for path, member in upload_directories.items():
                 if path in upload_parents:
                     mapping[str(path)] = member
             for path, expected in upload_hashes.items():
                 if by_member[mapping[str(path)]]["sha256"] != expected:
                     raise ValueError("Registered upload fingerprint changed: " + str(path))
+            for path, expected in companion_hashes.items():
+                member = mapping.get(path)
+                if member in by_member and by_member[member]["sha256"] != expected:
+                    raise ValueError("Source companion fingerprint changed: " + path)
             for document in documents:
                 member = mapping.get(str(Path(document.source_info["path"]).resolve()))
                 if (
@@ -588,7 +784,9 @@ def export_package(
                 relocation=mapping,
                 missing_sources=sorted(set(missing)),
             )
-            encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+            encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode(
+                "utf-8", errors="backslashreplace"
+            )
             if len(encoded) > MAX_MANIFEST:
                 raise ValueError("Manifeste limité à 16 Mio")
             archive.writestr("manifest.json", encoded)
@@ -673,6 +871,7 @@ def import_package(library, source, *, max_bytes=None):
             manifest = verify_package(source, staging, max_bytes=max_bytes)
             files = manifest["files"]
             members = {item["path"] for item in files}
+            member_hashes = {item["path"]: item["sha256"] for item in files}
             documents = manifest["documents"]
             if not isinstance(documents, list):
                 raise ValueError("Nombre d’analyses invalide")
@@ -710,7 +909,8 @@ def import_package(library, source, *, max_bytes=None):
             # Rebind each copied database, including inactive collection outputs.
             original_infos = {}
             for path in destination.rglob("*.timeline"):
-                if _upload_evidence(path.relative_to(destination)):
+                relative = path.relative_to(destination)
+                if _upload_evidence(relative) or relative.parts[0] in ("sources", "working"):
                     continue
                 connection = connect_analysis(path)
                 try:
@@ -720,7 +920,7 @@ def import_package(library, source, *, max_bytes=None):
                         ).fetchone()[0]
                     )
                     original_infos[str(path)] = copy.deepcopy(info)
-                    info["path"] = mapping.get(info["path"], info["path"])
+                    info = relocate(info, mapping)
                     connection.execute(
                         "UPDATE metadata SET value=? WHERE key='source'", [json.dumps(info)]
                     )
@@ -763,6 +963,9 @@ def import_package(library, source, *, max_bytes=None):
                             }
                         )
                         rebound["portable_relocation"] = aliases
+                        rebound["portable_source_relocation"] = _source_relocations(
+                            original_report, mapping, member_hashes, manifest["relocation"]
+                        )
                     write_json(path, rebound)
             coverage_state = destination / "coverage-state.json"
             if coverage_state.exists():
@@ -830,6 +1033,7 @@ def import_package(library, source, *, max_bytes=None):
             from fireblade.core.layout import write_json
 
             write_json(destination / "package-provenance.json", manifest)
+            _rebind_assistant_scopes(destination, mapping, original_infos)
             rebind_row_references(destination, manifest["relocation"])
             result = library.save(
                 created["id"],

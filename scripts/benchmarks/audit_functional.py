@@ -1,7 +1,8 @@
 """Additional GUI menu and cross-feature checks, using disposable investigations.
 
-No application fixes are applied. Exit 1 records confirmed destination-protection
-findings; exit 2 indicates an unexpected failure in another probe.
+No application fixes are applied. Exit 1 records confirmed findings;
+exit 2 indicates an unexpected failure or an incomplete required check.
+Menu/context results qualify dispatch, not every business effect.
 """
 
 import argparse
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from fireblade.core.case_package import export_package, import_package
+from fireblade.core.collection import atomic_json
 from fireblade.core.coverage import audit
 from fireblade.core.engine import Case
 from fireblade.core.investigation_report import build_report, write_report
@@ -156,7 +158,7 @@ def menu_checks(app, root):
                     if window.case and window.view != View():
                         window.set_view(View())
                         settle(app, window)
-                    item["status"] = "passed"
+                    item["status"] = "dispatched_without_error"
                 except Exception as error:
                     item.update(status="error", error=repr(error))
                     failures.append(item)
@@ -232,13 +234,22 @@ def protection_checks(app, root):
                             window.export_global_rules(target)
                     settle(app, window)
                     after = target.read_bytes()
+                    try:
+                        decoded = json.loads(after)
+                        valid_json = True
+                    except (ValueError, UnicodeError):
+                        decoded = None
+                        valid_json = False
                     results.append(
                         dict(
                             writer=writer,
                             target=target_kind,
                             preserved=before == after,
                             errors=errors[previous_errors:],
-                            replacement_format=json.loads(after).get("format"),
+                            replacement_format=decoded.get("format")
+                            if isinstance(decoded, dict)
+                            else None,
+                            replacement_valid_json=valid_json,
                         )
                     )
                 finally:
@@ -390,6 +401,7 @@ def source_protection(app, root, source_archive=None):
                     window.export_hayabusa_source()
                 overwritten = source.read_bytes() != before
                 hayabusa = dict(
+                    status="checked",
                     source_overwritten=overwritten,
                     source_became_zip=zipfile.is_zipfile(source),
                     errors=errors[:],
@@ -636,6 +648,7 @@ def contextual_actions(app, root):
                 assert menu is not None
                 for path, action in list(leaves(menu, [family])):
                     if not action.isEnabled():
+                        results.append(dict(path=path, status="disabled_in_current_context"))
                         continue
                     prior_errors = len(errors)
                     action.trigger()
@@ -647,7 +660,9 @@ def contextual_actions(app, root):
                     results.append(
                         dict(
                             path=path,
-                            status="expected_non_path_diagnostic" if actual_errors else "passed",
+                            status="expected_non_path_diagnostic"
+                            if actual_errors
+                            else "dispatched_without_error",
                         )
                     )
                     window.set_view(View())
@@ -671,7 +686,22 @@ def contextual_actions(app, root):
         app.processEvents()
 
 
+def probe_status(name, details):
+    if details.get("finding"):
+        return "finding"
+    if (
+        name == "source_protection"
+        and details.get("hayabusa_source_export", {}).get("status") != "checked"
+    ):
+        return "partial"
+    if name in ("menus", "context"):
+        return "dispatch_checked"
+    return "passed"
+
+
 def main():
+    if not __debug__:
+        raise RuntimeError("Qualification requires Python assertions to be enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument(
@@ -702,20 +732,16 @@ def main():
         started = time.monotonic()
         try:
             details = function(app, root)
-            item = dict(
-                name=name, status="finding" if details.get("finding") else "passed", details=details
-            )
+            item = dict(name=name, status=probe_status(name, details), details=details)
         except Exception as error:
             item = dict(
                 name=name, status="error", error=repr(error), traceback=traceback.format_exc()
             )
         item["seconds"] = round(time.monotonic() - started, 3)
         report["checks"].append(item)
-        (args.directory / "results.json").write_text(
-            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        atomic_json(args.directory / "results.json", report)
         print(json.dumps(item, ensure_ascii=False), flush=True)
-    if any(item["status"] == "error" for item in report["checks"]):
+    if any(item["status"] in ("error", "partial") for item in report["checks"]):
         raise SystemExit(2)
     if any(item["status"] == "finding" for item in report["checks"]):
         raise SystemExit(1)

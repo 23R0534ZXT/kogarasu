@@ -128,3 +128,180 @@ def test_a_difference_is_reported_and_a_pinned_failure_fails_the_run():
         host_recette.verdict(only_info, strict=False) == 0
         and host_recette.verdict(only_info, strict=True) == 1
     )
+
+
+def test_an_empty_pack_cannot_qualify_from_the_dialog_alone(tmp_path, service):
+    pack = tmp_path / "empty-pack"
+    pack.mkdir()
+    result = host_recette.run(
+        host_recette.argparse.Namespace(
+            pack=str(pack), url=service, server_pack=str(pack), image=""
+        )
+    )
+    assert host_recette.verdict(result, strict=False) == 1
+    assert host_recette.verdict(result, strict=True) == 1
+
+
+def test_missing_scenario_declared_in_the_pack_is_a_failure(tmp_path, service):
+    pack = tmp_path / "incomplete-pack"
+    pack.mkdir()
+    (pack / "RESULTATS-ATTENDUS.json").write_text('{"volume_rows": 2}', encoding="utf-8")
+    result = host_recette.run(
+        host_recette.argparse.Namespace(
+            pack=str(pack), url=service, server_pack=str(pack), image=""
+        )
+    )
+    assert host_recette.verdict(result, strict=False) == 1
+    assert any(
+        scenario["scenario"] == "volume" and any(c["verdict"] == "fail" for c in scenario["checks"])
+        for scenario in result["scenarios"]
+    )
+
+
+def test_partial_expected_scenario_is_refused_before_running_it(tmp_path, monkeypatch):
+    pack = tmp_path / "partial-manifest"
+    pack.mkdir()
+    (pack / "RESULTATS-ATTENDUS.json").write_text('{"evtx_events": 8}')
+    monkeypatch.setattr(
+        host_recette,
+        "wait_for",
+        lambda *_: pytest.fail("incomplete manifest must not start qualification"),
+    )
+    result = host_recette.run(
+        host_recette.argparse.Namespace(
+            pack=str(pack), url="http://127.0.0.1:1", server_pack=str(pack), image=""
+        )
+    )
+    assert host_recette.verdict(result, strict=False) == 1
+    assert "hayabusa_minimum_alerts" in json.dumps(result["scenarios"])
+
+
+def test_attention_receipt_with_failed_parser_is_not_a_success():
+    observed = {
+        "files": [
+            {
+                "name": "notes.csv",
+                "status": "attention",
+                "runs": [{"status": "error", "error": "Could not decode text"}],
+            }
+        ],
+        "analyses": [],
+    }
+    checks = {c.name: c for c in host_recette.base_checks(observed, 1, {"status": "complete"})}
+    assert checks["no-file-in-error"].verdict == host_recette.FAIL
+    assert checks["no-file-in-error"].actual == 1
+
+
+def test_completed_job_with_failed_file_count_is_not_a_success():
+    # The summary route need not include the individual reader runs. The job
+    # result reports the independently recorded count of failed sources.
+    observed = {
+        "files": [{"name": "notes.csv", "status": "attention", "reason": "Read failed"}],
+        "analyses": [],
+    }
+    checks = host_recette.base_checks(
+        observed,
+        1,
+        {"status": "complete", "result": {"failed_files": 1, "incomplete_members": 1}},
+    )
+    assert any(c.name == "no-file-in-error" and c.verdict == "fail" for c in checks)
+    assert any(c.name == "no-incomplete-archive-members" and c.verdict == "fail" for c in checks)
+
+
+@pytest.mark.parametrize("status", ["done", "failed", "cancelled", "complete"])
+def test_detection_requires_the_task_terminal_state_and_reads_its_graph(monkeypatch, status):
+    calls = []
+
+    def request(_base, method, path, **_kwargs):
+        calls.append((method, path))
+        if path.endswith("/tasks"):
+            return {"job": "fixture"}
+        if path == "/api/tasks/fixture":
+            return {"status": status, "result": {"total": 2}}
+        if path.endswith("/graph"):
+            return {"nodes": [{"id": "observation"}]}
+        if path.endswith("/graph?navigator=true"):
+            return {"layer": {"techniques": [{"techniqueID": "T1000"}]}}
+        pytest.fail(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(host_recette, "request", request)
+    detection = host_recette.run_detection("http://fixture", "case")
+    checks = {
+        check.name: check
+        for check in host_recette.check_evtx(
+            {"hayabusa_minimum_alerts": 2},
+            {"analyses": [], "detection": detection},
+        )
+    }
+    if status == "done":
+        assert all(c.verdict == host_recette.PASS for c in checks.values())
+        assert ("GET", "/api/cases/case/graph") in calls
+        assert ("GET", "/api/cases/case/graph?navigator=true") in calls
+    else:
+        assert checks["hayabusa-completes"].verdict == host_recette.FAIL
+        assert not any("/graph" in path for _, path in calls)
+
+
+def _dirty_hive_receipt():
+    return {
+        "files": [
+            {
+                "name": "UsrClass.dat",
+                "sha256": "dc43388d50ecfadd85053e2345f62324c2b0b2901a6945d480a2899f0e8c5185",
+                "status": "attention",
+                "runs": [
+                    {
+                        "tool": "RECmd",
+                        "status": "error",
+                        "error": "Engine exited with code 1: 1 hive(s) could not be processed",
+                        "output_count": 0,
+                    },
+                    {
+                        "tool": "Shellbags",
+                        "status": "complete_with_warnings",
+                        "warnings": [
+                            "[WRN] Dirty hive or invalid checksum: Shellbags reflect the readable base; "
+                            "transaction recovery was unavailable or incomplete."
+                        ],
+                        "output_count": 1,
+                    },
+                ],
+            }
+        ],
+        "analyses": [{"label": "Shellbags", "parser": "", "rows": 523}],
+        "failed_files": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "known",
+        "unrelated",
+        "wrong_hash",
+        "wrong_error",
+        "unexpected_reader",
+        "wrong_rows",
+        "extra_failure",
+    ],
+)
+def test_only_the_pinned_dirty_hive_refusal_is_a_reported_known_limit(change):
+    observed = _dirty_hive_receipt()
+    job = {"status": "complete", "result": {"failed_files": 1, "incomplete_members": 0}}
+    file = observed["files"][0]
+    if change == "wrong_hash":
+        file["sha256"] = "0" * 64
+    elif change == "wrong_error":
+        file["runs"][0]["error"] = "Reader not installed"
+    elif change == "unexpected_reader":
+        file["runs"][1]["status"] = "error"
+    elif change == "wrong_rows":
+        observed["analyses"][0]["rows"] = 522
+    elif change == "extra_failure":
+        job["result"]["failed_files"] = 2
+    checks = host_recette.base_checks(observed, 1, job, pinned_dirty_hive=change != "unrelated")
+    failure_check = next(c for c in checks if c.name == "no-file-in-error")
+    assert failure_check.actual == job["result"]["failed_files"]
+    assert failure_check.verdict == (host_recette.LIMIT if change == "known" else host_recette.FAIL)
+    result = {"scenarios": [{"checks": [vars(c) for c in checks]}]}
+    assert host_recette.verdict(result, strict=True) == (0 if change == "known" else 1)

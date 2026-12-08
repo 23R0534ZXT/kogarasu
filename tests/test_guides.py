@@ -1,6 +1,7 @@
 """The built-in guides exist in English, and the interface opens them in English."""
 
 import os
+import re
 
 import pytest
 
@@ -48,3 +49,22 @@ def test_an_english_guide_keeps_the_french_structure():
 
         assert count(english) == count(french), f"{name}: headings differ"
         assert not os.path.splitext(english)[0].endswith("-en-en")
+
+
+def test_english_guide_fragment_links_match_actual_headings():
+    def anchors(path):
+        return {
+            re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
+            for heading in re.findall(r"^#{1,6}\s+(.+)$", path.read_text(encoding="utf-8"), re.M)
+        }
+
+    for name in GUIDES:
+        path = resource_path(f"docs/guides/{name}-en.md")
+        for file, fragment in re.findall(
+            r"\]\(([^\s()#]*?\.md)?#([^\s()]+)\)", path.read_text(encoding="utf-8")
+        ):
+            if "://" in file:
+                continue
+            target = path.parent / file if file else path
+            assert target.is_file(), f"{name}: {file}"
+            assert fragment in anchors(target), f"{name}: {file}#{fragment}"

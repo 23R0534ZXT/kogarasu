@@ -592,7 +592,10 @@ def validate(data):
             raise ValueError("Invalid destruction file list")
         _tags(entry.get("tags"))
 
-    if len(json.dumps(data, ensure_ascii=False).encode("utf-8")) > MAX_BYTES:
+    if (
+        len(json.dumps(data, ensure_ascii=False).encode("utf-8", errors="backslashreplace"))
+        > MAX_BYTES
+    ):
         raise ValueError("The case workspace is limited to 8 MiB")
 
 
@@ -603,21 +606,30 @@ def _key(entry):
     return value
 
 
+def _mutation_lock(folder):
+    return _MUTATION_LOCKS[hash(path_of(folder).resolve()) % len(_MUTATION_LOCKS)]
+
+
 def save(folder, data, expected_revision=None):
     """Validate, bump and atomically replace the workspace file."""
-    data = json.loads(json.dumps(data))  # snapshot: callers keep their own copy
-    if expected_revision is not None and data.get("revision") != expected_revision:
-        raise ValueError("This case was changed elsewhere. Reopen it before saving.")
-    data["revision"] = identifier()
-    data["updated"] = stamp()
-    validate(data)
-    write_json(path_of(folder), data, max_bytes=MAX_BYTES)
-    return data
+    with _mutation_lock(folder):
+        data = json.loads(json.dumps(data))  # snapshot: callers keep their own copy
+        if expected_revision is not None and (
+            data.get("revision") != expected_revision
+            or path_of(folder).exists()
+            and load(folder)["revision"] != expected_revision
+        ):
+            raise ValueError("This case was changed elsewhere. Reopen it before saving.")
+        data["revision"] = identifier()
+        data["updated"] = stamp()
+        validate(data)
+        write_json(path_of(folder), data, max_bytes=MAX_BYTES)
+        return data
 
 
 def mutate(folder, change, expected_revision=None):
     """Read, apply ``change(data)``, validate and save in one step."""
-    with _MUTATION_LOCKS[hash(Path(folder).resolve()) % len(_MUTATION_LOCKS)]:
+    with _mutation_lock(folder):
         data = load(folder)
         if (
             expected_revision is not None
@@ -825,7 +837,7 @@ def add_ioc(folder, value, kind=None, label="", *, observation=None, **fields):
     return entry
 
 
-def add_iocs(folder, values, source="", case=""):
+def add_iocs(folder, values, source="", case="", *, label="", status="new", tags=None):
     """Track many indicators in one write.
 
     The interactive path saves after every indicator; a list of 50 000 would rewrite the
@@ -835,11 +847,14 @@ def add_iocs(folder, values, source="", case=""):
     """
     from fireblade.core.ioc_hunt import indicator
 
+    _text(label, "Indicator label", 2000, allow_empty=True)
+    _choice(status, "Indicator status", IOC_STATUSES)
+    tags = _tags(tags)
     entries, skipped = [], 0
-    seen = {(item["kind"], item["value"]) for item in load(folder)["iocs"]}
+    seen = set()
     for value in values:
         try:
-            parsed = indicator(value)
+            parsed = indicator(value, label=label)
         except (ValueError, UnicodeError):
             skipped += 1
             continue
@@ -856,22 +871,24 @@ def add_iocs(folder, values, source="", case=""):
                 raw=parsed.raw,
                 label=parsed.label,
                 source=source[:200],
-                status="new",
-                tags=[],
+                status=status,
+                tags=tags,
                 machine="",
                 case=case,
                 added=stamp(),
             )
         )
-    if entries:
-
-        def change(data):
-            if len(data["iocs"]) + len(entries) > LIMITS["iocs"]:
+    with _mutation_lock(folder):
+        data = load(folder)
+        existing = {(item["kind"], item["value"]) for item in data["iocs"]}
+        additions = [item for item in entries if (item["kind"], item["value"]) not in existing]
+        skipped += len(entries) - len(additions)
+        if additions:
+            if len(data["iocs"]) + len(additions) > LIMITS["iocs"]:
                 raise ValueError(f"At most {LIMITS['iocs']} indicators per case")
-            data["iocs"].extend(entries)
-
-        mutate(folder, change)
-    return dict(added=len(entries), skipped=skipped)
+            data["iocs"].extend(additions)
+            save(folder, data)
+    return dict(added=len(additions), skipped=skipped)
 
 
 def remove_ioc(folder, ioc_id):

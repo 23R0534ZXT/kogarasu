@@ -18,6 +18,8 @@ from fireblade.ui.dialogs import ImportDialog
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("Qualification requires Python assertions to be enabled")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--no-animation", action="store_true")
@@ -66,7 +68,8 @@ def main():
         report.update(
             status="passed", case_gate=True, deferred_import=True, rows=2, source_unchanged=True
         )
-        window.grab().save(str(args.directory / "startup.png"))
+        if not window.grab().save(str(args.directory / "startup.png")):
+            raise RuntimeError("Could not save the startup screenshot")
         assert window.close()
         return 0
 

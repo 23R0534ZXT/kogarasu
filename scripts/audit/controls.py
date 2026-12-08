@@ -15,8 +15,6 @@ coverage instead (``scripts/audit/js_coverage.py``).
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import json
 import os
 import socket
 import sys
@@ -24,6 +22,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+from scripts.audit import js_coverage
+from scripts.audit.control_tracking import TRACK
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,20 +51,20 @@ AREA = r"""
     return "page";
   };
   const seen = new Map();
+  const collisions = [];
   for (const el of document.querySelectorAll(selector)) {
     const k = key(el);
-    if (k && !seen.has(k)) seen.set(k, area(el));
+    if (!k) continue;
+    if (seen.has(k)) collisions.push(k);
+    else seen.set(k, area(el));
   }
-  return [...seen.entries()];
+  return {entries: [...seen.entries()], collisions};
 }
 """
 
 
 def _tracking_script() -> str:
-    spec = importlib.util.spec_from_file_location("fb_web_conftest", ROOT / "tests/web/conftest.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.TRACK
+    return TRACK
 
 
 def _free_port() -> int:
@@ -80,30 +81,43 @@ def inventory() -> dict[str, str]:
     from fireblade.core.investigations import InvestigationLibrary
     from fireblade.web.server import create_app
 
-    root = Path(tempfile.mkdtemp(prefix="fb-controls-"))
-    InvestigationLibrary(root).create("Inventory", "", "windows")
-    port = _free_port()
-    server = uvicorn.Server(
-        uvicorn.Config(create_app(root), host="127.0.0.1", port=port, log_level="warning")
-    )
-    threading.Thread(target=server.run, daemon=True).start()
-    while not server.started:
-        time.sleep(0.05)
-    found: dict[str, str] = {}
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            executable_path=os.environ.get("FIREBLADE_CHROMIUM") or None
+    with tempfile.TemporaryDirectory(prefix="fb-controls-") as directory:
+        root = Path(directory)
+        InvestigationLibrary(root).create("Inventory", "", "windows")
+        port = _free_port()
+        server = uvicorn.Server(
+            uvicorn.Config(create_app(root), host="127.0.0.1", port=port, log_level="warning")
         )
-        page = browser.new_page(viewport={"width": 1500, "height": 900})
-        page.add_init_script(_tracking_script())
-        page.goto(f"http://127.0.0.1:{port}/")
-        page.wait_for_selector("#menubar")
-        page.wait_for_timeout(800)
-        for key, area in page.evaluate(AREA, SELECTOR):
-            found.setdefault(key, area)
-        browser.close()
-    server.should_exit = True
-    return found
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 30
+            while not server.started:
+                if not thread.is_alive() or time.monotonic() >= deadline:
+                    raise RuntimeError("Control inventory server did not start")
+                time.sleep(0.05)
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(
+                    executable_path=os.environ.get("FIREBLADE_CHROMIUM") or None
+                )
+                try:
+                    page = browser.new_page(viewport={"width": 1500, "height": 900})
+                    page.add_init_script(_tracking_script())
+                    page.goto(f"http://127.0.0.1:{port}/")
+                    page.wait_for_selector("#menubar", state="attached")
+                    measured = page.evaluate(AREA, SELECTOR)
+                    if measured["collisions"]:
+                        raise RuntimeError(
+                            "Duplicate control identities: " + ", ".join(measured["collisions"])
+                        )
+                    return dict(measured["entries"])
+                finally:
+                    browser.close()
+        finally:
+            server.should_exit = True
+            thread.join(timeout=30)
+            if thread.is_alive():
+                raise RuntimeError("Control inventory server did not stop")
 
 
 def main(argv=None) -> int:
@@ -111,12 +125,17 @@ def main(argv=None) -> int:
     parser.add_argument("folder", help="the FIREBLADE_JS_COVERAGE folder")
     args = parser.parse_args(argv)
     sys.path.insert(0, str(ROOT / "src"))
-    touched: set[str] = set()
-    for path in sorted(Path(args.folder).glob("*.json")):
-        document = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(document, dict):
-            touched.update(document.get("touched", []))
+    touched = js_coverage.touched(Path(args.folder))
+    print(
+        f"{js_coverage.touched.valid} current capture(s); {js_coverage.touched.stale} stale or unverifiable"
+    )
+    if not js_coverage.touched.valid:
+        print("No control coverage for this checkout")
+        return 2
     everything = inventory()
+    if not everything:
+        print("No controls found in the page")
+        return 2
     missing = {key: area for key, area in everything.items() if key not in touched}
     print(f"{len(everything) - len(missing)}/{len(everything)} controls of the page were touched")
     by_area: dict[str, list[str]] = {}

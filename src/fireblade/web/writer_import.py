@@ -240,6 +240,7 @@ class _Body:
             chain.append(label)
             label = self.styles[label].get(STYLE + "parent-style-name", "")
         css = {}
+        break_before = break_after = False
         if label in ("Strong_20_Emphasis", "Strong Emphasis"):
             css["font-weight"] = "bold"
         if label == "Emphasis":
@@ -248,6 +249,12 @@ class _Body:
             for props in self.styles[key]:
                 if props.tag not in (STYLE + "text-properties", STYLE + "paragraph-properties"):
                     continue
+                if props.tag == STYLE + "paragraph-properties":
+                    before, after = props.get(FO + "break-before"), props.get(FO + "break-after")
+                    if before is not None:
+                        break_before = before == "page"
+                    if after is not None:
+                        break_after = after == "page"
                 for attr in (
                     "font-weight",
                     "font-style",
@@ -269,8 +276,8 @@ class _Body:
                 if decor:
                     css["text-decoration"] = " ".join(decor)
         value = "; ".join(key + ": " + val for key, val in css.items())
-        self.cache[name] = (value, label)
-        return value, label
+        self.cache[name] = (value, label, break_before, break_after)
+        return self.cache[name]
 
     def children(self, item, *, depth=0, list_style="", header=False, inline=False):
         if item.text and (inline or item.text.strip()):
@@ -287,6 +294,7 @@ class _Body:
         tag = item.tag
         attrs = ""
         repeats = 1
+        break_before = break_after = False
         if tag in (
             TEXT + "sequence-decls",
             TEXT + "bookmark",
@@ -303,13 +311,17 @@ class _Body:
             spaces = " " * _number(item, TEXT + "c", 2048) if tag == TEXT + "s" else "\t"
             self.emit('<span style="white-space: pre-wrap">' + spaces + "</span>")
             return
-        if tag in (TEXT + "line-break", TEXT + "soft-page-break"):
-            self.emit(
-                "<br>" if inline or tag == TEXT + "line-break" else '<div class="page-break"></div>'
-            )
+        if tag == TEXT + "soft-page-break":
+            # This is a layout hint from the previous renderer, not an
+            # authored break. Explicit page properties below carry intent.
+            return
+        if tag == TEXT + "line-break":
+            self.emit("<br>")
             return
         if tag in (TEXT + "p", TEXT + "h", TEXT + "span"):
-            css, parent = self.css(item.get(TEXT + "style-name", ""))
+            css, parent, before, after = self.css(item.get(TEXT + "style-name", ""))
+            if tag != TEXT + "span":
+                break_before, break_after = before, after
             kind = "p" if tag == TEXT + "p" else "span"
             if tag == TEXT + "h":
                 kind = "h" + str(min(6, _number(item, TEXT + "outline-level", 10)))
@@ -367,9 +379,13 @@ class _Body:
             self.elements += 1
             if self.elements > MAX_NODES:
                 raise ValueError(_LIMIT)
+            if break_before:
+                self.emit('<div class="page-break"></div>')
             self.emit("<" + kind + attrs + ">")
             self.children(item, depth=depth, list_style=list_style, header=header, inline=inline)
             self.emit("</" + kind + ">")
+            if break_after:
+                self.emit('<div class="page-break"></div>')
 
 
 def editable_body(stream, *, allow_link):

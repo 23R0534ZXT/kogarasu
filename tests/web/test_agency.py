@@ -22,6 +22,7 @@ def driver(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_DOCKER_STATE", str(tmp_path / "docker.json"))
     # No daemon to answer /health: the wait is the one part the fake cannot provide.
     monkeypatch.setattr(agency.CaseContainer, "wait_healthy", lambda self, timeout=25.0: None)
+    monkeypatch.setattr(agency.CaseContainer, "busy", lambda self: False)
     return agency.Agency(
         tmp_path / "volumes",
         tmp_path / "certificates",
@@ -145,7 +146,7 @@ def test_the_case_proxy_refuses_to_open_a_volume_containing_a_second_case(driver
 def test_reconcile_removes_a_container_whose_case_is_gone(driver):
     identifier = driver.create("Orphan")["id"]
     driver.open(identifier)
-    driver.volumes.remove(identifier)
+    driver.volumes.folder(identifier).rename(driver.volumes.root / (".orphaned-" + identifier))
     assert driver.container(identifier).exists()
     assert driver.reconcile() == [identifier]
     assert not driver.container(identifier).exists()
@@ -270,7 +271,7 @@ def test_two_drivers_can_open_copies_of_the_same_case_independently(driver, tmp_
     second = other.open(identifier)
     assert first.name != second.name
     assert len(list(driver.managed_containers())) == len(list(other.managed_containers())) == 1
-    other.volumes.remove(identifier)
+    other.volumes.folder(identifier).rename(other.volumes.root / (".orphaned-" + identifier))
     assert driver.reconcile() == []
     assert other.reconcile() == [identifier]
     assert first.running()
@@ -300,7 +301,7 @@ def test_a_legacy_short_name_is_adopted_only_with_its_own_bind_mount(driver, tmp
     assert other.reconcile() == []
     assert other.open(identifier).name != legacy_name
     assert driver.open(identifier).name == legacy_name
-    driver.volumes.remove(identifier)
+    driver.volumes.folder(identifier).rename(driver.volumes.root / (".orphaned-" + identifier))
     assert driver.reconcile() == [identifier]
     assert other.container(identifier).running()
 

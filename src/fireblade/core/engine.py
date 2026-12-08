@@ -405,7 +405,16 @@ class Case:
                     relation = None
                     # Declared before the read: the memory fallback below runs even
                     # when the reader itself failed, before any provenance is built.
-                    extras, extra_names = [], []
+                    provenance_columns = [
+                        (name, str(provenance[key]))
+                        for key, name in (
+                            ("artifact", "Fireblade_ArtifactSource"),
+                            ("parser", "Fireblade_Parser"),
+                        )
+                        if provenance and provenance.get(key)
+                    ]
+                    extra_names = [name for name, _value in provenance_columns]
+                    extras = []
                     try:
                         relation = self.db.read_csv(str(input_path), **options)
                         headers = relation.columns
@@ -422,20 +431,10 @@ class Case:
                         # the file is read once and never copied.
                         # The events table is addressed by position (c0..cN) and checked
                         # as such, so provenance joins it as two more positions.
-                        if provenance:
-                            for index, (key, column) in enumerate(
-                                (
-                                    ("artifact", "Fireblade_ArtifactSource"),
-                                    ("parser", "Fireblade_Parser"),
-                                )
-                            ):
-                                value = provenance.get(key)
-                                if value:
-                                    extras.append(
-                                        "'%s' AS \"c%d\""
-                                        % (str(value).replace("'", "''"), len(headers) + index)
-                                    )
-                                    extra_names.append(column)
+                        extras = [
+                            "'%s' AS \"c%d\"" % (value.replace("'", "''"), len(headers) + index)
+                            for index, (_name, value) in enumerate(provenance_columns)
+                        ]
                         progress("Écriture des enregistrements sur disque…")
                         self.check_cancelled()
                         chunk_bytes = min(
@@ -540,10 +539,7 @@ class Case:
                                 headers,
                                 delimiter,
                                 progress,
-                                [
-                                    (name, str(provenance.get(key, "")))
-                                    for key, name in zip(("artifact", "parser"), extra_names)
-                                ],
+                                provenance_columns,
                             )
                 headers = list(headers) + extra_names
                 count = self.db.execute("SELECT count(*) FROM events").fetchone()[0]
@@ -1069,7 +1065,19 @@ class Case:
         for column in stat_columns:
             projections.append(self.numeric_expression(self.column(column)))
         columns = sorted(i for i in required if i >= 0)
-        aliases = ["__row_id"] + [self.column(i) for i in columns]
+        # The page contains logical values, not necessarily physical columns.
+        # For sparse analyses, reconstitute just the requested map entries so
+        # the normal condition compiler and statistical projections still work.
+        aliases = ["__row_id"] + [f'"c{i}"' for i in columns]
+        visible = "visible"
+        if self.sparse:
+            from fireblade.core.sparse_union import FIELD_COLUMN, PREFIX
+
+            mapped = [i for i in columns if PREFIX <= i < len(self.info["headers"])]
+            if mapped:
+                keys = ",".join(str(i) for i in mapped)
+                fields = ",".join(f'"c{i}"' for i in mapped)
+                visible = f'(SELECT *, map([{keys}], [{fields}]) AS "{FIELD_COLUMN}" FROM visible)'
         record = "(cast(? AS BIGINT)" + ", cast(? AS VARCHAR)" * len(columns) + ")"
         values = [value for row in rows for value in [row[0]] + [row[i + 1] for i in columns]]
         with self.operation():
@@ -1079,7 +1087,7 @@ class Case:
                 + ") AS (VALUES "
                 + ",".join(record for _ in rows)
                 + ") "
-                "SELECT __row_id, " + ", ".join(projections) + " FROM visible AS events",
+                "SELECT __row_id, " + ", ".join(projections) + f" FROM {visible} AS events",
                 values + args,
             ).fetchall()
         numbers = {
@@ -1274,14 +1282,23 @@ class Case:
 
     def migrate_bookmarks(self):
         """Give an analysis written before cell notes a column_id to write into."""
-        if self._read_only:
-            return
         columns = [
             row[0]
             for row in self.db.execute(
                 "SELECT column_name FROM information_schema.columns WHERE table_name='bookmarks'"
             ).fetchall()
         ]
+        if self._read_only:
+            if columns and "column_id" not in columns:
+                # Keep the original analysis untouched. All existing annotation
+                # consumers see the modern row-note schema on this connection.
+                database = self.db.execute("SELECT current_database()").fetchone()[0]
+                quoted = '"' + database.replace('"', '""') + '"'
+                self.db.execute(
+                    "CREATE TEMP VIEW bookmarks AS SELECT row_id, "
+                    f"{self.ROW_NOTE}::INTEGER AS column_id, note FROM {quoted}.main.bookmarks"
+                )
+            return
         if not columns:
             self.db.execute(
                 "CREATE TABLE bookmarks (row_id BIGINT, column_id INTEGER, note VARCHAR, "
@@ -1320,7 +1337,7 @@ class Case:
         """Store the note of one cell; `None` removes it."""
         if type(row_id) is not int or not 1 <= row_id <= self.info.get("rows", 0):
             raise ValueError("Identifiant d’enregistrement invalide")
-        if type(column) is not int or column < 0:
+        if type(column) is not int or not 0 <= column < len(self.headers):
             raise ValueError("Identifiant de colonne invalide")
         if note is not None and not isinstance(note, str):
             raise ValueError("La note doit être du texte")
@@ -1479,7 +1496,7 @@ class Case:
                 extra = ", " + ", ".join(summaries) if summaries else ""
                 primary = group_order(self, view, expressions[0], include_tie=False)
                 sql = f"SELECT {cols}, count(*){extra} FROM events{where} GROUP BY {cols} ORDER BY {primary}, {ties}"
-                if view.group_sorts:
+                if view.group_sorts or len(view.groups) > 1:
                     from fireblade.core.summaries import grouped_export_query
 
                     sql, args = grouped_export_query(self, view, where, args)

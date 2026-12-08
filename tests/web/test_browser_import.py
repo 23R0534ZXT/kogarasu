@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 import pytest
-from _audit import pick_import_source, rows, status
+from _audit import column_values, pick_import_source, rows, status
 
 # the hidden controls of the toolbar open the browser's own chooser; a test hands it files
 
@@ -265,13 +265,16 @@ def test_sqlite_databases_import_with_a_read_only_reader_installation(empty_page
     page = empty_page
     folder = _case_folder(page, server) / "databases"
     folder.mkdir()
-    for name, count in [("first.sqlite", 3), ("second.sqlite", 5)]:
+    expected = {"first.sqlite": 3, "second.sqlite": 5}
+    for name, count in expected.items():
         with sqlite3.connect(folder / name) as connection:
             connection.execute("CREATE TABLE evidence (Id INTEGER, Marker TEXT)")
             connection.executemany(
                 "INSERT INTO evidence VALUES (?, ?)",
                 [(index, "synthetic-browser-record") for index in range(count)],
             )
+        connection.close()
+    original = {path: path.read_bytes() for path in folder.iterdir()}
     _open_import(page)
     page.fill("#preview-server", str(folder))
     page.click('[data-act="preview-path"]')
@@ -281,17 +284,25 @@ def test_sqlite_databases_import_with_a_read_only_reader_installation(empty_page
         "document.getElementById('status').innerText.includes('file(s) imported')", timeout=30000
     )
     assert page.evaluate("state.openCase.analyses.length") == 2
-    observed = []
-    for index in range(2):
-        with page.expect_response(lambda response: "/rows?" in response.url) as loaded:
-            page.locator("#tree .node.child:not(.closed)").nth(index).click()
-        expected = loaded.value.json()["total"]
+    # The actual generic fallback is labelled Files (not the missing SQLECmd).
+    # Supporting files are intentionally collapsed; inspect both source grids
+    # through the visible expand control instead of relying on an initial layout.
+    page.click("#tree-expand")
+    page.wait_for_function(
+        "document.querySelectorAll('#tree .node.child[data-analysis]').length === 2"
+    )
+    for name, count in expected.items():
+        page.locator("#tree .node.child[data-analysis]", has_text=name).click()
         page.wait_for_function(
-            "count => document.getElementById('pageinfo').innerText.includes('/ ' + count + ' row')",
-            arg=expected,
+            """({name, count}) => state.openCase?.analyses.find(item => item.index === state.analysis)?.label === name
+                && document.querySelectorAll('#body tr[data-row]').length === count""",
+            arg={"name": name, "count": count},
         )
-        observed.append(rows(page))
-    assert sorted(observed) == [3, 5]
+        assert rows(page) == count
+        assert column_values(page, "Id") == [str(index) for index in range(count)]
+        assert column_values(page, "Marker") == ["synthetic-browser-record"] * count
+    assert set(folder.iterdir()) == set(original)
+    assert all(path.read_bytes() == data for path, data in original.items())
 
 
 def test_committed_sqlite_wal_records_survive_generic_fallback_in_the_gui(

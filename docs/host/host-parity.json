@@ -8,7 +8,24 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
       "reason": "The menu bar of the desktop window.",
+      "plan": ""
+    },
+    {
+      "label": "&Détection",
+      "kind": "command",
+      "status": "covered",
+      "where": "Detection menu and the EVTX detection tab.",
+      "test": "tests/web/test_web_routes.py::test_detection_refuses_with_a_readable_reason",
+      "evidence": "backend",
+      "sources": [
+        "command_layout.py"
+      ],
+      "reason": "",
       "plan": ""
     },
     {
@@ -17,6 +34,10 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
       "reason": "The menu bar of the desktop window.",
       "plan": ""
     },
@@ -26,70 +47,24 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
       "reason": "The menu bar of the desktop window.",
       "plan": ""
     },
     {
-      "label": "A&ide",
-      "kind": "container",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The menu bar of the desktop window.",
-      "plan": ""
-    },
-    {
-      "label": "A&nalyse",
-      "kind": "container",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The menu bar of the desktop window.",
-      "plan": ""
-    },
-    {
-      "label": "Aide",
-      "kind": "container",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The menu bar of the desktop window.",
-      "plan": ""
-    },
-    {
-      "label": "Fi&ltres",
-      "kind": "container",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The menu bar of the desktop window, HTML-escaped.",
-      "plan": ""
-    },
-    {
-      "label": "E&xporter",
-      "kind": "container",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A submenu of the desktop window.",
-      "plan": ""
-    },
-    {
-      "label": "Affichage",
-      "kind": "container",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A submenu of the desktop window.",
-      "plan": ""
-    },
-    {
-      "label": "Espace de travail",
-      "kind": "container",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A submenu of the desktop window.",
+      "label": "(date et heure dans la même colonne)",
+      "kind": "command",
+      "status": "covered",
+      "where": "Timeline: the date selector of each analysis, or a named column.",
+      "test": "tests/web/test_web_routes.py::test_the_timeline_reads_a_date_the_way_the_analyst_chooses",
+      "evidence": "backend",
+      "sources": [
+        "derived_columns.py"
+      ],
+      "reason": "",
       "plan": ""
     },
     {
@@ -98,6 +73,10 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "advanced_dialogs.py"
+      ],
       "reason": "A step caption inside the desktop's rule dialog.",
       "plan": ""
     },
@@ -107,6 +86,10 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "advanced_dialogs.py"
+      ],
       "reason": "A step caption inside the desktop's rule dialog.",
       "plan": ""
     },
@@ -116,376 +99,37 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "advanced_dialogs.py"
+      ],
       "reason": "A step caption inside the desktop's rule dialog.",
       "plan": ""
     },
     {
-      "label": "Active",
-      "kind": "parameter",
+      "label": "A&ide",
+      "kind": "container",
       "status": "declared",
       "where": "",
       "test": "",
-      "reason": "A value of a condition, not a command.",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "The menu bar of the desktop window.",
       "plan": ""
     },
     {
-      "label": "Inactive",
-      "kind": "parameter",
+      "label": "A&nalyse",
+      "kind": "container",
       "status": "declared",
       "where": "",
       "test": "",
-      "reason": "A value of a condition, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "En bas",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A position value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "En haut",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A position value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "À droite",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A position value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "Dans l’en-tête du groupe",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A placement value of a grouped chart.",
-      "plan": ""
-    },
-    {
-      "label": "Par groupe",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A placement value of a grouped chart.",
-      "plan": ""
-    },
-    {
-      "label": "Pied global",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A placement value of a grouped chart.",
-      "plan": ""
-    },
-    {
-      "label": "Toute la ligne",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A scope value of a note.",
-      "plan": ""
-    },
-    {
-      "label": "Ordre source",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A sort value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "Type de tri",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A sort value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "Détection automatique",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A profile value of the import.",
-      "plan": ""
-    },
-    {
-      "label": "Valeurs du champ cible",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A value list inside the pivot dialog.",
-      "plan": ""
-    },
-    {
-      "label": "Colonne de valeurs",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A field of the pivot dialog.",
-      "plan": ""
-    },
-    {
-      "label": "champs de reconnaissance ·",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A counter label of the profiles panel.",
-      "plan": ""
-    },
-    {
-      "label": "dates ·",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A counter label of the profiles panel.",
-      "plan": ""
-    },
-    {
-      "label": "booléens",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A counter label of the profiles panel.",
-      "plan": ""
-    },
-    {
-      "label": "niveaux",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A level list, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "active",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A status value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "all",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A scope value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "append",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A parameter value of a rule, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "artifacts",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A layout identifier, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "auto",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "An encoding value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "bottom",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A position value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "case",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A scope value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "dark",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A palette value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "details",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A panel identifier, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "label",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A field name, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "left",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A position value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "light",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A palette value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "mark",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A rule operation, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "name",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A field name, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "path",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A field name, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "process",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A field name, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "remove",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A rule operation, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "replace",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A rule operation, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "right",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A position value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "started",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A field name of a saved hunt, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "status",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A field name, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "top",
-      "kind": "parameter",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "A position value, not a command.",
-      "plan": ""
-    },
-    {
-      "label": "&Détection",
-      "kind": "command",
-      "status": "covered",
-      "where": "Detection menu and the EVTX detection tab.",
-      "test": "test_detection_refuses_with_a_readable_reason",
-      "reason": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "The menu bar of the desktop window.",
       "plan": ""
     },
     {
@@ -493,7 +137,11 @@
       "kind": "command",
       "status": "covered",
       "where": "Actions & tracking tab.",
-      "test": "test_tracking_actions_are_created_updated_and_exported",
+      "test": "tests/web/test_web_routes.py::test_tracking_actions_are_created_updated_and_exported",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
       "reason": "",
       "plan": ""
     },
@@ -502,646 +150,11 @@
       "kind": "command",
       "status": "covered",
       "where": "Actions & tracking tab.",
-      "test": "test_tracking_actions_are_created_updated_and_exported",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Afficher la cellule / JSON…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Show the whole cell…",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Ajouter au groupement",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Group by this column, and the Group… dialog.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Ajouter une note à la cellule…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row details > note, per column.",
-      "test": "test_bookmarks_and_cell_notes_round_trip",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Ajouter une note à la sélection…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row details note applied to the whole selection.",
-      "test": "test_the_grid_selects_a_range_and_a_selection",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Analyses",
-      "kind": "command",
-      "status": "covered",
-      "where": "Analyses tab and the analysis tree.",
-      "test": "test_analysis_columns_and_rows",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Apparence",
-      "kind": "command",
-      "status": "covered",
-      "where": "Display settings: text size, row height, palette.",
-      "test": "test_display_layout_is_saved_in_the_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Artefact actif",
-      "kind": "command",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The desktop's artifact tree is a window layout; the browser lists the analyses of the case instead.",
-      "plan": ""
-    },
-    {
-      "label": "Artefacts",
-      "kind": "command",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The desktop's artifact tree is a window layout; the browser lists the analyses of the case instead.",
-      "plan": ""
-    },
-    {
-      "label": "Attack graph",
-      "kind": "command",
-      "status": "covered",
-      "where": "Attack graph tab, with the ATT&CK layer and the PNG.",
-      "test": "test_the_attack_graph_of_an_empty_case_is_empty_and_says_what_to_do",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Automatique (BOM)",
-      "kind": "command",
-      "status": "covered",
-      "where": "Import dialog: CSV options, encoding.",
-      "test": "test_preview_reads_the_chosen_encoding_and_separator",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Basculer l’affichage booléen",
-      "kind": "command",
-      "status": "covered",
-      "where": "Column manager and display settings.",
-      "test": "test_display_layout_is_saved_in_the_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Calculs et conversions",
-      "kind": "command",
-      "status": "covered",
-      "where": "Derived columns dialog.",
-      "test": "test_a_derived_column_is_added_to_the_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Case courant",
-      "kind": "command",
-      "status": "covered",
-      "where": "The open case in the toolbar.",
-      "test": "test_cases_are_listed",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Cases",
-      "kind": "command",
-      "status": "covered",
-      "where": "Cases tab.",
-      "test": "test_cases_are_listed",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Chasse IOC",
-      "kind": "command",
-      "status": "covered",
-      "where": "IOC hunting tab.",
-      "test": "test_an_ioc_scan_matches_the_pasted_indicator",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Chasses enregistrées…",
-      "kind": "command",
-      "status": "covered",
-      "where": "IOC hunting > Saved hunts…",
-      "test": "test_an_ioc_hunt_is_saved_and_replayed",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Choisir les colonnes…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Columns… dialog.",
-      "test": "test_display_layout_is_saved_in_the_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Chronologie & corrélations",
-      "kind": "command",
-      "status": "covered",
-      "where": "Timeline & correlations tab.",
-      "test": "test_the_timeline_counts_the_dated_rows",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Clair",
-      "kind": "command",
-      "status": "covered",
-      "where": "Display settings > palette: Light (as the desktop).",
-      "test": "test_the_palette_offers_presets_and_custom_colours",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Sombre",
-      "kind": "command",
-      "status": "covered",
-      "where": "Display settings > palette: Dark.",
-      "test": "test_the_palette_offers_presets_and_custom_colours",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Client et mission…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Client report dialog: title and description.",
-      "test": "test_the_client_report_is_written_and_served_back",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Compatibilité Timeline Explorer",
-      "kind": "command",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "Running a third-party .NET reader inside the service needs the 129 MB plugin host in the image and the right to execute an analyst-supplied DLL there: a decision for the deployment, not a browser limit. The Host states it in its compatibility dialog.",
-      "plan": ""
-    },
-    {
-      "label": "Copier la valeur",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Copy this value.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Copier la valeur complète",
-      "kind": "command",
-      "status": "covered",
-      "where": "Show the whole cell… then Copy.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Copier les lignes sélectionnées",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Copy the selected rows, over the selection.",
-      "test": "test_the_grid_selects_a_range_and_a_selection",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Corréler dans toutes les analyses",
-      "kind": "command",
-      "status": "covered",
-      "where": "Global search across every analysis of the case.",
-      "test": "test_a_global_search_finds_the_value_and_names_its_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Couche ATT&CK Navigator…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Attack graph > Export an ATT&CK layer…",
-      "test": "test_the_attack_graph_of_an_empty_case_is_empty_and_says_what_to_do",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Créer une règle pour cette valeur…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Colour rule for this value…",
-      "test": "test_colour_rules_round_trip",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Dispositions de la grille",
-      "kind": "command",
-      "status": "covered",
-      "where": "Column layout remembered in the analysis.",
-      "test": "test_display_layout_is_saved_in_the_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Désépingler la colonne",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Pin / unpin this column.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Épingler la colonne",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Pin / unpin this column.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Épingler à gauche",
-      "kind": "command",
-      "status": "covered",
-      "where": "Pinned columns freeze on the left.",
-      "test": "test_display_layout_is_saved_in_the_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Détails de la ligne",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row details panel.",
-      "test": "test_the_grid_selects_a_range_and_a_selection",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Détection EVTX",
-      "kind": "command",
-      "status": "covered",
-      "where": "EVTX detection tab.",
-      "test": "test_detection_refuses_with_a_readable_reason",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Ouvrir la détection EVTX",
-      "kind": "command",
-      "status": "covered",
-      "where": "EVTX detection tab.",
-      "test": "test_detection_refuses_with_a_readable_reason",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Exclure cette valeur",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Exclude this value.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Exporter PNG…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Attack graph > Export PNG…",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Exporter le suivi…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Actions & tracking > Export CSV.",
-      "test": "test_actions_export_is_a_csv",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Expression ET / OU / NON · ouvrir l’éditeur pour modifier",
-      "kind": "command",
-      "status": "covered",
-      "where": "Advanced filter…, with nested groups.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Filtrer cette colonne…",
-      "kind": "command",
-      "status": "covered",
-      "where": "The filter row under the headers.",
-      "test": "test_search_and_column_filter",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Filtrer sur ce champ",
-      "kind": "command",
-      "status": "covered",
-      "where": "The filter row under the headers.",
-      "test": "test_search_and_column_filter",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Filtrer sur cette valeur",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Filter on this value.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Filtrer une date…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Advanced filter on a timestamp column, or group it by interval.",
-      "test": "test_search_and_column_filter",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Grouper par cette colonne",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Group by this column, and the Group… dialog.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Hayabusa + AI",
-      "kind": "command",
-      "status": "covered",
-      "where": "Hayabusa + AI tab; no model is connected and the tab says so.",
-      "test": "test_detection_refuses_with_a_readable_reason",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Importer une liste…",
-      "kind": "command",
-      "status": "covered",
-      "where": "IOC hunting: paste indicators.",
-      "test": "test_an_ioc_scan_matches_the_pasted_indicator",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Imports",
-      "kind": "command",
-      "status": "covered",
-      "where": "Imports tab, file by file, with the reader and the reason.",
-      "test": "test_the_import_history_lists_the_files_of_the_case",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Indicateurs",
-      "kind": "command",
-      "status": "covered",
-      "where": "IOC hunting results.",
-      "test": "test_an_ioc_scan_matches_the_pasted_indicator",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Machines et comptes",
-      "kind": "command",
-      "status": "covered",
-      "where": "Attack graph inputs.",
-      "test": "test_the_attack_graph_of_an_empty_case_is_empty_and_says_what_to_do",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Marquer la sélection",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Mark the selection.",
-      "test": "test_the_grid_selects_a_range_and_a_selection",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Retirer les signets de la sélection",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Remove marks from the selection.",
-      "test": "test_the_grid_selects_a_range_and_a_selection",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Masquer cette colonne",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Hide this column, and Columns…",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Modifier…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Actions & tracking > edit.",
-      "test": "test_tracking_actions_are_created_updated_and_exported",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Qu’est-ce qui a lancé {} ?",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > What launched this process?",
-      "test": "test_pivot_answers_what_launched_a_process",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Recherche globale",
-      "kind": "command",
-      "status": "covered",
-      "where": "Analyses > Search scope > In this case.",
-      "test": "test_a_global_search_finds_the_value_and_names_its_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Rechercher dans tous les artefacts",
-      "kind": "command",
-      "status": "covered",
-      "where": "Analyses > Search scope > In this case.",
-      "test": "test_a_global_search_finds_the_value_and_names_its_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Rechercher des IOC",
-      "kind": "command",
-      "status": "covered",
-      "where": "IOC hunting tab.",
-      "test": "test_an_ioc_scan_matches_the_pasted_indicator",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Regrouper les dates par",
-      "kind": "command",
-      "status": "covered",
-      "where": "Group… with a date interval.",
-      "test": "test_search_and_column_filter",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Retirer",
-      "kind": "command",
-      "status": "covered",
-      "where": "Actions & tracking > remove.",
-      "test": "test_tracking_actions_are_created_updated_and_exported",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Retirer du groupement",
-      "kind": "command",
-      "status": "covered",
-      "where": "Group… > Remove grouping.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Règles",
-      "kind": "command",
-      "status": "covered",
-      "where": "Colour rules…",
-      "test": "test_colour_rules_round_trip",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Règles globales",
-      "kind": "command",
-      "status": "covered",
-      "where": "Colour rules…, stored with the analysis.",
-      "test": "test_colour_rules_round_trip",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Signet / note…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row details: bookmark note.",
-      "test": "test_bookmarks_and_cell_notes_round_trip",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Tous les artefacts",
-      "kind": "command",
-      "status": "covered",
-      "where": "Analyses tree: every analysis of the case.",
-      "test": "test_analysis_columns_and_rows",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Tous les cases",
-      "kind": "command",
-      "status": "covered",
-      "where": "Cases tab.",
-      "test": "test_cases_are_listed",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Tri sur plusieurs colonnes…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Shift-click a header for a second sort key.",
-      "test": "test_search_and_column_filter",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Trier par ordre croissant",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Sort ascending, or a header click.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Trier par ordre décroissant",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row menu > Sort descending, or a header click.",
-      "test": "test_the_row_menu_offers_every_cell_action",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Éditer la note de la cellule…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row details > note, per column.",
-      "test": "test_bookmarks_and_cell_notes_round_trip",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Éditer la note de la sélection…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Row details note applied to the whole selection.",
-      "test": "test_the_grid_selects_a_range_and_a_selection",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Vérifier les imports et diagnostics…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Imports tab, with the Not imported / Error filters.",
-      "test": "test_the_import_history_lists_the_files_of_the_case",
+      "test": "tests/web/test_web_routes.py::test_tracking_actions_are_created_updated_and_exported",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
       "reason": "",
       "plan": ""
     },
@@ -1151,26 +164,131 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
       "reason": "There is no system file manager behind a browser, and the server's folders are not the analyst's machine.",
       "plan": ""
     },
     {
-      "label": "Ouvrir le dossier parent",
+      "label": "Afficher la cellule / JSON…",
       "kind": "command",
-      "status": "declared",
+      "status": "todo",
+      "where": "Row menu > Show the whole cell…",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py",
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Ajouter au groupement",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Group by this column, and the Group… dialog.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Ajouter un filtre…",
+      "kind": "command",
+      "status": "todo",
       "where": "",
       "test": "",
-      "reason": "There is no system file manager behind a browser.",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Ajouter une colonne calculée…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Ajouter une note à la sélection…",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row details note applied to the whole selection.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py",
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Analyser la collecte avec Hayabusa",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "collection.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Analyser un disque…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "start_workflow.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Analyses",
+      "kind": "command",
+      "status": "covered",
+      "where": "Analyses tab and the analysis tree.",
+      "test": "tests/web/test_web_service.py::test_analysis_columns_and_rows",
+      "evidence": "backend",
+      "sources": [
+        "collection.py"
+      ],
+      "reason": "",
       "plan": ""
     },
     {
-      "label": "Ouvrir avec…",
+      "label": "Analyses ouvertes…",
       "kind": "command",
-      "status": "declared",
+      "status": "todo",
       "where": "",
       "test": "",
-      "reason": "The server's file associations are not the analyst's.",
-      "plan": ""
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
     },
     {
       "label": "Animation au démarrage",
@@ -1178,7 +296,102 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "start_workflow.py"
+      ],
       "reason": "A browser tab has no splash screen; the desktop keeps its ident.",
+      "plan": ""
+    },
+    {
+      "label": "Apparence",
+      "kind": "command",
+      "status": "covered",
+      "where": "Display settings: text size, row height, palette.",
+      "test": "tests/web/test_web_routes.py::test_display_layout_is_saved_in_the_analysis",
+      "evidence": "backend",
+      "sources": [
+        "advanced_dialogs.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Appliquer le profil détecté",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Appliquer à cette vue",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Artefact actif",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "The desktop's artifact tree is a window layout; the browser lists the analyses of the case instead.",
+      "plan": ""
+    },
+    {
+      "label": "Artefacts",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "modular_workspace.py"
+      ],
+      "reason": "The desktop's artifact tree is a window layout; the browser lists the analyses of the case instead.",
+      "plan": ""
+    },
+    {
+      "label": "Attack graph",
+      "kind": "command",
+      "status": "covered",
+      "where": "Attack graph tab, with the ATT&CK layer and the PNG.",
+      "test": "tests/web/test_web_routes.py::test_the_attack_graph_of_an_empty_case_is_empty_and_says_what_to_do",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Automatique (BOM)",
+      "kind": "command",
+      "status": "covered",
+      "where": "Import dialog: CSV options, encoding.",
+      "test": "tests/web/test_web_service.py::test_preview_reads_the_chosen_encoding_and_separator",
+      "evidence": "backend",
+      "sources": [
+        "dialogs.py"
+      ],
+      "reason": "",
       "plan": ""
     },
     {
@@ -1187,8 +400,428 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "start_workflow.py"
+      ],
       "reason": "The browser owns the window chrome; the toolbar is fixed and always visible.",
       "plan": ""
+    },
+    {
+      "label": "Basculer l’affichage booléen",
+      "kind": "command",
+      "status": "todo",
+      "where": "Column manager and display settings.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Calculs et conversions",
+      "kind": "command",
+      "status": "covered",
+      "where": "Derived columns dialog.",
+      "test": "tests/web/test_web_routes.py::test_a_derived_column_is_added_to_the_analysis",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Case courant",
+      "kind": "command",
+      "status": "covered",
+      "where": "The open case in the toolbar.",
+      "test": "tests/web/test_web_service.py::test_cases_are_listed",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Cases",
+      "kind": "command",
+      "status": "covered",
+      "where": "Cases tab.",
+      "test": "tests/web/test_web_service.py::test_cases_are_listed",
+      "evidence": "backend",
+      "sources": [
+        "investigations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Charger des fonctions .NET…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Charger une vue…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Chasse IOC",
+      "kind": "command",
+      "status": "covered",
+      "where": "IOC hunting tab.",
+      "test": "tests/web/test_web_routes.py::test_an_ioc_scan_matches_the_pasted_indicator",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Chasse IOC en masse",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Chasses enregistrées…",
+      "kind": "command",
+      "status": "covered",
+      "where": "IOC hunting > Saved hunts…",
+      "test": "tests/web/test_web_routes.py::test_an_ioc_hunt_is_saved_and_replayed",
+      "evidence": "backend",
+      "sources": [
+        "ioc_hunt.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Choisir les colonnes…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Columns… dialog.",
+      "test": "tests/web/test_web_routes.py::test_display_layout_is_saved_in_the_analysis",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Chronologie & corrélations",
+      "kind": "command",
+      "status": "covered",
+      "where": "Timeline & correlations tab.",
+      "test": "tests/web/test_web_routes.py::test_the_timeline_counts_the_dated_rows",
+      "evidence": "backend",
+      "sources": [
+        "timeline.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Chronologie, sauvegardes et rapports",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Clair",
+      "kind": "command",
+      "status": "todo",
+      "where": "Display settings > palette: Light (as the desktop).",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "preferences_dialog.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Client et mission…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Client report dialog: title and description.",
+      "test": "tests/web/test_browser_parity_more.py::test_the_client_and_mission_are_written_and_read_back",
+      "evidence": "browser",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Colonne de valeurs",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "exploration_dialogs.py"
+      ],
+      "reason": "A field of the pivot dialog.",
+      "plan": ""
+    },
+    {
+      "label": "Colonnes…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Compatibilité Timeline Explorer",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "Running a third-party .NET reader inside the service needs the 129 MB plugin host in the image and the right to execute an analyst-supplied DLL there: a decision for the deployment, not a browser limit. The Host states it in its compatibility dialog.",
+      "plan": ""
+    },
+    {
+      "label": "Comptages par groupe",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "export_commands.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Contrôler les colonnes dérivées…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Convertir une date…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Copier la valeur",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Copy this value.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Copier la valeur complète",
+      "kind": "command",
+      "status": "todo",
+      "where": "Show the whole cell… then Copy.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "exploration.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Copier les lignes",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Copier les lignes sélectionnées",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Copy the selected rows, over the selection.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Corréler dans toutes les analyses",
+      "kind": "command",
+      "status": "covered",
+      "where": "Global search across every analysis of the case.",
+      "test": "tests/web/test_web_routes.py::test_a_global_search_finds_the_value_and_names_its_analysis",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Couche ATT&CK Navigator…",
+      "kind": "command",
+      "status": "todo",
+      "where": "Attack graph > Export an ATT&CK layer…",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "attack_graph_view.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Couverture de collecte et diagnostics",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Créer une règle pour cette valeur…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Row menu > Colour rule for this value…",
+      "test": "tests/web/test_web_routes.py::test_colour_rules_round_trip",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Dans l’en-tête du groupe",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "exploration_dialogs.py"
+      ],
+      "reason": "A placement value of a grouped chart.",
+      "plan": ""
+    },
+    {
+      "label": "Date + heure (colonnes séparées)",
+      "kind": "command",
+      "status": "covered",
+      "where": "Timeline: the 'date + time (separate columns)' option of a source.",
+      "test": "tests/web/test_web_routes.py::test_the_timeline_can_read_two_columns_as_one_date",
+      "evidence": "backend",
+      "sources": [
+        "timeline.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Dispositions de la grille",
+      "kind": "command",
+      "status": "covered",
+      "where": "Column layout remembered in the analysis.",
+      "test": "tests/web/test_web_routes.py::test_display_layout_is_saved_in_the_analysis",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Déplier tous les groupes (vue paginée)",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
     },
     {
       "label": "Détacher / afficher un panneau",
@@ -1196,25 +829,796 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "modular_workspace.py"
+      ],
       "reason": "Window management does not exist in a browser tab; the panels are fixed.",
       "plan": ""
     },
     {
-      "label": "Détacher le panneau",
+      "label": "Détails de la ligne",
       "kind": "command",
-      "status": "declared",
-      "where": "",
+      "status": "todo",
+      "where": "Row details panel.",
       "test": "",
-      "reason": "Window management does not exist in a browser tab.",
+      "evidence": "",
+      "sources": [
+        "app.py",
+        "modular_workspace.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Détection EVTX",
+      "kind": "command",
+      "status": "covered",
+      "where": "EVTX detection tab.",
+      "test": "tests/web/test_web_routes.py::test_detection_refuses_with_a_readable_reason",
+      "evidence": "backend",
+      "sources": [
+        "command_layout.py"
+      ],
+      "reason": "",
       "plan": ""
     },
     {
-      "label": "Rattacher",
+      "label": "Détection automatique",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "A profile value of the import.",
+      "plan": ""
+    },
+    {
+      "label": "Détruire des preuves…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "E&xporter",
+      "kind": "container",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "command_layout.py"
+      ],
+      "reason": "A submenu of the desktop window.",
+      "plan": ""
+    },
+    {
+      "label": "Effacer les filtres",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "En bas",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "preferences_dialog.py"
+      ],
+      "reason": "A position value, not a command.",
+      "plan": ""
+    },
+    {
+      "label": "En haut",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "preferences_dialog.py"
+      ],
+      "reason": "A position value, not a command.",
+      "plan": ""
+    },
+    {
+      "label": "Enregistrer la session…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Enregistrer la vue…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Espace de travail",
+      "kind": "container",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "modular_workspace.py"
+      ],
+      "reason": "A submenu of the desktop window.",
+      "plan": ""
+    },
+    {
+      "label": "Exclure cette valeur",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Exclude this value.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "exploration.py",
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Exporter PNG…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Attack graph > Export PNG…",
+      "test": "tests/web/test_browser_commands.py::test_the_graph_leaves_as_a_png",
+      "evidence": "browser",
+      "sources": [
+        "attack_graph_view.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Exporter la disposition…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Exporter le suivi…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Actions & tracking > Export CSV.",
+      "test": "tests/web/test_web_service.py::test_actions_export_is_a_csv",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Exporter les signets et notes…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Exporter les sources Hayabusa…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Hayabusa tab, the export link of a run.",
+      "test": "tests/web/test_web_routes.py::test_the_alert_sources_of_a_run_can_be_taken_away",
+      "evidence": "backend",
+      "sources": [
+        "collection.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Exporter une session TLE (sources et signets)…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Exporter…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Expression ET / OU / NON · ouvrir l’éditeur pour modifier",
+      "kind": "command",
+      "status": "todo",
+      "where": "Advanced filter…, with nested groups.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Expression textuelle…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Fermer l’onglet",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Fi&ltres",
+      "kind": "container",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "The menu bar of the desktop window, HTML-escaped.",
+      "plan": ""
+    },
+    {
+      "label": "Filtrer cette colonne…",
+      "kind": "command",
+      "status": "covered",
+      "where": "The filter row under the headers.",
+      "test": "tests/web/test_web_service.py::test_search_and_column_filter",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Filtrer sur ce champ",
+      "kind": "command",
+      "status": "covered",
+      "where": "The filter row under the headers.",
+      "test": "tests/web/test_web_service.py::test_search_and_column_filter",
+      "evidence": "backend",
+      "sources": [
+        "exploration.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Filtrer sur cette valeur",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Filter on this value.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Filtrer sur la cellule active",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Filtrer une date…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Advanced filter on a timestamp column, or group it by interval.",
+      "test": "tests/web/test_web_service.py::test_search_and_column_filter",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Graphique",
+      "kind": "command",
+      "status": "todo",
+      "where": "The grouped view draws the counts of the page as bars.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "advanced_dialogs.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Grouper par cette colonne",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Group by this column, and the Group… dialog.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Guide de l’espace de travail",
       "kind": "command",
       "status": "declared",
       "where": "",
       "test": "",
-      "reason": "Window management does not exist in a browser tab.",
+      "evidence": "",
+      "sources": [
+        "modular_workspace.py"
+      ],
+      "reason": "The guides are desktop markdown windows; the Host edition documents itself in Help > About.",
+      "plan": ""
+    },
+    {
+      "label": "Guide d’utilisation",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Gérer les analyses ouvertes",
+      "kind": "command",
+      "status": "covered",
+      "where": "The ✕ on the analysis tab closes it; the tree switches.",
+      "test": "tests/web/test_web_service.py::test_closing_an_analysis_leaves_the_others_and_its_file",
+      "evidence": "backend",
+      "sources": [
+        "command_layout.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Hauteur des lignes…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Hayabusa + AI",
+      "kind": "command",
+      "status": "covered",
+      "where": "Hayabusa + AI tab; no model is connected and the tab says so.",
+      "test": "tests/web/test_web_routes.py::test_detection_refuses_with_a_readable_reason",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Import evidence…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "collection.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Importer avec un plugin TLE (.NET)…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Importer et remplacer…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Importer les préférences Timeline Explorer…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Importer une disposition…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Importer une liste…",
+      "kind": "command",
+      "status": "covered",
+      "where": "IOC hunting: paste indicators.",
+      "test": "tests/web/test_web_routes.py::test_an_ioc_scan_matches_the_pasted_indicator",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Importer une session Timeline Explorer…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Imports",
+      "kind": "command",
+      "status": "covered",
+      "where": "Imports tab, file by file, with the reader and the reason.",
+      "test": "tests/web/test_web_routes.py::test_the_import_history_lists_the_files_of_the_case",
+      "evidence": "backend",
+      "sources": [
+        "collection.py",
+        "command_layout.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Indicateurs",
+      "kind": "command",
+      "status": "covered",
+      "where": "IOC hunting results.",
+      "test": "tests/web/test_web_routes.py::test_an_ioc_scan_matches_the_pasted_indicator",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Interrompre la requête",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Licences",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Lignes filtrées",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "export_commands.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Légende des supertimelines…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Machines et comptes",
+      "kind": "command",
+      "status": "covered",
+      "where": "Attack graph inputs.",
+      "test": "tests/web/test_web_routes.py::test_the_attack_graph_of_an_empty_case_is_empty_and_says_what_to_do",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Marquer la sélection",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Mark the selection.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py",
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Masquer cette colonne",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Hide this column, and Columns…",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Messages…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Modifier…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Actions & tracking > edit.",
+      "test": "tests/web/test_web_routes.py::test_tracking_actions_are_created_updated_and_exported",
+      "evidence": "backend",
+      "sources": [
+        "app.py",
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Navigation des analyses",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "workspace.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "New conversation",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "hayabusa.py"
+      ],
+      "reason": "The AI assistant is not connected in this edition, on purpose.",
+      "plan": ""
+    },
+    {
+      "label": "Nœud libre…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Attack graph > Free node…: the node joins the case workspace.",
+      "test": "tests/web/test_browser_commands.py::test_a_free_node_joins_the_graph_and_stays_with_the_case",
+      "evidence": "browser",
+      "sources": [
+        "attack_graph_view.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Onglet précédent",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Onglet suivant",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Options de tri",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Ordre source",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "A sort value, not a command.",
       "plan": ""
     },
     {
@@ -1223,7 +1627,154 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "start_workflow.py"
+      ],
       "reason": "The workspace presets rearrange docks; a browser tab has none.",
+      "plan": ""
+    },
+    {
+      "label": "Ouvrir avec…",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "The server's file associations are not the analyst's.",
+      "plan": ""
+    },
+    {
+      "label": "Ouvrir la détection EVTX",
+      "kind": "command",
+      "status": "covered",
+      "where": "EVTX detection tab.",
+      "test": "tests/web/test_web_routes.py::test_detection_refuses_with_a_readable_reason",
+      "evidence": "backend",
+      "sources": [
+        "command_layout.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Ouvrir le dossier parent",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "There is no system file manager behind a browser.",
+      "plan": ""
+    },
+    {
+      "label": "Ouvrir l’événement EVTX source",
+      "kind": "command",
+      "status": "covered",
+      "where": "Alert row menu: the EVTX analysis, filtered on the record.",
+      "test": "tests/web/test_web_routes.py::test_an_alert_points_to_its_source_event",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Ouvrir un fichier…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Ouvrir une analyse…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Ouvrir une session…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Palette de commandes…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Par groupe",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "exploration_dialogs.py"
+      ],
+      "reason": "A placement value of a grouped chart.",
+      "plan": ""
+    },
+    {
+      "label": "Pied global",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "exploration_dialogs.py"
+      ],
+      "reason": "A placement value of a grouped chart.",
+      "plan": ""
+    },
+    {
+      "label": "Plugins",
+      "kind": "command",
+      "status": "covered",
+      "where": "Preferences > Profiles and plugins…: catalogue, installed plugins, errors.",
+      "test": "tests/web/test_web_routes.py::test_a_presentation_plugin_is_installed_and_listed",
+      "evidence": "backend",
+      "sources": [
+        "modular_workspace.py"
+      ],
+      "reason": "",
       "plan": ""
     },
     {
@@ -1232,6 +1783,10 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "start_workflow.py"
+      ],
       "reason": "A dock position; the browser has one layout.",
       "plan": ""
     },
@@ -1241,142 +1796,11 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "start_workflow.py"
+      ],
       "reason": "A dock position; the browser has one layout.",
-      "plan": ""
-    },
-    {
-      "label": "Regrouper l’arbre par",
-      "kind": "command",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The desktop's artifact tree is a window layout the browser does not have.",
-      "plan": ""
-    },
-    {
-      "label": "Guide de l’espace de travail",
-      "kind": "command",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The guides are desktop markdown windows; the Host edition documents itself in Help > About.",
-      "plan": ""
-    },
-    {
-      "label": "New conversation",
-      "kind": "command",
-      "status": "declared",
-      "where": "",
-      "test": "",
-      "reason": "The AI assistant is not connected in this edition, on purpose.",
-      "plan": ""
-    },
-    {
-      "label": "(date et heure dans la même colonne)",
-      "kind": "command",
-      "status": "covered",
-      "where": "Timeline: the date selector of each analysis, or a named column.",
-      "test": "test_the_timeline_reads_a_date_the_way_the_analyst_chooses",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Date + heure (colonnes séparées)",
-      "kind": "command",
-      "status": "covered",
-      "where": "Timeline: the 'date + time (separate columns)' option of a source.",
-      "test": "test_the_timeline_can_read_two_columns_as_one_date",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Sans date / corrélation uniquement",
-      "kind": "command",
-      "status": "covered",
-      "where": "Timeline: the 'no date (correlation only)' option of a source.",
-      "test": "test_the_timeline_reads_a_date_the_way_the_analyst_chooses",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Bookmark every alert of this finding",
-      "kind": "command",
-      "status": "covered",
-      "where": "Hayabusa tab, the Mark button of a finding.",
-      "test": "test_a_finding_marks_every_alert_it_names",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Show the alerts in the grid",
-      "kind": "command",
-      "status": "covered",
-      "where": "Hayabusa tab, the Show button: the alert analysis, filtered on the rule.",
-      "test": "test_a_hayabusa_finding_opens_and_marks_its_alerts",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Exporter les sources Hayabusa…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Hayabusa tab, the export link of a run.",
-      "test": "test_the_alert_sources_of_a_run_can_be_taken_away",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Graphique",
-      "kind": "command",
-      "status": "covered",
-      "where": "The grouped view draws the counts of the page as bars.",
-      "test": "test_the_grouped_view_draws_its_chart",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Gérer les analyses ouvertes",
-      "kind": "command",
-      "status": "covered",
-      "where": "The ✕ on the analysis tab closes it; the tree switches.",
-      "test": "test_closing_an_analysis_leaves_the_others_and_its_file",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Nœud libre…",
-      "kind": "command",
-      "status": "covered",
-      "where": "Attack graph > Free node…: the node joins the case workspace.",
-      "test": "test_a_free_node_joins_the_graph_and_stays_with_the_case",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Ouvrir l’événement EVTX source",
-      "kind": "command",
-      "status": "covered",
-      "where": "Alert row menu: the EVTX analysis, filtered on the record.",
-      "test": "test_an_alert_points_to_its_source_event",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Voir le contexte EVTX de cette alerte",
-      "kind": "command",
-      "status": "covered",
-      "where": "Alert row menu: a context analysis, built by the core's alert_context.",
-      "test": "test_the_evtx_actions_only_appear_for_an_alert_analysis",
-      "reason": "",
-      "plan": ""
-    },
-    {
-      "label": "Plugins",
-      "kind": "command",
-      "status": "covered",
-      "where": "Preferences > Profiles and plugins…: catalogue, installed plugins, errors.",
-      "test": "test_a_presentation_plugin_is_installed_and_listed",
-      "reason": "",
       "plan": ""
     },
     {
@@ -1385,8 +1809,390 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
       "reason": "The desktop's expert-view submenu; its one command, Profils et plugins…, is the Profiles and compatibility dialog of the Host.",
       "plan": ""
+    },
+    {
+      "label": "Profils et plugins…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Provenance et SHA-256…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Préférences…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Quitter",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Rapport client…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Rattacher",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "modular_workspace.py"
+      ],
+      "reason": "Window management does not exist in a browser tab.",
+      "plan": ""
+    },
+    {
+      "label": "Recharger depuis le disque",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Recherche globale",
+      "kind": "command",
+      "status": "covered",
+      "where": "Analyses > Search scope > In this case.",
+      "test": "tests/web/test_web_routes.py::test_a_global_search_finds_the_value_and_names_its_analysis",
+      "evidence": "backend",
+      "sources": [
+        "modular_workspace.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Rechercher dans tous les artefacts",
+      "kind": "command",
+      "status": "covered",
+      "where": "Analyses > Search scope > In this case.",
+      "test": "tests/web/test_web_routes.py::test_a_global_search_finds_the_value_and_names_its_analysis",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Rechercher dans toutes les analyses…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Rechercher des IOC",
+      "kind": "command",
+      "status": "covered",
+      "where": "IOC hunting tab.",
+      "test": "tests/web/test_web_routes.py::test_an_ioc_scan_matches_the_pasted_indicator",
+      "evidence": "backend",
+      "sources": [
+        "command_layout.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Regrouper les dates par",
+      "kind": "command",
+      "status": "covered",
+      "where": "Group… with a date interval.",
+      "test": "tests/web/test_web_service.py::test_search_and_column_filter",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Regrouper l’arbre par",
+      "kind": "command",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "start_workflow.py"
+      ],
+      "reason": "The desktop's artifact tree is a window layout the browser does not have.",
+      "plan": ""
+    },
+    {
+      "label": "Regrouper…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Remplacer les notes de la sélection…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Replier tous les groupes",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Retirer",
+      "kind": "command",
+      "status": "covered",
+      "where": "Actions & tracking > remove.",
+      "test": "tests/web/test_web_routes.py::test_tracking_actions_are_created_updated_and_exported",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Retirer du groupement",
+      "kind": "command",
+      "status": "todo",
+      "where": "Group… > Remove grouping.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Retirer les signets de la sélection",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Remove marks from the selection.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py",
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Revenir à la chronologie",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "timeline.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Rouvrir le dernier onglet fermé",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Règles",
+      "kind": "command",
+      "status": "covered",
+      "where": "Colour rules…",
+      "test": "tests/web/test_web_routes.py::test_colour_rules_round_trip",
+      "evidence": "backend",
+      "sources": [
+        "modular_workspace.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Règles de coloration…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Règles globales",
+      "kind": "command",
+      "status": "covered",
+      "where": "Colour rules…, stored with the analysis.",
+      "test": "tests/web/test_web_routes.py::test_global_rules_reach_every_analysis_that_has_the_column",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Réinitialiser la vue",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Réinitialiser les largeurs",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Résumés et tri des groupes…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Sans date / corrélation uniquement",
+      "kind": "command",
+      "status": "covered",
+      "where": "Timeline: the 'no date (correlation only)' option of a source.",
+      "test": "tests/web/test_web_routes.py::test_the_timeline_reads_a_date_the_way_the_analyst_chooses",
+      "evidence": "backend",
+      "sources": [
+        "timeline.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Sauvegarde automatique du case (2 min)",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "investigation_tools.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
     },
     {
       "label": "Sessions et compatibilité",
@@ -1394,24 +2200,337 @@
       "status": "declared",
       "where": "",
       "test": "",
+      "evidence": "",
+      "sources": [
+        "command_layout.py"
+      ],
       "reason": "The desktop's case submenu: open a session file, save one, import a Timeline Explorer reader. The Host keeps sessions with the case instead.",
       "plan": ""
     },
     {
-      "label": "Standard / personnalisé",
+      "label": "Show the alerts in the grid",
+      "kind": "command",
+      "status": "todo",
+      "where": "Hayabusa tab, the Show button: the alert analysis, filtered on the rule.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "hayabusa.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Signet / note…",
       "kind": "command",
       "status": "covered",
-      "where": "Display settings > palette: Custom colours, the desktop's six keys.",
-      "test": "test_the_palette_offers_presets_and_custom_colours",
+      "where": "Row details: bookmark note.",
+      "test": "tests/web/test_web_routes.py::test_bookmarks_and_cell_notes_round_trip",
+      "evidence": "backend",
+      "sources": [
+        "app.py",
+        "menus.py"
+      ],
       "reason": "",
       "plan": ""
     },
     {
-      "label": "Épingler à droite",
+      "label": "Sombre",
+      "kind": "command",
+      "status": "todo",
+      "where": "Display settings > palette: Dark.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "preferences_dialog.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Standard / personnalisé",
+      "kind": "command",
+      "status": "todo",
+      "where": "Display settings > palette: Custom colours, the desktop's six keys.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "preferences_dialog.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Supprimer le case…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Surligner un texte…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Tous les artefacts",
       "kind": "command",
       "status": "covered",
+      "where": "Analyses tree: every analysis of the case.",
+      "test": "tests/web/test_web_service.py::test_analysis_columns_and_rows",
+      "evidence": "backend",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Tous les cases",
+      "kind": "command",
+      "status": "covered",
+      "where": "Cases tab.",
+      "test": "tests/web/test_web_service.py::test_cases_are_listed",
+      "evidence": "backend",
+      "sources": [
+        "operations.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Toute la ligne",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "advanced_dialogs.py"
+      ],
+      "reason": "A scope value of a note.",
+      "plan": ""
+    },
+    {
+      "label": "Tri sur plusieurs colonnes…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Shift-click a header for a second sort key.",
+      "test": "tests/web/test_browser_commands.py::test_multi_column_sort_orders_by_each_key_in_turn",
+      "evidence": "browser",
+      "sources": [
+        "app.py",
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "Trier par ordre croissant",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Sort ascending, or a header click.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Trier par ordre décroissant",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row menu > Sort descending, or a header click.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Tutoriel complet — toutes les fonctionnalités",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Type de tri",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "A sort value, not a command.",
+      "plan": ""
+    },
+    {
+      "label": "Valeurs du champ cible",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "advanced_dialogs.py"
+      ],
+      "reason": "A value list inside the pivot dialog.",
+      "plan": ""
+    },
+    {
+      "label": "Vider la file d’ouverture",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Voir le contexte EVTX de cette alerte",
+      "kind": "command",
+      "status": "todo",
+      "where": "Alert row menu: a context analysis, built by the core's alert_context.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Voir le contexte EVTX de l’alerte",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "alert_context.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Vérifier les imports et diagnostics…",
+      "kind": "command",
+      "status": "covered",
+      "where": "Imports tab, with the Not imported / Error filters.",
+      "test": "tests/web/test_web_routes.py::test_the_import_history_lists_the_files_of_the_case",
+      "evidence": "backend",
+      "sources": [
+        "command_layout.py"
+      ],
+      "reason": "",
+      "plan": ""
+    },
+    {
+      "label": "À droite",
+      "kind": "parameter",
+      "status": "declared",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "preferences_dialog.py"
+      ],
+      "reason": "A position value, not a command.",
+      "plan": ""
+    },
+    {
+      "label": "À propos de Fireblade",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Éditer la note de la sélection…",
+      "kind": "command",
+      "status": "todo",
+      "where": "Row details note applied to the whole selection.",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Éditeur ET / OU / NON…",
+      "kind": "command",
+      "status": "todo",
+      "where": "",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "app.py"
+      ],
+      "reason": "",
+      "plan": "Identify the corresponding Host command and verify its behavior before claiming parity."
+    },
+    {
+      "label": "Épingler à droite",
+      "kind": "command",
+      "status": "todo",
       "where": "Row menu > Pin on the right, and Columns… > pin right.",
-      "test": "test_a_column_can_be_frozen_on_either_edge",
+      "test": "",
+      "evidence": "",
+      "sources": [
+        "menus.py"
+      ],
+      "reason": "",
+      "plan": "Add or identify a functional regression that exercises this exact command; source presence alone is not qualification."
+    },
+    {
+      "label": "Épingler à gauche",
+      "kind": "command",
+      "status": "covered",
+      "where": "Pinned columns freeze on the left.",
+      "test": "tests/web/test_web_routes.py::test_display_layout_is_saved_in_the_analysis",
+      "evidence": "backend",
+      "sources": [
+        "menus.py"
+      ],
       "reason": "",
       "plan": ""
     }

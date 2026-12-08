@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -14,6 +15,8 @@ from pathlib import Path
 
 def unpack(archive, destination):
     destination = Path(destination).resolve()
+    if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+        raise ValueError("Extract into an empty staging directory; existing cache left unchanged")
     with zipfile.ZipFile(archive) as zipped:
         for item in zipped.infolist():
             target = (destination / item.filename).resolve()
@@ -44,86 +47,88 @@ def _unique(folder, stem, tag, suffix):
     return target
 
 
-def flatten_rules(resources):
-    """Hayabusa reads rules by content: the Sigma tree depth buys nothing but long paths."""
-    renamed = {}
-    for source in sorted((Path(resources) / "forensic-tools" / "Hayabusa" / "rules").glob("*")):
-        if not source.is_dir():
-            continue
-        for rule in sorted(source.rglob("*.yml")):
-            if rule.parent == source:
-                continue
-            relative = rule.relative_to(resources).as_posix()
-            tag = hashlib.sha1(relative.encode("utf-8")).hexdigest()[:6]
-            target = (
-                _unique(source, rule.stem, tag, rule.suffix)
-                if (source / rule.name).exists()
-                else source / rule.name
-            )
-            rule.rename(target)
-            renamed[relative] = target.relative_to(resources).as_posix()
-    for folder in sorted(
-        (Path(resources) / "forensic-tools" / "Hayabusa" / "rules").rglob("*"), reverse=True
-    ):
-        if folder.is_dir() and not any(folder.iterdir()):
-            folder.rmdir()
-    return renamed
-
-
 def shorten_paths(resources, archive_prefix=ARCHIVE_PREFIX, limit=PATH_LIMIT):
-    """The archive is extracted by hand: every entry must fit Windows Explorer's 260 chars."""
+    """Shorten only independent Hayabusa rule filenames; preserve all other paths.
+
+    A path budget is not permission to move contractually named resources, DLLs,
+    map files or license notices. Fail before modifying the tree if such a path
+    is too long.
+    """
     resources = Path(resources)
-    renamed = flatten_rules(resources)
-    short = resources / "short"
-    for path in sorted(resources.rglob("*")):
-        if not path.is_file():
-            continue
+    rules = resources / "forensic-tools" / "Hayabusa" / "rules"
+    overlong = [
+        path
+        for path in sorted(resources.rglob("*"))
+        if path.is_file()
+        and len(archive_prefix) + len(path.relative_to(resources).as_posix()) > limit
+    ]
+    for path in overlong:
+        if (
+            path.suffix.lower() not in (".yml", ".yaml")
+            or not path.is_relative_to(rules)
+            or len(path.relative_to(rules).parts) < 2
+        ):
+            raise ValueError("Resource path too long; preserve its contractual name: " + str(path))
+    renamed = {}
+    for path in overlong:
         relative = path.relative_to(resources).as_posix()
-        if len(archive_prefix) + len(relative) <= limit:
-            continue
-        parent, _, name = relative.rpartition("/")
-        budget = limit - len(archive_prefix) - (len(parent) + 1 if parent else 0)
-        suffix = path.suffix
-        tag = hashlib.sha1(relative.encode("utf-8")).hexdigest()[:6]
-        keep = budget - len(suffix) - len(tag) - 1
-        if keep >= 6:
-            target = _unique(path.parent, path.stem[:keep], tag, suffix)
-        else:
-            short.mkdir(exist_ok=True)
-            target = _unique(short, "f", tag, suffix)
+        # Keep the rule's top-level family and map directly to the final name.
+        family = rules / path.relative_to(rules).parts[0]
+        budget = limit - len(archive_prefix) - len(family.relative_to(resources).as_posix()) - 1
+        tag = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:10]
+        keep = budget - len(tag) - len(path.suffix) - 1
+        if keep < 1:
+            raise ValueError("Rule family path too long: " + str(family))
+        target = _unique(family, path.stem[:keep], tag, path.suffix)
+        if len(archive_prefix) + len(target.relative_to(resources).as_posix()) > limit:
+            raise ValueError("Rule path too long after shortening: " + relative)
         path.rename(target)
         renamed[relative] = target.relative_to(resources).as_posix()
+    # The ZIP includes directory entries too. Only redundant empty rule
+    # directories are removed; other contractual directories must fit.
+    for directory in sorted(rules.rglob("*"), key=lambda path: len(path.parts), reverse=True):
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
     for path in resources.rglob("*"):
-        if path.is_file():
-            relative = path.relative_to(resources).as_posix()
-            if len(archive_prefix) + len(relative) > limit:
-                raise ValueError("Chemin encore trop long dans l’archive : " + relative)
+        if len(archive_prefix) + len(path.relative_to(resources).as_posix()) > limit:
+            raise ValueError("Resource path too long in final staging: " + str(path))
     return renamed
+
+
+def pinned_checkout(spec, destination):
+    """A fresh source tree per build; never reuse untracked/patched cache contents."""
+    subprocess.run(
+        ["git", "clone", "--no-checkout", spec["repository"], str(destination)], check=True
+    )
+    commit = spec["commit"]
+    subprocess.run(["git", "fetch", "origin", commit], cwd=destination, check=True)
+    subprocess.run(["git", "checkout", "--detach", commit], cwd=destination, check=True)
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=destination, text=True
+    ).strip()
+    if revision != commit:
+        raise ValueError("Révision du parseur incorrecte")
 
 
 def build(root, resources):
     root, resources = Path(root), Path(resources)
+    cache = root / "build" / "forensic-sources"
+    cache.mkdir(parents=True, exist_ok=True)
+    # A failed or interrupted old checkout stays untouched and cannot influence
+    # this build. Only our private staging tree is cleaned.
+    with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as checkout:
+        return build_from_checkout(root, resources, Path(checkout))
+
+
+def build_from_checkout(root, resources, checkout):
     lock = json.loads((root / "config/forensic-toolchain.json").read_text())
     destination = resources / "forensic-tools"
     destination.mkdir(parents=True, exist_ok=True)
     legal = resources / "legal" / "forensic-tools"
     legal.mkdir(parents=True, exist_ok=True)
-    checkout = root / "build" / "forensic-sources"
-    checkout.mkdir(parents=True, exist_ok=True)
     for tool in lock["parsers"]:
         source = checkout / tool["name"]
-        if not (source / ".git").exists():
-            subprocess.run(
-                ["git", "clone", "--no-checkout", tool["repository"], str(source)], check=True
-            )
-        subprocess.run(
-            ["git", "checkout", "--force", "--detach", tool["commit"]], cwd=source, check=True
-        )
-        revision = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=source, text=True
-        ).strip()
-        if revision != tool["commit"]:
-            raise ValueError("Révision du parseur incorrecte")
+        pinned_checkout(tool, source)
         notice = source / tool["license"]
         if "permission is hereby granted" not in notice.read_text(encoding="utf-8-sig").lower():
             raise ValueError("Licence du parseur à vérifier : " + tool["name"])
@@ -223,14 +228,8 @@ def build(root, resources):
         with urllib.request.urlopen(url, timeout=60) as response:
             (legal / ("WebCache-QA-" + name + ".txt")).write_bytes(response.read())
     plugins = lock["registry_plugins"]
-    source = checkout / "RegistryPlugins"
-    if not (source / ".git").exists():
-        subprocess.run(
-            ["git", "clone", "--no-checkout", plugins["repository"], str(source)], check=True
-        )
-    subprocess.run(
-        ["git", "checkout", "--force", "--detach", plugins["commit"]], cwd=source, check=True
-    )
+    source = registry_checkout = checkout / "RegistryPlugins"
+    pinned_checkout(plugins, source)
     notice = source / plugins["license"]
     if "permission is hereby granted" not in notice.read_text(encoding="utf-8-sig").lower():
         raise ValueError("Licence RegistryPlugins à vérifier")
@@ -310,13 +309,21 @@ def build(root, resources):
     shutil.copy2(binaries[0], destination / "Hayabusa" / "hayabusa.exe")
     if not (destination / "Hayabusa" / "rules").is_dir():
         raise ValueError("Règles Hayabusa absentes de l’archive ; publication refusée")
+    from scripts.windows.bundle import notice_destination
+
+    hayabusa_notices = {}
     for file in (destination / "Hayabusa").rglob("*"):
         if file.is_file() and any(
             s in file.name.casefold() for s in ("license", "copying", "notice")
         ):
-            target = legal / "Hayabusa" / file.relative_to(destination / "Hayabusa")
+            origin = file.relative_to(destination / "Hayabusa").as_posix()
+            target = notice_destination(legal / "Hayabusa", origin)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(file, target)
+            hayabusa_notices[origin] = target.relative_to(legal).as_posix()
+    (legal / "Hayabusa-notices.json").write_text(
+        json.dumps(hayabusa_notices, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     # Provide the corresponding source alongside the bundled AGPL executable.
     source_url = hayabusa["source_url"]
     with (
@@ -334,6 +341,63 @@ def build(root, resources):
             if name.endswith("/LICENSE.txt") and name.count("/") == 1
         )
         (legal / "Hayabusa-LICENSE.txt").write_bytes(zipped.read(license_name))
+    (legal / "SOURCES.txt").write_text(
+        json.dumps(lock, indent=2) + "\nHayabusa source: " + source_url + "\n", encoding="utf-8"
+    )
+    qa = destination / "qa"
+    qa.mkdir(exist_ok=True)
+    fixture = lock["evtx_fixture"]["url"]
+    sample = load_evtx_fixture(lock["evtx_fixture"])
+    (qa / "System.evtx").write_bytes(sample)
+    (legal / "QA-SOURCE.txt").write_text(
+        "EVTX public de démonstration (DeepBlueCLI), non issu d’une collecte utilisateur.\n"
+        + fixture
+        + "\n",
+        encoding="utf-8",
+    )
+    registry_samples = checkout / "RECmd" / "RECmd.Test" / "TestFiles" / "DFIRArtifactMuseum"
+    registry_qa = qa / "registry"
+    registry_qa.mkdir(exist_ok=True)
+    for name in ("SYSTEM", "SYSTEM.LOG1", "SYSTEM.LOG2"):
+        shutil.copy2(
+            registry_samples / "Win11" / "RathbunVM" / (name + ".gz"), registry_qa / (name + ".gz")
+        )
+    shutil.copy2(registry_samples / "README.md", legal / "Registry-QA-SOURCE.md")
+    fixture_license = lock["registry_fixture_license"]
+    with urllib.request.urlopen(fixture_license["url"], timeout=60) as response:
+        notice = response.read()
+    if hashlib.sha256(notice).hexdigest() != fixture_license["sha256"]:
+        raise ValueError("Licence DFIR Artifact Museum incorrecte")
+    (legal / "DFIR-Artifact-Museum-LICENSE.txt").write_bytes(notice)
+    # Inventory the packages used by the published parser outputs and the
+    # RegistryPlugin projects whose DLLs are shipped, never unrelated cached versions.
+    from scripts.windows.build_plugin_host import resolved_nuget_packages, stage_nuget_notices
+
+    metadata = list(destination.rglob("*.deps.json"))
+    for node in ET.parse(registry_checkout / plugins["solution"]).getroot().iter("Project"):
+        project = registry_checkout / node.attrib["Path"]
+        if project.stem.startswith("RegistryPlugin."):
+            assets = project.parent / "obj/project.assets.json"
+            if not assets.is_file():
+                raise ValueError("Resolved RegistryPlugin metadata missing: " + str(project))
+            metadata.append(assets)
+    packages = Path(os.environ.get("NUGET_PACKAGES", Path.home() / ".nuget" / "packages"))
+    resolved = resolved_nuget_packages(metadata)
+    notices = stage_nuget_notices(packages, legal / "NuGet", resources, resolved)
+    dependency_file = resources / "legal" / "DEPENDENCIES.json"
+    dependencies = json.loads(dependency_file.read_text(encoding="utf-8"))
+    dependency_file.write_text(
+        json.dumps(dependencies + notices, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    if not (destination / "Shellbags" / "Shellbags.dll").is_file():
+        raise ValueError("Hôte Shellbags absent")
+    (destination / "manifest.json").write_text(json.dumps(lock, indent=2), encoding="utf-8")
+    stage_parser_fixtures(root, destination)
+    shortened = shorten_paths(resources)
+    if shortened:
+        (destination / "shortened-paths.json").write_text(
+            json.dumps(shortened, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
     # Verify every shipped entry point with only the embedded .NET runtime.
     checks = []
     for tool in lock["parsers"]:
@@ -368,53 +432,6 @@ def build(root, resources):
         raise ValueError("Contrat CLI Hayabusa non vérifié")
     checks.append(dict(tool="Hayabusa", help_passed=True))
     (destination / "verification.json").write_text(json.dumps(checks, indent=2), encoding="utf-8")
-    (legal / "SOURCES.txt").write_text(
-        json.dumps(lock, indent=2) + "\nHayabusa source: " + source_url + "\n", encoding="utf-8"
-    )
-    qa = destination / "qa"
-    qa.mkdir(exist_ok=True)
-    fixture = lock["evtx_fixture"]["url"]
-    sample = load_evtx_fixture(lock["evtx_fixture"])
-    (qa / "System.evtx").write_bytes(sample)
-    (legal / "QA-SOURCE.txt").write_text(
-        "EVTX public de démonstration (DeepBlueCLI), non issu d’une collecte utilisateur.\n"
-        + fixture
-        + "\n",
-        encoding="utf-8",
-    )
-    registry_samples = checkout / "RECmd" / "RECmd.Test" / "TestFiles" / "DFIRArtifactMuseum"
-    registry_qa = qa / "registry"
-    registry_qa.mkdir(exist_ok=True)
-    for name in ("SYSTEM", "SYSTEM.LOG1", "SYSTEM.LOG2"):
-        shutil.copy2(
-            registry_samples / "Win11" / "RathbunVM" / (name + ".gz"), registry_qa / (name + ".gz")
-        )
-    shutil.copy2(registry_samples / "README.md", legal / "Registry-QA-SOURCE.md")
-    fixture_license = lock["registry_fixture_license"]
-    with urllib.request.urlopen(fixture_license["url"], timeout=60) as response:
-        notice = response.read()
-    if hashlib.sha256(notice).hexdigest() != fixture_license["sha256"]:
-        raise ValueError("Licence DFIR Artifact Museum incorrecte")
-    (legal / "DFIR-Artifact-Museum-LICENSE.txt").write_bytes(notice)
-    # Preserve NuGet license declarations and bundled license files of parser dependencies.
-    packages = Path(os.environ.get("NUGET_PACKAGES", Path.home() / ".nuget" / "packages"))
-    for source in packages.rglob("*"):
-        if source.is_file() and (
-            source.suffix == ".nuspec"
-            or any(s in source.name.casefold() for s in ("license", "notice", "copying"))
-        ):
-            target = legal / "NuGet" / source.relative_to(packages)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-    if not (destination / "Shellbags" / "Shellbags.dll").is_file():
-        raise ValueError("Hôte Shellbags absent")
-    (destination / "manifest.json").write_text(json.dumps(lock, indent=2), encoding="utf-8")
-    stage_parser_fixtures(root, destination)
-    shortened = shorten_paths(resources)
-    if shortened:
-        (destination / "shortened-paths.json").write_text(
-            json.dumps(shortened, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
     return destination
 
 

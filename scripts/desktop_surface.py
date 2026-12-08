@@ -1,10 +1,10 @@
-"""Exhaustive inventory of the desktop's user-reachable surface.
+"""Static inventory of the desktop's identifiable user-interface labels.
 
 The parity inventory (`scripts/parity_inventory.py`) reads `addAction`/`addMenu`
 calls with literal labels. That misses `QAction('…')` constructors, buttons,
 dialog titles and shortcuts, so the count it gives is a floor, not the surface.
-This one walks every Qt widget call with a literal, plus menus, tabs, actions
-and window titles, so nothing reachable is left out of the audit.
+This one includes controls and literal setters as well as menus, tabs and
+actions. Dynamic labels and repeated contexts still require runtime review.
 """
 
 from __future__ import annotations
@@ -16,7 +16,12 @@ import re
 from collections import Counter
 from pathlib import Path
 
-ACTION_CALLS = {"addAction", "addMenu", "addTab", "addItem", "insertAction", "insertMenu"}
+if __package__:
+    from .parity_inventory import assigned_widgets, call_name, literal_bindings, string_labels
+else:
+    from parity_inventory import assigned_widgets, call_name, literal_bindings, string_labels
+
+ACTION_CALLS = {"action", "addAction", "addMenu", "addTab", "addItem", "insertAction", "insertMenu"}
 BUTTON_CALLS = {"QPushButton", "QToolButton", "QCheckBox", "QRadioButton", "QCommandLinkButton"}
 TITLE_CALLS = {"setWindowTitle"}
 # A label that only decorates is not a feature: these are captions and chrome.
@@ -28,34 +33,11 @@ SKIP = {
     "year",
     "month",
     "day",
-    "OK",
-    "Cancel",
-    "Annuler",
-    "Valider",
-    "Fermer",
-    "Close",
-    "Ouvrir",
-    "Open",
-    "Enregistrer",
-    "Save",
 }
 
 
-def literals(node: ast.AST) -> list[str]:
-    found = []
-    for child in ast.walk(node):
-        if isinstance(child, ast.Constant) and isinstance(child.value, str):
-            text = child.value.strip()
-            if 2 <= len(text) <= 160:
-                found.append(text)
-        elif isinstance(child, ast.Call) and getattr(child.func, "id", "") == "translate":
-            if (
-                child.args
-                and isinstance(child.args[0], ast.Constant)
-                and isinstance(child.args[0].value, str)
-            ):
-                found.append(child.args[0].value.strip())
-    return found
+def literals(node: ast.Call) -> list[str]:
+    return string_labels(node)
 
 
 def collect(paths: list[Path]) -> dict:
@@ -63,12 +45,16 @@ def collect(paths: list[Path]) -> dict:
     for path in paths:
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
-        except SyntaxError:
-            continue
+        except SyntaxError as error:
+            raise ValueError(f"Cannot inventory {path}: {error}") from error
+        bindings = literal_bindings(tree)
+        widgets = assigned_widgets(
+            tree, {"QAction": "action", **dict.fromkeys(BUTTON_CALLS, "button")}
+        )
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
-            name = getattr(node.func, "attr", "") or getattr(node.func, "id", "")
+            name = call_name(node)
             if name in ACTION_CALLS:
                 kind = "tab" if name == "addTab" else "action"
             elif name in BUTTON_CALLS:
@@ -79,9 +65,13 @@ def collect(paths: list[Path]) -> dict:
                 kind = "shortcut"
             elif name == "QAction":
                 kind = "action"
+            elif name == "setText" and isinstance(node.func, ast.Attribute):
+                kind = widgets.get(ast.unparse(node.func.value))
+                if not kind:
+                    continue
             else:
                 continue
-            for label in literals(node):
+            for label in string_labels(node, bindings):
                 if not re.search(r"[A-Za-zÀ-ÿ]", label):
                     continue
                 if label.lower() in {item.lower() for item in SKIP}:
@@ -98,7 +88,7 @@ def main(argv=None) -> int:
     parser.add_argument("--src", type=Path, default=Path("src/fireblade/ui"))
     parser.add_argument("--out", type=Path, default=Path("/tmp/desktop_surface.json"))
     args = parser.parse_args(argv)
-    surface = collect(sorted(args.src.glob("*.py")))
+    surface = collect(sorted(args.src.rglob("*.py")))
     args.out.write_text(json.dumps(surface, ensure_ascii=False, indent=1), encoding="utf-8")
     counts = {kind: len(entries) for kind, entries in surface.items()}
     total = len({label for entries in surface.values() for label in entries})

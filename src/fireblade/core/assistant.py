@@ -393,11 +393,16 @@ def install_model(root, progress=None, model=None):
     spec = spec_of(name)
     weights = root / Path(spec["url"]).name
     if weights.is_file() and weights.stat().st_size == spec["bytes"]:
-        return weights
-    target, digest = download(
+        import hashlib
+
+        with weights.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if not spec["sha256"] or actual.casefold() == spec["sha256"].casefold():
+            return weights
+    target, _digest = download(
         spec["url"], weights, progress, expected_bytes=spec["bytes"], digest=spec["sha256"] or None
     )
-    return target, digest
+    return target
 
 
 class Server:

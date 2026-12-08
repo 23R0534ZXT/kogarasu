@@ -35,7 +35,7 @@ SOURCE_URL = "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.ta
 SOURCE_SHA256 = "a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4"
 
 
-def install(destination: Path):
+def _prepare(destination: Path):
     destination.mkdir(parents=True, exist_ok=True)
     for url, expected, members in TOOLS:
         with tempfile.TemporaryFile() as downloaded:
@@ -74,6 +74,37 @@ def install(destination: Path):
         downloaded.seek(0)
         with (destination / "7zip-source.tar.xz").open("wb") as output:
             shutil.copyfileobj(downloaded, output)
+
+
+def install(destination: Path):
+    """Validate every member and source archive before replacing installed tools."""
+    destination.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".archive-stage-", dir=destination) as temporary:
+        staged = Path(temporary) / "files"
+        _prepare(staged)
+        backup = Path(tempfile.mkdtemp(prefix=".archive-backup-", dir=destination))
+        moved, installed = [], []
+        try:
+            for item in sorted(staged.iterdir()):
+                target = destination / item.name
+                if target.exists() or target.is_symlink():
+                    target.replace(backup / item.name)
+                    moved.append(item.name)
+                item.replace(target)
+                installed.append(item.name)
+        except BaseException:
+            try:
+                for name in reversed(installed):
+                    (destination / name).replace(staged / name)
+                for name in reversed(moved):
+                    (backup / name).replace(destination / name)
+            except OSError as recovery:
+                raise RuntimeError(
+                    f"Archive tool update recovery required; previous files are in {backup}"
+                ) from recovery
+            shutil.rmtree(backup)
+            raise
+        shutil.rmtree(backup)
 
 
 if __name__ == "__main__":

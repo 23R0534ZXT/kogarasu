@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from fireblade.core.derived import FORMATS
 from fireblade.core.windows_zones import WINDOWS_ZONES
+from fireblade.ui.language import add_data_item
 
 
 class DerivedDialog(QDialog):
@@ -33,12 +34,12 @@ class DerivedDialog(QDialog):
             self.source = QComboBox()
             # Column headers are data: the definition must name the real column.
             for header in headers:
-                self.source.addItem(header, header)
+                add_data_item(self.source, header, header)
             layout.addRow("Colonne source", self.source)
             self.time = QComboBox()
             self.time.addItem("(date et heure dans la même colonne)", None)
             for name in headers:
-                self.time.addItem(name, name)
+                add_data_item(self.time, name, name)
             layout.addRow("Heure séparée", self.time)
             self.format = QComboBox()
             for key, label in FORMATS.items():

@@ -139,7 +139,14 @@ class InvestigationLibrary:
         active = data.get("active_collection")
         if active is not None and active not in [item["path"] for item in collections]:
             raise ValueError("Collecte active absente du case")
-        if len(json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")) > 256 * 1024:
+        if (
+            len(
+                json.dumps(data, ensure_ascii=False, indent=2).encode(
+                    "utf-8", errors="backslashreplace"
+                )
+            )
+            > 256 * 1024
+        ):
             raise ValueError("Fiche de case limitée à 256 Ko")
 
     def list(self):
@@ -312,7 +319,7 @@ class InvestigationLibrary:
                 raise ValueError("Version de récupération introuvable")
             session = self.session_path(previous)
             if session:
-                read_session(session)  # Missing analyses must not replace a usable case.
+                read_session(session, with_closed=True)  # Validate all referenced analyses.
             try:
                 current = self.read(identifier)
             except (OSError, ValueError, TypeError, KeyError):

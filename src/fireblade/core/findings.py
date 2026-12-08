@@ -19,6 +19,8 @@ lets a finding point at the rows it was built from.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -88,9 +90,10 @@ def _from_common_formats(text):
 
 def _first(row, *names):
     for name in names:
-        value = row.get(name)
-        if value not in (None, "", "-"):
-            return str(value).strip()
+        raw = row.get(name)
+        value = "" if raw is None else str(raw).strip()
+        if value not in ("", "-"):
+            return value
     return ""
 
 
@@ -116,6 +119,7 @@ class Group:
     incident: str = ""
     analysis: int | None = None
     source: str = ""
+    _group_identity: tuple | None = field(default=None, repr=False, compare=False)
 
     @property
     def severity(self):
@@ -186,91 +190,123 @@ class Incident:
         )
 
 
-def group_alerts(rows, gap_seconds=GAP_SECONDS, incident_window=INCIDENT_WINDOW_SECONDS):
+# A title alone is not a rule identity; distinct rules may share it.
+_FIELDS = {
+    "title": ("RuleTitle", "Title", "Rule"),
+    "host": ("Computer", "Host", "Hostname"),
+    "channel": ("Channel",),
+    "lvl": ("Level",),
+    "eid": ("EventID",),
+    "tac": ("MitreTactics", "MitreTacticsShort"),
+    "tech": ("MitreTags", "MitreTechniques"),
+    "rule": ("RuleID", "RuleId"),
+    "rfile": ("RuleFile",),
+    "det": ("Details", "DetailsShort"),
+    "stamp": ("Timestamp", "TimeCreated", "DateTime"),
+}
+
+
+def _digest(parts):
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def scope_key(key, source_identity):
+    """Namespace a finding by its owning analysis when merging different sources."""
+    return "source-finding:" + _digest((source_identity, key)) if source_identity else key
+
+
+def _identity(row):
+    # Use the same lowercasing as DuckDB for case-insensitive grouping.
+    return (
+        row["title"].lower(),
+        row["host"].lower(),
+        row["channel"].lower(),
+        level_of(row["lvl"]),
+        "id:" + row["rule"].lower() if row["rule"] else "file:" + row["rfile"].lower(),
+    )
+
+
+def _key(identity, start, source_identity):
+    key = "finding:" + _digest((*identity, start.isoformat() if start else None))
+    return scope_key(key, source_identity)
+
+
+def _tokens(values):
+    return tuple(
+        sorted(
+            {
+                token.strip()
+                for value in values
+                for token in (value or "").split("¦")
+                if token.strip() not in ("", "-")
+            }
+        )
+    )
+
+
+def group_alerts(
+    rows, gap_seconds=GAP_SECONDS, incident_window=INCIDENT_WINDOW_SECONDS, *, source_identity=""
+):
     """Turn alert rows into (groups, incidents).
 
     ``rows`` is any iterable of mappings with Hayabusa's own column names; the row's
     position in that iterable is its identifier, which is what a sample refers to.
-    Nothing is dropped: a row without a timestamp still joins a group.
+    Nothing is dropped: a row without a timestamp joins its rule's undated group.
     """
     buckets = {}
     for index, row in enumerate(rows):
-        stamp = instant(_first(row, "Timestamp", "TimeCreated", "DateTime"))
-        title = _first(row, "RuleTitle", "Title", "Rule")
-        host = _first(row, "Computer", "Host", "Hostname")
-        channel = _first(row, "Channel")
-        level = level_of(_first(row, "Level"))
-        key = (title.casefold(), host.casefold(), channel.casefold(), level)
-        bucket = buckets.get(key)
-        if bucket is None:
-            bucket = buckets[key] = dict(
-                title=title, host=host, channel=channel, level=level, rows=[], stamps=[]
-            )
-        bucket["rows"].append(index)
-        if stamp is not None:
-            bucket["stamps"].append(stamp)
+        fields = {key: _first(row, *names) for key, names in _FIELDS.items()}
+        stamp = instant(fields["stamp"])
+        buckets.setdefault(_identity(fields), []).append((stamp, index, fields))
 
     groups = []
-    for (_title, _host, _channel, level), bucket in buckets.items():
-        stamps = sorted(bucket["stamps"])
-        for start, end, members in _bursts(stamps, gap_seconds):
-            event_ids = []
-            tactics, techniques, rule_id, rule_file, details = "", "", "", "", ""
-            for index in bucket["rows"]:
-                row = rows[index]
-                for value in str(_first(row, "EventID")).split("¦"):
-                    value = value.strip()
-                    if value and value not in event_ids:
-                        event_ids.append(value)
-                tactics = tactics or _first(row, "MitreTactics", "MitreTacticsShort")
-                techniques = techniques or _first(row, "MitreTags", "MitreTechniques")
-                rule_id = rule_id or _first(row, "RuleID", "RuleId")
-                rule_file = rule_file or _first(row, "RuleFile")
-                details = details or _first(row, "Details", "DetailsShort")
-            key = "|".join(
-                (
-                    bucket["title"] or "(untitled)",
-                    bucket["host"],
-                    level,
-                    start.isoformat() if start else "no-date",
-                )
-            )
+    for identity, bucket in buckets.items():
+        dated = sorted((item for item in bucket if item[0] is not None), key=lambda item: item[:2])
+        undated = [item for item in bucket if item[0] is None]
+        runs = _bursts(dated, gap_seconds)
+        if undated:
+            runs.append(undated)
+        for members in runs:
+            start, end = members[0][0], members[-1][0]
+
+            def representative(name, members=members):
+                return next((row[name] for _, _, row in members if row[name]), "")
+
             groups.append(
                 Group(
-                    key=key,
-                    title=bucket["title"] or "(untitled rule)",
-                    level=level,
-                    host=bucket["host"],
-                    channel=bucket["channel"],
-                    event_ids=tuple(event_ids),
-                    tactics=tactics,
-                    techniques=techniques,
-                    rule_id=rule_id,
-                    rule_file=rule_file,
+                    key=_key(identity, start, source_identity),
+                    title=representative("title") or "(untitled rule)",
+                    level=identity[3],
+                    host=representative("host"),
+                    channel=representative("channel"),
+                    event_ids=_tokens(row["eid"] for _, _, row in members),
+                    tactics=" ¦ ".join(_tokens(row["tac"] for _, _, row in members)),
+                    techniques=" ¦ ".join(_tokens(row["tech"] for _, _, row in members)),
+                    rule_id=representative("rule"),
+                    rule_file=representative("rfile"),
                     start=start,
                     end=end,
-                    count=len(members) if members else len(bucket["rows"]),
-                    samples=list(bucket["rows"][:MAX_SAMPLES]),
-                    details=details,
+                    count=len(members),
+                    samples=[index for _, index, _ in members[:MAX_SAMPLES]],
+                    details=representative("det"),
                 )
             )
-    groups.sort(key=lambda item: (item.span(), -item.severity, item.title.casefold()))
-    incidents = _incidents(groups, incident_window)
-    return groups, incidents
+    groups.sort(key=lambda item: (item.span(), -item.severity, item.title.casefold(), item.key))
+    return groups, _incidents(groups, incident_window)
 
 
-def _bursts(stamps, gap_seconds):
-    """Sorted timestamps into [start, end, members] runs separated by more than the gap."""
-    if not stamps:
-        return [(None, None, [])]
-    runs, current = [], [stamps[0]]
-    for stamp in stamps[1:]:
-        if (stamp - current[-1]).total_seconds() > gap_seconds:
-            runs.append((current[0], current[-1], current))
-            current = [stamp]
+def _bursts(members, gap_seconds):
+    """Sorted timestamped row tuples into runs separated by more than the gap."""
+    if not members:
+        return []
+    runs, current = [], [members[0]]
+    for member in members[1:]:
+        if (member[0] - current[-1][0]).total_seconds() > gap_seconds:
+            runs.append(current)
+            current = [member]
         else:
-            current.append(stamp)
-    runs.append((current[0], current[-1], current))
+            current.append(member)
+    runs.append(current)
     return runs
 
 
@@ -311,150 +347,214 @@ def summarise(groups):
 
 
 def _columns(case):
-    """The Hayabusa columns this analysis actually has, quoted for SQL."""
-    wanted = (
-        "Timestamp",
-        "RuleTitle",
-        "Level",
-        "Computer",
-        "Channel",
-        "EventID",
-        "MitreTactics",
-        "MitreTags",
-        "RuleID",
-        "RuleFile",
-        "Details",
-        "DetailsShort",
-    )
+    """Resolve Hayabusa column aliases, ignoring blanks and '-' placeholders."""
+    headers = {name: i for i, name in enumerate(case.headers)}
     found = {}
-    for name in wanted:
-        try:
-            index = case.headers.index(name)
-        except ValueError:
-            continue
-        found[name] = case.column(index)
+    for key, names in _FIELDS.items():
+        values = [
+            f"nullif(nullif(trim({case.column(headers[name])}), ''), '-')"
+            for name in names
+            if name in headers
+        ]
+        if values:
+            found[key] = "coalesce(" + ", ".join(values + ["''"]) + ")"
     return found
 
 
-def group_alerts_sql(case, gap_seconds=GAP_SECONDS, incident_window=INCIDENT_WINDOW_SECONDS):
+def _parsed_ctes(case):
+    columns = _columns(case)
+    if "title" not in columns:
+        raise ValueError("Cette analyse ne contient pas de colonne RuleTitle")
+    projections = ", ".join(columns.get(key, "''") + f" AS {key}" for key in _FIELDS)
+    levels = (
+        "CASE lower(lvl) "
+        + " ".join(f"WHEN '{name}' THEN '{level}'" for name, level in _LEVEL_ALIASES.items())
+        + " ELSE 'informational' END"
+    )
+    return f"""
+WITH raw AS (
+            SELECT __row_id AS rid, {projections} FROM events
+        ), parsed AS (
+            SELECT *, lower(title) AS title_key, lower(host) AS host_key,
+                   lower(channel) AS channel_key, {levels} AS level_name,
+                   CASE WHEN rule <> '' THEN 'id:' || lower(rule)
+                        ELSE 'file:' || lower(rfile) END AS rule_key,
+                   CASE WHEN isfinite(try_cast(stamp AS TIMESTAMPTZ))
+                        THEN try_cast(stamp AS TIMESTAMPTZ) END AS ts
+            FROM raw
+        )
+    """
+
+
+def group_alerts_sql(
+    case, gap_seconds=GAP_SECONDS, incident_window=INCIDENT_WINDOW_SECONDS, *, source_identity=""
+):
     """The same grouping as ``group_alerts``, done by DuckDB.
 
-    Millions of alerts cannot be grouped in a Python loop without holding them all in
-    memory; a window function over the events table can. The dated alerts are cut into
-    bursts per rule and host by the gap between two consecutive timestamps, the undated
-    ones are counted as one burst of their own, and the incident windows are then built
-    on the few hundred groups this returns.
-
-    The caller holds the case's operation lock; this function does not open one.
+    A window function assigns each alert its run. Undated alerts are partitioned
+    separately, and aggregate samples are bounded to MAX_SAMPLES inside DuckDB.
+    Distinct EventIDs and rule metadata are collected over the whole run, not only
+    the sampled rows. The caller holds the case's operation lock.
     """
-    columns = _columns(case)
-    if "RuleTitle" not in columns:
-        raise ValueError("Cette analyse ne contient pas de colonne RuleTitle")
-    title = columns["RuleTitle"]
-    host = columns.get("Computer", "'unknown'")
-    channel = columns.get("Channel", "''")
-    level = columns.get("Level", "'informational'")
-    event_id = columns.get("EventID", "''")
-    tactics = columns.get("MitreTactics", "''")
-    techniques = columns.get("MitreTags", "''")
-    rule_id = columns.get("RuleID", "''")
-    rule_file = columns.get("RuleFile", "''")
-    details = columns.get("Details", columns.get("DetailsShort", "''"))
-    stamp = columns.get("Timestamp")
+    parsed_ctes = _parsed_ctes(case)
     gap = int(gap_seconds)
-
-    if stamp is None:
-        return group_alerts((), gap_seconds, incident_window)
-
-    dated = f"""
-        WITH parsed AS (
-            SELECT __row_id AS rid, {title} AS title, {host} AS host, {channel} AS channel,
-                   {level} AS lvl, {event_id} AS eid, {tactics} AS tac, {techniques} AS tech,
-                   {rule_id} AS rule, {rule_file} AS rfile, {details} AS det,
-                   TRY_CAST({stamp} AS TIMESTAMPTZ) AS ts
-            FROM events
-        ), marked AS (
+    # Keep the normalized group identity independent of the spelling of the first
+    # record, and preserve that record's displayed values for the analyst.
+    partition = "title_key, host_key, channel_key, level_name, rule_key, ts IS NULL"
+    order = "ts, rid"
+    representative = "struct_pack(ts := coalesce(ts, TIMESTAMPTZ 'infinity'), rid := rid)"
+    fields = ("title", "host", "channel", "rule", "rfile", "det")
+    reps = ", ".join(f"arg_min(nullif({field}, ''), {representative})" for field in fields)
+    query = f"""
+        {parsed_ctes}, marked AS (
             SELECT *,
-                   CASE WHEN lag(ts) OVER w IS NULL THEN 1
-                        WHEN date_diff('second', lag(ts) OVER w, ts) > {gap} THEN 1
+                   CASE WHEN row_number() OVER w = 1 THEN 1
+                        WHEN ts - lag(ts) OVER w > {gap} * INTERVAL '1 second' THEN 1
                         ELSE 0 END AS starts
-            FROM parsed WHERE ts IS NOT NULL
-            WINDOW w AS (PARTITION BY title, host, channel, lvl ORDER BY ts)
+            FROM parsed WINDOW w AS (PARTITION BY {partition} ORDER BY {order})
         ), numbered AS (
-            SELECT *, sum(starts) OVER (PARTITION BY title, host, channel, lvl ORDER BY ts
+            SELECT *, sum(starts) OVER (PARTITION BY {partition} ORDER BY {order}
                                         ROWS UNBOUNDED PRECEDING) AS burst
             FROM marked
         )
-        SELECT title, host, channel, lvl, min(ts) AS start, max(ts) AS end, count(*) AS n,
-               min(eid) AS eid, min(tac) AS tac, min(tech) AS tech, min(rule) AS rule,
-               min(rfile) AS rfile, min(det) AS det,
-               list(rid ORDER BY ts) AS rows
-        FROM numbered GROUP BY title, host, channel, lvl, burst
+        SELECT title_key, host_key, channel_key, level_name, rule_key,
+               min(ts), max(ts), count(*),
+               list(DISTINCT eid), list(DISTINCT tac), list(DISTINCT tech),
+               {reps}, arg_min(rid, {representative}, {MAX_SAMPLES})
+        FROM numbered GROUP BY {partition}, burst
     """
-    undated = f"""
-        SELECT {title} AS title, {host} AS host, {channel} AS channel, {level} AS lvl,
-               CAST(NULL AS TIMESTAMPTZ) AS start, CAST(NULL AS TIMESTAMPTZ) AS end, count(*) AS n,
-               min({event_id}) AS eid, min({tactics}) AS tac, min({techniques}) AS tech,
-               min({rule_id}) AS rule, min({rule_file}) AS rfile, min({details}) AS det,
-               list(__row_id) AS rows
-        FROM events WHERE TRY_CAST({stamp} AS TIMESTAMPTZ) IS NULL
-        GROUP BY 1, 2, 3, 4
-    """
-    fields = (
-        "title",
-        "host",
-        "channel",
-        "lvl",
-        "start",
-        "end",
-        "n",
-        "eid",
-        "tac",
-        "tech",
-        "rule",
-        "rfile",
-        "det",
-        "rows",
-    )
-    cursor = case.db.execute(dated + " UNION ALL " + undated)
     groups = []
-    for record in cursor.fetchall():
-        row = dict(zip(fields, record))
-        level_name = level_of(row["lvl"])
-        start = row["start"].astimezone(UTC) if row["start"] is not None else None
-        end = row["end"].astimezone(UTC) if row["end"] is not None else None
-        event_ids = tuple(
-            value.strip()
-            for value in str(row["eid"] or "").split("¦")
-            if value.strip() and value.strip() != "-"
-        )
-        keys = list(row["rows"] or [])
+    for record in case.db.execute(query).fetchall():
+        identity = record[:5]
+        start, end = (stamp.astimezone(UTC) if stamp is not None else None for stamp in record[5:7])
+        (
+            count,
+            eids,
+            tactics,
+            techniques,
+            title,
+            host,
+            channel,
+            rule,
+            rule_file,
+            details,
+            samples,
+        ) = record[7:]
         groups.append(
             Group(
-                key="|".join(
-                    (
-                        row["title"] or "(untitled)",
-                        row["host"] or "",
-                        level_name,
-                        start.isoformat() if start else "no-date",
-                    )
-                ),
-                title=row["title"] or "(untitled rule)",
-                level=level_name,
-                host=row["host"] or "",
-                channel=row["channel"] or "",
-                event_ids=event_ids,
-                tactics=row["tac"] or "",
-                techniques=row["tech"] or "",
-                rule_id=row["rule"] or "",
-                rule_file=row["rfile"] or "",
+                key=_key(identity, start, source_identity),
+                title=title or "(untitled rule)",
+                level=identity[3],
+                host=host or "",
+                channel=channel or "",
+                event_ids=_tokens(eids),
+                tactics=" ¦ ".join(_tokens(tactics)),
+                techniques=" ¦ ".join(_tokens(techniques)),
+                rule_id=rule or "",
+                rule_file=rule_file or "",
                 start=start,
                 end=end,
-                count=int(row["n"]),
-                samples=[int(value) for value in keys[:MAX_SAMPLES]],
-                details=row["det"] or "",
+                count=int(count),
+                samples=[int(value) for value in samples],
+                details=details or "",
+                _group_identity=identity,
             )
         )
-    groups.sort(key=lambda item: (item.span(), -item.severity, item.title.casefold()))
-    incidents = _incidents(groups, incident_window)
-    return groups, incidents
+    groups.sort(key=lambda item: (item.span(), -item.severity, item.title.casefold(), item.key))
+    return groups, _incidents(groups, incident_window)
+
+
+def _member_predicate(identity, start, end):
+    where = "title_key=? AND host_key=? AND channel_key=? AND level_name=? AND rule_key=?"
+    args = list(identity)
+    if start is None:
+        where += " AND ts IS NULL"
+    else:
+        where += " AND ts BETWEEN ? AND ?"
+        args.extend((start, end))
+    return where, args
+
+
+def finding_filter(case, group):
+    """Compact structured exact scope for a fresh SQL finding, even a large one."""
+    from fireblade.core.models import Filter
+
+    if group._group_identity is None:
+        raise ValueError("An exact SQL finding is required")
+    value = json.dumps(
+        {
+            "identity": group._group_identity,
+            "start": group.start.isoformat() if group.start else None,
+            "end": group.end.isoformat() if group.end else None,
+            "count": group.count,
+            "sha256": case.info.get("sha256"),
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    finding_member_condition(case, value)
+    return Filter(-1, "finding_members", value)
+
+
+def finding_member_condition(case, value):
+    """Compile only the bounded, typed member identity, never SQL from a filter."""
+    if not isinstance(value, str) or len(value) > 16384:
+        raise ValueError("Invalid finding scope")
+    payload = json.loads(value)
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"identity", "start", "end", "count", "sha256"}
+        or payload["sha256"] != case.info.get("sha256")
+        or not isinstance(payload["sha256"], str)
+        or not payload["sha256"]
+        or type(payload["count"]) is not int
+        or not 1 <= payload["count"] <= case.info.get("rows", 0)
+    ):
+        raise ValueError("The finding scope no longer matches the analysis; refresh the findings")
+    identity = payload["identity"]
+    if (
+        not isinstance(identity, list)
+        or len(identity) != 5
+        or any(not isinstance(field, str) for field in identity)
+        or identity[3] not in LEVELS
+    ):
+        raise ValueError("Invalid finding scope")
+    start, end = payload["start"], payload["end"]
+    if start is not None or end is not None:
+        if not isinstance(start, str) or not isinstance(end, str):
+            raise ValueError("Invalid finding time range")
+        start, end = instant(start), instant(end)
+        if start is None or end is None or start > end:
+            raise ValueError("Invalid finding time range")
+    where, args = _member_predicate(identity, start, end)
+    # A stale group must never silently broaden to a different population.
+    # Validate its count against the same source rows, independent of other
+    # current grid filters and of the sampled rows used for previews.
+    sql = (
+        "events.__row_id IN ("
+        + _parsed_ctes(case)
+        + f", members AS (SELECT rid FROM parsed WHERE {where}) "
+        + "SELECT rid FROM members WHERE (SELECT count(*) FROM members)=?)"
+    )
+    return sql, [*args, payload["count"]]
+
+
+def finding_rows(case, group, *, limit):
+    """Read a bounded, exact group membership from the same SQL grouping population.
+
+    The group must come from this case's current SQL grouping. The caller holds
+    its operation lock and resolves the stable finding key again before using it.
+    Refuse oversized or changed populations; never silently return sample rows.
+    """
+    if type(limit) is not int or limit < 1 or group.count > limit:
+        raise ValueError("The finding exceeds the row selection limit")
+    if group._group_identity is None:
+        raise ValueError("An exact SQL finding is required")
+    where, args = _member_predicate(group._group_identity, group.start, group.end)
+    rows = case.db.execute(
+        _parsed_ctes(case) + f" SELECT rid FROM parsed WHERE {where} ORDER BY ts,rid LIMIT ?",
+        [*args, group.count + 1],
+    ).fetchall()
+    if len(rows) != group.count:
+        raise ValueError("The finding population changed; refresh the findings")
+    return [int(row[0]) for row in rows]

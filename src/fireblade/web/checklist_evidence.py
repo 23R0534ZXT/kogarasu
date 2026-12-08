@@ -13,7 +13,6 @@ import duckdb
 from fastapi import HTTPException, Query
 
 from fireblade.core.analysis_storage import connect_analysis
-from fireblade.core.attack_graph import tactic_keys
 from fireblade.core.investigation_areas import (
     AREAS,
     FIELDS,
@@ -26,10 +25,18 @@ from fireblade.core.sessions import MAX_SESSION_BYTES
 from fireblade.core.sparse_union import column_sql, sparse
 
 PAGE_ROWS = 65_536
-BATCH_ROWS = 128
+BATCH_ROWS = 32
 PAGE_SOURCES = 8
 PAGE_MATCHES = 30
 MAX_CELL = 1024
+MAX_CLASSIFICATION_CELL = 65536
+# Same leading/trailing whitespace as Python's str.strip(), which prepares a
+# row for classify(). SQL trim() by default only strips ASCII spaces.
+STRIP_CHARS = (
+    "\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+    + "".join(chr(i) for i in range(0x2000, 0x200B))
+    + "\u2028\u2029\u202f\u205f\u3000"
+)
 
 
 def _json(path, digest=None, *, fingerprint=False):
@@ -241,8 +248,20 @@ def _label(info):
     return Path(str(original).replace("\\", "/")).name[:240]
 
 
-def _rows(db, info, table, positions, start, stop, where="TRUE", params=(), limit=1):
-    columns = [f"left({column_sql(info, i)}, {MAX_CELL})" for i in positions]
+def _rows(
+    db,
+    info,
+    table,
+    positions,
+    start,
+    stop,
+    where="TRUE",
+    params=(),
+    limit=1,
+    *,
+    cell_limit=MAX_CELL,
+):
+    columns = [f"left({column_sql(info, i)}, {cell_limit})" for i in positions]
     return db.execute(
         f"SELECT {', '.join(['__row_id', *columns])} FROM {table} WHERE __row_id BETWEEN ? AND ? AND ({where}) ORDER BY __row_id LIMIT ?",
         [start, stop, *params, limit],
@@ -263,7 +282,16 @@ def _predicate(area, info, fields):
     args = []
 
     def col(*keys):
-        return next((column_sql(info, fields[k]) for k in keys if k in fields), None)
+        # A present schema column can be blank for one source record. Match
+        # the authoritative classifier's first nonempty value on each row.
+        columns = [
+            f"nullif(trim({column_sql(info, fields[key])}, '{STRIP_CHARS}'), '')"
+            for key in keys
+            if key in fields
+        ]
+        if len(columns) > 1:
+            return "coalesce(" + ", ".join(columns) + ")"
+        return columns[0] if columns else None
 
     tactics = col("mitretactics", "mitretacticsshort")
     if (
@@ -271,10 +299,9 @@ def _predicate(area, info, fields):
         and {"ruletitle", "level"} <= fields.keys()
         and {"ruleid", "eventid", "recordid", "eventrecordid"} & fields.keys()
     ):
-        clauses.append(
-            f"list_has_any(list_transform(regexp_split_to_array(lower(left({tactics},1024)), '[,;¦|]+'), token -> regexp_replace(token, '[^a-z0-9]', '', 'g')), ?::VARCHAR[])"
-        )
-        args.append(tactic_keys(AREAS[area]["label"]))
+        # Keep the predicate a superset. Python classifies complete tactic
+        # tokens instead of interpreting a clipped display field in SQL.
+        clauses.append(f"{tactics} IS NOT NULL")
     eid = col("eventid")
     channel = col("channel")
     provider = col("provider", "providername")
@@ -396,12 +423,28 @@ def _scan(library, identifier, secret, area, cursor):
                     stop = min(source.count, line + budget - 1)
                     record = source.raw.relative_to(folder).as_posix()
                     rows = _rows(
-                        db, info, table, fields.values(), line, stop, where, params, BATCH_ROWS
+                        db,
+                        info,
+                        table,
+                        fields.values(),
+                        line,
+                        stop,
+                        where,
+                        params,
+                        BATCH_ROWS,
+                        cell_limit=MAX_CLASSIFICATION_CELL + 1,
                     )
                     if len(rows) == BATCH_ROWS:
                         stop = rows[-1][0]
                     for row in rows:
                         original = int(row[0])
+                        if any(
+                            isinstance(v, str) and len(v) > MAX_CLASSIFICATION_CELL for v in row[1:]
+                        ):
+                            notes.append(
+                                "Some records exceeded the 65,536-character classification limit and were not classified. Inspect the original source rows."
+                            )
+                            continue
                         values = {
                             k: str(v).strip()
                             for k, v in zip(fields, row[1:], strict=True)
@@ -410,12 +453,16 @@ def _scan(library, identifier, secret, area, cursor):
                         match = classify(area, values, str(info.get("parser") or ""))
                         if match:
                             kind, title, reason = match
+                            if len(title) > MAX_CELL or len(reason) > MAX_CELL:
+                                notes.append(
+                                    "Some evidence previews were shortened. Open their source rows for complete values."
+                                )
                             page.append(
                                 (
                                     kind,
                                     dict(
-                                        title=title,
-                                        reason=reason,
+                                        title=title[:MAX_CELL],
+                                        reason=reason[:MAX_CELL],
                                         source=_label(info),
                                         record=record,
                                         line=original,

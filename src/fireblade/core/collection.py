@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -23,12 +24,14 @@ from pathlib import Path
 import duckdb
 
 from fireblade.core import catscale, csv_chunks
+from fireblade.core.encodings import filesystem_display
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.generic_files import classify as generic_classify
 from fireblade.core.i18n import translate
 from fireblade.core.import_index import load as load_index
 from fireblade.core.import_index import update as update_index
+from fireblade.core.import_index import usable as usable_index_receipt
 from fireblade.core.import_journal import ImportJournal
 from fireblade.core.models import View
 from fireblade.core.settings import Settings, auto_threads, grown_memory, physical_memory_mb
@@ -147,31 +150,69 @@ def verify_analysis(path):
 
 def atomic_json(path, value):
     path = Path(path)
-    temporary = path.with_name(path.name + ".partial")
-    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temporary, path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            errors="backslashreplace",
+            dir=path.parent,
+            prefix=path.name + ".",
+            suffix=".partial",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(value, stream, ensure_ascii=False, indent=2)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
-def _no_output_reason(source):
-    """Why a reader wrote nothing: an empty log, a file that is not one, or neither."""
+def _evtx_empty_shape(source):
+    """An explicit empty-reader receipt still needs a plausible complete container."""
+    try:
+        with Path(source).open("rb") as stream:
+            header = stream.read(128)
+            if len(header) < 128 or header[:8] != b"ElfFile\0":
+                return False
+            offset = int.from_bytes(header[40:42], "little")
+            chunks = int.from_bytes(header[42:44], "little")
+            size = os.fstat(stream.fileno()).st_size
+            if offset < 128 or size < offset or (size - offset) % 65536:
+                return False
+            if chunks > (size - offset) // 65536:
+                return False
+            for position in range(offset, size, 65536):
+                check_cancel()
+                stream.seek(position)
+                chunk = stream.read(512)
+                if len(chunk) != 512 or chunk[:8] != b"ElfChnk\0":
+                    return False
+                if int.from_bytes(chunk[48:52], "little") != 512:
+                    return False
+            return True
+    except OSError:
+        return False
+
+
+def _no_output_reason(source, *, verified_empty=False):
+    """No output is not, by itself, proof that an artifact contained no records."""
     source = Path(source)
-    suffix = source.suffix.casefold()
-    if suffix in (".automaticdestinations-ms", ".customdestinations-ms"):
-        # A jump list with no destination is a real file, just an empty one: the
-        # analyst must not go looking for a parser failure.
-        return str(translate("Aucune destination dans cette liste de raccourcis"))
-    if suffix == ".pf":
-        return str(translate("Aucun exécutable dans ce fichier de préchargement"))
-    if suffix != ".evtx":
+    if source.suffix.casefold() != ".evtx":
         return str(translate("Le parseur n’a rien écrit"))
     try:
         with source.open("rb") as stream:
-            signature = stream.read(8)
+            header = stream.read(128)
     except OSError as exc:
         return str(translate("Fichier illisible : {}")).format(str(exc)[:200])
-    if signature == b"ElfFile\x00":
+    if header[:8] != b"ElfFile\x00":
+        return str(translate("Fichier EVTX illisible : signature absente"))
+    if len(header) < 128:
+        return "EVTX file is truncated: incomplete header"
+    if verified_empty:
         return str(translate("Journal vide : aucune entrée"))
-    return str(translate("Fichier EVTX illisible : signature absente"))
+    return str(translate("Le parseur n’a rien écrit"))
 
 
 def _empty_output(csv):
@@ -432,7 +473,7 @@ def execute(command, cwd, log, timeout=3600):
                 process.wait(timeout=10)
 
 
-def _duplicate_key(entry):
+def _legacy_duplicate_key(entry):
     digest = entry["sha256"]
     if entry.get("tools") == ["CatScale"]:
         # Identical exports can refer to different paths, hosts or collection dates.
@@ -446,6 +487,103 @@ def _duplicate_key(entry):
         if entry["evtx_channel_scoped"]:
             return f"{digest}:evtx:{Path(entry['path']).name.casefold()}"
     return digest
+
+
+def _duplicate_key(entry):
+    base = _legacy_duplicate_key(entry)
+    if "reader_settings" not in entry:
+        return base
+    name = Path(entry["path"]).name
+    companions = entry.get("companions")
+    roles = (
+        None
+        if companions is None
+        else sorted(
+            (Path(path).name[len(name) :].casefold(), digest) for path, digest in companions.items()
+        )
+    )
+    identity = [base, entry.get("tools"), entry["reader_settings"], roles]
+    return (
+        entry["sha256"]
+        + ":read:"
+        + hashlib.sha256(
+            json.dumps(identity, ensure_ascii=True, sort_keys=True).encode("ascii")
+        ).hexdigest()
+    )
+
+
+def _companion_digests(source):
+    """Snapshot both presence and contents of every adjacent SQLite/hive companion."""
+    source = Path(source)
+    with source.open("rb") as stream:
+        magic = stream.read(16)
+    if magic.startswith(b"regf"):
+        suffixes = (".log1", ".log2")
+    elif magic == b"SQLite format 3\0":
+        suffixes = ("-wal", "-shm", "-journal")
+    else:
+        return None
+    expected = {source.name.casefold() + suffix for suffix in suffixes}
+    companions = {}
+    for path in sorted(source.parent.iterdir()):
+        if path.name.casefold() in expected:
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Companion inaccessible or not a regular file: " + str(path))
+            companions[str(path)] = sha256(path)
+    return companions
+
+
+def _successful_read(entry):
+    """Only a complete published read, or an explicit verified empty read, can deduplicate."""
+    runs = entry.get("runs") or []
+    if not runs:
+        return False
+    if entry.get("status") == "attention":
+        return all(
+            run.get("status") == "no_output"
+            and run.get("empty_verified") is True
+            and not run.get("warnings")
+            and not run.get("exit_error")
+            and not run.get("error")
+            for run in runs
+        )
+    return entry.get("status") == "complete" and all(
+        run.get("status") == "complete"
+        and run.get("outputs")
+        and all(
+            item.get("analysis") and Path(item["analysis"]).is_file() for item in run["outputs"]
+        )
+        for run in runs
+    )
+
+
+def _verify_replay_source(entry):
+    """A historical acquisition can be recreated, never replaced by new bytes."""
+    digest = entry.get("sha256")
+    if not digest:
+        if any(
+            run.get("outputs")
+            or run.get("empty_verified")
+            or run.get("status") in ("complete", "complete_with_warnings")
+            for run in entry.get("runs", [])
+        ):
+            raise ValueError(
+                "Historical read has no recorded source fingerprint; reconstruction refused"
+            )
+        return
+    source = Path(entry["path"])
+    actual = (
+        hashlib.sha256(os.fsencode(os.readlink(source))).hexdigest()
+        if source.is_symlink()
+        else sha256(source)
+    )
+    if actual != digest:
+        raise ValueError("Source changed since collection; reconstruction refused")
+    companions = None if source.is_symlink() else _companion_digests(source)
+    if companions is not None and ("companions" not in entry or companions != entry["companions"]):
+        raise ValueError(
+            "Companions changed or were not recorded at collection; reconstruction refused"
+        )
 
 
 def _evtx_has_records(path):
@@ -820,6 +958,15 @@ class Collection:
             raise ValueError("Organisation de collecte inconnue")
         self.sources = normalise_sources(root)
         self.root, self.output = common_root(self.sources), Path(output).resolve()
+        # The common root is a display convenience, not the authority to read another file.
+        self._source_folders = [
+            item.resolve() for item in self.sources if item.is_dir() and not item.is_symlink()
+        ]
+        self._source_files = {
+            item.parent.resolve() / item.name if item.is_symlink() else item.resolve()
+            for item in self.sources
+            if not item.is_dir() or item.is_symlink()
+        }
         if not _reopening:
             missing = [str(item) for item in self.sources if not item.exists()]
             if missing:
@@ -864,6 +1011,8 @@ class Collection:
 
         self._similar = {}
         self._seen_lock = threading.Lock()
+        self._seen_ready = threading.Condition(self._seen_lock)
+        self._active_reads = set()
         self.report = dict(
             format="fireblade-collection",
             version=1,
@@ -887,6 +1036,7 @@ class Collection:
         settle_empty_runs(data)
         if data.get("format") != "fireblade-collection" or data.get("version") != 1:
             raise ValueError("Dossier de travail Fireblade invalide")
+        options = data.get("read_options", {})
         instance = cls(
             data.get("sources") or data["source"],
             output,
@@ -895,7 +1045,10 @@ class Collection:
             progress,
             _reopening=True,
             index_folder=index_folder,
+            delimiter=options.get("delimiter"),
+            encoding=options.get("encoding", "auto"),
         )
+        instance.read_everything = options.get("read_everything", instance.read_everything)
         instance.report = data
         instance._extracted = {
             entry["path"]: entry["label"]
@@ -983,7 +1136,17 @@ class Collection:
             if evidence:
                 provenance = dict(evidence)
                 provenance["working_path"] = str(csv)
-            generated_csv = kind in ("organized", "Files", "TextReader", "CatScale", "LinuxLogs")
+            generated_csv = kind in (
+                "organized",
+                "Files",
+                "TextReader",
+                "HTMLPage",
+                "PDFReader",
+                "CatScale",
+                "LinuxLogs",
+                "WebCache",
+                "SRUM",
+            )
             case.import_csv(
                 csv,
                 delimiter="," if generated_csv else self.delimiter,
@@ -1088,6 +1251,7 @@ class Collection:
                 target = folder / (uuid.uuid4().hex + ".csv")
                 result = pdfreader.write_csv(path, target)
                 run["pdf"] = result
+                run["warnings"] = result["warnings"]
                 entry["tools"] = sorted(set(entry.get("tools", [])) | {tool})
                 if result["status"] in ("scanned", "encrypted", "unreadable", "empty"):
                     # Not a failure of the tool: what the file is, written as the reason.
@@ -1132,7 +1296,7 @@ class Collection:
                         size=path.stat().st_size,
                         sha256=entry.get("sha256", ""),
                         label=self.label_for(path),
-                        artifact=str(path),
+                        artifact=filesystem_display(path),
                         parser=tool,
                     )
                 )
@@ -1170,13 +1334,13 @@ class Collection:
         """The shortest name that still tells two analysed logs apart."""
         extracted = getattr(self, "_extracted", {})
         if str(source) in extracted:
-            return extracted[str(source)]
+            return filesystem_display(extracted[str(source)])
         path = Path(source)
         try:
             absolute = path.parent.resolve() / path.name if path.is_symlink() else path.resolve()
-            return absolute.relative_to(self.root).as_posix()
+            return filesystem_display(absolute.relative_to(self.root).as_posix())
         except ValueError:
-            return Path(source).name
+            return filesystem_display(absolute.as_posix())
 
     def prepare_output(self):
         self.output.mkdir(parents=True, exist_ok=False)
@@ -1310,45 +1474,52 @@ class Collection:
         while queue:
             check_cancel()
             source, entry = queue.popleft()
-            volumes = external_archives.volume_paths(source)
-            if volumes and source != volumes[0] and str(volumes[0].absolute()) in planned:
-                entry.update(
-                    status="companion",
-                    kind="archive-volume",
-                    reason="Archive volume associated with " + self.label_for(volumes[0]),
-                    tools=[],
-                    size=source.stat().st_size,
-                    sha256=sha256(source),
+            try:
+                volumes = external_archives.volume_paths(source)
+                if volumes and source != volumes[0] and str(volumes[0].absolute()) in planned:
+                    entry.update(
+                        status="companion",
+                        kind="archive-volume",
+                        reason="Archive volume associated with " + self.label_for(volumes[0]),
+                        tools=[],
+                        size=source.stat().st_size,
+                        sha256=sha256(source),
+                    )
+                    continue
+                depth = int(entry.get("archive_depth", 0))
+                archive_kind = (
+                    archives.archive_kind(source)
+                    if not source.is_symlink() and source.is_file()
+                    else None
                 )
-                continue
-            depth = int(entry.get("archive_depth", 0))
-            archive_kind = (
-                archives.archive_kind(source)
-                if not source.is_symlink() and source.is_file()
-                else None
-            )
-            if not entry.get("container") and archive_kind:
-                entry["archive_name"] = source.name
-                entry["archive_receipt"] = uuid.uuid4().hex
-                try:
-                    entry["size"] = source.stat().st_size
-                except OSError:
-                    pass  # The reader records an inaccessible source below.
-            # An archive a reader already owns (a CatScale collection, the Linux log reader's own zips
-            # and tars) stays whole: that reader opens it, nested members included.
-            if not archive_kind:
-                kept.append((source, entry))
-                continue
-            # Only dedicated collection/log readers own entire named archives.
-            # A coincidental filename suggesting a different artifact type must
-            # not prevent traversal of a genuine archive.
-            if (
-                not volumes
-                and archive_kind not in external_archives.KINDS
-                and archive_kind == archives.named_archive_kind(source)
-                and any(reader in ("CatScale", "LinuxLogs") for reader in identify(source))
-            ):
-                kept.append((source, entry))
+                if not entry.get("container") and archive_kind:
+                    entry["archive_name"] = source.name
+                    entry["archive_receipt"] = uuid.uuid4().hex
+                    try:
+                        entry["size"] = source.stat().st_size
+                    except OSError:
+                        pass  # The reader records an inaccessible source below.
+                # An archive a reader already owns (a CatScale collection, the Linux log reader's own zips
+                # and tars) stays whole: that reader opens it, nested members included.
+                if not archive_kind:
+                    kept.append((source, entry))
+                    continue
+                # Only dedicated collection/log readers own entire named archives.
+                # A coincidental filename suggesting a different artifact type must
+                # not prevent traversal of a genuine archive.
+                if (
+                    not volumes
+                    and archive_kind not in external_archives.KINDS
+                    and archive_kind == archives.named_archive_kind(source)
+                    and any(reader in ("CatScale", "LinuxLogs") for reader in identify(source))
+                ):
+                    kept.append((source, entry))
+                    continue
+            except OperationCancelled:
+                raise
+            except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile) as exc:
+                entry.update(status="error", reason=str(exc), error=str(exc))
+                self.event("file.done", path=str(source), status="error", reason=str(exc))
                 continue
             label = extracted.get(str(source)) or self.label_for(source)
             if depth >= archives.MAX_DEPTH:
@@ -1417,36 +1588,62 @@ class Collection:
 
         listed, rest = [], []
         for source, entry in pending:
-            if (
-                self.read_everything
-                and not source.is_symlink()
-                and source.is_file()
-                and not identify(source)
-                and generic_files.classify(source) in ("pe", "binary")
-            ):
-                listed.append((source, entry))
-            else:
-                rest.append((source, entry))
+            try:
+                if (
+                    self.read_everything
+                    and not source.is_symlink()
+                    and source.is_file()
+                    and not identify(source)
+                    and generic_files.classify(source) in ("pe", "binary")
+                ):
+                    listed.append((source, entry))
+                else:
+                    rest.append((source, entry))
+            except OperationCancelled:
+                raise
+            except (OSError, ValueError) as exc:
+                entry.update(status="error", reason=str(exc), error=str(exc))
+                self.event("file.done", path=str(source), status="error", reason=str(exc))
         if not listed:
             return rest
         folder = self.output / "results" / "inventory"
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / "Files inventory.csv"
         self.progress(f"Listing {len(listed)} binary file(s)")
+        by_source = dict(listed)
+
+        def inventory_receipt(source, row):
+            entry = by_source[source]
+            if not row.get("SHA-256"):
+                reason = row.get("Note") or "File inventory could not read this file"
+                entry.update(
+                    status="error",
+                    tools=["Inventory"],
+                    kind="inventory",
+                    reason=reason,
+                    error=reason,
+                )
+            else:
+                entry.update(
+                    status="complete",
+                    tools=["Inventory"],
+                    kind="inventory",
+                    size=int(row["Size"]),
+                    sha256=row["SHA-256"],
+                    reason="Listed in the files inventory (size, dates, SHA-256, PE header)",
+                )
+            self.event(
+                "file.done", path=str(source), status=entry["status"], reason=entry["reason"]
+            )
+
         generic_files.write_inventory(
             [source for source, _entry in listed],
             target,
             label=self.label_for,
             check=check_cancel,
             archive_entries={source: entry for source, entry in listed if entry.get("container")},
+            on_row=inventory_receipt,
         )
-        for _source, entry in listed:
-            entry.update(
-                status="complete",
-                tools=["Inventory"],
-                kind="inventory",
-                reason="Listed in the files inventory (size, dates, SHA-256, PE header)",
-            )
         child = dict(path=str(target), status="pending", tools=[], family="Files inventory")
         self.report["files"].append(child)
         rest.append((target, child))
@@ -1487,14 +1684,22 @@ class Collection:
                 self._parse_pool_failed = True
             pool = None
         if pool is not None:
+            # A failed worker may already have created CSVs. Retry in a fresh
+            # folder, never over partial or previously completed evidence.
+            attempt = output / ("pool-" + uuid.uuid4().hex)
+            attempt.mkdir()
             try:
                 from fireblade.core.linux_slices import plan, read_in_slices
 
                 spans = plan(source, pool.size)
                 if spans:
-                    return read_in_slices(pool, source, output, spans, self.progress)
-                return pool.run(source, output)
-            except Exception as exc:  # noqa: BLE001 - a speed path may not fail a collection
+                    return read_in_slices(pool, source, attempt, spans, self.progress)
+                return pool.run(source, attempt)
+            except OperationCancelled:
+                shutil.rmtree(attempt)
+                raise
+            except Exception as exc:
+                shutil.rmtree(attempt)  # noqa: BLE001 - a speed path may not fail a collection
                 self.progress("Reading in this process: " + str(exc))
                 with self._parser_pool_lock:
                     # Other file workers may still be using this pool. The main
@@ -1561,55 +1766,82 @@ class Collection:
         collection keeps file order whatever order the workers finish in.
         """
         documents = []
+        identity = None
         check_cancel()
         self.progress("Collecte : " + self.label_for(source))
         try:
             is_link = source.is_symlink()
             absolute = source.parent.resolve() / source.name if is_link else source.resolve()
-            inside = self.root in absolute.parents or self.output.resolve() in absolute.parents
+            inside = (
+                absolute in self._source_files
+                or any(folder in absolute.parents for folder in self._source_folders)
+                or self.output in absolute.parents
+            )
             if not inside or (is_link and not catscale.recognized(source)):
                 entry.update(status="skipped", error="Lien de fichier non suivi")
                 return documents
+            if not is_link and not source.exists():
+                raise FileNotFoundError("Source no longer exists: " + str(source))
             if not is_link and not source.is_file():
                 entry.update(
                     status="skipped", error="Fichier spécial non lu (socket, FIFO ou périphérique)"
                 )
                 return documents
+            _verify_replay_source(entry)
             if not entry.get("container"):
                 entry.update(evidence_times(source, follow_symlinks=not is_link))
+            entry["size"] = source.stat(follow_symlinks=not is_link).st_size
             link_target = os.readlink(source) if is_link else None
             if is_link:
                 entry.update(kind="symlink", target=link_target)
             tools = ["CatScale"] if is_link else identify(source)
             if not tools and self.read_everything:
-                # No dedicated reader: the file is read as what it is (SQLite, JSON, text…).
                 tools = ["Files"]
             entry["tools"] = tools
             if not tools:
                 entry["status"] = "unsupported"
                 entry["reason"] = "No reader recognised this file"
                 return documents
-            if is_link:
-                entry["sha256"] = hashlib.sha256(os.fsencode(link_target)).hexdigest()
-            else:
-                entry["sha256"] = sha256(source)
-            duplicate = self.duplicate_of(entry)
-            if duplicate:
-                return documents
+            digest = (
+                hashlib.sha256(os.fsencode(link_target)).hexdigest() if is_link else sha256(source)
+            )
+            if entry.get("sha256") and entry["sha256"] != digest:
+                raise ValueError("Source changed since collection; reconstruction refused")
+            entry["sha256"] = digest
             if tools == ["companion"]:
                 entry.update(tools=[], status="companion", kind="registry_transaction_log")
                 return documents
-            companions = {}
-            if any(t in ("RECmd", "AmcacheParser", "AppCompatCacheParser") for t in tools):
-                for sibling in source.parent.iterdir():
-                    if (
-                        sibling.name.casefold()
-                        in (source.name.casefold() + ".log1", source.name.casefold() + ".log2")
-                        and sibling.is_file()
-                        and not sibling.is_symlink()
-                    ):
-                        companions[str(sibling)] = sha256(sibling)
+            companions = None if is_link else _companion_digests(source)
+            if companions is not None:
+                if "companions" in entry and entry["companions"] != companions:
+                    raise ValueError("Companions changed since collection; reconstruction refused")
                 entry["companions"] = companions
+            entry["reader_settings"] = {
+                "encoding": self.encoding or "auto",
+                "delimiter": self.delimiter or "auto",
+                "generic": (
+                    tools == ["Files"]
+                    or tools == ["SQLECmd"]
+                    and self.read_everything
+                    and not self.pack.available("SQLECmd")
+                ),
+            }
+            if self.deduplicate_content:
+                candidate = _duplicate_key(entry)
+                with self._seen_ready:
+                    while candidate in self._active_reads:
+                        self._seen_ready.wait(timeout=0.1)
+                        check_cancel()
+                    check_cancel()
+                    self._active_reads.add(candidate)
+                    identity = candidate
+            if self.duplicate_of(entry):
+                # A copy can itself have changed while waiting for another reader.
+                if (
+                    os.readlink(source) != link_target if is_link else sha256(source) != digest
+                ) or (not is_link and _companion_digests(source) != companions):
+                    raise ValueError("Source or companion changed before duplicate verification")
+                return documents
             entry["runs"] = []
             for tool in tools:
                 check_cancel()
@@ -1618,7 +1850,8 @@ class Collection:
                 output = self.output / "results" / uuid.uuid4().hex
                 output.mkdir()
                 try:
-                    catscale_outputs = {}
+                    reader_outputs = {}
+                    import_kind = tool
                     if tool in ("WebCache", "SRUM"):
                         if tool == "WebCache":
                             from fireblade.core.webcache import parse
@@ -1626,6 +1859,7 @@ class Collection:
                             from fireblade.core.srum import parse
 
                         result = parse(source, output, self.progress)
+                        reader_outputs = {item["csv"]: item for item in result["outputs"]}
                         run["webcache"] = result
                         run["warnings"] = result["warnings"]
                         csvs = [Path(item["csv"]) for item in result["outputs"]]
@@ -1644,12 +1878,18 @@ class Collection:
                             delimiter=self.delimiter,
                             encoding=self.encoding,
                         )
+                        import_kind = "Files"
+                        reader_outputs = {item["csv"]: item for item in result["outputs"]}
                         run["files"] = result
                         run["warnings"] = result["warnings"]
                         csvs = [Path(item["csv"]) for item in result["outputs"]]
                         if not csvs:
                             run["status"] = "no_output"
-                            run["reason"] = "The file holds no record"
+                            run["reason"] = (
+                                "The reader produced no records; see warnings"
+                                if run["warnings"]
+                                else "The file holds no record"
+                            )
                     elif tool in ("CatScale", "LinuxLogs"):
                         if tool == "LinuxLogs":
                             result = self.parse_linux(source, output)
@@ -1672,9 +1912,18 @@ class Collection:
                         run["linux_logs" if tool == "LinuxLogs" else "catscale"] = result
                         run["warnings"] = result["warnings"]
                         csvs = [Path(item["csv"]) for item in result["outputs"]]
-                        catscale_outputs = {item["csv"]: item for item in result["outputs"]}
+                        reader_outputs = {item["csv"]: item for item in result["outputs"]}
                     elif tool == "native":
-                        csvs = [source]
+                        if filesystem_display(source) != str(source):
+                            # DuckDB takes a UTF-8 path. Use a private working copy,
+                            # retaining the true source path/hash in provenance.
+                            safe_copy = output / "native.csv"
+                            shutil.copyfile(source, safe_copy)
+                            if sha256(safe_copy) != entry["sha256"]:
+                                raise ValueError("Source changed during working copy")
+                            csvs = [safe_copy]
+                        else:
+                            csvs = [source]
                     else:
                         command = self.pack.arguments(tool, source, output)
                         run["command"] = command
@@ -1683,6 +1932,8 @@ class Collection:
                             execute(
                                 command, str(Path(self.pack.root) / tool), output / "parser.log"
                             )
+                        except OperationCancelled:
+                            raise
                         except Exception as exc:  # noqa: BLE001 - a partial CSV is still evidence
                             # A parser that dies after writing part of its CSV is not a file
                             # with nothing in it: keep what it produced and say why.
@@ -1692,6 +1943,7 @@ class Collection:
                             run["exit_error"] = str(exc)[:400]
                             run["status"] = "complete_with_warnings"
                         csvs = sorted(output.rglob("*.csv"))
+                        header_only = bool(csvs) and all(_empty_output(csv) for csv in csvs)
                         csvs = [csv for csv in csvs if not _empty_output(csv)]
                         if not csvs and not run.get("exit_error"):
                             from fireblade.core import generic_files
@@ -1699,14 +1951,24 @@ class Collection:
                             if self.read_everything and generic_files.classify(source) == "sqlite":
                                 # SQLECmd has no map for this database: its tables are read as they are.
                                 result = generic_files.parse(source, output, self.progress)
+                                import_kind = "Files"
+                                reader_outputs = {item["csv"]: item for item in result["outputs"]}
                                 run["files"] = result
                                 run["warnings"] = result["warnings"]
                                 csvs = [Path(item["csv"]) for item in result["outputs"]]
                             if not csvs:
                                 run["status"] = "no_output"
-                                run["reason"] = _no_output_reason(source)
+                                if tool == "EvtxECmd" and _evtx_empty_shape(source):
+                                    tail = _engine_tail(output / "parser.log", 2000)
+                                    if header_only or re.search(
+                                        r"(?i)\b(?:no|0|zero)\s+(?:event\s+)?records\b", tail
+                                    ):
+                                        run["empty_verified"] = True
+                                run["reason"] = _no_output_reason(
+                                    source, verified_empty=run.get("empty_verified", False)
+                                )
                     index_total = (
-                        sum(item.get("rows", 0) for item in catscale_outputs.values())
+                        sum(item.get("rows", 0) for item in reader_outputs.values())
                         if tool == "CatScale"
                         else 0
                     )
@@ -1716,19 +1978,32 @@ class Collection:
                         # read once, and no enriched copy is written beside it.
                         evidence = (
                             None
-                            if tool == "native"
+                            if tool == "native" and csv == source
                             else dict(
                                 path=str(source),
                                 size=source.stat(follow_symlinks=not is_link).st_size,
                                 sha256=entry.get("sha256", ""),
                                 label=self.label_for(source),
-                                artifact=str(source),
-                                parser=tool,
+                                artifact=filesystem_display(source),
+                                parser=import_kind,
                             )
                         )
-                        document = self.import_result(csv, tool, register=False, evidence=evidence)
+                        if evidence is not None and companions is not None:
+                            evidence["companions"] = companions
+                        document = self.import_result(
+                            csv, import_kind, register=False, evidence=evidence
+                        )
+                        expected = reader_outputs.get(str(csv), {}).get("rows")
+                        observed = document.get("verification", {}).get("rows")
+                        if isinstance(expected, int) and observed != expected:
+                            reason = f"{observed} rows written, {expected} emitted by the reader"
+                            document["verification"] = dict(
+                                status="mismatch", rows=observed, expected=expected, reason=reason
+                            )
+                            run.setdefault("warnings", []).append(reason)
+                            run["verification_mismatch"] = True
                         if index_total:
-                            indexed += catscale_outputs[str(csv)].get("rows", 0)
+                            indexed += reader_outputs[str(csv)].get("rows", 0)
                             self.progress_state.reading(
                                 self.label_for(source),
                                 0.85 + 0.15 * indexed / index_total,
@@ -1741,7 +2016,7 @@ class Collection:
                                 csv=str(csv),
                                 analysis=document["path"],
                                 **(
-                                    {"family": catscale_outputs[str(csv)]["family"]}
+                                    {"family": reader_outputs[str(csv)]["family"]}
                                     if tool in ("CatScale", "LinuxLogs")
                                     else (
                                         {"family": entry["family"]} if entry.get("family") else {}
@@ -1749,7 +2024,11 @@ class Collection:
                                 ),
                             )
                         )
-                    if tool == "CatScale" and not any(catscale.unread_members(entry)):
+                    if (
+                        tool == "CatScale"
+                        and not any(catscale.unread_members(entry))
+                        and not run.get("verification_mismatch")
+                    ):
                         run["status"] = "complete"
                         if not csvs:
                             run["reason"] = "No records in this file or archive"
@@ -1776,7 +2055,9 @@ class Collection:
                                 ):
                                     warnings.append(line.strip())
                         if warnings:
-                            run["warnings"] = warnings
+                            run["warnings"] = [*run.get("warnings", []), *warnings]
+                            if run.pop("empty_verified", False):
+                                run["reason"] = _no_output_reason(source)
                             if csvs:
                                 run["status"] = "complete_with_warnings"
                 except OperationCancelled:
@@ -1784,8 +2065,10 @@ class Collection:
                     raise
                 except Exception as exc:
                     run.update(status="error", error=str(exc))
-            if any(sha256(path) != digest for path, digest in companions.items()):
-                raise ValueError("Journal de transaction modifié pendant le traitement")
+            if not is_link and _companion_digests(source) != companions:
+                raise ValueError(
+                    "Journal de transaction modifié pendant le traitement, ou compagnon de source modifié"
+                )
             unchanged = (
                 os.readlink(source) == link_target if is_link else sha256(source) == entry["sha256"]
             )
@@ -1805,7 +2088,14 @@ class Collection:
             entry["status"] = "cancelled"
             raise
         except Exception as exc:
-            entry.update(status="error", error=str(exc))
+            entry.update(status="error", error=str(exc), reason=str(exc))
+        finally:
+            if identity is not None:
+                with self._seen_ready:
+                    if self._seen.get(identity) is entry and not _successful_read(entry):
+                        self._seen.pop(identity, None)
+                    self._active_reads.discard(identity)
+                    self._seen_ready.notify_all()
         return documents
 
     def duplicate_of(self, entry):
@@ -1840,9 +2130,10 @@ class Collection:
             self.event("file.duplicate", path=path, sha256=digest, duplicate_of=first.get("path"))
             return entry
         known = self.known.get(key if isinstance(key, str) else digest)
-        if known is None and entry.get("evtx_channel_scoped"):
-            # Older indexes keyed every EVTX by the bare digest. Reuse a
-            # previous read only if it actually names this same channel.
+        if "reader_settings" in entry:
+            if not (known and usable_index_receipt(known)):
+                known = self._legacy_index_receipt(entry)
+        elif known is None and entry.get("evtx_channel_scoped"):
             legacy = self.known.get(digest)
             if legacy and Path(str(legacy.get("path", ""))).name.casefold() == signature[0]:
                 known = legacy
@@ -1860,6 +2151,46 @@ class Collection:
                 collection=str(known.get("collection", "")),
             )
             return entry
+        return None
+
+    def _legacy_index_receipt(self, entry):
+        settings = entry["reader_settings"]
+        if (
+            settings["encoding"] != "auto"
+            or settings["delimiter"] != "auto"
+            or settings["generic"]
+            or "companions" in entry
+        ):
+            return None
+        key = _legacy_duplicate_key(entry)
+        record = self.known.get(key if isinstance(key, str) else entry["sha256"])
+        if not record and entry.get("evtx_channel_scoped"):
+            record = self.known.get(entry["sha256"])
+            if (
+                record
+                and Path(str(record.get("path", ""))).name.casefold()
+                != Path(entry["path"]).name.casefold()
+            ):
+                record = None
+        if not record or record.get("status") != "complete":
+            return None
+        try:
+            previous = json.loads(
+                (Path(record["collection"]) / "collection.json").read_text(encoding="utf-8")
+            )
+            if not isinstance(previous, dict) or not isinstance(previous.get("files"), list):
+                return None
+            for old in previous["files"]:
+                if (
+                    isinstance(old, dict)
+                    and old.get("path") == record.get("path")
+                    and old.get("sha256") == entry["sha256"]
+                    and old.get("tools") == entry.get("tools")
+                    and _successful_read(old)
+                ):
+                    return record
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
         return None
 
     def safe_parse(self, source, entry):
@@ -1885,26 +2216,24 @@ class Collection:
             return 0
         records = {}
         for entry in self.report["files"]:
-            digest = entry.get("sha256")
-            if not digest or entry.get("status") not in ("complete", "attention", "duplicate"):
+            if not entry.get("sha256") or not _successful_read(entry):
                 continue
-            # Indexing is not a new read or a new deduplication decision.
-            # In particular, stamping an older skipped receipt with a new
-            # scope marker would erase its historical review warning.
+            # Existing reports without a recorded reader identity are not rewritten
+            # as though a new complete read had taken place.
+            if "reader_settings" not in entry:
+                continue
             indexed = dict(entry)
             key = _duplicate_key(indexed)
-            if indexed.get("evtx_channel_scoped") and entry.get("status") == "duplicate":
-                # An older report may have skipped this channel in favour of
-                # a different empty log. Never turn that into a new scoped
-                # index record, which would prevent a corrected re-import.
-                read_name = Path(str(entry.get("duplicate_of", ""))).name.casefold()
-                if read_name != Path(entry["path"]).name.casefold():
-                    continue
-            records[key if isinstance(key, str) else digest] = dict(
-                path=str(entry.get("duplicate_of") or entry.get("path")),
-                import_path=str(entry.get("path")),
+            records[key] = dict(
+                path=str(entry["path"]),
+                import_path=str(entry["path"]),
                 collection=str(self.output),
-                status=entry.get("status"),
+                status=entry["status"],
+                sha256=entry["sha256"],
+                analyses=[
+                    item["analysis"] for run in entry["runs"] for item in run.get("outputs", [])
+                ],
+                empty_verified=all(run.get("empty_verified", False) for run in entry["runs"]),
             )
         try:
             added = update_index(self.index_folder, records)
@@ -2040,6 +2369,9 @@ class Collection:
             return []
 
     def parse(self, *, restart_inventory=False):
+        self.report["read_options"] = dict(
+            delimiter=self.delimiter, encoding=self.encoding, read_everything=self.read_everything
+        )
         if restart_inventory:
             self.report["files"] = []
             # Interrupted inventory has no published members. Rebuild that staging area
@@ -2152,6 +2484,32 @@ class Collection:
         (self.output / "results").mkdir(exist_ok=True)
         self.report["status"] = "running"
         self.event("resumed", files=len(self.report["files"]), pending=self.resumable())
+        rejected = {}
+        try:
+            for index, entry in enumerate(self.report["files"]):
+                check_cancel()
+                if entry.get("status") in ("complete", "attention") and self._analyses_gone(entry):
+                    try:
+                        _verify_replay_source(entry)
+                    except OperationCancelled:
+                        raise
+                    except (OSError, ValueError) as exc:
+                        rejected[index] = str(exc)
+        except OperationCancelled:
+            self.report["status"] = "cancelled"
+            self.progress_state.done_all()
+            self.report["progress"] = self.progress_state.snapshot()
+            self.event(
+                "operation.finished",
+                status="cancelled",
+                resumed=True,
+                reread=0,
+                lost_analyses=0,
+                files=len(self.report["files"]),
+                analyses=len(self.report["documents"]),
+            )
+            self.save()
+            return self.report
         if self.report.get("raw_documents"):
             # A merged layout is derived: rebuild it from the analyses it merged,
             # because one of the merged tables may be the file that is gone.
@@ -2159,12 +2517,19 @@ class Collection:
             self.report.pop("raw_documents", None)
         pending, lost = [], set()
         missing = 0
-        for entry in self.report["files"]:
+        for index, entry in enumerate(self.report["files"]):
             status = entry.get("status")
             if status in ("pending", "running", "cancelled"):
                 entry["status"] = "pending"
                 pending.append((Path(entry["path"]), entry))
             elif status in ("complete", "attention") and self._analyses_gone(entry):
+                # Preserve the old receipt and any still-present sibling analyses
+                # if the original bytes have changed; this is not a new acquisition.
+                if index in rejected:
+                    reason = rejected[index]
+                    entry.update(status="error", error=reason, reason=reason)
+                    self.event("file.done", path=entry["path"], status="error", reason=reason)
+                    continue
                 lost.update(
                     output["analysis"]
                     for run in entry.pop("runs", [])
@@ -2181,7 +2546,7 @@ class Collection:
         self._seen = {
             _duplicate_key(dict(entry)): entry
             for entry in self.report["files"]
-            if entry.get("sha256") and entry.get("status") in ("complete", "attention")
+            if entry.get("sha256") and _successful_read(entry)
         }
         self._drop_missing_documents(lost)
         self.progress_state.reset()

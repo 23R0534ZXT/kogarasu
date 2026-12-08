@@ -14,9 +14,11 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import RLock
 
 FOLDER = "assistant"
 MAX_TITLE = 70
+_APPEND_LOCKS = tuple(RLock() for _ in range(64))
 
 
 def conversations_folder(case_path):
@@ -84,30 +86,28 @@ class History:
     def _read(self, path):
         messages, title, updated = [], "", ""
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            # Decode each JSONL record independently. An interrupted UTF-8
+            # character at the end must not hide valid earlier turns.
+            with path.open("rb") as stream:
+                for line in stream:
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(record, dict) or not isinstance(record.get("text"), str):
+                        continue
+                    message = Message(
+                        role=str(record.get("role") or "assistant"),
+                        text=record["text"],
+                        time=str(record.get("time") or ""),
+                        steps=record.get("steps") or [],
+                    )
+                    messages.append(message)
+                    if not title and message.role == "user":
+                        title = _slug(message.text)
+                    updated = message.time or updated
         except OSError:
             return None
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError:
-                # A truncated last line is a turn that never finished: skip it, keep the rest.
-                continue
-            if not isinstance(record, dict) or not isinstance(record.get("text"), str):
-                continue
-            message = Message(
-                role=str(record.get("role") or "assistant"),
-                text=record["text"],
-                time=str(record.get("time") or ""),
-                steps=record.get("steps") or [],
-            )
-            messages.append(message)
-            if not title and message.role == "user":
-                title = _slug(message.text)
-            updated = message.time or updated
         if not messages:
             return None
         return Conversation(
@@ -148,11 +148,23 @@ class History:
                 )
                 for step in steps
             ]
-        line = json.dumps(record, ensure_ascii=False)
-        with path.open("a", encoding="utf-8", newline="") as handle:
-            handle.write(line + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        line = (json.dumps(record, ensure_ascii=False) + "\n").encode(
+            "utf-8", errors="backslashreplace"
+        )
+        # Isolate an interrupted final record before appending another turn.
+        # The case lease covers other processes; this lock serializes windows
+        # and jobs appending to the same file in this process.
+        with _APPEND_LOCKS[hash(path.resolve()) % len(_APPEND_LOCKS)]:
+            with path.open("a+b") as handle:
+                handle.seek(0, os.SEEK_END)
+                prefix = b""
+                if handle.tell():
+                    handle.seek(-1, os.SEEK_END)
+                    if handle.read(1) != b"\n":
+                        prefix = b"\n"
+                handle.write(prefix + line)
+                handle.flush()
+                os.fsync(handle.fileno())
         message = Message(
             role=role, text=str(text), time=record["time"], steps=record.get("steps", [])
         )

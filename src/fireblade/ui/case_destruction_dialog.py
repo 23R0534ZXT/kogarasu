@@ -71,6 +71,8 @@ class CaseDestructionDialog(QDialog):
         self.case = getattr(window, "active_investigation", None)
         self.folder = window.investigation_library.folder(self.case["id"]) if self.case else None
         self.job = None
+        self._result = None
+        self._failure = None
         self.setWindowTitle(translate("Supprimer le case et détruire ses données"))
         self.resize(820, 520)
         self._build()
@@ -140,13 +142,28 @@ class CaseDestructionDialog(QDialog):
         layout.addWidget(self.status)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        buttons.button(QDialogButtonBox.Close).setText(translate("Fermer"))
+        self.close_button = buttons.button(QDialogButtonBox.Close)
+        self.close_button.setText(translate("Fermer"))
         self.go = QPushButton(translate("Détruire le case et produire le PV"))
         self.go.setEnabled(False)
         self.go.clicked.connect(self.start)
         buttons.addButton(self.go, QDialogButtonBox.AcceptRole)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def reject(self):
+        if self.job is None:
+            super().reject()
+
+    def done(self, result):
+        if self.job is None:
+            super().done(result)
+
+    def closeEvent(self, event):
+        if self.job is not None:
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     # -- facts -----------------------------------------------------------------------
     def case_name(self):
@@ -197,7 +214,8 @@ class CaseDestructionDialog(QDialog):
 
     def check_ready(self, *_):
         ready = (
-            self.understood.isChecked()
+            self.understood.isEnabled()
+            and self.understood.isChecked()
             and self.phrase.text().strip().casefold() == self.case_name().strip().casefold()
             and bool(self.certificate.text().strip())
             and self.job is None
@@ -209,6 +227,11 @@ class CaseDestructionDialog(QDialog):
         self.check_ready()
         if not self.go.isEnabled():
             return
+        if not self.window.can_switch_investigation() or (
+            self.window.active_investigation or {}
+        ).get("id") != (self.case or {}).get("id"):
+            self.status.setText("Le case actif a changé ; opération refusée.")
+            return
         destination = Path(self.certificate.text().strip())
         folder = Path(self.folder)
         if destination == folder or folder in destination.resolve().parents:
@@ -217,6 +240,8 @@ class CaseDestructionDialog(QDialog):
                 translate("Procès-verbal mal placé"),
                 translate("Le PV doit être écrit hors du case, puisque le case disparaît."),
             )
+            return
+        if not self.window.export_destination_is_safe(destination):
             return
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -236,20 +261,18 @@ class CaseDestructionDialog(QDialog):
             return
         # Fireblade must let go of the case before overwriting it: an open analysis
         # keeps the .timeline locked, and a reopened collection keeps its output open.
+        self.window._case_destruction_in_progress = True
         try:
             self.window.detach()
-        except Exception:  # noqa: BLE001 - a window without an analysis is fine
-            pass
-        try:
-            if getattr(self.window, "collection", None) is not None:
-                self.window.collection = None
-            release = getattr(self.window, "release_investigation_lease", None)
-            if callable(release):
-                release()
-        except Exception:  # noqa: BLE001
-            pass
+            self.window.collection = None
+            self.window.release_investigation_lease()
+        except Exception as exc:
+            self.window._case_destruction_in_progress = False
+            self.status.setText(str(exc))
+            return
         self.bar.setVisible(True)
         self.go.setEnabled(False)
+        self.close_button.setEnabled(False)
         self.job = CaseDestructionJob(
             self.folder,
             self.method.currentData(),
@@ -263,23 +286,75 @@ class CaseDestructionDialog(QDialog):
         self.job.progressed.connect(self.on_progress)
         self.job.finished_ok.connect(self.on_finished)
         self.job.failed.connect(self.on_failed)
+        self.job.finished.connect(self.job_finished)
         self.job.start()
 
     def on_progress(self, _done, _total, message):
         self.status.setText(message)
 
     def on_finished(self, record):
+        self._result = record
+
+    def on_failed(self, message):
+        self._failure = str(message)
+
+    def job_finished(self):
+        # Result signals are queued before QThread.finished. Retain ownership
+        # until that last signal: dropping QThread early can terminate Qt.
+        job = self.job
         self.bar.setVisible(False)
-        self.job = None
+        record, failure = self._result, self._failure
+        self._result = self._failure = None
+        try:
+            if record is not None:
+                self.show_result(record)
+            else:
+                self.status.setText(
+                    translate("Destruction interrompue : ") + (failure or "Unknown")
+                )
+            if record is None or not record.get("folder_removed"):
+                # Files and metadata may now be incomplete. Never autosave the
+                # pre-operation snapshots into that folder. Leave it on disk for
+                # independent revalidation, not a silent ordinary workspace.
+                self.window.clear_investigation_workspace()
+                self.window.active_investigation = None
+                self.window.update_investigation_badge()
+                self.window.refresh_investigations()
+                self.status.setText(
+                    self.status.text() + "\nLe case doit être vérifié avant toute réouverture."
+                )
+        finally:
+            self.job = None
+            if job is not None:
+                job.deleteLater()
+            self.close_button.setEnabled(True)
+            self.window._case_destruction_in_progress = False
+            self.go.setEnabled(False)
+            self.understood.setEnabled(False)
+            self.phrase.setEnabled(False)
+
+    def show_result(self, record):
         files = len(record.get("files") or [])
         failed = [item for item in record.get("files") or [] if not item.get("deleted")]
+        complete = (
+            record.get("folder_removed")
+            and not failed
+            and record.get("certificate")
+            and not record.get("certificate_error")
+            and not record.get("operation_error")
+            and record.get("status") != "partial"
+        )
         self.status.setText(
-            translate("Case détruit : {} fichier(s) · dossier retiré : {} · PV : {}").format(
+            ("Case détruit" if complete else "Destruction partielle ou non vérifiée")
+            + translate(" : {} fichier(s) · dossier retiré : {} · PV : {}").format(
                 files,
                 translate("oui") if record.get("folder_removed") else translate("non"),
-                record.get("certificate"),
+                record.get("certificate") or translate("Absent"),
             )
         )
+        for key in ("certificate_error", "operation_error", "journal"):
+            if record.get(key):
+                self.status.setText(self.status.text() + "\n" + key + ": " + str(record[key]))
         if failed:
             self.status.setText(
                 self.status.text()
@@ -291,14 +366,6 @@ class CaseDestructionDialog(QDialog):
         self.record = record
         if record.get("folder_removed"):
             self.window.after_case_destroyed(self.case)
-        self.check_ready()
-
-    def on_failed(self, message):
-        self.bar.setVisible(False)
-        self.job = None
-        self.status.setText(translate("Destruction interrompue : ") + message)
-        QMessageBox.warning(self, translate("Destruction interrompue"), message)
-        self.check_ready()
 
 
 def human_size(size):

@@ -149,7 +149,9 @@ def detect_reader(source):
             continue
         sha = plugin_registry.digest(path)
         if entry and entry["sha256"] != sha and path not in installed:
-            raise ValueError("DLL enregistrée modifiée : " + str(path))
+            # A stale approval is unusable, but it does not involve this unbound
+            # source. Explicit bindings and analysis approvals still fail closed.
+            continue
         if entry is None:
             entry = dict(path=str(path), sha256=sha, analyses=[], readers=[])
             entries.append(entry)

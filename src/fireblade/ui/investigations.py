@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from fireblade.core.investigations import ENVIRONMENTS, STATUSES, InvestigationLibrary, now
 from fireblade.runtime.windows_paths import user_directory
+from fireblade.ui.language import VERBATIM, add_data_item, set_item_label
 
 
 class InvestigationDialog(QDialog):
@@ -234,10 +235,14 @@ class InvestigationMixin:
         if not hasattr(self, "case_badge"):
             return
         data = self.active_investigation
+        if getattr(self, "hayabusa_panel", None):
+            self.hayabusa_panel.ensure_assistant_scope()
         self.case_badge.setText("Case : " + data["name"][:45] if data else "Aucun case actif")
         self.case_badge.setToolTip(
             data["name"] if data else "Ouvrez ou créez un dossier d’enquête dans Cases."
         )
+        self.welcome_title.setProperty(VERBATIM, bool(data))
+        self.welcome_title.setTextFormat(Qt.PlainText)
         self.welcome_title.setText(data["name"] if data else "Ouvrir ou créer un case")
         self.welcome_title.setWordWrap(True)
         if data:
@@ -301,14 +306,19 @@ class InvestigationMixin:
                 data["name"],
                 ENVIRONMENTS[data["environment"]],
                 STATUSES[data["status"]] + (" · ouvert" if active else ""),
-                len(self.documents) if active else data["analysis_count"],
+                len(self.documents) + len(self.closed_documents)
+                if active
+                else data["analysis_count"],
                 date(data["created"]),
                 date(data["updated"]),
                 date(data["last_opened"]),
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem()
-                item.setData(Qt.DisplayRole, value)
+                if column in (1, 2):
+                    set_item_label(item, value)
+                else:
+                    item.setData(Qt.DisplayRole, value)
                 item.setToolTip(
                     data["name"] + "\n" + data["description"] if column == 0 else str(value)
                 )
@@ -401,7 +411,7 @@ class InvestigationMixin:
         self.case_collections_combo.blockSignals(True)
         self.case_collections_combo.clear()
         for item in self.investigation_collections:
-            self.case_collections_combo.addItem(item["name"], item["path"])
+            add_data_item(self.case_collections_combo, item["name"], item["path"])
         if self.collection:
             self.case_collections_combo.setCurrentIndex(
                 self.case_collections_combo.findData(str(self.collection.output))
@@ -415,10 +425,11 @@ class InvestigationMixin:
         path = self.case_collections_combo.itemData(index)
         if not path:
             return
-        if getattr(self, "disk_job", None) is not None and path == str(self.disk_collection.output):
+        if getattr(self, "disk_job", None) is not None:
             self.statusBar().showMessage(
-                "Indexation en cours ; les analyses terminées sont déjà accessibles dans l’arbre."
+                "Indexation en cours ; attendez la fin avant de changer de collecte."
             )
+            self.refresh_investigation_collections()
             return
         from fireblade.core.collection import Collection
 
@@ -432,6 +443,8 @@ class InvestigationMixin:
         self.refresh_investigation_collections()
 
     def persist_investigation(self, automatic=False):
+        if getattr(self, "_case_destruction_in_progress", False):
+            return False
         if self.active_investigation is None:
             return True
         try:
@@ -498,6 +511,7 @@ class InvestigationMixin:
         self.collection = None
         self.investigation_collections = []
         self._context_navigation = None
+        self._alert_return_origin = None
         self._context_source_analysis = None
         self._context_source_role = None
         self.refresh_investigation_collections()

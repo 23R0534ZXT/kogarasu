@@ -36,6 +36,13 @@ def compile_condition(condition, column, numeric_expression, depth=0, budget=Non
         if headers is None:
             raise ValueError("Le schéma des colonnes est nécessaire pour cette expression")
         return compile_expression(value, headers, column, numeric_expression)
+    if op == "finding_members":
+        from fireblade.core.findings import finding_member_condition
+
+        owner = getattr(column, "__self__", None)
+        if owner is None or condition.column != -1:
+            raise ValueError("A finding scope requires its owning analysis")
+        return finding_member_condition(owner, value)
     col = column(condition.column)
     if not isinstance(value, str):
         raise ValueError("La valeur d’une condition doit être du texte")

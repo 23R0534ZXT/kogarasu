@@ -37,9 +37,9 @@ python -m pytest -q -ra tests/web/test_browser*.py tests/web/test_parity_grid.py
 python -m scripts.audit.controls "$FIREBLADE_JS_COVERAGE"
 ```
 
-For a visual tour of an open synthetic case, run the following command with its local address and case name. The gallery captures tabs, menus and the states reached by menu commands. A separate test covers destructive commands on temporary cases.
+For a visual tour of a disposable synthetic case, run the following command with its local address and case name. The gallery captures tabs, menus and states reached by explicitly allowed view/dialog commands; dispatch and screenshots do not prove a command's result. Never use an original investigation. Use `--strict` if the visual diagnostics should produce a failing exit status.
 
 ```bash
 python -m scripts.audit.gallery --url http://127.0.0.1:8080 \
-  --case "Workstation review" --out artifacts/qualification/gallery
+  --case "Workstation review" --disposable-case --out artifacts/qualification/gallery
 ```

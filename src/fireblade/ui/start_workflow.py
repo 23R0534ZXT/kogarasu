@@ -148,7 +148,7 @@ class StartWorkflowMixin:
             if source_text(menu_action).replace("&", "") in ("Fichier", "Case"):
                 permitted = {"Nouveau case…", "Cases…", "Quitter", "Importer un case portable…"}
                 for item in menu.actions():
-                    if item.text() in permitted:
+                    if source_text(item) in permitted:
                         if item.property("caseGateEnabled"):
                             item.setEnabled(True)
                             item.setProperty("caseGateEnabled", False)
@@ -288,6 +288,8 @@ class StartWorkflowMixin:
         self.disk_drain.start()
         if not hasattr(collection, "disk_source"):
             self.collection = collection
+            self.collection_report.set_read_only(True)
+            self.watch_collection_report()
         self.disk_progress.setRange(0, 0)
         self.disk_stop.setEnabled(True)
         self.disk_status.show()
@@ -331,7 +333,7 @@ class StartWorkflowMixin:
         if not self._disk_pending or not self.can_open_file():
             return
         incoming, self._disk_pending = self._disk_pending[:16], self._disk_pending[16:]
-        existing = {s.path for s in self.documents}
+        existing = {s.path for s in [*self.documents, *self.closed_documents]}
         for document in incoming:
             if document["path"] in existing:
                 continue
@@ -359,6 +361,9 @@ class StartWorkflowMixin:
             self._background_last_save = time.monotonic()
 
     def disk_cancelled(self):
+        if self.disk_pool.activeThreadCount():
+            QTimer.singleShot(20, self.disk_cancelled)
+            return
         report = self.disk_collection.report
         report["status"] = "cancelled"
         try:
@@ -397,7 +402,7 @@ class StartWorkflowMixin:
     def finish_disk(self, report, error=None):
         # A disk may finish while a grid query or an exclusive import is active.
         # Wait for the workspace instead of saving/re-enabling controls mid-query.
-        if not self.can_open_file():
+        if self.disk_pool.activeThreadCount() or not self.can_open_file():
             QTimer.singleShot(150, lambda: self.finish_disk(report, error))
             return
         self.disk_progress.setRange(0, 1)
@@ -407,13 +412,16 @@ class StartWorkflowMixin:
         if "disk" not in report and not self._background_final_received:
             # Grouped outputs are published only when their final union is closed.
             self.receive_disk_documents(report["documents"])
-            self.show_collection_report(report)
             self._background_final_received = True
         self.drain_disk_documents()
         if self._disk_pending:
             QTimer.singleShot(150, lambda: self.finish_disk(report, error))
             return
         self.coverage_panel.record_collection(report)
+        self.disk_job = None
+        if self.collection is self.disk_collection:
+            self.watch_collection_report(False)
+            self.show_collection_report(report)
         self.persist_investigation(automatic=True)
         errors = len(report.get("disk", {}).get("errors", [])) + sum(
             e["status"] in ("error", "attention", "unsupported", "no_output")
@@ -430,7 +438,6 @@ class StartWorkflowMixin:
                     translate(label), len(report["documents"]), errors
                 )
             )
-        self.disk_job = None
         self.disk_drain.stop()
         # Progress and Stop have nothing left to do: leaving them in the status bar
         # cost the message half of its width for the rest of the session.

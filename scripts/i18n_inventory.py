@@ -265,6 +265,7 @@ FRENCH_ONLY = {
     "exporter",
     "enregistrer",
     "ouvrir",
+    "quitter",
     "fermer",
     "supprimer",
     "ajouter",
@@ -309,10 +310,20 @@ FILE_LIKE = re.compile(r"\*\.[A-Za-z]|^[.\\/]|[A-Za-z]:\\")
 def looks_french(text):
     """French enough to need a translation: an accent, or a French-only word."""
     text = text.strip()
-    if len(text) < 2 or IDENTIFIER.match(text):
+    if len(text) < 2:
         return False
     if CODE_LIKE.search(text) or FILE_LIKE.search(text):
         return False
+    if IDENTIFIER.fullmatch(text):
+        # Bare words can be real menu labels ("Quitter"), but not identifiers
+        # such as quit_button, and the languages share these four words.
+        return text.lower() in FRENCH_ONLY - {
+            "attention",
+            "correction",
+            "incident",
+            "incidents",
+            "impossible",
+        }
     if ACCENTS.search(text):
         return True
     words = re.findall(r"[a-zà-ÿ]+", text.lower())
@@ -402,6 +413,10 @@ def strings_in(path):
         if caller in INTERNAL_CALLS:
             continue
         if caller is not None and caller not in SURFACE_CALLS:
+            continue
+        # A lowercase bare word stored as data without a display consumer
+        # (field alias, classifier token, dictionary key) is not a UI label.
+        if caller is None and IDENTIFIER.fullmatch(text) and text.islower():
             continue
         found.append(text)
     return found

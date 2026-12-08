@@ -74,7 +74,7 @@ class CaseCommandsMixin:
             return
         if not self.can_switch_investigation():
             return
-        dialog = CaseDestructionDialog(self)
+        dialog = CaseDestructionDialog(self, self)
         try:
             dialog.exec()
         finally:
@@ -143,6 +143,8 @@ class CaseCommandsMixin:
         if (self.active_investigation or {}).get("id") != case["id"]:
             self.error("Le dossier actif a changé. Relancez le rapport depuis le dossier voulu.")
             return
+        if not self.export_destination_is_safe(path):
+            return
         coverage = None
         if options["coverage"]:
             try:
@@ -150,7 +152,7 @@ class CaseCommandsMixin:
                 coverage = self.coverage_panel.report
             except Exception:
                 coverage = None
-        documents = list(self.documents)
+        documents = [*self.documents, *self.closed_documents]
         destruction_records = workspace.get("destruction") or []
         pdf = Path(path).suffix.casefold() == ".pdf"
 

@@ -7,6 +7,8 @@ and graph arguments remain accepted so existing callers can generate the same sa
 from __future__ import annotations
 
 import html
+import os
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -376,19 +378,20 @@ def build(
 
 def write(target, document, *, pdf=False):
     target = Path(target)
-    temporary = target.with_name(target.name + ".partial")
+    temporary = None
     try:
+        with tempfile.NamedTemporaryFile(
+            "wb", dir=target.parent, suffix=".partial", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            if not pdf:
+                stream.write(document["html"].encode("utf-8"))
+                stream.flush()
+                os.fsync(stream.fileno())
         if pdf:
             html_to_pdf(document["html"], temporary, title="Rapport d'investigation — Fireblade")
-        else:
-            temporary.write_text(document["html"], encoding="utf-8")
-        try:
-            temporary.replace(target)
-        except PermissionError:
-            # A file still open in another program, or locked by a scanner, refuses the
-            # replace. Removing the old copy and retrying is what a user gets by hand.
-            target.unlink(missing_ok=True)
-            temporary.replace(target)
+        os.replace(temporary, target)
         return str(target)
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

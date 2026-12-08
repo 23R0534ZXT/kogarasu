@@ -16,17 +16,21 @@ from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMenu, QP
 
 from fireblade.ui.app import Window
 from fireblade.ui.dialogs import ImportDialog
-from fireblade.validation.windows_check import windows_memory
+from fireblade.validation.windows_check import windows_memory, workspace_idle
 
 
 class GuiRun:
     def __init__(self, app, report_path, kind):
+        if not __debug__:
+            raise RuntimeError("QA requires Python assertions enabled")
         self.app, self.path = app, Path(report_path).resolve()
         if self.path.exists():
             raise ValueError("Choose a new QA report path")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.out = self.path.parent
         self.errors = []
+        self._pending_modals = set()
+        self._previous_excepthook = sys.excepthook
         self.report = dict(
             status="running",
             kind=kind,
@@ -62,6 +66,10 @@ class GuiRun:
         self.timer.timeout.connect(self.tick)
         self.timer.start(50)
         self.flush()
+        sys.excepthook = self.callback_error
+
+    def callback_error(self, error_type, error, traceback):
+        self.errors.append(f"{error_type.__name__}: {error}")
 
     def tick(self):
         now = time.monotonic()
@@ -96,13 +104,12 @@ class GuiRun:
             if self.errors and not allow_errors:
                 raise AssertionError("UI errors: " + repr(self.errors))
             w = self.window
-            if (
-                not w.jobs
-                and not w.pool.activeThreadCount()
-                and (w.model is None or not w.model.jobs)
-            ):
+            if workspace_idle(w) and not getattr(self, "_pending_modals", ()):
                 self.app.processEvents()
-                return
+                if self.errors and not allow_errors:
+                    raise AssertionError("UI errors: " + repr(self.errors))
+                if workspace_idle(w) and not getattr(self, "_pending_modals", ()):
+                    return
             # qWait runs Qt's nested event loop while retaining Python's GIL.
             # That can starve CSV/XLSX worker code and falsify performance tests.
             # Pump widgets, then explicitly give worker threads the interpreter.
@@ -116,6 +123,7 @@ class GuiRun:
         start = time.perf_counter()
         try:
             result = operation()
+            self.settle()
             if self.errors:
                 raise AssertionError(repr(self.errors))
             item = dict(name=name, status="passed", seconds=round(time.perf_counter() - start, 3))
@@ -149,6 +157,8 @@ class GuiRun:
 
     def modal(self, callback):
         deadline = time.monotonic() + 10
+        token = object()
+        self._pending_modals.add(token)
 
         def attempt():
             dialog = self.app.activeModalWidget()
@@ -156,6 +166,7 @@ class GuiRun:
                 if time.monotonic() < deadline:
                     QTimer.singleShot(30, attempt)
                 else:
+                    self._pending_modals.discard(token)
                     self.errors.append("Expected GUI dialog did not open")
                 return
             try:
@@ -163,6 +174,8 @@ class GuiRun:
             except Exception as error:
                 self.errors.append(str(error))
                 dialog.reject()
+            finally:
+                self._pending_modals.discard(token)
 
         QTimer.singleShot(80, attempt)
 
@@ -317,11 +330,7 @@ class GuiRun:
         if os.name == "nt":
             self.report["memory"] = windows_memory()
         try:
-            if (
-                self.window.jobs
-                or self.window.pool.activeThreadCount()
-                or (self.window.model and self.window.model.jobs)
-            ):
+            if not workspace_idle(self.window) or self._pending_modals:
                 self.window.interrupt_queries()
                 self.settle(30, allow_errors=True)
             if not self.window.close():
@@ -329,6 +338,9 @@ class GuiRun:
         except Exception as cleanup:
             self.report["status"] = "failed"
             self.report["cleanup_error"] = str(cleanup)
+        if self.errors:
+            self.report["status"] = "failed"
+        sys.excepthook = self._previous_excepthook
         self.report["finished_utc"] = datetime.now(UTC).isoformat()
         self.flush()
         return 0 if self.report["status"] == "passed" else 1

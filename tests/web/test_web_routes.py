@@ -2495,6 +2495,42 @@ def test_import_file_outputs_distinguish_failed_and_partly_read_sources(service)
         assert [file["outputs"] for file in files] == ["1 analysis", "", "1 analysis"]
 
 
+def test_import_reader_details_preserve_provenance_and_each_outcome(service):
+    library, identifier = service
+    folder = library.library.folder(identifier) / "collections" / "import-reader-details"
+    folder.mkdir(parents=True)
+    digest = "a" * 64
+    entries = [
+        {
+            "path": "fixture.dat",
+            "sha256": digest,
+            "status": "attention",
+            "runs": [
+                {"tool": "Registry", "status": "error", "error": "Reader refused"},
+                {
+                    "tool": "Reader",
+                    "status": "complete_with_warnings",
+                    "warnings": ["Readable base only"],
+                    "outputs": [{"analysis": "one.duckdb"}],
+                    "command": ["private-path"],
+                },
+            ],
+        }
+    ]
+    (folder / "collection.json").write_text(json.dumps({"files": entries}))
+    compact = library.imports(identifier)["collections"][0]["files"][0]
+    assert "runs" not in compact
+    detail = library.imports(identifier, reader_details=True)["collections"][0]["files"][0]
+    assert detail["sha256"] == digest
+    assert [(r["tool"], r["status"], r["output_count"]) for r in detail["runs"]] == [
+        ("Registry", "error", 0),
+        ("Reader", "complete_with_warnings", 1),
+    ]
+    assert detail["runs"][0]["error"] == "Reader refused"
+    assert detail["runs"][1]["warnings"] == ["Readable base only"]
+    assert "command" not in detail["runs"][1]
+
+
 @pytest.mark.parametrize(
     "parser,family",
     [("EvtxECmd", "EVTX"), ("RECmd", "Registry"), ("PECmd", "Prefetch"), ("SQLECmd", "SQLite")],

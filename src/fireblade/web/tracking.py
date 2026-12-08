@@ -211,6 +211,18 @@ def observation_record(event):
     return None
 
 
+def citation_resolved(origin):
+    """Whether the saved reference is bound, not a fresh verification of source bytes."""
+    return (
+        isinstance(origin.get("record"), str)
+        and bool(origin["record"].strip())
+        and type(origin.get("line")) is int
+        and 1 <= origin["line"] < 2**63
+        and origin.get("record_resolution") in (None, "", "bound")
+        and not origin.get("unavailable")
+    )
+
+
 def tagged_graph(data, tag="", offset=0):
     events = [
         event
@@ -317,11 +329,10 @@ def relationships(events, minutes):
         host_files = files.get(event["machine"].casefold(), ())
         related = []
         if when and when.tzinfo:
-            i = bisect_right(
-                host_files, (when, time_precision(event["time"])), key=lambda item: item[0]
-            )
-            for (stamp, _extra), event_id in islice(host_files, i, i + 20):
-                if stamp - when > timedelta(minutes=minutes):
+            extra = time_precision(event["time"])
+            i = bisect_right(host_files, (when, extra), key=lambda item: item[0])
+            for (stamp, fraction), event_id in islice(host_files, i, i + 20):
+                if (stamp - when, fraction - extra) > (timedelta(minutes=minutes), 0):
                     break
                 related.append(event_id)
         connections.append(
@@ -348,7 +359,7 @@ def event_summary(event):
 def origin_text(origin):
     if not origin:
         return ""
-    return " · ".join(
+    summary = " · ".join(
         str(value)
         for value in (
             origin.get("file"),
@@ -359,6 +370,9 @@ def origin_text(origin):
         )
         if value is not None and value != ""
     )
+    if not citation_resolved(origin):
+        summary = " · ".join(filter(None, (summary, "Historical reference — unresolved")))
+    return summary
 
 
 def tables(data, events, evidence, *, display_timezone=None):
@@ -592,10 +606,15 @@ def _check_sheet_size(template):
                     element.clear()
 
 
-def _template_layouts(sections, template):
+def _template_layouts(sections, template, warnings):
     from fireblade.web.export_templates import MAX_BYTES, validate
 
-    if not template or len(template) > MAX_BYTES:
+    if not template:
+        return {}
+    if len(template) > MAX_BYTES:
+        warnings.append(
+            "The selected template exceeds the inspection limit; the default layout was used."
+        )
         return {}
     try:
         validate(template, "xl/workbook.xml")
@@ -614,7 +633,10 @@ def _template_layouts(sections, template):
         SyntaxError,
         TypeError,
         ValueError,
-    ):
+    ) as exc:
+        warnings.append(
+            f"The selected template could not be inspected ({type(exc).__name__}: {str(exc)[:200]}). The default layout was used."
+        )
         return {}
 
     titles = {name: (name, *_SHEET_ALIASES.get(name, ())) for name, _, _ in sections}
@@ -713,14 +735,47 @@ def _copy_cell_style(source, target, styles):
         target._style = styles[source.style_id]
 
 
-def _set_text(cell, value):
+_EXCEL_CELL_UNITS = 32767
+
+
+def _cell_parts(value):
+    """Full, ordered text chunks fitting Excel's UTF-16 character budget."""
+    start = units = 0
+    for index, character in enumerate(value):
+        size = 2 if ord(character) > 0xFFFF else 1
+        if units + size > _EXCEL_CELL_UNITS:
+            yield value[start:index]
+            start, units = index, 0
+        units += size
+    yield value[start:]
+
+
+def _set_text(cell, value, *, overflow=None, annex="Long values"):
+    if (
+        isinstance(value, str)
+        and len(value) > _EXCEL_CELL_UNITS // 2
+        and len(value.encode("utf-16-le")) // 2 > _EXCEL_CELL_UNITS
+    ):
+        if overflow is None:
+            raise ValueError("A spreadsheet value exceeds Excel's cell size.")
+        parts = list(_cell_parts(value))
+        overflow.extend(
+            (cell.parent.title, cell.coordinate, index, len(parts), part)
+            for index, part in enumerate(parts, 1)
+        )
+        value = (
+            value[:512] + f"\n[Full value in {annex} — {len(parts)} parts; "
+            f"{cell.parent.title}!{cell.coordinate}]"
+        )
     cell.value = value
     if isinstance(value, str):
         # Evidence starting with '=' must remain literal in Office.
         cell.data_type = "s"
 
 
-def _write_tracking_sheet(sheet, headings, rows, layout, styles, table_id):
+def _write_tracking_sheet(
+    sheet, headings, rows, layout, styles, table_id, *, overflow=None, annex="Long values"
+):
     header = layout.header if layout else 1
     columns = dict(layout.columns) if layout else {}
     last_column = max(columns.values(), default=0)
@@ -767,7 +822,7 @@ def _write_tracking_sheet(sheet, headings, rows, layout, styles, table_id):
         for index, value in enumerate(values):
             column = columns[index]
             cell = sheet.cell(row, column)
-            _set_text(cell, value)
+            _set_text(cell, value, overflow=overflow, annex=annex)
             if layout and not cell.has_style:
                 _copy_cell_style(layout.sheet._cells.get((header + 1, column)), cell, styles)
             if not cell.has_style:
@@ -826,18 +881,56 @@ def _copy_tracking_layout(sheet, layout, styles, last_column):
 def workbook(sections, template: bytes | None = None):
     """Export current case values, taking only recognized layout from a supplied model."""
     sections = {name: (headings, rows) for name, headings, rows in sections}
-    layouts = _template_layouts([(name, *section) for name, section in sections.items()], template)
+    warnings = []
+    layouts = _template_layouts(
+        [(name, *section) for name, section in sections.items()], template, warnings
+    )
     book = Workbook()
     book.remove(book.active)
     styles = {}
-    for index, name in enumerate(dict.fromkeys((*layouts, *sections)), 1):
+    output = []
+    for name in dict.fromkeys((*layouts, *sections)):
         layout = layouts.get(name)
         title = name
         if layout:
             labels = (*layout.titles, *_SHEET_DISPLAY_ALIASES.get(name, ()))
             title = _known_label(layout.sheet.title, labels) or name
+        output.append((name, title, layout))
+    annex, suffix = "Long values", 2
+    titles = {title.casefold() for _, title, _ in output}
+    while annex.casefold() in titles:
+        annex = f"Long values ({suffix})"
+        suffix += 1
+    overflow = []
+    for index, (name, title, layout) in enumerate(output, 1):
         sheet = book.create_sheet(title)
-        _write_tracking_sheet(sheet, *sections[name], layout, styles, index)
+        _write_tracking_sheet(
+            sheet, *sections[name], layout, styles, index, overflow=overflow, annex=annex
+        )
+    if overflow:
+        if len(overflow) >= 1_048_576:
+            raise ValueError("The long-value annex exceeds Excel's row limit.")
+        sheet = book.create_sheet(annex)
+        _write_tracking_sheet(
+            sheet,
+            ("Worksheet", "Cell", "Part", "Parts", "Text"),
+            overflow,
+            None,
+            styles,
+            len(output) + 1,
+        )
+        sheet.column_dimensions["E"].width = 100
+    if warnings:
+        sheet = book.create_sheet("Export notes")
+        _write_tracking_sheet(
+            sheet,
+            ("Warnings",),
+            [(warning,) for warning in warnings],
+            None,
+            styles,
+            len(book.worksheets),
+        )
+        sheet.column_dimensions["A"].width = 100
     stream = BytesIO()
     book.save(stream)
     return stream.getvalue()
@@ -847,13 +940,20 @@ def inventory(folder):
     """Gather copied disk files and original case import archives."""
     import json
 
-    reports = list(folder.glob("collections/import-*/collection.json"))
-    reports += list(folder.glob("Disks/*/collection/disk-source.json"))
-    archived = folder / "case-extra"
-    if archived.is_dir():
-        reports += list(archived.glob("collections/import-*/collection.json"))
-        reports += list(archived.glob("Disks/*/collection/disk-source.json"))
-    for path in sorted(reports):
+    from fireblade.web.case_information import portable_roots
+
+    reports = {}
+    for root in portable_roots(folder):
+        for pattern in (
+            "collections/import-*/collection.json",
+            "Disks/*/collection/disk-source.json",
+        ):
+            for path in root.glob(pattern):
+                if path.resolve() == path and path.is_file():
+                    # Repeated handoffs may retain a legacy copy of the same
+                    # collection. Prefer the shallowest registered spelling.
+                    reports.setdefault(path.relative_to(root), path)
+    for path in sorted(reports.values()):
         data = json.loads(path.read_text(encoding="utf-8"))
         if path.name == "disk-source.json":
             for item in data.get("artifacts", []):

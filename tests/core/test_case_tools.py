@@ -170,8 +170,9 @@ def test_around_asks_for_a_window_on_that_host():
         "around", dict(host="FBVM", time="2026-11-17 10:02:52", minutes=5)
     )
     sql, params = case.asked[-1]
-    assert "INTERVAL 5 MINUTE" in sql and "Computer ILIKE" in sql
-    assert params == ["2026-11-17 10:02:52", "2026-11-17 10:02:52", "FBVM"]
+    assert "Computer ILIKE ?" in sql
+    # UTC nanosecond bounds for 10:02:52 minus and plus five minutes.
+    assert params == ["1794909472000000000", "1794910072000000000", "FBVM"]
     assert count == 1 and "FBVM" in text
 
 
@@ -185,8 +186,8 @@ def test_sequence_orders_the_same_window_in_time():
     case = Case(_rows())
     CaseTools(case).call("sequence", dict(host="FBVM", time="2026-11-17 10:02:52", minutes=15))
     sql, params = case.asked[-1]
-    assert "ORDER BY Timestamp" in sql
-    assert "INTERVAL 15 MINUTE" in sql
+    assert "Computer ILIKE ?" in sql
+    assert params == ["FBVM", "1794908872000000000", "1794910672000000000"]
 
 
 def test_rare_lists_the_least_frequent_values_first():
@@ -266,7 +267,8 @@ def test_the_window_around_a_detection_is_read_on_an_imported_case():
     )
 
     sql, params = case.asked[-1]
-    assert "CAST(c0 AS TIMESTAMP)" in sql and "c1 ILIKE ?" in sql
+    assert "c1 ILIKE ?" in sql
+    assert params == ["1794909472000000000", "1794910072000000000", "FBVM"]
     assert count == 2
 
 

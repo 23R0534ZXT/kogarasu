@@ -38,7 +38,7 @@ const searchResults = (() => {
     picker.replaceChildren(new Option("All matching analyses", ""),
       ...active.sources.map(item => new Option(
         (active.scope === "library" ? item.caseName + " · " : "") +
-          item.analysis.label + " (" + item.analysis.count.toLocaleString() + ")", sourceKey(item))));
+          item.analysis.label + (item.analysis.closed ? " · closed" : "") + " (" + item.analysis.count.toLocaleString() + ")", sourceKey(item))));
     picker.value = active.source || "";
   }
 
@@ -50,7 +50,8 @@ const searchResults = (() => {
     const previous = items.get(key);
     const entry = {
       key, scope, term: payload.text, total: payload.total, source: "", offset: 0,
-      skipped: payload.skipped || [], signature,
+      skipped: payload.skipped || [],
+      unavailable: (payload.cases || [payload]).flatMap(result => result.unavailable || []), signature,
       pages: cached && previous?.signature === signature ? previous.pages : new Map(), cached, valid: true,
       sources: (payload.cases || [payload]).flatMap(result =>
         result.analyses.filter(analysis => analysis.count).map(analysis => ({
@@ -82,7 +83,7 @@ const searchResults = (() => {
         `<div><b>${escapeHtml(match.column)}</b> · ${markText(match.value, [term])}</div>`).join("");
       return `<tr data-search-result="${i}">
         <td title="${escapeHtml(item.caseName)}">${escapeHtml(item.caseName)}</td>
-        <td title="${escapeHtml(item.analysis.label)}">${escapeHtml(item.analysis.label)}</td>
+        <td title="${escapeHtml(item.analysis.label)}">${escapeHtml(item.analysis.label)}${item.analysis.closed ? " · closed" : ""}</td>
         <td class="num">${escapeHtml(String(item.row.row_id))}</td>
         <td title="${escapeHtml(item.row.file || "")}">${escapeHtml(item.row.file || "")}</td>
         <td class="search-match-values">${matches || '<span class="muted">Open the source record</span>'}</td>
@@ -134,7 +135,8 @@ const searchResults = (() => {
           let found;
           if (analysis.rows.length >= skip + count) found = analysis.rows.slice(skip, skip + count);
           else {
-            const query = new URLSearchParams({ text: item.term, index: analysis.index, limit: count, offset: skip });
+            const query = new URLSearchParams({ text: item.term, recorded_path: analysis.recorded_path, limit: count, offset: skip });
+            if (!analysis.closed && analysis.index != null) query.set("index", String(analysis.index));
             const result = await api(`/api/cases/${source.caseId}/search?${query}`);
             if (request !== sequence || active !== item) return;
             const page = result.analyses[0];
@@ -157,7 +159,8 @@ const searchResults = (() => {
       $("search-result-body").scrollTop = 0;
       $("search-result-page").textContent = total ? `${start + 1}–${start + rows.length} of ${total.toLocaleString()} rows` : "0 rows";
       info.textContent = `${item.total.toLocaleString()} hits` + (item.cached ? " · Cached search" : "")
-        + (item.skipped.length ? ` · ${item.skipped.length} unreadable case(s)` : "");
+        + (item.skipped.length ? ` · ${item.skipped.length} unreadable case(s)` : "")
+        + (item.unavailable.length ? ` · ${item.unavailable.length} unavailable analysis(es): ${item.unavailable.map(entry => entry.label).join(", ")}` : "");
       prev.disabled = start === 0;
       next.disabled = start + rows.length >= total;
     } catch (error) {
@@ -235,6 +238,7 @@ async function openSearchHit(id, recordedPath, index, row, fields = [], term = "
         const params = new URLSearchParams({record: reference.record, line: reference.line});
         return apiAbortable(`/api/cases/${id}/tracking/source?${params}`, signal);
       }
+      if (index == null) throw new Error("The closed source has no stable row reference. Refresh the search.");
       const params = new URLSearchParams({ recorded_path: recordedPath });
       return apiAbortable(`/api/cases/${id}/timeline/row/${index}/${row}?${params}`, signal);
     };
@@ -264,6 +268,24 @@ async function openSearchHit(id, recordedPath, index, row, fields = [], term = "
       const source = state.openCase.analyses.find(item => item.recorded_path === path);
       if (proof.analysis != null && source?.index !== proof.analysis)
         throw new Error("The source analysis changed. Reopen the result to refresh its location.");
+      const reopen = proof.analysis == null ? async modalCurrent => {
+        let fresh = await readReference();
+        if (!modalCurrent() || !current()) return;
+        if (fresh.analysis == null) {
+          const kept = await api(`/api/cases/${id}/closed`);
+          if (!modalCurrent() || !current()) return;
+          const entry = kept.closed.find(item => item.recorded_path === path);
+          if (!entry) throw new Error("The kept analysis changed. Refresh the search.");
+          await apiPost(`/api/cases/${id}/closed/${entry.index}/reopen`, {recorded_path: path});
+          if (!modalCurrent() || !current()) return;
+          fresh = await readReference();
+        }
+        if (!modalCurrent() || !current()) return;
+        if (fresh.analysis == null || !fresh.recorded_path) throw new Error("The source could not be reopened.");
+        closeModals();
+        if (!await openCase(id, fresh.recorded_path) || !opening() || state.openCase?.id !== id) return;
+        await openVerifiedSource(fresh, id, "Search result");
+      } : null;
       const showInGrid = async modalCurrent => {
         const fresh = await readReference();
         if (!modalCurrent() || !current()) return;
@@ -277,7 +299,7 @@ async function openSearchHit(id, recordedPath, index, row, fields = [], term = "
         closeModals();
         return openGridRecord(proof.analysis, proof.row_id, "Search result", {recordedPath: path, current, confirm});
       };
-      return openSourceRow(proof.analysis, proof.row_id, false, fields, proof, null, showInGrid);
+      return openSourceRow(proof.analysis, proof.row_id, false, fields, proof, reopen, showInGrid, path);
     }
     const target = state.openCase.analyses.find(item => item.recorded_path === path);
     if (!target) throw new Error("The original analysis changed. Refresh the search.");

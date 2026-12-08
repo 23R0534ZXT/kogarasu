@@ -304,22 +304,33 @@ def profile_transformations(profile, headers):
     elif profile.name in ("PeScan", "Wisp"):
         pairs = (
             [
-                ("CompiledTime", 0, 1),
-                ("CreatedTime", 2, 3),
-                ("AccessedTime", 4, 5),
-                ("ModifiedTime", 6, 7),
+                ("CompiledTime", "compiled"),
+                ("CreatedTime", "created"),
+                ("AccessedTime", "access"),
+                ("ModifiedTime", "modify"),
             ]
             if profile.name == "PeScan"
             else [
-                ("ModifiedTime", 5, 6),
-                ("AccessedTime", 7, 8),
-                ("RecordChangedTime", 9, 10),
-                ("CreatedTime", 11, 12),
+                ("ModifiedTime", "file mdate"),
+                ("AccessedTime", "file adate"),
+                ("RecordChangedTime", "mftdate"),
+                ("CreatedTime", "file cdate"),
             ]
         )
-        for target, date, time in pairs:
-            if len(headers) > time:
-                timestamp(target, [headers[date], headers[time]])
+        for target, date in pairs:
+            # These exports encode each timestamp as an adjacent date/time pair;
+            # DuckDB disambiguates repeated time-UTC headers with numeric suffixes.
+            # Never infer a pair from absolute positions or a non-adjacent time.
+            positions = [i for i, header in enumerate(headers) if header.casefold() == date]
+            if len(positions) != 1:
+                continue
+            position = positions[0]
+            if position + 1 < len(headers) and re.fullmatch(
+                r"time-utc(?:_\d+)?", headers[position + 1], re.I
+            ):
+                time = headers[position + 1]
+                if sum(header.casefold() == time.casefold() for header in headers) == 1:
+                    timestamp(target, list(headers[position : position + 2]))
     else:
         for field in profile.timestamp:
             if actual(field):

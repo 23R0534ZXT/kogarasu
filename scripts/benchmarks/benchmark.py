@@ -34,7 +34,7 @@ def main():
         for _ in range(max(1, int(args.gib * 1024**3 / len(block)) + 1)):
             f.write(block)
     process = psutil.Process()
-    peak = [0]
+    peak = [process.memory_info().rss]
     stop = threading.Event()
 
     def monitor():
@@ -51,8 +51,10 @@ def main():
         timings[name] = round(time.perf_counter() - start, 3)
         return result
 
-    c = Case(database, memory_mb=256)
+    c = None
     try:
+        c = Case(database, memory_mb=256)
+        threads = int(c.db.execute("SELECT current_setting('threads')").fetchone()[0])
         info = measure(
             "import_with_two_sha256_passes_s",
             lambda: c.import_csv(source, progress=lambda s: print(s, flush=True)),
@@ -64,9 +66,12 @@ def main():
         )
         count = measure("filtered_count_s", lambda: c.count(View(filters=[Filter(1, "eq", "1")])))
     finally:
-        c.close()
-        stop.set()
-        thread.join()
+        try:
+            if c is not None:
+                c.close()
+        finally:
+            stop.set()
+            thread.join()
     result = dict(
         python=sys.version.split()[0],
         duckdb=duckdb.__version__,
@@ -77,7 +82,7 @@ def main():
         database_bytes=database.stat().st_size,
         peak_process_rss_mib=round(peak[0] / 1024**2, 1),
         duckdb_memory_limit_mib=256,
-        threads=2,
+        threads=threads,
         filtered_count=count,
         timings=timings,
         caveat="Synthetic repetitive data; warm filesystem cache; not a comparison with Timeline Explorer.",

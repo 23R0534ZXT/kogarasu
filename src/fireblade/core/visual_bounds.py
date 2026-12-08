@@ -11,6 +11,11 @@ def interpolate(a, b, t):
         return a + (b - a) * t
 
 
+def _cache_argument(arg):
+    """Freeze array parameters for lookup without changing the bound SQL values."""
+    return tuple(_cache_argument(item) for item in arg) if isinstance(arg, list) else arg
+
+
 def resolve_rules(case, view, rules):
     filtered_where, filtered_args = case.where(view)
     cache = getattr(case, "_visual_bounds_cache", None)
@@ -43,7 +48,7 @@ def resolve_rules(case, view, rules):
             continue
         key = (
             where,
-            tuple(args),
+            tuple(_cache_argument(arg) for arg in args),
             case._bookmark_revision,
             getattr(case, "_visual_query_revision", 0),
             rule.visual,

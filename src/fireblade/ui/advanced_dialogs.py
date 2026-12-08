@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from fireblade.core.models import OPERATORS, Filter, FilterGroup, FormatRule, SortKey
+from fireblade.ui.language import add_data_item, add_data_items
 
 
 class RuleStylePreview(QLabel):
@@ -254,7 +255,7 @@ class SortDialog(QDialog):
         index = self.table.rowCount()
         self.table.insertRow(index)
         column, kind, order = QComboBox(), QComboBox(), QComboBox()
-        column.addItems(self.headers)
+        add_data_items(column, self.headers)
         column.setCurrentIndex(key.column)
         for label, value in [("Texte", "text"), ("Nombre", "number"), ("Date ISO", "timestamp")]:
             kind.addItem(label, value)
@@ -359,7 +360,7 @@ class RulesDialog(QDialog):
         self.target = QComboBox()
         self.target.addItem("Toute la ligne", None)
         for i, header in enumerate(headers):
-            self.target.addItem(header, i)
+            add_data_item(self.target, header, i)
         target_layout.addRow("Colonne cible", self.target)
         self.background = QPushButton("Fond")
         self.foreground = QPushButton("Texte")
@@ -394,7 +395,7 @@ class RulesDialog(QDialog):
         self.value_column = QComboBox()
         self.value_column.addItem("Valeurs du champ cible", None)
         for i, h in enumerate(headers):
-            self.value_column.addItem(h, i)
+            add_data_item(self.value_column, h, i)
         visual_row.addWidget(self.value_column)
         graphic_content.layout().addLayout(visual_row)
         self.minimum, self.maximum = QLineEdit("0"), QLineEdit("100")
@@ -477,7 +478,7 @@ class RulesDialog(QDialog):
         self.stat_column = QComboBox()
         self.stat_column.addItem("Valeurs du champ cible", None)
         for i, h in enumerate(headers):
-            self.stat_column.addItem(h, i)
+            add_data_item(self.stat_column, h, i)
         self.stat_column.currentIndexChanged.connect(self.value_column.setCurrentIndex)
         self.value_column.currentIndexChanged.connect(self.stat_column.setCurrentIndex)
         for widget in (self.statistic, self.stat_column, self.stat_rank, self.stat_percent):

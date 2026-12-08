@@ -22,10 +22,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# The .NET runtime aborts without ICU (it needs a culture database): the readers
-# would fail with "Couldn't find a valid ICU package".
+# The .NET runtime needs ICU. Writer's Unicode report fallback also needs
+# fonts with real coverage beyond the Latin glyphs in Liberation.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libicu76 libreoffice-writer fonts-liberation gnupg openssl \
+    && apt-get install -y --no-install-recommends libicu76 libreoffice-writer fonts-liberation fonts-noto-core fonts-noto-cjk gnupg openssl \
     && rm -rf /var/lib/apt/lists/*
 
 # The core requirements only: no PySide6, no Windows-only parser.

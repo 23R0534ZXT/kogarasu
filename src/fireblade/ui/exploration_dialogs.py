@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from fireblade.core.models import Summary
+from fireblade.ui.language import add_data_item, add_data_items
 
 
 class GroupsDialog(QDialog):
@@ -109,7 +110,7 @@ class GroupsDialog(QDialog):
         row = table.rowCount()
         table.insertRow(row)
         combos = [QComboBox(), QComboBox(), QComboBox()]
-        combos[0].addItems(self.headers)
+        add_data_items(combos[0], self.headers)
         combos[0].setCurrentIndex(summary.column)
         for label, value in [
             ("Lignes", "rows"),
@@ -130,7 +131,7 @@ class GroupsDialog(QDialog):
             footer.addItem("Dans l’en-tête du groupe", -1)
             footer.addItem("Colonne de valeurs", None)
             for index, header in enumerate(self.headers):
-                footer.addItem(header, index)
+                add_data_item(footer, header, index)
             footer.setCurrentIndex(footer.findData(summary.footer_column))
             combos.append(footer)
         for col, combo in enumerate(combos):

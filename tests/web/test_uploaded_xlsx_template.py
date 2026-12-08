@@ -170,7 +170,9 @@ def test_blank_unrecognized_or_invalid_template_uses_default_workbook(monkeypatc
 
     for template in (None, _bytes(book), b"Not a spreadsheet"):
         exported = load_workbook(BytesIO(tracking.workbook(_sections(), template=template)))
-        assert len(exported.sheetnames) == 6
+        assert len(exported.sheetnames) == (7 if template == b"Not a spreadsheet" else 6)
+        if template == b"Not a spreadsheet":
+            assert "default layout" in exported["Export notes"]["A2"].value
         assert exported["Chronologie"]["A1"].value == "Date/Heure"
         assert exported["IoCs"]["B2"].value == "192.0.2.10"
 

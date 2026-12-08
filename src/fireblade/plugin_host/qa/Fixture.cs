@@ -89,3 +89,32 @@ public sealed class FixtureVolatileReader {
  public BindingList<FixtureRow> DataList {get;}=[];
  public void ProcessFile(string path)=>DataList.Add(new FixtureRow {Text=File.ReadAllText(path),Identifier=Guid.NewGuid().ToString()});
 }
+
+// A genuine dictionary-based reader: later records expose new fields and types.
+public sealed class FixtureDictionaryReader {
+ public List<Dictionary<string,object?>> DataList {get;}=[];
+ public void ProcessFile(string path) {
+  DataList.Add(new(){{"Label","first"},{"Count",null}});
+  DataList.Add(new(){{"Label","second"},{"Count",7},{"Comment","extra"}});
+ }
+}
+public sealed class FixtureMixedDictionaryReader {
+ public List<Dictionary<string,object>> DataList {get;}=[];
+ public void ProcessFile(string path) {
+  DataList.Add(new(){{"Count",7}});
+  DataList.Add(new(){{"Count","seven"}});
+ }
+}
+
+// Some IEnumerable readers reuse one mutable dictionary for successive rows.
+public sealed class FixtureReusedDictionaryReader {
+ public IEnumerable<Dictionary<string,object>> DataList {
+  get {
+   var row=new Dictionary<string,object>{{"Label","first"},{"Count",1}};
+   yield return row;
+   row["Label"]="second"; row["Count"]=2; row["Comment"]="extra";
+   yield return row;
+  }
+ }
+ public void ProcessFile(string path) {}
+}

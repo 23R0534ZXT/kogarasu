@@ -6,7 +6,28 @@ import subprocess
 import zipfile
 from pathlib import Path
 
-from scripts.audit.repository import inventory
+from scripts.audit.repository import inspect_file, inventory
+
+
+def test_workflow_metrics_count_yaml_values_not_comments():
+    content = b"""name: Example
+on: [workflow_dispatch]
+permissions:
+  contents: read # write only with explicit approval
+jobs:
+  build:
+    permissions:
+      issues: write
+    steps:
+      - uses: 'actions/checkout@0123456789abcdef0123456789abcdef01234567'
+      - uses: ./local
+      # - uses: actions/checkout@old
+  reusable:
+    uses: "owner/repo/.github/workflows/build.yml@abcdef0123456789abcdef0123456789abcdef01"
+    permissions: read-all
+"""
+    detail, _ = inspect_file(Path(".github/workflows/fixture.yml"), content, "100644")
+    assert "external-actions=2 sha-pinned=2 write-grants=1" in detail
 
 
 def test_inventory_covers_only_committed_blobs_and_redacts_values(tmp_path: Path):

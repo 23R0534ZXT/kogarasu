@@ -658,7 +658,9 @@ class CoveragePanel(QWidget):
         # A silent return is a dead button: say why, the way the audit already does.
         if not self.window.can_open_file():
             self.status.setText(
-                translate("The export starts as soon as the running query finishes.")
+                translate(
+                    "Wait for the operation to finish, then retry Export. No export was queued."
+                )
             )
             return
         self.ensure_context()

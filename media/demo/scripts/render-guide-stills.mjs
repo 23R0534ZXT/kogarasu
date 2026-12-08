@@ -1,12 +1,13 @@
 import {mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {bundle} from '@remotion/bundler';
 import {openBrowser, renderStill, selectComposition} from '@remotion/renderer';
 import timing from '../src/timing.json' with {type: 'json'};
 
 const [destination = 'out/guide-frames', ...requested] = process.argv.slice(2);
 const folder = resolve(destination);
-const entryPoint = new URL('../src/index.tsx', import.meta.url).pathname;
+const entryPoint = fileURLToPath(new URL('../src/index.tsx', import.meta.url));
 const browserExecutable = process.env.KOGARASU_CHROMIUM || undefined;
 const serveUrl = await bundle({entryPoint});
 const browser = await openBrowser('chrome', {browserExecutable});
