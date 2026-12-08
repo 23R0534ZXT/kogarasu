@@ -1779,15 +1779,24 @@ async function confirmImport() {
   const ready = structuredClone(previewState.items.filter((item) => !item.error && item.payload?.path));
   if (!ready.length) return;
   const operation = createOperation("import", "Importing", caseId);
+  const foreground = () => state.openCase?.id === caseId
+    && revision === caseOpenRevision && operationVisible(operation);
   const refresh = async () => {
     const message = finishedMessage();
+    const wasForeground = foreground();
+    // Closing the progress dialog must not expose a previous import's success
+    // while the refreshed case and its analyses have not arrived yet.
+    if (wasForeground) say("Refreshing case after import…");
     finishOperation(operation);
-    if (state.openCase?.id === caseId && revision === caseOpenRevision && operation.foreground) {
-      await openCase(caseId);
-      if (state.openCase?.id === caseId) say(message, stopped || failures.length > 0);
-    } else {
-      rememberMessage(`${operation.caseName}: ${message}. Refresh that case to read its results.`, stopped || failures.length > 0);
+    if (wasForeground) {
+      const refreshRevision = caseOpenRevision + 1;
+      const refreshed = await openCase(caseId);
+      if (refreshed && state.openCase?.id === caseId && caseOpenRevision === refreshRevision) {
+        say(message, stopped || failures.length > 0);
+        return;
+      }
     }
+    rememberMessage(`${operation.caseName}: ${message}. Refresh that case to read its results.`, stopped || failures.length > 0);
   };
   // Files chosen together are one collection: the layout (per file, per artifact family, or one
   // grid for everything) is how that collection is laid out, so it is imported in one go. A
@@ -1824,7 +1833,9 @@ async function confirmImport() {
     const source = item.payload && item.payload.path;
     if (!source) continue;
     if (operation.stopRequested) { stopped = true; break; }
-    updateOperation(operation, {message: `Importing ${item.name}…`});
+    const message = `Importing ${item.name}…`;
+    if (foreground()) say(message);
+    updateOperation(operation, {message});
     try {
       const job = await startImportJob(caseId, source, layout, options, item.sheet || item.payload.sheet || "",
         item.payload.kind === "folder" ? parsingThreads : null);

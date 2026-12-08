@@ -65,6 +65,44 @@ def test_batch_import_remains_with_the_confirmed_case(server, tmp_path):
         assert page.evaluate("state.openCase.id") == second
 
 
+def test_second_import_does_not_report_previous_completion_during_refresh(empty_page, tmp_path):
+    page = empty_page
+    case = page.evaluate("state.openCase.id")
+
+    def preview(name, value):
+        source = tmp_path / name
+        source.write_text(f"Name,Count\n{value},1\n")
+        pick_import_source(page, "import-file")
+        page.set_input_files("#preview-input", str(source))
+        expect(page.locator(".preview-card")).to_have_count(1)
+        expect(page.locator("#preview-import")).to_be_enabled()
+
+    preview("first.csv", "First")
+    page.click("#preview-import")
+    expect(page.locator("#status")).to_contain_text("1 file(s) imported", timeout=30000)
+    expect(page.locator("#tree .node.child")).to_have_count(1)
+
+    preview("second.csv", "Second")
+    held = []
+
+    def hold_refresh(route):
+        held.append((route, route.fetch()))
+
+    page.route(f"**/api/cases/{case}", hold_refresh, times=1)
+    page.click("#preview-import")
+    _wait_for(page, lambda: len(held) == 1)
+    route, response = held[0]
+    try:
+        assert page.locator("#tree .node.child").count() == 1
+        # The second job is complete on the server, but its tree is not refreshed.
+        # A status from the first import must not claim this work is already visible.
+        expect(page.locator("#status")).to_have_text("Refreshing case after import…")
+    finally:
+        route.fulfill(response=response)
+    expect(page.locator("#tree .node.child")).to_have_count(2)
+    expect(page.locator("#status")).to_contain_text("1 file(s) imported")
+
+
 def test_a_late_view_response_cannot_replace_another_grid(server):
     first = make_case(server, "Saved view owner", "Name,Count\nOriginal,1\n")
     second = make_case(server, "Other view", "Name,Count\nOther,2\n")
