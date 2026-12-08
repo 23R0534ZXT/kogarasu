@@ -117,5 +117,15 @@
     "runtime_dependency_compatibility": "74 compatible",
     "stable_version_validation": "v0.16.4"
   },
-  "counts_are_distinct": true
+  "counts_are_distinct": true,
+  "qualification_harness_recheck": {
+    "first_ci_run": 48115739543,
+    "observed_native_shellbags_rows": 523,
+    "observed_status": "complete_with_warnings",
+    "previous_expected_status": "complete",
+    "known_partial_requires_exact_pinned_hash_and_reader_dispositions": true,
+    "local_test_cases": 19,
+    "passed": 19,
+    "additional_regression_cases": 1
+  }
 }
