@@ -798,9 +798,9 @@ def create_app(
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
     @app.get("/api/cases/{identifier}/imports")
-    def imports(identifier: str):
+    def imports(identifier: str, reader_details: bool = False):
         try:
-            return library.imports(identifier)
+            return library.imports(identifier, reader_details=reader_details)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

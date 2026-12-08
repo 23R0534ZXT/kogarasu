@@ -2675,7 +2675,7 @@ class Library:
         receipts = legacy_evtx_receipts(payload for _, payload in reports)
         return reports, receipts
 
-    def imports(self, identifier: str) -> dict:
+    def imports(self, identifier: str, *, reader_details: bool = False) -> dict:
         """Every import of the case, file by file, with its verdict and its reason.
 
         This is the desktop's Imports panel: an analyst who sees a folder half
@@ -2705,6 +2705,33 @@ class Library:
                         **legacy_reviews.get(str(item.get("path", "")), {}),
                     }
                 )
+                if reader_details:
+                    # Qualification needs the independent reader dispositions,
+                    # not just the aggregated status of a partially read file.
+                    # Do not return the raw command line, logs or output paths.
+                    files[-1].update(
+                        sha256=str(item.get("sha256") or ""),
+                        runs=[
+                            {
+                                "tool": str(run.get("tool") or ""),
+                                "status": str(run.get("status") or ""),
+                                "reason": english.english_text(str(run.get("reason") or ""))[:500],
+                                "error": english.english_text(str(run.get("error") or ""))[:500],
+                                "exit_error": english.english_text(
+                                    str(run.get("exit_error") or "")
+                                )[:500],
+                                "warnings": [
+                                    english.english_text(str(warning))[:500]
+                                    for warning in (run.get("warnings") or [])[:100]
+                                ],
+                                "output_count": sum(
+                                    bool(output.get("analysis"))
+                                    for output in run.get("outputs") or []
+                                ),
+                            }
+                            for run in item.get("runs") or []
+                        ],
+                    )
             counts = {}
             for item in files:
                 counts[item["status"]] = counts.get(item["status"], 0) + 1

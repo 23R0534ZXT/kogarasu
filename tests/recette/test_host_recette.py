@@ -206,3 +206,102 @@ def test_completed_job_with_failed_file_count_is_not_a_success():
     )
     assert any(c.name == "no-file-in-error" and c.verdict == "fail" for c in checks)
     assert any(c.name == "no-incomplete-archive-members" and c.verdict == "fail" for c in checks)
+
+
+@pytest.mark.parametrize("status", ["done", "failed", "cancelled", "complete"])
+def test_detection_requires_the_task_terminal_state_and_reads_its_graph(monkeypatch, status):
+    calls = []
+
+    def request(_base, method, path, **_kwargs):
+        calls.append((method, path))
+        if path.endswith("/tasks"):
+            return {"job": "fixture"}
+        if path == "/api/tasks/fixture":
+            return {"status": status, "result": {"total": 2}}
+        if path.endswith("/graph"):
+            return {"nodes": [{"id": "observation"}]}
+        if path.endswith("/graph?navigator=true"):
+            return {"layer": {"techniques": [{"techniqueID": "T1000"}]}}
+        pytest.fail(f"Unexpected request: {path}")
+
+    monkeypatch.setattr(host_recette, "request", request)
+    detection = host_recette.run_detection("http://fixture", "case")
+    checks = {
+        check.name: check
+        for check in host_recette.check_evtx(
+            {"hayabusa_minimum_alerts": 2},
+            {"analyses": [], "detection": detection},
+        )
+    }
+    if status == "done":
+        assert all(c.verdict == host_recette.PASS for c in checks.values())
+        assert ("GET", "/api/cases/case/graph") in calls
+        assert ("GET", "/api/cases/case/graph?navigator=true") in calls
+    else:
+        assert checks["hayabusa-completes"].verdict == host_recette.FAIL
+        assert not any("/graph" in path for _, path in calls)
+
+
+def _dirty_hive_receipt():
+    return {
+        "files": [
+            {
+                "name": "UsrClass.dat",
+                "sha256": "dc43388d50ecfadd85053e2345f62324c2b0b2901a6945d480a2899f0e8c5185",
+                "status": "attention",
+                "runs": [
+                    {
+                        "tool": "RECmd",
+                        "status": "error",
+                        "error": "Engine exited with code 1: 1 hive(s) could not be processed",
+                        "output_count": 0,
+                    },
+                    {
+                        "tool": "Shellbags",
+                        "status": "complete_with_warnings",
+                        "warnings": [
+                            "[WRN] Dirty hive or invalid checksum: Shellbags reflect the readable base; "
+                            "transaction recovery was unavailable or incomplete."
+                        ],
+                        "output_count": 1,
+                    },
+                ],
+            }
+        ],
+        "analyses": [{"label": "Shellbags", "parser": "", "rows": 523}],
+        "failed_files": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "known",
+        "unrelated",
+        "wrong_hash",
+        "wrong_error",
+        "unexpected_reader",
+        "wrong_rows",
+        "extra_failure",
+    ],
+)
+def test_only_the_pinned_dirty_hive_refusal_is_a_reported_known_limit(change):
+    observed = _dirty_hive_receipt()
+    job = {"status": "complete", "result": {"failed_files": 1, "incomplete_members": 0}}
+    file = observed["files"][0]
+    if change == "wrong_hash":
+        file["sha256"] = "0" * 64
+    elif change == "wrong_error":
+        file["runs"][0]["error"] = "Reader not installed"
+    elif change == "unexpected_reader":
+        file["runs"][1]["status"] = "error"
+    elif change == "wrong_rows":
+        observed["analyses"][0]["rows"] = 522
+    elif change == "extra_failure":
+        job["result"]["failed_files"] = 2
+    checks = host_recette.base_checks(observed, 1, job, pinned_dirty_hive=change != "unrelated")
+    failure_check = next(c for c in checks if c.name == "no-file-in-error")
+    assert failure_check.actual == job["result"]["failed_files"]
+    assert failure_check.verdict == (host_recette.LIMIT if change == "known" else host_recette.FAIL)
+    result = {"scenarios": [{"checks": [vars(c) for c in checks]}]}
+    assert host_recette.verdict(result, strict=True) == (0 if change == "known" else 1)

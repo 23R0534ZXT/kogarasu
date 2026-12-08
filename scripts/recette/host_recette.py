@@ -7,7 +7,7 @@ count the pack's own ``RESULTATS-ATTENDUS.json`` states. Every check ends as one
 
 ``pass``         what was measured is what was expected;
 ``fail``         it is not;
-``known-limit``  a documented limit of the Linux edition (none today; SRUM has a native reader);
+``known-limit``  the pinned dirty Shellbags fixture's documented partial registry read;
 ``info``         measured and reported, not yet pinned: the first runs on real artifacts calibrate it.
 
 Without ``--strict`` only the failures of checks that are already pinned fail the run; with it,
@@ -35,6 +35,10 @@ from pathlib import Path
 from fireblade.core.i18n import english
 
 PASS, FAIL, LIMIT, INFO = "pass", "fail", "known-limit", "info"
+# The public UsrClass.dat fixture intentionally has no transaction logs. This
+# is the particular reviewed input, not a general exemption for dirty hives.
+DIRTY_SHELLBAGS_SHA256 = "dc43388d50ecfadd85053e2345f62324c2b0b2901a6945d480a2899f0e8c5185"
+DETECTION_DONE = "done"
 
 
 @dataclass
@@ -149,7 +153,7 @@ def import_pack(base: str, case_id: str, source: str, organization: str = "artif
 def observe(base: str, case_id: str) -> dict:
     """What the case holds after the import: its analyses and the import report."""
     case = request(base, "GET", f"/api/cases/{case_id}")
-    report = request(base, "GET", f"/api/cases/{case_id}/imports")
+    report = request(base, "GET", f"/api/cases/{case_id}/imports?reader_details=true")
     files = [
         item for collection in report.get("collections", []) for item in collection.get("files", [])
     ]
@@ -185,7 +189,56 @@ def rows_of(observed: dict, label: str) -> int:
     )
 
 
-def base_checks(observed: dict, files_in_pack: int, job: dict) -> list[Check]:
+def _known_dirty_hive_refusal(observed, files_in_pack, job, bad, failed_files):
+    result = job.get("result") or {}
+    if (
+        files_in_pack != 1
+        or len(observed["files"]) != 1
+        or len(bad) != 1
+        or failed_files != 1
+        or observed.get("failed_files") != 1
+        or result.get("failed_files") != 1
+        or result.get("incomplete_members") != 0
+    ):
+        return False
+    source = bad[0]
+    if (
+        source.get("name") != "UsrClass.dat"
+        or source.get("sha256") != DIRTY_SHELLBAGS_SHA256
+        or source.get("status") != "attention"
+    ):
+        return False
+    runs = source.get("runs") or []
+    by_tool = {run.get("tool"): run for run in runs}
+    if len(runs) != 2 or set(by_tool) != {"RECmd", "Shellbags"}:
+        return False
+    registry, shellbags = by_tool["RECmd"], by_tool["Shellbags"]
+    warnings = shellbags.get("warnings") or []
+    analyses = observed["analyses"]
+    return (
+        registry.get("status") == "error"
+        and registry.get("output_count") == 0
+        and "1 hive(s) could not be processed" in str(registry.get("error", "")).lower()
+        and shellbags.get("status") == "complete_with_warnings"
+        and shellbags.get("output_count") == 1
+        and not shellbags.get("error")
+        and not shellbags.get("exit_error")
+        and len(warnings) == 1
+        and "Dirty hive or invalid checksum" in warnings[0]
+        and "transaction recovery was unavailable or incomplete" in warnings[0]
+        and len(analyses) == 1
+        and analyses[0].get("label") in ("Shellbags", "Shellbags.csv")
+        # An artifact-family merge has its own derived source_info and may
+        # not repeat the original reader name. The sole recorded output
+        # above still binds the analysis to Shellbags.
+        and analyses[0].get("parser", "") in ("", "Shellbags")
+        and analyses[0].get("rows") == 523
+    )
+
+
+def base_checks(
+    observed: dict, files_in_pack: int, job: dict, *, pinned_dirty_hive: bool = False
+) -> list[Check]:
     """What every import owes: it ends, every file has a line in the report, nothing is in error."""
     checks = [
         Check(
@@ -221,13 +274,22 @@ def base_checks(observed: dict, files_in_pack: int, job: dict) -> list[Check]:
     failed_files = max(
         len(bad), int(result.get("failed_files") or 0), int(observed.get("failed_files") or 0)
     )
+    known_limit = pinned_dirty_hive and _known_dirty_hive_refusal(
+        observed, files_in_pack, job, bad, failed_files
+    )
+    note = "; ".join(f"{item.get('name')}: {item.get('reason')}" for item in bad[:5])
+    if known_limit:
+        note = (
+            "Pinned dirty UsrClass.dat without transaction logs: RECmd refused it and "
+            "Shellbags reported a readable-base warning; 523 rows retained. Partial read."
+        )
     checks.append(
         Check(
             "no-file-in-error",
             0,
             failed_files,
-            PASS if not failed_files else FAIL,
-            "; ".join(f"{item.get('name')}: {item.get('reason')}" for item in bad[:5]),
+            LIMIT if known_limit else (PASS if not failed_files else FAIL),
+            note,
         )
     )
     incomplete = int(result.get("incomplete_members") or 0)
@@ -321,15 +383,15 @@ def check_evtx(expected: dict, observed: dict) -> list[Check]:
     checks = [item for item in [compare("evtx-events", expected.get("evtx_events"), got)] if item]
     detection = observed.get("detection")
     if detection is None and expected.get("hayabusa_minimum_alerts") is not None:
-        checks.append(Check("hayabusa-completes", "complete", "missing", FAIL))
+        checks.append(Check("hayabusa-completes", DETECTION_DONE, "missing", FAIL))
     if detection is not None:
         checks.append(
             Check(
                 "hayabusa-completes",
-                "complete",
+                DETECTION_DONE,
                 detection.get("status"),
                 PASS
-                if detection.get("status") == "complete" and not detection.get("error")
+                if detection.get("status") == DETECTION_DONE and not detection.get("error")
                 else FAIL,
                 str(detection.get("error") or ""),
             )
@@ -391,7 +453,7 @@ def run_detection(base: str, case_id: str) -> dict:
         "status": state.get("status"),
         "error": state.get("error") or "",
     }
-    if out["status"] != "complete" and not out["error"]:
+    if out["status"] != DETECTION_DONE and not out["error"]:
         out["error"] = "Detection did not complete"
     if not out["error"]:
         graph = request(base, "GET", f"/api/cases/{case_id}/graph")
@@ -628,7 +690,12 @@ def run(args) -> dict:
             observed = observe(base, case["id"])
             if name == "windows-evtx":
                 observed["detection"] = run_detection(base, case["id"])
-            checks = base_checks(observed, files_in_source, job) + checker(expected, observed)
+            checks = base_checks(
+                observed,
+                files_in_source,
+                job,
+                pinned_dirty_hive=name == "windows-shellbags" and expected.get("shellbags") == 523,
+            ) + checker(expected, observed)
             if not required:
                 checks.append(Check("expected-results", "declared counts", "absent", INFO))
             scenarios.append(
