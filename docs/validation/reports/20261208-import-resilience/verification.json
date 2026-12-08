@@ -126,6 +126,17 @@
     "known_partial_requires_exact_pinned_hash_and_reader_dispositions": true,
     "local_test_cases": 19,
     "passed": 19,
-    "additional_regression_cases": 1
+    "additional_regression_cases": 1,
+    "second_ci_run": 48121823251,
+    "second_real_image_data_recette": "passed",
+    "second_image_browser_tests": {
+      "passed": 17,
+      "outdated_status_assertion": 1
+    },
+    "native_host_image_reader_recheck": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0
+    }
   }
 }
