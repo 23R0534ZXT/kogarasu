@@ -47,6 +47,9 @@ celle des fichiers propres à Fireblade. Les versions sont
 épinglées dans requirements/runtime.txt. Les notices des distributions installées
 sont collectées par scripts/windows/bundle.py et intégrées au menu Aide → Licences.
 Sources : https://github.com/fox-it/dissect.target et https://github.com/fox-it.
+Les images QCOW2 compressées avec Zstandard utilisent aussi
+[backports.zstd](https://pypi.org/project/backports.zstd/) (PSF-2.0) sur
+Python 3.11–3.13. Les notices de sa roue sont collectées avec les autres composants.
 
 ### Chainsaw in the Host image
 

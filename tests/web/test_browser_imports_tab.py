@@ -137,7 +137,10 @@ def test_the_retry_window_lists_what_no_reader_recognised_and_the_readers_it_can
     options = page.eval_on_selector_all(
         ".retry-line select:first-of-type option", "els => [...new Set(els.map(e => e.value))]"
     )
-    assert options == ["text", "html", "csv", "pdf"]
+    assert options == ["text", "html", "csv", "pdf", "sqlite"]
+    assert set(page.locator('.retry-line option[value="sqlite"]').all_text_contents()) == {
+        "SQLite (raw tables)"
+    }
 
 
 @pytest.mark.parametrize(

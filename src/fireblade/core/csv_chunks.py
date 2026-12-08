@@ -7,6 +7,33 @@ from pathlib import Path
 CHUNK_BYTES = 16 * 1024 * 1024
 
 
+def leading_blank_records(source, check_cancelled):
+    """Count empty physical records before the header in the normalized UTF-8 input.
+
+    Never treat whitespace or a quoted empty field as an unquoted empty record.
+    DuckDB's header sniffer can otherwise recognize the header but return it as
+    the first data row; this also distinguishes a BOM-only input from a header.
+    """
+    count = 0
+    with Path(source).open(encoding="utf-8-sig", newline="") as stream:
+        while True:
+            prefix = stream.readline(3)
+            if prefix not in ("\r", "\n", "\r\n"):
+                break
+            count += 1
+            if count % 1024 == 0:
+                check_cancelled()
+        if prefix.strip():
+            return count
+        # An entirely whitespace-only file has no header. Check without keeping
+        # a possibly long line in memory; the usual nonempty header returns above.
+        while block := stream.read(1024 * 1024):
+            check_cancelled()
+            if block.strip():
+                return count
+    raise ValueError("Fichier vide : aucune donnée à importer")
+
+
 def transaction_limit(memory_mb):
     """Checkpoint multi-gigabyte imports before uncommitted strings dominate RAM."""
     budget = int(memory_mb or 1024)

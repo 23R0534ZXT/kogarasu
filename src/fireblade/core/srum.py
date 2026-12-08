@@ -9,10 +9,12 @@ writes come out with SrumECmd's columns, in its order and under its names (``Id`
 reader produced the table. What the database cannot say — the user name behind a SID (it lives in the
 SOFTWARE hive), the description and timestamp of an executable — stays empty rather than guessed. The
 other tables keep the database's own columns, with the table named in a ``SRUM_Table`` column.
+Decoded timestamps also have their original database values in ``SRUM_Raw_*`` columns.
 """
 
 import csv
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from operator import index as integer_index
 from pathlib import Path
 
 from fireblade.core.errors import OperationCancelled, job_cancelled
@@ -262,6 +264,19 @@ def _decoded_time(value, convert, warn, context):
         return value  # retain the database's value when it cannot be interpreted
 
 
+def _filetime_text(value):
+    """Format 100 ns FILETIME ticks without a lossy floating point conversion."""
+    ticks = integer_index(value)
+    if ticks < 0:
+        raise ValueError("Invalid FILETIME")
+    seconds, fraction = divmod(ticks, 10_000_000)
+    date = datetime(1601, 1, 1, tzinfo=UTC) + timedelta(seconds=seconds)
+    stamp = date.isoformat(timespec="seconds")
+    if not fraction:
+        return stamp
+    return stamp[:-6] + f".{fraction:07d}" + stamp[-6:]
+
+
 def _resolve_identity(index, identities, warn, context):
     if index is None:
         return ""
@@ -275,7 +290,7 @@ def _resolve_identity(index, identities, warn, context):
 def parse(source, output, progress=lambda _: None):
     from dissect.esedb import EseDB
     from dissect.esedb.tools.sru import NATIVE_TYPE_MAP, SKIP_TABLES
-    from dissect.util.ts import oatimestamp
+    from dissect.util.ts import oatimestamp, wintimestamp
 
     source, output = Path(source), Path(output)
     warnings, outputs = [], []
@@ -313,6 +328,7 @@ def parse(source, output, progress=lambda _: None):
                 rest = [name for name in columns if name not in ("AppId", "UserId", "TimeStamp")]
                 extras = []
                 conversions = NATIVE_TYPE_MAP.get(provider, {})
+                raw_times = [name for name in columns if name == "TimeStamp" or name in conversions]
                 if layout is not None:
                     header = srumecmd_header(layout)
                     _name, wanted, aliases = layout
@@ -331,11 +347,23 @@ def parse(source, output, progress=lambda _: None):
                             extra_header = "SRUM_Raw_" + extra_header
                         extra_headers.append(extra_header)
                         used_headers.add(extra_header.casefold())
-                    writer.writerow(header + extra_headers)
+                    header = header + extra_headers
                 else:
-                    writer.writerow(
+                    header = (
                         leading + rest + [name for name in ("AppId", "UserId") if name in columns]
                     )
+                # Keep the OLE date's stored bits and the FILETIME integer
+                # alongside the date interpretation, even when the datetime
+                # representation cannot express every source tick.
+                used_headers = {name.casefold() for name in header}
+                raw_headers = []
+                for name in raw_times:
+                    raw_header = "SRUM_Raw_" + name
+                    while raw_header.casefold() in used_headers:
+                        raw_header = "SRUM_Raw_" + raw_header
+                    raw_headers.append(raw_header)
+                    used_headers.add(raw_header.casefold())
+                writer.writerow(header + raw_headers)
                 for number, record in _records(table, warn):
                     values = {}
                     for name in columns:
@@ -358,11 +386,12 @@ def parse(source, output, progress=lambda _: None):
                         _resolve_identity(values.get(name), identities, warn, f"{context}, {name}")
                         for name in ("AppId", "UserId")
                     )
+                    raw_values = [_cell(values.get(name)) for name in raw_times]
                     for name, convert in conversions.items():
                         if name in values:
                             values[name] = _decoded_time(
                                 values[name],
-                                convert,
+                                _filetime_text if convert is wintimestamp else convert,
                                 warn,
                                 f"{context}, {name}",
                             )
@@ -378,6 +407,7 @@ def parse(source, output, progress=lambda _: None):
                                 is_long_term=provider.endswith("LT"),
                             )
                             + [_cell(values.get(name)) for name in extras]
+                            + raw_values
                         )
                         rows += 1
                         continue
@@ -389,6 +419,7 @@ def parse(source, output, progress=lambda _: None):
                             for name in ("AppId", "UserId")
                             if name in columns
                         ]
+                        + raw_values
                     )
                     rows += 1
             if rows:

@@ -9,6 +9,10 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.4] — 2026-12-08
 
+### Import audit refresh
+
+- Integrate the complete import audit: 621 new passing regression cases, exact source and table identities, archive and disk integrity, reader precision, cancellation and recovery. See the [audit and qualification record](docs/validation/reports/20261208-import-audit/README.md).
+
 ### Fixed
 
 - Improve import and reader reliability for nested archives, text, spreadsheets, Linux logs, native readers and plugins. Preserve source identities, fingerprints, partial-read dispositions and import progress.

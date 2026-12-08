@@ -56,14 +56,15 @@ class ImportPasswords:
                 self._skipped.add(label)
             raise
 
-    def _candidate(self, tried, token):
+    def _candidate(self, tried, token, *, reuse=True):
         thread = threading.get_ident()
         with self._condition:
             while not self._closed:
-                tried.intersection_update(self._accepted)
-                for password in self._accepted:
-                    if password not in tried:
-                        return password
+                if reuse:
+                    tried.intersection_update(self._accepted)
+                    for password in self._accepted:
+                        if password not in tried:
+                            return password
                 # Another reader may be verifying its first answer. Already accepted
                 # passwords are available to all readers during that verification.
                 if not self._pending or thread in self._pending.values():
@@ -97,7 +98,10 @@ class ImportPasswords:
         try:
             while True:
                 self._check_skipped(label)
-                password = self._candidate(tried, token)
+                # An unauthenticated format with an acquisition profile must
+                # always ask for that profile. A cached credential cannot
+                # authenticate a guessed profile, even if padding happens to fit.
+                password = self._candidate(tried, token, reuse=cache and not profiles)
                 manual = password is None
                 profile = profiles[0][0] if profiles else None
                 if manual:

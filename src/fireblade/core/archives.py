@@ -17,7 +17,7 @@ import struct
 import tarfile
 import zipfile
 import zlib
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -28,7 +28,22 @@ from fireblade.core import external_archives
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.protected_zip import ZipMembers
 
-SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".tar.lzma")
+SUFFIXES = (
+    ".zip",
+    ".tar",
+    ".tar.gz",
+    ".tgz",
+    ".tar.bz2",
+    ".tbz",
+    ".tbz2",
+    ".tar.xz",
+    ".txz",
+    ".tar.lzma",
+    ".tar.zst",
+    ".tar.zstd",
+    ".tzst",
+    ".tar.lz4",
+)
 STREAM_SUFFIXES = {
     ".gz": "gzip",
     ".bz2": "bzip2",
@@ -46,27 +61,69 @@ STREAM_MAGIC = (
     (b"\x04\x22\x4d\x18", "lz4"),
 )
 ZIP_DOCUMENT_SUFFIXES = {
-    ".xlsx",
-    ".xlsm",
-    ".xltx",
-    ".xltm",
-    ".xlsb",
-    ".docx",
-    ".docm",
-    ".dotx",
-    ".pptx",
-    ".pptm",
-    ".odt",
-    ".ods",
-    ".odp",
-    ".epub",
-    ".jar",
-    ".apk",
-    ".whl",
+    ".xlsx": "xlsx",
+    ".xlsm": "xlsx",
+    ".xltx": "xlsx",
+    ".xltm": "xlsx",
+    ".xlsb": "xlsb",
+    ".docx": "docx",
+    ".docm": "docx",
+    ".dotx": "docx",
+    ".pptx": "pptx",
+    ".pptm": "pptx",
+    ".odt": "odf",
+    ".ods": "odf",
+    ".odp": "odf",
+    ".epub": "epub",
+    ".jar": "jar",
+    ".apk": "apk",
+    ".whl": "whl",
 }
 MAX_DEPTH = 8
 MAX_MEMBERS = 500_000
 MAX_BYTES = 64 * 1024**3  # shared across the inventory's nested archives
+
+
+def zip_document_kind(path):
+    """Identify ZIP-based documents/packages using bounded member names only.
+
+    The return value describes a known package structure, or None if it
+    cannot be confirmed. No document content is extracted by this probe.
+    """
+    from fireblade.core.linux_streams import validate_zip
+
+    try:
+        with Path(path).open("rb") as source:
+            validate_zip(source, MAX_MEMBERS, 64 * 1024**2)
+            with zipfile.ZipFile(source) as archive:
+                names = {item.filename for item in archive.infolist()}
+    except OperationCancelled:
+        raise
+    except (OSError, ValueError, EOFError, RuntimeError, zipfile.BadZipFile):
+        return None
+    if {"[Content_Types].xml", "_rels/.rels"} <= names:
+        for entry, kind in (
+            ("xl/workbook.xml", "xlsx"),
+            ("xl/workbook.bin", "xlsb"),
+            ("word/document.xml", "docx"),
+            ("ppt/presentation.xml", "pptx"),
+        ):
+            if entry in names:
+                return kind
+    if {"mimetype", "content.xml", "META-INF/manifest.xml"} <= names:
+        return "odf"
+    if {"mimetype", "META-INF/container.xml"} <= names:
+        return "epub"
+    if "AndroidManifest.xml" in names:
+        return "apk"
+    if "META-INF/MANIFEST.MF" in names or any(name.endswith(".class") for name in names):
+        return "jar"
+    if any(
+        name.endswith(".dist-info/WHEEL") and name.removesuffix("WHEEL") + "METADATA" in names
+        for name in names
+    ):
+        return "whl"
+    return None
 
 
 def named_archive_kind(path):
@@ -93,6 +150,37 @@ def tar_header(prefix, *, named=False):
         return False
 
 
+def compression_kind(prefix):
+    """Identify a compression stream from bounded content, not its filename."""
+    for magic, kind in STREAM_MAGIC:
+        if prefix.startswith(magic):
+            return kind
+    # LZ4 and Zstandard use the same skippable metadata frame identifiers.
+    # A subsequent normal frame identifies the format when present in our probe.
+    offset = 0
+    while len(prefix) >= offset + 8 and (prefix[offset] & 0xF0) == 0x50:
+        if prefix[offset + 1 : offset + 4] != b"\x2a\x4d\x18":
+            break
+        size = int.from_bytes(prefix[offset + 4 : offset + 8], "little")
+        offset += 8 + size
+        for magic, kind in STREAM_MAGIC[-2:]:
+            if prefix.startswith(magic, offset):
+                return kind
+
+    # LZMA-alone has no fixed magic. Recognize its conventional header only
+    # when a bounded decoder can actually confirm data (or an empty stream).
+    if len(prefix) >= 14 and prefix[0] < 225 and prefix[13] == 0:
+        dictionary = int.from_bytes(prefix[1:5], "little")
+        if any(dictionary in (1 << bit, 3 << (bit - 1)) for bit in range(12, 31)):
+            try:
+                probe = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE, memlimit=64 * 1024**2)
+                if probe.decompress(prefix, max_length=512) or probe.eof:
+                    return "lzma"
+            except lzma.LZMAError:
+                pass
+    return None
+
+
 @contextmanager
 def compressed_stream(path, kind):
     """The same bounded, integrity-checking stream readers used by Linux logs."""
@@ -100,6 +188,11 @@ def compressed_stream(path, kind):
 
     with Path(path).open("rb") as source:
         if kind == "gzip":
+            # GzipFile accepts a physically empty source as an empty decoded
+            # stream. A valid empty GZIP still has its own header and footer.
+            if not source.read(1):
+                raise ValueError("Empty GZIP source")
+            source.seek(0)
             decoder = gzip.GzipFile(fileobj=source)
         elif kind == "bzip2":
             decoder = io.BufferedReader(StrictBlocks(source, bz2.BZ2Decompressor, "BZip2"))
@@ -126,32 +219,43 @@ def archive_kind(path):
     A nameless TAR or ZIP discovered inside another archive gets the same treatment.
     """
     path = Path(path)
-    if path.suffix.casefold() in ZIP_DOCUMENT_SUFFIXES:
-        return None
+    document_kind = ZIP_DOCUMENT_SUFFIXES.get(path.suffix.casefold())
     # Multi-volume ZIP/7z/RAR need the external decoder, not a partial native ZIP.
     if external_archives.split_kind(path.name):
         return external_archives.split_kind(path.name)
     if path.suffix.casefold() == ".zip" and external_archives.volume_paths(path):
         return "7zip"
+    declared = named_archive_kind(path)
     try:
         with path.open("rb") as stream:
             prefix = stream.read(4096)
-        declared = named_archive_kind(path)
         if prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+            if document_kind is not None and zip_document_kind(path) == document_kind:
+                return None
             return "zip"
         if tar_header(prefix, named=declared == "tar"):
             return "tar"
-        for magic, stream_kind in STREAM_MAGIC:
-            if not prefix.startswith(magic):
-                continue
+        if stream_kind := compression_kind(prefix):
             # A compressed stream may contain a CSV, another archive, or any
             # other file. Do not make its filename the format decision.
-            with compressed_stream(path, stream_kind) as stream:
-                header = stream.read(512)
-            if stream_kind in ("gzip", "bzip2", "xz") and tar_header(
-                header, named=declared == "tar"
+            try:
+                with compressed_stream(path, stream_kind) as stream:
+                    if tar_header(stream.read(512), named=declared == "tar"):
+                        return "tar"
+            except OperationCancelled:
+                raise
+            except (
+                OSError,
+                EOFError,
+                ValueError,
+                RuntimeError,
+                zlib.error,
+                lzma.LZMAError,
+                ZstdError,
             ):
-                return "tar"
+                # The signature remains evidence even if we cannot decode
+                # the probe. Let the actual reader report corruption.
+                pass
             return stream_kind
         if external := external_archives.detect(prefix, path.name):
             return external
@@ -168,7 +272,7 @@ def archive_kind(path):
         ZstdError,
     ):
         pass
-    return named_archive_kind(path)
+    return declared
 
 
 def is_archive(path):
@@ -178,6 +282,11 @@ def is_archive(path):
         if kind == "zip":
             return zipfile.is_zipfile(path)
         if kind == "tar":
+            with Path(path).open("rb") as source:
+                compression = compression_kind(source.read(4096))
+            if compression:
+                with compressed_stream(path, compression) as stream:
+                    return tar_header(stream.read(512), named=True)
             return tarfile.is_tarfile(path)
         if kind in STREAM_SUFFIXES.values():
             with compressed_stream(path, kind) as stream:
@@ -237,6 +346,26 @@ def _extra_fields(extra):
             return
         yield kind, extra[offset : offset + length]
         offset += length
+
+
+def _zip_external_codec(info):
+    """The two additional ZIP codecs verified with the pinned external reader."""
+    methods = (9, 98)  # Deflate64 and PPMd
+    if info.flag_bits & (1 << 6):
+        return False  # let the native reader report unsupported strong encryption
+    if info.compress_type in methods:
+        return True
+    if info.compress_type == 99:
+        for kind, field in _extra_fields(info.extra):
+            if kind == 0x9901 and len(field) == 7:
+                version, vendor, strength, method = struct.unpack("<H2sBH", field)
+                return (
+                    version in (1, 2)
+                    and vendor == b"AE"
+                    and strength in (1, 2, 3)
+                    and method in methods
+                )
+    return False
 
 
 def _recorded_times(member):
@@ -357,6 +486,7 @@ def extract(
                 passwords,
                 check,
                 MAX_MEMBERS - budget.members,
+                kind=kind,
             )
             for member in reader.members():
                 if not unpack(
@@ -469,26 +599,63 @@ def extract(
 
         with archive.open("rb") as source:
             validate_zip(source, MAX_MEMBERS - budget.members, 64 * 1024**2)
-            with ZipMembers(source, label or archive.name, request_password) as zipped:
-                for info in zipped.archive.infolist():
+            with (
+                ZipMembers(source, label or archive.name, request_password) as zipped,
+                ExitStack() as external,
+            ):
+                entries = zipped.archive.infolist()
+                reader = None
+                external_codecs = any(_zip_external_codec(info) for info in entries) and (
+                    external_archives.available("7zip")
+                )
+
+                @contextmanager
+                def open_member(info):
+                    nonlocal reader
+                    if not external_codecs or not _zip_external_codec(info):
+                        with zipped.open(info) as incoming:
+                            yield incoming
+                        return
+                    # Only the unsupported native codec is delegated. Keep the
+                    # validated ZIP index, source recorded times, safe paths and
+                    # per-import credentials for all regular members.
+                    if reader is None:
+                        local = external.enter_context(
+                            external_archives.volume_source(archive, check)
+                        )
+                        reader = external_archives.ExternalArchive(
+                            local,
+                            label or archive.name,
+                            zipped.passwords,
+                            check,
+                            MAX_MEMBERS - budget.members,
+                            kind="7zip",
+                        )
+                    member = external_archives.Member(
+                        info.filename, info.file_size, bool(info.flag_bits & 1), False, True, {}
+                    )
+                    with reader.open(member) as incoming:
+                        yield incoming
+
+                for info in entries:
                     mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
                     if not unpack(
                         info.filename,
                         info.file_size,
                         mode in (0, stat.S_IFREG),
                         info.is_dir(),
-                        lambda info=info: zipped.open(info),
+                        lambda info=info: open_member(info),
                         info,
                     ):
                         break
         return files, problems
     # Streaming TAR traversal must check the compression footer as well as its
     # members: tarfile normally stops at the first TAR end marker.
-    from fireblade.core.catscale import CheckedTarInfo
+    from fireblade.core.catscale import CheckedTarInfo, check_tar_end
 
     with archive.open("rb") as source:
-        prefix = source.read(8)
-    compression = next((kind for magic, kind in STREAM_MAGIC if prefix.startswith(magic)), None)
+        prefix = source.read(4096)
+    compression = compression_kind(prefix)
     if compression is None and archive.name.casefold().endswith(".lzma"):
         compression = "lzma"
     context = compressed_stream(archive, compression) if compression else archive.open("rb")
@@ -518,6 +685,8 @@ def extract(
                     ):
                         stopped = True
                         break
+                if not stopped:
+                    check_tar_end(tarred)
             if not stopped:
                 while counted.read(1024 * 1024):
                     pass

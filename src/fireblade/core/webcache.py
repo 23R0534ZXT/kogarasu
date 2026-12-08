@@ -68,9 +68,12 @@ def parse(source, output, progress=lambda _: None):
 
     with source.open("rb") as stream:
         db = EseDB(stream)
-        by_name = {table.name: table for table in db.tables()}
-        if "Containers" not in by_name or not any(
-            name.startswith("Container_") for name in by_name
+        # Keep table objects, not a dictionary keyed by their names: ESE's
+        # catalogue can contain more than one instance of a named table.
+        database_tables = list(db.tables())
+        container_tables = [table for table in database_tables if table.name == "Containers"]
+        if not container_tables or not any(
+            table.name.startswith("Container_") for table in database_tables
         ):
             raise ValueError("Base ESE sans schéma WebCache Containers/Container_*")
         state = int(db.header.dbstate)
@@ -79,23 +82,24 @@ def parse(source, output, progress=lambda _: None):
                 f"Base ESE non fermée proprement (état {state}) : lecture des pages disponibles, sans rejeu des journaux ni récupération des enregistrements supprimés."
             )
         containers = {}
-        try:
-            for record in by_name["Containers"].records():
-                check_cancel()
-                try:
-                    containers[str(record.get("ContainerId"))] = (
-                        cell(record.get("Name")),
-                        cell(record.get("Directory")),
-                    )
-                except Exception as exc:
-                    warn("Métadonnées de conteneur illisibles : " + str(exc))
-        except OperationCancelled:
-            raise
-        except Exception as exc:
-            warn("Table Containers partiellement lisible : " + str(exc))
+        for container_table in container_tables:
+            try:
+                for record in container_table.records():
+                    check_cancel()
+                    try:
+                        containers[str(record.get("ContainerId"))] = (
+                            cell(record.get("Name")),
+                            cell(record.get("Directory")),
+                        )
+                    except Exception as exc:
+                        warn("Métadonnées de conteneur illisibles : " + str(exc))
+            except OperationCancelled:
+                raise
+            except Exception as exc:
+                warn("Table Containers partiellement lisible : " + str(exc))
         for index, table in enumerate(
             sorted(
-                by_name.values(),
+                database_tables,
                 key=lambda table: (not table.name.startswith("Container_"), table.name),
             )
         ):
@@ -103,7 +107,7 @@ def parse(source, output, progress=lambda _: None):
             if table.name.startswith("MSys"):
                 continue
             progress("WebCache : " + table.name)
-            entry = dict(table=table.name, status="running", rows=0)
+            entry = dict(table=table.name, status="running", rows=0, rows_with_errors=0)
             tables.append(entry)
             target = output / f"WebCache-{index:04d}.csv"
             columns = [column.name for column in table.columns]
@@ -170,6 +174,7 @@ def parse(source, output, progress=lambda _: None):
                                 dates.append("")
                                 errors.append(column + " : FILETIME hors plage")
                         if errors:
+                            entry["rows_with_errors"] += 1
                             warn(table.name + f" ligne {number} : " + " ; ".join(errors))
                         category = (
                             "CacheEntry"
@@ -193,11 +198,11 @@ def parse(source, output, progress=lambda _: None):
                         )
                         writer.writerow([row.get(column, "") for column in headers])
                         entry["rows"] += 1
-                entry["status"] = "complete"
+                entry["status"] = "partial" if entry["rows_with_errors"] else "complete"
             except OperationCancelled:
                 raise
             except Exception as exc:
-                entry.update(status="error", error=str(exc))
+                entry.update(status="partial" if entry["rows"] else "error", error=str(exc))
                 warn(table.name + " : " + str(exc))
             if entry["rows"]:
                 outputs.append(dict(csv=str(target), table=table.name, rows=entry["rows"]))

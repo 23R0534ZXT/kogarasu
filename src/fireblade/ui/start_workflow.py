@@ -51,7 +51,7 @@ class DiskSourceDialog(QDialog):
         self.kind = QComboBox()
         for label, code in [
             ("Disque logique / volume monté", "mounted"),
-            ("Image disque RAW / E01", "image"),
+            ("Image disque (RAW, E01, virtuelle autonome)", "image"),
             ("Disque physique (chemin de périphérique)", "physical"),
         ]:
             self.kind.addItem(label, code)
@@ -89,7 +89,7 @@ class DiskSourceDialog(QDialog):
                 self,
                 "Choisir une image disque",
                 "",
-                "Images disque (*.raw *.img *.dd *.E01 *.e01);;Tous les fichiers (*)",
+                "Images disque (*.raw *.img *.dd *.E01 *.e01 *.000 *.001 *.vhd *.vhdx *.vdi *.qcow2 *.vmdk);;Tous les fichiers (*)",
             )
         if path:
             self.path.setText(path)
@@ -286,10 +286,12 @@ class StartWorkflowMixin:
         self._background_final_received = False
         self._background_last_save = 0.0
         self.disk_drain.start()
-        if not hasattr(collection, "disk_source"):
-            self.collection = collection
-            self.collection_report.set_read_only(True)
-            self.watch_collection_report()
+        # Disk walks have the same durable collection receipt as folder
+        # imports. Select it now so Imports follows the visibly selected
+        # source and still shows its reader results after reopening the case.
+        self.collection = collection
+        self.collection_report.set_read_only(True)
+        self.watch_collection_report()
         self.disk_progress.setRange(0, 0)
         self.disk_stop.setEnabled(True)
         self.disk_status.show()

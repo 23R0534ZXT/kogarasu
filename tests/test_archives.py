@@ -91,9 +91,14 @@ def test_a_member_that_climbs_out_or_is_a_link_is_refused_and_reported(tmp_path)
 
 
 def test_a_spreadsheet_is_not_opened_as_an_archive(tmp_path):
+    import openpyxl
+
     book = tmp_path / "sheet.xlsx"
-    with zipfile.ZipFile(book, "w") as bundle:
-        bundle.writestr("a.xml", "<x/>")
+    workbook = openpyxl.Workbook()
+    workbook.active.append(["Asset", "Count"])
+    workbook.active.append(["Workstation", 1])
+    workbook.save(book)
+    workbook.close()
     assert not archives.is_archive(book)
 
 
@@ -303,8 +308,15 @@ def test_truncated_unnamed_compressed_file_does_not_interrupt_other_evidence(tmp
     library = Library(tmp_path / "cases")
     identifier = library.create_case("Partial transfer")["id"]
     try:
-        assert archives.archive_kind(folder / "incomplete") is None
-        library.import_source(identifier, folder)
+        assert archives.archive_kind(folder / "incomplete") == "gzip"
+        result = library.import_source(identifier, folder)
+        assert result["status"] == "complete_with_warnings"
+        receipt = next(
+            item
+            for item in library.collection_files(identifier)["files"]
+            if item["name"] == "incomplete"
+        )
+        assert receipt["status"] == "attention"
         assert any(
             "inventory.csv" in item["label"] for item in library.case(identifier)["analyses"]
         )

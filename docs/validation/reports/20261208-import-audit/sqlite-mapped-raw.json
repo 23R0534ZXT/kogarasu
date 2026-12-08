@@ -1,0 +1,67 @@
+{
+  "status": "passed",
+  "mapped_note": "SQLECmd exported its mapped SQLite records. Tables and columns outside that mapping are not represented; the original database can be read separately as raw SQLite tables.",
+  "retry": {
+    "path": "audit-work/native/root-final-host/CarsDB.db",
+    "reader": "sqlite",
+    "status": "complete",
+    "error": "",
+    "runs": 2,
+    "analyses_added": 5,
+    "first_analysis": 4
+  },
+  "mapped_analyses": 4,
+  "raw_counts": {
+    "CarScheduling": 41,
+    "Cars": 15,
+    "Customers": 19,
+    "Orders": 1000,
+    "sqlite_sequence": 2
+  },
+  "sha256": "680a5c9e2413db7ae3af83cb5af99530ca04cccf1f596ff49e12a2f3711ad9be",
+  "receipt": {
+    "name": "CarsDB.db",
+    "path": "audit-work/native/root-final-host/CarsDB.db",
+    "status": "complete",
+    "reason": "Mapped records and raw SQLite tables are available.",
+    "tools": [
+      "SQLECmd",
+      "SQLiteTables"
+    ],
+    "output_count": 9,
+    "outputs": "9 analyses",
+    "member_count": 0,
+    "sha256": "680a5c9e2413db7ae3af83cb5af99530ca04cccf1f596ff49e12a2f3711ad9be",
+    "runs": [
+      {
+        "tool": "SQLECmd",
+        "status": "complete",
+        "reason": "SQLECmd exported its mapped SQLite records. Tables and columns outside that mapping are not represented; the original database can be read separately as raw SQLite tables.",
+        "error": "",
+        "exit_error": "",
+        "warnings": [],
+        "output_count": 4
+      },
+      {
+        "tool": "SQLiteTables",
+        "status": "complete",
+        "reason": "",
+        "error": "",
+        "exit_error": "",
+        "warnings": [],
+        "output_count": 5
+      }
+    ]
+  },
+  "remaining_review_entry": {
+    "files": [],
+    "count": 0,
+    "readers": [
+      "text",
+      "html",
+      "csv",
+      "pdf",
+      "sqlite"
+    ]
+  }
+}

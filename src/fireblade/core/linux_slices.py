@@ -52,11 +52,20 @@ def contextual(data):
 
 def refusal(path, size):
     """Why this file must not be split, or None when it may be."""
+    from fireblade.core import archives, external_archives, linux_logs
+
     path = Path(path)
     if size < MIN_SLICE_BYTES:
         return "small file"
-    if BINARY_NAMES.fullmatch(path.name) or path.name.endswith((".journal", ".journal~")):
+    if size > linux_logs.MAX_EXPANDED:
+        return "global read budget"
+    name = path.name.casefold()
+    if BINARY_NAMES.fullmatch(name) or name.endswith((".journal", ".journal~")):
         return "binary or journal format"
+    if name.endswith(
+        archives.SUFFIXES + tuple(archives.STREAM_SUFFIXES)
+    ) or external_archives.detect(b"", name):
+        return "named compression or archive"
     try:
         with path.open("rb") as stream:
             head = stream.read(65536)
@@ -65,8 +74,12 @@ def refusal(path, size):
     for magic in MAGIC:
         if head.startswith(magic):
             return "compressed or archived"
-    if head[257:262] == b"ustar":
-        return "archived"
+    if (
+        archives.tar_header(head)
+        or archives.compression_kind(head)
+        or external_archives.detect(head, "")
+    ):
+        return "compressed or archived"
     if b"\0" in head:
         return "binary or UTF-16"
     if head.startswith(b"\xef\xbb\xbf"):
@@ -121,7 +134,7 @@ def plan(path, parts):
     return spans
 
 
-def read_in_slices(pool, source, output, spans, progress=lambda _: None):
+def read_in_slices(pool, source, output, spans, progress=lambda _: None, *, label=None):
     """Read every range in its own process, then put the CSVs back in order."""
     output = Path(output)
     folder = output / "slices"
@@ -130,43 +143,52 @@ def read_in_slices(pool, source, output, spans, progress=lambda _: None):
     for index, span in enumerate(spans):
         destination = folder / ("%02d" % index)
         destination.mkdir(parents=True, exist_ok=True)
-        jobs.append(dict(source=str(source), output=str(destination), span=dict(span)))
+        job = dict(source=str(source), output=str(destination), span=dict(span))
+        if label is not None:
+            job["label"] = str(label)
+        jobs.append(job)
     progress("Reading %s in %d slices" % (Path(source).name, len(jobs)))
-    return merge(output, source, pool.run_many(jobs))
+    return merge(output, source, pool.run_many(jobs), label=label)
 
 
-def merge(output, source, results):
+def merge(output, source, results, *, label=None):
     """One analysis out of several ranges: rows in order, one report entry."""
-    target = None
+    from fireblade.core.linux_logs import raw_warning
+
+    # Independent slices may have run past an earlier failed physical record.
+    # Publish only the prefix the sequential reader would have emitted, so
+    # choosing the faster path cannot change the evidence itself.
+    prefix = []
     for result in results:
-        outputs = result.get("outputs") or []
-        if outputs:
-            target = Path(output) / Path(outputs[0]["csv"]).name
+        prefix.append(result)
+        if any(member.get("status") == "error" for member in result.get("members") or []):
             break
-    if target is None:
-        raise RuntimeError("Aucune tranche n’a produit d’analyse")
+    results = prefix
     produced = [Path(result["outputs"][0]["csv"]) for result in results if result.get("outputs")]
-    _concatenate(target, produced)
+    target = Path(output) / produced[0].name if produced else None
+    if target is not None:
+        _concatenate(target, produced)
 
     members = [member for result in results for member in result.get("members") or []]
     rows = sum(int(member.get("rows") or 0) for member in members)
     raw_rows = sum(int(member.get("raw_rows") or 0) for member in members)
     reasons = [member["reason"] for member in members if member.get("reason")]
     status = "complete" if rows and not reasons else ("error" if reasons else "empty")
-    entry = dict(path=str(source), status=status, rows=rows, raw_rows=raw_rows)
+    entry = dict(path=str(label or source), status=status, rows=rows, raw_rows=raw_rows)
     if reasons:
         entry["reason"] = "; ".join(sorted(set(reasons)))
-    warnings = []
+    raw_count = sum(int(result.get("raw") or 0) for result in results)
+    warnings = [raw_warning(raw_count)] if raw_count else []
     for result in results:
         for warning in result.get("warnings") or []:
-            if warning not in warnings:
+            if warning != raw_warning(result.get("raw", 0)) and warning not in warnings:
                 warnings.append(warning)
     return dict(
-        outputs=[dict(csv=str(target), family="Journaux Linux", rows=rows)],
+        outputs=[dict(csv=str(target), family="Journaux Linux", rows=rows)] if target else [],
         members=[entry],
         warnings=warnings,
         structured=sum(int(result.get("structured") or 0) for result in results),
-        raw=sum(int(result.get("raw") or 0) for result in results),
+        raw=raw_count,
         expanded_bytes=sum(int(result.get("expanded_bytes") or 0) for result in results),
     )
 

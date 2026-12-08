@@ -38,7 +38,9 @@ COMPRESSIONS = frozenset(archives.STREAM_SUFFIXES)
 TAR_COMPRESSIONS = {
     ".tgz": ".gz",
     ".txz": ".xz",
+    ".tbz": ".bz2",
     ".tbz2": ".bz2",
+    ".tzst": ".zst",
 }
 
 FAMILIES = {
@@ -122,6 +124,18 @@ HEADERS = [
     "Offset",
     "Champs",
     "Hôte déclaré",
+    "Horodatage UTC",
+    "Clé de corrélation",
+    "Utilisateur cible",
+    "Adresse source",
+    "Adresse destination",
+    "Port source",
+    "Port destination",
+    "Agent",
+    "Méthode",
+    "Statut",
+    "Octets",
+    "Dossier",
 ]
 MAX_LINE = 1024 * 1024
 MAX_MEMBER = 256 * 1024 * 1024
@@ -243,6 +257,11 @@ def records(lines, path, warnings, *, headers=None):
     owner = ""
     block = None
     history_time = ""
+    if mode == "logs":
+        from fireblade.core.linux_log_formats import enrich
+        from fireblade.core.linux_logs import TextLogDecoder
+
+        log_decoder = TextLogDecoder(path)
 
     def row(number, raw, fields=None, end=None):
         return dict(
@@ -291,7 +310,9 @@ def records(lines, path, warnings, *, headers=None):
                 fields = {
                     "Chemin": section,
                     "PID": match[1] if match else "",
-                    "Commande" if "cmdline" in str(path) else "Valeur": raw.replace("\0", " ␀ "),
+                    "Commande" if "cmdline" in str(path).casefold() else "Valeur": raw.replace(
+                        "\0", " ␀ "
+                    ),
                 }
         elif mode in ("processes", "lsof"):
             if (
@@ -462,7 +483,7 @@ def records(lines, path, warnings, *, headers=None):
             if match:
                 fields = {"État": match[1], "Type de fichier": match[2] or "", "Chemin": match[3]}
         elif mode == "dpkg-list":
-            match = re.fullmatch(r"([a-z]{2}\S?)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?", text)
+            match = re.fullmatch(r"([a-z][a-zA-Z]\S?)\s+(\S+)\s+(\S+)\s+(\S+)(?:\s+(.*))?", text)
             if match:
                 fields = {
                     "État": match[1],
@@ -506,39 +527,29 @@ def records(lines, path, warnings, *, headers=None):
             values = text.split(":")
             fields = dict(zip(["Groupe", "Détail", "GID", "Utilisateur"], values))
         elif mode == "history":
-            if re.fullmatch(r"#\d{9,}", text):
+            extended = (
+                re.fullmatch(r": (\d+):(\d+);(.*)", raw)
+                if "zsh_history" in str(path).casefold()
+                else None
+            )
+            if extended:
+                fields = {"Horodatage": extended[1], "Commande": extended[3]}
+            elif re.fullmatch(r"#\d{9,}", text):
                 history_time = text[1:]
                 fields = {"Horodatage": history_time}
             elif text:
                 fields = {"Commande": raw, "Horodatage": history_time}
         elif mode == "logs":
-            match = re.match(
-                r"(?P<date>\w{3}\s+\d{1,2}\s+\d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\S+)\s+(?P<host>\S+)\s+(?P<proc>[^\s:\[]+)(?:\[(?P<pid>\d+)\])?:\s?(?P<msg>.*)",
-                text,
-            )
-            if match:
-                fields = {
-                    "Horodatage": match["date"],
-                    "Processus": match["proc"],
-                    "PID": match["pid"] or "",
-                    "Détail": match["msg"],
-                    "Hôte": match["host"],
-                }
-            elif text.startswith("type=") and "msg=audit(" in text:
-                fields = {"Détail": text}
-                for key, target in [
-                    ("pid", "PID"),
-                    ("ppid", "PPID"),
-                    ("uid", "UID"),
-                    ("exe", "Chemin"),
-                    ("comm", "Processus"),
-                ]:
-                    match = re.search(r"\b" + key + r'=("[^"]*"|\S+)', text)
-                    if match:
-                        fields[target] = match[1].strip('"')
-                match = re.search(r"msg=audit\(([^:]+):", text)
-                if match:
-                    fields["Horodatage"] = match[1]
+            # CatScale copies ordinary Linux log files. Use the same payload
+            # schemas as their standalone reader, rather than a narrower second
+            # implementation which can lose fields merely at import dispatch.
+            fields, declaration = log_decoder.decode(raw)
+            if declaration:
+                if headers is not None:
+                    headers.append({"line": number, "text": raw})
+                continue
+            if fields:
+                fields = enrich(fields, raw)
         if not fields and mode in ("text", "systemd"):
             if re.fullmatch(r"\[[^\]]+\]", text):
                 section = text[1:-1]
@@ -617,6 +628,17 @@ class CheckedTarInfo(tarfile.TarInfo):
         ) as exc:
             # TarFile.next otherwise suppresses these errors after the first member.
             raise tarfile.ReadError(str(exc)) from exc
+
+
+def check_tar_end(archive):
+    """A complete TAR ends with two zero records, not just the first marker.
+
+    TarFile stops iteration after reading the first one; the second may
+    already be in its read-ahead buffer, so check the archive stream itself.
+    """
+    check_cancel()
+    if archive.fileobj.read(tarfile.BLOCKSIZE) != b"\0" * tarfile.BLOCKSIZE:
+        raise tarfile.ReadError("Missing second TAR end-of-archive record")
 
 
 def parse(source, output, *, label=None, link_target=None, request_password=None, on_progress=None):
@@ -753,7 +775,16 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             budget.consume(len(data))
             return data
 
+        def readline(self, size):
+            check_cancel()
+            data = self.stream.readline(size)
+            budget.consume(len(data))
+            return data
+
     def emit_binary(row, entry, path, family, record_host, record_collection, mode):
+        from fireblade.core.linux_log_formats import enrich
+
+        row = enrich(row, row.get("Texte brut", ""))
         observed_host = row.get("Hôte", "")
         if observed_host and record_host and observed_host != record_host:
             row["Hôte déclaré"] = observed_host
@@ -925,6 +956,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                     elif item.isfile():
                         with archive.extractfile(item) as incoming:
                             read(incoming, member_path, depth + 1)
+                check_tar_end(archive)
             # tar stops at its end marker. Drain the decompressor to check its integrity.
             for _ in chunks(payload):
                 pass
@@ -1014,6 +1046,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                     return first + stream.readline(limit - len(first) if limit >= 0 else -1)
 
             incoming = Prefixed()
+            content_compression = archives.compression_kind(prefix)
             external_kind = external_archives.detect(prefix, "")
             if (
                 not external_kind
@@ -1022,7 +1055,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 and suffix != ".zip"
                 and not prefix.startswith((b"PK\x03\x04", b"PK\x05\x06"))
                 and not archives.tar_header(prefix)
-                and not any(prefix.startswith(magic) for magic, _ in archives.STREAM_MAGIC)
+                and not content_compression
             ):
                 external_kind = external_archives.detect(b"", path)
             if external_kind:
@@ -1039,7 +1072,12 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 ):
                     if external_kind in external_archives.ARCHIVE_KINDS:
                         reader = external_archives.ExternalArchive(
-                            local, path, passwords, check_cancel, MAX_MEMBERS - budget.members
+                            local,
+                            path,
+                            passwords,
+                            check_cancel,
+                            MAX_MEMBERS - budget.members,
+                            kind=external_kind,
                         )
                         for ordinal, member in enumerate(reader.members(), 1):
                             budget.count_member()
@@ -1100,21 +1138,20 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 tar_suffix, suffix = None, ".zip"
             elif archives.tar_header(prefix, named=tar_suffix == ".tar"):
                 tar_suffix = ".tar"
-            else:
-                for magic, compression in (
-                    (b"\x1f\x8b", ".gz"),
-                    (b"BZh", ".bz2"),
-                    (b"\xfd7zXZ\0", ".xz"),
-                    (b"\x28\xb5\x2f\xfd", ".zst"),
-                    (b"\x04\x22\x4d\x18", ".lz4"),
-                ):
-                    if prefix.startswith(magic):
-                        if tar_suffix and compression in (".gz", ".bz2", ".xz"):
-                            tar_suffix = ".tar" + compression
-                        else:
-                            tar_suffix = None
-                            suffix = compression
-                        break
+            elif content_compression:
+                compression = {
+                    "gzip": ".gz",
+                    "bzip2": ".bz2",
+                    "xz": ".xz",
+                    "lzma": ".lzma",
+                    "zstd": ".zst",
+                    "lz4": ".lz4",
+                }[content_compression]
+                if tar_suffix:
+                    tar_suffix = ".tar" + compression
+                else:
+                    tar_suffix = None
+                    suffix = compression
             if tar_suffix or suffix in COMPRESSIONS or suffix == ".zip":
                 if depth >= MAX_DEPTH:
                     raise ValueError("Limite de profondeur des archives atteinte")
@@ -1144,27 +1181,60 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             encoding = bom_encoding(prefix)
             from fireblade.core import linux_logs
 
-            if prefix.startswith(b"LPKSHHRH"):
+            is_journal = prefix.startswith(b"LPKSHHRH")
+            is_export = prefix.startswith((b"__CURSOR=", b"__REALTIME_TIMESTAMP="))
+            if is_journal or is_export:
                 # Native systemd journals contain a random-access object index. Use
                 # the existing bounded reader with an anonymous, disk-backed spool.
-                entry.update(kind="systemd journal", rows=0, raw_rows=0)
+                entry.update(
+                    kind="systemd journal" if is_journal else "Journal export", rows=0, raw_rows=0
+                )
                 with SpooledTemporaryFile(max_size=1024 * 1024) as spool:
                     for data in chunks(incoming):
                         spool.write(data)
                         report_progress(path)
                     spool.seek(0)
-                    for row in linux_logs.journal_rows(spool):
+                    decoder = linux_logs.journal_rows if is_journal else linux_logs.export_rows
+                    for row in decoder(spool):
                         budget.consume(len(row.get("Texte brut", "").encode("utf-8")))
                         emit_binary(row, entry, path, family, record_host, record_collection, mode)
-                entry["note"] = "Journal objects decoded; internal seals and hashes not verified"
+                if is_journal:
+                    entry["note"] = (
+                        "Journal objects decoded; internal seals and hashes not verified"
+                    )
                 entry["status"] = "complete" if entry["rows"] else "empty"
                 return
             binary_name = linux_logs.plain_name(path)
             is_login_log = re.fullmatch(r"(?:utmp|wtmp|btmp|lastlog)(?:[.-].*)?", binary_name)
-            record_size = 292 if binary_name.startswith("lastlog") else 384
-            if is_login_log and b"\0" in prefix and len(prefix) >= record_size and not encoding:
+            is_accounting = re.fullmatch(r"(?:pacct|acct)(?:[.-].*)?", binary_name)
+            lastlog = binary_name.startswith("lastlog")
+            # A short, opaque file merely named wtmp needn't be a glibc
+            # record. For a recognizable record header, however, report a
+            # truncated first record as a reading error, not complete metadata.
+            plausible_login = (
+                len(prefix) >= (292 if lastlog else 384)
+                or (lastlog and len(prefix) >= 4)
+                or (not lastlog and len(prefix) >= 2 and int.from_bytes(prefix[:2], "little") <= 9)
+            )
+            if is_login_log and b"\0" in prefix and not encoding and plausible_login:
                 entry.update(kind="Linux login accounting", rows=0, raw_rows=0)
-                for row in linux_logs.binary_rows(Counted(incoming), path):
+                sparse = (
+                    linux_logs.sparse_lastlog_file_rows(stream, path, budget.consume)
+                    if depth == 0 and lastlog
+                    else None
+                )
+                if sparse is None:
+                    binary_records = linux_logs.binary_rows(Counted(incoming), path)
+                else:
+                    binary_records, sizes = sparse
+                    entry.update(kind="sparse lastlog", **sizes)
+                for row in binary_records:
+                    emit_binary(row, entry, path, family, record_host, record_collection, mode)
+                entry["status"] = "complete" if entry["rows"] else "empty"
+                return
+            if is_accounting and b"\0" in prefix and not encoding:
+                entry.update(kind="Linux process accounting", rows=0, raw_rows=0)
+                for row in linux_logs.accounting_rows(Counted(incoming)):
                     emit_binary(row, entry, path, family, record_host, record_collection, mode)
                 entry["status"] = "complete" if entry["rows"] else "empty"
                 return

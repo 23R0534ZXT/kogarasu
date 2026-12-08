@@ -1,0 +1,251 @@
+{
+  "result": "passed",
+  "pinned_fixtures": 16,
+  "reader_rows": {
+    "AmcacheParser": 139,
+    "EvtxECmd": 13,
+    "JLECmd": 1,
+    "LECmd": 1,
+    "MFTECmd": 117,
+    "PECmd": 2,
+    "RBCmd": 1,
+    "AppCompatCacheParser": 359,
+    "RECmd": 7255,
+    "RecentFileCacheParser": 6,
+    "SQLECmd": 1042,
+    "SRUM": 309,
+    "WxTCmd": 151,
+    "Shellbags": 523,
+    "WebCache": 1612
+  },
+  "verified_analyses": 60,
+  "verified_rows": 11531,
+  "verified_cells_including_provenance": 217119,
+  "applied_profiles": 30,
+  "independent_oracles": [
+    "EVTX record identity + raw event ID metric counts",
+    "Amcache file IDs and paths + programs raw registry",
+    "MFT (record ID, sequence, filename including named ADS)",
+    "Prefetch raw FILETIME and Recycle Bin raw v2 structure",
+    "Shortcut string data",
+    "JumpList CFB DestList",
+    "RecentFileCache raw UTF-16 records",
+    "SYSTEM companion SHA/recovery receipts + AppCompat cross-reader identity + batch value",
+    "SQLECmd independent mapped query results",
+    "WxTCmd SQLite records and packages",
+    "SRUM all provider rows and raw values",
+    "Shellbags dirty raw hive record bytes/MRU/slots",
+    "WebCache all exposed raw fields and exact FILETIME"
+  ],
+  "files": [
+    {
+      "file": "Amcache.hve",
+      "sha256": "1061bb492f4bb4ac159a6fb8f396a30d37fad0c46f2f7022b737f8803ebe44e2",
+      "status": "complete",
+      "runs": [
+        [
+          "AmcacheParser",
+          "complete",
+          3
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "System.evtx",
+      "sha256": "7645e96c6d778f96d60ce2a6f209cc4202385c9d87cc077139921270a8e9bb23",
+      "status": "complete",
+      "runs": [
+        [
+          "EvtxECmd",
+          "complete",
+          1
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "573770283dc3d854.automaticDestinations-ms",
+      "sha256": "037c010283086e74a18bf72a1d64d5e895eea1953acc80e202756e1872ffb9ff",
+      "status": "complete",
+      "runs": [
+        [
+          "JLECmd",
+          "complete",
+          1
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "GameExplorer.lnk",
+      "sha256": "51c6a7cbebf2ca076d784ca8474a88f34d7b79609ce1d24987a187377839428c",
+      "status": "complete",
+      "runs": [
+        [
+          "LECmd",
+          "complete",
+          1
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "$MFT",
+      "sha256": "9d42474a778c6c5c817c8b0ec59607df637eff24917e6266602d78fbd97b95f6",
+      "status": "complete",
+      "runs": [
+        [
+          "MFTECmd",
+          "complete",
+          1
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "KAPE.pf",
+      "sha256": "79059c89802d00ddf916cb4ff2749f66f52e9beebafeff13434f8a749c8a8d0b",
+      "status": "complete",
+      "runs": [
+        [
+          "PECmd",
+          "complete",
+          2
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "$IRL4KYI.txt",
+      "sha256": "6aa8866abae721cc43f6b30ecc33fa21347a17c497abb94aaf668f845d2463d8",
+      "status": "complete",
+      "runs": [
+        [
+          "RBCmd",
+          "complete",
+          1
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "SYSTEM",
+      "sha256": "d65c718c91e50d57fd549e9fa8782a5edad60c8cdcd597bb40481a81854496ee",
+      "status": "complete",
+      "runs": [
+        [
+          "AppCompatCacheParser",
+          "complete",
+          1
+        ],
+        [
+          "RECmd",
+          "complete",
+          13
+        ]
+      ],
+      "companions": {
+        "audit-work/native/fixtures/RECmd/SYSTEM.LOG1": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
+        "audit-work/native/fixtures/RECmd/SYSTEM.LOG2": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe"
+      }
+    },
+    {
+      "file": "SYSTEM.LOG1",
+      "sha256": "fc5f54f2294449a0eb7d1eee1ce050d5d7cf1183f933f51516ea5e1c73511421",
+      "status": "companion",
+      "runs": [],
+      "companions": {}
+    },
+    {
+      "file": "SYSTEM.LOG2",
+      "sha256": "efea7ee0f8d3151e7e01427b0a3716c0a45d4959738fd045f4495c5938d13afe",
+      "status": "companion",
+      "runs": [],
+      "companions": {}
+    },
+    {
+      "file": "RecentFileCache.bcf",
+      "sha256": "cd6a3cd76c2b6ba8a0f2038230b375ed53ceefaf993658f82dfbf1a06b9db226",
+      "status": "complete",
+      "runs": [
+        [
+          "RecentFileCacheParser",
+          "complete",
+          1
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "CarsDB.db",
+      "sha256": "680a5c9e2413db7ae3af83cb5af99530ca04cccf1f596ff49e12a2f3711ad9be",
+      "status": "complete",
+      "runs": [
+        [
+          "SQLECmd",
+          "complete",
+          4
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "SRUDB.dat",
+      "sha256": "f0ce646fee265c8c438459fc3bcb616e084c875389a6189d2945be4a52e1602c",
+      "status": "complete",
+      "runs": [
+        [
+          "SRUM",
+          "complete",
+          5
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "ActivitiesCache.db",
+      "sha256": "8599f6b7a7677bd0c31b2c9828da3543728dec16afe09f5da772ffcc0dffea06",
+      "status": "complete",
+      "runs": [
+        [
+          "WxTCmd",
+          "complete",
+          2
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "UsrClass.dat",
+      "sha256": "dc43388d50ecfadd85053e2345f62324c2b0b2901a6945d480a2899f0e8c5185",
+      "status": "attention",
+      "runs": [
+        [
+          "RECmd",
+          "error",
+          0
+        ],
+        [
+          "Shellbags",
+          "complete_with_warnings",
+          1
+        ]
+      ],
+      "companions": {}
+    },
+    {
+      "file": "WebCacheV01.dat",
+      "sha256": "2713e7ff413c69659442c5dcb0f23f41230fa76bf760b8aeac0ffd430d10c83e",
+      "status": "complete",
+      "runs": [
+        [
+          "WebCache",
+          "complete",
+          23
+        ]
+      ],
+      "companions": {}
+    }
+  ]
+}

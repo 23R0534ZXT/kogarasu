@@ -14,7 +14,13 @@ from fastapi.responses import FileResponse
 from fireblade.core import case_workspace as ws
 from fireblade.core import graph_icons
 from fireblade.core.disk import image_segments
-from fireblade.core.disk_browser import browse, entry_info, image_entry, open_image
+from fireblade.core.disk_browser import (
+    VIRTUAL_DISK_EXTENSIONS,
+    browse,
+    entry_info,
+    image_entry,
+    open_image,
+)
 from fireblade.core.timestamps import canonical_time
 from fireblade.web import (
     case_information,
@@ -665,7 +671,7 @@ def register(app, library):
         descending: bool = False,
         recovery_key: Annotated[str, Header(alias="X-BitLocker-Recovery-Key")] = "",
     ):
-        image = get_image(library.library.folder(identifier), image_id)
+        image = get_image(library.library.folder(identifier), image_id, recovery_key=recovery_key)
         response.headers["Cache-Control"] = "no-store"
         result = browse(
             image["source"],
@@ -693,7 +699,7 @@ def register(app, library):
         recovery_key: Annotated[str, Header(alias="X-BitLocker-Recovery-Key")] = "",
     ):
         response.headers["Cache-Control"] = "no-store"
-        image = get_image(library.library.folder(identifier), image_id)
+        image = get_image(library.library.folder(identifier), image_id, recovery_key=recovery_key)
         with open_image(image["source"], recovery_key=recovery_key) as target:
             node = image_entry(target, partition, path)
             if not node.is_file():
@@ -713,7 +719,7 @@ def register(app, library):
     @operation
     def collect_image_file(library, identifier: str, image_id: str, payload: dict):
         folder = library.library.folder(identifier)
-        image = get_image(folder, image_id)
+        image = get_image(folder, image_id, recovery_key=payload.get("recovery_key"))
         partition, path = int(payload["partition"]), payload["path"]
         data = ws.load(folder)
         for captured in data.get("disk_files", []):
@@ -881,7 +887,16 @@ def source_record(library, identifier, index, row, column=None, *, case=None, va
         )
 
 
-IMAGE_EXTENSIONS = {".e01", ".raw", ".dd", ".img"}
+IMAGE_EXTENSIONS = {".e01", ".raw", ".dd", ".img", ".000", ".001", *VIRTUAL_DISK_EXTENSIONS}
+PARTITION_SCHEMA = 2
+
+
+def _partition_identity(partitions):
+    """Stable partition slots, regardless of whether BitLocker was unlocked."""
+    return tuple(
+        (part["index"], "BitLocker" if part.get("bitlocker") else part["type"])
+        for part in partitions
+    )
 
 
 def register_case_image(folder, given, *, expected_segments=None, recovery_key=""):
@@ -890,7 +905,7 @@ def register_case_image(folder, given, *, expected_segments=None, recovery_key="
     if source == folder or folder in source.parents:
         raise ValueError("Mount the original image separately from the case folder.")
     if source.suffix.casefold() not in IMAGE_EXTENSIONS:
-        raise ValueError("Select an E01 or raw disk image.")
+        raise ValueError("Select an E01, raw, numbered raw start or standalone virtual disk image.")
     segments = image_state(source)
     if expected_segments is not None and segments != expected_segments:
         raise ValueError("The disk image or its segments changed. Register the image again.")
@@ -902,6 +917,7 @@ def register_case_image(folder, given, *, expected_segments=None, recovery_key="
         "source": str(source),
         "name": source.name,
         "partitions": partitions,
+        "partition_schema": PARTITION_SCHEMA,
         "segments": segments,
         "registered": ws.stamp(),
     }
@@ -909,11 +925,18 @@ def register_case_image(folder, given, *, expected_segments=None, recovery_key="
     def save(data):
         images = data.setdefault("disk_images", [])
         existing = next(
-            (i for i in images if i["source"] == image["source"] and i["segments"] == segments),
+            (
+                i
+                for i in images
+                if i["source"] == image["source"]
+                and i["segments"] == segments
+                and _partition_identity(i["partitions"]) == _partition_identity(partitions)
+            ),
             None,
         )
         if existing:
             existing["partitions"] = partitions
+            existing["partition_schema"] = PARTITION_SCHEMA
             return existing
         images.append(image)
         return image
@@ -936,10 +959,20 @@ def verify_image(image):
         raise ValueError("The disk image or its segments changed. Register the image again.")
 
 
-def get_image(folder, image_id):
+def get_image(folder, image_id, *, recovery_key=""):
     for image in ws.load(folder).get("disk_images", []):
         if image["id"] == image_id:
             verify_image(image)
+            # Earlier releases enumerated clear filesystems before encrypted
+            # partitions. Preserve the meaning of old image/partition receipts.
+            if image.get("partition_schema") != PARTITION_SCHEMA:
+                actual = browse(image["source"], recovery_key=recovery_key)["partitions"]
+                verify_image(image)
+                if _partition_identity(actual) != _partition_identity(image["partitions"]):
+                    raise ValueError(
+                        "The partition order of this registered image has changed. "
+                        "Register the image again; existing collected files keep their old receipt."
+                    )
             return image
     raise ValueError("This case has no such disk image.")
 

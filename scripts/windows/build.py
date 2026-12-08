@@ -149,6 +149,8 @@ def main():
         "--collect-all",
         "zstandard",
         "--collect-all",
+        "backports.zstd",
+        "--collect-all",
         "dissect.esedb",
         "--collect-all",
         "dissect.cstruct",

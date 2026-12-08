@@ -1,0 +1,303 @@
+{
+  "native_journals": [
+    {
+      "source": "audit-work/linux/native-journals/system.journal",
+      "bytes": 8388608,
+      "sha256_before": "23d3bbd71db74c996402c2d536b94a5a76286b5ec2258337b94cee226b9c578f",
+      "sha256_after": "23d3bbd71db74c996402c2d536b94a5a76286b5ec2258337b94cee226b9c578f",
+      "rows": 1922,
+      "structured": 1922,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/native-journals/system.journal",
+          "status": "complete",
+          "rows": 1922,
+          "raw_rows": 0,
+          "note": "Objets décodés ; scellement et hachages internes non vérifiés"
+        }
+      ],
+      "warnings": [
+        "audit-work/linux/native-journals/system.journal : Objets décodés ; scellement et hachages internes non vérifiés"
+      ],
+      "repository": "https://github.com/systemd/systemd",
+      "revision": "70b5d110be7702afc4dbce012f60d49506d513da",
+      "upstream_path": "test/test-journals/no-rtc/system.journal.zst",
+      "git_blob_sha1": "35636c29fb0ba6cc63ff1c1fb9cb55ac246391d5",
+      "downloaded_sha256": "0fb23add369a4a8b7b7449ee58e3101e827c7d329228536bca6fd13e9669e418",
+      "journalctl_verify_exit": 0,
+      "journalctl_verify_text": "PASS: audit-work/linux/native-journals/system.journal",
+      "sequence_count": 1922,
+      "compared_native_count": 1922,
+      "row_fields_and_clocks_equal": true,
+      "field_mismatches": {},
+      "native_only_sequences": []
+    },
+    {
+      "source": "audit-work/linux/native-journals/user-1000.journal",
+      "bytes": 8388608,
+      "sha256_before": "4f8e75c35c33273efd22b4b7d50a684c807e9615dd046e1cf5b81d2be06e58b4",
+      "sha256_after": "4f8e75c35c33273efd22b4b7d50a684c807e9615dd046e1cf5b81d2be06e58b4",
+      "rows": 295,
+      "structured": 295,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/native-journals/user-1000.journal",
+          "status": "error",
+          "rows": 295,
+          "raw_rows": 0,
+          "reason": "Offset systemd journal invalide : 0"
+        }
+      ],
+      "warnings": [
+        "audit-work/linux/native-journals/user-1000.journal : Offset systemd journal invalide : 0"
+      ],
+      "repository": "https://github.com/systemd/systemd",
+      "revision": "70b5d110be7702afc4dbce012f60d49506d513da",
+      "upstream_path": "test/test-journals/no-rtc/user-1000.journal.zst",
+      "git_blob_sha1": "3b462e5223f9375c35a6a5b117c52f609b6842bc",
+      "downloaded_sha256": "186ec6e7928d526b5a8d99a8e446c708ad151c290f07da2637224fc1aad52fcc",
+      "journalctl_verify_exit": 1,
+      "journalctl_verify_text": "3fbe48: Invalid entry item (24/26) offset: 000000\n3fbe48: Invalid object contents: Bad message\nFile corruption detected at audit-work/linux/native-journals/user-1000.journal:4177480 (of 8388608 bytes, 49%).\nFAIL: audit-work/linux/native-journals/user-1000.journal (Bad message)",
+      "sequence_count": 295,
+      "compared_native_count": 296,
+      "row_fields_and_clocks_equal": true,
+      "field_mismatches": {},
+      "native_only_sequences": [
+        2214
+      ]
+    }
+  ],
+  "derived_journal_modes": [
+    {
+      "source": "audit-work/linux/native-journals/system.journal.zst",
+      "bytes": 297687,
+      "sha256_before": "0fb23add369a4a8b7b7449ee58e3101e827c7d329228536bca6fd13e9669e418",
+      "sha256_after": "0fb23add369a4a8b7b7449ee58e3101e827c7d329228536bca6fd13e9669e418",
+      "rows": 1922,
+      "structured": 1922,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/native-journals/system.journal.zst",
+          "status": "archive",
+          "rows": 0,
+          "raw_rows": 0
+        },
+        {
+          "path": "audit-work/linux/native-journals/system.journal.zst!/system.journal",
+          "status": "complete",
+          "rows": 1922,
+          "raw_rows": 0,
+          "note": "Objets décodés ; scellement et hachages internes non vérifiés"
+        }
+      ],
+      "warnings": [
+        "audit-work/linux/native-journals/system.journal.zst!/system.journal : Objets décodés ; scellement et hachages internes non vérifiés"
+      ],
+      "sequence_count": 1922,
+      "compared_native_count": 1922,
+      "row_fields_and_clocks_equal": true,
+      "field_mismatches": {},
+      "native_only_sequences": []
+    },
+    {
+      "source": "audit-work/linux/qualify-last/native-json.log",
+      "bytes": 1818373,
+      "sha256_before": "a27493ad526ee84cca0b479ca1fe6d2cb49cb08c05b91ecc759cfe799ca8e164",
+      "sha256_after": "a27493ad526ee84cca0b479ca1fe6d2cb49cb08c05b91ecc759cfe799ca8e164",
+      "rows": 1922,
+      "structured": 1922,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/qualify-last/native-json.log",
+          "status": "complete",
+          "rows": 1922,
+          "raw_rows": 0
+        }
+      ],
+      "warnings": [],
+      "all_original_json_fields_and_realtime_equal": true
+    },
+    {
+      "source": "audit-work/linux/native-journals/system.export.log",
+      "bytes": 1627695,
+      "sha256_before": "5996d33fbf222352b7321717e7d28c05014c870d826a8c6d1e74b8a2745e080c",
+      "sha256_after": "5996d33fbf222352b7321717e7d28c05014c870d826a8c6d1e74b8a2745e080c",
+      "rows": 1922,
+      "structured": 1922,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/native-journals/system.export.log",
+          "status": "complete",
+          "rows": 1922,
+          "raw_rows": 0
+        }
+      ],
+      "warnings": [],
+      "native_field_mismatch": {}
+    },
+    {
+      "source": "audit-work/linux/qualify-last/catscale_laboratory-20240207-0910.tar",
+      "bytes": 307200,
+      "sha256_before": "1339016e4428d0ec8406cf0fcbee628113b13b141cc9326b72629031d3f5384b",
+      "sha256_after": "1339016e4428d0ec8406cf0fcbee628113b13b141cc9326b72629031d3f5384b",
+      "rows": 1922,
+      "structured": 1922,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/qualify-last/catscale_laboratory-20240207-0910.tar",
+          "status": "archive"
+        },
+        {
+          "path": "audit-work/linux/qualify-last/catscale_laboratory-20240207-0910.tar[entry 1]!/catscale_out/Logs/system.journal.zst",
+          "status": "archive"
+        },
+        {
+          "path": "audit-work/linux/qualify-last/catscale_laboratory-20240207-0910.tar[entry 1]!/catscale_out/Logs/system.journal.zst!/system.journal",
+          "status": "complete",
+          "kind": "systemd journal",
+          "rows": 1922,
+          "raw_rows": 0,
+          "note": "Journal objects decoded; internal seals and hashes not verified"
+        }
+      ],
+      "warnings": [],
+      "sequence_count": 1922,
+      "compared_native_count": 1922,
+      "row_fields_and_clocks_equal": true,
+      "field_mismatches": {},
+      "native_only_sequences": []
+    }
+  ],
+  "native_accounting": [
+    {
+      "source": "audit-work/linux/native-accounting/wtmp",
+      "bytes": 1152,
+      "sha256_before": "741757dc7d0cc8d76f43d96513064a7e41399cd5f311f2521fe1957092f83f46",
+      "sha256_after": "741757dc7d0cc8d76f43d96513064a7e41399cd5f311f2521fe1957092f83f46",
+      "rows": 2,
+      "structured": 2,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/native-accounting/wtmp",
+          "status": "complete",
+          "rows": 2,
+          "raw_rows": 0
+        }
+      ],
+      "warnings": [],
+      "all_native_layout_cells_correct": true
+    },
+    {
+      "source": "audit-work/linux/native-accounting/lastlog",
+      "bytes": 2336,
+      "sha256_before": "864cdc70e5ee0c9b92ecc4ffa752201031c13f3427bff09dbddd5d8af3842664",
+      "sha256_after": "864cdc70e5ee0c9b92ecc4ffa752201031c13f3427bff09dbddd5d8af3842664",
+      "rows": 1,
+      "structured": 1,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/native-accounting/lastlog",
+          "status": "complete",
+          "rows": 1,
+          "raw_rows": 0
+        }
+      ],
+      "warnings": [],
+      "all_native_layout_cells_correct": true
+    },
+    {
+      "source": "audit-work/linux/native-accounting/pacct",
+      "bytes": 64,
+      "sha256_before": "58e65e03442494028c9877d3bca6d51d514230a9ece5afa3f082ecf19d7efb36",
+      "sha256_after": "58e65e03442494028c9877d3bca6d51d514230a9ece5afa3f082ecf19d7efb36",
+      "rows": 1,
+      "structured": 1,
+      "raw": 0,
+      "members": [
+        {
+          "path": "audit-work/linux/native-accounting/pacct",
+          "status": "complete",
+          "rows": 1,
+          "raw_rows": 0
+        }
+      ],
+      "warnings": [],
+      "all_native_layout_cells_correct": true
+    }
+  ],
+  "test_pack": [
+    {
+      "mode": "folder",
+      "source": "/workspace/work/kogarasu-fix/release-full-pack/Fireblade-Test-Pack-v1/02-Linux-CatScale/01-Dossier-extrait",
+      "files": 18,
+      "row_counts": {
+        "Conteneurs et virtualisation": 2,
+        "Journaux et connexions": 2,
+        "Fichiers et chronologie": 1,
+        "Persistance": 4,
+        "Processus et réseau": 8,
+        "Système": 5,
+        "Utilisateurs": 4
+      },
+      "rows": 26,
+      "file_statuses": {
+        "complete": 18
+      },
+      "hashes_manifest_equal": true,
+      "expected_counts_equal": true,
+      "indexed_raw_records_equal_to_folder": true,
+      "timeline_user_counts": {}
+    },
+    {
+      "mode": "archive",
+      "source": "/workspace/work/kogarasu-fix/release-full-pack/Fireblade-Test-Pack-v1/02-Linux-CatScale/02-Archive",
+      "files": 1,
+      "row_counts": {
+        "Conteneurs et virtualisation": 2,
+        "Journaux et connexions": 2,
+        "Fichiers et chronologie": 1,
+        "Persistance": 4,
+        "Processus et réseau": 8,
+        "Système": 5,
+        "Utilisateurs": 4
+      },
+      "rows": 26,
+      "file_statuses": {
+        "complete": 1
+      },
+      "hashes_manifest_equal": true,
+      "expected_counts_equal": true,
+      "indexed_raw_records_equal_to_folder": true,
+      "timeline_user_counts": {}
+    },
+    {
+      "mode": "volume",
+      "source": "/workspace/work/kogarasu-fix/release-full-pack/Fireblade-Test-Pack-v1/02-Linux-CatScale/03-Volume",
+      "files": 1,
+      "row_counts": {
+        "Fichiers et chronologie": 2000
+      },
+      "rows": 2000,
+      "file_statuses": {
+        "complete": 1
+      },
+      "hashes_manifest_equal": true,
+      "expected_counts_equal": true,
+      "indexed_raw_records_equal_to_folder": false,
+      "timeline_user_counts": {
+        "bob": 1000,
+        "alice": 1000
+      }
+    }
+  ],
+  "test_pack_all_sources_unchanged": true,
+  "status": "passed (partial upstream user journal explicitly incomplete)"
+}

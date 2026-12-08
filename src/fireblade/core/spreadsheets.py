@@ -28,6 +28,24 @@ def cell_text(value):
     return str(value)
 
 
+def actual_width(worksheet, check_cancelled, *, on_rows=None, estimate=None):
+    """Discover the real streaming sheet width, independent of stale dimensions."""
+    # A two-pass read avoids padding a small sheet to a false huge dimension.
+    # Preview and import must use the same width, including cells after the
+    # preview's visible sample.
+    worksheet.reset_dimensions()
+    width = 0
+    for number, row in enumerate(worksheet.iter_rows(values_only=True)):
+        if number % 256 == 0:
+            check_cancelled()
+            if on_rows and number:
+                on_rows(number, estimate, estimate is not None)
+        width = max(width, len(row))
+        if width > 1024:
+            raise ValueError("Une feuille de plus de 1024 colonnes n’est pas prise en charge")
+    return width
+
+
 @contextmanager
 def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
     workbook, temporary = None, None
@@ -39,19 +57,7 @@ def csv_from_sheet(source, sheet, directory, check_cancelled, *, on_rows=None):
         estimate = max(0, worksheet.max_row - 1) if worksheet.max_row is not None else None
         if on_rows:
             on_rows(0, estimate, estimate is not None)
-        # The dimension stored by the exporter may be stale. Discover the real
-        # width without loading the sheet into memory, then stream rectangular rows.
-        # A two-pass read also avoids padding a small sheet to a false huge dimension.
-        worksheet.reset_dimensions()
-        width = 0
-        for number, row in enumerate(worksheet.iter_rows(values_only=True)):
-            if number % 256 == 0:
-                check_cancelled()
-                if on_rows and number:
-                    on_rows(number, estimate, estimate is not None)
-            width = max(width, len(row))
-            if width > 1024:
-                raise ValueError("Une feuille de plus de 1024 colonnes n’est pas prise en charge")
+        width = actual_width(worksheet, check_cancelled, on_rows=on_rows, estimate=estimate)
         if not width:
             raise ValueError("La première ligne doit contenir les noms des colonnes")
         with tempfile.NamedTemporaryFile(

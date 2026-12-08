@@ -99,6 +99,23 @@ internal static class Program
         type=Nullable.GetUnderlyingType(type) ?? type;
         return !(type.IsPrimitive || type==typeof(string) || type==typeof(decimal) || type==typeof(DateTime) || type==typeof(DateTimeOffset));
     }
+    static bool DictionaryType(Type type) => typeof(IDictionary).IsAssignableFrom(type) ||
+        type.GetInterfaces().Append(type).Any(t=>t.IsGenericType && t.GetGenericTypeDefinition()==typeof(IDictionary<,>));
+    static IEnumerable<KeyValuePair<string,object?>> DictionaryEntries(IDictionary dictionary)
+    {
+        var iterator=dictionary.GetEnumerator();
+        while(iterator.MoveNext())
+        {
+            if(iterator.Key is not string key)throw new InvalidOperationException("Dictionary plugin rows require string column names");
+            yield return new KeyValuePair<string,object?>(key,iterator.Value);
+        }
+    }
+    static IEnumerable<KeyValuePair<string,object?>>? DynamicFields(object row)
+    {
+        if(row is IDictionary<string,object?> generic)return generic;
+        if(row is IDictionary dictionary)return DictionaryEntries(dictionary);
+        return null;
+    }
     static object ConvertFile(Assembly assembly,string typeName,string source,string target)
     {
         var type=assembly.GetType(typeName,true)!;
@@ -115,7 +132,9 @@ internal static class Program
         if(columns==null || columns.Count==0)
         {
             var generic=data.GetType().GetInterfaces().Append(data.GetType()).FirstOrDefault(t=>t.IsGenericType && t.GetGenericTypeDefinition()==typeof(IList<>));
-            if(generic!=null)columns=TypeDescriptor.GetProperties(generic.GetGenericArguments()[0]);
+            // An empty dictionary does not declare its evidence fields through
+            // CLR properties such as Keys, Values, Count or Comparer.
+            if(generic!=null && !DictionaryType(generic.GetGenericArguments()[0]))columns=TypeDescriptor.GetProperties(generic.GetGenericArguments()[0]);
         }
         long count=0;
         using var output=new StreamWriter(file,new UTF8Encoding(true),4096,leaveOpen:true);
@@ -129,7 +148,8 @@ internal static class Program
         foreach(var row in data)
         {
             if(row==null)throw new InvalidOperationException("Enregistrement null dans le plugin");
-            if(row is IDictionary<string,object> dictionary)
+            var dictionary=DynamicFields(row);
+            if(dictionary!=null)
             {
                 if(names!=null)throw new InvalidOperationException("Mixed typed and dictionary plugin rows");
                 dynamicRows ??= new List<Dictionary<string,string>>();
@@ -189,7 +209,11 @@ internal static class Program
         }
         if(names==null)
         {
-            if(columns!=null && columns.Count>0) {names=columns.Cast<PropertyDescriptor>().Select(p=>p.Name).ToArray();types=columns.Cast<PropertyDescriptor>().Select(p=>p.PropertyType.FullName ?? "System.String").ToArray();}
+            if(columns!=null && columns.Count>0) {
+                names=columns.Cast<PropertyDescriptor>().Select(p=>p.Name).ToArray();
+                types=columns.Cast<PropertyDescriptor>().Select(p=>p.PropertyType.FullName ?? "System.String").ToArray();
+                complex=names.Select(n=>ComplexType(columns[n]!.PropertyType)).ToArray();
+            }
             else if(type.FullName=="TLEFileGenericCsv.GenericCsv") {
                 using var text=new StreamReader(source,true);
                 string? first=text.ReadLine();if(first?.StartsWith("#TYPE")==true)first=text.ReadLine();
@@ -255,6 +279,8 @@ internal static class Program
                 // blank CSV cell in the union schema, not a failed CLR lookup.
                 if(sourceRow is IDictionary<string,object> dictionary)
                     return dictionary.TryGetValue(column,out var field) ? field : null;
+                if(sourceRow is IDictionary fields)
+                    return fields.Contains(column) ? fields[column] : null;
                 return Member(sourceRow,column);
             }
             if(tag.GetString()=="clr_single") {
@@ -372,8 +398,8 @@ internal static class Program
                     // A reader mutating nested objects may still be unable to reproduce
                     // its projection; the converted hash below refuses that attachment.
                     var rows=data as IList ?? data.Cast<object>().Select(row=>
-                        row is IDictionary<string,object> dictionary
-                            ? (object)new Dictionary<string,object>(dictionary,StringComparer.Ordinal)
+                        DynamicFields(row) is {} dictionary
+                            ? (object)dictionary.ToDictionary(field=>field.Key,field=>field.Value,StringComparer.Ordinal)
                             : row).ToList();
                     if(rows.Count!=root.GetProperty("rows").GetInt64())throw new InvalidOperationException("Comptage du lecteur CLR différent de l’import");
                     if(root.TryGetProperty("converted_sha256",out var expectedProjection) && expectedProjection.ValueKind==JsonValueKind.String) {

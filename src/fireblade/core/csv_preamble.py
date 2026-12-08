@@ -13,7 +13,13 @@ def preamble_lines(stream):
     if not first.endswith(("\n", "\r")):
         return 0
     if first.startswith("#TYPE "):
-        return 1
+        # Export-Csv emits a standalone type name, not a delimited record.
+        # A real column called "#TYPE Category" must not consume the header
+        # (and thereby turn the first evidence row into column names).
+        type_name = first.removeprefix("#TYPE ").rstrip("\r\n")
+        if type_name.strip() and not any(sep in type_name for sep in ',;\t|"'):
+            return 1
+        return 0
     for prefix, header in HEADERS.items():
         if first.startswith(prefix):
             lines = [stream.readline(65536) for _ in range(4)]

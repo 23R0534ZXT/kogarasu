@@ -194,7 +194,7 @@ jobs:
           done
           gh release view "$GITHUB_REF_NAME" >/dev/null
           asset="$RUNNER_TEMP/offline/kogarasu-offline-${GITHUB_REF_NAME}-linux-amd64.tar.gz"
-          gh release upload "$GITHUB_REF_NAME" "$asset" "$asset.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --clobber
 
   offline-backfill:
     name: Backfill an existing release with a qualified offline package

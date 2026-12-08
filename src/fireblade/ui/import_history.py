@@ -239,7 +239,7 @@ class ImportHistoryDialog(QDialog):
             return
         from fireblade.ui.collection_report import ReaderDialog
 
-        dialog = ReaderDialog(paths[0], self)
+        dialog = ReaderDialog(paths[0], self, sources=paths)
         accepted = dialog.exec()
         reader = dialog.reader()
         dialog.deleteLater()

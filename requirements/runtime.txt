@@ -25,6 +25,9 @@ lz4==4.4.5
 zstandard==0.25.0
 
 # Read-only disk images, partition tables and filesystems.
+# The legacy Windows launcher targets Python 3.11–3.13; Dissect Hypervisor
+# uses this separate backport for Zstandard-compressed QCOW2 disks.
+backports.zstd==1.8.1
 dissect.target==3.25.1
 dissect.fve==4.6
 pycryptodome==4.7.0
