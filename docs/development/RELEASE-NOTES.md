@@ -1,3 +1,27 @@
+# Kogarasu 0.16.4 — Reliability, evidence integrity and offline distribution
+
+This maintenance release combines the corrective Host revisions since 0.16.3, the air-gapped distribution and a repository-wide reliability review. It focuses on making everyday forensic workflows more reliable and keeping the original evidence and its provenance distinct from derived results.
+
+## Evidence import and case continuity
+
+- More reliable archive, compressed file, text, spreadsheet, Linux log, disk and plugin ingestion, with explicit reading outcomes and preserved source references.
+- Improved case persistence, portable transfers, import cancellation and recovery, annotation retention and diagnostics. Partial operations remain visible rather than being presented as complete.
+- Corrected analysis filtering, grouping, sorting, timeline clock handling and navigation back to original records.
+
+## Investigation and delivery
+
+- More consistent case-local bookmarks, evidence links, process and graph correlations, finding and checklist state, and investigation tracking.
+- Improved Host and Driver operation lifecycles and stale-result handling, grid and dialog interactions, report preparation and revision handling, document exchange, masking and export.
+- Corrections to shared-core and legacy Desktop source, reader installation, qualification scripts, documentation, and the product player and rendering tools. The existing product film remains the 0.16.3 walkthrough.
+
+## Online and disconnected workstations
+
+The Host and per-case Driver use the matching 0.16.4 images. The Linux/amd64 air-gapped Host package includes the application and readers, disables connected rewriting and release checks, and is installed locally on a workstation with a compatible Docker Engine. The release workflow attaches the archive and checksum after its qualification. See the [offline installation guide](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.4/deploy/offline/README.md).
+
+## Verification
+
+The audit added hundreds of independent regression cases alongside the existing suite, with coverage across the core, API, Chromium interface, offscreen Desktop and qualification tools. The [qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.4/docs/validation/reports/0.16.4.md) documents the local campaigns, remaining platform limits and the automated Host and container workflows. This is not a guarantee of zero defects. The separately distributed native Windows Desktop remains at 0.7.9.
+
 # Kogarasu 0.16.3 — Client report studio, network diagrams and artifact reviews
 
 ## Docker revision 5 (application version 0.16.3)

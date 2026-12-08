@@ -44,7 +44,7 @@ Les conserver côte à côte. Comparer le SHA-256 au fichier obtenu de la releas
 via un canal de confiance. Exemple Bash (remplacer la version) :
 
 ```bash
-version=0.16.3
+version=0.16.4
 archive="kogarasu-offline-v$version-linux-amd64.tar.gz"
 sha256sum --check --strict "$archive.sha256"
 ```
@@ -60,7 +60,7 @@ et contrôler à nouveau le SHA-256 sur le poste isolé, avant extraction.
 Sur le poste déconnecté, depuis le dossier des assets :
 
 ```bash
-version=0.16.3  # version exacte de l'asset téléchargé
+version=0.16.4  # version exacte de l'asset téléchargé
 archive="kogarasu-offline-v$version-linux-amd64.tar.gz"
 sha256sum --check --strict "$archive.sha256" &&
 tar -xzf "$archive" &&
