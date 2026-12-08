@@ -20,6 +20,8 @@ import urllib.error
 import urllib.request
 from datetime import UTC, datetime
 
+from fireblade.web import offline
+
 RELEASES = "https://api.github.com/repos/23R0534ZXT/kogarasu/releases/latest"
 REGISTRY = "ghcr.io/23r0534zxt"
 HOST_IMAGE = f"{REGISTRY}/kogarasu"
@@ -84,7 +86,7 @@ def guidance(edition: str) -> str:
 
 def disabled() -> bool:
     """FIREBLADE_UPDATE_CHECK=off: the service never asks anyone whether a release exists."""
-    return os.environ.get("FIREBLADE_UPDATE_CHECK", "").strip().lower() in {
+    return offline.enabled() or os.environ.get("FIREBLADE_UPDATE_CHECK", "").strip().lower() in {
         "0",
         "off",
         "false",

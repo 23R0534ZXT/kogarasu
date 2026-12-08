@@ -137,6 +137,14 @@ jobs:
           load: true
           tags: fireblade:ci
           cache-from: type=gha,scope=host
+      - name: Qualify the offline package on the built image
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          scripts/build_offline_package.sh fireblade:ci "$version" "$RUNNER_TEMP/offline"
+          scripts/test_offline_package.sh "$RUNNER_TEMP/offline/kogarasu-offline-v$version-linux-amd64.tar.gz"
+          rm -rf "$RUNNER_TEMP/offline"
       - name: Start the case image and verify its health and home page
         run: |
           docker run -d --name fireblade-image -p 127.0.0.1:8080:8080 \

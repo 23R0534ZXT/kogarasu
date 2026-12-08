@@ -120,3 +120,51 @@ def test_revision_promotion_waits_for_both_images():
         assert containers["jobs"][image]["outputs"]["digest"] == "${{ steps.build.outputs.digest }}"
         meta = next(step for step in containers["jobs"][image]["steps"] if step.get("id") == "meta")
         assert "startsWith(github.ref, 'refs/tags/v')" in meta["with"]["tags"]
+
+
+def test_offline_package_uses_host_digest_and_is_tested_before_upload():
+    job = workflow("containers")["jobs"]["offline"]
+    assert job["needs"] == ["host"]
+    assert job["if"] == "startsWith(github.ref, 'refs/tags/v')"
+    assert job["env"]["HOST_DIGEST"] == "${{ needs.host.outputs.digest }}"
+    script = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "kogarasu@$HOST_DIGEST" in script
+    assert script.index("build_offline_package.sh") < script.index("docker image rm")
+    assert script.index("docker image rm") < script.index("test_offline_package.sh")
+    assert script.index("test_offline_package.sh") < script.index("gh release upload")
+    assert '"$asset" "$asset.sha256"' in script
+
+
+def test_release_notes_and_host_recette_include_the_offline_distribution():
+    notes = "\n".join(
+        step.get("run", "") for step in workflow("release")["jobs"]["release"]["steps"]
+    )
+    assert "kogarasu-offline-v{tag}-linux-amd64.tar.gz" in notes
+    assert "deploy/offline/README.md" in notes
+    recette = "\n".join(
+        step.get("run", "") for step in workflow("host")["jobs"]["recette"]["steps"]
+    )
+    assert "scripts/build_offline_package.sh fireblade:ci" in recette
+    assert "scripts/test_offline_package.sh" in recette
+
+
+def test_existing_release_backfill_is_explicit_and_does_not_publish_regular_images():
+    containers = workflow("containers")
+    assert "offline_release" in containers["on"]["workflow_dispatch"]["inputs"]
+    for image in ("host", "driver"):
+        assert "inputs.offline_release == ''" in containers["jobs"][image]["if"]
+    backfill = containers["jobs"]["offline-backfill"]
+    assert "inputs.offline_release != ''" in backfill["if"]
+    assert backfill["permissions"]["contents"] == "write"
+    build = next(
+        step
+        for step in backfill["steps"]
+        if step.get("uses", "").startswith("docker/build-push-action@")
+    )
+    assert build["with"]["load"] == "true"
+    assert "push" not in build["with"]
+    script = "\n".join(step.get("run", "") for step in backfill["steps"])
+    assert 'python -m scripts.host_release "$TAG"' in script
+    assert script.index("build_offline_package.sh") < script.index("test_offline_package.sh")
+    assert script.index("test_offline_package.sh") < script.index("gh release upload")
+    assert "--clobber" not in script

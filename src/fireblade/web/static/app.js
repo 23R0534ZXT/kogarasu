@@ -36,6 +36,7 @@ function url(path) {
 }
 
 const state = {
+  offline: null,
   cases: [],
   openCase: null,      // case detail
   analysis: 0,         // index in the open case
@@ -12078,7 +12079,7 @@ async function act(name, node) {
     case "filter-active-cell": filterFromCell("eq"); break;
     case "expression-andor": openExpressionDialog(); break;
     case "help-hayabusa-source":
-      window.open("https://github.com/Yamato-Security/hayabusa/tree/v4.3.1", "_blank", "noopener");
+      if (state.offline === false) window.open("https://github.com/Yamato-Security/hayabusa/tree/v4.3.1", "_blank", "noopener");
       say("Hayabusa 4.3.1 is the unmodified upstream release: its sources are published at github.com/Yamato-Security/hayabusa");
       break;
     case "reset-view": resetView(); break;
@@ -12216,8 +12217,9 @@ async function act(name, node) {
       $("about-text").textContent =
         `Kogarasu Host ${$("version").textContent.replace("Kogarasu ", "")} — the same core as the Windows edition, ` +
         "served over HTTP. The palette, the density and the grid behaviour are carried over from the desktop window. " +
-        "Everything stays on this machine: nothing is uploaded, and the only outbound request is the " +
-        "optional check for a newer release.";
+        (state.offline
+          ? "Offline mode: external update checks and connected rewriting are disabled."
+          : "Everything stays on this machine unless an optional inference service is configured. The release check is optional.");
       $("about-modal").classList.add("show");
       break;
     case "about-close": closeModals(); break;
@@ -12268,7 +12270,8 @@ async function boot() {
   loadHostOptions();
   try {
     const health = await api("/health");
-    $("version").textContent = `Kogarasu ${health.version} · Host`;
+    state.offline = health.offline === true;
+    $("version").textContent = `Kogarasu ${health.version} · Host${state.offline ? " · Offline" : ""}`;
   } catch (_) { /* the version is cosmetic */ }
   await loadCases();
   // A first start can be slow (a case container is starting): do not take the analyst
@@ -12285,7 +12288,7 @@ async function boot() {
     showCaseStart();
     $("tree").innerHTML = '<div class="empty">No case open.</div>';
   }
-  checkForUpdate();
+  if (!state.offline) checkForUpdate();
 }
 
 document.addEventListener("DOMContentLoaded", boot);

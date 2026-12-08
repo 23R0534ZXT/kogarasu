@@ -980,7 +980,11 @@ def inventory(folder):
 
 
 def rewrite_configured():
-    return bool(environ.get("FIREBLADE_REWRITE_URL") and environ.get("FIREBLADE_REWRITE_MODEL"))
+    from fireblade.web import offline
+
+    return not offline.enabled() and bool(
+        environ.get("FIREBLADE_REWRITE_URL") and environ.get("FIREBLADE_REWRITE_MODEL")
+    )
 
 
 _REWRITE_LITERALS = re.compile(
