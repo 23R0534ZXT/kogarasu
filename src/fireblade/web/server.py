@@ -1288,7 +1288,10 @@ def create_app(
             lower = range_bound(start, zone)
             upper = range_bound(end, zone, end=True)
             if lower > upper:
-                raise ValueError("The timeline window starts after its end.")
+                raise HTTPException(
+                    status_code=400,
+                    detail="Those dates do not make a duration: the start is after the end.",
+                )
             return {"start": str(lower), "end": str(upper)}
         except (ValueError, KeyError, OSError, OverflowError) as exc:
             raise HTTPException(
