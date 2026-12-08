@@ -1,8 +1,11 @@
 """File opening, import recovery and drag/drop commands for the desktop."""
 
 import copy
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import duckdb
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QFileDialog
 
@@ -11,6 +14,46 @@ from fireblade.core.models import AnalysisSnapshot, View
 from fireblade.core.settings import auto_threads
 from fireblade.ui.dialogs import ImportDialog
 from fireblade.ui.workers import Signals
+
+
+def _discard_empty_database(path, identity, seed):
+    # A commit can reach disk before its acknowledgement reaches the worker.
+    # A missing in-memory result alone does not establish that the file is unused.
+    try:
+        current = path.lstat()
+        if (
+            not identity.st_ino
+            or not os.path.samestat(identity, current)
+            or current.st_size > len(seed)
+            or Path(str(path) + ".wal").exists()
+        ):
+            return
+        with path.open("rb") as database:
+            unused = seed.startswith(database.read(len(seed) + 1))
+        if unused and os.path.samestat(identity, path.lstat()):
+            path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _new_import_database(path, settings):
+    # DuckDB rejects zero-byte files. Seed an exclusively created destination
+    # with a valid empty database so a failed read releases only our own file.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent, prefix=".import-") as work:
+        initial = Path(work) / "empty.duckdb"
+        duckdb.connect(str(initial), config={"threads": 1}).close()
+        seed = initial.read_bytes()
+    identity = None
+    try:
+        with path.open("xb") as target:
+            identity = os.fstat(target.fileno())
+            target.write(seed)
+        return Case(path, settings=settings), identity, seed
+    except Exception:
+        if identity is not None:
+            _discard_empty_database(path, identity, seed)
+        raise
 
 
 class FileCommandsMixin:
@@ -116,7 +159,9 @@ class FileCommandsMixin:
             self.error("Choisissez un nouveau nom : une base existante ne sera pas écrasée.")
             return
         try:
-            candidate = self.connection_work(lambda: Case(target, settings=self.settings))
+            candidate, identity, seed = self.connection_work(
+                lambda: _new_import_database(target, self.settings)
+            )
         except Exception as exc:
             self.error(exc)
             return
@@ -126,8 +171,17 @@ class FileCommandsMixin:
         progress = Signals()
         progress.progress.connect(self.statusBar().showMessage)
 
+        def recover():
+            error = self.restore_after_import(snapshot)
+            if not candidate.info:
+                try:
+                    _discard_empty_database(target, identity, seed)
+                except OSError as exc:
+                    self.error(str(exc))
+            return error
+
         def cancelled():
-            recovery_error = self.restore_after_import(snapshot)
+            recovery_error = recover()
             if recovery_error:
                 self.error(
                     f"Import annulé. Impossible de rouvrir l’analyse précédente :\n{recovery_error}"
@@ -138,7 +192,7 @@ class FileCommandsMixin:
                 )
 
         def failed(message):
-            recovery_error = self.restore_after_import(snapshot)
+            recovery_error = recover()
             if recovery_error:
                 message += f"\n\nImpossible de rouvrir l’analyse précédente :\n{recovery_error}"
             self.error(message)

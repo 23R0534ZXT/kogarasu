@@ -1,0 +1,50 @@
+{
+  "RPM": {
+    "size": 6473,
+    "sha256": "4563cc1a7b1191ca0b85299f4cb5669a80e53dcc1f114a91072da186c508a273"
+  },
+  "XZ payload": {
+    "size": 236,
+    "sha256": "dc89d741c1d709448f82c281f6b0b71daef4f08baea90413a422980dc7757522"
+  },
+  "CPIO payload": {
+    "size": 472,
+    "sha256": "49bc47d8f2e46d70946608cef98ef50a84e3cc3006bd61f9427e743481a64aab"
+  },
+  "aes-zstd.zip": {
+    "size": 392,
+    "sha256": "361076584d8b5e77f9bf687774cf6b1fb770664120ebbc0869ca76ff52fc20bb",
+    "entries": [
+      {
+        "name": "Logs/auth.log",
+        "method": 99,
+        "bytes": 880,
+        "compressed": 90
+      },
+      {
+        "name": "Logs/syslog",
+        "method": 0,
+        "bytes": 58,
+        "compressed": 58
+      }
+    ]
+  },
+  "zstd.zip": {
+    "size": 342,
+    "sha256": "7b4100dbcb43e68c04564432a53fb86104bbdf4716dc919b74c7f21a144e5be3",
+    "entries": [
+      {
+        "name": "Logs/auth.log",
+        "method": 93,
+        "bytes": 880,
+        "compressed": 62
+      },
+      {
+        "name": "Logs/syslog",
+        "method": 0,
+        "bytes": 58,
+        "compressed": 58
+      }
+    ]
+  }
+}

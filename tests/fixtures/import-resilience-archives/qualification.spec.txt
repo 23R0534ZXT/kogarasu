@@ -1,0 +1,16 @@
+Name: import-qualification
+Version: 1.0
+Release: 1
+Summary: Synthetic import data
+License: MIT
+BuildArch: noarch
+AutoReqProv: no
+%description
+Two inert fixture files for member identity and byte comparisons.
+%install
+mkdir -p %{buildroot}/usr/share/import-qualification
+printf 'site,count\nSouth,2\n' > %{buildroot}/usr/share/import-qualification/south.csv
+printf 'ordinary log\n' > %{buildroot}/usr/share/import-qualification/notes.txt
+%files
+/usr/share/import-qualification/south.csv
+/usr/share/import-qualification/notes.txt

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import duckdb
 
-from fireblade.core.csv_chunks import csv_chunks
+from fireblade.core.csv_chunks import csv_chunks, native_scan_path
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.models import View, analysis_label
 from fireblade.core.paths import evidence_name
@@ -557,13 +557,14 @@ class TimelineStore:
                                     for chunk, records in chunks:
                                         reader.check()
                                         buffer = max(16384, chunk.stat().st_size + 1)
-                                        self.db.execute(
-                                            "INSERT INTO events SELECT source::INTEGER,row_id::BIGINT,time_ns::HUGEINT,source_time,summary,note,"
-                                            "bookmarked::BOOLEAN,naive::BOOLEAN,text,users,ips,paths,hashes,clock_field "
-                                            "FROM read_csv(?,header=true,all_varchar=true,parallel=false,delim=',',"
-                                            f"max_line_size={buffer},buffer_size={buffer})",
-                                            [str(chunk)],
-                                        )
+                                        with native_scan_path(chunk) as scan:
+                                            self.db.execute(
+                                                "INSERT INTO events SELECT source::INTEGER,row_id::BIGINT,time_ns::HUGEINT,source_time,summary,note,"
+                                                "bookmarked::BOOLEAN,naive::BOOLEAN,text,users,ips,paths,hashes,clock_field "
+                                                "FROM read_csv(?,header=true,all_varchar=true,parallel=false,delim=',',hive_partitioning=false,"
+                                                f"max_line_size={buffer},buffer_size={buffer})",
+                                                [scan],
+                                            )
                                         written += records
                                         progress(
                                             f"Chronologie · analyse {number + 1}/{len(reader.documents)} · {written:,} événements indexés"

@@ -1,0 +1,121 @@
+{
+  "base": "96ebd4aec084c2e13d934ece9cc0e8aec77bcc02",
+  "scope": "New ordinary import resilience scenarios plus directly related existing functional cases selected from the first audit. Host full CI is a separate gate.",
+  "selected": 2269,
+  "new_distinct_cases": 256,
+  "new_passing": 256,
+  "new_cases_by_module": {
+    "tests/core/test_import_resilience_archives.py": 45,
+    "tests/core/test_import_resilience_collection.py": 42,
+    "tests/core/test_import_resilience_disk.py": 30,
+    "tests/core/test_import_resilience_disk_native.py": 14,
+    "tests/core/test_import_resilience_formats_json.py": 5,
+    "tests/core/test_import_resilience_formats_pdf.py": 2,
+    "tests/core/test_import_resilience_formats_sqlite.py": 6,
+    "tests/core/test_import_resilience_formats_text.py": 17,
+    "tests/core/test_import_resilience_formats_workbooks.py": 9,
+    "tests/core/test_import_resilience_package.py": 3,
+    "tests/core/test_import_resilience_scale.py": 23,
+    "tests/core/test_import_resilience_timeline.py": 2,
+    "tests/core/test_linux_zip_expansion_accounting.py": 1,
+    "tests/ui/test_import_resilience_desktop.py": 5,
+    "tests/web/test_browser_import_resilience.py": 12,
+    "tests/web/test_import_resilience_service.py": 40
+  },
+  "campaigns": [
+    {
+      "suite": "integrated-core-a",
+      "cases": 838,
+      "results": {
+        "passed": 836,
+        "failure": 1,
+        "skipped": 1
+      },
+      "seconds": 366.8
+    },
+    {
+      "suite": "integrated-core-b",
+      "cases": 906,
+      "results": {
+        "passed": 905,
+        "skipped": 1
+      },
+      "seconds": 336.01
+    },
+    {
+      "suite": "integrated-api",
+      "cases": 277,
+      "results": {
+        "passed": 271,
+        "skipped": 5,
+        "failure": 1
+      },
+      "seconds": 466.58
+    },
+    {
+      "suite": "integrated-ui",
+      "cases": 134,
+      "results": {
+        "passed": 134
+      },
+      "seconds": 592.34
+    },
+    {
+      "suite": "integrated-browser",
+      "cases": 114,
+      "results": {
+        "passed": 114
+      },
+      "seconds": 679.92
+    },
+    {
+      "suite": "recheck-archive-group",
+      "cases": 1,
+      "results": {
+        "passed": 1
+      },
+      "seconds": 1.09
+    },
+    {
+      "suite": "recheck-api",
+      "cases": 6,
+      "results": {
+        "passed": 6
+      },
+      "seconds": 5.22
+    }
+  ],
+  "reconciled": {
+    "passed": 2267,
+    "skipped": 2,
+    "failed": 0,
+    "distinct": 2269
+  },
+  "remaining_skips": [
+    {
+      "test": "tests/core/test_audit_fix_ingestion_plugins.py::test_dictionary_reader_keeps_the_union_and_nonnull_types[FIREBLADE_LEGACY_PLUGIN_HOST-FIREBLADE_LEGACY_PLUGIN_FIXTURE-LegacyDictionaryReader]",
+      "result": "skipped",
+      "reason": "Build the real helper and QA reader first"
+    },
+    {
+      "test": "tests/core/test_native_windows_storage.py::test_actual_unc_import_export_reopen_and_source_alias_protection",
+      "result": "skipped",
+      "reason": "Requires an explicitly enabled disposable Windows SMB runner"
+    }
+  ],
+  "rechecks": [
+    "Previous private _stage helper test now checks the actual multi-source background import, exact original paths/digests and two re-opened independent marker values.",
+    "Previous disk walk test now verifies explicit complete_with_warnings, captured source hash and reader refusal for a CSV named .evtx.",
+    "Five optional virtual image variants rerun on staged native tools, all passed."
+  ],
+  "static_checks": {
+    "ruff_check": "passed",
+    "ruff_format": "passed",
+    "javascript_syntax": "passed",
+    "git_diff_check": "passed",
+    "host_parity": "passed",
+    "runtime_dependency_compatibility": "74 compatible",
+    "stable_version_validation": "v0.16.4"
+  },
+  "counts_are_distinct": true
+}

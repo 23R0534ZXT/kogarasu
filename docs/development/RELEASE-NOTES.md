@@ -12,6 +12,12 @@ This maintenance release combines the corrective Host revisions since 0.16.3, th
 
 The 0.16.4 refresh includes the complete independent import audit and its corrections across single files, folders, multiple sources, archives, spreadsheets, SQLite, native readers, Linux logs, disk images and the Host/Desktop interfaces. Source hashes, companion identity, exact records, partial reads and resume behavior are verified. All 621 new regression cases passed; the reconciled local campaign recorded 3,787 distinct successes, four environment-dependent skips and no unresolved failures. See the [detailed qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.4/docs/validation/reports/20261208-import-audit/README.md) for scope and limitations.
 
+## Import resilience refresh — second independent campaign
+
+The same 0.16.4 release now incorporates 256 additional regression cases beyond the first audit. The new campaign exercised real 1.22 GiB and 2.05 GiB CSV inputs with exact values and source fingerprints (the larger source yielded 4.2 million rows and 33.6 million cells across 262 actual checkpoints), committed SQLite WAL transactions, additional archive codecs, 4Kn disk images, concurrent workers, transfer retries, storage interruptions, and portable case recovery.
+
+Each upload acquisition keeps its own original filenames and companions; a retried browser batch keeps its identity even when the initial response was lost. Completed reader results are published only from committed receipts, verified partial disk results report warnings, and unfinished portable imports can be resumed without silently losing historical analyses. See the [second qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.4/docs/validation/reports/20261208-import-resilience/README.md) for measurements, validation and remaining limitations.
+
 ## Investigation and delivery
 
 - More consistent case-local bookmarks, evidence links, process and graph correlations, finding and checklist state, and investigation tracking.

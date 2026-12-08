@@ -17,7 +17,7 @@ import struct
 import tarfile
 import zipfile
 import zlib
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -221,10 +221,8 @@ def archive_kind(path):
     path = Path(path)
     document_kind = ZIP_DOCUMENT_SUFFIXES.get(path.suffix.casefold())
     # Multi-volume ZIP/7z/RAR need the external decoder, not a partial native ZIP.
-    if external_archives.split_kind(path.name):
-        return external_archives.split_kind(path.name)
-    if path.suffix.casefold() == ".zip" and external_archives.volume_paths(path):
-        return "7zip"
+    if volume := external_archives.volume_kind(path):
+        return volume
     declared = named_archive_kind(path)
     try:
         with path.open("rb") as stream:
@@ -349,8 +347,11 @@ def _extra_fields(extra):
 
 
 def _zip_external_codec(info):
-    """The two additional ZIP codecs verified with the pinned external reader."""
-    methods = (9, 98)  # Deflate64 and PPMd
+    """ZIP codecs handled by the external reader when the native reader needs it."""
+    methods = (9, 93, 98)  # Deflate64, Zstandard, PPMd
+    if info.compress_type == 93 and getattr(zipfile, "zstd", None) is not None:
+        # Python 3.14+ can decode ordinary Zstandard ZIPs when built with zstd.
+        return False
     if info.flag_bits & (1 << 6):
         return False  # let the native reader report unsupported strong encryption
     if info.compress_type in methods:
@@ -366,6 +367,51 @@ def _zip_external_codec(info):
                     and method in methods
                 )
     return False
+
+
+class ArchiveZipMembers(ZipMembers):
+    """Use the native ZIP index, delegating individual additional codecs to 7zz."""
+
+    def __init__(
+        self, stream, label, request_password, *, check, original=None, consume=lambda size: None
+    ):
+        super().__init__(stream, label, request_password)
+        self.stream, self.original = stream, original
+        self.check, self.consume = check, consume
+        self.external_reader = None
+
+    @contextmanager
+    def open(self, info):
+        if not _zip_external_codec(info):
+            with super().open(info) as incoming:
+                yield incoming
+            return
+        if self.external_reader is None:
+            # Check availability before making a private on-disk copy of a nested ZIP.
+            external_archives.tool("7zz")
+            if self.original is None:
+                position = self.stream.tell()
+                self.stream.seek(0)
+                try:
+                    local = self.enter_context(
+                        external_archives.source_path(self.stream, self.consume, self.check)
+                    )
+                finally:
+                    self.stream.seek(position)
+            else:
+                local = self.enter_context(
+                    external_archives.volume_source(self.original, self.check)
+                )
+            self.external_reader = external_archives.ExternalArchive(
+                local, self.label, self.passwords, self.check, MAX_MEMBERS, kind="7zip"
+            )
+        # The external decoder verifies and spools the entire member before yielding it.
+        self.consume(info.file_size)
+        member = external_archives.Member(
+            info.filename, info.file_size, bool(info.flag_bits & 1), False, True, {}
+        )
+        with self.external_reader.open(member) as incoming:
+            yield incoming
 
 
 def _recorded_times(member):
@@ -466,6 +512,7 @@ def extract(
             tarfile.TarError,
             zipfile.BadZipFile,
             zlib.error,
+            lzma.LZMAError,
             EOFError,
             OSError,
         ) as exc:
@@ -599,52 +646,17 @@ def extract(
 
         with archive.open("rb") as source:
             validate_zip(source, MAX_MEMBERS - budget.members, 64 * 1024**2)
-            with (
-                ZipMembers(source, label or archive.name, request_password) as zipped,
-                ExitStack() as external,
-            ):
-                entries = zipped.archive.infolist()
-                reader = None
-                external_codecs = any(_zip_external_codec(info) for info in entries) and (
-                    external_archives.available("7zip")
-                )
-
-                @contextmanager
-                def open_member(info):
-                    nonlocal reader
-                    if not external_codecs or not _zip_external_codec(info):
-                        with zipped.open(info) as incoming:
-                            yield incoming
-                        return
-                    # Only the unsupported native codec is delegated. Keep the
-                    # validated ZIP index, source recorded times, safe paths and
-                    # per-import credentials for all regular members.
-                    if reader is None:
-                        local = external.enter_context(
-                            external_archives.volume_source(archive, check)
-                        )
-                        reader = external_archives.ExternalArchive(
-                            local,
-                            label or archive.name,
-                            zipped.passwords,
-                            check,
-                            MAX_MEMBERS - budget.members,
-                            kind="7zip",
-                        )
-                    member = external_archives.Member(
-                        info.filename, info.file_size, bool(info.flag_bits & 1), False, True, {}
-                    )
-                    with reader.open(member) as incoming:
-                        yield incoming
-
-                for info in entries:
+            with ArchiveZipMembers(
+                source, label or archive.name, request_password, check=check, original=archive
+            ) as zipped:
+                for info in zipped.archive.infolist():
                     mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
                     if not unpack(
                         info.filename,
                         info.file_size,
                         mode in (0, stat.S_IFREG),
                         info.is_dir(),
-                        lambda info=info: open_member(info),
+                        lambda info=info: zipped.open(info),
                         info,
                     ):
                         break

@@ -420,16 +420,21 @@ class InvestigationMixin:
         self.refresh_navigation()
 
     def select_investigation_collection(self, index):
-        if not self.can_open_file():
+        running = getattr(self, "disk_job", None) is not None
+        if not self.can_open_file() or running:
+            if running:
+                self.statusBar().showMessage(
+                    "Indexation en cours ; attendez la fin avant de changer de collecte."
+                )
+            # activated() fires after Qt has moved the selector, including
+            # when a grid worker prevents the corresponding receipt change.
+            combo = self.case_collections_combo
+            combo.setCurrentIndex(
+                combo.findData(str(self.collection.output)) if self.collection else -1
+            )
             return
         path = self.case_collections_combo.itemData(index)
         if not path:
-            return
-        if getattr(self, "disk_job", None) is not None:
-            self.statusBar().showMessage(
-                "Indexation en cours ; attendez la fin avant de changer de collecte."
-            )
-            self.refresh_investigation_collections()
             return
         from fireblade.core.collection import Collection
 
@@ -442,7 +447,7 @@ class InvestigationMixin:
             self.error(exc)
         self.refresh_investigation_collections()
 
-    def persist_investigation(self, automatic=False):
+    def persist_investigation(self, automatic=False, *, active_collection=None):
         if getattr(self, "_case_destruction_in_progress", False):
             return False
         if self.active_investigation is None:
@@ -464,7 +469,7 @@ class InvestigationMixin:
                 self.documents,
                 self.active_document,
                 list(self.investigation_collections),
-                str(self.collection.output) if self.collection else None,
+                active_collection or (str(self.collection.output) if self.collection else None),
                 self.active_investigation["revision"],
                 self.closed_documents,
             )

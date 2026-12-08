@@ -38,11 +38,12 @@ def test_a_relative_path_may_not_leave_the_case(tmp_path):
     assert not (case / "evidence").exists() or not any((case / "evidence").iterdir())
 
 
-def test_a_plain_upload_still_gets_a_free_name(tmp_path):
+def test_a_plain_upload_preserves_its_basename_at_a_distinct_path(tmp_path):
     case = tmp_path / "case"
     case.mkdir()
     (case / "evidence").mkdir()
     (case / "evidence" / "a.csv").write_bytes(b"old")
     target = _store_upload(case, _Sent("a.csv", b"new"))
-    assert target.name == "a-2.csv"
+    assert target.name == "a.csv" and target.parent != case / "evidence"
+    assert target.read_bytes() == b"new"
     assert (case / "evidence" / "a.csv").read_bytes() == b"old"

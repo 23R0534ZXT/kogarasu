@@ -53,7 +53,8 @@ def test_a_partial_disk_import_reports_the_affected_partition(empty_page, server
         "document.getElementById('status').innerText.startsWith('Disk analysed:')",
         timeout=30000,
     )
-    assert "1 analysis(es) added" in page.locator("#status").inner_text()
+    status = page.locator("#status").inner_text()
+    assert "1 analysis(es) added" in status and "warnings" in status
     command(page, "messages")
     error = page.locator("#messages-list .message.bad").filter(has_text="/VAR/LOG/AUTH.LOG")
     assert error.count() == 1, "Messages must name the failed file"
@@ -110,7 +111,7 @@ def test_dismissing_a_file_preview_stops_the_batch_and_keeps_the_next_dialog_cle
     for path in files:
         path.write_text("Time,Host\n2026-11-02T08:00:00Z,PC01\n")
     held = []
-    page.route("**/preview-upload", lambda route: held.append(route))
+    page.route("**/upload-folder", lambda route: held.append(route))
     page.evaluate(
         """() => {
             const original = previewFiles;
@@ -120,11 +121,11 @@ def test_dismissing_a_file_preview_stops_the_batch_and_keeps_the_next_dialog_cle
         }"""
     )
     _open_import(page)
-    with page.expect_request("**/preview-upload"):
+    with page.expect_request("**/upload-folder"):
         page.set_input_files("#preview-input", files)
     page.keyboard.press("Escape")
     _open_import(page)
-    held[0].fulfill(status=200, json={"kind": "table", "name": "first.csv", "path": "first.csv"})
+    held[0].continue_()
     page.wait_for_function("window.previewFinished === true")
     assert len(held) == 1
     assert page.locator("#preview-body .preview-card").count() == 0

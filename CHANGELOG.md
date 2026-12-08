@@ -13,6 +13,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 - Integrate the complete import audit: 621 new passing regression cases, exact source and table identities, archive and disk integrity, reader precision, cancellation and recovery. See the [audit and qualification record](docs/validation/reports/20261208-import-audit/README.md).
 
+### Import resilience refresh (second independent campaign)
+
+- Add 256 further regression cases for large and wide files, native readers, mixed/concurrent acquisition, incomplete transfers, storage failures, restart, archive variants, disk geometry and portable recovery.
+- Verify 4.2 million CSV rows (33.6 million cells) in a real 2.05 GiB source after 262 checkpoints and reopening the derived database; preserve the original SHA-256.
+- Make upload acquisition identity, committed collection receipts and publication recovery consistent across Host, browser, Desktop and portable cases. See the [second qualification record](docs/validation/reports/20261208-import-resilience/README.md).
+
 ### Fixed
 
 - Improve import and reader reliability for nested archives, text, spreadsheets, Linux logs, native readers and plugins. Preserve source identities, fingerprints, partial-read dispositions and import progress.

@@ -284,13 +284,13 @@ class Case:
                         "La détection automatique n’a pas trouvé de séparateur cohérent. Choisissez le séparateur dans Options du CSV."
                     )
 
-    def _csv_separator(self, path, skiprows):
+    def _csv_separator(self, scan_path, skiprows):
         """Use the native reader's dialect for validation and any bounded queries."""
         return self.db.execute(
-            "SELECT Delimiter FROM sniff_csv(?, header=true, skip=?, comment='', "
+            "SELECT Delimiter FROM sniff_csv(?, header=true, skip=?, comment='', hive_partitioning=false, "
             "quote='\"', escape='\"', sample_size=20480, strict_mode=true, "
             "ignore_errors=false, null_padding=false, all_varchar=true)",
-            [str(path), skiprows],
+            [scan_path, skiprows],
         ).fetchone()[0]
 
     def _fallback_csv_separator(self, path, skiprows):
@@ -328,14 +328,21 @@ class Case:
     def _validate_csv_records(self, path, separator, progress):
         """Check complete quoted records and detect physically empty data records."""
         csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024 * 1024))
-        blank = seen_header = False
+        blank = False
+        width = None
         with path.open(encoding="utf-8-sig", newline="") as quoted:
             reader = csv.reader(quoted, delimiter=separator, strict=True)
             try:
                 for position, record in enumerate(reader):
                     if record:
-                        seen_header = True
-                    elif seen_header:
+                        if width is None:
+                            width = len(record)
+                        elif len(record) != width:
+                            raise ValueError(
+                                f"CSV incohérent à la ligne physique {reader.line_num} : "
+                                f"{len(record)} colonnes au lieu de {width}"
+                            )
+                    elif width is not None:
                         blank = True
                     if position % 1024 == 0:
                         self.check_cancelled()
@@ -397,20 +404,35 @@ class Case:
             # Hash before and after parsing detects source changes during acquisition.
             progress("Calcul SHA-256 de la source…")
 
-            has_quotes = False
+            # DuckDB can discard both an unterminated quoted record and surplus
+            # empty trailing fields. A raw UTF-8 scan can cheaply rule these
+            # cases out. Transcoded and generated CSVs are validated below.
+            separators = (delimiter,) if delimiter else (",", ";", "\t", "|")
+            field_ends = tuple(value.encode() for value in separators)
+            record_ends = tuple(value + end for value in field_ends for end in (b"\r", b"\n"))
+            # A multibyte separator can straddle raw buffer boundaries.
+            # Such dialects are uncommon; validate their decoded records directly.
+            needs_validation = any(len(value) > 1 for value in field_ends)
 
-            def digest():
-                nonlocal has_quotes
+            def digest(*, inspect_records=False):
+                nonlocal needs_validation
                 h = hashlib.sha256()
                 with source.open("rb") as f:
                     while chunk := f.read(4 * 1024 * 1024):
                         self.check_cancelled()
                         h.update(chunk)
-                        has_quotes = has_quotes or b'"' in chunk
+                        if inspect_records and not needs_validation:
+                            # A field ending at a block boundary might be the last
+                            # field on its line, including an unterminated final line.
+                            needs_validation = (
+                                b'"' in chunk
+                                or chunk.endswith(field_ends)
+                                or any(marker in chunk for marker in record_ends)
+                            )
                 return h.hexdigest()
 
             before = source.stat()
-            sha = digest()
+            sha = digest(inspect_records=True)
             if encoding == "auto":
                 from fireblade.core.encodings import bom_encoding
 
@@ -424,6 +446,7 @@ class Case:
                 strict_mode=True,
                 ignore_errors=False,
                 parallel=False,
+                hive_partitioning=False,
                 skiprows=0,
                 null_padding=False,
                 comment="",
@@ -455,7 +478,7 @@ class Case:
                     )
                 else:
                     incoming = self.utf8_input(source, encoding)
-                with incoming as input_path:
+                with incoming as input_path, csv_chunks.native_scan_path(input_path) as scan_path:
                     self.check_cancelled()
                     if on_sheet_progress:
                         on_sheet_progress("indexing")
@@ -479,17 +502,16 @@ class Case:
                     extra_names = [name for name, _value in provenance_columns]
                     extras = []
                     try:
-                        if has_quotes:
-                            # The native reader can silently drop an unterminated final
-                            # quoted record beyond its sample. Validate complete records
-                            # using its actual dialect, not a possibly cut Python sample.
+                        if input_path != source:
+                            needs_validation = True
+                        if needs_validation:
                             if not separator:
-                                separator = self._csv_separator(input_path, options["skiprows"])
+                                separator = self._csv_separator(scan_path, options["skiprows"])
                                 options["delimiter"] = separator
                             blank_records = self._validate_csv_records(
                                 input_path, separator, progress
                             )
-                        relation = self.db.read_csv(str(input_path), **options)
+                        relation = self.db.read_csv(scan_path, **options)
                         headers = relation.columns
                         if not headers:
                             raise ValueError("Aucune colonne dans le CSV")
@@ -497,9 +519,9 @@ class Case:
                             self.validate_single_column_header(input_path)
                         if len(headers) == 1:
                             if not separator:
-                                separator = self._csv_separator(input_path, options["skiprows"])
+                                separator = self._csv_separator(scan_path, options["skiprows"])
                                 options["delimiter"] = separator
-                            if not has_quotes:
+                            if not needs_validation:
                                 blank_records = self._validate_csv_records(
                                     input_path, separator, progress
                                 )
@@ -540,13 +562,13 @@ class Case:
                             # bounded queries. Explicit IDs preserve source order.
                             del relation
                             if not separator:
-                                separator = self._csv_separator(input_path, options["skiprows"])
+                                separator = self._csv_separator(scan_path, options["skiprows"])
                                 options["delimiter"] = separator
                             # One pass over the file is three times faster than one import
                             # per temporary chunk; a file past the transaction threshold
                             # keeps the chunked path, which is what keeps memory flat.
                             if clean_single_column or not self._import_single_pass(
-                                input_path, headers, options, size, progress, extras
+                                scan_path, headers, options, size, progress, extras
                             ):
                                 self._import_chunks(
                                     input_path,
@@ -572,7 +594,14 @@ class Case:
                         wide_done = bool(
                             headers
                             and not clean_single_column
-                            and self._import_wide(input_path, headers, options, extras, progress)
+                            and self._import_wide(
+                                scan_path,
+                                input_path.stat().st_size,
+                                headers,
+                                options,
+                                extras,
+                                progress,
+                            )
                         )
                         if not wide_done:
                             self.db.execute("ROLLBACK")
@@ -580,7 +609,7 @@ class Case:
                             self.db.execute("BEGIN")
                             if not separator:
                                 try:
-                                    separator = self._csv_separator(input_path, options["skiprows"])
+                                    separator = self._csv_separator(scan_path, options["skiprows"])
                                 except duckdb.OutOfMemoryException:
                                     self.db.execute("ROLLBACK")
                                     self.check_cancelled()
@@ -603,13 +632,9 @@ class Case:
                                         ),
                                         None,
                                     )
-                                # Avoid guessing native renaming for ambiguous headers.
-                                if (
-                                    not headers
-                                    or any(not h for h in headers)
-                                    or len({h.casefold() for h in headers}) != len(headers)
-                                ):
+                                if not headers:
                                     raise
+                                headers = csv_chunks.fallback_headers(headers)
                                 if delimiter is None and len(headers) == 1:
                                     self.validate_single_column_header(input_path)
                             relation = None
@@ -677,7 +702,7 @@ class Case:
         """
         return self.huge_threshold()
 
-    def _import_single_pass(self, input_path, headers, options, size, progress, extras=()):
+    def _import_single_pass(self, scan_path, headers, options, size, progress, extras=()):
         """Read the whole file once, with the columns named by position.
 
         DuckDB names them c0..cN when ``names`` is given, which is the addressing every
@@ -693,7 +718,7 @@ class Case:
         self.check_cancelled()
         progress("Écriture des enregistrements sur disque…")
         try:
-            relation = self.db.read_csv(str(input_path), **dict(options, names=values))
+            relation = self.db.read_csv(scan_path, **dict(options, names=values))
             try:
                 relation.project(
                     'row_number() OVER () AS "__row_id", '
@@ -713,7 +738,7 @@ class Case:
             self.db.execute("BEGIN")
             return False
 
-    def _import_wide(self, input_path, headers, options, extras, progress):
+    def _import_wide(self, scan_path, size, headers, options, extras, progress):
         """Read a very wide file natively, with the room its columns need.
 
         DuckDB reads a CSV in vectors of 2048 values per column: at several thousand columns
@@ -737,9 +762,7 @@ class Case:
             self.db.execute(f"SET memory_limit='{budget}MB'")
             self.db.execute("SET threads=1")
             return bool(
-                self._import_single_pass(
-                    input_path, headers, options, input_path.stat().st_size, progress, extras
-                )
+                self._import_single_pass(scan_path, headers, options, size, progress, extras)
             )
         except (duckdb.OutOfMemoryException, MemoryError):
             return False
@@ -776,13 +799,14 @@ class Case:
             for chunk, records in chunks:
                 self.check_cancelled()
                 batch_options = dict(options, delimiter=",", skiprows=0)
-                batch = self.db.read_csv(str(chunk), **batch_options)
-                batch = batch.project(
-                    f'row_number() OVER () + {written} AS "__row_id", '
-                    + ", ".join(projections + list(extras))
-                )
-                batch.insert_into("events")
-                del batch
+                with csv_chunks.native_scan_path(chunk) as scan_path:
+                    batch = self.db.read_csv(scan_path, **batch_options)
+                    batch = batch.project(
+                        f'row_number() OVER () + {written} AS "__row_id", '
+                        + ", ".join(projections + list(extras))
+                    )
+                    batch.insert_into("events")
+                    del batch
                 written += records
                 if streaming:
                     self.streaming_chunks += 1

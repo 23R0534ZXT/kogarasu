@@ -1,0 +1,146 @@
+{
+  "worker_thread_names": [
+    "fireblade-parse_0",
+    "fireblade-parse_1",
+    "fireblade-parse_2",
+    "fireblade-parse_3"
+  ],
+  "sources": {
+    "000.json": {
+      "sha256": "f5c00068e6b7a611315071b1905eaef844793f747ff2af18c322e8b894aa0c48",
+      "status": "duplicate",
+      "duplicate_of": "000.copy.json"
+    },
+    "000.copy.json": {
+      "sha256": "f5c00068e6b7a611315071b1905eaef844793f747ff2af18c322e8b894aa0c48",
+      "status": "complete"
+    },
+    "000.md": {
+      "sha256": "f5c00068e6b7a611315071b1905eaef844793f747ff2af18c322e8b894aa0c48",
+      "status": "complete"
+    },
+    "000.csv": {
+      "sha256": "248babf0bf8e5246132c2e1f2aebaf73314b8999259d7ace5030104979eb0228",
+      "status": "complete"
+    },
+    "001.json": {
+      "sha256": "dfa4e92b2482142384cd6802008edfa885b9bbf9131425f108b43a0e85b12a02",
+      "status": "duplicate",
+      "duplicate_of": "001.copy.json"
+    },
+    "001.copy.json": {
+      "sha256": "dfa4e92b2482142384cd6802008edfa885b9bbf9131425f108b43a0e85b12a02",
+      "status": "complete"
+    },
+    "001.md": {
+      "sha256": "dfa4e92b2482142384cd6802008edfa885b9bbf9131425f108b43a0e85b12a02",
+      "status": "complete"
+    },
+    "001.csv": {
+      "sha256": "a73a266acf293eab1f2f4f2a3b101eaa763ba8870e64bdd71097dafc48cab99b",
+      "status": "complete"
+    },
+    "002.json": {
+      "sha256": "d89a5a114b9bd222caab57afab9506a26491a507b960b3f2c9d60f1e9b7ef9b0",
+      "status": "duplicate",
+      "duplicate_of": "002.copy.json"
+    },
+    "002.copy.json": {
+      "sha256": "d89a5a114b9bd222caab57afab9506a26491a507b960b3f2c9d60f1e9b7ef9b0",
+      "status": "complete"
+    },
+    "002.md": {
+      "sha256": "d89a5a114b9bd222caab57afab9506a26491a507b960b3f2c9d60f1e9b7ef9b0",
+      "status": "complete"
+    },
+    "002.csv": {
+      "sha256": "fe40c130054d43e8e99ced698d3e36804b73f1090f830c92cd86626582a6ce42",
+      "status": "complete"
+    },
+    "003.json": {
+      "sha256": "311aa7f4a232a3a175ee71756f47336390f88985818951090055175ec274a160",
+      "status": "duplicate",
+      "duplicate_of": "003.copy.json"
+    },
+    "003.copy.json": {
+      "sha256": "311aa7f4a232a3a175ee71756f47336390f88985818951090055175ec274a160",
+      "status": "complete"
+    },
+    "003.md": {
+      "sha256": "311aa7f4a232a3a175ee71756f47336390f88985818951090055175ec274a160",
+      "status": "complete"
+    },
+    "003.csv": {
+      "sha256": "15f14dd2392500e2115e1335f9ae9b624a47006bdcb4dd1896a0c1e59734acee",
+      "status": "complete"
+    },
+    "004.json": {
+      "sha256": "9f4726149ee1075fb4dccb0098d75bdb2c78c6e09275e0a6929ceb6a4d32b955",
+      "status": "duplicate",
+      "duplicate_of": "004.copy.json"
+    },
+    "004.copy.json": {
+      "sha256": "9f4726149ee1075fb4dccb0098d75bdb2c78c6e09275e0a6929ceb6a4d32b955",
+      "status": "complete"
+    },
+    "004.md": {
+      "sha256": "9f4726149ee1075fb4dccb0098d75bdb2c78c6e09275e0a6929ceb6a4d32b955",
+      "status": "complete"
+    },
+    "004.csv": {
+      "sha256": "36a3f9a0aadbf77f0e2e7c9cc81e3745568ed5872a999fa3d885a2661e525bad",
+      "status": "complete"
+    },
+    "005.json": {
+      "sha256": "019512b13fb2daec3a9cafe482f3d3beaa8c7ae69cb5f4b00df2110cb83d6593",
+      "status": "duplicate",
+      "duplicate_of": "005.copy.json"
+    },
+    "005.copy.json": {
+      "sha256": "019512b13fb2daec3a9cafe482f3d3beaa8c7ae69cb5f4b00df2110cb83d6593",
+      "status": "complete"
+    },
+    "005.md": {
+      "sha256": "019512b13fb2daec3a9cafe482f3d3beaa8c7ae69cb5f4b00df2110cb83d6593",
+      "status": "complete"
+    },
+    "005.csv": {
+      "sha256": "59862810078a2c5abdcd936716a5a8f90a26f3194714f7982d0b5efa67cb8c5f",
+      "status": "complete"
+    }
+  },
+  "source_bytes": 486,
+  "source_files": 24,
+  "receipt": {
+    "files": 24,
+    "analyses": 18,
+    "complete": 18,
+    "duplicate": 6
+  },
+  "verification": {
+    "checked": 18,
+    "broken": 0,
+    "unchecked": 0
+  },
+  "published_grids": 18,
+  "reopened_column_values": [
+    "csv-000",
+    "csv-001",
+    "csv-002",
+    "csv-003",
+    "csv-004",
+    "csv-005",
+    "json-000",
+    "json-001",
+    "json-002",
+    "json-003",
+    "json-004",
+    "json-005",
+    "{\"Marker\":\"json-000\"}",
+    "{\"Marker\":\"json-001\"}",
+    "{\"Marker\":\"json-002\"}",
+    "{\"Marker\":\"json-003\"}",
+    "{\"Marker\":\"json-004\"}",
+    "{\"Marker\":\"json-005\"}"
+  ]
+}

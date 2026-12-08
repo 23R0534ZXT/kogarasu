@@ -1,0 +1,17 @@
+{
+  "python": "3.14.10",
+  "7zz_available": false,
+  "source_sha256": "7b4100dbcb43e68c04564432a53fb86104bbdf4716dc919b74c7f21a144e5be3",
+  "readers": {
+    "fireblade.core.archives": {
+      "Logs/auth.log": 880,
+      "Logs/syslog": 58
+    },
+    "fireblade.core.linux_logs": {
+      "rows": 21
+    },
+    "fireblade.core.catscale": {
+      "rows": 21
+    }
+  }
+}

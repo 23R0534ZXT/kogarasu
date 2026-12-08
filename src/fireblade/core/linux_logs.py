@@ -25,10 +25,11 @@ from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
+from fireblade.core import external_archives
 from fireblade.core.catscale import CheckedTarInfo, check_cancel, check_tar_end, safe_member
 from fireblade.core.encodings import filesystem_display
 from fireblade.core.errors import OperationCancelled
-from fireblade.core.protected_zip import ZipMembers
+from fireblade.core.protected_zip import archive_error_status
 
 HEADERS = [
     "Format",
@@ -1001,12 +1002,16 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
 
             incoming = Prefix()
             name = path.casefold()
-            from fireblade.core import archives, external_archives
+            from fireblade.core import archives
 
             is_zip = prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
             is_tar = archives.tar_header(prefix, named=name.endswith(".tar"))
             compression = None if is_zip or is_tar else archives.compression_kind(prefix)
-            external_kind = external_archives.detect(prefix, "")
+            if depth and external_archives.split_kind(path):
+                entry.update(status="unsupported", reason=external_archives.NESTED_VOLUME_REASON)
+                return
+            volume_kind = None if depth else external_archives.volume_kind(source)
+            external_kind = volume_kind or external_archives.detect(prefix, "")
             if not external_kind and not is_zip and not is_tar and not compression:
                 external_kind = external_archives.detect(b"", path)
             if external_kind:
@@ -1015,14 +1020,14 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                 with (
                     external_archives.source_path(
                         incoming, consume, check_cancel, original=source if depth == 0 else None
-                    ) as local,
-                    external_archives.password_cache(request_password) as passwords,
+                    ) as origin,
+                    external_archives.volume_source(origin, check_cancel) as local,
                 ):
                     if external_kind in external_archives.ARCHIVE_KINDS:
                         reader = external_archives.ExternalArchive(
                             local,
                             path,
-                            passwords,
+                            request_password,
                             check_cancel,
                             MAX_MEMBERS - member_count,
                             kind=external_kind,
@@ -1056,7 +1061,11 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                                 raise
                             except (OSError, ValueError, RuntimeError) as exc:
                                 members.append(
-                                    dict(path=member_path, status="error", reason=str(exc))
+                                    dict(
+                                        path=member_path,
+                                        status=archive_error_status(exc),
+                                        reason=str(exc),
+                                    )
                                 )
                                 if expanded > MAX_EXPANDED:
                                     raise
@@ -1065,7 +1074,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             local,
                             external_kind,
                             path,
-                            passwords,
+                            request_password,
                             min(archives.MAX_BYTES, MAX_EXPANDED - expanded),
                             check_cancel,
                         ) as child:
@@ -1140,7 +1149,14 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                     from fireblade.core.linux_streams import validate_zip
 
                     validate_zip(spool, MAX_MEMBERS - member_count, MAX_OBJECT)
-                    with ZipMembers(spool, path, request_password) as archive:
+                    with archives.ArchiveZipMembers(
+                        spool,
+                        path,
+                        request_password,
+                        check=check_cancel,
+                        original=None if depth else source,
+                        consume=consume,
+                    ) as archive:
                         for ordinal, item in enumerate(archive.archive.infolist(), 1):
                             check_cancel()
                             member_path = path + f"[entry {ordinal}]!/" + item.filename
@@ -1174,7 +1190,7 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                             with ExitStack() as opened:
                                 try:
                                     child = opened.enter_context(archive.open(item))
-                                except OperationCancelled:
+                                except (OperationCancelled, ReadBudgetExceeded):
                                     raise
                                 except (
                                     ValueError,
@@ -1189,10 +1205,18 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                                             "Limite de 100000 membres Linux atteinte"
                                         ) from exc
                                     members.append(
-                                        dict(path=member_path, status="error", reason=str(exc))
+                                        dict(
+                                            path=member_path,
+                                            status=archive_error_status(exc),
+                                            reason=str(exc),
+                                        )
                                     )
                                     continue
-                                read(Counted(child), member_path, depth + 1)
+                                # External decoding already charged the full verified spool.
+                                # Native ZIP streams are charged as the reader consumes them.
+                                if not archives._zip_external_codec(item):
+                                    child = Counted(child)
+                                read(child, member_path, depth + 1)
                 entry["status"] = "archive"
                 return
             if is_tar or name.endswith(".tar"):
@@ -1291,10 +1315,13 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
             entry.update(status="error", reason=str(exc))
             raise
         except Exception as exc:
-            entry.update(status="error", reason=str(exc))
+            entry.update(status=archive_error_status(exc), reason=str(exc))
 
     try:
-        with source.open("rb") as stream:
+        with (
+            external_archives.password_cache(request_password) as request_password,
+            source.open("rb") as stream,
+        ):
             read(stream, label or str(source))
     except ReadBudgetExceeded as exc:
         # Stop traversal, not the receipt. A limit before the first member still

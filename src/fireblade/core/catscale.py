@@ -28,7 +28,7 @@ from zstandard import ZstdError
 from fireblade.core import archives, external_archives
 from fireblade.core.encodings import filesystem_display
 from fireblade.core.errors import OperationCancelled, job_cancelled
-from fireblade.core.protected_zip import ZipMembers
+from fireblade.core.protected_zip import archive_error_status
 
 COLLECTION_ROOTS = frozenset(("catscale_out", "fsecure-out", "fsecure_out"))
 INVENTORY_FAMILY = "Inventaire des fichiers CatScale"
@@ -639,6 +639,12 @@ def check_tar_end(archive):
     check_cancel()
     if archive.fileobj.read(tarfile.BLOCKSIZE) != b"\0" * tarfile.BLOCKSIZE:
         raise tarfile.ReadError("Missing second TAR end-of-archive record")
+    # Tape-block padding may follow the end markers. A joined transfer can
+    # instead contain another complete TAR, including in the read-ahead buffer.
+    while block := archive.fileobj.read(64 * 1024):
+        check_cancel()
+        if block.strip(b"\0"):
+            raise tarfile.ReadError("Additional data after the TAR end records was not imported")
 
 
 def parse(source, output, *, label=None, link_target=None, request_password=None, on_progress=None):
@@ -970,7 +976,14 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                     seekable.write(block)
                 seekable.seek(0)
             validate_zip(seekable, MAX_MEMBERS, 64 * 1024 * 1024)
-            with ZipMembers(seekable, path, request_password) as archive:
+            with archives.ArchiveZipMembers(
+                seekable,
+                path,
+                request_password,
+                check=check_cancel,
+                original=None if depth else source,
+                consume=budget.consume,
+            ) as archive:
                 for ordinal, item in enumerate(archive.archive.infolist(), 1):
                     budget.count_member()
                     member_path = path + f"[entry {ordinal}]!/" + item.filename
@@ -1010,7 +1023,11 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                     except (OperationCancelled, LimitReached):
                         raise
                     except (OSError, RuntimeError, zipfile.BadZipFile, ValueError) as exc:
-                        members.append(dict(path=member_path, status="error", reason=str(exc)))
+                        members.append(
+                            dict(
+                                path=member_path, status=archive_error_status(exc), reason=str(exc)
+                            )
+                        )
 
     def read(stream, path, depth=0):
         check_cancel()
@@ -1047,7 +1064,11 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
 
             incoming = Prefixed()
             content_compression = archives.compression_kind(prefix)
-            external_kind = external_archives.detect(prefix, "")
+            if depth and external_archives.split_kind(path):
+                entry.update(status="unsupported", reason=external_archives.NESTED_VOLUME_REASON)
+                return
+            volume_kind = None if depth else external_archives.volume_kind(source)
+            external_kind = volume_kind or external_archives.detect(prefix, "")
             if (
                 not external_kind
                 and not tar_suffix
@@ -1067,14 +1088,14 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                         budget.consume,
                         check_cancel,
                         original=source if depth == 0 else None,
-                    ) as local,
-                    external_archives.password_cache(request_password) as passwords,
+                    ) as origin,
+                    external_archives.volume_source(origin, check_cancel) as local,
                 ):
                     if external_kind in external_archives.ARCHIVE_KINDS:
                         reader = external_archives.ExternalArchive(
                             local,
                             path,
-                            passwords,
+                            request_password,
                             check_cancel,
                             MAX_MEMBERS - budget.members,
                             kind=external_kind,
@@ -1106,14 +1127,18 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                                 raise
                             except (OSError, ValueError, RuntimeError) as exc:
                                 members.append(
-                                    dict(path=member_path, status="error", reason=str(exc))
+                                    dict(
+                                        path=member_path,
+                                        status=archive_error_status(exc),
+                                        reason=str(exc),
+                                    )
                                 )
                     else:
                         with external_archives.decrypted(
                             local,
                             external_kind,
                             path,
-                            passwords,
+                            request_password,
                             MAX_EXPANDED - budget.expanded,
                             check_cancel,
                         ) as child:
@@ -1290,7 +1315,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             zlib.error,
             EOFError,
         ) as exc:
-            entry.update(status="error", reason=str(exc))
+            entry.update(status=archive_error_status(exc), reason=str(exc))
             warnings.append(path + " : " + str(exc))
 
     path = label or str(source)
@@ -1303,7 +1328,10 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             members.append(entry)
             metadata(entry, "symlink", target=link_target)
         else:
-            with source.open("rb") as stream:
+            with (
+                external_archives.password_cache(request_password) as request_password,
+                source.open("rb") as stream,
+            ):
                 source_stream = stream
                 read(stream, path)
                 source_stream = None

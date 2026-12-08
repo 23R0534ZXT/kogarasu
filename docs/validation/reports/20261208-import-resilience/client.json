@@ -1,0 +1,202 @@
+{
+  "scope": "Real local Chromium and PySide6/Qt offscreen with ordinary small synthetic evidence.",
+  "base": "96ebd4aec084c2e13d934ece9cc0e8aec77bcc02",
+  "system": {
+    "chromium": "Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)",
+    "playwright": "1.65.2",
+    "pyside6": "6.12.0",
+    "duckdb": "1.5.6",
+    "managed_fixture": "b61db826b3c6f6db4bf7004204a653e60358dadc70f91b47bf447b4c44117897",
+    "managed_host": "7a665f4bbec8316a3bbd02cce56ad5c1ba670da46a421036ba4cc92d50cbcd93"
+  },
+  "qualification": [
+    {
+      "scenario": "Stop between accepted jobs",
+      "oracle": "Real first server COMMIT held at its final poll; cancelling returns false for that completed job. Remaining confirmed files stay unsent. First receipt, retry receipt, exact hashes and displayed 0001 checked."
+    },
+    {
+      "scenario": "Concurrent background resume and a second case",
+      "oracle": "Password-protected synthetic ZIP stopped/resumed in North. Its terminal reply arrives while South's job confirmation is outstanding. The correct progress dialog survives; North has a completion message, two cases retain distinct 0007/0099 data."
+    },
+    {
+      "scenario": "Known folder transfer retry",
+      "oracle": "Two relative readings.csv paths. HTTP 503 before storage, response lost after actual first/second storage, and preview 503 after all files. One batch; acknowledged bytes retained, uncertain bytes replayed idempotently; two file hashes and exact station/code cells."
+    },
+    {
+      "scenario": "Case switch during path/byte upload preview",
+      "oracle": "Actual late Host preview plus initial metadata response, before explicit CP1252/semicolon preview in a second case. Final grid Genève/0009, separate empty original case and immutable source hashes."
+    },
+    {
+      "scenario": "Overlapping original names",
+      "oracle": "Two files named readings.csv in one chooser preserve their names, distinct staged paths, matching hashes and grids."
+    },
+    {
+      "scenario": "SQLite deliveries",
+      "oracle": "Two independent captures share main/WAL names. Each primary sees only its own adjacent WAL at preview/import; exact SQLite rows including WAL-only committed records. Simultaneous ambiguous matching basenames are explained before any import."
+    },
+    {
+      "scenario": "Sparse and partial MBR",
+      "oracle": "Real FAT image in MBR slot 3; image browser previews /VAR/LOG/AUTH.LOG, collects with partition=3 and downloads exact digest/bytes. Previous partial slot-2 scenario retains usable slot-1 grid and names the short member."
+    },
+    {
+      "scenario": "Desktop receipt identity",
+      "oracle": "Starting a second collection persists/selects its own receipt. A refused selector change during simultaneous grid work stays on its real receipt; worker error, controls/timer, old data, retry, and two input hashes checked."
+    },
+    {
+      "scenario": "Desktop output reservation",
+      "oracle": "Genuine bad decoding and a Stop at validation release an unused requested database. Correct retry gets the same name. Profile failure or a lost commit response after real COMMIT retains reopenable exact rows and acquisition hashes."
+    }
+  ],
+  "fixture_sha256": {
+    "stop-first": "7af3270a49ae04762ebefcbcf366a4d9e19aeefb49a7037e8bf00383bc1929b2",
+    "stop-next": "0c8c2aa758400703e35acc7106b8cdb0ef46b97c112f0738e453065c8fb49b89",
+    "held-ZIP-member": "6da729e746d5a37fa0630c0aed48368e658e8752d6d1a3ae6469ca6ae463d181",
+    "concurrent-South": "e02c024575e40fb7df501e33e4ff4f44d1b0ca219ba3a19c58b0a05be9c7f358",
+    "folder-north": "03a94a001f3f99c38be1004f5f4f8ad50cdeb6b1af07c1949f55028ed2815668",
+    "folder-south": "d8ecfde1cdb6d4821bb1593b779b0e3b3b975a50031c67f53ff410a3172626d8",
+    "delayed-preview": "6084e3a3d1f841232b9f4c6a305f849af0389b2f0355a04c427076ca47188e86",
+    "desktop-byte-retry": "98eead096a59cc5fd24df9aa1e5cbc4ef3145f72552d7bd8e3d8fc4078777c6b",
+    "desktop-committed": "a6b0e42cd0b1c18d69619fd704c2cc94f23fac8b3ba40ac4f9e85f09da0254f8"
+  },
+  "sqlite_external_oracle": [
+    {
+      "rows": [
+        [
+          "North",
+          "0001"
+        ],
+        [
+          "North",
+          "0002"
+        ]
+      ],
+      "main": "313f57f04a8e2cea78fd80d0a302608d33948bed4315ac6001a557be5fa53895",
+      "wal": "ca849bcc580fa7d86d0f4c27bfdcf660f30e5e74a52f56a458f36c268dc1bb4d"
+    },
+    {
+      "rows": [
+        [
+          "South",
+          "0001"
+        ],
+        [
+          "South",
+          "0002"
+        ]
+      ],
+      "main": "9a4bbcbd3c26ee87b424bcc74d88e8ce1653e5bc4e13ebf957dbe6e8a241ea48",
+      "wal": "d2830e82fd84de3d062209d8620a7757700a5276245221644d1d8ae2612bebf1"
+    }
+  ],
+  "red": {
+    "red1.log": "Stop launched both CSVs; Qt selected preceding collection while reading the new one.",
+    "red2b.log": "Resumed North import had no terminal message while South imported.",
+    "red3.log": "Both local and uploaded delayed-preview runs changed CP1252 to auto after correct preview.",
+    "red4.log": "Qt selector switched visually during a grid read despite refusing receipt change.",
+    "red6.log": "Failed UTF-8 decode stranded 12,288-byte empty analysis, changing retry destination.",
+    "red7.log": "During fix review, first cleanup implementation removed a database whose commit acknowledgement failed; now verifies raw empty seed, inode and absence of WAL.",
+    "red8.log": "Interrupted folder chooser had no same-batch retry.",
+    "red9.log": "Second main and WAL landed under separate upload directories.",
+    "red10.log": "Loss of the initial folder response left two case evidence batches.",
+    "red11.log": "Partial disk's numerical result omitted the server warning."
+  },
+  "runs": [
+    {
+      "junit": "clients.xml",
+      "passed": 54,
+      "unsuccessful": []
+    },
+    {
+      "junit": "desktop-regressions.xml",
+      "passed": 51,
+      "unsuccessful": []
+    },
+    {
+      "junit": "desktop-final.xml",
+      "passed": 4,
+      "unsuccessful": []
+    },
+    {
+      "junit": "clients-final.xml",
+      "passed": 27,
+      "failed": 1,
+      "unsuccessful": [
+        "tests.web.test_browser_import::test_a_partial_disk_import_reports_the_affected_partition"
+      ]
+    },
+    {
+      "junit": "desktop-commit.xml",
+      "passed": 10,
+      "unsuccessful": []
+    },
+    {
+      "junit": "partial-mbr.xml",
+      "passed": 1,
+      "unsuccessful": []
+    },
+    {
+      "junit": "clients-new.xml",
+      "passed": 13,
+      "unsuccessful": []
+    },
+    {
+      "junit": "qualified.xml",
+      "passed": 62,
+      "failed": 2,
+      "unsuccessful": [
+        "tests.web.test_browser_import_resilience::test_two_upload_selections_keep_same_named_sqlite_files_with_their_own_wals",
+        "tests.web.test_browser_import_audit::test_preview_and_import_generic_text_json_and_binary_inventory"
+      ]
+    },
+    {
+      "junit": "lifecycle-final.xml",
+      "passed": 2,
+      "unsuccessful": []
+    },
+    {
+      "junit": "validated.xml",
+      "passed": 17,
+      "failed": 1,
+      "unsuccessful": [
+        "tests.web.test_browser_import_audit::test_preview_and_import_generic_text_json_and_binary_inventory"
+      ]
+    },
+    {
+      "junit": "companions-final.xml",
+      "passed": 2,
+      "unsuccessful": []
+    },
+    {
+      "junit": "wal-final.xml",
+      "passed": 1,
+      "unsuccessful": []
+    }
+  ],
+  "distinct_by_latest_result": {
+    "passed": 126
+  },
+  "new_distinct": {
+    "passed": 17
+  },
+  "limits": [
+    "Linux Chromium and offscreen Qt only; normal local upload interruptions simulated at fetch/HTTP acknowledgement and service responses. No physical devices or real evidence.",
+    "Live browser tab keeps selected File handles; explicit new choices create separate batches. No browser reload/session persistence for in-flight upload handles.",
+    "Desktop removes only its owned file with verifiably empty seed bytes and no WAL; changed or indeterminate outputs are preserved. OS/process kill not simulated here.",
+    "SQLite captured main/WAL row oracles are for these two independent ordinary synthetic acquisitions. Source hashes are checked during every run."
+  ],
+  "commands": {
+    "cwd": "repo",
+    "environment": "source audit-work/env.sh",
+    "new": ".venv/bin/pytest -q tests/web/test_browser_import_resilience.py tests/ui/test_import_resilience_desktop.py --basetemp=temporary/kir-client-clean -o tmp_path_retention_policy=failed --junitxml=audit-work/clients/clients-clean.xml",
+    "broad": ".venv/bin/pytest -q tests/web/test_browser_import_resilience.py tests/ui/test_import_resilience_desktop.py tests/web/test_browser_import.py::test_dismissing_a_file_preview_stops_the_batch_and_keeps_the_next_dialog_clean tests/web/test_browser_import.py::test_a_partial_disk_import_reports_the_affected_partition tests/web/test_browser_import_audit*.py tests/ui/test_import_audit_desktop.py --basetemp=temporary/kir-client-qualified -o tmp_path_retention_policy=failed --junitxml=audit-work/clients/qualified.xml -r fEs",
+    "latest_receipts": ".venv/bin/pytest -q tests/web/test_browser_import_resilience.py::test_two_upload_selections_keep_same_named_sqlite_files_with_their_own_wals --basetemp=temporary/kir-client-final-wal -o tmp_path_retention_policy=failed --junitxml=audit-work/clients/wal-final.xml",
+    "old_oracle_and_wal": ".venv/bin/pytest -q tests/web/test_browser_import_audit.py::test_preview_and_import_generic_text_json_and_binary_inventory tests/web/test_browser_import_resilience.py::test_two_upload_selections_keep_same_named_sqlite_files_with_their_own_wals --basetemp=temporary/kir-client-finalfix -o tmp_path_retention_policy=failed --junitxml=audit-work/clients/companions-final.xml",
+    "desktop": ".venv/bin/pytest -q tests/ui/test_import_resilience_desktop.py tests/ui/test_desktop.py tests/ui/test_investigations_desktop.py tests/ui/test_start_workflow.py --basetemp=temporary/kir-client-g6 -o tmp_path_retention_policy=failed --junitxml=audit-work/clients/desktop-regressions.xml",
+    "static": ".venv/bin/ruff check tests/ui/test_import_resilience_desktop.py tests/web/test_browser_import{,_audit,_resilience}.py src/fireblade/ui/{file_commands,investigations,start_workflow}.py; .venv/bin/ruff format --check <same files>; node --check src/fireblade/web/static/app.js; git diff --check"
+  },
+  "resolved_broad_differences": [
+    "The earlier partial-MBR Browser test exposed loss of a usable first partition; core corrected readable partition salvage. Additional warning-to-UI and stale dialog tests reran green in lifecycle-final.xml.",
+    "Broad qualified.xml initially reported 62 passes and 2 failures. Strict two-SQLite-grid test exposed independent binary indexing of valid selected WAL; core corrected companion classification. Generic inventory test assumed all acquired files were directly beneath evidence; updated to require case-scoped evidence ancestry and actual stored SHA of every acquired file.",
+    "Validated.xml imported the generic inventory test before its assertion had been updated; the dedicated replays companions-final.xml and wal-final.xml provide fresh outcomes for both identified cases."
+  ]
+}

@@ -1,0 +1,201 @@
+{
+  "scope": "Ordinary flat import operational resilience. Linux and DuckDB 1.5.6; one native reader thread.",
+  "base": "96ebd4aec084c2e13d934ece9cc0e8aec77bcc02",
+  "generated_data": "UTF-8 plain comma-separated station readings; decimal and padded text, UTC timestamp, multilingual station, equipment ID, status, nullable ticket and variable free text with commas, double quotes and occasional CRLF. Each row has an independent increasing sequence.",
+  "oracle": "Stream independent Python strict csv.reader against every selected DuckDB row after closing and reopening read-only; exact ordinal, value and nullness, receipt schema, count, byte length, SHA-256 before/after.",
+  "flat_runs": [
+    {
+      "mode": "default",
+      "source_bytes": 1307690311,
+      "sha256": "740443fcc0235e1f58be10b5b53faf9aebf53f3e7126b02b8a876cccbaa80232",
+      "source_rows": 2500000,
+      "indexed_source_cells_checked": 20000000,
+      "checkpoint_chunks": 0,
+      "one_pass": true,
+      "verification": "read_only reopened DB, every ordinal and cell vs independent strict csv.reader",
+      "source_digest_after": "740443fcc0235e1f58be10b5b53faf9aebf53f3e7126b02b8a876cccbaa80232",
+      "database_bytes": 357576704,
+      "settings": {
+        "memory": "122.0 MiB",
+        "threads": 1
+      },
+      "duckdb": "1.5.6",
+      "import_seconds": 29.99,
+      "verify_and_import_seconds": 56.07,
+      "process_peak_rss_kib": 306524,
+      "threshold": "unchanged 2 GiB"
+    },
+    {
+      "mode": "checkpoint",
+      "source_bytes": 1307690311,
+      "sha256": "740443fcc0235e1f58be10b5b53faf9aebf53f3e7126b02b8a876cccbaa80232",
+      "source_rows": 2500000,
+      "indexed_source_cells_checked": 20000000,
+      "checkpoint_chunks": 156,
+      "one_pass": false,
+      "verification": "read_only reopened DB, every ordinal and cell vs independent strict csv.reader",
+      "source_digest_after": "740443fcc0235e1f58be10b5b53faf9aebf53f3e7126b02b8a876cccbaa80232",
+      "database_bytes": 414724096,
+      "settings": {
+        "memory": "122.0 MiB",
+        "threads": 1
+      },
+      "duckdb": "1.5.6",
+      "import_seconds": 119.76,
+      "verify_and_import_seconds": 145.44,
+      "process_peak_rss_kib": 283216,
+      "threshold": "256 MiB override, all file I/O and transactions real"
+    },
+    {
+      "mode": "natural",
+      "source_bytes": 2196919679,
+      "sha256": "058a93fca3b3c6b91ddf32fe4a6be99ac202eb6fe1087c4196c863ebc52cf704",
+      "source_rows": 4200000,
+      "indexed_source_cells_checked": 33600000,
+      "checkpoint_chunks": 262,
+      "one_pass": false,
+      "verification": "read_only reopened DB, every ordinal and cell vs independent strict csv.reader",
+      "source_digest_after": "058a93fca3b3c6b91ddf32fe4a6be99ac202eb6fe1087c4196c863ebc52cf704",
+      "database_bytes": 622866432,
+      "settings": {
+        "memory": "122.0 MiB",
+        "threads": 1
+      },
+      "duckdb": "1.5.6",
+      "import_seconds": 235.01,
+      "verify_and_import_seconds": 293.76,
+      "process_peak_rss_kib": 289604,
+      "threshold": "unchanged 2 GiB"
+    }
+  ],
+  "wide_run": {
+    "source_bytes": 1476308,
+    "sha256": "e0aa8ed8122113c584fbb7c8b926b14728942ebf44a50e3abcca32ed251cc799",
+    "width": 1024,
+    "rows": 320,
+    "attempts": [
+      {
+        "budget_mb": 64,
+        "outcome": "rolled back",
+        "error": "Out of Memory Error: insert into events failed at row 64",
+        "progress": [
+          "Calcul SHA-256 de la source…",
+          "Import sur disque · détection du schéma…",
+          "Import à mémoire réduite…"
+        ]
+      },
+      {
+        "budget_mb": 256,
+        "outcome": "success",
+        "progress": [
+          "Calcul SHA-256 de la source…",
+          "Import sur disque · détection du schéma…",
+          "Écriture des enregistrements sur disque…",
+          "Import sur disque · fichier très large, lecture native…",
+          "Écriture des enregistrements sur disque…",
+          "Vérification de l’intégrité de la source…",
+          "Validation de l’analyse…"
+        ]
+      }
+    ],
+    "cells_checked": 327680
+  },
+  "fault_recovery": [
+    "Third committed chunk then cancellation or ordinary read EIO; no tables on same connection or reopen; same UTF-16 source retries with every ordinal and field correct, transcode and chunk directories clear.",
+    "After three committed chunks inject native resource failure; reduced-memory fallback writes 64 rows then controlled write interruption on next batch. Both attempts clear completely; reopening same destination and importing all 220 rows succeeds.",
+    "A nonempty extra field at physical line 30,002 after several genuine committed chunks; empty reopen, corrected 30,000 records successfully reimported."
+  ],
+  "red_green": [
+    {
+      "issue": "unqualified #TYPE singleton discards real header and first row, UTF-16",
+      "red": "red1.log, 2 failing cases (first real observation used as header)",
+      "green": "new singleton tests plus existing genuine PowerShell exports in neighboring suites"
+    },
+    {
+      "issue": "late one or more extra empty fields silently dropped on native scanner. Final record may lack a terminator.",
+      "red": "red1.log, 4 expected failures on ordinary/one-pass (chunked control passed); red4.log multibyte separator split in 4 MiB hash block",
+      "green": "6 format/route combinations plus UTF-8 multibyte boundary test"
+    },
+    {
+      "issue": "bracket filename indexes sibling, Hive key directory replaces literal values",
+      "red": "red2.log, 5 failures, 1 passing control",
+      "green": "6 source layout/route cases reopened and compared"
+    },
+    {
+      "issue": "DuckDB glob treats a POSIX backslash as a directory separator, even with bracket escaping",
+      "red": "red5.log, wrong sibling in ordinary case, missing checkpoint path in chunked case",
+      "green": "2 POSIX-specific mixed-path regressions"
+    },
+    {
+      "issue": "schema sample memory failure rejects valid repeated/blank headings or gives different human-visible names",
+      "red": "red3.log; native checked oracle succeeds while sample exhaustion rethrows OOM",
+      "green": "native and reduced-memory replay agree on padded generated names, duplicate collisions, Unicode case and every value"
+    }
+  ],
+  "limits": [
+    "Largest physical input was 2,196,919,679 bytes. Prefix fixture reused for two modes; those runs are not separate physical datasets. No extrapolation to TB-scale or every host/profile.",
+    "128 MB denotes configured DuckDB budget; peak RSS includes interpreter, native allocations outside that setting, and reopened verification.",
+    "Single-column bare custom #TYPE lines are intrinsically ambiguous. Preserve as a column unless a qualified type marker or a subsequent multi-column CSV header supplies evidence of a preamble.",
+    "Native memory pressure was exercised on one real 1,024-column fixture. Other fault tests use targeted non-destructive doubles at read/write boundaries, no actual disk-full or failing device.",
+    "The 1.22 GiB default scan and 2.05 GiB natural-checkpoint scan were repeated on final code with the same hashes, counts and values. The separately forced 256 MiB threshold was run once; final CI-sized regressions also exercise the same branch.",
+    "Linux native. Windows OS and macOS not exercised locally."
+  ],
+  "disposable_storage": "Large CSVs and analyses removed after verification; checked free disk throughout; 6.4 GiB free near peak.",
+  "replay": "qualify.py generate, default, checkpoint; remove only generated default.timeline and checkpoint.timeline; then extend and natural. Run wide_native.py separately. Generators kept in audit scratch.",
+  "pytest": {
+    "existing_regressions_passed": 209,
+    "new_regressions_passed": 23,
+    "all_distinct": 232,
+    "broad_run": "verified-final.xml (231 cases including 22 new)",
+    "additional_case": "late-width.xml",
+    "new_suite": "scale-final.xml"
+  },
+  "final_code_replays": [
+    {
+      "mode": "default",
+      "source_bytes": 1307690311,
+      "sha256": "740443fcc0235e1f58be10b5b53faf9aebf53f3e7126b02b8a876cccbaa80232",
+      "source_rows": 2500000,
+      "indexed_source_cells_checked": 20000000,
+      "checkpoint_chunks": 0,
+      "one_pass": true,
+      "verification": "read_only reopened DB, every ordinal and cell vs independent strict csv.reader",
+      "source_digest_after": "740443fcc0235e1f58be10b5b53faf9aebf53f3e7126b02b8a876cccbaa80232",
+      "database_bytes": 353382400,
+      "settings": {
+        "memory": "122.0 MiB",
+        "threads": 1
+      },
+      "duckdb": "1.5.6",
+      "import_seconds": 41.2,
+      "verify_and_import_seconds": 80.53,
+      "process_peak_rss_kib": 296556
+    },
+    {
+      "mode": "natural",
+      "source_bytes": 2196919679,
+      "sha256": "058a93fca3b3c6b91ddf32fe4a6be99ac202eb6fe1087c4196c863ebc52cf704",
+      "source_rows": 4200000,
+      "indexed_source_cells_checked": 33600000,
+      "checkpoint_chunks": 262,
+      "one_pass": false,
+      "verification": "read_only reopened DB, every ordinal and cell vs independent strict csv.reader",
+      "source_digest_after": "058a93fca3b3c6b91ddf32fe4a6be99ac202eb6fe1087c4196c863ebc52cf704",
+      "database_bytes": 613691392,
+      "settings": {
+        "memory": "122.0 MiB",
+        "threads": 1
+      },
+      "duckdb": "1.5.6",
+      "import_seconds": 232.96,
+      "verify_and_import_seconds": 281.87,
+      "process_peak_rss_kib": 290868
+    }
+  ],
+  "final_code_replay_storage": {
+    "sample_period_seconds": 2,
+    "scratch_peak_allocated": 2881609728,
+    "filesystem_min_free": 7001280512,
+    "last_complete": "natural"
+  }
+}

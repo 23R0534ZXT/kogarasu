@@ -268,8 +268,7 @@ class StartWorkflowMixin:
             # The tree says "Event logs", not the folder it was saved under.
             label = friendly_label(collection.root)
         self.investigation_collections.append(dict(path=str(collection.output), name=label[:256]))
-        self.refresh_investigation_collections()
-        if not self.persist_investigation():
+        if not self.persist_investigation(active_collection=str(collection.output)):
             self.investigation_collections = [
                 item
                 for item in self.investigation_collections
@@ -290,7 +289,8 @@ class StartWorkflowMixin:
         # imports. Select it now so Imports follows the visibly selected
         # source and still shows its reader results after reopening the case.
         self.collection = collection
-        self.collection_report.set_read_only(True)
+        self.refresh_investigation_collections()
+        self.show_collection_report()
         self.watch_collection_report()
         self.disk_progress.setRange(0, 0)
         self.disk_stop.setEnabled(True)

@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 import zipfile
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -592,14 +592,73 @@ def _companion_digests(source):
         suffixes = ("-wal", "-shm", "-journal")
     else:
         return None
-    expected = {source.name.casefold() + suffix for suffix in suffixes}
+    from fireblade.core.generic_files import companion_paths
+
     companions = {}
-    for path in sorted(source.parent.iterdir()):
-        if path.name.casefold() in expected:
-            if path.is_symlink() or not path.is_file():
-                raise ValueError("Companion inaccessible or not a regular file: " + str(path))
-            companions[str(path)] = sha256(path)
+    for path in companion_paths(source, suffixes):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Companion inaccessible or not a regular file: " + str(path))
+        companions[str(path)] = sha256(path)
     return companions
+
+
+def _sqlite_sidecar_header(path, suffix):
+    """Distinguish SQLite sidecars from ordinary files with a sidecar-looking name."""
+    with path.open("rb") as stream:
+        header = stream.read(28)
+    if not header:
+        return True  # A checkpoint can leave an empty WAL or rollback journal.
+    if suffix == "-wal":
+        return header[:4] in (bytes.fromhex("377f0682"), bytes.fromhex("377f0683"))
+    if suffix == "-shm":
+        # SQLite's WAL-index version is stored in the writer's native byte order.
+        return header[:4] in ((3007000).to_bytes(4, "little"), (3007000).to_bytes(4, "big"))
+    if header.startswith(bytes.fromhex("d9d505f920a163d7")):
+        return True
+    if header == bytes(28):
+        # PERSIST zeroes the journal header on commit, retaining the file.
+        return path.stat().st_size >= 512
+    # SQLite defers the journal magic until synchronization. Sector/page sizes
+    # are already written in the zero-magic header of a normal open transaction.
+    return (
+        len(header) == 28
+        and header[:8] == bytes(8)
+        and all(
+            512 <= size <= 65536 and size & (size - 1) == 0
+            for size in (int.from_bytes(header[20:24], "big"), int.from_bytes(header[24:28], "big"))
+        )
+    )
+
+
+def _selected_sqlite_companions(pending):
+    candidates = {}
+    for path, _entry in pending:
+        stem, dash, tail = path.name.rpartition("-")
+        suffix = dash + tail.casefold()
+        if stem and suffix in ("-wal", "-shm", "-journal"):
+            candidates.setdefault((path.parent, stem.casefold()), []).append((path, suffix))
+    if not candidates:
+        return {}
+    receipts = {}
+    for owner, entry in pending:
+        group = candidates.get((owner.parent, owner.name.casefold()))
+        if not group or owner.is_symlink():
+            continue
+        try:
+            if generic_classify(owner) != "sqlite":
+                continue
+            digests = _companion_digests(owner) or {}
+            if "companions" in entry and entry["companions"] != digests:
+                continue
+            for path, suffix in group:
+                if str(path) in digests and _sqlite_sidecar_header(path, suffix):
+                    receipts[path] = (owner, digests[str(path)])
+                    entry.setdefault("companions", digests)
+        except (OSError, ValueError):
+            # The normal read records the owner's diagnostic. An ambiguous
+            # or inaccessible association cannot suppress an independent input.
+            continue
+    return receipts
 
 
 @contextmanager
@@ -772,6 +831,20 @@ def entry_reason(entry):
                 reasons.append(str(warning))
     joined = " ; ".join(dict.fromkeys(reasons))
     return joined[:400]
+
+
+def _settle_cancelled_reader(entry):
+    """Stopping an additional reader leaves the first verified interpretation usable."""
+    runs = entry.get("runs") or []
+    if (
+        entry.get("status") == "cancelled"
+        and runs
+        and runs[-1].get("reader")
+        and runs[-1].get("status") == "cancelled"
+        and any(run.get("outputs") for run in runs[:-1])
+    ):
+        runs[-1].setdefault("reason", "Selected reader operation stopped.")
+        entry.update(status="attention", reason=entry_reason(entry))
 
 
 def settle_empty_runs(report):
@@ -1156,6 +1229,8 @@ class Collection:
         settle_empty_runs(data)
         if data.get("format") != "fireblade-collection" or data.get("version") != 1:
             raise ValueError("Dossier de travail Fireblade invalide")
+        for entry in data.get("files", []):
+            _settle_cancelled_reader(entry)
         options = data.get("read_options", {})
         instance = cls(
             data.get("sources") or data["source"],
@@ -1201,10 +1276,10 @@ class Collection:
         self._last_checkpoint = time.monotonic()
         settle_empty_runs(self.report)
         self.report["summary"] = self.summary()
-        atomic_json(self.output / "collection.json", self.report)
+        session = self.output / "collection.fireblade-session"
         if self.report["documents"]:
             atomic_json(
-                self.output / "collection.fireblade-session",
+                session,
                 dict(
                     format="fireblade-session",
                     version=1,
@@ -1212,6 +1287,36 @@ class Collection:
                     documents=self.report["documents"],
                 ),
             )
+        else:
+            session.unlink(missing_ok=True)
+        # Reopen uses the report as the commit marker for the session.
+        atomic_json(self.output / "collection.json", self.report)
+
+    def _finish_import(self, **fields):
+        """Only committed receipts can enter the duplicate index or close the journal."""
+        try:
+            self.save()
+            journal_error = self.journal.error
+            self.record_index()
+            self.event(
+                "operation.finished",
+                status=self.report["status"],
+                files=len(self.report["files"]),
+                analyses=len(self.report["documents"]),
+                journal_error=self.journal.error or None,
+                **fields,
+            )
+            if self.journal.error != journal_error:
+                self.save()
+        except OSError as exc:
+            self.report["status"] = "error"
+            self.event("operation.failed", reason=str(exc), **fields)
+            raise
+        finally:
+            pool = getattr(self, "_parse_pool", None)
+            if pool is not None:
+                pool.close()
+                self._parse_pool = None
 
     def import_result(self, csv, kind, view=None, register=True, evidence=None):
         check_cancel()
@@ -1477,8 +1582,9 @@ class Collection:
             published = True
             run["status"] = "complete_with_warnings" if run.get("warnings") else "complete"
         except OperationCancelled:
-            run["status"] = "cancelled"
+            run.update(status="cancelled", reason="Selected reader operation stopped.")
             entry["status"] = "cancelled"
+            _settle_cancelled_reader(entry)
             raise
         except Exception as exc:
             run.update(status="error", error=str(exc))
@@ -1539,6 +1645,11 @@ class Collection:
         pending = []
         for source in self.sources:
             check_cancel()
+            try:
+                source.lstat()
+            except OSError as exc:
+                on_error(exc)
+                continue
             if source.is_symlink() or source.is_file():
                 # A file chosen on its own is a source like a folder is; it is not
                 # skipped because its parent was not selected.
@@ -1578,9 +1689,9 @@ class Collection:
                     self.report["files"].append(entry)
                     pending.append((source, entry))
         previous = getattr(self, "_inventory_previous", {})
-        for _source, entry in pending:
-            entry.update(previous.get(entry["path"], {}))
         if previous:
+            for entry in self.report["files"]:
+                entry.update(previous.get(entry["path"], {}))
             present = {entry["path"] for entry in self.report["files"]}
             for path, fingerprint in previous.items():
                 if path not in present:
@@ -1792,9 +1903,27 @@ class Collection:
         inventory — size, dates, SHA-256, PE header — instead of one analysis each."""
         from fireblade.core import generic_files
 
+        companions = _selected_sqlite_companions(pending)
         listed, rest = [], []
         for source, entry in pending:
             try:
+                if source in companions:
+                    owner, digest = companions[source]
+                    if entry.get("sha256") and entry["sha256"] != digest:
+                        raise ValueError("SQLite companion changed since collection.")
+                    entry.update(
+                        status="companion",
+                        kind="sqlite-companion",
+                        tools=[],
+                        sha256=digest,
+                        size=source.stat().st_size,
+                        companion_of=str(owner),
+                        reason="SQLite companion of " + self.label_for(owner),
+                    )
+                    self.event(
+                        "file.done", path=str(source), status="companion", reason=entry["reason"]
+                    )
+                    continue
                 if (
                     self.read_everything
                     and not source.is_symlink()
@@ -1893,9 +2022,7 @@ class Collection:
         from fireblade.core import archives, linux_logs
 
         label = self.label_for(source)
-        if self.request_archive_password and source.name.casefold().endswith(
-            archives.SUFFIXES + linux_logs.COMPRESSIONS
-        ):
+        if self.request_archive_password and archives.archive_kind(source):
             # A member may need the analyst mid-stream. The process pool has no UI channel.
             return linux_logs.parse(
                 source,
@@ -1933,9 +2060,13 @@ class Collection:
                     # Other file workers may still be using this pool. The main
                     # collection closes it after all jobs have returned.
                     self._parse_pool_failed = True
-        from fireblade.core.linux_logs import parse
-
-        return parse(source, output, self.progress, label=label)
+        return linux_logs.parse(
+            source,
+            output,
+            self.progress,
+            request_password=self.request_archive_password,
+            label=label,
+        )
 
     def parser_pool(self):
         """The processes that read Linux logs, started on first use."""
@@ -2074,6 +2205,16 @@ class Collection:
                     and not self.pack.available("SQLECmd")
                 ),
             }
+            if entry["reader_settings"]["generic"]:
+                from fireblade.core.textreader import STRUCTURED_SUFFIXES
+
+                kind = generic_classify(source)
+                if kind == "text" and source.suffix.casefold() in STRUCTURED_SUFFIXES:
+                    kind = "structured-text"
+                elif kind == "json":
+                    # One physical JSON Lines value can itself be an array.
+                    kind = "json-lines" if source.suffix.casefold() == ".jsonl" else "json-document"
+                entry["reader_settings"]["kind"] = kind
             if self.deduplicate_content:
                 candidate = _duplicate_key(entry)
                 with self._seen_ready:
@@ -2570,9 +2711,109 @@ class Collection:
         except (TypeError, ValueError):
             return 1.0
 
+    def _merge_repair(self, previous, entry, documents):
+        """Keep live sibling grids and notes when rebuilding a missing output."""
+        live = {doc["path"]: doc for doc in self.report["documents"]}
+
+        def output_roles(record):
+            roles = {}
+            for run in record.get("runs", []):
+                tables = {
+                    item.get("csv"): item.get("table")
+                    for item in (run.get("files") or {}).get("outputs", [])
+                }
+                for output in run.get("outputs", []):
+                    csv = output.get("csv")
+                    name = tables.get(csv) or (Path(csv).name if csv else None)
+                    roles[output["analysis"]] = (
+                        run["tool"],
+                        run.get("reader"),
+                        run.get("encoding"),
+                        output.get("family"),
+                        name,
+                    )
+            return roles
+
+        historical = output_roles(previous)
+        old_counts = Counter(historical.values())
+        new_counts = Counter(output_roles(entry).values())
+        unmatched = [
+            role
+            for path, role in historical.items()
+            if path not in live and (not role[-1] or old_counts[role] != 1 or new_counts[role] != 1)
+        ]
+        if (
+            unmatched
+            or not documents
+            or any(run.get("status") == "error" for run in entry.get("runs", []))
+        ):
+            # Failed or partial staging cannot replace the last receipt. Its
+            # missing output references and selected readers are needed for retry.
+            for document in documents:
+                Path(document["path"]).unlink(missing_ok=True)
+            reason = entry_reason(entry) or entry.get("error") or entry.get("reason")
+            if unmatched:
+                missing = ", ".join(f"{role[0]} ({role[-1] or '?'})" for role in unmatched[:3])
+                reason = (
+                    "The repair could not confirm all previous outputs: "
+                    + missing
+                    + (f". {reason}" if reason else "")
+                )
+            previous.update(
+                status="attention", reason=reason or "The analysis could not be rebuilt."
+            )
+            return []
+        incoming = {doc["path"]: doc for doc in documents}
+
+        def identity(run, output, doc):
+            source = doc["source"]
+            return (
+                run.get("reader"),
+                run["tool"],
+                output.get("family"),
+                source.get("reader_table") or Path(output["csv"]).name,
+                source.get("sha256"),
+                tuple(source["headers"]),
+                source["rows"],
+            )
+
+        retained = {}
+        for run in previous.get("runs", []):
+            for output in run.get("outputs", []):
+                if doc := live.get(output.get("analysis")):
+                    retained.setdefault(identity(run, output, doc), []).append(output)
+        reused = set()
+        for run in entry.get("runs", []):
+            for index, output in enumerate(run.get("outputs", [])):
+                if not (doc := incoming.get(output.get("analysis"))):
+                    continue
+                matches = retained.get(identity(run, output, doc), [])
+                if len(matches) == 1 and matches[0]["analysis"] not in reused:
+                    old = matches[0]
+                    run["outputs"][index] = old
+                    reused.add(old["analysis"])
+                    del incoming[doc["path"]]
+                    Path(doc["path"]).unlink(missing_ok=True)
+        for run in previous.get("runs", []):
+            # A selected additional reader or a failed repair can leave a
+            # surviving analysis without a counterpart in this automatic read.
+            remaining = [
+                output
+                for output in run.get("outputs", [])
+                if output.get("analysis") in live and output["analysis"] not in reused
+            ]
+            if remaining:
+                entry.setdefault("runs", []).append(dict(run, outputs=remaining))
+        previous.clear()
+        previous.update(entry)
+        return list(incoming.values())
+
     def _merge(self, entry, documents):
         """Append one file's analyses, in file order, and publish them."""
         self.report["progress"] = self.progress_state.snapshot()
+        previous = getattr(self, "_repair_entries", {}).get(entry["path"])
+        if previous is not None:
+            documents = self._merge_repair(previous, entry, documents)
         start = len(self.report["documents"])
         self.report["documents"].extend(documents)
         self.publish_results(start, entry)
@@ -2638,10 +2879,19 @@ class Collection:
                 # that completed are published, in file order, before the stop is reported.
                 for index in range(merged, len(futures)):
                     future = futures[index]
-                    if future.done() and not future.cancelled() and future.exception() is None:
-                        entry = pending[index][1]
-                        entry.update(work[index][1])
-                        self._merge(entry, future.result())
+                    if future.cancelled():
+                        continue
+                    source, parsed = work[index]
+                    entry = pending[index][1]
+                    try:
+                        documents = self._future_documents(future, source, parsed)
+                    except OperationCancelled:
+                        # Keep the source identity even when the worker stopped before
+                        # indexing. Replay must compare against the original acquisition.
+                        entry.update(parsed, status="cancelled")
+                        continue
+                    entry.update(parsed)
+                    self._merge(entry, documents)
                 raise
 
     def _future_documents(self, future, source, entry):
@@ -2758,21 +3008,7 @@ class Collection:
                                 dict(path=path, status="pending", tools=[], **fingerprint)
                             )
                 self._inventory_previous = {}
-            # The index is part of the operation, so it is written before the line
-            # that closes the record: the last event of a journal is its own ending.
-            self.record_index()
-            self.event(
-                "operation.finished",
-                status=self.report["status"],
-                files=len(self.report["files"]),
-                analyses=len(self.report["documents"]),
-                journal_error=self.journal.error or None,
-            )
-            self.save()
-            pool = getattr(self, "_parse_pool", None)
-            if pool is not None:
-                pool.close()
-                self._parse_pool = None
+            self._finish_import()
         return self.report
 
     def resumable(self):
@@ -2833,12 +3069,8 @@ class Collection:
             )
             self.save()
             return self.report
-        if self.report.get("raw_documents"):
-            # A merged layout is derived: rebuild it from the analyses it merged,
-            # because one of the merged tables may be the file that is gone.
-            self.report["documents"] = list(self.report["raw_documents"])
-            self.report.pop("raw_documents", None)
-        pending, lost = [], set()
+        self._repair_entries = {}
+        pending = []
         missing = 0
         for index, entry in enumerate(self.report["files"]):
             status = entry.get("status")
@@ -2853,15 +3085,13 @@ class Collection:
                     entry.update(status="error", error=reason, reason=reason)
                     self.event("file.done", path=entry["path"], status="error", reason=reason)
                     continue
-                lost.update(
-                    output["analysis"]
-                    for run in entry.pop("runs", [])
-                    for output in run.get("outputs", [])
-                    if output.get("analysis")
-                )
-                entry["status"] = "pending"
-                entry.pop("error", None)
-                pending.append((Path(entry["path"]), entry))
+                # Keep the durable runs until the replacement finishes. A
+                # stopped repair must still know which sibling grids survived.
+                self._repair_entries[entry["path"]] = entry
+                attempt = dict(entry, status="pending", runs=[])
+                attempt.pop("error", None)
+                attempt.pop("reason", None)
+                pending.append((Path(entry["path"]), attempt))
                 missing += 1
         # Seed de-duplication from durable outputs. A file being reread must not
         # be mistaken for a duplicate of its own earlier result. The key is
@@ -2871,7 +3101,18 @@ class Collection:
             for entry in self.report["files"]
             if entry.get("sha256") and _successful_read(entry)
         }
-        self._drop_missing_documents(lost)
+        raw = self.report.get("raw_documents")
+        keep_layout = (
+            raw
+            and not pending
+            and not rejected
+            and self.report["documents"]
+            and all(Path(doc["path"]).is_file() for doc in self.report["documents"])
+            and all(Path(doc["path"]).is_file() for doc in raw)
+        )
+        if raw and not keep_layout:
+            self.report["documents"] = self.report.pop("raw_documents")
+        self._drop_missing_documents()
         self.progress_state.reset()
         self.progress_state.inventory([self._weight(entry) for _source, entry in pending])
         self.save()
@@ -2879,17 +3120,19 @@ class Collection:
             self._run_entries(pending)
             from fireblade.core.collection_organization import organize
 
-            positions = {
-                output["analysis"]: index
-                for index, entry in enumerate(self.report["files"])
-                for run in entry.get("runs", [])
-                for output in run.get("outputs", [])
-                if output.get("analysis")
-            }
-            self.report["documents"].sort(
-                key=lambda document: positions.get(document["path"], len(self.report["files"]))
-            )
-            organize(self)
+            if not keep_layout:
+                outputs = (
+                    output["analysis"]
+                    for entry in self.report["files"]
+                    for run in entry.get("runs", [])
+                    for output in run.get("outputs", [])
+                    if output.get("analysis")
+                )
+                positions = {path: index for index, path in enumerate(outputs)}
+                self.report["documents"].sort(
+                    key=lambda document: positions.get(document["path"], len(positions))
+                )
+                organize(self)
             self.verify_documents()
             if before_complete is not None:
                 before_complete()
@@ -2900,34 +3143,18 @@ class Collection:
             self.report["status"] = "error"
             raise
         finally:
-            self.record_index()
-            self.event(
-                "operation.finished",
-                status=self.report["status"],
-                resumed=True,
-                reread=len(pending),
-                lost_analyses=missing,
-                files=len(self.report["files"]),
-                analyses=len(self.report["documents"]),
-                journal_error=self.journal.error or None,
-            )
             self.progress_state.done_all()
             self.report["progress"] = self.progress_state.snapshot()
-            self.save()
-            pool = getattr(self, "_parse_pool", None)
-            if pool is not None:
-                pool.close()
-                self._parse_pool = None
+            self._repair_entries.clear()
+            self._finish_import(resumed=True, reread=len(pending), lost_analyses=missing)
         return self.report
 
-    def _drop_missing_documents(self, replaced):
+    def _drop_missing_documents(self):
         """A document whose database is gone must not be offered to the workspace."""
         kept = []
         for document in self.report["documents"]:
             path = document.get("path")
-            if path in replaced:
-                self.event("analysis.replaced", path=path)
-            elif path and Path(path).is_file():
+            if path and Path(path).is_file():
                 kept.append(document)
             else:
                 self.event("analysis.missing", path=path)

@@ -1,0 +1,29 @@
+{
+  "source_sha256": "a886cb869247bb0e9c9b6428198d77e9602b029e2a3773a23460c1b1240489c4",
+  "bytes": 1318,
+  "rotations": [
+    90,
+    0,
+    270
+  ],
+  "raw_oracle": "pdftotext -raw -enc UTF-8",
+  "raw_oracle_scope": "page word sequences; Poppler emits line breaks between rotated words",
+  "page_words": [
+    [
+      "first",
+      "page"
+    ],
+    [],
+    [
+      "2024-12-01",
+      "09:10",
+      "Étape"
+    ]
+  ],
+  "kind": "pdf",
+  "status": "ok",
+  "pages": 3,
+  "pages_read": 3,
+  "text_pages": 2,
+  "warnings": []
+}

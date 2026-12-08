@@ -11,7 +11,7 @@ from itertools import islice
 from pathlib import Path
 
 from fireblade.core.disk import image_segments, open_device
-from fireblade.core.timestamps import stat_time
+from fireblade.core.timestamps import stat_time, time_from_ns
 
 BITLOCKER_LOCKED = "This BitLocker volume requires its 48-digit recovery key."
 BITLOCKER_REJECTED = "The recovery key did not unlock this BitLocker volume."
@@ -49,19 +49,86 @@ def recovery_password(value):
 @dataclass
 class DiskView:
     disks: list
-    filesystems: list
+    by_partition: dict
     bitlocker: set
+    incomplete: dict
+
+    @property
+    def filesystems(self):
+        """Ordered filesystem sequence, including locked slots, for existing callers."""
+        return list(self.by_partition.values())
 
     def partitions(self):
         result = []
-        for index, fs in enumerate(self.filesystems, 1):
-            item = {"index": index, "type": fs.__type__ if fs is not None else "BitLocker"}
+        for index, fs in self.by_partition.items():
+            kind = (
+                fs.__type__
+                if fs is not None
+                else "BitLocker"
+                if index in self.bitlocker
+                else "Unavailable"
+            )
+            item = {"index": index, "type": kind}
+            if index in self.incomplete:
+                item["incomplete"] = True
             if index in self.bitlocker:
                 item["bitlocker"] = True
                 if fs is None:
                     item["locked"] = True
             result.append(item)
         return result
+
+
+def _prepare_gpt_disk(disk):
+    """Use the GPT header's logical sector geometry and inclusive LBA extents."""
+    from dissect.target.volume import VolumeSystem
+    from dissect.target.volumes.disk import DissectVolumeSystem
+    from dissect.volume.disk import Disk
+
+    disk.seek(0)
+    mbr = disk.read(512)
+    if mbr[510:512] != b"\x55\xaa" or 0xEE not in mbr[450:512:16]:
+        return
+    for sector_size in (512, 4096):
+        disk.seek(sector_size)
+        if disk.read(8) == b"EFI PART":
+            break
+    else:
+        return
+
+    class GptVolumeSystem(DissectVolumeSystem):
+        def __init__(self, stream):
+            stream.seek(0)
+            self._disk = Disk(stream, sector_size=sector_size)
+            for part in self._disk.partitions:
+                entry = part.raw
+                if hasattr(entry, "last_lba"):
+                    # Dissect Volume 3.18 excludes the final LBA.
+                    part.size = (entry.last_lba - entry.first_lba + 1) * sector_size
+            VolumeSystem.__init__(self, stream, serial=self._disk.serial)
+
+    disk.vs = GptVolumeSystem(disk)
+
+
+def _number_mbr_volumes(disk):
+    """MBR slots 1–4 are primary; extended-chain logical volumes start at 5."""
+    from dissect.volume.disk.schemes import MBR
+
+    scheme = getattr(getattr(disk.vs, "_disk", None), "scheme", None)
+    if not isinstance(scheme, MBR):
+        return
+    primary = {
+        entry.sector_ofs * scheme.sector_size: index
+        for index, entry in enumerate(scheme.mbr.part, 1)
+        if entry.type
+    }
+    logical = 5
+    for volume in disk.vs.volumes:
+        if volume.offset in primary:
+            volume.number = primary[volume.offset]
+        else:
+            volume.number = logical
+            logical += 1
 
 
 def _resolve_filesystems(target, recovery_key, resources, empty_error):
@@ -74,11 +141,24 @@ def _resolve_filesystems(target, recovery_key, resources, empty_error):
     from dissect.fve.exception import Error as FveError
     from dissect.target import filesystem
 
+    for disk in target.disks:
+        _prepare_gpt_disk(disk)
+        disk.seek(0)
     target.disks.apply()
+    for disk in target.disks:
+        _number_mbr_volumes(disk)
     original_volumes = list(target.volumes)
     encrypted = []
     regular = []
+    short_volumes = {}
     for volume in original_volumes:
+        available = max(0, volume.disk.size - volume.offset)
+        if volume.size > available:
+            short_volumes[id(volume)] = (
+                "Incomplete disk image: partition extends beyond the available bytes."
+            )
+            if available < 512:
+                continue
         if volume.size >= 512 and bde.is_bde_volume(volume):
             encrypted.append(volume)
         else:
@@ -108,26 +188,47 @@ def _resolve_filesystems(target, recovery_key, resources, empty_error):
     # Keep the original partition order. Appending all encrypted volumes
     # after clear ones mislabels an earlier BitLocker partition as the later
     # clear filesystem in both collection provenance and explorer selection.
-    slots = []
+    slots = {}
+    # Only actual partition tables reserve numbers. Dissect also creates a
+    # synthetic whole-disk volume for a standalone LVM physical volume.
+    next_index = max((vol.number or 0 for vol in original_volumes if vol.vs), default=0) + 1
     bitlocker = set()
+    incomplete = {}
     seen = set()
     for volume in original_volumes:
+        index = volume.number
+        if not index or index in slots:
+            index = next_index
+            next_index += 1
+        if id(volume) in short_volumes:
+            incomplete[index] = short_volumes[id(volume)]
+            slots[index] = None
         if id(volume) in resolved:
-            bitlocker.add(len(slots) + 1)
-            slots.append(resolved[id(volume)])
+            bitlocker.add(index)
+            slots[index] = resolved[id(volume)]
             continue
         fs = getattr(volume, "fs", None)
         if fs is not None and id(fs) not in seen:
-            slots.append(fs)
+            if fs.__type__ == "fat" and fs.fatfs.total_sectors * fs.fatfs.sector_size > volume.size:
+                reason = "Incomplete disk image: FAT volume exceeds the available bytes."
+                if volume.vs is None:
+                    raise ValueError(reason)
+                incomplete[index] = reason
+            slots[index] = fs
             seen.add(id(fs))
     # Dissect may also have found logical volumes or nested filesystems that
     # do not have a filesystem directly attached to the original volume.
-    slots.extend(fs for fs in target.filesystems if id(fs) not in seen)
+    next_index = max(next_index, max(slots, default=0) + 1)
+    for fs in target.filesystems:
+        if id(fs) not in seen:
+            slots[next_index] = fs
+            next_index += 1
+            seen.add(id(fs))
     if encrypted and recovery_key and not unlocked:
         raise ValueError(BITLOCKER_REJECTED)
-    if not any(fs is not None for fs in slots):
+    if not any(fs is not None for fs in slots.values()):
         raise ValueError(BITLOCKER_LOCKED if encrypted else empty_error)
-    return DiskView(list(target.disks), slots, bitlocker)
+    return DiskView(list(target.disks), slots, bitlocker, incomplete)
 
 
 @contextmanager
@@ -208,6 +309,11 @@ def _numbered_split_disk(handles):
     from dissect.target.containers.split import SplitContainer
 
     class NumberedSplitContainer(SplitContainer):
+        def read(self, length=-1):
+            if length < 0:
+                length = self.size - self.tell()
+            return super().read(length)
+
         def _read_partial(self, length):
             # Dissect Target 3.25.1 advances to the next segment one byte
             # before its start. Resolve the actual logical offset instead.
@@ -269,13 +375,50 @@ def open_image(
         yield _resolve_filesystems(target, recovery_key, resources, empty_error)
 
 
+def image_root(fs):
+    if fs.__type__ != "exfat":
+        return fs.path("/")
+
+    from dissect.target.filesystems.exfat import ExfatFilesystemEntry
+    from dissect.target.helpers.fsutil import TargetPath
+    from dissect.util.stream import RangeStream
+
+    class ExfatFile(ExfatFilesystemEntry):
+        def open(self):
+            valid = self.entry[0].stream.valid_data_length
+
+            class LogicalStream(RangeStream):
+                def _read(self, offset, length):
+                    # exFAT §7.6.5: unwritten reservations read as zeroes.
+                    length = min(length, self.size - offset)
+                    initialized = max(0, min(length, valid - offset))
+                    data = super()._read(offset, initialized) if initialized else b""
+                    if len(data) != initialized:
+                        raise EOFError("Incomplete initialized exFAT file data.")
+                    return data + bytes(length - initialized)
+
+            return LogicalStream(super().open(), 0, self.size)
+
+    class ExfatPath(TargetPath):
+        def get(self):
+            entry = super().get()
+            if type(entry) is ExfatFilesystemEntry and entry.is_file():
+                if entry.entry[0].stream.valid_data_length < entry.size:
+                    self._entry = ExfatFile(fs, entry.path, entry.entry)
+            return self._entry
+
+    return ExfatPath(fs, "/")
+
+
 def image_entry(target, partition, path):
-    if not 1 <= partition <= len(target.filesystems):
+    if partition not in target.by_partition:
         raise ValueError("Unknown file system.")
-    fs = target.filesystems[partition - 1]
+    fs = target.by_partition[partition]
     if fs is None:
-        raise ValueError(BITLOCKER_LOCKED)
-    node = fs.path("/")
+        raise ValueError(
+            BITLOCKER_LOCKED if partition in target.bitlocker else target.incomplete[partition]
+        )
+    node = image_root(fs)
     if path == "/":
         return node
     if not path.startswith("/") or "\\" in path or "\x00" in path:
@@ -313,6 +456,45 @@ def ntfs_artifact_stream(node):
 def disk_entry_times(node, info):
     """Keep the media timestamp precision, not the adapter's rounded float."""
     fs = getattr(node, "_fs", None)
+    if getattr(fs, "__type__", None) == "ext":
+        # Linux ext inodes use a signed 32-bit seconds field, plus two epoch
+        # bits and nanoseconds when the inode actually contains the extra field.
+        inode = node.get().entry.inode
+        extra_bytes = min(fs.extfs.sb.s_inode_size - 128, inode.i_extra_isize)
+
+        def inode_clock(low, extra):
+            seconds = low - (1 << 32) if low & (1 << 31) else low
+            seconds += (extra & 3) << 32
+            return time_from_ns(seconds * 1_000_000_000 + (extra >> 2))
+
+        return {
+            "modified": inode_clock(inode.i_mtime, inode.i_mtime_extra if extra_bytes >= 12 else 0),
+            "created": (
+                inode_clock(inode.i_crtime, inode.i_crtime_extra if extra_bytes >= 24 else 0)
+                if extra_bytes >= 20
+                else None
+            ),
+        }
+    if getattr(fs, "__type__", None) == "fat":
+        from dissect.util.ts import dostimestamp
+
+        # FAT stores local clocks without an offset. Zero dates indicate absent
+        # fields, while a zero time on a recorded date means midnight.
+        entry = getattr(node.get().entry, "dirent", None)
+        return {
+            "created": (
+                dostimestamp(
+                    entry.DIR_CrtDate << 16 | entry.DIR_CrtTime, entry.DIR_CrtTimeTenth
+                ).isoformat()
+                if entry and entry.DIR_CrtDate
+                else None
+            ),
+            "modified": (
+                dostimestamp(entry.DIR_WrtDate << 16 | entry.DIR_WrtTime).isoformat()
+                if entry and entry.DIR_WrtDate
+                else None
+            ),
+        }
     if getattr(fs, "__type__", None) == "exfat":
         # The Dissect exFAT stat adapter exposes creation as ctime and converts
         # its centisecond-resolution clocks through floating-point seconds.

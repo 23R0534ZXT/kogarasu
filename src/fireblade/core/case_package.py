@@ -88,6 +88,68 @@ def _collection_inputs(report):
         yield from (entry.get("companions") or {}).items()
 
 
+def _pending_external_inputs(collections, case_folder):
+    """Keep the recorded selection available to an offline Host resume."""
+    roots = {}
+    for collection in collections:
+        folder = Path(collection["path"])
+        receipt = folder / "collection.json"
+        if not receipt.is_file():
+            continue
+        if receipt.stat().st_size > MAX_MANIFEST:
+            raise ValueError("Collection metadata exceeds its memory budget")
+        report = json.loads(receipt.read_text(encoding="utf-8"))
+        if report.get("format") != "fireblade-collection" or report.get("disk"):
+            continue
+        if not report.get("host_publication") and (
+            not isinstance(report.get("host_import"), dict)
+            or (folder / ".host-published.json").is_file()
+        ):
+            continue
+        selected = {Path(value) for value in report.get("sources") or ()}
+        directories = {path for path in selected if path.is_dir()}
+        inputs = [
+            (path, None, path if path in directories else path.parent) for path in sorted(selected)
+        ]
+        for entry in report.get("files", []):
+            if entry.get("generated") or entry.get("container"):
+                continue
+            path = Path(entry["path"])
+            root = (
+                path.parent
+                if path in selected
+                else next((parent for parent in path.parents if parent in selected), None)
+            )
+            if root is None:
+                continue
+            inputs.append((path, entry.get("sha256"), root))
+            inputs.extend(
+                (Path(value), digest, root)
+                for value, digest in (entry.get("companions") or {}).items()
+                if Path(value).parent == path.parent
+            )
+        for path, digest, root in inputs:
+            if _upload_member(path, case_folder) is not None:
+                continue  # Case uploads retain their existing portable locations.
+            if (
+                not path.is_absolute()
+                or path.resolve() != path
+                or (path in directories and not report.get("inventory_complete"))
+            ):
+                # An incomplete directory inventory still needs the original
+                # directory. Copying its known subset cannot complete it.
+                yield path, digest, None
+                continue
+            base = roots.setdefault(root, f"sources/pending-{len(roots):04}")
+            try:
+                member = safe_member(
+                    (PurePosixPath(base) / path.relative_to(root).as_posix()).as_posix()
+                )
+            except ValueError:
+                member = None
+            yield path, digest, member
+
+
 def relocate(value, mapping, key=None):
     """Only rewrite known filesystem references, never imported evidence rows."""
     if key in ("view", "headers", "filters", "notes"):
@@ -390,7 +452,7 @@ def export_package(
     if target.is_relative_to(hunt_root.resolve()):
         raise ValueError("Enregistrez l’archive hors du dossier des chasses IOC")
     mapping, files, missing = {}, [], []
-    upload_directories, upload_parents, upload_hashes = {}, set(), {}
+    source_directories, source_parents, collection_hashes = {}, set(), {}
     companion_hashes = {}
     temporary = None
     total_bytes = 0
@@ -430,6 +492,28 @@ def export_package(
         with zipfile.ZipFile(
             temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True
         ) as archive:
+            if include_sources:
+                # Pack these first so open grids and their pending siblings
+                # share the same source directory after the transfer.
+                for path, expected, member in _pending_external_inputs(
+                    data["collections"], case_folder
+                ):
+                    if member is not None and path.is_dir():
+                        source_directories[path] = member
+                    elif member is not None and path.is_file():
+                        if str(path) not in mapping:
+                            add(archive, path, member, expected)
+                        source_parents.update(
+                            zip(
+                                path.parents,
+                                PurePosixPath(mapping[str(path)]).parents,
+                                strict=False,
+                            )
+                        )
+                        if expected and collection_hashes.setdefault(path, expected) != expected:
+                            raise ValueError("Conflicting fingerprints for a collection source")
+                    else:
+                        missing.append(str(path))
             packed = []
             for number, document in enumerate(documents):
                 check_cancelled()
@@ -598,15 +682,21 @@ def export_package(
                         if member is None:
                             continue
                         if path.is_dir():
-                            upload_directories[path] = member
+                            source_directories[path] = member
                             continue
                         if not path.is_file():
                             missing.append(value)
                             continue
                         if str(path) not in mapping:
                             add(archive, path, member, expected)
-                        upload_parents.update(path.parents)
-                        if expected and upload_hashes.setdefault(path, expected) != expected:
+                        source_parents.update(
+                            zip(
+                                path.parents,
+                                PurePosixPath(mapping[str(path)]).parents,
+                                strict=False,
+                            )
+                        )
+                        if expected and collection_hashes.setdefault(path, expected) != expected:
                             raise ValueError("Conflicting fingerprints for a registered upload")
                 for directory, dirs, names in os.walk(folder, followlinks=False):
                     check_cancelled()
@@ -704,6 +794,8 @@ def export_package(
                 for extra in folder.rglob("*"):
                     check_cancelled()
                     relative = extra.relative_to(folder)
+                    if relative.parts[0] == ".upload-staging":
+                        continue  # Incomplete transport work, not acquired evidence.
                     upload = _upload_evidence(relative)
                     if relative.parts[0] == ".export-templates" or (
                         upload and not include_unregistered_evidence
@@ -747,12 +839,14 @@ def export_package(
                     raise ValueError("Source locale non incluse dans l’archive : " + str(source))
                 if expected and by_member[member]["sha256"] != expected:
                     raise ValueError("Empreinte source locale différente : " + str(source))
-            for path, member in upload_directories.items():
-                if path in upload_parents:
+            for path, member in source_directories.items():
+                if (path, PurePosixPath(member)) in source_parents:
                     mapping[str(path)] = member
-            for path, expected in upload_hashes.items():
+            for path, expected in collection_hashes.items():
                 if by_member[mapping[str(path)]]["sha256"] != expected:
-                    raise ValueError("Registered upload fingerprint changed: " + str(path))
+                    raise ValueError(
+                        "Registered collection source fingerprint changed: " + str(path)
+                    )
             for path, expected in companion_hashes.items():
                 member = mapping.get(path)
                 if member in by_member and by_member[member]["sha256"] != expected:
@@ -860,6 +954,22 @@ def verify_package(source, staging=None, max_bytes=None):
     return manifest
 
 
+def _rebind_analysis(path, mapping, expected_source=None):
+    connection = connect_analysis(path)
+    try:
+        info = json.loads(
+            connection.execute("SELECT value FROM metadata WHERE key='source'").fetchone()[0]
+        )
+        if expected_source is not None and info != expected_source:
+            raise ValueError("Métadonnées d’analyse incohérentes")
+        connection.execute(
+            "UPDATE metadata SET value=? WHERE key='source'", [json.dumps(relocate(info, mapping))]
+        )
+        return info
+    finally:
+        connection.close()
+
+
 def import_package(library, source, *, max_bytes=None):
     """Verify every byte before publishing a new case; never overwrite a case."""
     source = Path(source)
@@ -912,20 +1022,7 @@ def import_package(library, source, *, max_bytes=None):
                 relative = path.relative_to(destination)
                 if _upload_evidence(relative) or relative.parts[0] in ("sources", "working"):
                     continue
-                connection = connect_analysis(path)
-                try:
-                    info = json.loads(
-                        connection.execute(
-                            "SELECT value FROM metadata WHERE key='source'"
-                        ).fetchone()[0]
-                    )
-                    original_infos[str(path)] = copy.deepcopy(info)
-                    info = relocate(info, mapping)
-                    connection.execute(
-                        "UPDATE metadata SET value=? WHERE key='source'", [json.dumps(info)]
-                    )
-                finally:
-                    connection.close()
+                original_infos[str(path)] = _rebind_analysis(path, mapping)
             from fireblade.core.ioc_results import HuntStore
 
             for path in (destination / "IOC-hunts").glob("*/results.sqlite"):
@@ -935,6 +1032,10 @@ def import_package(library, source, *, max_bytes=None):
                 finally:
                     store.close()
             # Workspaces are JSON references; original event values stay untouched.
+            collection_receipts = {
+                destination / safe_member(entry["path"]) / "collection.json"
+                for entry in manifest["collections"]
+            }
             for path in (
                 (destination / "collections").rglob("*")
                 if (destination / "collections").exists()
@@ -951,6 +1052,24 @@ def import_package(library, source, *, max_bytes=None):
                     original_report = json.loads(path.read_text(encoding="utf-8"))
                     rebound = relocate(original_report, mapping)
                     if path.name == "collection.json":
+                        # Unpublished worksheet grids travel in their collection under
+                        # their original .duckdb name, before becoming open case tabs.
+                        if (
+                            path in collection_receipts
+                            and original_report.get("kind") == "worksheet"
+                        ):
+                            for document in original_report["documents"]:
+                                member = manifest["relocation"].get(document["path"])
+                                if member not in members or not member.endswith(".duckdb"):
+                                    continue
+                                grid = destination / member
+                                if (
+                                    grid.parent == path.parent / "analyses"
+                                    and document.get("verification", {}).get("status") == "ok"
+                                ):
+                                    original_infos[str(grid)] = _rebind_analysis(
+                                        grid, mapping, document["source"]
+                                    )
                         aliases = {
                             old: mapping.get(new, new)
                             for old, new in original_report.get("portable_relocation", {}).items()

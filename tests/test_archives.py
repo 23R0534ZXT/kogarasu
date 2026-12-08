@@ -1,11 +1,13 @@
 """Archives in a folder: opened, nested ones too, and never at the evidence's expense."""
 
 import gzip
+import hashlib
 import io
 import json
 import stat
 import struct
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -268,16 +270,45 @@ def test_grouping_uploaded_archives_keeps_duplicate_compound_filenames(tmp_path)
     evidence = library.library.folder(identifier) / "evidence"
     name = "catscale_TRAINING-20260729-1644.tar.gz"
     sources = []
-    for index in range(2):
+    markers = ["separate-acquisition-north", "separate-acquisition-south"]
+    for index, marker in enumerate(markers):
         source = evidence / f"capture-{index}" / name
         source.parent.mkdir(parents=True)
-        source.write_bytes(gzip.compress(_tar({"data.csv": f"Count\n{index}\n".encode()})))
-        sources.append(source)
-    try:
-        staged = library._stage(identifier, sources)
-        assert sorted(p.read_bytes() for p in staged.rglob(name)) == sorted(
-            p.read_bytes() for p in sources
+        source.write_bytes(
+            gzip.compress(_tar({"auth.log": f"Nov 1 10:00:01 srv app[1]: {marker}\n".encode()}))
         )
+        sources.append(source)
+    fingerprints = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources}
+    try:
+        # The background selection used to copy into a new staging tree. It
+        # now groups the original paths, preserving names and companions.
+        job = library.start_import_job(identifier, sources)["job"]
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            state = library.import_job(job)
+            if state["finished"]:
+                break
+            time.sleep(0.025)
+        assert state["status"] == "complete", state
+        [receipt] = library.imports(identifier, reader_details=True)["collections"]
+        assert {
+            item["path"]: item["sha256"]
+            for item in receipt["files"]
+            if item["path"] in fingerprints
+        } == fingerprints
+        analyses = library.case(identifier)["analyses"]
+        assert len(analyses) == 2
+        values = [
+            str(value)
+            for analysis in analyses
+            for row in library.rows(identifier, analysis["index"], groups=[], limit=20)["rows"]
+            for value in row
+        ]
+        assert all(any(marker in value for value in values) for marker in markers)
+        assert {
+            str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources
+        } == fingerprints
+        assert sorted(evidence.iterdir()) == [path.parent for path in sources]
     finally:
         library.close()
 

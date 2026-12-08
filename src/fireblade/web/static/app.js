@@ -175,13 +175,17 @@ async function startDiskAnalysis() {
     }
     addAnalysedDisk(caseId, outcome.result?.image);
     await openCase(caseId);
-    if (outcome.status === "complete") {
+    if (["complete", "complete_with_warnings"].includes(outcome.status)) {
       const disk = (outcome.result && outcome.result.disk) || {};
       const errors = disk.errors || [];
       for (const error of errors) rememberMessage(error, true);
+      const warning = outcome.status === "complete_with_warnings";
+      const notice = [warning && outcome.message, outcome.result?.notice, outcome.result?.image_warning]
+        .filter(Boolean).join(" ");
       say(`Disk analysed: ${disk.visited ?? 0} path(s) visited, ${disk.extracted ?? 0} artifact(s), `
         + `${(outcome.result && outcome.result.analyses_added) || 0} analysis(es) added`
-        + (errors.length ? `, ${errors.length} error(s) — see Messages` : ""), errors.length > 0);
+        + (errors.length ? `, ${errors.length} error(s) — see Messages` : "")
+        + (notice ? ` — ${notice}` : ""), warning || errors.length > 0);
     } else {
       say(outcome.message || outcome.error || outcome.status, true);
     }
@@ -1111,6 +1115,9 @@ async function fillCsvOptions() {
   if (delimiter.dataset.ready) return;
   let payload = {};
   try { payload = await api("/api/settings"); } catch (_) { payload = {}; }
+  // Another dialog may have initialized these shared controls while this
+  // request was in flight. Its selected decoding now belongs to its preview.
+  if (delimiter.dataset.ready) return;
   const delimiters = payload.csv_delimiters || [",", "\t", ";", "|"];
   delimiter.innerHTML = ['<option value="">automatic</option>'].concat(delimiters.map((code) =>
     `<option value="${escapeHtml(code)}">${escapeHtml(DELIMITER_NAMES[code] || code)}</option>`)).join("");
@@ -1365,18 +1372,39 @@ function renderFolderCapacity() {
   });
 }
 
+function newUploadBatch() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return "upload-" + Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function memberUploadBody(file, batch) {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("relative", file.webkitRelativePath || file.name);
+  body.append("batch", batch);
+  return body;
+}
+
+function companionOwner(path) {
+  return path.replace(/(?:-(?:wal|shm|journal)|\.log[12])$/i, "");
+}
+
 /* A collection is a tree. Allocate its upload batch first, then send files in a
    small bounded pool, retaining each relative path and previewing only when
    every transfer has succeeded. */
-async function importFolder(files) {
+async function importFolder(files, retry = null) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   const identifier = state.openCase.id;
   $("import-modal").classList.add("show");
   if (previewState.reading) return;
-  previewState.items = [];
+  if (!retry) previewState.items = [];
   const note = $("preview-note");
   note.classList.remove("err");
   const items = previewState.items;
+  const slot = retry ? items.findIndex(item => item.folderTransfer === retry) : 0;
+  if (slot < 0) return;
+  const transfer = retry || { files, root: "", batch: newUploadBatch(), sent: new Set() };
+  const pending = files.filter(file => !transfer.sent.has(file));
   const reading = previewReading(items);
   const current = () => currentPreview(identifier, items);
   const size = files.reduce((total, file) => total + file.size, 0);
@@ -1384,43 +1412,36 @@ async function importFolder(files) {
   await refreshImportSpace("import", { kind: "folder", size, files: files.length });
   if (!current()) return;
   if (!files.length) { finishPreviewReading(reading, identifier, items); return; }
-  let root = "";
-  let batch = "new";
   let next = 0;
-  let completed = 0;
   let failure = null;
   const controller = new AbortController();
   const send = async (file) => {
-    const body = new FormData();
-    body.append("file", file);
-    body.append("relative", file.webkitRelativePath || file.name);
-    body.append("batch", batch);
+    const body = memberUploadBody(file, transfer.batch);
     const response = await fetch(url(`/api/cases/${identifier}/upload-folder`), {
       method: "POST", body, signal: controller.signal,
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.detail || response.statusText);
     if (!payload.root || !payload.batch) throw new Error("Invalid folder upload response.");
-    if (batch === "new") {
-      root = payload.root;
-      batch = payload.batch;
-    } else if (root !== payload.root || batch !== payload.batch) {
+    if (transfer.batch !== payload.batch || (transfer.root && transfer.root !== payload.root))
       throw new Error("The folder upload changed unexpectedly.");
-    }
-    completed += 1;
-    if (current()) note.textContent = `Sending ${completed}/${files.length} — ${file.webkitRelativePath || file.name}`;
+    transfer.root = payload.root;
+    transfer.sent.add(file);
+    if (current()) note.textContent = `Sending ${transfer.sent.size}/${files.length} — ${file.webkitRelativePath || file.name}`;
     else controller.abort();
   };
-  // The first response supplies the batch ID used by every other request.
-  note.textContent = `Sending 0/${files.length} — ${files[0].name}`;
-  try {
-    await send(files[next++]);
-  } catch (error) {
-    failure = { name: files[0].name, error: error.message };
+  // Establish the upload before opening the remaining bounded transfers.
+  if (pending.length) {
+    note.textContent = `Sending ${transfer.sent.size}/${files.length} — ${pending[0].name}`;
+    try {
+      await send(pending[next++]);
+    } catch (error) {
+      failure = { name: pending[0].name, error: error.message };
+    }
   }
   const worker = async () => {
-    while (next < files.length && !failure && current()) {
-      const file = files[next++];
+    while (next < pending.length && !failure && current()) {
+      const file = pending[next++];
       try {
         await send(file);
       } catch (error) {
@@ -1430,11 +1451,11 @@ async function importFolder(files) {
     }
   };
   if (!failure && current()) {
-    await Promise.all(Array.from({ length: Math.min(4, files.length - next) }, worker));
+    await Promise.all(Array.from({ length: Math.min(4, pending.length - next) }, worker));
   }
   if (!current()) return;
   if (failure) {
-    items.splice(0, items.length, failure);
+    items.splice(slot, 1, { ...failure, folderTransfer: transfer });
     note.textContent = failure.error;
     note.classList.add("err");
     finishPreviewReading(reading, identifier, items);
@@ -1442,26 +1463,26 @@ async function importFolder(files) {
   }
   note.textContent = `${files.length} file(s) sent — reading the folder…`;
   try {
-    const payload = await apiPost(`/api/cases/${identifier}/preview`, { source: root, ...csvOptions() });
+    const payload = await apiPost(`/api/cases/${identifier}/preview`, { source: transfer.root, ...csvOptions() });
     if (!current()) return;
-    items.splice(0, items.length, { name: payload.name || root, payload });
+    items.splice(slot, 1, { name: payload.name || transfer.root, payload });
     showFolderPreviewSpace(payload);
     note.textContent = `${files.length} file(s) ready. Nothing has been read into the case yet.`;
   } catch (error) {
     if (!current()) return;
-    items.splice(0, items.length, { name: root, error: error.message });
+    items.splice(slot, 1, { name: transfer.root, error: error.message, folderTransfer: transfer });
     note.textContent = error.message;
     note.classList.add("err");
   }
   finishPreviewReading(reading, identifier, items);
 }
 
-function uploadFilePreview(identifier, body, onProgress) {
+function uploadFilePreview(identifier, body, onProgress, endpoint = "preview-upload") {
   // fetch does not expose upload progress. Keep the same multipart endpoint,
   // but report the actual bytes sent for large evidence archives.
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", url(`/api/cases/${identifier}/preview-upload`));
+    request.open("POST", url(`/api/cases/${identifier}/${endpoint}`));
     request.responseType = "json";
     request.upload.onprogress = onProgress;
     request.onload = () => {
@@ -1483,29 +1504,76 @@ async function previewFiles(files) {
   const reading = previewReading(items);
   if (!reading) return;
   const options = csvOptions();
-  let done = 0;
+  const multiple = files.length > 1;
+  const sharedBatch = multiple ? newUploadBatch() : null;
+  const names = new Map();
   for (const file of files) {
+    const key = (file.webkitRelativePath || file.name).toLowerCase();
+    names.set(key, (names.get(key) || 0) + 1);
+  }
+  for (const [name, count] of names) {
+    const owner = companionOwner(name);
+    if (owner !== name && names.has(owner) && (count > 1 || names.get(owner) > 1)) {
+      const error = "These repeated filenames cannot be matched to their companions. Choose each acquisition separately or choose its enclosing folder.";
+      items.push({name, error});
+      $("preview-note").textContent = error;
+      $("preview-note").classList.add("err");
+      finishPreviewReading(reading, identifier, items);
+      return;
+    }
+  }
+  const staged = [];
+  const failedBatches = new Set();
+  for (const [index, file] of files.entries()) {
     if (!currentPreview(identifier, items)) return;
-    done += 1;
-    $("preview-note").textContent = `Uploading ${file.name} (${done}/${files.length}) · ${storageSize(file.size)}…`;
-    const body = new FormData();
-    body.append("file", file);
-    if (options.delimiter) body.append("delimiter", options.delimiter);
-    if (options.encoding) body.append("encoding", options.encoding);
+    const key = (file.webkitRelativePath || file.name).toLowerCase();
+    const batch = names.get(key) > 1 ? newUploadBatch() : sharedBatch;
+    const body = batch ? memberUploadBody(file, batch) : new FormData();
+    if (!batch) {
+      body.append("file", file);
+      if (options.delimiter) body.append("delimiter", options.delimiter);
+      if (options.encoding) body.append("encoding", options.encoding);
+    }
+    const label = `Uploading ${file.name} (${index + 1}/${files.length})`;
+    $("preview-note").textContent = `${label} · ${storageSize(file.size)}…`;
+    const item = { name: file.name, uploaded: true };
     try {
       const payload = await uploadFilePreview(identifier, body, event => {
         if (!currentPreview(identifier, items) || !event.lengthComputable) return;
         const percent = Math.min(100, Math.floor(100 * event.loaded / Math.max(1, event.total)));
         $("preview-note").textContent = percent === 100
-          ? `Upload complete · inspecting ${file.name}…`
-          : `Uploading ${file.name} (${done}/${files.length}) · ${percent}% (${storageSize(event.loaded)} / ${storageSize(event.total)})`;
-      });
+          ? `Upload complete · checking ${file.name}…`
+          : `${label} · ${percent}% (${storageSize(event.loaded)} / ${storageSize(event.total)})`;
+      }, batch ? "upload-folder" : "preview-upload");
       if (!currentPreview(identifier, items)) return;
-      if (!payload.path) throw new Error("The server did not return a readable file preview.");
-      items.push({ name: file.name, payload, uploaded: true, sheet: payload.sheet || "" });
+      if (!payload.path || (batch && payload.batch !== batch))
+        throw new Error("The server did not return the selected upload.");
+      if (batch) staged.push({item, batch, path: payload.path});
+      else Object.assign(item, {payload, sheet: payload.sheet || ""});
     } catch (error) {
       if (!currentPreview(identifier, items)) return;
-      items.push({ name: file.name, error: error.message });
+      item.error = error.message;
+      if (batch) failedBatches.add(batch);
+    }
+    items.push(item);
+  }
+  // Companions must be in place before inspecting their primary. An incomplete
+  // group must never become importable against only the files that arrived.
+  for (const {item, batch, path} of staged) {
+    if (!currentPreview(identifier, items)) return;
+    if (failedBatches.has(batch)) {
+      item.error = "The selected files were not all transferred. Choose the selection again.";
+      continue;
+    }
+    $("preview-note").textContent = `Reading the preview for ${item.name}…`;
+    try {
+      const payload = await apiPost(`/api/cases/${identifier}/preview`, {source: path, ...options});
+      if (!currentPreview(identifier, items)) return;
+      if (!payload.path) throw new Error("The server did not return a readable file preview.");
+      Object.assign(item, {payload, sheet: payload.sheet || ""});
+    } catch (error) {
+      if (!currentPreview(identifier, items)) return;
+      item.error = error.message;
     }
   }
   const ready = items.filter(previewImportable).length;
@@ -1561,7 +1629,8 @@ function renderPreview() {
     if (item.error) {
       return `<div class="preview-card"><div class="preview-head"><b>${escapeHtml(item.name)}</b>
         <span class="preview-bad">not readable</span></div>
-        <div class="note">${escapeHtml(item.error)}</div></div>`;
+        <div class="note">${escapeHtml(item.error)}</div>
+        ${item.folderTransfer ? `<button type="button" class="btn" data-retry-folder="${index}" ${busy ? "disabled" : ""}>Retry folder upload</button>` : ""}</div>`;
     }
     const payload = item.payload || {};
     const size = payload.size === undefined ? "" : storageSize(payload.size);
@@ -1733,6 +1802,9 @@ async function stopImportJob() {
   const job = operation?.job;
   if (!job || operation.stopping || operation.stopRequested || operation.kind === "erasure") return;
   operation.stopping = true;
+  // Stop the remaining selection even if this particular server job has
+  // already committed by the time the cancellation reaches it.
+  if (operation.kind === "import") operation.stopAfterCurrent = true;
   $("import-progress-stop").disabled = true;
   $("import-progress-message").textContent = "Stopping at the next checkpoint…";
   try {
@@ -1816,7 +1888,9 @@ async function confirmImport() {
   // adjacent volumes, duplicate files and verified passwords are shared.
   // A chosen worksheet must not prevent the other sources from being merged.
   const collection = ready.filter(item => !previewWorkbook(item));
-  const together = collection.length > 1 && (layout !== "files" ||
+  const paths = new Set(collection.map(item => item.payload.path.toLowerCase()));
+  const hasCompanions = [...paths].some(path => companionOwner(path) !== path && paths.has(companionOwner(path)));
+  const together = collection.length > 1 && (layout !== "files" || hasCompanions ||
     collection.some(item => ["folder", "archive"].includes(item.payload.kind)));
   const batches = [];
   for (const item of ready) {
@@ -1828,7 +1902,7 @@ async function confirmImport() {
     const grouped = batch.length > 1;
     const source = grouped ? batch.map(entry => entry.payload.path) : item.payload.path;
     const name = grouped ? `${batch.length} sources` : item.name;
-    if (operation.stopRequested) { stopped = true; break; }
+    if (operation.stopAfterCurrent) { stopped = true; break; }
     const message = `Importing ${name}…`;
     if (foreground()) say(message);
     updateOperation(operation, {message});
@@ -6738,17 +6812,23 @@ function renderImports() {
 async function resumeCollection(name, button, activeJob) {
   const id = state.openCase?.id;
   if (!id || [...activeOperations.values()].some(op => op.caseId === id && op.kind === "import")) return;
+  const revision = caseOpenRevision;
   button.disabled = true;
   const operation = createOperation("import", "Importing", id);
   try {
     const job = activeJob || (await apiPost(`/api/cases/${id}/import-jobs/${name}/resume`, {})).job;
     const outcome = await followImportJob(job, operation);
     finishOperation(operation);
-    if (state.openCase?.id !== id || !operation.foreground) return;
-    if (outcome.result?.analyses) await openCase(id);
-    if (state.openCase?.id !== id) return;
-    showTab("imports");
-    say(outcome.error || outcome.message || outcome.status, outcome.status !== "complete");
+    const message = outcome.error || outcome.message || outcome.status;
+    const error = outcome.status !== "complete";
+    if (operation.foreground && state.openCase?.id === id && caseOpenRevision === revision) {
+      if (!outcome.result?.analyses || await openCase(id)) {
+        showTab("imports");
+        say(message, error);
+        return;
+      }
+    }
+    rememberMessage(`${operation.caseName}: ${message}`, error);
   } catch (error) {
     finishOperation(operation, error.message, true);
   } finally {
@@ -11237,6 +11317,11 @@ function wire() {
     } finally {
       select.disabled = false;
     }
+  });
+  $("preview-body").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-retry-folder]");
+    const transfer = button && previewState.items[Number(button.dataset.retryFolder)]?.folderTransfer;
+    if (transfer) importFolder(transfer.files, transfer);
   });
   $("folder-input").addEventListener("change", (event) => {
     const files = [...(event.target.files || [])];

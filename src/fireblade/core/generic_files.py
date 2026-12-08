@@ -83,7 +83,7 @@ def classify(path):
         suffix in JSON_SUFFIXES
     )
     encoding = textreader.bom_encoding(head) or (
-        textreader.utf16_without_bom(head) if textish else None
+        textreader.unicode_without_bom(head) if textish else None
     )
     if encoding:
         decoded = head.decode(encoding, errors="replace")
@@ -114,7 +114,11 @@ def _text(raw, encoding=None, *, partial=False):
     if encoding and encoding != "auto":
         decoder = codecs.getincrementaldecoder(encoding)(errors="strict")
         return decoder.decode(raw, final=not partial).removeprefix("\ufeff")
-    declared = textreader.bom_encoding(raw) or textreader.utf16_without_bom(raw)
+    declared = (
+        textreader.bom_encoding(raw)
+        or textreader.unicode_without_bom(raw)
+        or textreader.xml_encoding(raw)
+    )
     if declared:
         decoder = codecs.getincrementaldecoder(declared)(errors="strict")
         return decoder.decode(raw, final=not partial)
@@ -144,8 +148,20 @@ class _JSONNumber(str):
     """A JSON numeric token, kept exactly as written rather than rounded to float."""
 
 
-def _load_json(text):
-    return json.loads(text, parse_int=_JSONNumber, parse_float=_JSONNumber)
+def _json_decoder(warnings):
+    def object_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            warning = (
+                "Duplicate JSON object names: only the last value of each repeated name is shown."
+            )
+            if warning not in warnings:
+                warnings.append(warning)
+        return fields
+
+    return json.JSONDecoder(
+        parse_int=_JSONNumber, parse_float=_JSONNumber, object_pairs_hook=object_fields
+    )
 
 
 def _dump_json(value):
@@ -251,6 +267,19 @@ def inventory_row(path, *, check=lambda: None):
     return row
 
 
+@contextmanager
+def _new_csv(target):
+    """Keep exclusively created output only when every record and the close succeeded."""
+    path = Path(target)
+    outgoing = path.open("x", encoding="utf-8", newline="")
+    try:
+        with outgoing:
+            yield outgoing
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def write_inventory(
     paths,
     target,
@@ -266,7 +295,7 @@ def write_inventory(
     headers = INVENTORY_HEADER
     if any(entry.get("archive_modified_local") for entry in archive_entries.values()):
         headers = [*headers, "Archive modified (local)"]
-    with Path(target).open("x", encoding="utf-8", newline="") as outgoing:
+    with _new_csv(target) as outgoing:
         writer = csv.writer(outgoing)
         writer.writerow(headers)
         for path in paths:
@@ -295,7 +324,7 @@ def write_inventory(
 
 def _write_rows(target, header, rows):
     count = 0
-    with Path(target).open("x", encoding="utf-8", newline="") as outgoing:
+    with _new_csv(target) as outgoing:
         writer = csv.writer(outgoing)
         writer.writerow(header)
         for row in rows:
@@ -322,16 +351,40 @@ def _incomplete_wal(path):
     return (size - 32) % (24 + page_size) != 0
 
 
+def companion_paths(source, suffixes):
+    """Resolve adjacent companions, preserving distinct source names on case-sensitive media."""
+    name = source.name.casefold()
+    expected = {name + suffix.casefold(): suffix for suffix in suffixes}
+    owners, candidates = set(), []
+    for path in source.parent.iterdir():
+        folded = path.name.casefold()
+        if folded == name:
+            owners.add(path.name)
+        elif suffix := expected.get(folded):
+            candidates.append((path, suffix))
+
+    matched = {}
+    for path, suffix in candidates:
+        stem = path.name[: -len(suffix)]
+        if len(owners) > 1:
+            if stem not in owners:
+                raise ValueError(f"Ambiguous companion owner: {path.name}")
+            if stem != source.name:
+                continue
+        if suffix in matched:
+            raise ValueError(f"Ambiguous companion filenames: {matched[suffix].name}, {path.name}")
+        matched[suffix] = path
+    return list(matched.values())
+
+
 @contextmanager
 def _sqlite_connection(source, output, warnings):
     """Read committed WAL data on a private copy without modifying the evidence."""
-    name = source.name.casefold()
-    candidates = []
-    for path in source.parent.iterdir():
-        companion = path.name.casefold()
-        if companion == name + "-wal":
-            candidates.append(path)
-        elif companion == name + "-journal":
+    wal = None
+    for path in companion_paths(source, ("-wal", "-journal")):
+        if path.name.casefold().endswith("-wal"):
+            wal = path
+        else:
             try:
                 present = path.is_symlink() or not path.is_file() or bool(path.stat().st_size)
             except OSError:
@@ -341,15 +394,12 @@ def _sqlite_connection(source, output, warnings):
                     "SQLite rollback journal companion not replayed; "
                     "the main database contents require verification."
                 )
-    if len(candidates) > 1:
-        raise ValueError("Ambiguous SQLite WAL filenames")
-    wal = candidates[0] if candidates else source.with_name(source.name + "-wal")
     with ExitStack() as resources:
         working = source
         immutable = True
-        if candidates and (wal.is_symlink() or not wal.is_file()):
+        if wal and (wal.is_symlink() or not wal.is_file()):
             raise ValueError("SQLite WAL is not an accessible regular file; reader refused")
-        if wal.is_file() and wal.stat().st_size:
+        if wal and wal.stat().st_size:
             directory = resources.enter_context(
                 tempfile.TemporaryDirectory(prefix="sqlite-work-", dir=output)
             )
@@ -435,19 +485,23 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
                     outputs.append(dict(csv=str(target), rows=count, table=table))
     elif kind in ("mozlz4", "json"):
         text = _json_text(source, kind == "mozlz4", encoding)
+        decoder = _json_decoder(warnings)
         try:
-            documents = [_load_json(text)]
+            documents = [decoder.decode(text)]
         except ValueError:
             # splitlines() also splits U+2028, NEL and paragraph separators,
             # which are valid characters inside a JSON string. JSONL boundaries
             # are physical newline records, not Unicode presentation breaks.
             with io.StringIO(text, newline=None) as lines:
-                documents = [_load_json(line) for line in lines if line.strip()]
+                documents = [decoder.decode(line) for line in lines if line.strip()]
         records = (
             documents[0]
             if len(documents) == 1
             and isinstance(documents[0], list)
             and all(isinstance(i, dict) for i in documents[0])
+            # One physical JSONL line is one record, even when its value is
+            # an empty array. Keep accepting a pretty-printed JSON document.
+            and (source.suffix.casefold() != ".jsonl" or re.search(r"[\r\n]", text.strip()))
             else documents
         )
         flat = [
@@ -483,13 +537,14 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
             raw = stream.read(TEXT_BYTES + 1)
         if len(raw) > TEXT_BYTES:
             warnings.append(f"read the first {TEXT_BYTES} bytes of a larger file")
-        lines = _text(raw[:TEXT_BYTES], encoding, partial=len(raw) > TEXT_BYTES).splitlines()
+        text = _text(raw[:TEXT_BYTES], encoding, partial=len(raw) > TEXT_BYTES)
         target = output / "lines.csv"
-        count = _write_rows(
-            target,
-            ["Line", "Text"],
-            ((number, line) for number, line in enumerate(lines, 1)),
-        )
+        with io.StringIO(text, newline=None) as lines:
+            count = _write_rows(
+                target,
+                ["Line", "Text"],
+                ((number, line.removesuffix("\n")) for number, line in enumerate(lines, 1)),
+            )
         outputs.append(dict(csv=str(target), rows=count, table=name))
     else:
         target = output / "inventory.csv"

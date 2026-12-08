@@ -157,6 +157,18 @@ def split_kind(name):
     return None
 
 
+NESTED_VOLUME_REASON = "Nested archive volume requires its siblings. Extract the set into one folder and import it together."
+
+
+def volume_kind(path):
+    """Identify a selected on-disk volume, including the final part of a spanned ZIP."""
+    path = Path(path)
+    kind = split_kind(path.name)
+    if not kind and path.suffix.casefold() == ".zip" and volume_paths(path):
+        kind = "7zip"
+    return kind
+
+
 def volume_paths(path):
     """Return the primary and adjacent, regular companion volumes in order."""
     path = Path(path)
@@ -1015,6 +1027,9 @@ def _age_identity(source, maximum, check, password, identity):
 @contextlib.contextmanager
 def decrypted(source, kind, label, passwords, maximum, check):
     source = Path(source).resolve()
+    if kind in ENCRYPTION_KINDS:
+        # Check the offline reader before requesting a password or private identity.
+        tool("gpg" if kind == "openpgp" else kind)
     if kind == "compress":
         rc, _, result = _run(
             [tool("7zz"), "x", "-so", "-bso0", "-bsp0", "-bse2", "--", str(source)], maximum, check
@@ -1034,6 +1049,7 @@ def decrypted(source, kind, label, passwords, maximum, check):
     elif kind == "openpgp":
         result = _unlock(passwords, label, lambda password: _gpg(source, maximum, check, password))
     elif kind == "age":
+        tool("age-plugin-batchpass")
         result = _unlock(passwords, label, lambda password: _age(source, maximum, check, password))
     elif kind == "openssl":
         # OpenSSL enc is not authenticated: padding success alone does not verify
