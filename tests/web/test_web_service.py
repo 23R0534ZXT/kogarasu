@@ -829,7 +829,7 @@ def test_folder_import_applies_profiles_in_one_case_save(tmp_path, monkeypatch):
         with monkeypatch.context() as patch:
             patch.setattr(library.library, "save", save)
             patch.setattr(library, "_case_for", open_analysis)
-            imported = library.import_source(identifier, source)
+            imported = library.import_source(identifier, source, organization="files")
         assert imported["analyses"] == 4
         assert calls == [identifier]
         data = library.library.read(identifier)

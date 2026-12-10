@@ -231,10 +231,14 @@ def test_real_overlapping_workers_commit_to_the_correct_case_and_cancel_only_one
         return read(collection, source, entry)
 
     monkeypatch.setattr(Collection, "_read_entry", pause_second)
-    first_job = library.start_import_job(first_id, first.parent, parsing_threads=1)["job"]
+    first_job = library.start_import_job(
+        first_id, first.parent, organization="files", parsing_threads=1
+    )["job"]
     try:
         assert entered.wait(15)
-        other_job = library.start_import_job(second_id, other.parent, parsing_threads=1)["job"]
+        other_job = library.start_import_job(
+            second_id, other.parent, organization="files", parsing_threads=1
+        )["job"]
         other_result = _finished(library, other_job)
         assert other_result["status"] == "complete", other_result
         assert library.import_job(first_job)["status"] == "running"
@@ -549,7 +553,10 @@ def test_grouping_uploaded_files_does_not_separate_a_database_from_its_adjacent_
         database.commit()
         companions = [source.with_name(source.name + suffix) for suffix in ("-wal", "-shm")]
         before = {path: _sha(path) for path in [source, *companions, other]}
-        outcome = _finished(library, library.start_import_job(identifier, [source, other])["job"])
+        outcome = _finished(
+            library,
+            library.start_import_job(identifier, [source, other], organization="files")["job"],
+        )
         assert outcome["status"] == "complete", outcome
         assert _rows(library, identifier) == [
             ("base", "0001"),
@@ -583,7 +590,9 @@ def test_mixed_folder_with_an_ordinary_incomplete_csv_is_not_an_unqualified_succ
     broken = good.with_name("unfinished.csv")
     broken.write_text('Host,Count\n"unfinished record\n', encoding="utf-8")
     before = {path: _sha(path) for path in (good, broken)}
-    state = _finished(library, library.start_import_job(identifier, good.parent)["job"])
+    state = _finished(
+        library, library.start_import_job(identifier, good.parent, organization="files")["job"]
+    )
     assert state["status"] == "complete_with_warnings", state
     assert state["result"]["failed_files"] == 1 and state["result"]["read_files"] == 1
     assert _rows(library, identifier) == [("valid", "0005")]
@@ -759,7 +768,9 @@ def _stopped_two_file_collection(library, identifier, tmp_path, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(Collection, "_read_entry", pause_second)
-        job = library.start_import_job(identifier, first.parent, parsing_threads=1)["job"]
+        job = library.start_import_job(
+            identifier, first.parent, organization="files", parsing_threads=1
+        )["job"]
         try:
             assert entered.wait(15)
             assert library.cancel_import_job(job)["cancelled"]
