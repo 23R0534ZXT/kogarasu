@@ -185,6 +185,26 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
     return _stage_upload(folder, file.filename, relative, getattr(file, "size", None), write)
 
 
+def _resolved_upload_parent_inside(parent: Path, root: Path) -> bool:
+    if parent.is_relative_to(root):
+        return True
+    if (
+        os.name == "nt"
+        and parent.drive != root.drive
+        and (parent.drive.startswith("\\\\?\\") or root.drive.startswith("\\\\?\\"))
+    ):
+        # A concurrent mkdir can make realpath retain the Win32 extended prefix
+        # on a missing descendant only. Require a real ancestor with the same
+        # filesystem identity as the evidence root in this other namespace.
+        for ancestor in (parent, *parent.parents):
+            try:
+                if ancestor.samefile(root):
+                    return True
+            except FileNotFoundError:
+                continue
+    return False
+
+
 def _stage_upload(folder, filename, relative, expected, write) -> Path:
     """Publish complete evidence, preserving its original name and relative path.
 
@@ -194,7 +214,8 @@ def _stage_upload(folder, filename, relative, expected, write) -> Path:
     companion cannot silently attach to it.
     """
     evidence = folder / "evidence"
-    if evidence.is_symlink() or not evidence.resolve().is_relative_to(folder.resolve()):
+    evidence_root = evidence.resolve()
+    if evidence.is_symlink() or not evidence_root.is_relative_to(folder.resolve()):
         raise HTTPException(status_code=400, detail="Invalid evidence directory.")
     evidence.mkdir(parents=True, exist_ok=True)
     raw = Path(relative.replace("\\", "/")).parts if relative else ()
@@ -205,8 +226,6 @@ def _stage_upload(folder, filename, relative, expected, write) -> Path:
         raise HTTPException(status_code=400, detail="Invalid relative path.")
     if parts:
         original = evidence.joinpath(*parts)
-        if not original.parent.resolve().is_relative_to(evidence.resolve()):
-            raise HTTPException(status_code=400, detail="Invalid evidence directory.")
     else:
         name = PureWindowsPath(filename or "evidence").name
         if not name or name in (".", ".."):
@@ -235,7 +254,21 @@ def _stage_upload(folder, filename, relative, expected, write) -> Path:
                 target = location / original.name
                 _publish_upload(incoming, target)
                 return target
-            original.parent.mkdir(parents=True, exist_ok=True)
+            # Serialize directory creation with publication. Existing parents only
+            # need one strict lookup. Check missing parents before creating any
+            # directory and verify their final location before installing a file.
+            parent = original.parent
+            try:
+                resolved = parent.resolve(strict=True)
+            except FileNotFoundError:
+                if not _resolved_upload_parent_inside(parent.resolve(), evidence_root):
+                    raise HTTPException(
+                        status_code=400, detail="Invalid evidence directory."
+                    ) from None
+                parent.mkdir(parents=True, exist_ok=True)
+                resolved = parent.resolve(strict=True)
+            if not _resolved_upload_parent_inside(resolved, evidence_root):
+                raise HTTPException(status_code=400, detail="Invalid evidence directory.")
             try:
                 _publish_upload(incoming, original)
                 return original
@@ -640,9 +673,10 @@ def create_app(
             raise HTTPException(status_code=400, detail="Invalid folder upload batch.")
         if not 1 <= len(files) <= 128 or len(files) != len(relatives):
             raise HTTPException(status_code=400, detail="Supply one relative path per file.")
-        if any(
-            not isinstance(f, FormUpload) or f.size is None or f.size > 1024**2 for f in files
-        ) or sum(f.size for f in files) > 4 * 1024**2:
+        if (
+            any(not isinstance(f, FormUpload) or f.size is None or f.size > 1024**2 for f in files)
+            or sum(f.size for f in files) > 4 * 1024**2
+        ):
             raise HTTPException(
                 status_code=413, detail="Folder batches allow 1 MiB per file and 4 MiB in total."
             )

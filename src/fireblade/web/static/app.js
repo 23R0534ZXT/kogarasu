@@ -1597,7 +1597,9 @@ async function importFolder(files, retry = null) {
       try {
         await send(group);
       } catch (error) {
-        if (!failure && current()) failure = { name: group[0].name, error: error.message };
+        if (!failure && current()) {
+          failure = { name: group.length === 1 ? group[0].name : "Folder upload", error: error.message };
+        }
         controller.abort();
       }
     }

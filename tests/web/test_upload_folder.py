@@ -1,6 +1,7 @@
 """A folder sent from the browser keeps its tree; a path that tries to leave is refused."""
 
 import io
+import os
 from pathlib import Path
 from urllib.parse import quote
 
@@ -39,6 +40,49 @@ def test_a_relative_path_may_not_leave_the_case(tmp_path):
     with pytest.raises(HTTPException):
         _store_upload(case, _Sent("x"), relative="..")
     assert not (case / "evidence").exists() or not any((case / "evidence").iterdir())
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows Win32 path resolution")
+def test_sibling_mkdir_during_windows_upload_path_resolution(tmp_path, monkeypatch):
+    import ntpath
+
+    case = tmp_path / "case"
+    evidence = case / "evidence"
+    common = evidence / "collection" / "WDI"
+    common.mkdir(parents=True)
+    shared = common / "{86432a0b-3c7d-4ddf-a89c-172faa90485d}"
+    parent = shared / "{3d8aa33f-ae8f-46e8-a97e-95c3d0ea6710}"
+    real = ntpath._getfinalpathname
+    winerrors = []
+
+    def sibling_mkdir(path):
+        try:
+            return real(path)
+        except OSError as exc:
+            if Path(path) == parent:
+                winerrors.append(exc.winerror)
+                if not shared.exists():
+                    # Interleave a sibling's mkdir between real kernel lookups of
+                    # the still-missing parent (PATH_NOT_FOUND -> FILE_NOT_FOUND).
+                    shared.mkdir()
+            raise
+
+    monkeypatch.setattr(ntpath, "_getfinalpathname", sibling_mkdir)
+    target = parent / "snapshot.etl"
+    result = _store_upload(case, _Sent(target.name), str(target.relative_to(evidence)))
+    assert 3 in winerrors and 2 in winerrors
+    assert result == target and target.read_bytes() == b"bytes"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended namespace")
+def test_extended_upload_parent_requires_a_matching_physical_ancestor(tmp_path):
+    from fireblade.web.server import _resolved_upload_parent_inside
+
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    extended = Path("\\\\?\\" + str(tmp_path.resolve()))
+    assert _resolved_upload_parent_inside(extended / "evidence" / "new", evidence.resolve())
+    assert not _resolved_upload_parent_inside(extended / "elsewhere" / "new", evidence.resolve())
 
 
 def test_a_plain_upload_preserves_its_basename_at_a_distinct_path(tmp_path):
