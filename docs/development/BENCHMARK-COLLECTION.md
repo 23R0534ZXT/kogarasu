@@ -108,3 +108,43 @@ Pour une vraie collecte de 100 Go sur un volume monté en lecture seule, utilise
 exemple et un volume de sortie suffisamment grand. Un montage distant ou un découpage en
 plusieurs essais n'annule pas le contrôle d'espace de Kogarasu : des shards importés chacun
 dans leur propre dossier ne constituent pas une seule grille de 100 Go qualifiée.
+
+### Corpus public volumineux et manifeste
+
+Une source publique possible à étudier sur une machine dimensionnée est l'[archive de l'image
+forensic Windows-on-ARM The TechHive Scenario](https://drive.google.com/file/d/195cj9Rlct60Pa60t6fVzjdqFyBVWSMM5/view)
+publiée par Arsenal Recon : les métadonnées de l'hébergeur indiquent **88 662 599 713 octets**
+et le SHA-256 `466ef20266d1eceb163dfd3d0bca00666a8cc3499e627fec20665de607995551`.
+Il s'agit d'une archive d'image disque, **pas** d'un dossier de collecte prêt à l'import.
+La taille logique des fichiers extraits n'a pas été mesurée et cette image n'a pas été
+téléchargée dans l'environnement de qualification de 32 Gio. Il ne faut donc pas la présenter
+comme un test réussi de 100 Go. Obtenir les données autorisées, vérifier l'empreinte publiée,
+puis monter ou extraire les fichiers en lecture seule sur un volume adapté ; ne conserver la
+qualification « 100 Go » que si le garde de taille du benchmark la confirme.
+
+Pour créer un manifeste indépendant d'un dossier natif monté (ou utiliser celui du
+fournisseur lorsqu'il existe) :
+
+```sh
+PYTHONPATH=src python - <<'PY'
+from pathlib import Path
+import json
+from scripts.benchmarks.benchmark_collection import inventory, fingerprints
+
+source = Path('/evidence/collecte-windows').resolve()
+manifest = Path('/volume-ssd/collecte-manifest.json')  # hors source, nouveau fichier
+snapshot = inventory(source)
+hashes = fingerprints(snapshot)
+with manifest.open('x', encoding='utf-8') as stream:
+    json.dump([
+        {'path': Path(p).relative_to(source).as_posix(),
+         'bytes': snapshot[p][0], 'sha256': hashes[p]}
+        for p in sorted(snapshot)
+    ], stream, ensure_ascii=True)
+PY
+```
+
+Relancer le benchmark avec `--expected-manifest /volume-ssd/collecte-manifest.json` et
+`--minimum-source-bytes 100000000000` ; le manifeste, la source et les analyses doivent rester
+sur leurs volumes respectifs pendant toute la campagne. Le manifeste ne prouve que l'identité
+des fichiers, pas l'origine d'une preuve ni son autorisation de traitement.

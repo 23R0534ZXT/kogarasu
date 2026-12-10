@@ -255,3 +255,118 @@ volumes (100 GB source plus at least 150 GB free for case preflight, preferably
 and exact manifest guard. It will refuse an undersized source instead of
 mislabeling a smaller test. A self-hosted larger machine is a prerequisite;
 no service or paid storage has been provisioned without authorization.
+
+## 0.16.5 follow-up: first native Windows import and large workspaces
+
+The follow-up groups only completely selected homogeneous directory trees
+when the pinned EvtxECmd, PECmd and LECmd tool versions are qualified. It
+takes original file fingerprints, invokes the directory reader once, routes
+every complete CSV record by the reader's original full source path, validates
+per-file record counts and diagnostics, and falls back to independent file
+reads when the result is ambiguous. A zero-record EVTX receipt is accepted
+only when the pinned reader explicitly reports zero records/errors/drops,
+not merely because a source is absent from aggregated CSV. The original
+deduplication policy, source-change and terminal disposition checks remain
+in force; mixed/oversized/unqualified directories retain individual reading.
+
+Matched genuine Windows 11 sample (93,793,011 bytes, 497 original files,
+pinned tools and four parser threads):
+
+| Metric | 0.16.4 clean baseline | Optimized |
+|---|---:|---:|
+| First import | 165.315 s | 69.989 s |
+| Process CPU time | 143.818 s | 110.6 s |
+| Sampled peak process-tree RSS | 460 MiB | 256 MiB |
+| Raw grids | 482 | 482 |
+| Rows | 67,701 | 67,701 |
+| Logical working output | 743 MB | 605 MB |
+
+Both imports accounted for 421 complete and 76 attention files, the same
+reader dispositions (108 EVTX with records, 75 explicit empty EVTX,
+60 successful Prefetch, and the other readers), zero failed files and one
+warning. Independent source SHA-256 remained unchanged. The optimized
+campaign shared VM load with development checks, so this is a measured
+comparison, not an isolated throughput guarantee. The follow-up also
+qualifies exact per-source values with a separate streaming comparison
+oracle rather than merely comparing totals.
+
+Additional measured component comparisons:
+
+| Scenario | Earlier implementation | Follow-up |
+|---|---:|---:|
+| 300 distinct one-row profile-compatible CSV grids, actual import | 77.49 s | 34.24 s |
+| Profile publication reopen count | 300 | 0 |
+| First annotation capture, same 300 verified unchanged grids | 36.49 s | 0.037 s |
+| 10,000-grid metadata-only session to one grid | 4.69 s | 1.85 s |
+| Metadata-only switch from one to 10,000 grids | 6.23 s | 2.56 s |
+| Desktop opening 200 actual copied DuckDB analyses | 38.220 s | 1.783 s |
+| Desktop session database opens | 201 | 1 |
+| Desktop display of 5,000 logical tabs | 23.709 s | 0.308 s |
+| Desktop navigation tree of 5,000 logical analyses | 28.098 s | 0.897 s |
+
+The 10,000-grid metadata test isolates publication (not decoding or
+first-time materialization of 10,000 DBs); Desktop opens inactive databases
+only when they are accessed, with validation retained at use. The browser
+also passed actual Chromium stress on 50,000 mocked catalogue entries with
+bounded page sizes (250 leaf links, 100 source matches), and a real
+40,000-row/200-file background import with continued navigation, safe
+same-case layout refusal while the import is active and independent case
+layout work. These are distinct from the large on-disk data test.
+
+New bounded dense/sparse small-grid vector batches and ordered read-only
+prefetch retain source ranges, null/empty distinctions, cancellation
+cleanup and exact row order. A same-machine but heavily concurrent
+comparison of first materialization of the 482 existing Windows raw grids
+showed 114.5/132.2 s (family/combined) previously and 116.5/127.6 s after
+the follow-up; this test does not establish a meaningful first materialization
+speedup. The established repeated-switch cache gains remain the more
+significant change.
+
+A further actual Chromium test imported eight CSVs with 50,000 records
+and 1,287 columns in the combined layout. It exercised family → files →
+combined → cached family → cached combined, retaining 50,000 rows throughout.
+The final cached layouts took approximately 2.3–2.5 s including browser UI;
+the last record (50,000) and a distant column were actually selected through
+the visible grid controls. The follow-up five browser stress tests passed.
+
+Follow-up targeted regression suites: 87 integrated organization, release,
+session, layout and storage cases passed; 110 core import regressions and nine
+new native directory-batch cases passed; Host recovery/service/paging 148
+passed (one skip), additional session/profile and receipt tests passed;
+Desktop 50 and 51 passing tests in two broadened suites. Counts overlap
+other runs and are not intended as a full-suite total.
+
+The strict, full ordered cross-run comparison of the matched Windows 11
+native import completed with **zero mismatches**: all 497 source entries and
+their SHA-256/dispositions, all 482 raw grids and ordered schemas, all
+67,701 row IDs and 1,751,181 original cell values were identical. The
+whole raw-grid corpus digest was
+`62d1b9dfb405d20a9c3adae9a77cb53756e7dcb6d017cb0a6249c5e5b479272c`
+in both runs. This is stronger evidence than sampled row verification.
+
+### Several-gigabyte stress: observed checkpoint failure and recovery fix
+
+A new deterministic **physical**, non-sparse CSV source was generated on disk:
+72 files in six families, 4,242,016,704 bytes, 7,200,000 rows, exact external
+manifest verified (corpus SHA-256
+`f26e8228ac674b7ed10625eacde0e7507623631ae68dde2415c63453f662e228`).
+The initial import finished with all 72 raw grids and 7.2 million rows,
+zero errors and warnings. During the initial native family build, however,
+DuckDB reported a fatal checkpoint `fsync failed!` in the third family.
+About 15 GB remained free and inode/file descriptor limits did not explain
+the failure; a small independent fsync probe succeeded. This attempt is
+recorded as **failed**, not as a passed layout qualification.
+
+Independent post-failure verification rehashed every original and counted
+all rows and row-ID ranges in all 72 raw DBs: source bytes and all 7.2
+million raw records were intact, the previous files layout remained
+committed, and no partially organized grid was published.
+
+The follow-up fix configures bounded durable staged-writer checkpoint
+intervals instead of the 16 MiB bulk-write default, retains the explicit
+final checkpoint, cleans only newly staged DB/WAL/spill files if a build
+fails, and retries the affected unpublished grid once on a transient sync
+error. The retry uses one query thread, retains successfully staged
+siblings, honors cancellation, and does not hide a persistent storage
+failure. Regression tests simulate both recoverable and persistent sync
+failures and verify that original grids and source bytes remain unchanged.

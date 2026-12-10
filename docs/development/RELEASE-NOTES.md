@@ -7,6 +7,10 @@ distinct from materialized analysis data.
 
 ## Import and materialization
 
+- Batch qualified Windows event log, Prefetch and LNK readers for compatible
+  completely selected homogeneous directories, while checking original source
+  paths, fingerprints and record counts. Ambiguous or unsupported batches
+  retain the independent per-file reader path.
 - Bound parallel parsing and memory admission, reduce redundant source fingerprint
   reads and checkpoint serialization, and avoid unnecessary per-grid publication
   work. Source hashes and terminal reader dispositions remain visible.
@@ -24,6 +28,13 @@ distinct from materialized analysis data.
 - Reduced Desktop header controls, paged display and selective receipt updates.
 
 ## Qualification and remaining limits
+
+On the same genuine 497-file Windows 11 sample with pinned readers, the first
+import took 165.3 seconds before and 70.0 seconds after the follow-up. An
+independent full ordered comparison verified the same 482 raw grids, 67,701
+rows and 1,751,181 original cell values with zero mismatches. Repeated layout
+switches reuse already materialized data; they do not represent first-build
+timings.
 
 The [performance qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.5/docs/validation/reports/large-collection-performance.md)
 records measured before/after operations, genuine Windows reader outcomes,

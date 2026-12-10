@@ -674,3 +674,64 @@ def test_cancel_parallel_source_prefetch_cleans_staged_union(tmp_path, monkeypat
     assert not list((collection.output / "results").iterdir())
     assert not collection._cases and collection._active_case is None
     assert before == {path: Path(path).read_bytes() for path in before}
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_transient_storage_sync_failure_retries_only_staged_family(
+    tmp_path, monkeypatch, persistent
+):
+    import duckdb
+
+    from fireblade.core import collection_organization
+    from fireblade.core.settings import Settings
+
+    documents, files = evidence(tmp_path)
+    collection = FakeCollection(tmp_path, documents, files, "artifacts")
+    collection.settings = Settings(memory_mb=512, threads=4)
+    original = collection_organization._build_dense_grid
+    attempts = []
+
+    def build(collection, title, *args):
+        attempts.append((title, collection.settings.threads))
+        if title == "Amcache" and (
+            persistent or attempts.count(("Amcache", 4)) == 1 and collection.settings.threads == 4
+        ):
+            raise duckdb.FatalException(
+                "FATAL Error: Failed to create checkpoint because of error: fsync failed!"
+            )
+        return original(collection, title, *args)
+
+    monkeypatch.setattr(collection_organization, "_build_dense_grid", build)
+    before = {doc["path"]: Path(doc["path"]).read_bytes() for doc in documents}
+    if persistent:
+        with pytest.raises(duckdb.FatalException, match="fsync failed"):
+            organize(collection)
+        assert collection.report["documents"] == documents
+        assert not list((collection.output / "analyses").iterdir())
+        assert not list((collection.output / "results").iterdir())
+    else:
+        organize(collection)
+        assert len(collection.report["documents"]) == 2
+        assert sum(doc["source"]["rows"] for doc in collection.report["documents"]) == 4
+    assert attempts == [("EVTX", 4), ("Amcache", 4), ("Amcache", 1)]
+    assert collection.settings.threads == 4
+    assert before == {path: Path(path).read_bytes() for path in before}
+    assert not collection._cases and collection._active_case is None
+
+
+def test_failed_staged_union_cleans_its_wal_and_spill_only(tmp_path):
+    from fireblade.core.collection_organization import _remove_staged_grid
+
+    original = tmp_path / "original.timeline"
+    original.touch()
+    target = tmp_path / "staged.timeline"
+    target.touch()
+    wal = Path(str(target) + ".wal")
+    wal.touch()
+    spill = Path(str(target) + ".tmp")
+    spill.mkdir()
+    (spill / "chunk").touch()
+    manifest = tmp_path / "staged.json"
+    manifest.touch()
+    _remove_staged_grid(target, manifest)
+    assert list(tmp_path.iterdir()) == [original]

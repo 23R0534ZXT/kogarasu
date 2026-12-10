@@ -11,6 +11,9 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ### Large collection performance
 
+- Batch qualified EvtxECmd, PECmd and LECmd reads of completely selected homogeneous
+  folders, including explicit zero-record EVTX dispositions, with exact original
+  source-path routing and automatic individual-reader fallback on ambiguity.
 - Bound import work and aggregate memory usage; eliminate redundant fingerprint reads
   while retaining evidence integrity, and reduce collection and session checkpoint work.
 - Build verified artifact-family and combined grids with bounded native transfer,

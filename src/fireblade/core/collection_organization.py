@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import tempfile
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -490,6 +491,58 @@ class _SmallUnionBatch:
         self.rows = self.cells = self.bytes = 0
 
 
+def _configure_staged_writer(case):
+    """Use bounded durable checkpoints, not the default 16 MiB per bulk insert.
+
+    The union is not exposed until its final exact count, metadata and explicit
+    checkpoint have completed. WAL syncs/checkpoints remain enabled.
+    """
+    threshold = max(64, min(512, case.settings.memory_mb // 2))
+    case.db.execute(f"SET checkpoint_threshold='{threshold}MB'")
+
+
+def _remove_staged_grid(target, manifest=None):
+    # Only freshly generated union paths are passed here, never originals.
+    target = Path(target)
+    target.unlink(missing_ok=True)
+    Path(str(target) + ".wal").unlink(missing_ok=True)
+    shutil.rmtree(Path(str(target) + ".tmp"), ignore_errors=True)
+    if manifest is not None:
+        Path(manifest).unlink(missing_ok=True)
+
+
+def _retry_storage_sync(builder, collection, title, sources, folder, mode):
+    """Retry one unpublished grid on a transient sync failure.
+
+    The previous layout and already verified sibling grids are retained.
+    Persistent I/O errors (including disk-full) are still reported; no
+    durability options are disabled and no failed grid is published.
+    """
+    from fireblade.core.collection import check_cancel
+    from fireblade.core.settings import Settings
+
+    try:
+        return builder(collection, title, sources, folder, mode)
+    except (duckdb.FatalException, duckdb.IOException) as exc:
+        detail = str(exc).casefold()
+        if (
+            ("fsync failed" not in detail and "failed to sync" not in detail)
+            or "no space" in detail
+            or "disk full" in detail
+        ):
+            raise
+        check_cancel()
+        collection.progress("Storage sync failed; retrying the current grid once")
+        time.sleep(0.25)
+        check_cancel()
+        previous = collection.settings
+        collection.settings = replace(previous or Settings(), threads=1)
+        try:
+            return builder(collection, title, sources, folder, mode)
+        finally:
+            collection.settings = previous
+
+
 def _build_dense_grid(collection, title, sources, folder, mode):
     """Build a self-contained analysis in native batches, without expanding CSV rows.
 
@@ -526,6 +579,7 @@ def _build_dense_grid(collection, title, sources, folder, mode):
         return f"SELECT __row_id,{','.join(fields)} FROM events", len(fields), values
 
     try:
+        _configure_staged_writer(case)
         case.db.execute(
             "CREATE TABLE events (__row_id BIGINT,"
             + ",".join(f"c{i} VARCHAR" for i in range(len(headers)))
@@ -666,10 +720,14 @@ def _build_dense_grid(collection, title, sources, folder, mode):
             verification=dict(status="ok", rows=actual, expected=total),
         )
     finally:
-        _close_case(collection, case)
-        if not completed:
-            target.unlink(missing_ok=True)
-            manifest.unlink(missing_ok=True)
+        try:
+            _close_case(collection, case)
+        except BaseException:
+            completed = False
+            raise
+        finally:
+            if not completed:
+                _remove_staged_grid(target, manifest)
 
 
 def organize(collection):
@@ -701,15 +759,21 @@ def organize(collection):
             prefer_sparse = _sparse_preferred(sources, width)
             try:
                 if prefer_sparse:
-                    document = build_sparse_grid(collection, sources, title, folder, mode)
+                    document = _retry_storage_sync(
+                        build_sparse_grid, collection, title, sources, folder, mode
+                    )
                 else:
                     try:
-                        document = _build_dense_grid(collection, title, sources, folder, mode)
+                        document = _retry_storage_sync(
+                            _build_dense_grid, collection, title, sources, folder, mode
+                        )
                     except duckdb.OutOfMemoryException:
                         collection.progress(
                             "Dense grid exceeds memory budget; using compact storage"
                         )
-                        document = build_sparse_grid(collection, sources, title, folder, mode)
+                        document = _retry_storage_sync(
+                            build_sparse_grid, collection, title, sources, folder, mode
+                        )
                 documents.append(document)
                 if document["source"].get("storage_format"):
                     notes.append(
@@ -733,7 +797,7 @@ def organize(collection):
         original_paths = {document["path"] for document in originals}
         for document in documents:
             if document["path"] not in original_paths:
-                Path(document["path"]).unlink(missing_ok=True)
+                _remove_staged_grid(document["path"])
         shutil.rmtree(folder, ignore_errors=True)
         raise
     finally:

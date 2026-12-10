@@ -103,9 +103,11 @@ def build_sparse_grid(collection, sources, title, folder, mode):
     from fireblade.core.collection_organization import (
         _bridge_ranges,
         _close_case,
+        _configure_staged_writer,
         _manifest_path,
         _prepared_sources,
         _register_case,
+        _remove_staged_grid,
         _small_source_rows,
         _SmallUnionBatch,
         _verify_range,
@@ -169,6 +171,7 @@ def build_sparse_grid(collection, sources, title, folder, mode):
         return query, len(projection), (time_sql, mapping)
 
     try:
+        _configure_staged_writer(case)
         case.db.execute(
             "CREATE TABLE events (__row_id BIGINT,"
             + ",".join(f"c{i} VARCHAR" for i in range(PREFIX))
@@ -312,7 +315,11 @@ def build_sparse_grid(collection, sources, title, folder, mode):
         completed = True
         return document
     finally:
-        _close_case(collection, case)
-        if not completed:
-            target.unlink(missing_ok=True)
-            manifest.unlink(missing_ok=True)
+        try:
+            _close_case(collection, case)
+        except BaseException:
+            completed = False
+            raise
+        finally:
+            if not completed:
+                _remove_staged_grid(target, manifest)
