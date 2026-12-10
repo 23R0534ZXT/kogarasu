@@ -8,6 +8,7 @@ Skipped without Playwright and a Chromium; never failed for lack of them.
 """
 
 import os
+import threading
 
 import pytest
 from _audit import pick_import_source
@@ -86,6 +87,64 @@ def test_two_files_chosen_together_follow_the_layout(browser_page, host, layout,
         ".then((r) => r.json()).then((c) => c.analyses.find((x) => x.index === a.index).source_info.rows)))"
     )
     assert sum(counts) == rows, counts
+
+
+@pytest.mark.skipif(bool(os.environ.get("FIREBLADE_TEST_IMAGE")), reason="holds the local writer")
+@pytest.mark.parametrize("cancel", [True, False])
+def test_combined_preview_is_visible_before_grid_publication(
+    browser_page, host, monkeypatch, cancel
+):
+    from fireblade.core import family_projection
+
+    page = browser_page
+    _, tmp = host
+    sources = []
+    for i in range(2):
+        source = tmp / f"source-{i}.csv"
+        source.write_text(f"TimeCreated,Marker\n2026-01-0{i + 1}T00:00:00Z,000{i}\n")
+        sources.append(str(source))
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Layout artifacts")) td >> nth=0')
+    page.wait_for_function("state.openCase?.name === 'Layout artifacts'")
+    page.select_option("#import-layout", "artifacts")
+    pick_import_source(page, "import-file")
+    page.set_input_files("#preview-input", sources)
+    page.click("#preview-import")
+    page.wait_for_selector("#body tr[data-row]", timeout=60000)
+
+    release = threading.Event()
+    verify = family_projection.verified_reuse
+
+    def hold_publication(collection, families):
+        assert release.wait(25)
+        return verify(collection, families)
+
+    monkeypatch.setattr(family_projection, "verified_reuse", hold_publication)
+    try:
+        page.select_option("#import-layout", "combined")
+        table = page.get_by_role("table", name="Combined grid preview")
+        table.wait_for(timeout=15000)
+        assert "Read-only preview" in table.locator("caption").inner_text()
+        assert "0000" in table.locator("tbody tr").first.inner_text()
+        assert "0001" in table.locator("tbody tr").last.inner_text()
+        assert page.evaluate("state.openCase.layout") == "artifacts"
+        job = page.evaluate("displayedOperation.job")
+        endpoint = host[0] + f"/api/tasks/{job}/preview"
+        assert page.request.get(endpoint).headers["cache-control"] == "no-store"
+        if cancel:
+            page.get_by_role("button", name="Keep running in background").click()
+            assert page.locator("#import-preview-rows table").count() == 0
+            assert page.request.post(host[0] + f"/api/tasks/{job}/cancel").ok
+            assert page.request.get(host[0] + f"/api/tasks/{job}/preview").status == 404
+    finally:
+        release.set()
+    if cancel:
+        page.wait_for_function("!pendingLayoutChanges.size")
+        assert page.evaluate("state.openCase.layout") == "artifacts"
+    else:
+        page.wait_for_function("state.openCase?.layout === 'combined'")
+    assert not table.is_visible()
+    assert page.request.get(host[0] + f"/api/tasks/{job}/preview").status == 404
 
 
 def test_the_layout_changes_on_the_fly_on_what_is_already_imported(browser_page, host):

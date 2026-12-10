@@ -183,6 +183,49 @@ def test_adjacent_mixed_schemas_share_one_transfer_and_keep_their_own_clocks(mix
     assert ranges == [3, 2]
 
 
+@pytest.mark.parametrize("compact", [False, True])
+def test_combined_preview_is_the_prefix_of_the_published_grid(mixed, monkeypatch, compact):
+    collection, docs, families = mixed
+    if not compact:
+        monkeypatch.setattr(organization, "MAX_COLUMNS", 3000)
+    samples = []
+    collection.on_layout_preview = samples.append
+    global_grid(collection, docs, families)
+    (sample,) = [s for s in samples if s is not None]
+    (document,) = collection.report["documents"]
+    with closing(Case(document["path"], read_only=True)) as final:
+        headers = final.headers[:12]
+        fields = ",".join(final.column(i) for i in range(len(headers)))
+        assert (
+            sample["rows"]
+            == final.db.execute(
+                f"SELECT {fields} FROM events ORDER BY __row_id LIMIT 20"
+            ).fetchall()
+        )
+        assert sample["columns"] == headers
+        assert sample["total_columns"] == len(final.headers)
+        assert sample["total_rows"] == final.info["rows"]
+
+
+def test_combined_preview_is_withdrawn_before_retrying_from_raw(mixed, monkeypatch):
+    collection, docs, families = mixed
+    samples = []
+    collection.on_layout_preview = samples.append
+    verify = family_projection.verified_reuse
+
+    def changed_at_publication(collection, reused):
+        if reused:
+            assert samples and samples[-1] is not None
+            raise family_projection.FamilyChanged("Intermediate changed")
+        return verify(collection, reused)
+
+    monkeypatch.setattr(family_projection, "verified_reuse", changed_at_publication)
+    global_grid(collection, docs, families)
+    first, withdrawn, rebuilt = samples
+    assert withdrawn is None
+    assert first == rebuilt
+
+
 @pytest.mark.parametrize("clock_type", ["derived", "old-pack"])
 def test_unproven_clocks_use_the_original_when_merging_dense_families(
     mixed, monkeypatch, clock_type

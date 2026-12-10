@@ -13,6 +13,7 @@ from pathlib import Path
 import duckdb
 
 from fireblade.core.engine import Case
+from fireblade.core.layout_preview import discard_preview, enable_preview, rows_written
 from fireblade.core.models import View
 
 ARTIFACTS = {
@@ -320,6 +321,7 @@ def _copy_ranges(source, target, query, fields, origin, offset):
             written = _insert_stream(target.db, source.db.sql(query + where), projection, origin)
         if written != last - first + 1:
             raise ValueError("The merged grid did not retain every source record.")
+        rows_written(target, written)
         yield written
 
 
@@ -553,6 +555,7 @@ class _SmallUnionBatch:
             written = self.case.db.execute(query, encoded).fetchone()[0]
         if written != self.rows:
             raise ValueError("The merged grid did not retain every source record.")
+        rows_written(self.case, written)
         self.schema = None
         self.vectors = []
         self.rows = self.cells = self.bytes = 0
@@ -644,6 +647,7 @@ def _materialize_dense_grid(collection, title, sources, folder, mode, *, use_fam
     _register_case(collection, case)
     references, total = [], 0
     expected = sum(int(document["source"]["rows"]) for document, _ in sources)
+    enable_preview(collection, case, mode, headers, expected)
     completed = False
     state = getattr(collection, "progress_state", None)
     small = _SmallUnionBatch(collection, case)
@@ -809,6 +813,7 @@ def _materialize_dense_grid(collection, title, sources, folder, mode, *, use_fam
             raise
         finally:
             if not completed:
+                discard_preview(collection, mode)
                 _remove_staged_grid(target, manifest)
 
 

@@ -335,6 +335,7 @@ class FamilyReader:
             _verify_range,
         )
         from fireblade.core.engine import Case
+        from fireblade.core.layout_preview import rows_written
 
         family = run.family
         if self.family is not family:
@@ -384,4 +385,5 @@ class FamilyReader:
             except (OSError, ValueError, duckdb.Error) as error:
                 check_cancel()
                 raise FamilyChanged("Unable to project the complete family range") from error
+            rows_written(self.target, written)
             yield written

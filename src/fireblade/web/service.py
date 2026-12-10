@@ -6396,6 +6396,9 @@ class Library:
         entries = [(entry, report) for entry, report in entries if str(entry) not in running]
         grids = rows = 0
         for position, (entry, loaded_report) in enumerate(entries):
+            preview = getattr(progress, "layout_preview", None) if mode == "combined" else None
+            if preview:
+                preview(None)
             collection = Collection.reopen(
                 entry, pack, self._import_settings(), report=loaded_report
             )
@@ -6477,6 +6480,16 @@ class Library:
                     update(english.english_text(str(text)), 0.20 + 0.65 * fraction)
 
                 collection.emit_text = layout_update
+                if preview:
+
+                    def publish(sample, publish_preview=preview, number=position + 1):
+                        publish_preview(
+                            dict(sample, collection=number, collections=len(entries))
+                            if sample is not None
+                            else None
+                        )
+
+                    collection.on_layout_preview = publish
                 if mode == "combined" and previous.get("organization") == "artifacts":
                     collection.compact_families = previous.get("documents", ())
                 try:
@@ -8785,6 +8798,17 @@ class Library:
             if stopped:
                 raise OperationCancelled("stopped")
 
+        def publish_layout_preview(sample):
+            with self._lock:
+                job.pop("layout_preview", None)
+                if sample is not None and job["status"] == "running" and not job["cancel"].is_set():
+                    revision = job.get("preview_revision", 0) + 1
+                    job["layout_preview"] = dict(sample, revision=revision)
+                    job["preview_revision"] = revision
+
+        if kind == "reorganize":
+            note.layout_preview = publish_layout_preview
+
         def run():
             started = clock.monotonic()
             try:
@@ -8812,6 +8836,7 @@ class Library:
                     job["message"] = job["error"]
             finally:
                 with self._lock:
+                    job.pop("layout_preview", None)
                     job["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
                     job["finished_monotonic"] = clock.monotonic()
                     job["progress"]["elapsed"] = round(clock.monotonic() - started, 1)
@@ -8957,6 +8982,8 @@ class Library:
             return {
                 "job": job_id,
                 "kind": job.get("kind"),
+                "preview_available": job["status"] == "running" and "layout_preview" in job,
+                "preview_revision": job.get("preview_revision", 0),
                 "status": job["status"],
                 "message": english.english_text(job.get("message", "")),
                 "started": job.get("started"),
@@ -8969,6 +8996,13 @@ class Library:
                 "log": [english.english_text(line) for line in list(job.get("log") or [])[-12:]],
                 "result": job.get("result"),
             }
+
+    def layout_preview(self, job_id: str) -> dict:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job or job["status"] != "running" or "layout_preview" not in job:
+                raise ServiceError("The combined grid preview is unavailable.")
+            return job["layout_preview"]
 
     def cancel_task(self, job_id: str) -> dict:
         with self._lock:

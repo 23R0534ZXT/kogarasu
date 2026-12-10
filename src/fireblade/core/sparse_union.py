@@ -179,6 +179,7 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
         verified_families,
         verified_reuse,
     )
+    from fireblade.core.layout_preview import discard_preview, enable_preview
     from fireblade.core.models import View
     from fireblade.core.small_grid_cache import remember_existing
     from fireblade.core.sparse_projection import compact_fields, native_dense_projection
@@ -215,6 +216,7 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
     _register_case(collection, case)
     references, total = [], 0
     expected = sum(int(document["source"]["rows"]) for document, _ in sources)
+    enable_preview(collection, case, mode, headers, expected, compact=True)
     completed = False
     small = _SmallUnionBatch(collection, case)
     reader = FamilyReader(collection, case)
@@ -387,4 +389,5 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
             raise
         finally:
             if not completed:
+                discard_preview(collection, mode)
                 _remove_staged_grid(target, manifest)

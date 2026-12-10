@@ -1660,6 +1660,14 @@ def create_app(
         except ServiceError as exc:
             raise HTTPException(status_code=404, detail=_english(exc)) from exc
 
+    @app.get("/api/tasks/{job}/preview")
+    def layout_preview(job: str, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return library.layout_preview(job)
+        except ServiceError as exc:
+            raise HTTPException(status_code=404, detail=_english(exc)) from exc
+
     @app.post("/api/tasks/{job}/cancel")
     def cancel_task(job: str):
         try:

@@ -1034,6 +1034,8 @@ function progressOpen(operation) {
 
 function updateOperation(operation, payload) {
   operation.payload = payload;
+  if (operation.taskKind === "reorganize" && operation.preview &&
+      (!payload.preview_available || operation.preview.revision !== payload.preview_revision)) operation.preview = null;
   renderActiveOperations();
   if (operation.kind === "import" && state.openCase?.id === operation.caseId && !state.openCase.analyses.length) {
     if (payload.preview_available) loadImportPreview(operation);
@@ -1056,6 +1058,7 @@ function finishOperation(operation, message, error = false) {
   operation.foreground = operationVisible(operation);
   activeOperations.delete(operation.token);
   if (displayedOperation === operation) {
+    paintProgressPreview(null);
     displayedOperation = null;
     $("import-progress-modal").classList.remove("show");
   }
@@ -2497,13 +2500,17 @@ let importCatalogueRequest = 0;
 
 async function loadImportPreview(operation) {
   const job = operation.job;
-  if (!job || !operation.payload?.preview_available || operation.preview || operation.previewRequest === job) return;
-  operation.previewRequest = job;
+  const layout = operation.taskKind === "reorganize";
+  const revision = operation.payload?.preview_revision;
+  const request = layout ? `${job}/${revision}` : job;
+  if (!job || !operation.payload?.preview_available || operation.preview || operation.previewRequest === request) return;
+  operation.previewRequest = request;
   try {
-    const preview = await api(`/api/import-jobs/${job}/preview`);
+    const preview = await api(`/api/${layout ? "tasks" : "import-jobs"}/${job}/preview`);
     if (activeOperations.get(operation.token) !== operation || operation.job !== job || !operation.payload?.preview_available) return;
+    if (layout && (preview.revision !== revision || operation.payload.preview_revision !== revision)) return;
     operation.preview = preview;
-    if (state.openCase?.id === operation.caseId && !state.openCase.analyses.length) renderEmptyCaseGrid();
+    if (!layout && state.openCase?.id === operation.caseId && !state.openCase.analyses.length) renderEmptyCaseGrid();
     if (operationVisible(operation)) paintProgressPreview(operation);
   } catch (error) {
     if (error.status !== 404 && operation.job === job && !operation.previewWarning) {
@@ -2511,15 +2518,17 @@ async function loadImportPreview(operation) {
       rememberMessage(`${operation.caseName}: ${error.message}`, true);
     }
   } finally {
-    if (operation.previewRequest === job) operation.previewRequest = null;
+    if (operation.previewRequest === request) operation.previewRequest = null;
   }
 }
 
-function importPreviewTable(preview) {
+function importPreviewTable(preview, layout = false) {
   const table = document.createElement("table");
   table.className = "import-preview";
-  table.setAttribute("aria-label", "Verified import preview");
-  table.createCaption().textContent = `${preview.label} · Read-only preview during import · First ${preview.rows.length} of ${preview.total_rows} rows · ${preview.columns.length} of ${preview.total_columns} fields`;
+  table.setAttribute("aria-label", layout ? "Combined grid preview" : "Verified import preview");
+  const status = layout ? "Read-only preview while the full grid is being built" : "Read-only preview during import";
+  const collection = layout && preview.collections > 1 ? ` · Collection ${preview.collection} of ${preview.collections}` : "";
+  table.createCaption().textContent = `${preview.label}${collection} · ${status} · First ${preview.rows.length} of ${preview.total_rows} rows · ${preview.columns.length} of ${preview.total_columns} fields`;
   const header = table.createTHead().insertRow();
   for (const name of preview.columns) {
     const th = document.createElement("th");
@@ -2537,16 +2546,19 @@ function importPreviewTable(preview) {
 
 function paintProgressPreview(operation) {
   const panel = $("import-preview-panel"), target = $("import-preview-rows");
-  const job = operation?.payload?.preview_available ? operation.job : "";
+  const layout = operation?.taskKind === "reorganize";
+  const job = operation?.payload?.preview_available
+    ? (layout ? `${operation.job}/${operation.payload.preview_revision}` : operation.job) : "";
   if (panel.dataset.job !== job) {
-    panel.open = false;
+    panel.open = Boolean(layout && job);
     panel.dataset.job = job;
+    panel.querySelector("summary").textContent = layout ? "Combined grid preview" : "Preview verified rows";
     target.replaceChildren();
   }
   panel.hidden = !job;
   if (!job || !panel.open) return;
   if (!operation.preview) loadImportPreview(operation);
-  else if (!target.firstChild) target.append(importPreviewTable(operation.preview));
+  else if (!target.firstChild) target.append(importPreviewTable(operation.preview, layout));
 }
 
 function renderEmptyCaseGrid() {
@@ -12513,6 +12525,7 @@ function wire() {
 
 function closeModals({ progressTransition = false } = {}) {
   if (!progressTransition) modalDismissRevision++;
+  if (displayedOperation) paintProgressPreview(null);
   displayedOperation = null;
   $("disk-recovery-key").value = "";
   if (askState.resolve) answerAsk(null);
