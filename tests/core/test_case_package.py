@@ -325,6 +325,24 @@ def test_relocation_preserves_source_values_headers_and_filter_literals(tmp_path
     ]
 
 
+def test_relocation_keeps_native_batch_receipt_available_without_rewriting_command():
+    from fireblade.core.case_package import relocate
+
+    original = "/previous/collection/results/native-batch-id"
+    relocated = "/restored/collection/results/native-batch-id"
+    receipt = {
+        "batch": {
+            "manifest": original + "/batch.json",
+            "log": original + "/parser.log",
+        },
+        "command": ["EvtxECmd", "-d", original],
+    }
+    result = relocate(receipt, {original: relocated})
+    assert result["batch"]["manifest"] == relocated + "/batch.json"
+    assert result["batch"]["log"] == relocated + "/parser.log"
+    assert result["command"] == receipt["command"]
+
+
 def test_import_size_budget_prevents_case_creation(tmp_path, monkeypatch):
     import fireblade.core.case_package as module
 
