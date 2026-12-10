@@ -8,16 +8,86 @@ file replacement, a changed source manifest or additional reader output.
 import hashlib
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
 
 from fireblade.core.collection_annotations import source_ranges
 from fireblade.core.collection_organization import source_groups
+from fireblade.core.engine import Case
+from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.sessions import MAX_SESSION_BYTES
 from fireblade.core.sparse_union import sparse
 
 _MODES = {"artifacts", "combined"}
 _VERSION = 1
+
+
+def settle_raw_wals(collection, raw, progress=None):
+    """Checkpoint residual WALs only on the collection's own verified raw grids.
+
+    DuckDB can leave a valid committed WAL after a writer closes. Its presence
+    makes a file stamp insufficient for layout reuse. Recover through DuckDB
+    itself; never unlink a WAL or write to an original evidence file.
+    """
+    root = collection.output.resolve() / "analyses"
+    pending = [
+        doc
+        for doc in raw
+        if isinstance(doc.get("path"), str) and os.path.lexists(doc["path"] + ".wal")
+    ]
+    settled = failed = 0
+    for index, doc in enumerate(pending):
+        if job_cancelled():
+            raise OperationCancelled()
+        if progress:
+            progress(index, len(pending))
+        path = Path(doc["path"])
+        wal = Path(str(path) + ".wal")
+        try:
+            # The receipt must point to a regular, case-owned database, not
+            # an alias/hardlink, an external source, or a crafted WAL link.
+            database_stat, wal_stat = path.lstat(), wal.lstat()
+            if (
+                path.parent != root
+                or path.suffix.casefold() not in (".timeline", ".duckdb")
+                or path.resolve(strict=True) != path
+                or root.is_symlink()
+                or not stat.S_ISREG(database_stat.st_mode)
+                or not stat.S_ISREG(wal_stat.st_mode)
+                or database_stat.st_nlink != 1
+                or wal_stat.st_nlink != 1
+                or doc.get("verification", {}).get("status") != "ok"
+            ):
+                raise ValueError("Not an owned, verified raw analysis WAL")
+            case = Case(path, settings=collection.settings)
+            try:
+                if (
+                    case.path != path
+                    or not os.path.samestat(database_stat, path.stat())
+                    or not case.matches_source_info(doc["source"])
+                ):
+                    raise ValueError("Raw analysis identity changed")
+                with case.operation():
+                    expected = doc["source"]["rows"]
+                    if (
+                        type(expected) is not int
+                        or case.db.execute("SELECT count(*) FROM events").fetchone()[0] != expected
+                    ):
+                        raise ValueError("Raw analysis row count changed")
+                    case.db.execute("CHECKPOINT")
+            finally:
+                case.close()
+            if os.path.lexists(wal) or not os.path.samestat(database_stat, path.stat()):
+                raise ValueError("Raw analysis WAL was not settled")
+            settled += 1
+        except OperationCancelled:
+            raise
+        except Exception:  # noqa: BLE001 — a cache is optional, not an evidence repair
+            failed += 1
+    if job_cancelled():
+        raise OperationCancelled()
+    return settled, failed
 
 
 def _write_entry(path, entry):
@@ -71,7 +141,7 @@ def _stamp(path, root):
         not resolved.is_relative_to(root)
         or candidate.is_symlink()
         or not resolved.is_file()
-        or Path(str(resolved) + ".wal").exists()
+        or os.path.lexists(str(resolved) + ".wal")
     ):
         raise ValueError("Unstable layout file")
     info = resolved.stat()

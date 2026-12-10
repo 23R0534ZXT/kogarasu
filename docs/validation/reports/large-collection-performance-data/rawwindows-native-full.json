@@ -1,0 +1,361 @@
+{
+  "format": "kogarasu-public-native-corpus-qualification",
+  "version": 1,
+  "date": "2026-12-10",
+  "provenance": {
+    "kind": "genuine original public Windows artifacts (multi-origin laboratory corpus, not a single customer incident)",
+    "release": "https://github.com/23R0534ZXT/kogarasu/releases/tag/raw-artifacts-v1",
+    "release_zip_sha256": "bb363f7b0a04f1e4ffdce98a6f85a79809e6f48d001c7abf5b4149163289e8d2",
+    "release_zip_bytes": 521449067,
+    "release_manifest_sha256": "2ae81ed8720c0d48adbf970f5c7312278478ea45d9e1e49c0e922fea610640b6",
+    "principal_upstream": "https://github.com/AndrewRathbun/DFIRArtifactMuseum/tree/7d16ff39c9efc0ddd7307fcb3d30ff5c6e8d99f3",
+    "principal_upstream_license": "MIT (other reference-reader licenses in release notices)",
+    "selection": "Only original native Windows entries; synthetic Linux, named APT/CTF origins, exact credential-focused filenames and executable/script suffixes excluded. Publisher archive and per-member SHA256 verified before benchmark; original artifacts not rewritten.",
+    "source_files": 2285,
+    "source_bytes": 1148998839,
+    "source_allocated_bytes": 1153892352,
+    "source_corpus_sha256": "ba4b677739e82aaebcd01eac7533e623301609a5abe6ddf6ddf69b408521ae0d",
+    "source_sha256_verified": true,
+    "source_unchanged": true
+  },
+  "machine": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.12.14",
+    "logical_cpus": 5,
+    "machine_ram_bytes": 18882637824,
+    "memory_mb": 1024,
+    "parsing_threads": 3,
+    "query_threads": 4
+  },
+  "tools": {
+    "dotnet_runtime": "10.0.16",
+    "native_readers": "13 repository-pinned readers verified by SHA256",
+    "archive_decoder": "7-Zip 26.06",
+    "limitations": "Custom Shellbags build unavailable; not all optional readers installed."
+  },
+  "snapshot": {
+    "cold_optimized_source_manifest_sha256": "526ec892d5bfc498ee52085ed23a41d7b17b08b7db0f8cab31d15249ae3630b3",
+    "cold_git_base": "6d3bcb45eadf2be58769b8d3b4e81d6f9d8ce208",
+    "cold_notes": "Stable optimized snapshot with native batching; before subsequent checkpoint robustness patch. Functional coverage while synthetic benchmark ran concurrently, not a controlled timing comparison."
+  },
+  "preflight": {
+    "free": 19434631168,
+    "recommended": 6111428133,
+    "size": 1148998839,
+    "files": 2285,
+    "basis": "folder",
+    "status": "ok"
+  },
+  "import": {
+    "status": "complete_with_warnings",
+    "files": 2286,
+    "analyses": 3224,
+    "failed_files": 29,
+    "warning_files": 1,
+    "incomplete_members": 0
+  },
+  "file_dispositions": {
+    "complete": 2081,
+    "companion": 45,
+    "attention": 115,
+    "duplicate": 45
+  },
+  "reader_dispositions": {
+    "AmcacheParser / complete": 1,
+    "EvtxECmd / complete": 138,
+    "JLECmd / complete": 10,
+    "LECmd / complete": 893,
+    "MFTECmd / complete": 9,
+    "PECmd / complete": 1002,
+    "RBCmd / complete": 1,
+    "AppCompatCacheParser / complete": 2,
+    "RECmd / complete": 24,
+    "RecentFileCacheParser / complete": 1,
+    "SQLECmd / complete": 1,
+    "SRUM / complete": 3,
+    "WxTCmd / complete": 2,
+    "RECmd / error": 7,
+    "Shellbags / error": 21,
+    "WebCache / complete": 1,
+    "AmcacheParser / error": 2,
+    "JLECmd / no_output": 1,
+    "PECmd / error": 2,
+    "Files / complete": 2,
+    "RECmd / no_output": 19,
+    "SRUM / complete_with_warnings": 1,
+    "WxTCmd / no_output": 1,
+    "EvtxECmd / no_output": 65,
+    "AppCompatCacheParser / error": 1,
+    "PECmd / no_output": 1,
+    "native / complete": 1
+  },
+  "native_batches": {
+    "total_member_receipts": 1494,
+    "by_reader_status": [
+      {
+        "tool": "EvtxECmd",
+        "status": "complete",
+        "count": 137
+      },
+      {
+        "tool": "EvtxECmd",
+        "status": "no_output",
+        "count": 65
+      },
+      {
+        "tool": "LECmd",
+        "status": "complete",
+        "count": 501
+      },
+      {
+        "tool": "PECmd",
+        "status": "complete",
+        "count": 791
+      }
+    ]
+  },
+  "cold": {
+    "status": "complete",
+    "raw_grids": 3224,
+    "rows": 843494,
+    "layouts": [
+      {
+        "layout": "files",
+        "cycle": 0,
+        "grids": 3224,
+        "rows": 843494,
+        "verified_records": 26,
+        "sampled_grids": 16,
+        "sampled_rows": 214773
+      },
+      {
+        "layout": "artifacts",
+        "cycle": 1,
+        "grids": 16,
+        "rows": 843494,
+        "verified_records": 26,
+        "sampled_grids": 16,
+        "sampled_rows": 843494
+      },
+      {
+        "layout": "combined",
+        "cycle": 1,
+        "grids": 1,
+        "rows": 843494,
+        "verified_records": 26,
+        "sampled_grids": 1,
+        "sampled_rows": 843494
+      },
+      {
+        "layout": "files",
+        "cycle": 1,
+        "grids": 3224,
+        "rows": 843494,
+        "verified_records": 0,
+        "sampled_grids": 16,
+        "sampled_rows": 214773
+      }
+    ],
+    "summary": {
+      "case_catalogue / artifacts": {
+        "count": 1,
+        "median_s": 0.488175,
+        "p95_s": 0.488175,
+        "max_s": 0.488175
+      },
+      "case_catalogue / combined": {
+        "count": 1,
+        "median_s": 0.812304,
+        "p95_s": 0.812304,
+        "max_s": 0.812304
+      },
+      "case_catalogue / files": {
+        "count": 2,
+        "median_s": 1.054272,
+        "p95_s": 1.447792,
+        "max_s": 1.447792
+      },
+      "grid_last_page / artifacts": {
+        "count": 12,
+        "median_s": 0.057166,
+        "p95_s": 0.258971,
+        "max_s": 0.258971
+      },
+      "grid_last_page / combined": {
+        "count": 1,
+        "median_s": 0.509797,
+        "p95_s": 0.509797,
+        "max_s": 0.509797
+      },
+      "grid_last_page / files": {
+        "count": 6,
+        "median_s": 0.059023,
+        "p95_s": 0.137273,
+        "max_s": 0.137273
+      },
+      "grid_page / artifacts / first": {
+        "count": 16,
+        "median_s": 0.179053,
+        "p95_s": 1.392677,
+        "max_s": 1.392677
+      },
+      "grid_page / artifacts / repeat": {
+        "count": 16,
+        "median_s": 0.190097,
+        "p95_s": 1.30501,
+        "max_s": 1.30501
+      },
+      "grid_page / combined / first": {
+        "count": 1,
+        "median_s": 0.188807,
+        "p95_s": 0.188807,
+        "max_s": 0.188807
+      },
+      "grid_page / combined / repeat": {
+        "count": 1,
+        "median_s": 0.01794,
+        "p95_s": 0.01794,
+        "max_s": 0.01794
+      },
+      "grid_page / files / first": {
+        "count": 32,
+        "median_s": 0.213166,
+        "p95_s": 0.427502,
+        "max_s": 0.590076
+      },
+      "grid_page / files / repeat": {
+        "count": 32,
+        "median_s": 0.1565,
+        "p95_s": 0.309741,
+        "max_s": 0.329707
+      },
+      "group_expansion / combined / first": {
+        "count": 1,
+        "median_s": 0.30917,
+        "p95_s": 0.30917,
+        "max_s": 0.30917
+      },
+      "group_expansion / combined / repeat": {
+        "count": 1,
+        "median_s": 0.153989,
+        "p95_s": 0.153989,
+        "max_s": 0.153989
+      },
+      "import / files": {
+        "count": 1,
+        "median_s": 800.700247,
+        "p95_s": 800.700247,
+        "max_s": 800.700247
+      },
+      "layout_switch / artifacts": {
+        "count": 1,
+        "median_s": 516.320916,
+        "p95_s": 516.320916,
+        "max_s": 516.320916
+      },
+      "layout_switch / combined": {
+        "count": 1,
+        "median_s": 546.377236,
+        "p95_s": 546.377236,
+        "max_s": 546.377236
+      },
+      "layout_switch / files": {
+        "count": 1,
+        "median_s": 2.579161,
+        "p95_s": 2.579161,
+        "max_s": 2.579161
+      },
+      "layout_validation / artifacts": {
+        "count": 1,
+        "median_s": 1.72599,
+        "p95_s": 1.72599,
+        "max_s": 1.72599
+      },
+      "layout_validation / combined": {
+        "count": 1,
+        "median_s": 0.230149,
+        "p95_s": 0.230149,
+        "max_s": 0.230149
+      },
+      "layout_validation / files": {
+        "count": 2,
+        "median_s": 1.58368,
+        "p95_s": 3.135182,
+        "max_s": 3.135182
+      },
+      "source_inventory": {
+        "count": 1,
+        "median_s": 0.237261,
+        "p95_s": 0.237261,
+        "max_s": 0.237261
+      },
+      "source_reinventory": {
+        "count": 1,
+        "median_s": 0.334564,
+        "p95_s": 0.334564,
+        "max_s": 0.334564
+      },
+      "source_row_oracle": {
+        "count": 1,
+        "median_s": 3.174936,
+        "p95_s": 3.174936,
+        "max_s": 3.174936
+      },
+      "source_sha256_after": {
+        "count": 1,
+        "median_s": 5.611024,
+        "p95_s": 5.611024,
+        "max_s": 5.611024
+      },
+      "source_sha256_before": {
+        "count": 1,
+        "median_s": 5.874748,
+        "p95_s": 5.874748,
+        "max_s": 5.874748
+      }
+    },
+    "peak_process_tree_rss_bytes": 1381572608,
+    "minimum_free_bytes": 9081257984,
+    "working_directory_file_bytes": 4895214530
+  },
+  "validation": "Complete row-reference partition checked for every layout; deterministic sampled source-field values compared, 64-row bounded first/repeat/deep pages. Source inventory, sizes, mtimes and SHA256 independently verified unchanged after first layout cycle. Reader attention/empty/failure dispositions are not hidden.",
+  "scope_limit": "Actual genuine 100 GB collection not staged (32 GiB total cloud disk). This is a 1.149 GB native corpus, with no simulated source volume counted as real.",
+  "warm_attempt": {
+    "status": "not_qualified_for_this_case",
+    "reason": "No materialized-layout cache sidecars were created during original first cycle because input validation rejected 17 raw analysis databases with persistent WAL files. A restarted Host process first performed a complete read-only scan of 3,224 annotation tables, then started rebuilding the family layout instead of reusing a cache; this attempt was intentionally stopped before publication. Original case still in 3,224-grid per-file layout and complete first-cycle qualification remains valid. No hot cache timing claimed for this particular case.",
+    "diagnostic": {
+      "wal_databases": 17,
+      "wal_bytes": 1165880,
+      "affected_original_analysis_rows": 39,
+      "parser": "PECmd individual reader output",
+      "layout_cache_input_key": null,
+      "artifact_cache_sidecar_exists": false,
+      "combined_cache_sidecar_exists": false
+    },
+    "checkpoint_copy_probe": {
+      "cases": 17,
+      "wal_cleared": 17,
+      "logical_events_bookmarks_metadata_match": 17,
+      "original_case_modified": false,
+      "method": "Copied each generated analysis database and WAL into scratch; compared all logical rows/bookmarks/metadata in memory read-only; explicit SQL CHECKPOINT on writable copy and close; reopen read-only and compare. No WAL manually deleted."
+    },
+    "actual_recovery_post_fix": {
+      "settled": 17,
+      "failed": 0,
+      "seconds": 2.2475291150003613,
+      "logical_events_bookmarks_metadata_match": 17,
+      "logical_rows": 39,
+      "residual_wals": 0,
+      "layout_cache_input_key_valid": true,
+      "receipt_bytes_unchanged": true,
+      "source_corpus_sha256_unchanged": true,
+      "source_files": 2285,
+      "source_bytes": 1148998839,
+      "source_untouched": true,
+      "layout": "files",
+      "grids": 3224,
+      "rows": 843494
+    },
+    "post_fix_scope": "The released settlement helper was then applied only to the owned generated raw analysis DBs, not source evidence. It restores cache eligibility on the actual large case, but previously materialized sidecars were absent and an additional expensive layout rebuild was not performed; no hot-cycle timing is claimed for this case."
+  }
+}

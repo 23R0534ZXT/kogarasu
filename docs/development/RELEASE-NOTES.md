@@ -44,6 +44,14 @@ and source hashes preserved. The cached family and combined switches took
 release retains bounded durable checkpointing and explicitly reports
 persistent storage failures.
 
+The full 1.149 GB native Windows reference selection (2,285 original files)
+also completed: 3,224 file grids, 16 families, one combined grid, and
+843,494 rows unchanged in each layout, with source SHA-256 verified.
+First-time builds remain expensive for thousands of small existing DBs.
+A follow-up identified lingering committed analysis WALs as an obstacle
+to caching; the bounded owned-analysis recovery preserves committed values
+and does not delete WALs or modify acquired source evidence.
+
 The [performance qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.5/docs/validation/reports/large-collection-performance.md)
 records measured before/after operations, genuine Windows reader outcomes,
 large synthetic stress tests, exact row counts, and source integrity controls.

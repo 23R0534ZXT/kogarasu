@@ -406,3 +406,65 @@ merged family, legacy memory-fault injection for native layout builds, and
 missing translations. Targeted tests for these fixes passed; intentional
 layout behavior still verifies both original configuration sources and
 their exact far-column values.
+
+### Full genuine 1.149 GB Windows reference corpus
+
+Completed the previously staged public native-only Windows selection in full
+with pinned Windows readers and a three-worker parser (a multi-origin lab
+reference corpus, not a single customer acquisition). 2,285 physical regular
+source files, 1,148,998,839 bytes; source corpus digest
+`ba4b677739e82aaebcd01eac7533e623301609a5abe6ddf6ddf69b408521ae0d`.
+The receipt contained 2,286 entries including an expanded member. Source
+SHA-256 before and after the complete qualification matched.
+
+| Layout | Verified grids | Rows |
+|---|---:|---:|
+| Files | 3,224 | 843,494 |
+| Families | 16 | 843,494 |
+| Combined | 1 | 843,494 |
+| Files again | 3,224 | 843,494 |
+
+The complete original row-range partition, 26 sampled original records in
+each distinct layout, first/repeat pages and deep pages also passed. The
+reader dispositions recorded 2,081 complete, 45 companions, 45 duplicates
+and 115 attention entries; import ended `complete_with_warnings` (29 failed
+files, one warning file, no incomplete archive members). Missing custom
+Shellbags and other actual reader errors/no-output remain explicit, not
+reported as successfully decoded data. 1,494 source receipts used qualified
+native batching (791 PF, 501 LNK, 137 nonempty and 65 explicit-empty EVTX).
+
+Measured wall import was 800.700 s (13m21s), first family and combined
+builds 516.321 and 546.377 s (8m36s and 9m06s); return to files 2.579 s.
+Combined first/repeat page 188.8/17.94 ms; sampled final page 510 ms.
+Peak sampled process-tree RSS 1,381,572,608 bytes, final case storage
+4,895,214,530 bytes. These are the functional, concurrent-load measurements,
+not paired speed comparisons. The first build remains costly for thousands
+of tiny DuckDB source grids even when there are few rows in each. A warm
+layout does not require reconstructing these grids.
+
+A restart follow-up on the complete genuine corpus discovered another real
+scalability blocker: 17 of the 3,224 generated raw analysis databases retained
+ordinary committed WAL files after closure, accounting for 39 records. The
+previous conservative cache refused any WAL, so neither merged layout had
+been cached and a further switch began rebuilding. The attempt was stopped
+before publication, with the committed raw case preserved. On copies of all
+17 database/WAL pairs, validated writable open + explicit DuckDB
+`CHECKPOINT` + close removed the WAL in every case, and exact event values,
+bookmarks and metadata remained identical. No WAL was removed manually.
+
+This prompted a further owned-analysis-only recovery step before layout
+identity calculation; it must never modify original acquired evidence or
+trust an ambiguous/unsettled WAL. The complete genuine first layout cycle
+passed, but a full second real 3,224-grid hot cycle is not claimed. The
+successful 7.2M-row physical synthetic two-cycle test and focused cache
+regressions establish repeated-layout behavior in their measured scopes.
+
+The final owned-analysis WAL settlement was then run on the actual full
+genuine case (only generated analysis DBs, not acquired files). **17 settled,
+zero failed in 2.248 s**; residual WALs zero, all 39 records, bookmarks and
+recorded source metadata identical, committed collection receipt unchanged,
+and the layout input cache key valid. The source corpus SHA-256 was
+independently recomputed unchanged. A focused regression created a real
+nonempty committed WAL with a bookmark, settled it through DuckDB,
+preserved the note and verified repeated artifact layout cache reuse.
+A third full rebuild of the genuine case was not run.

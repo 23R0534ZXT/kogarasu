@@ -6262,7 +6262,7 @@ class Library:
         from fireblade.core.collection import Collection
         from fireblade.core.collection_annotations import capture, restore
         from fireblade.core.collection_organization import organize
-        from fireblade.web.layout_cache import LayoutCache
+        from fireblade.web.layout_cache import LayoutCache, settle_raw_wals
 
         if mode not in ("files", "artifacts", "combined"):
             raise ServiceError(f"Unknown layout: {mode}")
@@ -6303,7 +6303,6 @@ class Library:
             recovered = self._publish_layout(identifier, collection)
             raw = report.get("raw_documents") or report["documents"]
             rows += sum(int(doc["source"].get("rows") or 0) for doc in raw)
-            cache = LayoutCache(collection, raw)
 
             def update(text, fraction, position=position, rows=rows):
                 if progress:
@@ -6317,6 +6316,21 @@ class Library:
                     )
 
             update(f"Reading {len(raw)} source grids · {entry.name}", 0.03)
+            _settled, unresolved = settle_raw_wals(
+                collection,
+                raw,
+                progress=lambda done, total: update(
+                    f"Checkpointing owned analysis journals · {done}/{total}", 0.03
+                ),
+            )
+            if unresolved:
+                notices.append(
+                    f"{entry.name}: {unresolved} raw analysis journal(s) could not be "
+                    "checkpointed; layout caching is disabled for this collection."
+                )
+            cache = LayoutCache(collection, raw)
+            if unresolved:
+                cache.input_key = None
             cache.remember_current()
             legacy_split = any(
                 "laid out as" in note for note in report.get("organization_notes") or []
@@ -6377,7 +6391,8 @@ class Library:
             if job_cancelled():
                 raise OperationCancelled()
             self._publish_layout(identifier, collection, previous, previous_paths)
-            LayoutCache(collection, raw).remember_current(new_layout=cached is None)
+            if not unresolved:
+                LayoutCache(collection, raw).remember_current(new_layout=cached is None)
             notices.extend(report.get("organization_notes") or [])
             changed += 1
             grids += len(report["documents"])

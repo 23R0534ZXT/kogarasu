@@ -50,3 +50,8 @@ corpus campaign. Cached second family and combined switches were 1.097 s and
 0.503 s respectively. The first-build duration includes substantial concurrent
 and tracing overhead; the recovery demonstrates correctness and reuse, not a
 controlled first-build speed improvement.
+
+- `rawwindows-native-full.json`: completed full genuine 1.149 GB reference corpus,
+  all three initial layouts, reader dispositions and exact source integrity;
+  restart cache obstruction, isolated WAL checkpoint comparison and actual
+  17/17 owned-analysis WAL settlement. No unperformed full hot cycle is claimed.

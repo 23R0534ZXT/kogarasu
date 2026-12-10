@@ -1,6 +1,8 @@
 """Layout switching must reuse verified grids without retaining deleted annotations."""
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -134,3 +136,40 @@ def test_known_empty_annotations_are_reused_until_analysis_changes(imported, mon
     library.bookmark(identifier, 0, 1, "A new annotation")
     library.close_case(identifier)
     assert list(collection_annotations.capture(collection).values()) == ["A new annotation"]
+
+
+def test_owned_raw_wal_is_checkpointed_before_layout_caching(imported, monkeypatch):
+    """A valid committed journal must not force every layout to rebuild."""
+    library, identifier = imported
+    raw = library.case(identifier)["analyses"][0]["recorded_path"]
+    library.close_case(identifier)
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os,sys; from fireblade.core.engine import Case; "
+            "case=Case(sys.argv[1]); case.db.execute(\"SET checkpoint_threshold='1GB'\"); "
+            "case.bookmark(1,'Journal note'); os._exit(0)",
+            raw,
+        ],
+        check=True,
+        timeout=20,
+    )
+    wal = Path(raw + ".wal")
+    assert wal.stat().st_size > 0
+    library.reorganize(identifier, "artifacts")
+    families = _paths(library, identifier)
+    assert not wal.exists()
+    library.reorganize(identifier, "combined")
+    assert "Journal note" in library.rows(identifier, 0)["row_bookmarks"].values()
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A settled journal should not force a repeated rebuild")
+
+    monkeypatch.setattr(collection_organization, "organize", forbidden)
+    library.reorganize(identifier, "artifacts")
+    assert _paths(library, identifier) == families
+    assert any(
+        "Journal note" in library.rows(identifier, entry["index"])["row_bookmarks"].values()
+        for entry in library.case(identifier)["analyses"]
+    )
