@@ -62,6 +62,34 @@ def extra(tag, data):
     return struct.pack("<HH", tag, len(data)) + data
 
 
+@pytest.mark.parametrize("central_access", [0, 1, (1 << 64) - 1])
+def test_complete_central_ntfs_times_avoid_local_header_reads(monkeypatch, central_access):
+    epoch = 116_444_736_000_000_000
+    member = zipfile.ZipInfo("member.csv")
+
+    def ntfs(times):
+        return extra(10, bytes(4) + extra(1, struct.pack("<QQQ", *times)))
+
+    member.extra = ntfs((epoch + 1, central_access, epoch + 3))
+    local = ntfs((epoch + 4, epoch + 5, epoch + 6))
+    accesses = []
+
+    def local_extra(stream, info):
+        accesses.append(info)
+        return local
+
+    monkeypatch.setattr(archives, "_zip_local_extra", local_extra)
+    clocks = archives._recorded_times(member, io.BytesIO())
+    assert clocks["modified"] == "1970-01-01T00:00:00.000000100+00:00"
+    assert clocks["created"] == "1970-01-01T00:00:00.000000300+00:00"
+    if central_access == 1:
+        assert accesses == []
+        assert clocks["accessed"] == "1601-01-01T00:00:00.000000100+00:00"
+    else:
+        assert accesses == [member]
+        assert clocks["accessed"] == "1970-01-01T00:00:00.000000500+00:00"
+
+
 @pytest.mark.parametrize("ntfs_first", [False, True])
 def test_zip_filetime_retains_last_tick_and_precedence_over_unix_seconds(tmp_path, ntfs_first):
     source = tmp_path / "clocks.zip"

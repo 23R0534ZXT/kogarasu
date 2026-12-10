@@ -461,6 +461,31 @@ def _zip_local_extra(stream, member):
         stream.seek(position)
 
 
+def _zip_extra_times(extra, *, local):
+    fields = ("modified", "accessed", "created")
+    unix, ntfs = {}, {}
+    for kind, field in _extra_fields(extra):
+        if kind == 0x5455 and field:
+            offset = 1
+            for bit, key in enumerate(fields if local else fields[:1]):
+                if field[0] & (1 << bit):
+                    if len(field) < offset + 4:
+                        break
+                    stamp = struct.unpack_from("<i", field, offset)[0]
+                    unix[key] = time_from_ns(stamp * 1_000_000_000)
+                    offset += 4
+        elif kind == 0x000A:
+            for tag, data in _extra_fields(field[4:]):
+                if tag == 1 and len(data) == 24:
+                    for key, ticks in zip(fields, struct.unpack("<QQQ", data)):
+                        if ticks:
+                            try:
+                                ntfs[key] = time_from_ns((ticks - 116_444_736_000_000_000) * 100)
+                            except (OverflowError, ValueError):
+                                continue
+    return unix, ntfs
+
+
 def _recorded_times(member, zip_source=None):
     if isinstance(member, external_archives.Member):
         return member.times.copy()
@@ -477,33 +502,16 @@ def _recorded_times(member, zip_source=None):
                 result[key] = _pax_clock(pax[name])
         return result
 
-    # NTFS FILETIME is more precise than the Unix seconds often present in
-    # the same member. A later coarse extra must not erase the finer clock.
-    fields = ("modified", "accessed", "created")
-    ntfs = {}
-    local = _zip_local_extra(zip_source, member) if zip_source is not None else b""
-    for extra, is_local in ((local, True), (member.extra, False)):
-        for kind, field in _extra_fields(extra):
-            if kind == 0x5455 and field:
-                offset = 1
-                for bit, key in enumerate(fields if is_local else fields[:1]):
-                    if field[0] & (1 << bit):
-                        if len(field) < offset + 4:
-                            break
-                        stamp = struct.unpack_from("<i", field, offset)[0]
-                        result[key] = time_from_ns(stamp * 1_000_000_000)
-                        offset += 4
-            elif kind == 0x000A:
-                for tag, data in _extra_fields(field[4:]):
-                    if tag == 1 and len(data) == 24:
-                        for key, ticks in zip(fields, struct.unpack("<QQQ", data)):
-                            if ticks:
-                                try:
-                                    ntfs[key] = time_from_ns(
-                                        (ticks - 116_444_736_000_000_000) * 100
-                                    )
-                                except (OverflowError, ValueError):
-                                    continue
+    # Central NTFS clocks take precedence over local NTFS clocks, then Unix
+    # seconds. A complete central triple already determines the final result.
+    unix, ntfs = _zip_extra_times(member.extra, local=False)
+    if zip_source is not None and len(ntfs) < 3:
+        local_unix, local_ntfs = _zip_extra_times(_zip_local_extra(zip_source, member), local=True)
+        result.update(local_unix)
+        result.update(unix)
+        result.update(local_ntfs)
+    else:
+        result.update(unix)
     result.update(ntfs)
     try:
         result["archive_modified_local"] = datetime(*member.date_time).isoformat()
