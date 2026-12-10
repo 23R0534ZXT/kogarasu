@@ -1,12 +1,52 @@
 import csv
 import hashlib
 
+import duckdb
 import pytest
 
 from fireblade.core import csv_chunks
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.models import View
+
+
+def test_generated_csv_preserves_a_record_above_the_native_sniffer_limit(tmp_path):
+    source = tmp_path / "generated.csv"
+    text = "é" * 1_018_400
+    with source.open("w", encoding="utf-8", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerows([["Line", "Text"], ["1", text]])
+    case = Case(tmp_path / "analysis.timeline")
+    try:
+        info = case.import_csv(
+            source, delimiter=",", provenance={"working_path": str(source), "parser": "Files"}
+        )
+        assert info["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
+        assert info["rows"] == 1
+        assert case.db.execute("SELECT __row_id,c0,c1,c2 FROM events").fetchone() == (
+            1,
+            "1",
+            text,
+            "Files",
+        )
+    finally:
+        case.close()
+
+
+@pytest.mark.parametrize("generated", [True, False])
+def test_long_csv_retry_preserves_chunk_and_direct_import_limits(tmp_path, monkeypatch, generated):
+    source = tmp_path / "long.csv"
+    source.write_bytes(b"Line,Text\n1," + b"x" * 2_036_800 + b"\n")
+    provenance = {"working_path": str(source)} if generated else None
+    if generated:
+        monkeypatch.setattr(csv_chunks, "CHUNK_BYTES", 2_000_000)
+    case = Case(tmp_path / "analysis.timeline")
+    try:
+        with pytest.raises(duckdb.InvalidInputException, match="Maximum line size"):
+            case.import_csv(source, delimiter=",", provenance=provenance)
+        assert case.db.execute("SHOW TABLES").fetchall() == []
+    finally:
+        case.close()
 
 
 def test_wide_unicode_records_are_flushed_without_accumulating_hundreds_of_rows(tmp_path):

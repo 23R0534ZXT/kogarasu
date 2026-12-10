@@ -566,7 +566,29 @@ class Case:
                                 blank_records = self._validate_csv_records(
                                     input_path, separator, progress
                                 )
-                            relation = self.db.read_csv(scan_path, **options)
+                            try:
+                                relation = self.db.read_csv(scan_path, **options)
+                            except duckdb.InvalidInputException as exc:
+                                # A generated table can hold an entire text line in one
+                                # field. Retry the native sniffer only if the whole CSV
+                                # fits within the existing per-worker chunk budget.
+                                size = input_path.stat().st_size
+                                limit = min(
+                                    csv_chunks.CHUNK_BYTES, self.settings.memory_mb * 1024**2 // 16
+                                )
+                                if (
+                                    not provenance
+                                    or not provenance.get("working_path")
+                                    or delimiter != ","
+                                    or size > limit
+                                    or "\nMaximum line size of " not in str(exc)
+                                ):
+                                    raise
+                                self.db.execute("ROLLBACK")
+                                self.check_cancelled()
+                                self.db.execute("BEGIN")
+                                options["max_line_size"] = size
+                                relation = self.db.read_csv(scan_path, **options)
                             headers = relation.columns
                             if not headers:
                                 raise ValueError("Aucune colonne dans le CSV")
