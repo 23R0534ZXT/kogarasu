@@ -83,6 +83,70 @@ def test_parallel_scheduler_bounds_pending_private_receipts(tmp_path, monkeypatc
     assert peak <= 8
 
 
+@pytest.mark.parametrize("duplicate_size", [False, True])
+def test_large_fresh_archive_member_can_start_early_but_is_merged_in_order(
+    tmp_path, monkeypatch, duplicate_size
+):
+    work = collection(tmp_path)
+    monkeypatch.setattr(work, "workers", lambda: 2)
+    pending = []
+    for i in range(20):
+        source = work.root / f"part-{i:02}"
+        size = 100 * 1024**2 if i == 17 or (duplicate_size and i == 18) else 1024
+        pending.append((source, {"path": str(source), "size": size, "container": "archive"}))
+    work._fresh_archive_roots[work.root] = ("archive", frozenset(p for p, _ in pending))
+    observed = []
+    merged = []
+    big_started = threading.Event()
+
+    def parse(source, entry):
+        if source == pending[17][0]:
+            big_started.set()
+        if source == pending[0][0]:
+            observed.append(big_started.wait(0.5))
+        entry["status"] = "complete"
+        return []
+
+    monkeypatch.setattr(work, "_parse_entry", parse)
+    monkeypatch.setattr(work, "_merge", lambda entry, docs: merged.append(entry["path"]))
+    work._run_entries(pending)
+    assert observed == [not duplicate_size]
+    assert merged == [str(path) for path, _ in pending]
+    assert all(entry["status"] == "complete" for _, entry in pending)
+
+
+def test_early_archive_worker_is_accounted_for_when_cancelled_before_its_window(
+    tmp_path, monkeypatch
+):
+    work = collection(tmp_path)
+    monkeypatch.setattr(work, "workers", lambda: 2)
+    pending = [
+        (work.root / str(i), {"path": str(work.root / str(i)), "size": 500, "container": "zip"})
+        for i in range(25)
+    ]
+    large, receipt = pending[-1]
+    receipt["size"] = 100 * 1024**2
+    work._fresh_archive_roots[work.root] = ("zip", frozenset(p for p, _ in pending))
+    stop = threading.Event()
+    large_started = threading.Event()
+
+    def parse(source, entry):
+        if source == large:
+            entry["sha256"] = "retained identity"
+            large_started.set()
+            assert stop.wait(3)
+            raise OperationCancelled()
+        assert large_started.wait(3)
+        stop.set()
+        raise OperationCancelled()
+
+    monkeypatch.setattr(work, "_parse_entry", parse)
+    with cancellation_scope(stop), pytest.raises(OperationCancelled):
+        work._run_entries(pending)
+    assert receipt["status"] == "cancelled"
+    assert receipt["sha256"] == "retained identity"
+
+
 def test_memory_reservations_are_aggregate_and_cancellable(tmp_path):
     work = collection(tmp_path)
     work._import_memory_limit = 128

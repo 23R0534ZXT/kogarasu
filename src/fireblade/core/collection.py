@@ -682,6 +682,33 @@ def execute(command, cwd, log, timeout=3600):
                 process.wait(timeout=10)
 
 
+def _early_large_member(pending, archive_roots, plans, workers):
+    """Reserve one worker for a costly private member beyond the ordered merge window."""
+    if workers < 2 or not archive_roots or len(pending) <= workers * 4:
+        return None
+    largest = 64 * 1024**2 - 1
+    candidate = None
+    for index, (_source, entry) in enumerate(pending):
+        size = entry.get("size") or 0
+        if size > largest:
+            largest, candidate = size, index
+        elif size == largest:
+            # Equal-size inputs might be identical: keep their normal dispatch order.
+            candidate = None
+    if candidate is None or candidate < workers * 4:
+        return None
+    source, entry = pending[candidate]
+    if source in plans or entry.get("sha256") or not entry.get("container"):
+        return None
+    for parent in source.parents:
+        if parent in archive_roots:
+            owner, extracted = archive_roots[parent]
+            if owner == entry["container"] and source in extracted:
+                return source, entry
+            break
+    return None
+
+
 def _legacy_duplicate_key(entry):
     digest = entry["sha256"]
     if entry.get("tools") == ["CatScale"]:
@@ -3243,6 +3270,8 @@ class Collection:
             check_cancel,
             archive_roots=self._fresh_archive_roots,
         )
+        workers = self.workers()
+        early = _early_large_member(pending, self._fresh_archive_roots, plans, workers)
         self._fresh_archive_roots.clear()
 
         def prepare(source):
@@ -3251,7 +3280,6 @@ class Collection:
                     plans.pop(member, None)
                 self._native_prepared.update(native_batches.prepare(self, group))
 
-        workers = self.workers()
         if workers <= 1 or len(pending) < 2:
             for source, entry in pending:
                 self.progress_state.begin(self.label_for(source), self._weight(entry))
@@ -3284,19 +3312,29 @@ class Collection:
             entries = iter(pending)
             inflight = deque()
 
-            def schedule():
-                try:
-                    source, entry = next(entries)
-                except StopIteration:
-                    return
-                prepare(source)
+            def submit(source, entry):
                 parsed = copy.deepcopy(entry)
                 future = pool.submit(context.copy().run, self._parse_entry, source, parsed)
-                inflight.append((source, entry, parsed, future))
+                return source, entry, parsed, future
+
+            early_task = submit(*early) if early else None
+
+            def schedule():
+                nonlocal early_task
+                for source, entry in entries:
+                    if early_task is not None and source == early_task[0]:
+                        # The task already occupies a slot. Put its result in its
+                        # original position before consuming the next free slot.
+                        inflight.append(early_task)
+                        early_task = None
+                        continue
+                    prepare(source)
+                    inflight.append(submit(source, entry))
+                    break
 
             merged = 0
             try:
-                for _ in range(workers * 4):
+                for _ in range(workers * 4 - int(early_task is not None)):
                     schedule()
                 while inflight:
                     # A worker sees the stop through its copied context, but a file that
@@ -3314,6 +3352,10 @@ class Collection:
                     merged += 1
                     schedule()
             except OperationCancelled:
+                if early_task is not None:
+                    # This member lies beyond the current window and follows
+                    # every entry already queued, including during cancellation.
+                    inflight.append(early_task)
                 for _source, _entry, _parsed, future in inflight:
                     future.cancel()
                 # A cancelled collection keeps what it had already finished: the files
