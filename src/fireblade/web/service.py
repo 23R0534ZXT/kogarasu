@@ -567,7 +567,9 @@ class Library:
             if not include_headers:
                 # The grid gets its column labels with its first page of rows.
                 item["source_info"] = {
-                    field: value for field, value in item["source_info"].items() if field != "headers"
+                    field: value
+                    for field, value in item["source_info"].items()
+                    if field != "headers"
                 }
         layouts = {info["layout"] for info in collection_cache.values()}
         summary["layout"] = next(iter(layouts)) if len(layouts) == 1 else None

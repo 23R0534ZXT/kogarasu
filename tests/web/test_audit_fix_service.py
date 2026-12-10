@@ -439,7 +439,9 @@ def test_upload_workbook_imports_sheet_not_just_inventory(tmp_path, monkeypatch)
         assert detail["analyses"][0]["source_info"]["sheet"] == "Data"
         compact = client.get(route, params={"include_headers": False}).json()
         info = compact["analyses"][0]["source_info"]
-        assert info == {k: v for k, v in detail["analyses"][0]["source_info"].items() if k != "headers"}
+        assert info == {
+            k: v for k, v in detail["analyses"][0]["source_info"].items() if k != "headers"
+        }
         assert client.get(route + "/analyses/0/rows").json()["columns"] == ["__row_id", "Name"]
         assert len(client.get(route + "/imports").json()["collections"]) == 1
 

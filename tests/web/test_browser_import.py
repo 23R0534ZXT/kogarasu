@@ -459,9 +459,7 @@ def test_stopping_an_import_ends_it_and_keeps_what_was_written(empty_page, serve
     message = status(page)
     # said as what it is: a stop, with what stays in the case — never "N file(s) imported"
     assert message.startswith("Import stopped — "), message
-    assert re.search(
-        r"no analysis grid was created|completed analysis grid", message
-    ), message
+    assert re.search(r"no analysis grid was created|completed analysis grid", message), message
     if "no analysis grid was created" in message:
         return
     # the case still opens and lists whatever was written before the stop
