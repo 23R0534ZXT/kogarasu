@@ -43,6 +43,7 @@ TEXT_BYTES = (
 )  # a text file is read to here; the rest is counted, not dropped silently
 JSON_BYTES = 32 * 1024**2
 JSON_SUFFIXES = {".json", ".jsonl", ".js"}
+MOZLZ4_MAGIC = b"mozLz40\0"
 
 INVENTORY_HEADER = [
     "Path",
@@ -82,7 +83,7 @@ def classify(path, *, head=None, pe_header=None):
             return "binary"
     if head.startswith(b"SQLite format 3\x00"):
         return "sqlite"
-    if head.startswith(b"mozLz40\x00"):
+    if head.startswith(MOZLZ4_MAGIC):
         return "mozlz4"
     if head[:2] == b"MZ" and (pe_header if pe_header is not None else pe_fields(path, head=head)):
         return "pe"
@@ -526,7 +527,7 @@ def _json_text(source, compressed, encoding=None, source_bytes=None):
             import lz4.block
 
             header = stream.read(12)
-            if len(header) != 12 or not header.startswith(b"mozLz40\0"):
+            if len(header) != 12 or not header.startswith(MOZLZ4_MAGIC):
                 raise ValueError("Invalid Firefox compressed JSON header.")
             declared = int.from_bytes(header[8:12], "little")
             if declared > JSON_BYTES:

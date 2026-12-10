@@ -28,6 +28,7 @@ from zstandard import ZstdError
 
 from fireblade.core import external_archives
 from fireblade.core.errors import OperationCancelled
+from fireblade.core.generic_files import MOZLZ4_MAGIC
 from fireblade.core.paths import resolved_directory_inside
 from fireblade.core.protected_zip import ZipMembers
 from fireblade.core.timestamps import time_from_ns
@@ -244,6 +245,9 @@ def archive_kind(path, *, prefix=None):
         if prefix is None:
             with path.open("rb") as stream:
                 prefix = stream.read(4096)
+        if prefix.startswith(MOZLZ4_MAGIC):
+            # Firefox uses a sized LZ4 block for JSON, including files named *.lz4.
+            return None
         if prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
             if document_kind is not None and zip_document_kind(path) == document_kind:
                 return None

@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 import zipfile
 
+import lz4.block
 import lz4.frame
 import pytest
 import zstandard
@@ -78,6 +79,26 @@ def test_zip_compression_methods_renamed_multimember(tmp_path, method):
         for name, data in EXPECTED.items():
             archive.writestr(name, data)
     extract_exact(source, tmp_path / "out", EXPECTED, kind="zip")
+
+
+def test_renamed_zip_distinguishes_mozilla_json_blocks_and_regular_lz4_frames(tmp_path):
+    from fireblade.core.collection import Collection, ToolPack
+
+    source = tmp_path / "evidence"
+    raw = b'[{"id":1},{"id":2}]'
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("browser.lz4", b"mozLz40\0" + lz4.block.compress(raw))
+        archive.writestr("plain.csv.lz4", lz4.frame.compress(CSV))
+    assert archives.archive_kind(source) == "zip"
+    case = Collection(source, tmp_path / "case", ToolPack(tmp_path / "tools"))
+    case.read_everything = True
+    result = case.parse()
+    members = {e["label"].rsplit("!/", 1)[-1]: e for e in result["files"] if e.get("container")}
+    assert members["browser.lz4"]["status"] == "complete"
+    assert members["browser.lz4"]["reader_settings"]["kind"] == "mozlz4"
+    assert members["plain.csv.lz4"]["kind"] == "archive"
+    assert members["plain.csv"]["status"] == "complete"
+    assert sorted(d["source"]["rows"] for d in result["documents"]) == [2, 2]
 
 
 @pytest.mark.parametrize("format", [tarfile.USTAR_FORMAT, tarfile.GNU_FORMAT, tarfile.PAX_FORMAT])
