@@ -221,7 +221,9 @@ def _manifest_path(folder, title):
 
 
 def _sparse_preferred(sources, width):
-    if width > MAX_COLUMNS:
+    from fireblade.core.sparse_union import sparse
+
+    if width > MAX_COLUMNS or any(sparse(doc["source"]) for doc, _origin in sources):
         return True
     # Dense grids also inline provenance ranges in analysis/session metadata.
     # Use the manifest-only compact layout before reaching the analysis metadata

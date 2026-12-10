@@ -138,6 +138,69 @@ def grid_rows(document):
         case.close()
 
 
+def test_wide_reader_table_retains_every_field_across_reopen_and_union(tmp_path):
+    import csv
+
+    from fireblade.core import collection_organization
+
+    headers = [f"field.{i}" for i in range(1100)]
+    values = [f"value {i}" if i % 3 else "" for i in range(len(headers))]
+    values[9] = 'quoted, text\nwith "punctuation"'
+    source = tmp_path / "records.csv"
+    with source.open("w", encoding="utf-8", newline="") as stream:
+        csv.writer(stream).writerows([headers, values, list(reversed(values))])
+    target = tmp_path / "original.timeline"
+    case = Case(target)
+    try:
+        info = case.import_csv(
+            source,
+            delimiter=",",
+            provenance={
+                "parser": "Files",
+                "artifact": "evidence.json",
+                "working_path": str(source),
+            },
+        )
+        assert case.sparse
+    finally:
+        case.close()
+    expected = [
+        [value or None for value in row] + ["evidence.json", "Files"]
+        for row in (values, reversed(values))
+    ]
+    case = Case(target, read_only=True)
+    try:
+        assert case.headers == headers + ["Fireblade_ArtifactSource", "Fireblade_Parser"]
+        assert [list(row[1:]) for row in case.page(View())] == expected
+        assert case.count(View(search="punctuation")) == 2
+    finally:
+        case.close()
+    documents, files = evidence(tmp_path)
+    documents.append(dict(path=str(target), source=info))
+    files.append(
+        dict(
+            path="evidence.json",
+            runs=[
+                dict(
+                    tool="Files",
+                    outputs=[dict(csv=str(source), analysis=str(target), family="JSON")],
+                )
+            ],
+        )
+    )
+    collection = FakeCollection(tmp_path, documents, files, "combined")
+    collection_organization.organize(collection)
+    (merged,) = collection.report["documents"]
+    result = Case(merged["path"], read_only=True)
+    try:
+        assert result.sparse and result.count(View()) == 6
+        rows = result.rows_by_ids([5, 6])
+        indices = [result.headers.index(name) + 1 for name in info["headers"]]
+        assert [[rows[n][i] for i in indices] for n in (5, 6)] == expected
+    finally:
+        result.close()
+
+
 def test_by_artifact_merges_every_evtx_into_one_grid(tmp_path):
     documents, files = evidence(tmp_path)
     collection = FakeCollection(tmp_path, documents, files, "artifacts")

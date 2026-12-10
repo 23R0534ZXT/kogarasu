@@ -15,6 +15,34 @@ from tests.core.test_import_audit_archives_external import require
 from tests.core.test_import_audit_linux_logs import LINE, SECOND, read_rows
 
 
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("events.log", b"\0" + (3 << 24).to_bytes(4, "little") + b"\0" * 19 + b"event data"),
+        ("app.customDestinations-ms", struct.pack("<6I", 2, 1, 0, 1, 2, 0xBABFFBAB)),
+    ],
+)
+def test_weak_lzma_header_keeps_ordinary_windows_evidence(tmp_path, name, data):
+    source = tmp_path / name
+    source.write_bytes(data)
+    assert archives.compression_kind(data) is None
+    assert archives.archive_kind(source) is None
+
+
+def test_lzma_probe_accepts_renamed_and_empty_streams_and_preserves_named_damage(tmp_path):
+    empty = lzma.compress(b"", format=lzma.FORMAT_ALONE)
+    frame = lzma.compress(b"actual compressed data", format=lzma.FORMAT_ALONE)
+    source = tmp_path / "source.payload"
+    for data in (empty, frame, empty + frame):
+        source.write_bytes(data)
+        assert archives.compression_kind(data) == "lzma"
+        assert archives.archive_kind(source) == "lzma"
+    damaged = tmp_path / "damaged.lzma"
+    damaged.write_bytes(b"not compressed data")
+    assert archives.archive_kind(damaged) == "lzma"
+    assert not archives.is_archive(damaged)
+
+
 @pytest.mark.parametrize("reader", [linux_logs, catscale])
 @pytest.mark.parametrize("selected", [1, 2])
 def test_direct_log_reader_assembles_frame_aligned_volume_group(tmp_path, reader, selected):

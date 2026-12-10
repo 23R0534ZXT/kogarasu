@@ -11,7 +11,7 @@ import re
 import shutil
 import tempfile
 import threading
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path, PureWindowsPath
 from urllib.parse import unquote
 
@@ -21,7 +21,10 @@ from fastapi.responses import FileResponse
 from fastapi.responses import JSONResponse as BaseJSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile as FormUpload
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
 from fireblade.web import (
@@ -577,10 +580,14 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    def store_folder_member(identifier, relative, batch, store):
+    def relative_parts(relative):
         parts = Path(relative.replace("\\", "/")).parts
         if not parts or ".." in parts or PureWindowsPath(relative).anchor:
             raise HTTPException(status_code=400, detail="Invalid relative path.")
+        return parts
+
+    @contextmanager
+    def upload_destination(identifier, batch):
         try:
             with library.case_activity(identifier):
                 folder = library.library.folder(identifier)
@@ -601,12 +608,15 @@ def create_app(
                             directory.mkdir(parents=True, exist_ok=True)
                     if not directory.is_dir() or directory.is_symlink():
                         raise HTTPException(status_code=400, detail="Unknown folder upload.")
-                path = Path(batch, *parts)
-                target = store(folder, str(path))
+                yield folder, evidence / batch, batch
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        root = evidence / batch / parts[0]
-        return {"path": str(target), "root": str(root), "batch": batch}
+
+    def store_folder_member(identifier, relative, batch, store):
+        parts = relative_parts(relative)
+        with upload_destination(identifier, batch) as (folder, directory, batch):
+            target = store(folder, str(Path(batch, *parts)))
+            return {"path": str(target), "root": str(directory / parts[0]), "batch": batch}
 
     @app.post("/api/cases/{identifier}/upload-folder")
     def upload_folder(
@@ -621,6 +631,61 @@ def create_app(
             batch,
             lambda folder, path: _store_upload(folder, file, relative=path),
         )
+
+    def store_small_members(identifier, form):
+        files = form.getlist("files")
+        relatives = form.getlist("relatives")
+        batch = form.get("batch")
+        if not isinstance(batch, str) or not re.fullmatch(r"upload-[0-9a-f]{32}", batch):
+            raise HTTPException(status_code=400, detail="Invalid folder upload batch.")
+        if not 1 <= len(files) <= 32 or len(files) != len(relatives):
+            raise HTTPException(status_code=400, detail="Supply one relative path per file.")
+        if any(
+            not isinstance(f, FormUpload) or f.size is None or f.size > 128 * 1024 for f in files
+        ):
+            raise HTTPException(status_code=413, detail="Small folder members must fit in 128 KiB.")
+        if not all(isinstance(value, str) for value in relatives):
+            raise HTTPException(status_code=400, detail="Invalid relative path.")
+        paths = [Path(*relative_parts(value)) for value in relatives]
+        roots = {path.parts[0] for path in paths}
+        if len(roots) != 1 or len(set(paths)) != len(paths) or any(len(p.parts) < 2 for p in paths):
+            raise HTTPException(status_code=400, detail="Use distinct paths within one folder.")
+        with upload_destination(identifier, batch) as (folder, directory, batch):
+            for path, file in zip(paths, files, strict=True):
+                _store_upload(folder, file, relative=str(Path(batch) / path))
+            return {"batch": batch, "root": str(directory / paths[0].parts[0]), "count": len(files)}
+
+    @app.post("/api/cases/{identifier}/upload-folder-batch")
+    async def upload_folder_batch(identifier: str, request: Request):
+        """Bound the whole multipart body, including uploads without Content-Length."""
+        if (
+            request.headers.get("content-type", "").split(";", 1)[0].lower()
+            != "multipart/form-data"
+        ):
+            raise HTTPException(status_code=415, detail="Expected a multipart folder batch.")
+
+        async def bounded_body():
+            received = 0
+            try:
+                async for chunk in request.stream():
+                    received += len(chunk)
+                    # 4 MiB of file contents, plus relative paths and multipart headers.
+                    if received > 5 * 1024**2:
+                        raise MultiPartException("Folder upload batch is too large.")
+                    yield chunk
+            except ClientDisconnect as exc:
+                raise MultiPartException("Folder upload interrupted.") from exc
+
+        try:
+            form = await MultiPartParser(
+                request.headers, bounded_body(), max_files=32, max_fields=33
+            ).parse()
+        except (MultiPartException, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            return await run_in_threadpool(store_small_members, identifier, form)
+        finally:
+            await form.close()
 
     @app.post("/api/cases/{identifier}/upload-folder-stream")
     def upload_folder_stream(
@@ -927,9 +992,9 @@ def create_app(
             raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
     @app.get("/api/cases/{identifier}/imports")
-    def imports(identifier: str, reader_details: bool = False):
+    def imports(identifier: str, reader_details: bool = False, inventory: bool = False):
         try:
-            return library.imports(identifier, reader_details=reader_details)
+            return library.imports(identifier, reader_details=reader_details, inventory=inventory)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

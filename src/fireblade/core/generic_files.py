@@ -681,9 +681,7 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
             else documents
         )
         flat = [_json_record(record) for record in records]
-        header = []
-        for record in flat:
-            header += [key for key in record if key not in header]
+        header = list(dict.fromkeys(key for record in flat for key in record))
         count = _write_rows(
             target,
             header or ["Value"],

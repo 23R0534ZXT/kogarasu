@@ -710,6 +710,12 @@
           </select>
           <input class="search" id="imports-search" placeholder="Search for a file or a drive…">
           <button class="btn" id="imports-refresh">Refresh</button>
+          <span id="imports-pager" hidden>
+            <button type="button" class="btn" id="imports-prev" aria-label="Previous import page">←</button>
+            <label>Page <input type="number" min="1" value="1" id="imports-page" aria-label="Import file page" style="width:5em"></label>
+            <span id="imports-range"></span>
+            <button type="button" class="btn" id="imports-next" aria-label="Next import page">→</button>
+          </span>
         </div>
         <div class="filterbar">
           <button class="btn" data-act="import-view-file">View file</button>
@@ -1357,6 +1363,7 @@
         <input id="preview-server" placeholder="/data/cases/…" style="flex:1">
         <button class="btn" data-act="preview-path">Preview the path</button>
       </div>
+      <div id="folder-path-hint" class="note" hidden>For long Windows paths, enter the folder’s full path on Host under Server path. The browser picker can omit files in deep folders.</div>
       <div class="row">
         <label>CSV options</label>
         <select class="select" id="preview-delimiter" aria-label="CSV delimiter"></select>

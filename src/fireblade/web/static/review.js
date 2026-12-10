@@ -1085,7 +1085,7 @@ function openCurrentGrouping() {
   if (tab === "analyses") openGroupPicker();
 }
 
-function installTableGrouping(id, button, options) {
+function installTableGrouping(id, button, options, render) {
   const body = $(id), wrap = body.closest(".gridwrap, .caseswrap");
   const controls = document.createElement("div");
   controls.className = "table-group-controls";
@@ -1102,12 +1102,14 @@ function installTableGrouping(id, button, options) {
   controls.append(trail);
   wrap.before(controls);
   const group = { levels: [], path: [], options, button, trail };
+  group.refresh = render || (() => paintTableGroups(body, group));
   tableGroups.set(body, group);
   button.onclick = () => chooseTableGrouping(options, group.levels, levels => {
     group.levels = levels;
     group.path = [];
-    paintTableGroups(body, group);
+    group.refresh();
   });
+  if (render) return;
   new MutationObserver(records => {
     if (records.some(record => [...record.addedNodes, ...record.removedNodes].some(node =>
       node.nodeType === Node.ELEMENT_NODE && !node.classList.contains("table-review-group")))) paintTableGroups(body, group);
@@ -1127,29 +1129,37 @@ function paintTableGroups(body, group) {
   const shown = new Set(matches);
   const field = group.levels[group.path.length];
   for (const row of rows) row.hidden = Boolean(group.levels.length && (field !== undefined || !shown.has(row)));
-  renderGroupTrail(group.trail, group.path, (key, depth) =>
-    `${group.options[group.levels[depth]]} · ${groupPathValue(key)}`, depth => {
-    group.path = group.path.slice(0, depth);
-    paintTableGroups(body, group);
-  });
-  if (group.path.length) {
-    const root = document.createElement("button");
-    root.textContent = "All groups";
-    root.type = "button";
-    root.onclick = () => { group.path = []; paintTableGroups(body, group); };
-    const back = document.createElement("button");
-    back.type = "button";
-    back.textContent = "← Parent";
-    back.onclick = () => { group.path.pop(); paintTableGroups(body, group); };
-    group.trail.prepend(root, back, " › ");
-  }
-  group.button.classList.toggle("active", group.levels.length > 0);
+  paintTableGroupTrail(group);
   if (field === undefined) return;
   const groups = new Map();
   for (const row of matches) {
     const key = value(row, group.path.length);
     groups.set(key, (groups.get(key) || 0) + 1);
   }
+  body.prepend(tableGroupRows(group, field, groups, columns));
+}
+
+function paintTableGroupTrail(group) {
+  renderGroupTrail(group.trail, group.path, (key, depth) =>
+    `${group.options[group.levels[depth]]} · ${groupPathValue(key)}`, depth => {
+    group.path = group.path.slice(0, depth);
+    group.refresh();
+  });
+  if (group.path.length) {
+    const root = document.createElement("button");
+    root.textContent = "All groups";
+    root.type = "button";
+    root.onclick = () => { group.path = []; group.refresh(); };
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = "← Parent";
+    back.onclick = () => { group.path.pop(); group.refresh(); };
+    group.trail.prepend(root, back, " › ");
+  }
+  group.button.classList.toggle("active", group.levels.length > 0);
+}
+
+function tableGroupRows(group, field, groups, columns) {
   const fragment = document.createDocumentFragment();
   for (const [key, count] of groups) {
     const row = document.createElement("tr");
@@ -1160,11 +1170,11 @@ function paintTableGroups(body, group) {
     button.type = "button";
     button.className = "btn";
     button.textContent = `▸ ${group.options[field]} · ${groupPathValue(key)} (${count})`;
-    button.onclick = () => { group.path.push(key); paintTableGroups(body, group); };
+    button.onclick = () => { group.path.push(key); group.refresh(); };
     cell.append(button);
     fragment.append(row);
   }
-  body.prepend(fragment);
+  return fragment;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -1385,7 +1395,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   const tables = {
     "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique", 7: "Channel" }],
-    "imports-rows": [null, { 0: "Status", 1: "File", 2: "Reader", 3: "Reason" }],
+    "imports-rows": [null, { 0: "Status", 1: "File", 2: "Reader", 3: "Reason" }, firstImportPage],
     "tracking-rows": [null, { 1: "Interest level", 3: "Information source", 4: "Impacted machine", tags: "Tags", confidence: "Confidence", verdict: "Verdict" }],
     "action-rows": [null, { 1: "Status", 2: "Priority", 3: "Owner" }],
     "indicator-rows": [null, { 0: "Type", 3: "Status" }],
@@ -1393,7 +1403,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "ioc-list-rows": [null, { 0: "Type", 3: "Label" }],
     "cases-body": [null, { 2: "Status" }],
   };
-  Object.entries(tables).forEach(([id, [button, options]]) => installTableGrouping(id, button && $(button), options));
+  Object.entries(tables).forEach(([id, [button, options, render]]) => installTableGrouping(id, button && $(button), options, render));
   $("graph-tag-filter").onchange = () => renderGraph(graphPayload);
   $("graph-evidence").addEventListener("click", async event => {
     const button = event.target.closest("[data-graph-observation], [data-graph-record]");

@@ -1,7 +1,9 @@
 """Independent collection invariants over ordinary disposable source files."""
 
 import hashlib
+import io
 import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -21,6 +23,106 @@ def _collection(source, tmp_path, **kwargs):
         ToolPack(tmp_path / "readers"),
         settings=Settings(threads=1, memory_mb=256),
         **kwargs,
+    )
+
+
+@pytest.mark.parametrize("cancel_scan", [False, True])
+def test_archive_scan_reports_progress_and_preserves_extensionless_nested_members(
+    tmp_path, monkeypatch, cancel_scan
+):
+    source = tmp_path / "capture"
+    source.mkdir()
+    for i in range(48):
+        (source / f"opaque-{i:02}").write_bytes(b"\0" + bytes([i]))
+    nested = io.BytesIO()
+    with zipfile.ZipFile(nested, "w") as archive:
+        archive.writestr("records.csv", b"Id,Count\none,1\n")
+    with zipfile.ZipFile(source / "without-extension", "w") as archive:
+        archive.writestr("inside", nested.getvalue())
+
+    cancel = threading.Event()
+    seen, threads, messages = set(), set(), []
+    lock = threading.Lock()
+    real_open = Path.open
+
+    def observe_open(path, mode="r", *args, **kwargs):
+        if path.parent == source and mode == "rb":
+            with lock:
+                first = path not in seen
+                seen.add(path)
+                threads.add(threading.current_thread().name)
+            if first:
+                time.sleep(0.04)
+        return real_open(path, mode, *args, **kwargs)
+
+    def progress(text):
+        if text.startswith("Checking archive signatures:"):
+            messages.append(text)
+            if cancel_scan and not text.startswith("Checking archive signatures: 0/"):
+                cancel.set()
+
+    collection = Collection(
+        source,
+        tmp_path / "case",
+        ToolPack(tmp_path / "readers"),
+        progress=progress,
+        settings=Settings(threads=2, memory_mb=256),
+    )
+    monkeypatch.setattr(collection, "workers", lambda: 2)
+    monkeypatch.setattr(Path, "open", observe_open)
+    with cancellation_scope(cancel):
+        report = collection.parse()
+    assert messages and messages[0] == "Checking archive signatures: 0/49 files"
+    assert any(not msg.startswith("Checking archive signatures: 0/") for msg in messages)
+    assert any(name.startswith("fireblade-probe") for name in threads)
+    if cancel_scan:
+        assert report["status"] == "cancelled" and not report.get("inventory_complete")
+        assert len(seen) < 49 and not report["documents"]
+    else:
+        assert report["status"] == "complete" and len(seen) == 49
+        assert messages[-1] == "Checking archive signatures: 51/51 files"
+        outputs = [item for item in report["files"] if item.get("kind") == "archive"]
+        assert [Path(item["path"]).name for item in outputs] == ["without-extension", "inside"]
+        assert any(
+            item.get("label") == "without-extension!/inside!/records.csv"
+            and item["status"] == "complete"
+            for item in report["files"]
+        )
+
+
+def test_changed_prefetched_file_is_reprobed_before_archive_routing(tmp_path, monkeypatch):
+    from fireblade.core import collection as module
+
+    source = tmp_path / "capture"
+    source.mkdir()
+    for i in range(20):
+        (source / f"payload{i:02}").write_bytes(b"first observation")
+    changed = source / "payload11"
+    original_probe = module._read_archive_prefix
+
+    def replace_after_probe(path):
+        result = original_probe(path)
+        if path == changed:
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("records.csv", b"Id,Count\none,1\n")
+        return result
+
+    monkeypatch.setattr(module, "_read_archive_prefix", replace_after_probe)
+    collection = Collection(
+        source,
+        tmp_path / "case",
+        ToolPack(tmp_path / "readers"),
+        settings=Settings(threads=2, memory_mb=256),
+    )
+    monkeypatch.setattr(collection, "workers", lambda: 2)
+    report = collection.parse()
+    assert report["status"] == "complete"
+    [container] = [item for item in report["files"] if item.get("kind") == "archive"]
+    assert Path(container["path"]) == changed
+    assert container["sha256"] == hashlib.sha256(changed.read_bytes()).hexdigest()
+    assert any(
+        item.get("label") == "payload11!/records.csv" and item["status"] == "complete"
+        for item in report["files"]
     )
 
 

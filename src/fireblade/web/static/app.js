@@ -998,6 +998,7 @@ function createOperation(kind, title, caseId, show = true, taskKind = null) {
   };
   activeOperations.set(operation.token, operation);
   renderActiveOperations();
+  if (kind === "import" && state.openCase?.id === caseId && !state.openCase.analyses.length) renderEmptyCaseGrid();
   if (show) progressOpen(operation);
   return operation;
 }
@@ -1049,6 +1050,7 @@ function finishOperation(operation, message, error = false) {
     $("import-progress-modal").classList.remove("show");
   }
   renderActiveOperations();
+  if (message && operation.kind === "import" && state.openCase?.id === operation.caseId && !state.openCase.analyses.length) renderEmptyCaseGrid();
   if (message) {
     if (operation.foreground && state.openCase?.id === operation.caseId) say(message, error);
     else rememberMessage(`${operation.caseName}: ${message}`, error);
@@ -1256,6 +1258,7 @@ function openImportDialog(folder = false) {
   $("import-title").textContent = folder ? "Parse a folder" : "Import a file";
   $("preview-source-label").textContent = folder ? "Folder" : "Files";
   $("preview-choose").textContent = folder ? "Choose a folder…" : "Choose a file…";
+  $("folder-path-hint").hidden = !folder || !/win/i.test(navigator.userAgentData?.platform || navigator.platform);
   $("preview-input").value = "";
   $("preview-server").value = "";
   $("preview-delimiter").value = "";
@@ -1424,6 +1427,50 @@ function memberUploadBody(file, batch) {
   return body;
 }
 
+function smallFolderMember(file) {
+  // Keep the 32 members and their UTF-8 multipart paths below the request limit.
+  return file.size <= 128 * 1024 && (file.webkitRelativePath || file.name).length <= 4096;
+}
+
+function folderUploadGroups(ordered, batchSmall) {
+  const groups = [];
+  for (const file of ordered) {
+    const last = groups.at(-1);
+    if (batchSmall && smallFolderMember(file) && last && last.length < 32 && smallFolderMember(last[0]))
+      last.push(file);
+    else groups.push([file]);
+  }
+  return groups;
+}
+
+function folderBatchBody(group, batch) {
+  const body = new FormData();
+  body.append("batch", batch);
+  for (const file of group) {
+    body.append("files", file);
+    body.append("relatives", file.webkitRelativePath || file.name);
+  }
+  return body;
+}
+
+async function unreadableEmptyMember(empty, current) {
+  // Chromium on Windows can report an inaccessible nonempty file as zero bytes.
+  // Reading its original File rejects; a zero-length slice always succeeds.
+  let next = 0, failed = null;
+  const check = async () => {
+    while (next < empty.length && !failed && current()) {
+      const file = empty[next++];
+      try {
+        if ((await file.arrayBuffer()).byteLength !== 0) failed ||= file;
+      } catch (_) {
+        failed ||= file;
+      }
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(4, empty.length)}, check));
+  return failed;
+}
+
 function companionOwner(path) {
   return path.replace(/(?:-(?:wal|shm|journal)|\.log[12])$/i, "");
 }
@@ -1447,6 +1494,19 @@ async function importFolder(files, retry = null) {
   const reading = previewReading(items);
   const controller = reading.controller = new AbortController();
   const current = () => previewState.reading === reading && currentPreview(identifier, items);
+  const empty = pending.filter(file => file.size === 0);
+  if (empty.length) note.textContent = `Checking ${empty.length} file(s) reported as empty…`;
+  const inaccessible = empty.length ? await unreadableEmptyMember(empty, current) : null;
+  if (!current()) return;
+  if (inaccessible) {
+    const name = inaccessible.webkitRelativePath || inaccessible.name;
+    const error = `The browser reported zero bytes for ${name} and could not read the file. Enter the folder’s full path on Host under Server path, or choose an accessible copy.`;
+    items.splice(slot, 1, {name, error, folderTransfer: transfer, useServerPath: true});
+    note.textContent = error;
+    note.classList.add("err");
+    finishPreviewReading(reading, identifier, items);
+    return;
+  }
   const size = files.reduce((total, file) => total + file.size, 0);
   let completedBytes = files.reduce((total, file) => total + (transfer.sent.has(file) ? file.size : 0), 0);
   note.textContent = `Estimating storage for ${files.length} file(s)…`;
@@ -1458,6 +1518,8 @@ async function importFolder(files, retry = null) {
   // member first, then schedule the longest transfers before the remaining ones.
   pending.sort((a, b) => b.size - a.size);
   const first = pending.pop();
+  const batchSmall = files.filter(smallFolderMember).length >= 8;
+  const groups = folderUploadGroups(pending, batchSmall);
   let next = 0;
   let failure = null;
   let lastProgress = -Infinity;
@@ -1468,16 +1530,18 @@ async function importFolder(files, retry = null) {
     lastProgress = now;
     note.textContent = `Sending ${transfer.sent.size}/${files.length} · ${storageSize(completedBytes)} / ${storageSize(size)} completed — ${file.webkitRelativePath || file.name}`;
   };
-  const send = async (file) => {
+  const send = async (group) => {
+    const file = group[0];
+    const multiple = group.length > 1;
     const relative = encodeURIComponent(file.webkitRelativePath || file.name);
     // Keep unusually long paths in the multipart body, clear of HTTP header limits.
     const stream = file.size > 1024 * 1024 && relative.length <= 4096;
-    const endpoint = stream
+    const endpoint = multiple ? `/api/cases/${identifier}/upload-folder-batch` : stream
       ? `/api/cases/${identifier}/upload-folder-stream?batch=${transfer.batch}&size=${file.size}`
       : `/api/cases/${identifier}/upload-folder`;
     const response = await fetch(url(endpoint), {
       method: "POST", signal: controller.signal,
-      body: stream ? file : memberUploadBody(file, transfer.batch),
+      body: multiple ? folderBatchBody(group, transfer.batch) : stream ? file : memberUploadBody(file, transfer.batch),
       headers: stream ? {
         "Content-Type": "application/octet-stream",
         "X-Kogarasu-Relative": relative,
@@ -1485,12 +1549,15 @@ async function importFolder(files, retry = null) {
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.detail || response.statusText);
-    if (!payload.root || !payload.batch) throw new Error("Invalid folder upload response.");
+    if (!payload.root || !payload.batch || (multiple && payload.count !== group.length))
+      throw new Error("Invalid folder upload response.");
     if (transfer.batch !== payload.batch || (transfer.root && transfer.root !== payload.root))
       throw new Error("The folder upload changed unexpectedly.");
     transfer.root = payload.root;
-    transfer.sent.add(file);
-    completedBytes += file.size;
+    for (const member of group) {
+      transfer.sent.add(member);
+      completedBytes += member.size;
+    }
     if (current()) updateProgress(file);
     else controller.abort();
   };
@@ -1498,24 +1565,24 @@ async function importFolder(files, retry = null) {
   if (first) {
     updateProgress(first, true);
     try {
-      await send(first);
+      await send([first]);
     } catch (error) {
       failure = { name: first.name, error: error.message };
     }
   }
   const worker = async () => {
-    while (next < pending.length && !failure && current()) {
-      const file = pending[next++];
+    while (next < groups.length && !failure && current()) {
+      const group = groups[next++];
       try {
-        await send(file);
+        await send(group);
       } catch (error) {
-        if (!failure && current()) failure = { name: file.name, error: error.message };
+        if (!failure && current()) failure = { name: group[0].name, error: error.message };
         controller.abort();
       }
     }
   };
   if (!failure && current()) {
-    await Promise.all(Array.from({ length: Math.min(4, pending.length - next) }, worker));
+    await Promise.all(Array.from({ length: Math.min(4, groups.length) }, worker));
   }
   if (!current()) return;
   if (failure) {
@@ -1660,7 +1727,10 @@ async function previewServerPath() {
   try {
     const payload = await apiAbortable(`/api/cases/${identifier}/preview`, controller.signal, { source, ...csvOptions() });
     if (!currentPreview(identifier, items)) return;
-    items.push({ name: payload.name, payload, sheet: payload.sheet || "" });
+    const replacement = { name: payload.name, payload, sheet: payload.sheet || "" };
+    const failed = payload.kind === "folder" ? items.findIndex(item => item.useServerPath) : -1;
+    if (failed >= 0) items.splice(failed, 1, replacement);
+    else items.push(replacement);
     showFolderPreviewSpace(payload);
     $("preview-note").textContent = payload.importable === false
       ? "This source cannot be imported with the chosen options. Choose another sheet or source."
@@ -1695,6 +1765,7 @@ function renderPreview() {
       return `<div class="preview-card"><div class="preview-head"><b>${escapeHtml(item.name)}</b>
         <span class="preview-bad">not readable</span></div>
         <div class="note">${escapeHtml(item.error)}</div>
+        ${item.useServerPath ? '<button type="button" class="btn" data-folder-server>Use Server path</button>' : ""}
         ${item.folderTransfer ? `<button type="button" class="btn" data-retry-folder="${index}" ${busy ? "disabled" : ""}>Retry folder upload</button>` : ""}</div>`;
     }
     const payload = item.payload || {};
@@ -1943,6 +2014,10 @@ async function confirmImport() {
         say(message, stopped || failures.length > 0);
         return;
       }
+    }
+    if (!wasForeground && await refreshBackgroundImport(caseId)) {
+      rememberMessage(`${operation.caseName}: ${message}`, stopped || failures.length > 0);
+      return;
     }
     rememberMessage(`${operation.caseName}: ${message}. Refresh that case to read its results.`, stopped || failures.length > 0);
   };
@@ -2381,7 +2456,48 @@ function renderCaseSelection() {
 
 let caseOpenRevision = 0;
 
-async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false) {
+function renderEmptyCaseGrid() {
+  if ([...activeOperations.values()].some(op => op.kind === "import" && op.caseId === state.openCase?.id)) {
+    clearGrid("Import in progress. Analyses will appear when the import finishes.");
+  } else {
+    clearGrid("Import the first evidence", [["Import evidence…", "import-evidence"]],
+      "Choose a file, a collection folder or a disk image for this case.");
+  }
+}
+
+function updateCaseSummary(detail) {
+  const summary = state.cases.find(item => item.id === detail.id);
+  if (summary) Object.assign(summary, {
+    analysis_count: detail.analysis_count,
+    collection_count: detail.collection_count,
+    updated: detail.updated,
+  });
+}
+
+async function refreshBackgroundImport(identifier) {
+  const previous = state.openCase, revision = caseOpenRevision;
+  if (previous?.id !== identifier) return false;
+  try {
+    const detail = await api(`/api/cases/${identifier}`);
+    if (revision !== caseOpenRevision || previous !== state.openCase) return false;
+    const selected = currentAnalysis();
+    if (selected && detail.analyses.some(item => item.index === selected.index && item.recorded_path === selected.recorded_path)) {
+      // An appended source does not invalidate the current grid's filters, selection or viewport.
+      Object.assign(previous, detail, {closed: previous.closed});
+      updateCaseSummary(detail);
+      renderTree();
+      renderCases();
+      if ($("tab-imports").classList.contains("active")) await loadImports();
+      return true;
+    }
+    return await openCase(identifier, selected?.recorded_path, false, undefined, true, detail);
+  } catch (error) {
+    rememberMessage(`${operationLabel(identifier)}: ${error.message}`, true);
+    return false;
+  }
+}
+
+async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false, publishedDetail = null) {
   const revision = ++caseOpenRevision;
   try {
     const kept = state.cases.find((item) => item.id === identifier);
@@ -2391,7 +2507,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       say("This case is kept in an archive: press Restore… to bring it back", true);
       return;
     }
-    const detail = await api(`/api/cases/${identifier}`);
+    const detail = publishedDetail || await api(`/api/cases/${identifier}`);
     if (revision !== caseOpenRevision) return false;
     const changedCase = state.openCase?.id !== detail.id;
     const workspaceTab = preserveTab && !changedCase
@@ -2410,12 +2526,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     if (changedCase) rememberReviewPlace();
     state.openCase = detail;
     searchResults.setCase(detail.id, !changedCase && analysisPathsChanged);
-    const summary = state.cases.find((item) => item.id === detail.id);
-    if (summary) Object.assign(summary, {
-      analysis_count: detail.analysis_count,
-      collection_count: detail.collection_count,
-      updated: detail.updated,
-    });
+    updateCaseSummary(detail);
     const keepTimeline = familyLayout && !changedCase && Boolean(timelineState.payload);
     const timelineVisible = keepTimeline && $("tab-timeline").classList.contains("active");
     if (analysisPathsChanged) {
@@ -2487,8 +2598,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       renderTree();
     }).catch(() => {});
     if (!detail.analyses.length) {
-      clearGrid("Import the first evidence", [["Import evidence…", "import-evidence"]],
-        "Choose a file, a collection folder or a disk image for this case.");
+      renderEmptyCaseGrid();
       say("Case opened");
       return true;
     }
@@ -3162,6 +3272,7 @@ function exportIocSummary() { exportHunt(true); }
 /* ---- the imports table's own commands, one file at a time ---- */
 
 function selectedCollectedFile() {
+  if (!importState.selected) return null;
   for (const collection of importState.collections) {
     if (importState.collection && collection.name !== importState.collection) continue;
     for (const file of collection.files || []) {
@@ -3272,19 +3383,10 @@ async function copyUnprocessedFiles() {
 }
 
 function exportCollectedList() {
-  const body = $("imports-rows");
-  const group = tableGroups.get(body);
-  const listed = new Set([...body.querySelectorAll("tr[data-import]")]
-    .filter(row => !group || group.path.every((value, depth) =>
-      row.cells[group.levels[depth]].textContent.trim() === value))
-    .map(row => JSON.stringify([row.dataset.collection, row.dataset.import])));
   const lines = [["collection", "status", "path", "readers", "reason", "sha256", "parked"]];
-  for (const collection of importState.collections) {
-    for (const file of collection.files || []) {
-      if (!listed.has(JSON.stringify([collection.name, file.path]))) continue;
-      lines.push([collection.name, file.status, file.path, (file.tools || []).join(" "),
-                  file.reason || "", file.sha256 || "", file.ignored ? "yes" : ""]);
-    }
+  for (const [collection, file] of importState.matches) {
+    lines.push([collection.name, file.status, file.path, (file.tools || []).join(" "),
+                file.reason || "", file.sha256 || "", file.ignored ? "yes" : ""]);
   }
   downloadCsv("imports.csv", lines);
   say(`${lines.length - 1} file(s) exported`);
@@ -6684,7 +6786,8 @@ async function addDerived() {
 
 /* ---------- import history ---------- */
 
-const importState = { collections: [], selected: null, collection: "", revision: 0 };
+const importState = { collections: [], selected: null, collection: "", revision: 0, page: 1, matches: [] };
+const IMPORT_PAGE_SIZE = 200;
 const importMembersState = { caseId: null, collection: "", path: "", offset: 0, limit: 200, revision: 0 };
 
 function openImportMembers() {
@@ -6734,7 +6837,7 @@ async function loadImportMembers(offset) {
 }
 
 function resetImports() {
-  Object.assign(importState, { collections: [], selected: null, collection: "", revision: importState.revision + 1 });
+  Object.assign(importState, { collections: [], selected: null, collection: "", revision: importState.revision + 1, page: 1, matches: [] });
   $("imports-status").value = "";
   $("imports-search").value = "";
   renderImports();
@@ -6745,23 +6848,9 @@ async function loadImports() {
   const { id } = state.openCase;
   const revision = ++importState.revision;
   try {
-    const [collections, files] = await Promise.all([
-      api(`/api/cases/${id}/imports`),
-      api(`/api/cases/${id}/collection-files`),
-    ]);
+    const collections = await api(`/api/cases/${id}/imports?inventory=true`);
     if (revision !== importState.revision) return;
-    const byCollection = new Map();
-    for (const file of files.files || []) {
-      if (!byCollection.has(file.collection)) byCollection.set(file.collection, []);
-      byCollection.get(file.collection).push(file);
-    }
-    importState.collections = (collections.collections || []).map((collection) => ({
-      ...collection,
-      files: byCollection.get(collection.name) || collection.files || [],
-    }));
-    if (!importState.collections.length && (files.files || []).length) {
-      importState.collections = [{ name: "", files: files.files }];
-    }
+    importState.collections = collections.collections || [];
     renderImports();
   } catch (error) {
     if (revision === importState.revision) say(error.message, true);
@@ -6825,6 +6914,21 @@ function importReadState(file) {
   return file.status === "attention" && Number(file.output_count) > 0 ? "partial" : "unread";
 }
 
+function importGroupValue(file, field) {
+  switch (String(field)) {
+    case "0": return file.status + (file.generated ? " · generated output" : "") + (file.ignored ? " · parked" : "");
+    case "1": return (file.name || "").trim();
+    case "2": return (file.tools || []).join(", ").trim();
+    case "3": return (file.reason || "").trim();
+    default: return "";
+  }
+}
+
+function firstImportPage() {
+  importState.page = 1;
+  renderImports();
+}
+
 function renderImports() {
   const wanted = $("imports-status").value;
   const recoverable = importState.collections.filter(collection => collection.resumable || collection.waiting_job);
@@ -6857,7 +6961,11 @@ function renderImports() {
       outputs.set(key, labels);
     }
   }
-  const rows = [];
+  const body = $("imports-rows");
+  const group = tableGroups.get(body);
+  const field = group?.levels[group.path.length];
+  const groups = new Map();
+  const matches = [];
   let imported = 0, failed = 0, companions = 0, partial = 0, parked = 0, generated = 0;
   for (const collection of importState.collections) {
     for (const file of collection.files || []) {
@@ -6874,26 +6982,43 @@ function renderImports() {
       if (!wanted && file.ignored) continue;
       if (term && !`${file.name} ${file.path} ${file.reason} ${(file.tools || []).join(" ")}`
         .toLowerCase().includes(term)) continue;
+      if (group && !group.path.every((value, i) => importGroupValue(file, group.levels[i]) === value)) continue;
+      matches.push([collection, file]);
+      if (field !== undefined) {
+        const key = importGroupValue(file, field);
+        groups.set(key, (groups.get(key) || 0) + 1);
+      }
+    }
+  }
+  importState.matches = matches;
+  const total = field === undefined ? matches.length : groups.size;
+  const pages = Math.max(1, Math.ceil(total / IMPORT_PAGE_SIZE));
+  importState.page = Math.max(1, Math.min(importState.page, pages));
+  const start = (importState.page - 1) * IMPORT_PAGE_SIZE;
+  const end = Math.min(start + IMPORT_PAGE_SIZE, total);
+  $("imports-pager").hidden = pages <= 1;
+  $("imports-page").max = pages;
+  $("imports-page").value = importState.page;
+  $("imports-prev").disabled = importState.page === 1;
+  $("imports-next").disabled = importState.page === pages;
+  $("imports-range").textContent = `of ${pages} · ${total ? start + 1 : 0}–${end} of ${total} ${field === undefined ? "files" : "groups"}`;
+  if (group) paintTableGroupTrail(group);
+  if (field !== undefined && groups.size) {
+    body.replaceChildren(tableGroupRows(group, field, [...groups].slice(start, end), 5));
+  } else {
+    const rows = matches.slice(start, end).map(([collection, file]) => {
       const labels = outputs.get(sourceKey(collection.name, file.path));
       const output = labels?.length === 1 && file.output_count <= 1 ? labels[0] : file.outputs;
-      rows.push(`<tr data-import="${escapeHtml(file.path)}" data-collection="${escapeHtml(collection.name)}"
+      return `<tr data-import="${escapeHtml(file.path)}" data-collection="${escapeHtml(collection.name)}"
           class="${importState.selected === file.path && importState.collection === collection.name ? "sel" : ""}">
         <td>${escapeHtml(file.status)}${file.generated ? " · generated output" : ""}${file.ignored ? " · parked" : ""}</td>
         <td title="${escapeHtml(file.path)}">${escapeHtml(file.name)}</td>
         <td>${escapeHtml((file.tools || []).join(", "))}</td>
         <td title="${escapeHtml(file.reason)}">${escapeHtml(file.reason)}</td>
-        <td title="${escapeHtml(file.sha256 || "")}">${escapeHtml(output || "")}${file.member_count ? ` · ${file.member_count} members` : ""}</td></tr>`);
-    }
-  }
-  $("imports-rows").innerHTML = rows.length ? rows.join("")
-    : '<tr><td colspan="5" class="cellnull">No collected file matches this filter.</td></tr>';
-  $("imports-rows").querySelectorAll("tr[data-import]").forEach((row) => {
-    row.addEventListener("click", () => {
-      importState.selected = row.dataset.import;
-      importState.collection = row.dataset.collection;
-      renderImports();
+        <td title="${escapeHtml(file.sha256 || "")}">${escapeHtml(output || "")}${file.member_count ? ` · ${file.member_count} members` : ""}</td></tr>`;
     });
-  });
+    body.innerHTML = rows.join("") || '<tr><td colspan="5" class="cellnull">No collected file matches this filter.</td></tr>';
+  }
   $("imports-summary").textContent =
     `${importState.collections.length} import(s) — ${imported} file(s) read, ${failed} not read`
     + (partial ? `, ${partial} partially read` : "")
@@ -6917,11 +7042,12 @@ async function resumeCollection(name, button, activeJob) {
     const message = outcome.error || outcome.message || outcome.status;
     const error = outcome.status !== "complete";
     if (operation.foreground && state.openCase?.id === id && caseOpenRevision === revision) {
-      if (!outcome.result?.analyses || await openCase(id)) {
-        showTab("imports");
+      if (await refreshBackgroundImport(id)) {
         say(message, error);
         return;
       }
+    } else {
+      await refreshBackgroundImport(id);
     }
     rememberMessage(`${operation.caseName}: ${message}`, error);
   } catch (error) {
@@ -11680,6 +11806,10 @@ function wire() {
     }
   });
   $("preview-body").addEventListener("click", (event) => {
+    if (event.target.closest("[data-folder-server]")) {
+      $("preview-server").focus();
+      return;
+    }
     const button = event.target.closest("[data-retry-folder]");
     const transfer = button && previewState.items[Number(button.dataset.retryFolder)]?.folderTransfer;
     if (transfer) importFolder(transfer.files, transfer);
@@ -11917,8 +12047,24 @@ function wire() {
       recorded_path: show.dataset.path, count: Number(show.dataset.count), analysis: Number(show.dataset.analysis) });
   });
   $("imports-refresh").addEventListener("click", loadImports);
-  $("imports-status").addEventListener("change", renderImports);
-  $("imports-search").addEventListener("input", renderImports);
+  $("imports-status").addEventListener("change", firstImportPage);
+  $("imports-search").addEventListener("input", firstImportPage);
+  $("imports-prev").onclick = () => { importState.page--; renderImports(); };
+  $("imports-next").onclick = () => { importState.page++; renderImports(); };
+  $("imports-page").onchange = event => {
+    importState.page = Math.trunc(Number(event.target.value)) || 1;
+    renderImports();
+  };
+  $("imports-page").onkeydown = event => { if (event.key === "Enter") event.target.blur(); };
+  $("imports-rows").addEventListener("click", event => {
+    const row = event.target.closest("tr[data-import]");
+    if (!row) return;
+    $("imports-rows").querySelector("tr.sel")?.classList.remove("sel");
+    row.classList.add("sel");
+    importState.selected = row.dataset.import;
+    importState.collection = row.dataset.collection;
+    $("imports-members").disabled = !selectedCollectedFile()?.file.member_count;
+  });
   $("imports-members").addEventListener("click", openImportMembers);
   $("import-members-find").addEventListener("click", () => loadImportMembers(0));
   $("import-members-search").addEventListener("keydown", event => { if (event.key === "Enter") loadImportMembers(0); });

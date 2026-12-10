@@ -519,154 +519,172 @@ class Case:
                     ]
                     extra_names = [name for name, _value in provenance_columns]
                     extras = []
-                    try:
-                        if input_path != source:
-                            needs_validation = True
-                        if needs_validation:
-                            if not separator:
-                                separator = self._csv_separator(scan_path, options["skiprows"])
-                                options["delimiter"] = separator
-                            blank_records = self._validate_csv_records(
-                                input_path, separator, progress
-                            )
-                        relation = self.db.read_csv(scan_path, **options)
-                        headers = relation.columns
-                        if not headers:
-                            raise ValueError("Aucune colonne dans le CSV")
-                        if delimiter is None and len(headers) == 1:
-                            self.validate_single_column_header(input_path)
-                        if len(headers) == 1:
-                            if not separator:
-                                separator = self._csv_separator(scan_path, options["skiprows"])
-                                options["delimiter"] = separator
-                            if not needs_validation:
+                    from fireblade.core import sparse_union
+
+                    compact = None
+                    if (
+                        provenance
+                        and provenance.get("working_path")
+                        and delimiter == ","
+                        and input_path.stat().st_size
+                        <= min(32, self.settings.memory_mb // 4) * 1024**2
+                    ):
+                        compact = sparse_union.import_wide_reader_table(
+                            self, input_path, provenance_columns
+                        )
+                    if compact is not None:
+                        headers = compact
+                    else:
+                        try:
+                            if input_path != source:
+                                needs_validation = True
+                            if needs_validation:
+                                if not separator:
+                                    separator = self._csv_separator(scan_path, options["skiprows"])
+                                    options["delimiter"] = separator
                                 blank_records = self._validate_csv_records(
                                     input_path, separator, progress
                                 )
-                            # DuckDB interprets a physically empty line as NULL in
-                            # a one-column table. Our other ingestion paths skip it,
-                            # keeping only real fields (including quoted empties).
-                            clean_single_column = blank_records
-                        projections = [
-                            f'"{h.replace(chr(34), chr(34) * 2)}" AS "c{i}"'
-                            for i, h in enumerate(headers)
-                        ]
-                        # Provenance used to cost a second Python pass over the whole CSV.
-                        # Two constants added by the import give the same columns for free:
-                        # the file is read once and never copied.
-                        # The events table is addressed by position (c0..cN) and checked
-                        # as such, so provenance joins it as two more positions.
-                        extras = [
-                            "'%s' AS \"c%d\"" % (value.replace("'", "''"), len(headers) + index)
-                            for index, (_name, value) in enumerate(provenance_columns)
-                        ]
-                        progress("Écriture des enregistrements sur disque…")
-                        self.check_cancelled()
-                        chunk_bytes = min(
-                            csv_chunks.CHUNK_BYTES, self.settings.memory_mb * 1024 * 1024 // 16
-                        )
-                        size = input_path.stat().st_size
-                        # A single transaction cannot scale past the budget: DuckDB
-                        # keeps uncommitted rows out of the checkpoint, so a 100 GB
-                        # export dies whatever the memory. A huge file is committed
-                        # chunk by chunk instead, which returns the memory as it goes.
-                        if size <= chunk_bytes and not clean_single_column:
-                            relation.project(
-                                'row_number() OVER () AS "__row_id", '
-                                + ", ".join(projections + extras)
-                            ).create("events")
-                        else:
-                            # Release the original reader's sample buffers before the
-                            # bounded queries. Explicit IDs preserve source order.
-                            del relation
-                            if not separator:
-                                separator = self._csv_separator(scan_path, options["skiprows"])
-                                options["delimiter"] = separator
-                            # One pass over the file is three times faster than one import
-                            # per temporary chunk; a file past the transaction threshold
-                            # keeps the chunked path, which is what keeps memory flat.
-                            if clean_single_column or not self._import_single_pass(
-                                scan_path, headers, options, size, progress, extras
-                            ):
-                                self._import_chunks(
-                                    input_path,
+                            relation = self.db.read_csv(scan_path, **options)
+                            headers = relation.columns
+                            if not headers:
+                                raise ValueError("Aucune colonne dans le CSV")
+                            if delimiter is None and len(headers) == 1:
+                                self.validate_single_column_header(input_path)
+                            if len(headers) == 1:
+                                if not separator:
+                                    separator = self._csv_separator(scan_path, options["skiprows"])
+                                    options["delimiter"] = separator
+                                if not needs_validation:
+                                    blank_records = self._validate_csv_records(
+                                        input_path, separator, progress
+                                    )
+                                # DuckDB interprets a physically empty line as NULL in
+                                # a one-column table. Our other ingestion paths skip it,
+                                # keeping only real fields (including quoted empties).
+                                clean_single_column = blank_records
+                            projections = [
+                                f'"{h.replace(chr(34), chr(34) * 2)}" AS "c{i}"'
+                                for i, h in enumerate(headers)
+                            ]
+                            # Provenance used to cost a second Python pass over the whole CSV.
+                            # Two constants added by the import give the same columns for free:
+                            # the file is read once and never copied.
+                            # The events table is addressed by position (c0..cN) and checked
+                            # as such, so provenance joins it as two more positions.
+                            extras = [
+                                "'%s' AS \"c%d\"" % (value.replace("'", "''"), len(headers) + index)
+                                for index, (_name, value) in enumerate(provenance_columns)
+                            ]
+                            progress("Écriture des enregistrements sur disque…")
+                            self.check_cancelled()
+                            chunk_bytes = min(
+                                csv_chunks.CHUNK_BYTES, self.settings.memory_mb * 1024 * 1024 // 16
+                            )
+                            size = input_path.stat().st_size
+                            # A single transaction cannot scale past the budget: DuckDB
+                            # keeps uncommitted rows out of the checkpoint, so a 100 GB
+                            # export dies whatever the memory. A huge file is committed
+                            # chunk by chunk instead, which returns the memory as it goes.
+                            if size <= chunk_bytes and not clean_single_column:
+                                relation.project(
+                                    'row_number() OVER () AS "__row_id", '
+                                    + ", ".join(projections + extras)
+                                ).create("events")
+                            else:
+                                # Release the original reader's sample buffers before the
+                                # bounded queries. Explicit IDs preserve source order.
+                                del relation
+                                if not separator:
+                                    separator = self._csv_separator(scan_path, options["skiprows"])
+                                    options["delimiter"] = separator
+                                # One pass over the file is three times faster than one import
+                                # per temporary chunk; a file past the transaction threshold
+                                # keeps the chunked path, which is what keeps memory flat.
+                                if clean_single_column or not self._import_single_pass(
+                                    scan_path, headers, options, size, progress, extras
+                                ):
+                                    self._import_chunks(
+                                        input_path,
+                                        headers,
+                                        options,
+                                        projections,
+                                        separator,
+                                        size,
+                                        progress,
+                                        extras,
+                                        extra_names,
+                                    )
+                        except (duckdb.OutOfMemoryException, MemoryError):
+                            # Wide parser exports can exhaust native CSV vectors even
+                            # for small files. A merged family of a big collection can have
+                            # thousands of columns: the native reader then needs room for them,
+                            # and given it (one thread, a budget that follows the width) it reads
+                            # the file in seconds where the row-by-row path below needs hours.
+                            relation = None
+                            self._rollback_import()
+                            self.check_cancelled()
+                            self.db.execute("BEGIN")
+                            wide_done = bool(
+                                headers
+                                and not clean_single_column
+                                and self._import_wide(
+                                    scan_path,
+                                    input_path.stat().st_size,
                                     headers,
                                     options,
-                                    projections,
-                                    separator,
-                                    size,
-                                    progress,
                                     extras,
-                                    extra_names,
+                                    progress,
                                 )
-                    except (duckdb.OutOfMemoryException, MemoryError):
-                        # Wide parser exports can exhaust native CSV vectors even
-                        # for small files. A merged family of a big collection can have
-                        # thousands of columns: the native reader then needs room for them,
-                        # and given it (one thread, a budget that follows the width) it reads
-                        # the file in seconds where the row-by-row path below needs hours.
-                        relation = None
-                        self._rollback_import()
-                        self.check_cancelled()
-                        self.db.execute("BEGIN")
-                        wide_done = bool(
-                            headers
-                            and not clean_single_column
-                            and self._import_wide(
-                                scan_path,
-                                input_path.stat().st_size,
-                                headers,
-                                options,
-                                extras,
-                                progress,
                             )
-                        )
-                        if not wide_done:
-                            self.db.execute("ROLLBACK")
-                            self.check_cancelled()
-                            self.db.execute("BEGIN")
-                            if not separator:
-                                try:
-                                    separator = self._csv_separator(scan_path, options["skiprows"])
-                                except duckdb.OutOfMemoryException:
-                                    self.db.execute("ROLLBACK")
-                                    self.check_cancelled()
-                                    self.db.execute("BEGIN")
-                                    csv.field_size_limit(
-                                        max(csv.field_size_limit(), 16 * 1024 * 1024)
-                                    )
-                                    separator = self._fallback_csv_separator(
-                                        input_path, options["skiprows"]
-                                    )
-                            if not headers:
-                                with input_path.open(encoding="utf-8-sig", newline="") as probe:
-                                    headers = next(
-                                        (
-                                            row
-                                            for row in csv.reader(
-                                                probe, delimiter=separator, strict=True
-                                            )
-                                            if row
-                                        ),
-                                        None,
-                                    )
+                            if not wide_done:
+                                self.db.execute("ROLLBACK")
+                                self.check_cancelled()
+                                self.db.execute("BEGIN")
+                                if not separator:
+                                    try:
+                                        separator = self._csv_separator(
+                                            scan_path, options["skiprows"]
+                                        )
+                                    except duckdb.OutOfMemoryException:
+                                        self.db.execute("ROLLBACK")
+                                        self.check_cancelled()
+                                        self.db.execute("BEGIN")
+                                        csv.field_size_limit(
+                                            max(csv.field_size_limit(), 16 * 1024 * 1024)
+                                        )
+                                        separator = self._fallback_csv_separator(
+                                            input_path, options["skiprows"]
+                                        )
                                 if not headers:
-                                    raise
-                                headers = csv_chunks.fallback_headers(headers)
-                                if delimiter is None and len(headers) == 1:
-                                    self.validate_single_column_header(input_path)
-                            relation = None
-                            self.db.execute("ROLLBACK")
-                            self.check_cancelled()
-                            self.db.execute("BEGIN")
-                            progress("Import à mémoire réduite…")
-                            self._import_csv_rows(
-                                input_path,
-                                headers,
-                                separator,
-                                progress,
-                                provenance_columns,
-                            )
+                                    with input_path.open(encoding="utf-8-sig", newline="") as probe:
+                                        headers = next(
+                                            (
+                                                row
+                                                for row in csv.reader(
+                                                    probe, delimiter=separator, strict=True
+                                                )
+                                                if row
+                                            ),
+                                            None,
+                                        )
+                                    if not headers:
+                                        raise
+                                    headers = csv_chunks.fallback_headers(headers)
+                                    if delimiter is None and len(headers) == 1:
+                                        self.validate_single_column_header(input_path)
+                                relation = None
+                                self.db.execute("ROLLBACK")
+                                self.check_cancelled()
+                                self.db.execute("BEGIN")
+                                progress("Import à mémoire réduite…")
+                                self._import_csv_rows(
+                                    input_path,
+                                    headers,
+                                    separator,
+                                    progress,
+                                    provenance_columns,
+                                )
                 headers = list(headers) + extra_names
                 count = self.db.execute("SELECT count(*) FROM events").fetchone()[0]
                 progress("Vérification de l’intégrité de la source…")
@@ -689,6 +707,8 @@ class Case:
                 )
                 if provenance is not None:
                     info.update(provenance)
+                if compact is not None:
+                    info["field_storage"] = sparse_union.SOURCE_FIELDS
                 if sheet is not None:
                     info.update(format=source.suffix.lower().lstrip("."), sheet=sheet)
                 self.db.execute("CREATE TABLE metadata (key VARCHAR PRIMARY KEY, value VARCHAR)")

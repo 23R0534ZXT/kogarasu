@@ -24,7 +24,7 @@ def hold_complete_job(page):
             window.fetch = async (...args) => {
                 const response = await fetch(...args);
                 if (pending && /\\/api\\/import-jobs\\/[^/]+$/.test(response.url)
-                        && (await response.clone().json()).status === "complete") {
+                        && ["complete", "complete_with_warnings"].includes((await response.clone().json()).status)) {
                     pending = false;
                     window.completedJob = response.url;
                     await released;
@@ -70,6 +70,59 @@ def test_stopping_a_selection_between_jobs_keeps_only_the_finished_source(
         path.name: hash_value for path, hash_value in before.items()
     }
     assert {path: _hash(path) for path in before} == before
+
+
+@pytest.mark.parametrize("has_open_grid", [False, True])
+def test_background_import_refreshes_current_case_without_switching_tabs(server, tmp_path, has_open_grid):
+    from fireblade.core.investigations import InvestigationLibrary
+    from test_audit_fix_service import _snapshot
+
+    name = f"Background completion {has_open_grid}"
+    cid = make_case(server, name)
+    library = InvestigationLibrary(server[1])
+    folder = library.folder(cid)
+    documents = []
+
+    def publish(source_name, content):
+        source = tmp_path / source_name
+        source.write_text(content, encoding="utf-8")
+        documents.append(_snapshot(folder / (source_name + ".timeline"), source))
+        library.save(cid, documents, 0, [], None, library.read(cid)["revision"])
+        return source
+
+    if has_open_grid:
+        publish("prior.csv", "Code\nKEEP\nHIDE\n")
+    pending = tmp_path / "next.csv"
+    pending.write_text("Code\nNEW\n", encoding="utf-8")
+    with browser_page(server[0], name, wait_rows=has_open_grid) as page:
+        # Publish immutable test grids directly and hold the final poll. This
+        # exercises the browser/Host catalogue and rows without starting any import.
+        hold_complete_job(page)
+        page.route(f"**/api/cases/{cid}/import-jobs", lambda route: route.fulfill(json={"job": "fixture"}))
+        page.route("**/api/import-jobs/fixture", lambda route: route.fulfill(json={
+            "status": "complete_with_warnings", "result": {"analyses": 1, "read_files": 1, "warning_files": 1},
+        }))
+        if has_open_grid:
+            page.fill("#search", "KEEP")
+            page.press("#search", "Enter")
+            expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        _open(page)
+        _path(page, pending)
+        page.click("#preview-import")
+        page.wait_for_function("window.completedJob")
+        page.get_by_role("button", name="Keep running in background").click()
+        if not has_open_grid:
+            expect(page.locator("#grid-empty")).to_contain_text("Import in progress", timeout=2500)
+        page.click("#tab-imports")
+        publish("next.csv", "Code\nNEW\n")
+        page.evaluate("window.releasePoll()")
+        page.wait_for_function("state.openCase.analyses.length === " + str(len(documents)),timeout=7000)
+        expect(page.locator("#tab-imports")).to_have_attribute("aria-selected", "true")
+        page.click("#tab-analyses")
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        assert column_values(page, "Code") == (["KEEP"] if has_open_grid else ["NEW"])
+        if has_open_grid:
+            expect(page.locator("#search")).to_have_value("KEEP")
 
 
 def switch_case(page, name):

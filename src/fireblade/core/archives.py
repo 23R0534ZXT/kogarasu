@@ -175,9 +175,20 @@ def compression_kind(prefix):
         dictionary = int.from_bytes(prefix[1:5], "little")
         if any(dictionary in (1 << bit, 3 << (bit - 1)) for bit in range(12, 31)):
             try:
-                probe = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE, memlimit=64 * 1024**2)
-                if probe.decompress(prefix, max_length=512) or probe.eof:
-                    return "lzma"
+                remaining = prefix
+                while remaining:
+                    # Use the same decoder as the streaming reader. Forcing
+                    # FORMAT_ALONE accepts ordinary Windows Jump List headers.
+                    probe = lzma.LZMADecompressor(memlimit=64 * 1024**2)
+                    if probe.decompress(remaining, max_length=512):
+                        return "lzma"
+                    if not probe.eof:
+                        break
+                    remaining = probe.unused_data
+                    if not remaining:
+                        return "lzma"
+                    # Windows MeasuredBoot records can look like a zero-byte
+                    # stream. Require remaining bytes to start a real frame.
             except lzma.LZMAError:
                 pass
     return None
@@ -214,7 +225,7 @@ def compressed_stream(path, kind):
             yield decoder
 
 
-def archive_kind(path):
+def archive_kind(path, *, prefix=None):
     """Recognize evidence containers by signature or name, not ZIP-based documents.
 
     A named but damaged archive remains a candidate so the import can report it.
@@ -227,8 +238,9 @@ def archive_kind(path):
         return volume
     declared = named_archive_kind(path)
     try:
-        with path.open("rb") as stream:
-            prefix = stream.read(4096)
+        if prefix is None:
+            with path.open("rb") as stream:
+                prefix = stream.read(4096)
         if prefix.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
             if document_kind is not None and zip_document_kind(path) == document_kind:
                 return None

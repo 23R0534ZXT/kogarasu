@@ -107,3 +107,32 @@ def test_amcache_inventory_sqlite_and_hive_keep_their_specialized_route(tmp_path
     hive = tmp_path / "InventoryApplication.hve"
     hive.write_bytes(b"regf" + b"offline routing fixture")
     assert identify(hive) == ["AmcacheParser"]
+
+
+@pytest.mark.parametrize("name", ["Edge.dat.LOG1", "Amcache.hve.tmp.LOG2", "BCD.LOG", "renamed"])
+def test_orphan_type6_registry_logs_keep_their_receipt_without_running_a_hive_reader(
+    tmp_path, name
+):
+    log = tmp_path / name
+    log.write_bytes(b"regf" + bytes(24) + (6).to_bytes(4, "little") + bytes(480))
+    digest = sha256(log)
+    collection = Collection(log, tmp_path / "work", ToolPack(tmp_path / "pack"))
+    entry = collection.entry_for(log)
+    assert collection._read_entry(log, entry) == []
+    assert entry["status"] == "attention"
+    assert entry["kind"] == "registry_transaction_log"
+    assert "primary hive" in entry["reason"] and "type 6" in entry["reason"]
+    assert not entry["tools"] and not entry.get("runs")
+    assert (entry["path"], entry["sha256"], entry["size"]) == (str(log), digest, 512)
+    assert collection._read_entry(log, entry) == []
+    assert entry["status"] == "attention" and sha256(log) == digest
+
+
+@pytest.mark.parametrize("suffix", [".LOG1", ".LOG2", ".LOG"])
+def test_type6_registry_log_next_to_primary_remains_a_companion(tmp_path, suffix):
+    hive = tmp_path / "NTUSER.DAT"
+    hive.write_bytes(b"regf" + bytes(508))
+    log = tmp_path / ("ntuser.dat" + suffix)
+    log.write_bytes(b"regf" + bytes(24) + (6).to_bytes(4, "little") + bytes(480))
+    assert identify(hive) == ["RECmd", "Shellbags"]
+    assert identify(log) == ["companion"]

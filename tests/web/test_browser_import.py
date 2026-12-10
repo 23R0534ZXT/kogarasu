@@ -241,21 +241,153 @@ def test_large_folder_member_streams_from_browser_and_preserves_bytes(empty_page
     assert (root / member.name).read_bytes() == data
 
 
+def test_unreadable_reported_empty_folder_file_uses_the_host_path(empty_page, server, tmp_path):
+    import hashlib
+    import json
+    import time
+
+    root = tmp_path / "captured"
+    (root / "long").mkdir(parents=True)
+    (root / "short").mkdir()
+    (root / "long/same.bin").write_bytes(b"\0actual nonempty content")
+    (root / "short/same.bin").write_bytes(b"\0other file")
+    (root / "empty.bin").write_bytes(b"")
+    page = empty_page
+    page.evaluate("""() => {
+      const size = Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get;
+      const read = Blob.prototype.arrayBuffer;
+      const missing = f => f.webkitRelativePath.endsWith('/long/same.bin');
+      Object.defineProperty(File.prototype, 'size', {get() { return missing(this) ? 0 : size.call(this); }});
+      File.prototype.arrayBuffer = function() {
+        return missing(this) ? Promise.reject(new DOMException('Unavailable', 'NotFoundError')) : read.call(this);
+      };
+    }""")
+    uploads = []
+    page.on("request", lambda r: uploads.append(r) if "/upload-folder" in r.url else None)
+    pick_import_source(page, "import-folder")
+    page.set_input_files("#folder-input", str(root))
+    fallback = page.get_by_role("button", name="Use Server path", exact=True)
+    fallback.wait_for(timeout=5000)
+    assert "captured/long/same.bin" in page.inner_text("#preview-note")
+    assert not uploads and page.locator("#preview-import").is_disabled()
+    fallback.click()
+    assert page.locator("#preview-server").evaluate("el => el === document.activeElement")
+    page.fill("#preview-server", str(root))
+    page.click('[data-act="preview-path"]')
+    page.wait_for_function("!document.querySelector('#preview-import').disabled")
+    assert page.locator("#preview-body .preview-card").count() == 1
+    preview = page.evaluate("previewState.items[0].payload")
+    assert preview["count"] == 3 and preview["space"]["size"] == sum(
+        p.stat().st_size for p in root.rglob("*.bin")
+    )
+    with page.expect_response(
+        lambda r: r.request.method == "POST" and r.url.endswith("/import-jobs")
+    ) as task:
+        page.click("#preview-import")
+    job_url = server[0] + "/api/import-jobs/" + task.value.json()["job"]
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        result = page.request.get(job_url).json()
+        if result.get("finished"):
+            break
+        page.wait_for_timeout(100)
+    assert result["status"] == "complete"
+    saved = server[1] / page.evaluate("state.openCase.id")
+    [report] = list(saved.rglob("collection.json"))
+    members = {
+        x["path"]: x["sha256"]
+        for x in json.loads(report.read_bytes())["files"]
+        if not x.get("generated")
+    }
+    assert members == {
+        str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*.bin")
+    }
+    assert not uploads
+
+
+def test_small_folder_members_batch_and_retry_a_partially_published_group(empty_page, tmp_path):
+    folder = tmp_path / "collecté"
+    sub = folder / "Logs"
+    sub.mkdir(parents=True)
+    for i in range(41):
+        (sub / f"entrée-{i:02}.bin").write_bytes(bytes([i]) * (i + 1))
+    (sub / "empty.bin").write_bytes(b"")
+    (sub / "medium.bin").write_bytes(b"M" * (128 * 1024 + 1))
+    (sub / "large.bin").write_bytes(b"L" * (1024 * 1024 + 1))
+    page = empty_page
+    page.evaluate("""() => {
+      const original = window.fetch;
+      window.groups = [];
+      window.singleUploads = [];
+      window.partial = [];
+      window.fetch = async (path, options) => {
+        const url = String(path);
+        if (url.endsWith("/upload-folder"))
+          singleUploads.push(options.body.get("relative"));
+        if (!url.endsWith("/upload-folder-batch")) return original(path, options);
+        const files = options.body.getAll("files"), paths = options.body.getAll("relatives");
+        groups.push({sizes: files.map(f => f.size), paths, batch: options.body.get("batch")});
+        if (groups.length !== 1) return original(path, options);
+        const body = new FormData();
+        body.append("batch", options.body.get("batch"));
+        for (const i of [0, 1]) {
+          body.append("files", files[i]);
+          body.append("relatives", paths[i]);
+        }
+        const response = await original(path, {...options, body});
+        if (!response.ok) return response;
+        partial = paths.slice(0, 2);
+        return new Response(JSON.stringify({detail: "Interrupted after two files."}), {
+          status: 503, headers: {"Content-Type": "application/json"}
+        });
+      };
+    }""")
+    pick_import_source(page, "import-folder")
+    page.set_input_files("#folder-input", str(folder))
+    retry = page.locator("#preview-body [data-retry-folder]")
+    retry.wait_for(timeout=10000)
+    assert "Interrupted after two files." in page.inner_text("#preview-note")
+    assert page.locator("#preview-import").is_disabled()
+    before = page.evaluate("previewState.items[0].folderTransfer.root")
+    for relative in page.evaluate("partial"):
+        assert (Path(before).parent / relative).is_file()
+    with page.expect_response(lambda r: r.url.endswith("/preview") and r.request.method == "POST"):
+        retry.click()
+    page.wait_for_function("!document.querySelector('#preview-import').disabled")
+    root = Path(page.evaluate("previewState.items[0].payload.path"))
+    assert str(root) == before and page.evaluate("previewState.items[0].payload.count") == 44
+    groups, singles = page.evaluate("[groups, singleUploads]")
+    assert groups[0]["sizes"] and max(len(g["sizes"]) for g in groups) == 32
+    assert len({g["batch"] for g in groups}) == 1
+    assert all(1 < len(g["sizes"]) <= 32 and max(g["sizes"]) <= 128 * 1024 for g in groups)
+    assert any(p.endswith("medium.bin") for p in singles)
+    originals = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*.bin")}
+    assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*.bin")} == originals
+
+
+@pytest.mark.parametrize("grouped", [False, True])
 def test_folder_upload_bootstraps_a_small_member_then_cancels_the_bounded_pool(
-    empty_page, tmp_path
+    empty_page, tmp_path, grouped
 ):
     folder = tmp_path / "large-folder-order"
     folder.mkdir()
     for index, size in enumerate([7, 5, 2, 6, 4, 1, 3]):
         (folder / f"{index}.txt").write_bytes(b"A" * (size * 1024))
+    if grouped:
+        for index in range(160):
+            (folder / f"small-{index}.txt").write_bytes(b"B")
     page = empty_page
     page.evaluate("""() => {
       const original = window.fetch;
       window.uploadSizes = [];
+      window.uploadCounts = [];
       window.uploadAborts = 0;
       window.fetch = async (path, options) => {
-        if (!String(path).endsWith("/upload-folder")) return original(path, options);
-        uploadSizes.push(options.body.get("file").size);
+        if (!String(path).endsWith("/upload-folder") && !String(path).endsWith("/upload-folder-batch"))
+          return original(path, options);
+        const files = [...options.body.getAll("file"), ...options.body.getAll("files")];
+        uploadSizes.push(files[0].size);
+        uploadCounts.push(files.length);
         // Only the real bootstrap completes. Hold the four in-flight transfers
         // to observe the scheduling and ensure that closing aborts all of them.
         if (uploadSizes.length === 1) return original(path, options);
@@ -270,7 +402,12 @@ def test_folder_upload_bootstraps_a_small_member_then_cancels_the_bounded_pool(
     pick_import_source(page, "import-folder")
     page.set_input_files("#folder-input", str(folder))
     page.wait_for_function("uploadSizes.length === 5")
-    assert page.evaluate("uploadSizes") == [1024, 7168, 6144, 5120, 4096]
+    if grouped:
+        assert page.evaluate("uploadCounts") == [1, 32, 32, 32, 32]
+        assert page.evaluate("uploadSizes[0]") == 1
+    else:
+        assert page.evaluate("uploadCounts") == [1] * 5
+        assert page.evaluate("uploadSizes") == [1024, 7168, 6144, 5120, 4096]
     page.keyboard.press("Escape")
     page.wait_for_function("uploadAborts === 4 && previewState.reading === null")
     assert page.evaluate("uploadSizes.length") == 5
@@ -310,6 +447,57 @@ def test_stopping_an_import_ends_it_and_keeps_what_was_written(empty_page, serve
     # the case still opens and lists whatever was written before the stop
     page.click('.tabs .tab:text-is("Imports")')
     page.wait_for_function("document.getElementById('imports-rows').innerText.length > 0")
+
+
+def test_archive_scan_progress_and_stop_reach_the_browser(empty_page, server, monkeypatch):
+    import os
+    import threading
+    import time
+
+    from fireblade.core import collection
+
+    if os.environ.get("FIREBLADE_TEST_IMAGE"):
+        pytest.skip("This test holds the in-process Host at a scan progress update.")
+    page = empty_page
+    folder = _case_folder(page, server) / "opaque-files"
+    folder.mkdir()
+    for i in range(128):
+        (folder / f"part-{i:03}.bin").write_bytes(b"\0" + bytes([i]))
+    release = threading.Event()
+    probe = collection._read_archive_prefix
+    progress = collection.Collection.progress
+
+    def scan(path):
+        time.sleep(0.05)
+        return probe(path)
+
+    def report(job, text):
+        progress(job, text)
+        if re.search(r"Checking archive signatures: [1-9]", text):
+            release.wait(timeout=12)
+
+    monkeypatch.setattr(collection, "_read_archive_prefix", scan)
+    monkeypatch.setattr(collection.Collection, "progress", report)
+    _open_import(page)
+    page.fill("#preview-server", str(folder))
+    page.click('[data-act="preview-path"]')
+    _preview_card(page)
+    try:
+        page.click("#preview-import")
+        page.wait_for_function(
+            "/Checking archive signatures: [1-9]/.test(document.querySelector('#import-progress-message').innerText)",
+            timeout=10000,
+        )
+        with page.expect_response(
+            lambda r: r.url.endswith("/cancel") and r.request.method == "POST"
+        ):
+            page.click("#import-progress-stop")
+    finally:
+        release.set()
+    page.wait_for_function(
+        "document.querySelector('#status').innerText.startsWith('Import stopped')", timeout=15000
+    )
+    assert not page.locator("#body tr[data-row]").count()
 
 
 def test_sqlite_databases_import_with_a_read_only_reader_installation(empty_page, server):

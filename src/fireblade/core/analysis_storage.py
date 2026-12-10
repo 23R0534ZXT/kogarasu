@@ -89,7 +89,7 @@ def connect_analysis(path, *, read_only=False, allow_empty_import=False):
         ):
             raise ValueError("Analyse contenant des tables ou vues SQL non autorisées")
         expected = [("__row_id", "BIGINT")] + [(f"c{i}", "VARCHAR") for i in range(len(headers))]
-        if "storage_format" in info:
+        if "storage_format" in info or "field_storage" in info:
             from fireblade.core.sparse_union import PREFIX, physical_schema, sparse
 
             if not sparse(info) or len(headers) < PREFIX:

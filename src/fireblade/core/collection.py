@@ -140,6 +140,46 @@ def check_cancel():
         raise OperationCancelled()
 
 
+def _read_archive_prefix(source):
+    """Capture pre-read timestamps; prefetch only ordinary files with unknown formats."""
+    from fireblade.core.archives import named_archive_kind
+
+    check_cancel()
+    observed = source.lstat()
+    prefix = None
+    if stat_module.S_ISREG(observed.st_mode) and not named_archive_kind(source):
+        try:
+            with source.open("rb") as stream:
+                prefix = stream.read(4096)
+        except OSError:
+            pass  # The ordinary detector handles named, unreadable and damaged sources.
+    return observed, prefix
+
+
+def _archive_candidates(queue, workers):
+    """Yield in discovery order, including members appended while extracting parents."""
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+
+    while queue and (workers == 1 or len(queue) < 16):
+        source, entry = queue.popleft()
+        yield source, entry, None
+    if not queue:
+        return
+    inflight = deque()
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="fireblade-probe")
+    try:
+        while queue or inflight:
+            check_cancel()
+            while queue and len(inflight) < workers * 2:
+                source, entry = queue.popleft()
+                future = pool.submit(copy_context().run, _read_archive_prefix, source)
+                inflight.append((source, entry, future))
+            yield inflight.popleft()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with Path(path).open("rb") as stream:
@@ -348,13 +388,20 @@ def _amcache_inventory_database(path):
     return False
 
 
+def _type6_registry_log(header):
+    # A primary hive and a transaction log both have the REGF signature.
+    # The base block's little-endian file type distinguishes modern logs.
+    return header.startswith(b"regf") and header[28:32] == b"\x06\0\0\0"
+
+
 def identify(path):
     """File signatures and well-known names; never execute an input file."""
     path = Path(path)
     name = path.name.casefold()
     with path.open("rb") as stream:
         magic = stream.read(32)
-    if name.endswith((".log1", ".log2")):
+    type6 = _type6_registry_log(magic)
+    if name.endswith((".log1", ".log2")) or (type6 and name.endswith(".log")):
         hive = path.with_name(path.name.rsplit(".", 1)[0])
         # A Windows collection may pair NTUSER.DAT with ntuser.dat.LOG1.
         # Linux paths are case-sensitive; do not feed the transaction log to
@@ -371,8 +418,11 @@ def identify(path):
         for candidate in candidates:
             if candidate.is_file() and not candidate.is_symlink():
                 with candidate.open("rb") as stream:
-                    if stream.read(4) == b"regf":
+                    owner_header = stream.read(32)
+                    if owner_header.startswith(b"regf") and not _type6_registry_log(owner_header):
                         return ["companion"]
+    if type6:
+        return ["orphan-registry-log"]
     if magic.startswith(b"ElfFile\0") or name.endswith(".evtx"):
         return ["EvtxECmd"]
     if name.startswith(("amcache", "inventory")) and magic.startswith(b"regf"):
@@ -670,10 +720,12 @@ def _companion_digests(source):
     """Snapshot both presence and contents of every adjacent SQLite/hive companion."""
     source = Path(source)
     with source.open("rb") as stream:
-        magic = stream.read(16)
+        magic = stream.read(32)
+    if _type6_registry_log(magic):
+        return None
     if magic.startswith(b"regf"):
         suffixes = (".log1", ".log2")
-    elif magic == b"SQLite format 3\0":
+    elif magic.startswith(b"SQLite format 3\0"):
         suffixes = ("-wal", "-shm", "-journal")
     else:
         return None
@@ -1955,11 +2007,34 @@ class Collection:
         extracted = getattr(self, "_extracted", None)
         if extracted is None:
             extracted = self._extracted = {}
-        while queue:
+        total, checked = len(pending), 0
+        last_progress = time.monotonic()
+        if total:
+            self.progress(f"Checking archive signatures: 0/{total} files")
+        for source, entry, future in _archive_candidates(queue, self.workers()):
             check_cancel()
-            source, entry = queue.popleft()
+            now = time.monotonic()
+            if now - last_progress >= 0.5:
+                self.progress(f"Checking archive signatures: {checked}/{total} files")
+                last_progress = now
+                check_cancel()
+            checked += 1
             try:
-                observed = source.lstat()
+                prefix = None
+                if future is None:
+                    observed = source.lstat()
+                else:
+                    observed, prefix = future.result()
+                    current = source.lstat()
+                    # A queued observation must still describe the file at this path.
+                    if (
+                        not os.path.samestat(observed, current)
+                        or observed.st_mode != current.st_mode
+                        or observed.st_size != current.st_size
+                        or observed.st_mtime_ns != current.st_mtime_ns
+                        or observed.st_ctime_ns != current.st_ctime_ns
+                    ):
+                        observed, prefix = current, None
                 link = stat_module.S_ISLNK(observed.st_mode)
                 regular = stat_module.S_ISREG(observed.st_mode)
                 if link or regular:
@@ -1978,7 +2053,7 @@ class Collection:
                     )
                     continue
                 depth = int(entry.get("archive_depth", 0))
-                archive_kind = archives.archive_kind(source) if regular else None
+                archive_kind = archives.archive_kind(source, prefix=prefix) if regular else None
                 if not entry.get("container") and archive_kind:
                     entry["archive_name"] = source.name
                     entry["archive_receipt"] = uuid.uuid4().hex
@@ -2063,6 +2138,9 @@ class Collection:
                 self.report["files"].append(child)
                 planned.add(str(member.absolute()))
                 queue.append((member, child))
+                total += 1
+        if total:
+            self.progress(f"Checking archive signatures: {checked}/{total} files")
         return self.inventory_unowned(kept)
 
     def inventory_unowned(self, pending):
@@ -2415,6 +2493,14 @@ class Collection:
                 return documents
             if tools == ["companion"]:
                 entry.update(tools=[], status="companion", kind="registry_transaction_log")
+                return documents
+            if tools == ["orphan-registry-log"]:
+                entry.update(
+                    tools=[],
+                    status="attention",
+                    kind="registry_transaction_log",
+                    reason="Registry transaction log (type 6). No matching adjacent primary hive was found.",
+                )
                 return documents
             companions = (
                 replay_companions if replay else None if is_link else _companion_digests(source)

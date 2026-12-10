@@ -80,3 +80,44 @@ def test_streamed_folder_member_is_atomic_and_retries_in_the_same_batch(tmp_path
         headers["X-Kogarasu-Relative"] = quote("../escape")
         assert send(data).status_code == 400
         assert not list(tmp_path.rglob("*.partial"))
+
+
+def test_small_member_batch_keeps_paths_and_recovers_a_partial_retry(tmp_path):
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        case_id = client.post("/api/cases", json={"name": "small files"}).json()["id"]
+        endpoint = f"/api/cases/{case_id}/upload-folder-batch"
+        batch = "upload-" + "7" * 32
+
+        def send(rows):
+            fields = [("batch", (None, batch))]
+            for path, data in rows:
+                fields.extend([("relatives", (None, path)), ("files", ("entry.bin", data))])
+            return client.post(endpoint, files=fields)
+
+        first = [("collecté/logs/a.bin", b"alpha"), ("collecté/hosts/a.bin", b"beta")]
+        response = send(first).raise_for_status().json()
+        root = Path(response["root"])
+        assert response == {"batch": batch, "root": str(root), "count": 2}
+        assert (root / "logs/a.bin").read_bytes() == b"alpha"
+        assert (root / "hosts/a.bin").read_bytes() == b"beta"
+        retry = [("collecté/empty.bin", b""), ("collecté/logs/a.bin", b"different")]
+        assert send(retry).status_code == 409
+        assert (root / "empty.bin").read_bytes() == b""
+        assert (root / "logs/a.bin").read_bytes() == b"alpha"
+        assert send([retry[0], first[0]]).raise_for_status().json() == response
+        assert not list(tmp_path.rglob("*.partial"))
+
+        invalid = [
+            [("collecté/new.bin", b"ok"), ("../outside.bin", b"bad")],
+            [("collecté/new.bin", b"ok"), ("other/new.bin", b"bad")],
+            [("collecté/new.bin", b"ok"), ("collecté/new.bin", b"same name")],
+            [("missing-folder", b"unnested")],
+            [("collecté/oversize", bytes(128 * 1024 + 1))],
+            [(f"collecté/{i}.bin", b"") for i in range(33)],
+        ]
+        for rows in invalid:
+            assert 400 <= send(rows).status_code < 500
+        assert not (root / "new.bin").exists()
+        assert not (root / "oversize").exists()
+        assert send([("collecté/big", bytes(5 * 1024**2))]).status_code == 400
+        assert not (root / "big").exists()

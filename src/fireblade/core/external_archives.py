@@ -17,6 +17,7 @@ import signal
 import subprocess
 import tempfile
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -256,7 +257,21 @@ def decoded_name(name):
 
 
 def tool(name):
-    configured = Path(os.environ.get("FIREBLADE_ARCHIVE_TOOLS", str(TOOL_DIRECTORY))) / name
+    directory = Path(os.environ.get("FIREBLADE_ARCHIVE_TOOLS", str(TOOL_DIRECTORY)))
+    if os.name == "nt" and name == "7zz":
+        # A document directory may be the current directory on Windows.
+        # Resolve this decoder only from configured or installed locations.
+        candidates = []
+        if os.environ.get("FIREBLADE_ARCHIVE_TOOLS"):
+            candidates.extend((directory / "7zz.exe", directory / "7z.exe"))
+        for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+            if location := os.environ.get(key):
+                candidates.append(Path(location) / "7-Zip" / "7z.exe")
+        for candidate in candidates:
+            if candidate.is_absolute() and candidate.is_file():
+                return str(candidate.resolve())
+        raise ValueError("Archive decoder 7-Zip is unavailable in this Host installation")
+    configured = directory / name
     if configured.is_file() and os.access(configured, os.X_OK):
         return str(configured.resolve())
     available = shutil.which(name)
@@ -294,6 +309,61 @@ def _password_line(password):
     return password + b"\n"
 
 
+def _windows_7zip(args, maximum, check, password, output, env):
+    """Drain both Windows anonymous pipes while the caller checks limits and cancellation."""
+    diagnostic = bytearray()
+
+    def read_output(stream):
+        while block := stream.read(64 * 1024):
+            if len(block) > maximum - output.tell():
+                raise ValueError("Archive expansion limit reached")
+            output.write(block)
+
+    def read_errors(stream):
+        while block := stream.read(64 * 1024):
+            diagnostic.extend(block[: MAX_DIAGNOSTIC - len(diagnostic)])
+
+    def write_password(stream, secret):
+        with contextlib.suppress(BrokenPipeError), stream:
+            stream.write(secret)
+
+    secret = _password_line(password) if password is not None else None
+    with (
+        subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE if secret is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        ) as proc,
+        ThreadPoolExecutor(max_workers=3) as pool,
+    ):
+        deadline = time.monotonic() + COMMAND_TIMEOUT
+        try:
+            pending = {pool.submit(read_output, proc.stdout), pool.submit(read_errors, proc.stderr)}
+            if secret is not None:
+                pending.add(pool.submit(write_password, proc.stdin, secret))
+            while pending or proc.poll() is None:
+                check()
+                if time.monotonic() >= deadline:
+                    raise ValueError("Archive decoder time limit reached")
+                if pending:
+                    done, pending = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        future.result()
+                else:
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=0.1)
+            output.seek(0)
+            return proc.returncode, bytes(diagnostic), output
+        finally:
+            # Killing the leaf decoder releases blocked pipe workers before join.
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
 def _run(
     args, maximum, check, password=None, *, age_fd=False, gpg_fd=False, input_data=None, home=None
 ):
@@ -307,6 +377,8 @@ def _run(
     try:
         # Do not expose deployment secrets or inherited key settings to native readers.
         env = {"PATH": os.defpath, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+        if os.name == "nt" and Path(args[0]).stem.casefold() in ("7z", "7zz"):
+            return _windows_7zip(args, maximum, check, password, output, env)
         if home is not None:
             # Some GnuPG builds need HOME when starting an agent. Never use
             # the Host account's keyring or config for an evidence identity.
@@ -554,7 +626,10 @@ def _listing(stream, maximum, *, kind=None):
         line = raw.decode("utf-8", "strict").rstrip("\r\n")
         if not line:
             finish()
-        elif not current and line == "Enter password:":
+        elif not current and (
+            line == "Enter password:"
+            or (os.name == "nt" and not records and line == "Enter password (will not be echoed):")
+        ):
             continue
         elif " = " in line:
             key, value = line.split(" = ", 1)

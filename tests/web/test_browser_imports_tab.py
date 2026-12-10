@@ -78,9 +78,9 @@ def test_a_late_import_report_cannot_fill_a_different_case(page, server):
     base = server[0]
     original = page.evaluate("state.openCase.id")
     other = make_case(server, "Case with no imports")
-    delayed_url = f"{base}/api/cases/{original}/collection-files"
+    delayed_url = f"{base}/api/cases/{original}/imports?inventory=true"
     old = httpx.get(delayed_url).raise_for_status().json()
-    assert old["files"]
+    assert old["collections"][0]["files"]
     held = []
     page.route(delayed_url, lambda route: held.append(route))
     with page.expect_request(delayed_url):
@@ -90,7 +90,7 @@ def test_a_late_import_report_cannot_fill_a_different_case(page, server):
     page.locator('[data-tab="cases"]').click()
     page.locator('#cases-body tr:has(td:text-is("Case with no imports")) td').first.dblclick()
     page.wait_for_function("id => state.openCase?.id === id", arg=other)
-    new_url = f"**/api/cases/{other}/collection-files"
+    new_url = f"**/api/cases/{other}/imports?inventory=true"
     with page.expect_response(new_url) as fresh:
         page.locator('[data-tab="imports"]').click()
     fresh.value.finished()
@@ -102,6 +102,46 @@ def test_a_late_import_report_cannot_fill_a_different_case(page, server):
         "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
     )
     assert page.locator("#imports-rows tr[data-import]").count() == 0
+
+
+def test_large_import_pages_keep_all_filtered_files_for_grouping_and_export(page, tmp_path):
+    import csv
+
+    files = [
+        {
+            "path": f"/evidence/{i}.log",
+            "name": f"{i}.log",
+            "status": "complete",
+            "tools": ["Reader B" if i % 2 else "Reader A"],
+            "reason": "",
+            "sha256": str(i),
+        }
+        for i in range(1205)
+    ]
+    page.route(
+        "**/imports?inventory=true",
+        lambda route: route.fulfill(json={"collections": [{"name": "sample", "files": files}]}),
+    )
+    page.locator('[data-tab="imports"]').click()
+    page.get_by_label("Import file page").wait_for(timeout=5000)
+    assert page.locator("#imports-rows tr[data-import]").count() == 200
+    page.get_by_label("Import file page").fill("7")
+    page.get_by_label("Import file page").press("Enter")
+    page.locator("tr[data-import='/evidence/1204.log']").click()
+    assert page.locator("#imports-rows tr[data-import]").count() == 5
+    with page.expect_download() as downloaded:
+        page.get_by_role("button", name="Export list…").click()
+    dest = tmp_path / "list.csv"
+    downloaded.value.save_as(dest)
+    with dest.open(encoding="utf-8-sig", newline="") as stream:
+        assert [r["path"] for r in csv.DictReader(stream)] == [f["path"] for f in files]
+    page.locator("#imports-view .table-group-controls").get_by_role("button", name="Group…").click()
+    page.locator("#table-group-levels input[value='2']").check()
+    page.locator("#table-group-apply").click()
+    page.get_by_role("button", name="▸ Reader · Reader B (602)").click()
+    page.locator("#imports-search").fill("1203.log")
+    page.locator("tr[data-import='/evidence/1203.log']").wait_for()
+    assert page.locator("#imports-rows tr[data-import]").count() == 1
 
 
 def _retry(page, name, reader):

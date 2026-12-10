@@ -179,6 +179,7 @@ class Library:
         "parser",
         "working_path",
         "storage_format",
+        "field_storage",
         "encoding",
         "encoding_override",
         "delimiter",
@@ -2926,7 +2927,9 @@ class Library:
         receipts = legacy_evtx_receipts(payload for _, payload in reports) if include_legacy else {}
         return reports, receipts
 
-    def imports(self, identifier: str, *, reader_details: bool = False) -> dict:
+    def imports(
+        self, identifier: str, *, reader_details: bool = False, inventory: bool = False
+    ) -> dict:
         """Every import of the case, file by file, with its verdict and its reason.
 
         This is the desktop's Imports panel: an analyst who sees a folder half
@@ -2965,6 +2968,10 @@ class Library:
                         **legacy_reviews.get(str(item.get("path", "")), {}),
                     }
                 )
+                if inventory:
+                    files[-1].update(
+                        sha256=item.get("sha256") or "", ignored=bool(item.get("ignored"))
+                    )
                 if reader_details:
                     # Qualification needs the independent reader dispositions,
                     # not just the aggregated status of a partially read file.
