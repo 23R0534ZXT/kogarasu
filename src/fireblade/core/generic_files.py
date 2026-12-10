@@ -24,12 +24,16 @@ import shutil
 import sqlite3
 import struct
 import tempfile
-from contextlib import ExitStack, contextmanager
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager
+from contextvars import copy_context
 from datetime import UTC, datetime
 from pathlib import Path
 
 from fireblade.core import textreader
 from fireblade.core.encodings import filesystem_display
+from fireblade.core.errors import OperationCancelled
 from fireblade.core.timestamps import canonical_time, stat_time
 
 TEXT_BYTES = (
@@ -303,6 +307,62 @@ def _inventory_clocks(entry):
     return clocks
 
 
+def _inventory_rows(paths, check, workers):
+    """Read/hash files concurrently with a bounded, deterministic result window."""
+
+    def read(path):
+        check()
+        try:
+            return inventory_row(path, check=check)
+        except OSError as exc:
+            return {"Path": str(path), "Name": Path(path).name, "Note": f"unreadable: {exc}"}
+
+    if workers <= 1:
+        for path in paths:
+            yield path, read(path)
+        return
+
+    context = copy_context()
+    paths = iter(paths)
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="fireblade-inventory") as pool:
+        inflight = deque()
+
+        def schedule():
+            try:
+                path = next(paths)
+            except StopIteration:
+                return
+            inflight.append((path, pool.submit(context.copy().run, read, path)))
+
+        for _ in range(workers * 2):
+            schedule()
+        try:
+            while inflight:
+                path, future = inflight[0]
+                row = future.result()
+                inflight.popleft()
+                # Publish a completed fingerprint even if the stop arrived
+                # while waiting on that file. A retry may not replace it.
+                yield path, row
+                check()
+                schedule()
+        except OperationCancelled:
+            for _path, future in inflight:
+                future.cancel()
+            for path, future in inflight:
+                if future.cancelled():
+                    continue
+                try:
+                    row = future.result()
+                except OperationCancelled:
+                    continue
+                yield path, row
+            raise
+        finally:
+            for _path, future in inflight:
+                future.cancel()
+
+
 def write_inventory(
     paths,
     target,
@@ -312,6 +372,7 @@ def write_inventory(
     archive_entries=None,
     evidence_entries=None,
     on_row=None,
+    workers=1,
 ):
     """One CSV for every file given: the inventory of what has no richer reader."""
     rows = 0
@@ -322,15 +383,10 @@ def write_inventory(
     for entry in entries.values():
         optional.update(_inventory_clocks(entry))
     headers = [*INVENTORY_HEADER, *sorted(optional.difference(INVENTORY_HEADER))]
-    with _new_csv(target) as outgoing:
+    with _new_csv(target) as outgoing, closing(_inventory_rows(paths, check, workers)) as incoming:
         writer = csv.writer(outgoing)
         writer.writerow(headers)
-        for path in paths:
-            check()
-            try:
-                row = inventory_row(path, check=check)
-            except OSError as exc:
-                row = {"Path": str(path), "Name": Path(path).name, "Note": f"unreadable: {exc}"}
+        for path, row in incoming:
             if path in entries:
                 row.update(_inventory_clocks(entries[path]))
             if on_row:

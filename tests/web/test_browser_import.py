@@ -224,6 +224,41 @@ def test_a_folder_sent_from_the_browser_is_rebuilt_in_the_case_and_imported(empt
     ).read_bytes()
 
 
+def test_folder_upload_bootstraps_a_small_member_then_cancels_the_bounded_pool(
+    empty_page, tmp_path
+):
+    folder = tmp_path / "large-folder-order"
+    folder.mkdir()
+    for index, size in enumerate([7, 5, 2, 6, 4, 1, 3]):
+        (folder / f"{index}.txt").write_bytes(b"A" * (size * 1024))
+    page = empty_page
+    page.evaluate("""() => {
+      const original = window.fetch;
+      window.uploadSizes = [];
+      window.uploadAborts = 0;
+      window.fetch = async (path, options) => {
+        if (!String(path).endsWith("/upload-folder")) return original(path, options);
+        uploadSizes.push(options.body.get("file").size);
+        // Only the real bootstrap completes. Hold the four in-flight transfers
+        // to observe the scheduling and ensure that closing aborts all of them.
+        if (uploadSizes.length === 1) return original(path, options);
+        await new Promise((resolve, reject) => {
+          options.signal.addEventListener("abort", () => {
+            uploadAborts++;
+            reject(new DOMException("Upload stopped", "AbortError"));
+          }, {once: true});
+        });
+      };
+    }""")
+    pick_import_source(page, "import-folder")
+    page.set_input_files("#folder-input", str(folder))
+    page.wait_for_function("uploadSizes.length === 5")
+    assert page.evaluate("uploadSizes") == [1024, 7168, 6144, 5120, 4096]
+    page.keyboard.press("Escape")
+    page.wait_for_function("uploadAborts === 4 && previewState.reading === null")
+    assert page.evaluate("uploadSizes.length") == 5
+
+
 def test_stopping_an_import_ends_it_and_keeps_what_was_written(empty_page, server):
     page = empty_page
     folder = _case_folder(page, server) / "many"

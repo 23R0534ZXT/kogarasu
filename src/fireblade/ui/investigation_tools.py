@@ -200,7 +200,7 @@ class InvestigationToolsMixin:
             version = choices.currentItem().data(Qt.UserRole)
             session = self.investigation_library.session_path(version)
             if session:
-                self.validate_session(session)
+                self.validate_session(session, with_closed=True, eager=True)
             active = self.active_investigation
             if active and active["id"] != data["id"] and not self.persist_investigation():
                 return

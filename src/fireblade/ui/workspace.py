@@ -14,6 +14,12 @@ from fireblade.ui.workspace_tabs import WorkspaceTabs
 
 
 class WorkspaceMixin:
+    # A large receipt is a metadata workspace, not a queue of database opens.
+    # Small sessions retain the original whole-session validation; larger ones
+    # validate each inactive analysis on access. Explicit recovery can still
+    # request full validation before replacing its saved session.
+    EAGER_SESSION_LIMIT = 64
+
     def setup_workspace(self):
         self.documents, self.active_document = [], -1
         self.closed_documents = []
@@ -69,9 +75,9 @@ class WorkspaceMixin:
         current = getattr(self, "collection", None)
         if current and not any(c["path"] == str(current.output) for c in collections):
             collections.append(dict(path=str(current.output), name=current.root.name))
-        if current:
-            report = self.collection_read_snapshot(current)
-            for context in (report or {}).get("contexts", []):
+        current_report = self.collection_read_snapshot(current) if current else None
+        if current_report:
+            for context in current_report.get("contexts", []):
                 self._analysis_labels[context["analysis"]] = (
                     str(context["rule"])[:120] + " · ± " + str(context["minutes"]) + " min"
                 )
@@ -83,8 +89,13 @@ class WorkspaceMixin:
             if path not in cache:
                 try:
                     report = Path(path) / "collection.json"
-                    if report.is_file() and report.stat().st_size < 32 * 1024 * 1024:
+                    if current_report is not None and current and path == str(current.output):
+                        data = current_report
+                    elif report.is_file() and report.stat().st_size < 32 * 1024 * 1024:
                         data = json.loads(report.read_text(encoding="utf-8"))
+                    else:
+                        data = {}
+                    if data:
                         cache[path] = {
                             d["path"]: d["navigation"]
                             for d in data.get("documents", [])
@@ -126,9 +137,24 @@ class WorkspaceMixin:
             self.documents[self.active_document] = snapshot
 
     def sync_tabs(self):
+        # Unique path suffix labels can be expensive for a large collection of
+        # similarly named artifacts. A view switch only changes active state.
+        signature = tuple(
+            (
+                item.path,
+                item.source_info.get("path"),
+                item.source_info.get("label"),
+                item.source_info.get("artifact"),
+                item.source_info.get("parser"),
+            )
+            for item in self.documents
+        )
+        if signature != getattr(self, "_tab_labels_signature", None):
+            self._tab_labels = analysis_tab_labels(self.documents)
+            self._tab_labels_signature = signature
         self.tabs.blockSignals(True)
         self.tabs.replace_documents(
-            analysis_tab_labels(self.documents),
+            self._tab_labels,
             [s.path for s in self.documents],
             self.active_document,
         )
@@ -136,8 +162,21 @@ class WorkspaceMixin:
         self.tabs.blockSignals(False)
         self.refresh_navigation()
 
-    def track_case(self):
+    def track_case(self, document_index=None):
         snapshot = self.snapshot_analysis()
+        if document_index is not None and 0 <= document_index < len(self.documents):
+            previous = self.documents[document_index]
+            if previous.path == snapshot.path and previous.source_info == snapshot.source_info:
+                # A verified existing tab only changes its saved view and active
+                # marker. Do not regenerate all labels, resolve every path, or
+                # traverse thousands of unchanged navigation entries.
+                self.documents[document_index] = snapshot
+                self.active_document = document_index
+                blocked = self.tabs.blockSignals(True)
+                self.tabs.setCurrentIndex(document_index)
+                self.tabs.blockSignals(blocked)
+                self.navigator.select_active(document_index)
+                return
         target = Path(snapshot.path).resolve()
         # All attach paths (file dialog, collection results, session restoration)
         # share the same open/closed identity invariant.
@@ -160,26 +199,25 @@ class WorkspaceMixin:
             return
         snapshot = self.documents[index]
         if self.case and str(self.case.path) == snapshot.path and self.model:
+            self.tabs.reveal(index)
             return
         if not self.can_open_file():
             self.sync_tabs()
             return
-        candidate = None
         try:
-            if not Path(snapshot.path).is_file():
-                raise FileNotFoundError(f"Analyse introuvable : {snapshot.path}")
-            candidate = self.connection_work(lambda: Case(snapshot.path, settings=self.settings))
-            if not candidate.matches_source_info(snapshot.source_info):
-                raise ValueError("Cette analyse a été remplacée par un autre jeu de données.")
-            candidate.validate_view(snapshot.view)
+            candidate = self.prepare_snapshot(snapshot)
         except Exception as exc:
-            if candidate:
-                self.connection_work(candidate.close)
             self.sync_tabs()
             self.error(exc)
             return
         self.detach()
-        self.attach(candidate, snapshot.view, snapshot.header_state)
+        self.attach(
+            candidate,
+            snapshot.view,
+            snapshot.header_state,
+            document_index=index,
+            refresh_case_panels=False,
+        )
 
     def close_document(self, index):
         if not 0 <= index < len(self.documents) or not self.can_open_file():
@@ -269,35 +307,65 @@ class WorkspaceMixin:
         except Exception as exc:
             self.error(exc)
 
-    def validate_session(self, path, with_closed=False):
+    def validate_session(self, path, with_closed=False, *, eager=None):
         if with_closed:
             snapshots, active, closed = read_session(path, with_closed=True)
-            self.validate_session_snapshots([*snapshots, *closed])
+            self.validate_session_snapshots([*snapshots, *closed], eager=eager)
             return snapshots, active, closed
         snapshots, active = read_session(path)
-        self.validate_session_snapshots(snapshots)
+        self.validate_session_snapshots(snapshots, eager=eager)
         return snapshots, active
 
-    def prepare_snapshot(self, snapshot):
-        candidate = self.connection_work(lambda: Case(snapshot.path, settings=self.settings))
+    def open_verified_snapshot(self, snapshot):
+        """Worker-side open; never create a replacement for an absent analysis."""
+        if not Path(snapshot.path).is_file():
+            raise FileNotFoundError(f"Analyse introuvable : {snapshot.path}")
+        candidate = Case(snapshot.path, settings=self.settings)
         try:
             if not candidate.matches_source_info(snapshot.source_info):
                 raise ValueError(f"Analyse remplacée : {snapshot.path}")
             candidate.validate_view(snapshot.view)
             return candidate
         except BaseException:
-            self.connection_work(candidate.close)
+            candidate.close()
             raise
 
-    def validate_session_snapshots(self, snapshots):
+    def prepare_snapshot(self, snapshot):
+        return self.connection_work(lambda: self.open_verified_snapshot(snapshot))
+
+    @staticmethod
+    def validate_snapshot_metadata(snapshots):
+        """Check the metadata used by navigation without trusting its database."""
         for snapshot in snapshots:
-            if self.case and self.case.path == Path(snapshot.path):
-                if not self.case.matches_source_info(snapshot.source_info):
-                    raise ValueError(f"Analyse remplacée : {snapshot.path}")
-                self.case.validate_view(snapshot.view)
-            else:
-                candidate = self.prepare_snapshot(snapshot)
-                self.connection_work(candidate.close)
+            info = snapshot.source_info
+            if (
+                not isinstance(info, dict)
+                or not isinstance(info.get("path"), str)
+                or not isinstance(info.get("headers"), list)
+                or any(not isinstance(header, str) for header in info["headers"])
+            ):
+                raise ValueError(f"Métadonnées d’analyse invalides : {snapshot.path}")
+
+    def validate_session_snapshots(self, snapshots, *, eager=None):
+        self.validate_snapshot_metadata(snapshots)
+        if eager is None:
+            eager = len(snapshots) <= self.EAGER_SESSION_LIMIT
+        if not eager or not snapshots:
+            return
+
+        def verify_all():
+            for snapshot in snapshots:
+                if self.case and self.case.path == Path(snapshot.path):
+                    if not self.case.matches_source_info(snapshot.source_info):
+                        raise ValueError(f"Analyse remplacée : {snapshot.path}")
+                    self.case.validate_view(snapshot.view)
+                else:
+                    candidate = self.open_verified_snapshot(snapshot)
+                    candidate.close()
+
+        # Even explicit full verification uses a single worker/event loop and
+        # releases each inactive database before opening the next one.
+        self.connection_work(verify_all, "Vérification des analyses…")
 
     def install_session_snapshots(self, snapshots, active, closed=None):
         if closed is None:
@@ -317,7 +385,13 @@ class WorkspaceMixin:
             self.sync_tabs()
             if candidate is not None:
                 snapshot = snapshots[active]
-                self.attach(candidate, snapshot.view, snapshot.header_state, auto_layout=False)
+                self.attach(
+                    candidate,
+                    snapshot.view,
+                    snapshot.header_state,
+                    auto_layout=False,
+                    document_index=active,
+                )
         except BaseException:
             if candidate is not None and self.case is not candidate:
                 self.connection_work(candidate.close)

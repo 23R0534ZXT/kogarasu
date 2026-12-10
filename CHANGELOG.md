@@ -7,6 +7,21 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.16.5] — 2026-12-10
+
+### Large collection performance
+
+- Bound import work and aggregate memory usage; eliminate redundant fingerprint reads
+  while retaining evidence integrity, and reduce collection and session checkpoint work.
+- Build verified artifact-family and combined grids with bounded native transfer,
+  compact sparse storage, and reusable layouts. Keep record ranges, notes, and
+  original sources across switches without repeated full CSV copies.
+- Speed up Host publication, catalogue and grid queries; virtualize large browser
+  trees and grid columns and bound Desktop display work.
+- Add reproducible collection benchmarks and large-scale independent regressions;
+  document measured gains, native-reader dispositions, and the remaining physical
+  storage requirement for a 100 GB qualification.
+
 ## [0.16.4] — 2026-12-08
 
 ### Import audit refresh

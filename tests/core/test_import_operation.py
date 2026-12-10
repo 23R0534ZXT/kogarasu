@@ -313,7 +313,9 @@ def test_a_memory_retry_is_part_of_the_record(tmp_path, monkeypatch):
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(Collection, "_import_once", flaky)
-    monkeypatch.setattr("fireblade.core.collection.grown_memory", lambda memory: memory * 2)
+    monkeypatch.setattr(
+        "fireblade.core.collection.grown_memory", lambda memory, **kwargs: memory * 2
+    )
     document = collection.import_result(folder / "a.csv", "native", register=False)
     assert Path(document["path"]).is_file()
     retries = [

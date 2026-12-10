@@ -87,3 +87,44 @@ def test_click_target_survives_nested_event_loop_and_pending_rebuild(qt_applicat
         )
     finally:
         tabs.close()
+
+
+def test_ten_thousand_logical_tabs_only_render_one_page(qt_application):
+    tabs = WorkspaceTabs()
+    tabs.resize(800, 100)
+    labels = [f"artifact-{i:05}.csv" for i in range(10_000)]
+    selected, closed = [], []
+    tabs.currentChanged.connect(selected.append)
+    tabs.tabCloseRequested.connect(closed.append)
+    tabs.replace_documents(labels, labels, 9999)
+    tabs.set_multiline(True)
+    tabs.show()
+    try:
+        settle(qt_application, tabs)
+        assert tabs.count() == 10_000
+        assert sum(bar.count() for bar in tabs.rows) <= tabs.PAGE_SIZE
+        assert tabs.pager.isVisible()
+        assert tabs.page_label.text().endswith("/ 10000")
+        bar, local = tabs.tab_widget(9999)
+        assert bar.tabText(local) == labels[9999]
+        bar.tabCloseRequested.emit(local)
+        assert closed == [9999]
+
+        tabs.previous_page.click()
+        settle(qt_application, tabs)
+        start, end = tabs.visible_range()
+        assert end < len(labels) and tabs.currentIndex() == 9999
+        bar, local = tabs.tab_widget(start)
+        QTest.mouseClick(bar, Qt.LeftButton, pos=bar.tabRect(local).center())
+        assert selected[-1] == start and tabs.currentIndex() == start
+
+        tabs.setCurrentIndex(0)
+        settle(qt_application, tabs)
+        assert tabs.visible_range()[0] == 0
+        assert tabs.tab_widget(0)[0].tabText(0) == labels[0]
+        assert sum(bar.count() for bar in tabs.rows) <= tabs.PAGE_SIZE
+        tabs.set_multiline(False)
+        settle(qt_application, tabs)
+        assert len(tabs.rows) == 1 and tabs.rows[0].count() <= tabs.PAGE_SIZE
+    finally:
+        tabs.close()

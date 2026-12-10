@@ -155,3 +155,54 @@ def test_collapse_and_reset_skip_obsolete_queued_queries(tmp_path):
     assert not errors
     pool.waitForDone()
     case.close()
+
+
+def test_wide_grid_limits_leaf_cell_slots_not_group_pages():
+    app = QApplication.instance() or QApplication([])
+
+    class WideCase:
+        headers = [f"field-{i}" for i in range(3200)]
+        settings = Settings()
+
+        def validate_view(self, *_):
+            pass
+
+        expression_column = numeric_expression = validate_view
+
+        def where(self, *_):
+            return "", []
+
+        def page(self, view, path, offset, limit):
+            self.calls.append((offset, limit))
+            return [(row, *([None] * 3200)) for row in range(offset + 1, offset + limit + 1)]
+
+        def page_styles(self, *_):
+            return {}
+
+        bookmarks = cell_notes = page_styles
+
+    case = WideCase()
+    case.calls = []
+    pool = QThreadPool()
+    pool.setMaxThreadCount(1)
+    model = GridModel(case, pool)
+    page, window = model.page_window()
+    assert page < case.settings.page_size and page * 3201 <= model.PAGE_CELLS
+    assert window * 3201 <= model.WINDOW_CELLS
+    assert model.page_window(grouped=True) == (250, 1000)
+    try:
+        model.reset(View())
+        wait(app, lambda: not model.jobs)
+        assert model.rowCount() == page
+        for _ in range(window // page):
+            model.fetchMore()
+            wait(app, lambda: not model.jobs)
+        assert model.root.offset == window
+        assert model.rowCount() == page
+        assert model.node(model.index(0, 0)).values[0] == window + 1
+        model.previous()
+        wait(app, lambda: not model.jobs)
+        assert model.root.offset == 0
+        assert model.node(model.index(0, 0)).values[0] == 1
+    finally:
+        pool.waitForDone()

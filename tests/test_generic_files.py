@@ -77,7 +77,7 @@ def test_a_catscale_family_is_named_in_english_everywhere_it_shows(tmp_path):
     artifact = page["columns"].index("Artifact")
     assert page["rows"][0][artifact] == "Processes and network", page["rows"][0]
     names = [item["name"] for item in library.timeline(identifier)["sources"]]
-    assert "Processes and network.csv" in names and not [n for n in names if "Processus" in n], (
+    assert "Processes and network.json" in names and not [n for n in names if "Processus" in n], (
         names
     )
     library.close()

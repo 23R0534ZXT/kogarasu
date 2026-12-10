@@ -1,3 +1,42 @@
+# Kogarasu 0.16.5 — Large collection performance
+
+This release improves the behavior of large Windows and mixed-source collections:
+the first import, creation of artifact-family and combined grids, and repeated
+navigation across layouts. Original evidence integrity and provenance remain
+distinct from materialized analysis data.
+
+## Import and materialization
+
+- Bound parallel parsing and memory admission, reduce redundant source fingerprint
+  reads and checkpoint serialization, and avoid unnecessary per-grid publication
+  work. Source hashes and terminal reader dispositions remain visible.
+- Materialize grids through bounded native database transfer instead of a full
+  merged CSV round trip. Use compact maps for heterogeneous wide schemas and for
+  large sets of source references.
+- Reuse verified unchanged layouts on later switches, preserving source-row
+  ranges and canonical row/cell annotations. Changed sources invalidate reuse.
+
+## Investigation
+
+- Faster Host catalogue and natural-order data windows, bounded virtualized
+  grid and artifact tree rendering, stale-result guards, and responsive progress
+  during import and organization.
+- Reduced Desktop header controls, paged display and selective receipt updates.
+
+## Qualification and remaining limits
+
+The [performance qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.5/docs/validation/reports/large-collection-performance.md)
+records measured before/after operations, genuine Windows reader outcomes,
+large synthetic stress tests, exact row counts, and source integrity controls.
+The [benchmark guide](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.5/docs/development/BENCHMARK-COLLECTION.md)
+documents the repeatable external-volume test. A physical 100 GB folder
+qualification requires storage that the 32 GiB development VM does not provide.
+Do not infer an end-to-end 100 GB import duration from smaller tests.
+
+The Linux/amd64 offline Host package is attached after its container
+qualification. The native Windows Desktop binary remains frozen at 0.7.9;
+shared-core and Desktop source improvements are retained in the repository.
+
 # Kogarasu 0.16.4 — Reliability, evidence integrity and offline distribution
 
 This maintenance release combines the corrective Host revisions since 0.16.3, the air-gapped distribution and a repository-wide reliability review. It focuses on making everyday forensic workflows more reliable and keeping the original evidence and its provenance distinct from derived results.

@@ -4,6 +4,8 @@ import base64
 import json
 import os
 import tempfile
+from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
 
 from fireblade.core.models import AnalysisSnapshot, View
@@ -11,11 +13,29 @@ from fireblade.core.models import AnalysisSnapshot, View
 MAX_SESSION_BYTES = 64 * 1024 * 1024  # bounded metadata, no fixed analysis-count ceiling
 
 
+def resolve_analysis_path(path, parents=None):
+    """Resolve a session member, amortizing repeated same-directory lookups.
+
+    A collection often has thousands of databases in one analyses/ directory.
+    Resolve the parent once for the batch, but still resolve leaf links and
+    special components individually so aliases remain duplicate identities.
+    Preserve Windows' native normalization.
+    """
+    path = Path(path)
+    if parents is None or os.name == "nt" or path.name in ("", ".", ".."):
+        return path.resolve()
+    parent = path.parent
+    if parent not in parents:
+        parents[parent] = parent.resolve()
+    candidate = parents[parent] / path.name
+    return candidate.resolve() if candidate.is_symlink() else candidate
+
+
 def _entry(snapshot):
     entry = dict(
         path=snapshot.path,
         source=snapshot.source_info,
-        view=json.loads(snapshot.view.to_json()),
+        view=asdict(snapshot.view),
         header=base64.b64encode(snapshot.header_state).decode("ascii"),
     )
     if snapshot.web_display is not None:
@@ -39,18 +59,16 @@ def write_session(path, snapshots, active, closed=()):
         raise ValueError("Onglet actif invalide")
     path = Path(path).resolve()
     seen = set()
+    parents = {}
     for snapshot in (*snapshots, *closed):
-        target = (path.parent / Path(snapshot.path)).resolve()
+        target = resolve_analysis_path(path.parent / Path(snapshot.path), parents)
         if target in seen:
             raise ValueError(f"Analyse dupliquée : {target}")
         seen.add(target)
-    payload = dict(
-        format="fireblade-session",
-        version=1,
-        active=active,
-        documents=[_entry(s) for s in snapshots],
-        closed=[_entry(s) for s in closed],
-    )
+    # Encode one document at a time. JSONEncoder.iterencode with indentation
+    # emits many Python-level fragments per header/setting, which becomes a
+    # severe publish bottleneck for thousands of grids. The C encoder is
+    # compact and the per-document stream retains the exact byte ceiling.
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -58,15 +76,34 @@ def write_session(path, snapshots, active, closed=()):
         ) as output:
             temporary = Path(output.name)
             written = 0
-            for fragment in json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(payload):
-                # POSIX paths can contain surrogateescaped filename bytes.
-                # Encode those as JSON escapes rather than changing identity
-                # or producing an invalid UTF-8 session.
-                encoded = fragment.encode("utf-8", errors="backslashreplace")
+
+            def emit(encoded):
+                nonlocal written
                 written += len(encoded)
                 if written > MAX_SESSION_BYTES:
                     raise ValueError("Session metadata exceeds its memory budget")
                 output.write(encoded)
+
+            def entries(items):
+                for index, snapshot in enumerate(items):
+                    if index:
+                        emit(b",")
+                    # POSIX paths can contain surrogateescaped filename bytes.
+                    # Preserve those as JSON escapes, rather than corrupting
+                    # the identity or producing an invalid UTF-8 session.
+                    emit(
+                        json.dumps(
+                            _entry(snapshot), ensure_ascii=False, separators=(",", ":")
+                        ).encode("utf-8", errors="backslashreplace")
+                    )
+
+            emit(
+                f'{{"format":"fireblade-session","version":1,"active":{active},"documents":['.encode()
+            )
+            entries(snapshots)
+            emit(b'],"closed":[')
+            entries(closed)
+            emit(b"]}")
         if temporary.stat().st_size > MAX_SESSION_BYTES:
             raise ValueError("Session metadata exceeds its memory budget")
         os.replace(temporary, path)
@@ -80,18 +117,35 @@ def read_session(path, with_closed=False):
     if path.stat().st_size > MAX_SESSION_BYTES:
         raise ValueError("Session metadata exceeds its memory budget")
     payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("format") != "fireblade-session" or payload.get("version") != 1:
+    return snapshots_from_payload(path, payload, with_closed=with_closed, copy_values=False)
+
+
+def snapshots_from_payload(path, payload, *, with_closed=False, copy_values=True):
+    """Validate a decoded session from a committed, byte-bounded receipt.
+
+    Publication may already hold the data that just produced a session file.
+    Reuse that payload, while retaining the normal file-size limit, missing
+    paths, duplicate paths, view and active-index validation.
+    """
+    path = Path(path)
+    if path.stat().st_size > MAX_SESSION_BYTES:
+        raise ValueError("Session metadata exceeds its memory budget")
+    if (
+        not isinstance(payload, dict)
+        or payload.get("format") != "fireblade-session"
+        or payload.get("version") != 1
+    ):
         raise ValueError("Format de session Fireblade inconnu")
     documents = payload.get("documents")
     if not isinstance(documents, list):
         raise ValueError("Liste des analyses invalide")
-    snapshots, seen = _snapshots(path, documents, set())
+    snapshots, seen = _snapshots(path, documents, set(), copy_values=copy_values)
     closed = []
     if with_closed or not snapshots:
         entries = payload.get("closed") or []
         if not isinstance(entries, list):
             raise ValueError("Liste des analyses fermées invalide")
-        closed, _ = _snapshots(path, entries, seen)
+        closed, _ = _snapshots(path, entries, seen, copy_values=copy_values)
     if not snapshots and not closed:
         raise ValueError("Une session doit contenir au moins une analyse")
     active = payload.get("active", 0)
@@ -102,26 +156,27 @@ def read_session(path, with_closed=False):
     return (snapshots, active, closed) if with_closed else (snapshots, active)
 
 
-def _snapshots(path, documents, seen):
+def _snapshots(path, documents, seen, *, copy_values=True):
     """Session entries to snapshots, refusing a missing or repeated analysis."""
     snapshots = []
+    parents = {}
     for doc in documents:
         target = Path(doc["path"])
-        target = (path.parent / target).resolve() if not target.is_absolute() else target.resolve()
+        target = resolve_analysis_path(path.parent / target, parents)
         if not target.is_file() or target in seen:
             raise ValueError(f"Analyse absente ou dupliquée : {target}")
         seen.add(target)
-        view = View.from_json(json.dumps(doc["view"]))
+        view = View.from_dict(doc["view"], copy_values=copy_values)
         web_display = doc.get("web_display")
         if web_display is not None and not isinstance(web_display, dict):
             raise ValueError("Disposition web invalide")
         snapshots.append(
             AnalysisSnapshot(
                 str(target),
-                doc["source"],
+                deepcopy(doc["source"]) if copy_values else doc["source"],
                 view,
                 base64.b64decode(doc["header"], validate=True),
-                web_display,
+                deepcopy(web_display) if copy_values else web_display,
             )
         )
     return snapshots, seen

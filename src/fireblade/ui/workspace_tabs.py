@@ -1,7 +1,16 @@
 """Simple wrapping tab rows without a second copy of document data."""
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QScrollArea, QTabBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QScrollArea,
+    QTabBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 
 class DocumentTabBar(QTabBar):
@@ -41,6 +50,10 @@ class DocumentTabBar(QTabBar):
 class WorkspaceTabs(QWidget):
     currentChanged = Signal(int)
     tabCloseRequested = Signal(int)
+    # A tab with a close button allocates real Qt widgets. Keep the full logical
+    # document list, but bound the strip for collections with thousands of grids.
+    VIRTUALIZE_AFTER = 320
+    PAGE_SIZE = 128
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -53,6 +66,7 @@ class WorkspaceTabs(QWidget):
         self._pressed_bar = None
         self.visible_row_limit = 3
         self._signature = None
+        self._window_start = self._rendered_start = 0
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.rebuild)
@@ -71,6 +85,26 @@ class WorkspaceTabs(QWidget):
         self.row_layout.setSpacing(0)
         self.area.setWidget(self.content)
         self.layout.addWidget(self.area)
+        self.pager = QWidget()
+        pager_row = QHBoxLayout(self.pager)
+        pager_row.setContentsMargins(0, 0, 0, 0)
+        pager_row.setSpacing(4)
+        self.previous_page = QToolButton()
+        self.previous_page.setText("‹")
+        self.previous_page.setToolTip("Onglets précédents")
+        self.previous_page.clicked.connect(lambda: self.page_tabs(-1))
+        self.page_label = QLabel()
+        self.next_page = QToolButton()
+        self.next_page.setText("›")
+        self.next_page.setToolTip("Onglets suivants")
+        self.next_page.clicked.connect(lambda: self.page_tabs(1))
+        pager_row.addStretch()
+        pager_row.addWidget(self.previous_page)
+        pager_row.addWidget(self.page_label)
+        pager_row.addWidget(self.next_page)
+        pager_row.addStretch()
+        self.layout.addWidget(self.pager)
+        self.pager.hide()
         self.area.viewport().installEventFilter(self)
 
     def count(self):
@@ -92,6 +126,7 @@ class WorkspaceTabs(QWidget):
         self.schedule()
 
     def setCurrentIndex(self, index):
+        self.reveal(index)
         if self.active != index:
             self.active = index
             self._interaction_depth += 1
@@ -117,14 +152,18 @@ class WorkspaceTabs(QWidget):
 
     def replace_documents(self, labels, tips, active):
         changed = self.labels != labels or self.tips != tips
+        active_changed = self.active != active
+        was_virtual = len(self.labels) > self.VIRTUALIZE_AFTER
         self.labels, self.tips, self.active = list(labels), list(tips), active
+        if active_changed or (not was_virtual and len(self.labels) > self.VIRTUALIZE_AFTER):
+            self.reveal(active)
         if changed:
             self.schedule()
         else:
             self.update_active()
 
     def update_active(self):
-        offset = 0
+        offset = self._rendered_start
         active_bar = None
         for bar in self.rows:
             if offset <= self.active < offset + bar.count():
@@ -139,11 +178,14 @@ class WorkspaceTabs(QWidget):
             self.area.ensureWidgetVisible(active_bar, 0, 0)
 
     def tab_widget(self, index):
+        if not 0 <= index < len(self.labels):
+            raise IndexError("Onglet introuvable")
+        self.reveal(index)
         if self.pending:
             self.rebuild()
         self.layout.activate()
         self.row_layout.activate()
-        offset = 0
+        offset = self._rendered_start
         for bar in self.rows:
             if offset <= index < offset + bar.count():
                 return bar, index - offset
@@ -176,6 +218,26 @@ class WorkspaceTabs(QWidget):
         self.multiline = value
         self.schedule()
 
+    def visible_range(self):
+        count = len(self.labels)
+        if count <= self.VIRTUALIZE_AFTER:
+            self._window_start = 0
+            return 0, count
+        self._window_start = min(self._window_start, (count - 1) // self.PAGE_SIZE * self.PAGE_SIZE)
+        return self._window_start, min(count, self._window_start + self.PAGE_SIZE)
+
+    def reveal(self, index):
+        start, end = self.visible_range()
+        if 0 <= index < len(self.labels) and not start <= index < end:
+            self._window_start = index // self.PAGE_SIZE * self.PAGE_SIZE
+            self.schedule()
+
+    def page_tabs(self, direction):
+        start, _end = self.visible_range()
+        if len(self.labels) > self.VIRTUALIZE_AFTER:
+            self._window_start = max(0, start + direction * self.PAGE_SIZE)
+            self.schedule()
+
     def schedule(self):
         if self._building or self._interaction_depth or self._pressed_bar is not None:
             self._reschedule = True
@@ -192,12 +254,20 @@ class WorkspaceTabs(QWidget):
             return
         self._timer.stop()
         self.pending = False
+        start, end = self.visible_range()
+        virtual = len(self.labels) > self.VIRTUALIZE_AFTER
+        self.pager.setVisible(virtual)
+        self.previous_page.setEnabled(start > 0)
+        self.next_page.setEnabled(end < len(self.labels))
+        self.page_label.setText(f"{start + 1}–{end} / {len(self.labels)}")
         signature = (
-            tuple(self.labels),
-            tuple(self.tips),
+            start,
+            tuple(self.labels[start:end]),
+            tuple(self.tips[start:end]),
             self.multiline,
             self.area.viewport().width(),
             self.font().toString(),
+            virtual,
         )
         if signature == self._signature:
             self.update_active()
@@ -208,8 +278,10 @@ class WorkspaceTabs(QWidget):
             self.row_layout.removeWidget(bar)
             bar.deleteLater()
         self.rows = []
+        self._rendered_start = start
         partitions, current, width = [], [], 0
-        for index, label in enumerate(self.labels):
+        for index in range(start, end):
+            label = self.labels[index]
             size = min(400, self.fontMetrics().horizontalAdvance(label) + 55)
             if self.multiline and current and width + size > max(150, self.area.viewport().width()):
                 partitions.append(current)
@@ -248,7 +320,10 @@ class WorkspaceTabs(QWidget):
         total = sum(bar.sizeHint().height() for bar in self.rows)
         row_height = max((bar.sizeHint().height() for bar in self.rows), default=0)
         self.content.setMinimumHeight(total)
-        self.setFixedHeight(min(total, row_height * self.visible_row_limit))
+        self.setFixedHeight(
+            min(total, row_height * self.visible_row_limit)
+            + (self.pager.sizeHint().height() if virtual else 0)
+        )
         self.area.verticalScrollBar().setSingleStep(max(1, row_height))
         self.row_layout.activate()
         self.layout.activate()

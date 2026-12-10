@@ -1,8 +1,17 @@
 /* Analyst navigation, grid preferences and evidence review. */
 "use strict";
 
+function analysisAt(index) {
+  const analyses = state.openCase?.analyses;
+  if (!analyses) return undefined;
+  // Session indices are normally dense. Imported legacy cases can have holes.
+  // Keep a fallback for those cases without a linear scan for every tree node.
+  const item = analyses[index];
+  return item?.index === index ? item : analyses.find(item => item.index === index);
+}
+
 function currentAnalysis() {
-  return state.openCase?.analyses.find(item => item.index === state.analysis);
+  return analysisAt(state.analysis);
 }
 
 let bookmarkPageRequest = 0, bookmarkWorkspaceCase = null, bookmarkWorkspaceOffset = 0;
@@ -198,6 +207,9 @@ function renderGridPreferences(item) {
 }
 
 function resetGridReview() {
+  if (gridScrollFrame) cancelAnimationFrame(gridScrollFrame);
+  gridScrollFrame = 0;
+  gridScrollPending = false;
   gridGroupPositions.clear();
   $("gridbody").scrollTop = 0;
   $("grid-hidden-columns").hidden = true;
@@ -502,7 +514,7 @@ async function selectReviewAnalysis(index, filter = null) {
   const restored = currentAnalysis()?.session_view;
   if (!filter && restored) applyViewFields(restored);
   if (filter) state.filters = [filter];
-  renderTree();
+  renderTreeSelection();
   return loadRows(true);
 }
 
@@ -751,12 +763,12 @@ const sourceTree = new Map();
 let treeMenuTarget = null;
 
 function treeSourceKey(index) {
-  const item = state.openCase?.analyses.find(analysis => analysis.index === Number(index));
+  const item = typeof index === "object" && index !== null ? index : analysisAt(Number(index));
   return item ? `${state.openCase.id}/${item.path || item.recorded_path}` : "";
 }
 
 function treeSourceChildren(item, depth) {
-  const key = treeSourceKey(item.index);
+  const key = treeSourceKey(item);
   const entry = sourceTree.get(key);
   if (!entry?.open) return "";
   const files = entry.values.map(([file, count], index) =>
@@ -783,7 +795,7 @@ async function expandTreeSources(index, offset = 0) {
   entry.next = null;
   renderTree();
   try {
-    const result = await apiPost(`/api/cases/${id}/analyses/${index}/column-values`, { offset });
+    const result = await apiPost(`/api/cases/${id}/analyses/${index}/column-values`, { offset, recorded_path: analysisAt(index)?.recorded_path });
     if (sourceTree.get(key) !== entry) return;
     entry.values.push(...result.values);
     entry.column = result.column;

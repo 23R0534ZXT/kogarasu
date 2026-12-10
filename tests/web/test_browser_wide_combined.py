@@ -1,10 +1,12 @@
 """A heterogeneous collection stays one grid, with bounded cells and real far-field values."""
 
 import csv
+import time
 
 import httpx
 import pytest
 from _browser import browser_page, serving
+from playwright.sync_api import expect
 
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.service import Library
@@ -131,6 +133,113 @@ def test_wide_grid_scroll_search_details_and_switch_to_narrow(wide_case):
         page.locator("#body tr[data-row='1'] td[data-cell]").first.click()
         page.wait_for_selector("#note-input")
         assert page.input_value("#note-input") == "Follow this source record"
+
+
+def test_wide_grid_can_open_with_a_saved_pin_outside_initial_projection(wide_case):
+    root, identifier = wide_case
+    with serving(root) as base:
+        endpoint = f"{base}/api/cases/{identifier}/analyses/0"
+        initial = httpx.get(endpoint + "/rows").raise_for_status().json()
+        far = initial["columns"].index("field3_799")
+        assert far not in initial["projection"]
+        httpx.post(endpoint + "/display", json={"pinned_right": [far - 1]}).raise_for_status()
+        with browser_page(base, "Wide combined") as page:
+            page.wait_for_function(
+                "(far) => rowsRequest === null && state.rows.some(row => row[far] === 'value-3-799')",
+                arg=far,
+            )
+            assert not page.locator("#gridbody").evaluate("node => node.inert")
+            # Opening a grid should succeed even when painting the saved layout
+            # needs a second projection request for a far-offscreen pinned column.
+            assert page.evaluate("selectReviewAnalysis(state.analysis)")
+            page.wait_for_function(
+                "(far) => rowsRequest === null && state.rows.some(row => row[far] === 'value-3-799')",
+                arg=far,
+            )
+            assert page.locator(f"#head th[data-column='{far}']").count() == 1
+            assert (
+                page.locator(f"#body tr[data-row='4'] td[data-cell='{far - 1}']").inner_text()
+                == "value-3-799"
+            )
+
+
+def test_sparse_50k_row_collection_repeated_layouts_keep_far_evidence(tmp_path):
+    root = tmp_path / "cases"
+    root.mkdir()
+    source = tmp_path / "evidence"
+    source.mkdir()
+    rows_per_source = 6250
+    fields = 160
+    for number in range(8):
+        family = "amcache" if number < 4 else "prefetch"
+        with (source / f"{family}-{number}.csv").open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(
+                ["Timestamp", "Message"] + [f"Field_{number}_{i}" for i in range(fields)]
+            )
+            for index in range(rows_per_source):
+                values = [""] * fields
+                values[0] = f"head-{number}-{index}"
+                values[-1] = f"tail-{number}-{index}"
+                writer.writerow(["2026-11-01T10:00:00Z", f"Evidence {number}/{index}"] + values)
+    identifier = InvestigationLibrary(root).create("Sparse 50k", "", "windows")["id"]
+    library = Library(root)
+    try:
+        started = time.perf_counter()
+        library.import_source(identifier, source, organization="combined")
+        print(f"Sparse 50k actual folder import: {time.perf_counter() - started:.2f}s")
+        assert len(library.case(identifier)["analyses"]) == 1
+    finally:
+        library.close()
+
+    with serving(root) as base, browser_page(base, "Sparse 50k") as page:
+        assert page.evaluate("state.total") == 50000
+        assert page.evaluate("state.columns.length") > 1280
+        assert page.locator("#head th[data-column]").count() < 35
+        assert page.locator("#body td").count() < 8000
+        for mode, count in (
+            ("artifacts", 2),
+            ("files", 8),
+            ("combined", 1),
+            ("artifacts", 2),
+            ("combined", 1),
+        ):
+            started = time.perf_counter()
+            page.select_option("#import-layout", mode)
+            page.wait_for_function(
+                "([mode, count]) => state.openCase.layout === mode && state.openCase.analyses.length === count "
+                "&& rowsRequest === null && !document.getElementById('import-layout').disabled",
+                arg=[mode, count],
+                timeout=120000,
+            )
+            assert (
+                page.evaluate(
+                    "state.openCase.analyses.reduce((sum, entry) => sum + Number(entry.source_info.rows), 0)"
+                )
+                == 50000
+            )
+            assert page.locator("#body td").count() < 8000
+            expect(page.locator("#grid-loading")).to_be_hidden()
+            print(f"Sparse 50k browser layout {mode}: {time.perf_counter() - started:.2f}s")
+
+        # Jump to the very last source record, then project a far field without
+        # losing the original evidence value in the sparse union.
+        page.click("#grid-tools")
+        page.click("#grid-go-to")
+        page.fill("#grid-go-value", "50000")
+        page.click("#grid-go-submit")
+        expect(page.locator("#grid-go-modal")).to_be_hidden()
+        page.wait_for_function("state.selected === 50000 && rowsRequest === null")
+        page.evaluate("openColumnManager()")
+        page.fill("#column-search", "Field_7_159")
+        page.click("#columns-list [data-jump-column]")
+        page.wait_for_function(
+            "rowsRequest === null && state.rows.some(row => row[state.columns.indexOf('Field_7_159')] === 'tail-7-6249')",
+            timeout=20000,
+        )
+        far = page.evaluate("state.columns.indexOf('Field_7_159')")
+        expect(page.locator(f"#body td[data-cell='{far - 1}']").last).to_have_text("tail-7-6249")
+        assert page.locator("#body td").count() < 8000
 
 
 def test_wide_headers_follow_a_continuous_scroll_without_a_blank_viewport(wide_case):

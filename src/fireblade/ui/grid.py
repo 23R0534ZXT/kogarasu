@@ -318,6 +318,11 @@ class GridModel(QAbstractItemModel):
     loaded = Signal()
     memory_evicted = Signal(QModelIndex)
     bookmark_requested = Signal(int, bool)
+    # The desktop model owns full logical tuples, not only the visible columns.
+    # A row-count-only window can retain millions of mostly absent cells in a
+    # very wide union. Bound tuple slots as well while preserving normal pages.
+    PAGE_CELLS = 250_000
+    WINDOW_CELLS = 1_000_000
 
     def __init__(self, case, pool, parent=None):
         super().__init__(parent)
@@ -334,6 +339,18 @@ class GridModel(QAbstractItemModel):
         self.dark = False
         self.date_format = "source"
         self.date_pattern = "yyyy-MM-dd HH:mm:ss.fffffffK"
+
+    def page_window(self, grouped=False):
+        if grouped:
+            # Group rows contain keys/counts/summaries, not full evidence rows.
+            return self.settings.page_size, self.settings.max_loaded_rows
+        columns = len(self.headers) + 1
+        page = max(1, min(self.settings.page_size, self.PAGE_CELLS // columns))
+        pages = max(
+            1,
+            min(self.settings.max_loaded_rows // page, self.WINDOW_CELLS // (page * columns)),
+        )
+        return page, page * pages
 
     @property
     def notes(self):
@@ -487,7 +504,7 @@ class GridModel(QAbstractItemModel):
             node.children.clear()
             self.endRemoveRows()
 
-    def trim_cache(self, target, extra):
+    def trim_cache(self, target, additions):
         """Bound manual expansion too; retain the branch being navigated.
 
         The root window and a page per level remain available. Least recently
@@ -501,11 +518,12 @@ class GridModel(QAbstractItemModel):
             protected.add(ancestor)
             ancestor = ancestor.parent
         pending = list(self.root.children)
-        total = 0
+        total = cells = 0
         candidates = []
         while pending:
             node = pending.pop()
             total += 1
+            cells += len(node.values)
             pending.extend(node.children)
             if node.group and node.children and node not in protected:
                 candidates.append(node)
@@ -514,25 +532,30 @@ class GridModel(QAbstractItemModel):
             len(self.root.children) + self.settings.page_size * (len(self.view.groups) + 1),
         )
 
+        extra = len(additions)
+        extra_cells = sum(len(node.values) for node in additions)
+
         def descendants(node):
-            count = 0
+            count = cell_count = 0
             pending = list(node.children)
             while pending:
                 child = pending.pop()
                 count += 1
+                cell_count += len(child.values)
                 pending.extend(child.children)
-            return count
+            return count, cell_count
 
         for node in sorted(candidates, key=lambda n: n.used):
-            if total + extra <= limit:
+            if total + extra <= limit and cells + extra_cells <= self.WINDOW_CELLS:
                 break
             if not self.attached(node) or not node.children:
                 continue
-            removed = descendants(node)
+            removed, removed_cells = descendants(node)
             index = self.createIndex(node.parent.children.index(node), 0, node)
             self.unload(index)
             self.memory_evicted.emit(index)
             total -= removed
+            cells -= removed_cells
 
     def index(self, row, column, parent=QModelIndex()):
         node = self.node(parent)
@@ -850,6 +873,9 @@ class GridModel(QAbstractItemModel):
         view = copy.deepcopy(self.view)
         outline = view.expand_all and bool(view.groups)
         path = node.path
+        page_size, window_size = self.page_window(
+            grouped=not outline and len(path) < len(view.groups)
+        )
         loaded = len(node.children) if outline else sum(not child.footer for child in node.children)
         offset = node.offset + loaded
         global_rules = copy.deepcopy(self.global_rules)
@@ -859,13 +885,13 @@ class GridModel(QAbstractItemModel):
 
             render_rules = resolve_rules(self.case, view, view.format_rules + global_rules)
             if outline:
-                records = self.case.outline_page(view, offset=offset)
+                records = self.case.outline_page(view, offset=offset, limit=page_size)
                 rows = [r["values"] for r in records if not r["group"]]
                 styles = self.case.page_styles(view, rows, global_rules)
                 notes = self.case.bookmarks([r[0] for r in rows])
                 cells = self.case.cell_notes([r[0] for r in rows])
                 return records, styles, notes, cells, render_rules
-            rows = self.case.page(view, path, offset)
+            rows = self.case.page(view, path, offset, limit=page_size)
             leaves = len(path) >= len(view.groups)
             styles = self.case.page_styles(view, rows, global_rules) if leaves else {}
             notes = self.case.bookmarks([row[0] for row in rows]) if leaves else {}
@@ -899,7 +925,7 @@ class GridModel(QAbstractItemModel):
                 return
             self.rules = render_rules
             node.loading = False
-            node.more = len(rows) == self.settings.page_size
+            node.more = len(rows) == page_size
             additions = []
             groups = len(path) < len(view.groups)
             if outline:
@@ -939,7 +965,7 @@ class GridModel(QAbstractItemModel):
             if additions:
                 # Positions into source queries exclude synthetic footers. The
                 # flattened index already includes them in its disk positions.
-                if rows and len(node.children) >= self.settings.max_loaded_rows:
+                if rows and len(node.children) >= window_size:
                     self.beginRemoveRows(parent, 0, len(node.children) - 1)
                     node.window_size = loaded
                     node.offset += loaded
@@ -947,7 +973,7 @@ class GridModel(QAbstractItemModel):
                         self.cancel_branch(child)
                     node.children.clear()
                     self.endRemoveRows()
-                self.trim_cache(node, len(additions))
+                self.trim_cache(node, additions)
                 start = len(node.children)
                 self.beginInsertRows(parent, start, start + len(additions) - 1)
                 node.children += additions

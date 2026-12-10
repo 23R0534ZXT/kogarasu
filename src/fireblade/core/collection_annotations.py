@@ -7,17 +7,107 @@ field is displayed again; explicit deletions replace the previous annotation.
 """
 
 import json
+import threading
+from bisect import bisect_right
+from collections import OrderedDict
+from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 
+from fireblade.core.analysis_storage import connect_analysis
 from fireblade.core.collection_organization import (
     _split_too_wide,
     column_keys,
     source_groups,
 )
 from fireblade.core.engine import Case
+from fireblade.core.errors import OperationCancelled, job_cancelled
+from fireblade.core.sessions import MAX_SESSION_BYTES
 from fireblade.core.sparse_union import FORMAT, PREFIX
 
 ROW = ("row",)
+
+_EMPTY_NOTES = OrderedDict()
+_EMPTY_NOTES_LOCK = threading.Lock()
+_EMPTY_NOTES_LIMIT = 65536
+_EMPTY_NOTES_MAX_BYTES = 32 * 1024 * 1024
+_EMPTY_NOTES_BYTES = 0
+
+
+def _annotation_stamp(path):
+    """A closed, checkpointed analysis can cache an empty annotation table."""
+    path = Path(path)
+    try:
+        if Path(str(path) + ".wal").exists():
+            return None
+        info = path.stat()
+        return str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    except OSError:
+        return None
+
+
+def _known_empty(stamp):
+    with _EMPTY_NOTES_LOCK:
+        if stamp not in _EMPTY_NOTES:
+            return None
+        _EMPTY_NOTES.move_to_end(stamp)
+        return _EMPTY_NOTES[stamp][0]
+
+
+def remember_empty_annotations(path, keys=(), *, identity=None, signature=None):
+    """Seed the cache when a verified, newly created analysis is checkpointed.
+
+    The caller has just acquired this grid on its own connection with no
+    annotations. Still require the same file identity after closing it, and
+    never infer emptiness from a receipt copied from another process.
+    """
+    global _EMPTY_NOTES_BYTES
+    stamp = _annotation_stamp(path)
+    if (
+        stamp is None
+        or (identity is not None and stamp[1:3] != identity)
+        or (signature is not None and stamp != signature)
+    ):
+        return
+    if sum(len(key[1]) for key in keys) > 1024:
+        return
+    # Approximate retained Python object cost conservatively; both entry
+    # count and bytes are bounded even for 50k-grid collections.
+    cost = 384 + 2 * len(stamp[0]) + sum(128 + 2 * len(key[1]) for key in keys)
+    with _EMPTY_NOTES_LOCK:
+        previous = _EMPTY_NOTES.pop(stamp, None)
+        if previous:
+            _EMPTY_NOTES_BYTES -= previous[1]
+        _EMPTY_NOTES[stamp] = tuple(keys), cost
+        _EMPTY_NOTES_BYTES += cost
+        while len(_EMPTY_NOTES) > _EMPTY_NOTES_LIMIT or _EMPTY_NOTES_BYTES > _EMPTY_NOTES_MAX_BYTES:
+            _, removed = _EMPTY_NOTES.popitem(last=False)
+            _EMPTY_NOTES_BYTES -= removed[1]
+
+
+def _read_annotations(path, settings):
+    stamp = _annotation_stamp(path)
+    empty = _known_empty(stamp)
+    if empty is not None:
+        return [], empty
+    # connect_analysis verifies stored objects without loading the grid's
+    # derived expression plug-ins or reading the source event table.
+    with closing(connect_analysis(path, read_only=True)) as db:
+        if settings:
+            db.execute(f"SET memory_limit='{settings.memory_mb}MB'")
+            db.execute(f"SET threads={settings.effective_threads}")
+        result = db.execute("SELECT * FROM bookmarks")
+        columns = [column[0] for column in result.description]
+        notes = result.fetchall()
+        derived = db.execute("SELECT value FROM metadata WHERE key='derived'").fetchone()
+        keys = (
+            tuple(("derived", item["name"]) for item in json.loads(derived[0])) if derived else ()
+        )
+    if "column_id" not in columns:
+        notes = [(row, -1, note) for row, note in notes]
+    if not notes and stamp is not None and _annotation_stamp(path) == stamp:
+        remember_empty_annotations(path, keys, signature=stamp)
+    return notes, keys
 
 
 def _ranges(sources):
@@ -34,7 +124,13 @@ def source_ranges(report, document, raw):
     if document["path"] in raw:
         return _ranges([document])
     if info.get("storage_format") == FORMAT:
-        manifest = json.loads(Path(info["path"]).read_text(encoding="utf-8"))
+        with Path(info["path"]).open("rb") as stream:
+            content = stream.read(MAX_SESSION_BYTES + 1)
+        if len(content) > MAX_SESSION_BYTES or sha256(content).hexdigest() != info.get("sha256"):
+            raise ValueError(
+                "The combined record references have changed or exceed their memory budget"
+            )
+        manifest = json.loads(content)
         if manifest.get("format") != FORMAT:
             raise ValueError("Invalid combined record references")
         # A portable import keeps the hashed source manifest byte-for-byte.
@@ -89,72 +185,62 @@ def _layout(collection, document, raw):
 
 
 def capture(collection, documents=None, progress=None):
-    """Read the current views before reorganization; never edit their notes."""
-    saved = {
-        (item["source"], item["row"], tuple(item["field"])): item["note"]
-        for item in collection.report.get("row_annotations", [])
-    }
+    """Read only the annotation tables, not the grid's event data or derived plug-ins."""
+    saved = {}
+    for item in collection.report.get("row_annotations", []):
+        saved.setdefault(item["source"], {})[(item["row"], tuple(item["field"]))] = item["note"]
     raw = {
         item["path"]: item
         for item in collection.report.get("raw_documents") or collection.report["documents"]
     }
     documents = collection.report["documents"] if documents is None else documents
     for index, document in enumerate(documents):
+        if job_cancelled():
+            raise OperationCancelled()
         if progress:
             progress(index, len(documents))
-        case = Case(document["path"], settings=collection.settings, read_only=True)
-        try:
-            columns = {
-                row[0]
-                for row in case.db.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name='bookmarks'"
-                ).fetchall()
-            }
-            column = "column_id" if "column_id" in columns else "-1"
-            notes = case.db.execute(f"SELECT row_id,{column},note FROM bookmarks").fetchall()
-            if not notes and not saved:
-                continue
-            references, keys = _layout(collection, document, raw)
-            keys += [("derived", definition["name"]) for definition in case.derived]
-            represented = set(keys) | {ROW}
-            paths = {reference["path"] for reference in references}
-            saved = {
-                key: value
-                for key, value in saved.items()
-                if key[0] not in paths or key[2] not in represented
-            }
-            for row, column, note in notes:
-                if (
-                    type(row) is not int
-                    or row < 1
-                    or (column != -1 and not 0 <= column < len(keys))
-                ):
-                    raise ValueError("Invalid annotation record reference")
-                reference = next(
-                    (
-                        item
-                        for item in references
-                        if item["first_row"] <= row < item["first_row"] + item["rows"]
-                    ),
-                    None,
-                )
-                if reference is None:
-                    raise ValueError("An annotated record is outside the original sources")
-                field = ROW if column == -1 else keys[column]
-                saved[reference["path"], row - reference["first_row"] + 1, field] = note
-        finally:
-            case.close()
-    return saved
+        notes, derived = _read_annotations(document["path"], collection.settings)
+        if not notes and not saved:
+            continue
+        references, keys = _layout(collection, document, raw)
+        keys += derived
+        represented = set(keys) | {ROW}
+        starts = [reference["first_row"] for reference in references]
+        for reference in references:
+            path = reference["path"]
+            if path in saved:
+                # A note absent from the current layout was explicitly deleted,
+                # except when the original field is not represented in this view.
+                saved[path] = {
+                    key: note for key, note in saved[path].items() if key[1] not in represented
+                }
+                if not saved[path]:
+                    del saved[path]
+        for row, column, note in notes:
+            if type(row) is not int or row < 1 or (column != -1 and not 0 <= column < len(keys)):
+                raise ValueError("Invalid annotation record reference")
+            position = bisect_right(starts, row) - 1
+            if position < 0 or row >= starts[position] + references[position]["rows"]:
+                raise ValueError("An annotated record is outside the original sources")
+            field = ROW if column == -1 else keys[column]
+            saved.setdefault(references[position]["path"], {})[
+                (row - starts[position] + 1, field)
+            ] = note
+    return {
+        (source, row, field): note
+        for source, records in saved.items()
+        for (row, field), note in records.items()
+    }
 
 
-def restore(collection, annotations, documents=None, progress=None):
+def restore(collection, annotations, documents=None, progress=None, *, force=False):
     """Apply canonical references to the new layout, including deleted notes."""
     raw = {
         item["path"]: item
         for item in collection.report.get("raw_documents") or collection.report["documents"]
     }
     previous = {item["source"] for item in collection.report.get("row_annotations", [])}
-    if not annotations and not previous:
+    if not annotations and not previous and not force:
         return
     indexed = {}
     for (source, row, field), note in annotations.items():
@@ -163,6 +249,8 @@ def restore(collection, annotations, documents=None, progress=None):
     for index, document in enumerate(documents):
         if progress:
             progress(index, len(documents))
+        if job_cancelled():
+            raise OperationCancelled()
         if (
             document["path"] in raw
             and document["path"] not in indexed
@@ -170,9 +258,18 @@ def restore(collection, annotations, documents=None, progress=None):
         ):
             continue
         references, keys = _layout(collection, document, raw)
-        if document["path"] not in raw and not any(
-            reference["path"] in indexed or reference["path"] in previous
-            for reference in references
+        if (
+            not any(reference["path"] in indexed for reference in references)
+            and _known_empty(_annotation_stamp(document["path"])) is not None
+        ):
+            continue
+        if (
+            not force
+            and document["path"] not in raw
+            and not any(
+                reference["path"] in indexed or reference["path"] in previous
+                for reference in references
+            )
         ):
             continue
         case = Case(document["path"], settings=collection.settings)
@@ -187,6 +284,13 @@ def restore(collection, annotations, documents=None, progress=None):
                     if field in columns:
                         records.append((reference["first_row"] + row - 1, columns[field], note))
             with case.operation():
+                # Identical contents need no transaction. This keeps the database
+                # stamp stable when a raw view is revisited and avoids rewriting
+                # an entire bookmark table on every layout switch.
+                if set(records) == set(
+                    case.db.execute("SELECT row_id,column_id,note FROM bookmarks").fetchall()
+                ):
+                    continue
                 case.db.execute("BEGIN")
                 try:
                     case.db.execute("DELETE FROM bookmarks")

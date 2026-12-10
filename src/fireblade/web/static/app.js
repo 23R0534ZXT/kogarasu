@@ -2,6 +2,7 @@
 "use strict";
 
 const PAGE = 200;
+const GRID_COLUMN_WINDOW_THRESHOLD = 64;
 let filterTimer = null;
 const $ = (id) => document.getElementById(id);
 
@@ -937,6 +938,7 @@ function defaultWidth(name, index) {
    run as a job on the service, and the window shows the percentage the job knows.
    Without a count the bar slides — a fake number is worse than no number. */
 const activeOperations = new Map();
+const pendingLayoutChanges = new Set();
 let operationCounter = 0;
 let displayedOperation = null;
 let modalDismissRevision = 0;
@@ -945,21 +947,53 @@ function operationLabel(caseId) {
   return state.cases.find(item => item.id === caseId)?.name || caseId;
 }
 
+function layoutBlockReason(caseId = state.openCase?.id) {
+  if (!caseId) return "";
+  if ([...activeOperations.values()].some(operation => operation.caseId === caseId && operation.kind === "import"))
+    return "An import is running for this case. Finish or stop it in Jobs before changing the layout.";
+  if (pendingLayoutChanges.has(caseId)
+      || [...activeOperations.values()].some(operation => operation.caseId === caseId
+        && ["reorganize", "family-layout"].includes(operation.taskKind)))
+    return "This case's layout is changing. Finish or stop it in Jobs before another layout change.";
+  return "";
+}
+
+function syncLayoutAvailability() {
+  const reason = layoutBlockReason();
+  const select = $("import-layout");
+  select.disabled = Boolean(reason);
+  select.title = reason || "How the results are laid out";
+  $("tree").querySelectorAll("[data-family-layout]").forEach(button => {
+    button.disabled = Boolean(reason);
+    button.title = reason || button.getAttribute("aria-label");
+  });
+}
+
 function renderActiveOperations() {
   $("background-jobs").hidden = !activeOperations.size;
   $("background-jobs").textContent = `Jobs (${activeOperations.size})`;
-  $("background-job-list").replaceChildren(...[...activeOperations.values()].map(operation => {
-    const button = document.createElement("button");
-    button.className = "btn";
-    button.textContent = `${operation.caseName} — ${operation.title}: ${operation.payload?.message || operation.payload?.status || "Starting…"}`;
-    button.addEventListener("click", () => progressOpen(operation));
-    return button;
-  }));
+  const list = $("background-job-list");
+  const mounted = new Map([...list.children].map(button => [Number(button.dataset.operation), button]));
+  for (const operation of activeOperations.values()) {
+    let button = mounted.get(operation.token);
+    if (!button) {
+      button = document.createElement("button");
+      button.className = "btn";
+      button.dataset.operation = operation.token;
+      button.addEventListener("click", () => progressOpen(operation));
+      list.append(button);
+    }
+    const label = `${operation.caseName} — ${operation.title}: ${operation.payload?.message || operation.payload?.status || "Starting…"}`;
+    if (button.textContent !== label) button.textContent = label;
+    mounted.delete(operation.token);
+  }
+  mounted.forEach(button => button.remove());
+  syncLayoutAvailability();
 }
 
-function createOperation(kind, title, caseId, show = true) {
+function createOperation(kind, title, caseId, show = true, taskKind = null) {
   const operation = {
-    token: ++operationCounter, kind, title, caseId, caseName: operationLabel(caseId),
+    token: ++operationCounter, kind, taskKind, title, caseId, caseName: operationLabel(caseId),
     job: null, payload: null, stopping: false, stopRequested: false, foreground: false,
   };
   activeOperations.set(operation.token, operation);
@@ -1054,7 +1088,7 @@ function progressPaint(payload) {
 
 async function runTask(kind, params, title, caseId = state.openCase?.id, context = {}) {
   if (!caseId) { say("Open a case first", true); return null; }
-  const operation = createOperation("task", title, caseId, context.show !== false);
+  const operation = createOperation("task", title, caseId, context.show !== false, kind);
   context.operation = operation;
   if (kind === "family-layout" || kind === "reorganize") {
     operation.note = "Large cases can take several minutes or longer. "
@@ -1202,6 +1236,11 @@ function finishPreviewReading(reading, caseId, items) {
   renderPreview();
 }
 
+function cancelPreviewReading() {
+  previewState.reading?.controller?.abort();
+  previewState.reading = null;
+}
+
 function openImportSourceChooser() {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   const chooser = $("import-source-modal");
@@ -1211,7 +1250,7 @@ function openImportSourceChooser() {
 function openImportDialog(folder = false) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   previewState.items = [];
-  previewState.reading = null;
+  cancelPreviewReading();
   previewState.capacity = null;
   previewState.folder = folder;
   $("import-title").textContent = folder ? "Parse a folder" : "Import a file";
@@ -1406,15 +1445,29 @@ async function importFolder(files, retry = null) {
   const transfer = retry || { files, root: "", batch: newUploadBatch(), sent: new Set() };
   const pending = files.filter(file => !transfer.sent.has(file));
   const reading = previewReading(items);
-  const current = () => currentPreview(identifier, items);
+  const controller = reading.controller = new AbortController();
+  const current = () => previewState.reading === reading && currentPreview(identifier, items);
   const size = files.reduce((total, file) => total + file.size, 0);
+  let completedBytes = files.reduce((total, file) => total + (transfer.sent.has(file) ? file.size : 0), 0);
   note.textContent = `Estimating storage for ${files.length} file(s)…`;
   await refreshImportSpace("import", { kind: "folder", size, files: files.length });
   if (!current()) return;
   if (!files.length) { finishPreviewReading(reading, identifier, items); return; }
+  // The first request establishes the destination batch. Don't serialize the
+  // potentially largest file before parallel uploads can begin. Send a small
+  // member first, then schedule the longest transfers before the remaining ones.
+  pending.sort((a, b) => b.size - a.size);
+  const first = pending.pop();
   let next = 0;
   let failure = null;
-  const controller = new AbortController();
+  let lastProgress = -Infinity;
+  const updateProgress = (file, force = false) => {
+    if (!current()) return;
+    const now = performance.now();
+    if (!force && now - lastProgress < 100 && transfer.sent.size !== files.length) return;
+    lastProgress = now;
+    note.textContent = `Sending ${transfer.sent.size}/${files.length} · ${storageSize(completedBytes)} / ${storageSize(size)} completed — ${file.webkitRelativePath || file.name}`;
+  };
   const send = async (file) => {
     const body = memberUploadBody(file, transfer.batch);
     const response = await fetch(url(`/api/cases/${identifier}/upload-folder`), {
@@ -1427,16 +1480,17 @@ async function importFolder(files, retry = null) {
       throw new Error("The folder upload changed unexpectedly.");
     transfer.root = payload.root;
     transfer.sent.add(file);
-    if (current()) note.textContent = `Sending ${transfer.sent.size}/${files.length} — ${file.webkitRelativePath || file.name}`;
+    completedBytes += file.size;
+    if (current()) updateProgress(file);
     else controller.abort();
   };
   // Establish the upload before opening the remaining bounded transfers.
-  if (pending.length) {
-    note.textContent = `Sending ${transfer.sent.size}/${files.length} — ${pending[0].name}`;
+  if (first) {
+    updateProgress(first, true);
     try {
-      await send(pending[next++]);
+      await send(first);
     } catch (error) {
-      failure = { name: pending[0].name, error: error.message };
+      failure = { name: first.name, error: error.message };
     }
   }
   const worker = async () => {
@@ -1463,7 +1517,7 @@ async function importFolder(files, retry = null) {
   }
   note.textContent = `${files.length} file(s) sent — reading the folder…`;
   try {
-    const payload = await apiPost(`/api/cases/${identifier}/preview`, { source: transfer.root, ...csvOptions() });
+    const payload = await apiAbortable(`/api/cases/${identifier}/preview`, controller.signal, { source: transfer.root, ...csvOptions() });
     if (!current()) return;
     items.splice(slot, 1, { name: payload.name || transfer.root, payload });
     showFolderPreviewSpace(payload);
@@ -1591,9 +1645,10 @@ async function previewServerPath() {
   const items = previewState.items;
   const reading = previewReading(items);
   if (!reading) return;
+  const controller = reading.controller = new AbortController();
   $("preview-note").textContent = "Reading the preview…";
   try {
-    const payload = await apiPost(`/api/cases/${identifier}/preview`, { source, ...csvOptions() });
+    const payload = await apiAbortable(`/api/cases/${identifier}/preview`, controller.signal, { source, ...csvOptions() });
     if (!currentPreview(identifier, items)) return;
     items.push({ name: payload.name, payload, sheet: payload.sheet || "" });
     showFolderPreviewSpace(payload);
@@ -2316,7 +2371,7 @@ function renderCaseSelection() {
 
 let caseOpenRevision = 0;
 
-async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled) {
+async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false) {
   const revision = ++caseOpenRevision;
   try {
     const kept = state.cases.find((item) => item.id === identifier);
@@ -2329,6 +2384,8 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     const detail = await api(`/api/cases/${identifier}`);
     if (revision !== caseOpenRevision) return false;
     const changedCase = state.openCase?.id !== detail.id;
+    const workspaceTab = preserveTab && !changedCase
+      ? $("doctabs").querySelector(".tab.active")?.dataset.tab : null;
     if (changedCase && !analystGraphs.confirmLeave()) {
       onDiscardCanceled?.();
       return false;
@@ -2374,7 +2431,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       $("coverage-modal").classList.remove("show");
       $("coverage-plan-modal").classList.remove("show");
       previewState.items = [];
-      previewState.reading = null;
+      cancelPreviewReading();
       $("import-modal").classList.remove("show");
       resetExportTemplate("tracking-template", detail.id);
       resetExportTemplate("tracking-report-template", detail.id);
@@ -2399,8 +2456,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     }
     $("casecombo-label").textContent = detail.name || "Case";
     $("resume-investigation").hidden = false;
-    showTab(timelineVisible ? "timeline" : "analyses");
-    if (keepTimeline && !timelineVisible) await loadTimeline(false, false, true);
+    showTab(timelineVisible ? "timeline" : workspaceTab || "analyses");
     renderTree();
     renderCases();
     // Closed analyses populate a secondary tree section after the active grid can open.
@@ -2415,7 +2471,13 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       say("Case opened");
       return true;
     }
-    return await loadRows(true);
+    const loaded = await loadRows(true);
+    // A hidden timeline is not a prerequisite for painting the new grid.
+    // Its source indices still need refreshing after a family split.
+    if (loaded && keepTimeline && !timelineVisible && state.openCase === detail
+        && revision === caseOpenRevision && !timelineState.loading
+        && !$("tab-timeline").classList.contains("active")) loadTimeline(false, false, true);
+    return loaded;
   } catch (error) {
     if (revision === caseOpenRevision) say(error.message, true);
   }
@@ -2437,7 +2499,7 @@ function closeCase({ discardConfirmed = false } = {}) {
   $("coverage-modal").classList.remove("show");
   $("coverage-plan-modal").classList.remove("show");
   previewState.items = [];
-  previewState.reading = null;
+  cancelPreviewReading();
   $("import-modal").classList.remove("show");
   searchResults.setCase(null);
   if (searchVisible) showTab("analyses");
@@ -2457,7 +2519,7 @@ function closeCase({ discardConfirmed = false } = {}) {
   state.total = 0;
   $("casecombo-label").textContent = "No case open";
   $("resume-investigation").hidden = true;
-  $("tree").innerHTML = '<div class="empty">No case open.</div>';
+  renderTree();
   $("pane-tabs").innerHTML = "";
   showCaseStart();
   renderCases();
@@ -2542,12 +2604,12 @@ async function loadLayout(signal, fetched) {
       // Preferences > default pinning: the named columns start frozen on the left of an analysis nobody has laid out.
       state.columns.slice(1).forEach((name, index) => { if (copyPrefs.pins.includes(name)) state.pinned.add(index); });
     }
-    if (state.hideEmpty) {
-      try { await scanEmptyColumns(signal); }
-      catch (error) { if (!signal?.aborted) say(error.message, true); }
-      if (signal?.aborted || gridSourceKey() !== source) return;
-    }
+    // A full empty-column scan can take minutes on a large collection. Apply
+    // manual display choices immediately; refine automatic hiding when an exact
+    // scan for this filter/group scope is available.
+    applyCachedEmptyColumns();
     renderGrid();
+    refreshEmptyColumns();
   } catch (error) {
     if (!signal?.aborted && gridSourceKey() === source) {
       renderGrid(false, false);
@@ -2950,6 +3012,8 @@ function resetAnalysisQuery() {
   treeNavigationRevision++;
   rowsRequest?.abort();
   gridRulesRequest?.abort();
+  cancelEmptyColumnScan();
+  gridProjectionPending = false;
   if (state.columnContext !== gridSourceKey()) {
     if (state.openCase && currentAnalysis()) beginGridTransition(gridSourceKey());
     else clearGrid("No analysis open.");
@@ -7641,6 +7705,7 @@ function clearTimelineOverview() {
 async function migrateSourceClocks(detail) {
   const key = `fireblade.timelineDates.${detail.id}`;
   const choices = reviewSetting(key, {});
+  if (!Object.keys(choices).length) return;
   for (const source of detail.analyses) {
     if (!source.found || !Object.hasOwn(choices, source.recorded_path)) continue;
     const value = choices[source.recorded_path];
@@ -8699,7 +8764,55 @@ function timelineDrag(box, hist) {
 /* The Artifacts tree, as the desktop groups it: the collections, then (by family) what each analysis is.
    "families": Collection → artifact family → analyses; "flat": Collection → analyses;
    "folders": Collection → partition → folders, for the evidence that carries its origin. */
-const treeState = { mode: "families", collapsed: new Set(), initialized: new Set(), caseId: null };
+const TREE_PAGE_SIZE = 250;
+const TREE_FILE_PAGE_SIZE = 100;
+const TREE_GROUP_PAGE_SIZE = 30;
+const TREE_LEAF_BUDGET = 1500;
+let treeSearchTimer = null;
+const treeState = {
+  mode: "families", collapsed: new Set(), initialized: new Set(), caseId: null,
+  pages: new Map(), renderedCase: null, term: "", analyses: null,
+  filtered: null, grouped: null, fileMatches: new WeakMap(),
+};
+
+function treeOffset(key, total, size) {
+  return Math.min(treeState.pages.get(key) || 0, Math.max(0, Math.floor((total - 1) / size) * size));
+}
+
+function treePage(items, key, size, active = null) {
+  const offset = treeOffset(key, items.length, size);
+  const page = items.slice(offset, offset + size);
+  if (active && !page.includes(active)) page.push(active);
+  return page;
+}
+
+function treePageControls(key, total, depth, size = TREE_PAGE_SIZE) {
+  const offset = treeOffset(key, total, size);
+  const button = (direction, target, label) =>
+    `<button type="button" class="node tree-source" data-tree-${direction}="${escapeHtml(key)}" data-tree-offset="${target}"
+      style="padding-left:${20 + depth * 12}px">${label}</button>`;
+  const previous = offset ? button("prev", Math.max(0, offset - size),
+    `Previous ${Math.min(size, offset).toLocaleString()}…`) : "";
+  const next = offset + size < total ? button("more", offset + size,
+    `Next ${Math.min(size, total - offset - size).toLocaleString()}… (${(total - offset - size).toLocaleString()} remaining)`) : "";
+  return previous + next;
+}
+
+function treeMatchesFile(file, term) {
+  return [file.path, file.label].some(value => String(value || "").toLowerCase().includes(term));
+}
+
+function treeFileMatches(item) {
+  if (!treeState.term) return [];
+  const files = item.tree_source_files || [];
+  if (files.length <= TREE_FILE_PAGE_SIZE) return files.filter(file => treeMatchesFile(file, treeState.term));
+  let matches = treeState.fileMatches.get(item);
+  if (!matches) {
+    matches = files.filter(file => treeMatchesFile(file, treeState.term));
+    treeState.fileMatches.set(item, matches);
+  }
+  return matches;
+}
 
 function loadTreeMode() {
   try {
@@ -8717,35 +8830,53 @@ function familyLayoutButton(item) {
 }
 
 async function changeFamilyLayout(index) {
-  const item = state.openCase?.analyses.find(grid => grid.index === index);
+  const item = analysisAt(index);
   if (!item?.family_layout) return;
-  const caseId = state.openCase.id, active = currentAnalysis();
+  const caseId = state.openCase.id, revision = caseOpenRevision;
+  const blocked = layoutBlockReason(caseId);
+  if (blocked) { say(blocked, true); return; }
   const family = item.family_layout, split = !family.split;
+  const current = () => state.openCase?.id === caseId && caseOpenRevision === revision;
+  pendingLayoutChanges.add(caseId);
+  syncLayoutAvailability();
   try {
     const result = await runTask("family-layout", { family, split },
       split ? `Splitting ${item.family}` : `Reassembling ${item.family}`, caseId);
-    if (!result || state.openCase?.id !== caseId) return;
+    if (!result || !current()) return;
+    const active = currentAnalysis();
     const destination = active?.family_layout?.grid === family.grid ? result.first_path : active?.recorded_path;
     resetIoc();
     sourceTree.clear();
-    if (await openCase(caseId, destination, true)) say(`${item.family} · ${result.grids} grids · ${result.rows} rows`);
-  } catch (error) { say(error.message, true); }
+    if (await openCase(caseId, destination, true, undefined, true)
+        && state.openCase?.id === caseId && caseOpenRevision === revision + 1)
+      say(`${item.family} · ${result.grids} grids · ${result.rows} rows`);
+  } catch (error) {
+    if (current()) say(error.message, true);
+  } finally {
+    pendingLayoutChanges.delete(caseId);
+    syncLayoutAvailability();
+  }
 }
 
-function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true) {
-  const term = ($("tree-search").value || "").trim().toLowerCase();
-  const matchedFiles = term ? (item.tree_source_files || []).filter(file =>
-    [file.path, file.label].some(value => String(value || "").toLowerCase().includes(term))) : [];
-  if (matchedFiles.length) {
+function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true, fileSize = TREE_FILE_PAGE_SIZE) {
+  const term = treeState.term;
+  const fileKey = `sources|${item.index}`;
+  const matches = treeFileMatches(item);
+  if (matches.length) {
     // A reassembled grid can contain hundreds of sources. A filename search exposes only the
     // matching original files, opening the merged grid with its exact source-file filter.
-    return matchedFiles.map(file => `<button type="button" class="node child tree-source"
+    return treePage(matches, fileKey, fileSize).map(file => `<button type="button" class="node child tree-source"
       data-tree-match="${escapeHtml(file.path)}" data-tree-match-index="${item.index}"
       style="padding-left:${20 + depth * 12}px" title="${escapeHtml(file.label)}">
       <span class="nlabel">${escapeHtml(file.label.split(/[\\\\/]/).at(-1) || file.path)}</span>
-      <small>${Number(file.rows).toLocaleString()}</small></button>`).join("");
+      <small>${Number(file.rows).toLocaleString()}</small></button>`).join("")
+      + treePageControls(fileKey, matches.length, depth, fileSize);
   }
-  const title = [item.label, ...(item.tree_sources || []), item.source || item.path].filter(Boolean).join("\n");
+  // Full source paths remain available through the source-files menu. Avoid
+  // copying every path into an invisible DOM tooltip for a collection grid.
+  const sources = item.tree_sources || [];
+  const title = [item.label, ...sources.slice(0, 6), sources.length > 6 ? `… ${sources.length - 6} more sources` : "",
+    item.source || item.path].filter(Boolean).join("\n");
   return `<div class="node child ${item.index === state.analysis ? "sel" : ""}" data-analysis="${item.index}"
        style="padding-left:${20 + depth * 12}px" title="${escapeHtml(title)}">
       <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${controls ? familyLayoutButton(item) : ""}</div>`
@@ -8757,85 +8888,180 @@ function treeGroup(key, label, depth, open, active = false, action = "") {
       <span class="caret">${open ? "▼" : "▷"}</span><span class="nlabel">${escapeHtml(label)}</span>${action}</div>`;
 }
 
-function treeHtml(analyses) {
+function treeGridLeaves(members, key, depth, controls = true, size = TREE_PAGE_SIZE, active = null, fileSize = TREE_FILE_PAGE_SIZE) {
+  // Navigation from the timeline, bookmarks or search may target a grid beyond
+  // the mounted page. Reveal that grid without constructing all earlier nodes.
+  return treePage(members, key, size, active).map(item => treeLeaf(item, depth, undefined, controls, fileSize)).join("")
+    + treePageControls(key, members.length, depth, size);
+}
+
+function treeCollections(analyses) {
+  if (treeState.grouped?.analyses === analyses) return treeState.grouped.collections;
   const collections = new Map();
   for (const item of analyses) {
     const owner = item.collection || { key: "", name: "Analyses outside a collection" };
-    if (!collections.has(owner.key)) collections.set(owner.key, { name: owner.name, members: [] });
-    collections.get(owner.key).members.push(item);
+    if (!collections.has(owner.key)) collections.set(owner.key, { key: owner.key, name: owner.name, members: [], families: new Map() });
+    const entry = collections.get(owner.key);
+    entry.members.push(item);
+    const family = item.family || "Other artifacts";
+    if (!entry.families.has(family)) entry.families.set(family, { family, members: [] });
+    entry.families.get(family).members.push(item);
   }
+  const rank = family => family === "Supporting files" ? 2 : family === "Files inventory" ? 1 : 0;
+  const indexed = [...collections.values()];
+  for (const entry of indexed) {
+    entry.groups = [...entry.families.values()].sort((a, b) => rank(a.family) - rank(b.family));
+    for (const group of entry.groups) {
+      const first = group.members[0];
+      group.oneGrid = first.family_layout?.split && group.members.every(item => item.family_layout?.grid === first.family_layout.grid);
+    }
+  }
+  treeState.grouped = { analyses, collections: indexed };
+  return indexed;
+}
+
+function treeHtml(analyses) {
+  const collections = treeCollections(analyses);
   const html = [];
-  const searching = Boolean(($("tree-search").value || "").trim());
-  for (const [key, owner] of collections) {
+  const searching = Boolean(treeState.term);
+  const narrowSearch = searching && analyses.length <= TREE_PAGE_SIZE;
+  const selected = currentAnalysis();
+  const activeOwner = collections.find(owner => owner.key === (selected?.collection?.key || ""));
+  const active = activeOwner?.members.includes(selected) ? selected : null;
+  const roots = treePage(collections, "collections", TREE_GROUP_PAGE_SIZE, active ? activeOwner : null);
+  for (const owner of roots) {
+    const rootKey = `c|${owner.key}`;
+    if (collections.length > 8 && !treeState.initialized.has(rootKey)) {
+      treeState.initialized.add(rootKey);
+      if (owner !== activeOwner || !active) treeState.collapsed.add(rootKey);
+    }
+  }
+  const rootOpen = owner => narrowSearch || !treeState.collapsed.has(`c|${owner.key}`);
+  const rootBudget = Math.max(1, Math.floor(TREE_LEAF_BUDGET / Math.max(1, roots.filter(rootOpen).length)));
+  const fileSize = searching ? Math.max(1, Math.min(TREE_FILE_PAGE_SIZE,
+    Math.floor(TREE_LEAF_BUDGET / Math.max(1, analyses.length)))) : TREE_FILE_PAGE_SIZE;
+  for (const owner of roots) {
+    const key = owner.key;
+    const rootActive = owner === activeOwner && Boolean(active);
     const rootKey = `c|${key}`;
-    const open = searching || !treeState.collapsed.has(rootKey);
-    html.push(treeGroup(rootKey, `${owner.name} (${owner.members.length})`, 0, open));
+    const open = rootOpen(owner);
+    html.push(treeGroup(rootKey, `${owner.name} (${owner.members.length})`, 0, open,
+      rootActive));
     if (!open) continue;
     if (treeState.mode === "flat" || treeState.mode === "folders") {
-      for (const item of owner.members) html.push(treeLeaf(item, 1));
+      html.push(treeGridLeaves(owner.members, `grids|${rootKey}`, 1, true,
+        Math.min(TREE_PAGE_SIZE, rootBudget), rootActive ? active : null, fileSize));
       continue;
     }
-    const families = new Map();
-    for (const item of owner.members) {
-      const family = item.family || "Other artifacts";
-      if (!families.has(family)) families.set(family, []);
-      families.get(family).push(item);
+    const familyPageKey = `families|${rootKey}`;
+    const activeFamily = rootActive ? owner.families.get(active.family || "Other artifacts") : null;
+    const families = treePage(owner.groups, familyPageKey, TREE_GROUP_PAGE_SIZE, activeFamily);
+    const familyKeyFor = family => `f|${key}|${family}`;
+    for (const group of families) {
+      const familyKey = familyKeyFor(group.family);
+      if ((group.family === "Supporting files" || group.members.length > TREE_PAGE_SIZE || owner.groups.length > 8)
+          && !treeState.initialized.has(familyKey)) {
+        treeState.initialized.add(familyKey);
+        if (group !== activeFamily) treeState.collapsed.add(familyKey);
+      }
     }
-    const rank = (family) => family === "Supporting files" ? 2 : family === "Files inventory" ? 1 : 0;
-    for (const [family, members] of [...families].sort(([a], [b]) => rank(a) - rank(b))) {
+    const familyOpenFor = group => group.members.length === 1 || narrowSearch || !treeState.collapsed.has(familyKeyFor(group.family));
+    const leafSize = Math.min(TREE_PAGE_SIZE, Math.max(1, Math.floor(rootBudget / Math.max(1, families.filter(familyOpenFor).length))));
+    for (const { family, members, oneGrid } of families) {
       if (members.length === 1) {
         const item = members[0];
-        html.push(treeLeaf(item, 1));
+        html.push(treeLeaf(item, 1, undefined, true, fileSize));
         continue;
       }
-      const familyKey = `f|${key}|${family}`;
-      if (family === "Supporting files" && !treeState.initialized.has(familyKey)) {
-        treeState.initialized.add(familyKey);
-        treeState.collapsed.add(familyKey);
-      }
-      const familyOpen = searching || !treeState.collapsed.has(familyKey);
+      const familyKey = familyKeyFor(family);
+      const familyActive = activeFamily?.family === family;
+      const familyOpen = narrowSearch || !treeState.collapsed.has(familyKey);
       const first = members[0];
-      const oneGrid = first.family_layout?.split && members.every(item => item.family_layout?.grid === first.family_layout.grid);
       html.push(treeGroup(familyKey, `${family} (${members.length})`, 1, familyOpen,
-        members.some((item) => item.index === state.analysis), oneGrid ? familyLayoutButton(first) : ""));
-      if (familyOpen) for (const item of members) html.push(treeLeaf(item, 2, undefined, !oneGrid));
+        familyActive, oneGrid ? familyLayoutButton(first) : ""));
+      if (familyOpen) html.push(treeGridLeaves(members, `grids|${familyKey}`, 2, !oneGrid,
+        leafSize, familyActive ? active : null, fileSize));
     }
+    html.push(treePageControls(familyPageKey, owner.groups.length, 1, TREE_GROUP_PAGE_SIZE));
   }
+  html.push(treePageControls("collections", collections.length, 0, TREE_GROUP_PAGE_SIZE));
   return html.join("");
 }
 
 function renderTree() {
+  clearTimeout(treeSearchTimer);
+  treeSearchTimer = null;
   const tree = $("tree");
   if (!state.openCase) {
+    treeState.renderedCase = null;
+    treeState.analyses = treeState.filtered = treeState.grouped = null;
+    treeState.fileMatches = new WeakMap();
     tree.innerHTML = '<div class="empty">No case open.</div>';
+    syncLayoutAvailability();
     return;
   }
   if (treeState.caseId !== state.openCase.id) {
     treeState.caseId = state.openCase.id;
     treeState.collapsed.clear();
     treeState.initialized.clear();
+    treeState.pages.clear();
   }
   const term = ($("tree-search").value || "").trim().toLowerCase();
-  const analyses = state.openCase.analyses.filter((item) =>
-    !term || [item.label, item.tree_label, item.family, item.source, ...(item.tree_sources || []),
-      ...(item.tree_source_files || []).map(file => file.path)]
-      .some((value) => String(value || "").toLowerCase().includes(term)));
+  if (treeState.term !== term || treeState.renderedCase !== state.openCase
+      || treeState.analyses !== state.openCase.analyses) {
+    treeState.pages.clear();
+    treeState.filtered = treeState.grouped = null;
+    treeState.fileMatches = new WeakMap();
+  }
+  treeState.term = term;
+  treeState.renderedCase = state.openCase;
+  treeState.analyses = state.openCase.analyses;
+  const analyses = !term ? treeState.analyses : treeState.filtered ||= treeState.analyses.filter((item) =>
+    [item.label, item.tree_label, item.family, item.source]
+      .some((value) => String(value || "").toLowerCase().includes(term))
+      || (item.tree_sources || []).some(value => String(value || "").toLowerCase().includes(term))
+      || treeFileMatches(item).length);
   const closed = (state.openCase.closed || []).filter(item =>
     !term || [item.label, item.source, item.path].some(value => String(value || "").toLowerCase().includes(term)));
   if (!analyses.length && !closed.length) {
     tree.innerHTML = '<div class="empty">' + (state.openCase.analyses.length ? "No analysis matches this filter." : "No analysis in this case.") + "</div>";
+    syncLayoutAvailability();
     return;
   }
+  const closedPage = treePage(closed, "closed", TREE_PAGE_SIZE);
   tree.innerHTML = treeHtml(analyses) +
     (closed.length ? '<div class="node grp closed-group"><span class="caret">▷</span>Closed (kept in the case)</div>'
-      + closed.map((item) => `
+      + closedPage.map((item) => `
       <div class="node child closed" data-reopen="${item.index}"
            title="Open this analysis again — ${escapeHtml(item.source || item.path)}">
         <span class="caret"></span><span class="nlabel">${escapeHtml(item.label)}</span>
-      </div>`).join("") : "");
-  tree.querySelectorAll("[data-reopen]").forEach((node) => {
-    node.addEventListener("click", () => reopenAnalysis(Number(node.dataset.reopen)));
-  });
+      </div>`).join("") + treePageControls("closed", closed.length, 1) : "");
+  syncLayoutAvailability();
+}
+
+function scheduleTreeSearch() {
+  clearTimeout(treeSearchTimer);
+  const analyses = state.openCase?.analyses || [];
+  if (analyses.length >= 10000 || analyses.some(item => (item.tree_source_files || []).length >= 10000)) {
+    // Let typing and paint finish before filtering the next large metadata view.
+    treeSearchTimer = setTimeout(renderTree, 120);
+  } else renderTree();
+}
+
+function renderTreeSelection() {
+  const tree = $("tree"), item = currentAnalysis();
+  if (treeState.renderedCase !== state.openCase || !item) { renderTree(); return; }
+  // Clicking a grid need only change selection, not recreate thousands of
+  // siblings, discard scrolling and rebuild their metadata/tooltips.
+  const leaf = tree.querySelector(`[data-analysis="${item.index}"]`);
+  const collection = item.collection?.key || "";
+  const groups = [`c|${collection}`, `f|${collection}|${item.family || "Other artifacts"}`]
+    .map(key => tree.querySelector(`[data-group-key="${CSS.escape(key)}"][aria-expanded="false"]`))
+    .filter(Boolean);
+  if (!leaf && !groups.length && !treeState.term) { renderTree(); return; }
+  tree.querySelectorAll(".node.sel, .node.contains-active").forEach(node => node.classList.remove("sel", "contains-active"));
+  if (leaf) leaf.classList.add("sel");
+  else groups.forEach(group => group.classList.add("contains-active"));
 }
 
 let treeNavigationRevision = 0;
@@ -8870,11 +9096,13 @@ async function selectTreeSource(index, path, revision) {
 /* "Expand the whole tree" / "Collapse the whole tree". */
 function treeExpandAll(open) {
   treeState.collapsed.clear();
-  if (!open && state.openCase) {
+  if (state.openCase) {
     for (const item of state.openCase.analyses) {
       const owner = item.collection || { key: "" };
-      treeState.collapsed.add(`c|${owner.key}`);
-      treeState.collapsed.add(`f|${owner.key}|${item.family || "Other artifacts"}`);
+      for (const key of [`c|${owner.key}`, `f|${owner.key}|${item.family || "Other artifacts"}`]) {
+        treeState.initialized.add(key);
+        if (!open) treeState.collapsed.add(key);
+      }
     }
   }
   renderTree();
@@ -8954,7 +9182,7 @@ function readGridPage(signal, locate, offset = state.offset, includeDisplay = fa
   const recordedPath = currentAnalysis()?.recorded_path;
   if (recordedPath) params.set("recorded_path", recordedPath);
   if (includeDisplay) params.set("include_display", "true");
-  if (state.columns.length > 128 && state.columnContext === gridSourceKey()) {
+  if (state.columns.length > GRID_COLUMN_WINDOW_THRESHOLD && state.columnContext === gridSourceKey()) {
     for (const item of columnWindow(visibleColumns())) {
       if (item.index !== undefined) params.append("column", String(item.index));
     }
@@ -8973,11 +9201,26 @@ function readGridPage(signal, locate, offset = state.offset, includeDisplay = fa
 /* One request may be in flight on the grid. The menu can stop it: the browser
    abandons the query, the server keeps its own state, and nothing is written. */
 let rowsRequest = null;
+let gridProjectionPending = false;
+
+function refreshGridProjection() {
+  const projection = state.payload?.projection;
+  if (!projection || state.grouped || state.columnContext !== gridSourceKey()) return;
+  const loaded = new Set(projection);
+  const missing = columnWindow(visibleColumns()).some(item => item.index !== undefined && !loaded.has(item.index));
+  if (!missing) return;
+  // Never start a nested request from renderGrid while loadRows is applying a
+  // page or saved layout. It would abort the very request painting that grid.
+  if (rowsRequest) gridProjectionPending = true;
+  else loadRows(false, true);
+}
 
 function stopQuery() {
-  if (!rowsRequest) { commandResult("No query is running"); return; }
-  rowsRequest.abort();
+  if (!rowsRequest && !backgroundEmptyScan) { commandResult("No query is running"); return; }
+  rowsRequest?.abort();
   rowsRequest = null;
+  gridProjectionPending = false;
+  cancelEmptyColumnScan();
   if (gridTransitionSource !== null) clearGrid("Opening stopped. Select an analysis to retry.");
   commandResult("Query stopped");
 }
@@ -9090,6 +9333,10 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
   } finally {
     if (rowsRequest === controller) {
       rowsRequest = null;
+      if (gridProjectionPending) {
+        gridProjectionPending = false;
+        if (!controller.signal.aborted && gridTransitionSource === null) refreshGridProjection();
+      }
       if (gridScrollPending) {
         gridScrollPending = false;
         scrollReviewRows();
@@ -9199,7 +9446,7 @@ function visibleColumns() {
 /* Keep the real column order and scroll width, but create cells only around the
    viewport. Sparse response arrays distinguish an unloaded value from SQL NULL. */
 function columnWindow(columns) {
-  if (state.columns.length <= 128) return columns;
+  if (state.columns.length <= GRID_COLUMN_WINDOW_THRESHOLD) return columns;
   const wrap = $("gridbody");
   const low = Math.max(0, wrap.scrollLeft - 400);
   const high = wrap.scrollLeft + wrap.clientWidth + 400;
@@ -9222,7 +9469,7 @@ let columnWindowFrame = null;
 let columnWindowLeft = $("gridbody").scrollLeft;
 let columnWindowWidth = $("gridbody").clientWidth;
 function refreshColumnViewport() {
-  const current = () => state.openCase && state.columns.length > 128 && !state.grouped
+  const current = () => state.openCase && state.columns.length > GRID_COLUMN_WINDOW_THRESHOLD && !state.grouped
     && $("gridbody").clientWidth > 0
     && state.columnContext === gridSourceKey();
   if (!current()) return;
@@ -9232,7 +9479,7 @@ function refreshColumnViewport() {
   });
   clearTimeout(columnWindowTimer);
   columnWindowTimer = setTimeout(() => {
-    if (current() && !rowsRequest) renderGrid();
+    if (current()) refreshGridProjection();
   }, 100);
 }
 $("gridbody").addEventListener("scroll", () => {
@@ -9637,10 +9884,7 @@ function renderGrid(deferColumns = false, announce = true) {
     say(`${state.total} row(s) in this analysis${state.filters.length ? ` — ${state.filters.length} filter(s)` : ""}`);
   }
   applyPinning();
-  if (deferColumns !== true && state.payload?.projection && shown.some((item) => item.index !== undefined
-      && !state.payload.projection.includes(item.index))) {
-    loadRows(false, true);
-  }
+  if (deferColumns !== true) refreshGridProjection();
 }
 
 function groupControls(path, open) {
@@ -10199,15 +10443,58 @@ function emptyColumnScope() {
   };
 }
 
+function emptyColumnScopeKey(scope = emptyColumnScope()) {
+  return JSON.stringify([activeAnalysisPath(), currentAnalysis()?.recorded_path, state.columns.length, scope,
+    markedEmptyColumnScope(scope) ? annotationRevision : null]);
+}
+
+function markedEmptyColumnScope(scope = emptyColumnScope()) {
+  return scope.bookmarks_only || scope.groups.slice(0, scope.path.length).some(column => column < 0);
+}
+
+function applyCachedEmptyColumns() {
+  const scan = state.emptyScan;
+  if (!state.hideEmpty || markedEmptyColumnScope() || scan?.key !== emptyColumnScopeKey()) return false;
+  state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !shownEmptyColumns().has(column)));
+  return true;
+}
+
+let backgroundEmptyScan = null;
+
+function cancelEmptyColumnScan() {
+  backgroundEmptyScan?.controller.abort();
+  backgroundEmptyScan = null;
+}
+
+function refreshEmptyColumns() {
+  if (!state.hideEmpty) { cancelEmptyColumnScan(); return; }
+  const key = emptyColumnScopeKey();
+  if (applyCachedEmptyColumns() || backgroundEmptyScan?.key === key) return;
+  cancelEmptyColumnScan();
+  const controller = new AbortController();
+  const request = {key, controller};
+  backgroundEmptyScan = request;
+  scanEmptyColumns(controller.signal).then(updated => {
+    if (updated && backgroundEmptyScan === request && !controller.signal.aborted && key === emptyColumnScopeKey()) {
+      // A new page will paint the updated visibility when it arrives. Avoid
+      // replacing live filters or selection while another page is in flight.
+      if (!rowsRequest) renderGrid();
+    }
+  }).catch(error => {
+    if (!controller.signal.aborted && key === emptyColumnScopeKey()) say(error.message, true);
+  }).finally(() => {
+    if (backgroundEmptyScan === request) backgroundEmptyScan = null;
+  });
+}
+
 async function scanEmptyColumns(signal) {
   const path = activeAnalysisPath();
   const scope = emptyColumnScope();
-  const scopeKey = () => JSON.stringify([activeAnalysisPath(), currentAnalysis()?.recorded_path, state.columns.length, emptyColumnScope()]);
-  const key = scopeKey();
-  const current = () => !signal?.aborted && state.hideEmpty && key === scopeKey();
+  const key = emptyColumnScopeKey(scope);
+  const detail = state.openCase;
+  const current = () => !signal?.aborted && state.hideEmpty && state.openCase === detail && key === emptyColumnScopeKey();
   let scan = state.emptyScan;
-  const markedScope = scope.bookmarks_only || scope.groups.slice(0, scope.path.length).some(column => column < 0);
-  if (markedScope || scan?.key !== key) {
+  if (markedEmptyColumnScope(scope) || scan?.key !== key) {
     try {
       const { columns } = await apiAbortable(`${path}/empty-columns`, signal, scope);
       if (!current()) return false;
@@ -10217,6 +10504,7 @@ async function scanEmptyColumns(signal) {
       return false;
     }
   }
+  if (!current()) return false;
   state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !shownEmptyColumns().has(column)));
   return true;
 }
@@ -10257,6 +10545,7 @@ async function hideEmptyColumns(caseWide = false) {
     if (!branch || caseWide) state.shownEmpty = new Set();
     state.hiddenEmpty = new Set();
     state.emptyScan = null;
+    cancelEmptyColumnScan();
     if (!branch) saveLayoutSoon();
     if (enabled) {
       say("Checking this view for empty columns…");
@@ -10819,6 +11108,15 @@ function wire() {
 
   $("tree").addEventListener("click", (event) => {
     const treeRevision = ++treeNavigationRevision;
+    const more = event.target.closest("[data-tree-more], [data-tree-prev]");
+    if (more) {
+      const key = more.dataset.treeMore || more.dataset.treePrev;
+      treeState.pages.set(key, Number(more.dataset.treeOffset) || 0);
+      renderTree();
+      return;
+    }
+    const closed = event.target.closest("[data-reopen]");
+    if (closed) { reopenAnalysis(Number(closed.dataset.reopen)); return; }
     const matchedFile = event.target.closest("[data-tree-match]");
     if (matchedFile) {
       selectTreeSource(Number(matchedFile.dataset.treeMatchIndex), matchedFile.dataset.treeMatch, treeRevision);
@@ -10838,10 +11136,11 @@ function wire() {
     showTab("analyses");
     selectReviewAnalysis(Number(node.dataset.analysis));
   });
-  $("tree-search").addEventListener("input", renderTree);
+  $("tree-search").addEventListener("input", scheduleTreeSearch);
   $("tree-mode").value = treeState.mode;
   $("tree-mode").addEventListener("change", (event) => {
     treeState.mode = event.target.value;
+    treeState.pages.clear();
     try { browserPreferences.setItem("fireblade.treeMode", treeState.mode); } catch (_) { /* kept for this page */ }
     renderTree();
   });
@@ -11290,35 +11589,45 @@ function wire() {
     const select = event.currentTarget;
     const mode = select.value;
     const { id, layout } = state.openCase;
-    const previousPath = currentAnalysis()?.recorded_path;
-    select.disabled = true;
+    const blocked = layoutBlockReason(id);
+    if (blocked) {
+      if (layout) select.value = layout;
+      say(blocked, true);
+      return;
+    }
+    const revision = caseOpenRevision;
+    const current = () => state.openCase?.id === id && caseOpenRevision === revision;
+    pendingLayoutChanges.add(id);
+    syncLayoutAvailability();
     say("Laying the analyses out again…");
     try {
       const done = await runTask("reorganize", { mode }, "Changing analysis layout", id);
       if (!done) {
-        if (state.openCase?.id === id) {
+        if (current()) {
           if (layout) select.value = layout;
-          await openCase(id, previousPath);
-          say("Layout change stopped");
+          if (await openCase(id, currentAnalysis()?.recorded_path, false, undefined, true)
+              && state.openCase?.id === id && caseOpenRevision === revision + 1) say("Layout change stopped");
         }
         return;
       }
-      if (state.openCase?.id === id && done.collections) {
+      if (current() && done.collections) {
         resetTimeline(); resetFindings(); resetGraph(true); resetIoc();
       }
-      if (state.openCase?.id === id && await openCase(id)) {
+      if (current() && await openCase(id, currentAnalysis()?.recorded_path, false, undefined, true)
+          && state.openCase?.id === id && caseOpenRevision === revision + 1) {
         const message = done.collections ? "Layout changed" : "Already laid out that way";
         say([message, `${done.grids} grids · ${done.rows.toLocaleString()} rows`, ...(done.notices || [])].join(" · "));
       }
     } catch (error) {
-      if (state.openCase?.id === id) {
+      if (current()) {
         if (layout) select.value = layout;
         // Earlier collections may already have published new grid indices.
-        await openCase(id, previousPath);
-        if (state.openCase?.id === id) say(error.message, true);
+        await openCase(id, currentAnalysis()?.recorded_path, false, undefined, true);
+        if (state.openCase?.id === id && caseOpenRevision === revision + 1) say(error.message, true);
       }
     } finally {
-      select.disabled = false;
+      pendingLayoutChanges.delete(id);
+      syncLayoutAvailability();
     }
   });
   $("preview-body").addEventListener("click", (event) => {
@@ -11806,6 +12115,7 @@ function closeModals({ progressTransition = false } = {}) {
   displayedOperation = null;
   $("disk-recovery-key").value = "";
   if (askState.resolve) answerAsk(null);
+  if ($("import-modal").classList.contains("show")) cancelPreviewReading();
   document.querySelectorAll(".modal").forEach((node) => node.classList.remove("show"));
   closeMenus();
 }
