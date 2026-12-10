@@ -149,7 +149,7 @@ def test_slow_empty_column_scan_does_not_block_grid_or_paint_a_stale_view(server
     ).raise_for_status()
     httpx.patch(endpoint, json={"hide_empty_columns": True}).raise_for_status()
     analyses = httpx.get(endpoint).raise_for_status().json()["analyses"]
-    indices = {entry["source"].rsplit("/", 1)[-1]: entry["index"] for entry in analyses}
+    indices = {entry["source"].replace("\\", "/").rsplit("/", 1)[-1]: entry["index"] for entry in analyses}
     with browser_page(base, name) as page:
         alpha, bravo = indices["Alpha.csv"], indices["Bravo.csv"]
         page.locator(f'#tree [data-analysis="{alpha}"]').click()
