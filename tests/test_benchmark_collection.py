@@ -20,7 +20,7 @@ def test_folder_benchmark_checks_layouts_and_retains_evidence(tmp_path):
         "amcache.csv": "Application,SHA1\nExample,abc\n",
     }
     for name, content in contents.items():
-        (source / name).write_text(content, encoding="utf-8")
+        (source / name).write_bytes(content.encode("utf-8"))
     snapshot = benchmark.inventory(source)
     directory = tmp_path / "run"
     result = benchmark.main(
@@ -86,6 +86,17 @@ def test_import_only_and_minimum_source_bytes_guard(tmp_path):
     source.mkdir()
     contents = b"Name,Value\nlab,001\n"
     (source / "data.csv").write_bytes(contents)
+    with pytest.raises(AssertionError, match="requires at least 50000 regular files"):
+        benchmark.main(
+            [
+                "--source",
+                str(source),
+                "--directory",
+                str(tmp_path / "file-count"),
+                "--minimum-source-files",
+                "50000",
+            ]
+        )
     guarded = tmp_path / "guarded"
     with pytest.raises(AssertionError, match="requires at least"):
         benchmark.main(

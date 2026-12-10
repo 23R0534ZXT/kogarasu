@@ -2,7 +2,8 @@
 
 Run with a local, authorised evidence folder and a *new* work directory:
     python -m scripts.benchmarks.benchmark_collection --source /evidence/windows \
-        --directory /fast-storage/windows-bench --tools /readers --cycles 2
+        --directory /fast-storage/windows-bench --tools /readers --cycles 2 \
+        --minimum-source-files 50000 --minimum-source-bytes 100000000000 --deep-pages
 
 The source is never modified. Case databases and the JSON report remain in the
 work directory; disk preflight and all readers are the same ones as in Host.
@@ -478,6 +479,11 @@ def run(args):
             )
             require(before, "The source folder has no regular files")
             require(
+                len(before) >= args.minimum_source_files,
+                f"The source has {len(before)} regular files; this campaign "
+                f"requires at least {args.minimum_source_files} regular files",
+            )
+            require(
                 result["source_bytes"] >= args.minimum_source_bytes,
                 f"The source has only {result['source_bytes']} logical bytes; "
                 f"this campaign requires at least {args.minimum_source_bytes}",
@@ -669,6 +675,12 @@ def main(argv=None):
         help="Reject a source with fewer than this many logical regular-file bytes (e.g. 100000000000)",
     )
     parser.add_argument(
+        "--minimum-source-files",
+        type=int,
+        default=0,
+        help="Minimum number of regular files on disk before any archive is expanded",
+    )
+    parser.add_argument(
         "--expected-manifest",
         type=Path,
         help="Verify every file against an external {path, bytes, sha256} manifest before and after import",
@@ -689,12 +701,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (
         args.cycles < 1
+        or args.minimum_source_files < 0
         or args.minimum_source_bytes < 0
         or args.sample_grids < 0
         or not 1 <= args.page_size <= 1000
     ):
         parser.error(
-            "Use at least one switch cycle, a nonnegative sample count and a page size 1–1000"
+            "Use at least one switch cycle, nonnegative source limits and sample count, and a page size 1–1000"
         )
     result = run(args)
     print(
