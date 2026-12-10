@@ -1,8 +1,10 @@
 """Conservative directory-mode acceleration for pinned Windows artifact readers.
 
-Only a complete, homogeneous subtree of the analyst's selection is passed to a
-reader. The evidence remains in place; no copy, link, filename or filesystem
-timestamp is substituted. Every original output record is routed by the
+The analyst's selected directories must be complete, homogeneous subtrees.
+Fresh archive extractions can also have flat PF/LNK directories containing
+other recorded, independently handled files. The evidence remains in place;
+no copy, link, filename or filesystem timestamp is substituted.
+Every original output record is routed by the
 reader's full source path, preserving its original CSV bytes, and checked
 against the reader's reported record counts. Ambiguity, missing records,
 diagnostics, or unsupported reader versions fall back to individual reads.
@@ -55,6 +57,7 @@ class BatchPlan:
     directory: Path
     tool: str
     members: tuple
+    peers: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -78,9 +81,14 @@ def qualified_tools(manifest):
     }
 
 
-def _members(directory, eligible, tool, check):
-    """Reject a subtree containing anything other than the exact approved files."""
+def _members(directory, eligible, tool, check, archive_members=()):
+    """Validate the exact subtree. Only pinned PF/LNK readers may pass registered
+    nonmatching peers in a flat, freshly extracted archive directory."""
     result = []
+    peers = []
+    size = 0
+    if directory.resolve() != directory:
+        raise ValueError("Directory links are not eligible for batch reading")
 
     def error(exc):
         raise exc
@@ -96,20 +104,33 @@ def _members(directory, eligible, tool, check):
             check()
             child = folder / name
             item = eligible.get(child)
-            if not item or item[0] != tool:
+            peer = not item or item[0] != tool
+            if peer and not (
+                tool in ("PECmd", "LECmd")
+                and folder == directory
+                and not dirs
+                and child.suffix.casefold() != QUALIFIED[tool][1]
+                and child in archive_members
+            ):
                 raise ValueError("Directory contains an unselected or different artifact")
-            if not stat.S_ISREG(child.lstat().st_mode) or child.resolve() != child:
+            observed = child.lstat()
+            if not stat.S_ISREG(observed.st_mode) or child.resolve() != child:
                 raise ValueError("Only ordinary, directly selected files are eligible")
-            result.append((child, item[1]))
-            if len(result) > MAX_FILES:
-                raise ValueError("Batch contains too many files")
-    return tuple(sorted(result, key=lambda item: item[0]))
+            if peer:
+                peers.append((child, file_identity(observed)))
+            else:
+                result.append((child, item[1]))
+            size += observed.st_size
+            if len(result) + len(peers) > MAX_FILES or size > MAX_BYTES:
+                raise ValueError("Batch exceeds its file or byte budget")
+    return tuple(sorted(result, key=lambda item: item[0])), tuple(sorted(peers))
 
 
-def plan(pending, roots, tools, check):
+def plan(pending, roots, tools, check, *, archive_roots=None):
     """Largest complete subtrees first, with bounded source batches."""
-    if not roots or not tools:
+    if not tools or not (roots or archive_roots):
         return {}
+    archive_roots = archive_roots or {}
     eligible, stats = {}, {}
     for source, entry in pending:
         check()
@@ -118,10 +139,22 @@ def plan(pending, roots, tools, check):
             tool not in tools
             or not source.is_absolute()
             or entry.get("sha256")
-            or entry.get("container")
             or entry.get("generated")
-            or not any(parent in roots for parent in source.parents)
         ):
+            continue
+        if container := entry.get("container"):
+            boundary = next(
+                (parent for parent in source.parents if parent in archive_roots),
+                None,
+            )
+            if boundary is None:
+                continue
+            owner, freshly_extracted = archive_roots[boundary]
+            if owner != container or source not in freshly_extracted:
+                continue
+        else:
+            boundary = next((parent for parent in source.parents if parent in roots), None)
+        if boundary is None:
             continue
         eligible[source] = (tool, entry)
         size = int(entry.get("size") or 0)
@@ -133,7 +166,7 @@ def plan(pending, roots, tools, check):
                 previous[0] = tool if previous[0] == tool else None
                 previous[1] += 1
                 previous[2] += size
-            if parent in roots:
+            if parent == boundary:
                 break
     selected = {}
     covered = set()
@@ -148,12 +181,18 @@ def plan(pending, roots, tools, check):
         ):
             continue
         try:
-            members = _members(directory, eligible, tool, check)
+            private = archive_roots.get(directory) or next(
+                (archive_roots[parent] for parent in directory.parents if parent in archive_roots),
+                None,
+            )
+            members, peers = _members(
+                directory, eligible, tool, check, private[1] if private else ()
+            )
         except (OSError, ValueError):
             continue
         if len(members) != count:
             continue
-        group = BatchPlan(directory, tool, members)
+        group = BatchPlan(directory, tool, members, peers)
         covered.add(directory)
         for source, _entry in members:
             selected[source] = group
@@ -315,7 +354,9 @@ def prepare(collection, group):
         # Recheck the directory immediately before the command; all sources
         # must still be regular, directly selected members of this subtree.
         eligible = {path: (tool, entry) for path, entry in group.members}
-        if _members(group.directory, eligible, tool, check_cancel) != group.members:
+        peers = {path for path, _stamp in group.peers}
+        expected = group.members, group.peers
+        if _members(group.directory, eligible, tool, check_cancel, peers) != expected:
             raise ValueError("Directory membership changed before the batch")
         size = 0
         fingerprints = {}
@@ -345,7 +386,7 @@ def prepare(collection, group):
         log = folder / "parser.log"
         execute(command, str(Path(collection.pack.root) / tool), log)
         check_cancel()
-        if _members(group.directory, eligible, tool, check_cancel) != group.members:
+        if _members(group.directory, eligible, tool, check_cancel, peers) != expected:
             raise ValueError("Directory membership changed during the batch")
         reports = sorted(raw_folder.rglob("*.csv"))
         if not reports or sum(path.stat().st_size for path in reports) > MAX_OUTPUT_BYTES:

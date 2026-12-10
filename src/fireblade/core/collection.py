@@ -1334,6 +1334,7 @@ class Collection:
         self.prepare_analysis = lambda case, document: None
         self.analysis_committed = lambda document: None
         self._native_prepared = {}
+        self._fresh_archive_roots = {}
         self._last_checkpoint = 0
         self._checkpoint_interval = 1.0
         self._case_lock = threading.Lock()
@@ -2119,6 +2120,7 @@ class Collection:
                 continue
             number += 1
             where = self.output / "extracted" / f"{number:04d}"
+            fresh = not where.exists() and not where.is_symlink()
             self.progress("Opening the archive: " + label)
             try:
                 files, problems, member_times = self._read_archive(
@@ -2150,6 +2152,10 @@ class Collection:
                 )
                 + ("; Integrity caution: " + " | ".join(cautions) if cautions else ""),
             )
+            if fresh and files:
+                # Only a successful extraction in this run authorizes its own directory.
+                # Reopened receipts and pre-existing folders remain individual reads.
+                self._fresh_archive_roots[where] = (str(source), frozenset(files))
             for member in sorted(files):
                 inner = str(member.relative_to(where)).replace("\\", "/")
                 extracted[str(member)] = f"{label}!/{inner}"
@@ -3234,7 +3240,9 @@ class Collection:
             if self.deduplicate_content
             else set(),
             check_cancel,
+            archive_roots=self._fresh_archive_roots,
         )
+        self._fresh_archive_roots.clear()
 
         def prepare(source):
             if group := plans.pop(source, None):

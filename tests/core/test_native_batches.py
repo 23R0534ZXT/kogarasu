@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import threading
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -126,6 +127,93 @@ def test_batch_preserves_exact_records_and_duplicate_receipts(tmp_path, monkeypa
         Path(run["batch"]["manifest"]).is_file()
         for entry in after["files"]
         for run in entry.get("runs", [])
+    )
+
+
+def test_fresh_archive_batches_only_full_subtrees_and_keeps_member_receipts(tmp_path, monkeypatch):
+    root = source_group(tmp_path)
+    evidence = tmp_path / "collection.zip"
+    payloads = {f"links/{p.parent.name}/{p.name}": p.read_bytes() for p in root.rglob("*.lnk")}
+    payloads["misc/isolated.lnk"] = next(iter(payloads.values())) + b"x"
+    payloads["misc/notes.txt"] = b"example"
+    with zipfile.ZipFile(evidence, "w") as archive:
+        for name, data in payloads.items():
+            archive.writestr(zipfile.ZipInfo(name, (2009, 2, 4, 6, 8, 10)), data)
+    calls = []
+    monkeypatch.setattr("fireblade.core.collection.execute", fake_reader(calls))
+    work = import_collection(evidence, tmp_path / "work", pack(tmp_path, "LECmd"))
+    report = work.parse()
+    assert Counter(mode for mode, _ in calls) == {"-d": 1, "-f": 1}
+    assert {directory for mode, directory in calls if mode == "-d"} == {
+        work.output / "extracted" / "0001" / "links"
+    }
+    members = [
+        entry
+        for entry in report["files"]
+        if entry.get("container") and entry["label"].endswith(".lnk")
+    ]
+    assert len(members) == 7
+    for item in members:
+        name = item["label"].split("!/", 1)[1]
+        assert item["container"] == str(evidence)
+        assert item["sha256"] == hashlib.sha256(payloads[name]).hexdigest()
+        assert item["archive_modified_local"].startswith("2009-02-04")
+        assert item["status"] == "complete"
+        assert bool(item["runs"][0].get("batch")) == name.startswith("links/")
+
+
+def test_flat_archive_batch_keeps_only_registered_nonmatching_peers(tmp_path):
+    root = tmp_path / "extracted"
+    root.mkdir()
+    paths = [root / f"{n}.lnk" for n in range(4)]
+    for path in paths:
+        path.write_bytes(b"link")
+    peer = root / "other.ini"
+    peer.write_bytes(b"setting")
+    pending = [(p, {"size": 4, "container": "source.zip"}) for p in paths]
+
+    def plans(registered):
+        return native_batches.plan(
+            pending,
+            set(),
+            {"LECmd"},
+            lambda: None,
+            archive_roots={root: ("source.zip", set(paths) | set(registered))},
+        )
+
+    assert not plans({})
+    chosen = plans({peer})
+    assert set(chosen) == set(paths)
+    assert len(chosen[paths[0]].peers) == 1
+    (root / "unselected.lnk").write_bytes(b"other")
+    assert not plans({peer, root / "unselected.lnk"})
+
+
+@pytest.mark.parametrize("mutate_peer", [False, True])
+def test_qualified_lnk_reader_leaves_archive_peer_with_its_own_receipt(
+    tmp_path, monkeypatch, mutate_peer
+):
+    root = source_group(tmp_path)
+    evidence = tmp_path / "source.zip"
+    with zipfile.ZipFile(evidence, "w") as archive:
+        for i, path in enumerate(sorted(root.rglob("*.lnk"))):
+            archive.write(path, f"mixed/{i}.lnk")
+        archive.writestr("mixed/config.ini", "key=value\n")
+    calls = []
+    reader = fake_reader(calls)
+
+    def run(command, cwd, log):
+        reader(command, cwd, log)
+        if mutate_peer and "-d" in command:
+            (Path(command[command.index("-d") + 1]) / "config.ini").write_bytes(b"other bytes")
+
+    monkeypatch.setattr("fireblade.core.collection.execute", run)
+    collection = import_collection(evidence, tmp_path / "work", pack(tmp_path, "LECmd"))
+    report = collection.parse()
+    assert Counter(mode for mode, _ in calls) == ({"-d": 1, "-f": 6} if mutate_peer else {"-d": 1})
+    (peer,) = [entry for entry in report["files"] if entry.get("label", "").endswith("config.ini")]
+    assert peer["container"] == str(evidence) and not any(
+        r.get("batch") for r in peer.get("runs", [])
     )
 
 
