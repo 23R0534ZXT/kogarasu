@@ -163,6 +163,21 @@ def test_wide_grid_scroll_search_details_and_switch_to_narrow(wide_case):
         assert page.input_value("#note-input") == "Follow this source record"
 
 
+def test_reopening_wide_grid_reuses_server_confirmed_labels(wide_case):
+    root, _ = wide_case
+    with serving(root) as base, browser_page(base, "Wide combined") as page:
+        page.wait_for_function("!rowsRequest && !!state.payload?.column_schema")
+        digest = page.evaluate("state.payload.column_schema")
+        page.select_option("#import-layout", "files")
+        page.wait_for_function("state.openCase.analyses.length === 4 && !rowsRequest && state.rows.length")
+        with page.expect_response(lambda response: "/rows?" in response.url and digest in response.url) as reply:
+            page.select_option("#import-layout", "combined")
+        response = reply.value.json()
+        assert response["column_schema"] == digest and "columns" not in response
+        page.wait_for_function("state.openCase.analyses.length === 1 && !rowsRequest && state.columns.length === 3206")
+        assert page.evaluate("state.columns.at(-1)") == "field3_799"
+
+
 def test_wide_grid_can_open_with_a_saved_pin_outside_initial_projection(wide_case):
     root, identifier = wide_case
     with serving(root) as base:

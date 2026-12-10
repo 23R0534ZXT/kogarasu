@@ -2664,7 +2664,10 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     const previousAnalyses = state.openCase?.analyses || [];
     const analysisPathsChanged = changedCase || detail.analyses.length !== previousAnalyses.length
       || detail.analyses.some((item, index) => item.recorded_path !== previousAnalyses[index]?.recorded_path);
-    if (changedCase) rememberReviewPlace();
+    if (changedCase) {
+      rememberReviewPlace();
+      recentGridSchemas.clear();
+    }
     state.openCase = detail;
     searchResults.setCase(detail.id, !changedCase && analysisPathsChanged);
     updateCaseSummary(detail);
@@ -2743,6 +2746,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
 
 function closeCase({ discardConfirmed = false } = {}) {
   if (!discardConfirmed && !analystGraphs.confirmLeave()) return false;
+  recentGridSchemas.clear();
   rememberReviewPlace();
   caseOpenRevision += 1;
   const searchVisible = $("tab-search-results").classList.contains("active");
@@ -9472,6 +9476,9 @@ function query(offset = state.offset) {
   return params;
 }
 
+// Only retain labels for two wide grids. A reopened analysis must confirm their digest.
+const recentGridSchemas = new Map();
+
 function readGridPage(signal, locate, offset = state.offset, includeDisplay = false) {
   const base = `/api/cases/${state.openCase.id}/analyses/${state.analysis}/rows`;
   const params = query(offset);
@@ -9484,6 +9491,8 @@ function readGridPage(signal, locate, offset = state.offset, includeDisplay = fa
       if (item.index !== undefined) params.append("column", String(item.index));
     }
   } else if (state.columnContext !== gridSourceKey()) {
+    const previous = recentGridSchemas.get(gridSourceKey());
+    if (previous) params.set("column_schema", previous.digest);
     // Cover the viewport and its horizontal overscan before we know the schema.
     const initial = Math.ceil(($("gridbody").clientWidth + 400) / 90) + 2;
     params.set("initial_columns", String(Math.min(64, Math.max(GRID_COLUMN_WINDOW_THRESHOLD, initial))));
@@ -9573,9 +9582,18 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       showDetails(null);
     }
     if (!Array.isArray(payload.columns)) {
-      if (state.columnContext !== source || !payload.column_schema || payload.column_schema !== state.payload?.column_schema)
+      const previous = recentGridSchemas.get(source);
+      if (state.columnContext === source && payload.column_schema && payload.column_schema === state.payload?.column_schema)
+        payload.columns = state.columns;
+      else if (previous && previous.digest === payload.column_schema)
+        payload.columns = previous.columns;
+      else
         throw new Error("The displayed columns changed. Reload the analysis.");
-      payload.columns = state.columns;
+    }
+    if (payload.column_schema && recentGridSchemas.get(source)?.columns !== payload.columns) {
+      recentGridSchemas.delete(source);
+      recentGridSchemas.set(source, {digest: payload.column_schema, columns: payload.columns});
+      if (recentGridSchemas.size > 2) recentGridSchemas.delete(recentGridSchemas.keys().next().value);
     }
     const rows = payload.projection ? payload.rows.map((values) => {
       // A projected page contains only mounted cells, even on a 145k-column grid.
