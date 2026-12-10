@@ -18,7 +18,7 @@ from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.models import AnalysisSnapshot, View
 from fireblade.core.paths import ensure_export_destination, protected_destination
-from fireblade.core.sessions import MAX_SESSION_BYTES
+from fireblade.core.sessions import MAX_SESSION_BYTES, compact_view, encoded_session_json
 
 MAX_FILES = 50_000
 MAX_BYTES = 64 * 1024**3
@@ -592,7 +592,7 @@ def export_package(
                 entry = dict(
                     database=member,
                     source=info,
-                    view=json.loads(document.view.to_json()),
+                    view=compact_view(json.loads(document.view.to_json())),
                     header=base64.b64encode(document.header_state).decode("ascii"),
                 )
                 if number >= open_count:
@@ -731,7 +731,7 @@ def export_package(
                             name == "collection.json" or name.endswith(".fireblade-session")
                         ) and path.stat().st_size > MAX_MANIFEST:
                             raise ValueError(
-                                "Références de collecte trop volumineuses pour le transport (16 Mio maximum)"
+                                f"Références de collecte trop volumineuses pour le transport ({MAX_MANIFEST} octets maximum)"
                             )
                         add(archive, path, base + "/" + path.relative_to(folder).as_posix())
             from fireblade.core.ioc_results import HuntStore, discover_hunts
@@ -880,11 +880,9 @@ def export_package(
                 relocation=mapping,
                 missing_sources=sorted(set(missing)),
             )
-            encoded = json.dumps(manifest, ensure_ascii=False, indent=2).encode(
-                "utf-8", errors="backslashreplace"
-            )
+            encoded = encoded_session_json(manifest)
             if len(encoded) > MAX_MANIFEST:
-                raise ValueError("Manifeste limité à 16 Mio")
+                raise ValueError(f"Manifeste limité à {MAX_MANIFEST} octets")
             archive.writestr("manifest.json", encoded)
         verify_package(temporary, max_bytes=max_bytes)
         check_cancelled()
@@ -911,7 +909,7 @@ def verify_package(source, staging=None, max_bytes=None):
         except KeyError as error:
             raise ValueError("Manifeste absent de l’archive") from error
         if info.file_size > MAX_MANIFEST:
-            raise ValueError("Manifeste limité à 16 Mio")
+            raise ValueError(f"Manifeste limité à {MAX_MANIFEST} octets")
         manifest = json.loads(archive.read(info).decode("utf-8"))
         if manifest.get("format") != "fireblade-case-package" or manifest.get("version") != 1:
             raise ValueError("Format d’archive de case inconnu")

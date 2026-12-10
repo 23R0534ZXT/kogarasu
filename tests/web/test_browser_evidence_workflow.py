@@ -20,7 +20,9 @@ def test_jump_dialog_can_select_an_identifier_among_145363_columns(server):
         assert page.locator("#grid-go-column option").count() == 0
         page.select_option("#grid-go-mode", "event")
         assert page.locator("#grid-go-column").input_value() == "145362"
-        assert page.locator("#grid-go-column option").count() <= 201
+        assert page.locator("#grid-go-column option").count() <= 101
+        page.get_by_role("button", name="Next identifier columns").click()
+        assert page.locator("#grid-go-column option").count() == 100
         search = page.get_by_role("searchbox", name="Find an identifier column")
         search.fill("column-145361")
         assert page.locator("#grid-go-column").input_value() == "145361"

@@ -15,6 +15,7 @@ import re
 import stat
 import struct
 import tarfile
+import time
 import zipfile
 import zlib
 from contextlib import contextmanager, nullcontext
@@ -520,6 +521,7 @@ def extract(
     request_password=None,
     label=None,
     member_times=None,
+    progress=None,
 ):
     """Unpack `archive` under `destination`. Returns (files, problems).
 
@@ -530,6 +532,21 @@ def extract(
     destination.mkdir(parents=True, exist_ok=True)
     files, problems = [], []
     budget = budget or ExtractionBudget()
+
+    def tracked(members, total=None):
+        if progress is None:
+            yield from members
+            return
+        last_update, last_count, count = time.monotonic(), 0, 0
+        for member in members:
+            yield member
+            count += 1
+            now = time.monotonic()
+            if now - last_update >= 1:
+                progress(count, total)
+                last_update, last_count = now, count
+        if last_count and last_count != count:
+            progress(count, total)
 
     def unpack(name, size, regular, directory, open_member, member, *, zip_source=None):
         check()
@@ -610,7 +627,7 @@ def extract(
 
                 scope = solid_archives.open_members(reader, members, MAX_BYTES - budget.bytes, _safe)
             with scope as open_member:
-                for member in members:
+                for member in tracked(members, len(members)):
                     if not unpack(
                         member.name,
                         member.size,
@@ -724,7 +741,8 @@ def extract(
             with ArchiveZipMembers(
                 source, label or archive.name, request_password, check=check, original=archive
             ) as zipped:
-                for info in zipped.archive.infolist():
+                members = zipped.archive.infolist()
+                for info in tracked(members, len(members)):
                     mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
                     if not unpack(
                         info.filename,
@@ -762,7 +780,7 @@ def extract(
             counted = Counted()
             stopped = False
             with tarfile.open(fileobj=counted, mode="r|", tarinfo=CheckedTarInfo) as tarred:
-                for member in tarred:
+                for member in tracked(tarred):
                     if not unpack(
                         member.name,
                         member.size,

@@ -26,6 +26,26 @@ def _collection(source, tmp_path, **kwargs):
     )
 
 
+def test_slow_archive_reports_processed_members_before_inventory_finishes(tmp_path, monkeypatch):
+    source = tmp_path / "capture"
+    source.mkdir()
+    with zipfile.ZipFile(source / "members.zip", "w") as archive:
+        for i in range(6):
+            archive.writestr(f"rows{i}.csv", f"key,value\n{i},1\n")
+    original = archives.ArchiveZipMembers.open
+
+    def slow_open(self, info):
+        time.sleep(0.22)
+        return original(self, info)
+
+    monkeypatch.setattr(archives.ArchiveZipMembers, "open", slow_open)
+    messages = []
+    report = _collection(source, tmp_path, progress=messages.append).parse()
+    assert report["status"] == "complete"
+    assert any(f"{n}/6 entries processed" in msg for n in range(1, 6) for msg in messages)
+    assert any("6/6 entries processed" in msg and "members.zip" in msg for msg in messages)
+
+
 @pytest.mark.parametrize("cancel_scan", [False, True])
 def test_archive_scan_reports_progress_and_preserves_extensionless_nested_members(
     tmp_path, monkeypatch, cancel_scan

@@ -11,6 +11,52 @@ from pathlib import Path
 from fireblade.core.models import AnalysisSnapshot, View
 
 MAX_SESSION_BYTES = 64 * 1024 * 1024  # bounded metadata, no fixed analysis-count ceiling
+_DEFAULT_VIEW = asdict(View())
+
+
+def compact_view(view):
+    """Version 1 readers restore missing view fields from the View defaults."""
+    return {
+        key: value
+        for key, value in view.items()
+        if key not in _DEFAULT_VIEW
+        or type(value) is not type(_DEFAULT_VIEW[key])
+        or value != _DEFAULT_VIEW[key]
+    }
+
+
+def _session_document(doc):
+    # Reader verification and Host preparation state belong to collection.json.
+    # Desktop and Host session readers consume these five snapshot fields.
+    entry = {
+        key: doc[key] for key in ("path", "source", "view", "header", "web_display") if key in doc
+    }
+    if isinstance(entry.get("view"), dict):
+        entry["view"] = compact_view(entry["view"])
+    return entry
+
+
+def collection_session_payload(documents):
+    return {
+        "format": "fireblade-session",
+        "version": 1,
+        "active": 0,
+        "documents": [_session_document(doc) for doc in documents],
+        "closed": [],
+    }
+
+
+def encoded_session_json(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8", errors="backslashreplace"
+    )
+
+
+def collection_session_bytes(documents):
+    """Exact UTF-8 bytes of the collection's persisted v1 session, streamed by entry."""
+    envelope = len(encoded_session_json(collection_session_payload([])))
+    docs_size = sum(len(encoded_session_json(_session_document(doc))) for doc in documents)
+    return envelope + docs_size + max(0, len(documents) - 1)
 
 
 def resolve_analysis_path(path, parents=None):
@@ -35,7 +81,7 @@ def _entry(snapshot):
     entry = dict(
         path=snapshot.path,
         source=snapshot.source_info,
-        view=asdict(snapshot.view),
+        view=compact_view(asdict(snapshot.view)),
         header=base64.b64encode(snapshot.header_state).decode("ascii"),
     )
     if snapshot.web_display is not None:
@@ -91,11 +137,7 @@ def write_session(path, snapshots, active, closed=()):
                     # POSIX paths can contain surrogateescaped filename bytes.
                     # Preserve those as JSON escapes, rather than corrupting
                     # the identity or producing an invalid UTF-8 session.
-                    emit(
-                        json.dumps(
-                            _entry(snapshot), ensure_ascii=False, separators=(",", ":")
-                        ).encode("utf-8", errors="backslashreplace")
-                    )
+                    emit(encoded_session_json(_entry(snapshot)))
 
             emit(
                 f'{{"format":"fireblade-session","version":1,"active":{active},"documents":['.encode()
@@ -112,11 +154,23 @@ def write_session(path, snapshots, active, closed=()):
             temporary.unlink(missing_ok=True)
 
 
+def read_session_payload(path, *, max_bytes=None):
+    limit = MAX_SESSION_BYTES if max_bytes is None else max_bytes
+    with Path(path).open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if size > limit:
+            raise ValueError("Session metadata exceeds its memory budget")
+        raw = stream.read(size + 1)
+    if len(raw) > limit:
+        raise ValueError("Session metadata exceeds its memory budget")
+    if len(raw) != size:
+        raise ValueError("The session metadata changed while reading it")
+    return json.loads(raw)
+
+
 def read_session(path, with_closed=False):
     path = Path(path)
-    if path.stat().st_size > MAX_SESSION_BYTES:
-        raise ValueError("Session metadata exceeds its memory budget")
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = read_session_payload(path)
     return snapshots_from_payload(path, payload, with_closed=with_closed, copy_values=False)
 
 

@@ -36,6 +36,7 @@ from fireblade.core.import_index import update as update_index
 from fireblade.core.import_index import usable as usable_index_receipt
 from fireblade.core.import_journal import ImportJournal
 from fireblade.core.models import View
+from fireblade.core.sessions import collection_session_payload
 from fireblade.core.settings import (
     Settings,
     auto_threads,
@@ -1441,15 +1442,7 @@ class Collection:
         self.report["summary"] = self.summary()
         session = self.output / "collection.fireblade-session"
         if self.report["documents"]:
-            atomic_json(
-                session,
-                dict(
-                    format="fireblade-session",
-                    version=1,
-                    active=0,
-                    documents=self.report["documents"],
-                ),
-            )
+            atomic_json(session, collection_session_payload(self.report["documents"]))
         else:
             session.unlink(missing_ok=True)
         # Reopen uses the report as the commit marker for the session.
@@ -1559,6 +1552,8 @@ class Collection:
     def _import_once(
         self, csv, kind, view, register, budget, evidence=None, *, source_fingerprint=None
     ):
+        from fireblade.core.small_grid_cache import capture_rows, store_rows
+
         target = self.output / "analyses" / (uuid.uuid4().hex + ".timeline")
         case = Case(target, settings=budget)
         with self._case_lock:
@@ -1606,6 +1601,7 @@ class Collection:
                 verification=verdict,
             )
             self.prepare_analysis(case, document)
+            layout_rows = capture_rows(case, document)
             if register:
                 self.report["documents"].append(document)
                 return str(target)
@@ -1621,6 +1617,7 @@ class Collection:
             if failed:
                 target.unlink(missing_ok=True)
             else:
+                store_rows(self, document, layout_rows)
                 self.analysis_committed(document)
 
     def interrupt(self):
@@ -1954,6 +1951,11 @@ class Collection:
             entry["sha256"] = digest
             if companions:
                 entry["companions"] = companions
+
+            def progress(done, total):
+                count = f"{done}/{total}" if total is not None else str(done)
+                self.progress(f"Extracting archive: {count} entries processed · {label}")
+
             files, problems = archives.extract(
                 source,
                 where,
@@ -1962,6 +1964,7 @@ class Collection:
                 label=label,
                 request_password=self.request_archive_password,
                 member_times=member_times,
+                progress=progress,
             )
             return files, problems, member_times
         finally:

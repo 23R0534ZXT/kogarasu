@@ -54,7 +54,12 @@ from fireblade.core.models import OPERATORS as CORE_OPERATORS
 from fireblade.core.models import AnalysisSnapshot, Filter, SortKey, View
 from fireblade.core.sessions import (
     MAX_SESSION_BYTES,
+    collection_session_bytes,
+    collection_session_payload,
+    compact_view,
+    encoded_session_json,
     read_session,
+    read_session_payload,
     resolve_analysis_path,
     snapshots_from_payload,
 )
@@ -723,7 +728,7 @@ class Library:
         folder = Path(session).parent
         if Path(session).stat().st_size > MAX_SESSION_BYTES:
             raise ServiceError("The session file is too large.")
-        payload = json.loads(Path(session).read_text(encoding="utf-8"))
+        payload = read_session_payload(session, max_bytes=MAX_SESSION_BYTES)
         if payload.get("format") != "fireblade-session" or payload.get("version") != 1:
             raise ServiceError("Unknown Kogarasu session format.")
         documents = payload.get("closed" if closed else "documents") or []
@@ -1977,7 +1982,7 @@ class Library:
         # Case revisions name immutable sessions. Retain the grid fields only.
         if session.stat().st_size > MAX_SESSION_BYTES:
             raise ServiceError("The session file is too large.")
-        payload = json.loads(session.read_bytes())
+        payload = read_session_payload(session, max_bytes=MAX_SESSION_BYTES)
         if payload.get("format") != "fireblade-session" or payload.get("version") != 1:
             raise ServiceError("Unknown Kogarasu session format.")
         documents = payload.get("documents") or []
@@ -4163,7 +4168,7 @@ class Library:
             raise ServiceError("This case has no session to save.")
         if path.stat().st_size > MAX_SESSION_BYTES:
             raise ServiceError("The session file is too large.")
-        session = json.loads(path.read_bytes())
+        session = read_session_payload(path, max_bytes=MAX_SESSION_BYTES)
         documents = session["documents"]
         if current:
             index = current.get("analysis")
@@ -4190,7 +4195,10 @@ class Library:
                 view[field] = exported[field]
             documents[index]["web_display"] = self._display_fields(current.get("display") or {})
             session["active"] = index
-        content = json.dumps(session, ensure_ascii=False).encode("utf-8", errors="backslashreplace")
+        for doc in [*documents, *(session.get("closed") or [])]:
+            if isinstance(doc.get("view"), dict):
+                doc["view"] = compact_view(doc["view"])
+        content = encoded_session_json(session)
         if len(content) > MAX_SESSION_BYTES:
             raise ServiceError("The session file is too large.")
         return {
@@ -6255,23 +6263,7 @@ class Library:
 
     @staticmethod
     def _session_metadata_bytes(documents):
-        # write_session uses compact UTF-8 JSON. Retaining verification fields
-        # from the receipt here is conservative; include the full session envelope.
-        def size(value):
-            return len(
-                json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(
-                    "utf-8", errors="backslashreplace"
-                )
-            )
-
-        envelope = dict(
-            format="fireblade-session",
-            version=1,
-            active=max(0, len(documents) - 1),
-            documents=[],
-            closed=[],
-        )
-        return size(envelope) + sum(map(size, documents)) + max(0, len(documents) - 1)
+        return collection_session_bytes(documents)
 
     def _fit_session_limit(self, output: Path, pack, progress=None, *, report=None) -> str:
         """Only oversized metadata triggers automatic grouping; analysis counts are unrestricted."""
@@ -6727,7 +6719,7 @@ class Library:
             if on_progress:
                 on_progress("publishing", rows=rows, total=rows)
             write_session(session, [snapshot], 0)
-            document = json.loads(session.read_text(encoding="utf-8"))["documents"][0]
+            document = read_session_payload(session, max_bytes=MAX_SESSION_BYTES)["documents"][0]
             document["verification"] = {"status": "ok", "rows": rows, "expected": info["rows"]}
             receipt = {
                 "format": "fireblade-collection",
@@ -7172,10 +7164,10 @@ class Library:
         if not documents:
             session.unlink(missing_ok=True)
             return report
-        payload = Library._collection_session_payload(report)
+        payload = collection_session_payload(documents)
         current = None
         with suppress(OSError, ValueError):
-            current = json.loads(session.read_text(encoding="utf-8"))
+            current = read_session_payload(session, max_bytes=MAX_SESSION_BYTES)
         if current != payload:
             atomic_json(session, payload)
         return report
@@ -8188,6 +8180,8 @@ class Library:
             with self._lock:
                 job["collection"] = collection
                 collection.request_archive_password = password_prompt.passwords
+                if resume_output is None:
+                    self._enable_import_preview(job, collection)
 
         def before_publish():
             with self._lock:
@@ -8272,6 +8266,7 @@ class Library:
                     job["finished_monotonic"] = clock.monotonic()
                     job["collection"] = None
                     job["cancel"] = None
+                    job.pop("preview", None)
                     job.pop("archive_prompt", None)
 
         self._launch_worker(job, work, f"import-{job_id[:8]}")
@@ -8518,6 +8513,59 @@ class Library:
             )
         )
 
+    def _enable_import_preview(self, job, collection):
+        """Take one bounded sample in source order, after the reader verifies and closes it."""
+        def capture(documents):
+            for document in documents:
+                verification = document.get("verification") or {}
+                if verification.get("status") != "ok" or not verification.get("rows"):
+                    continue
+                # This callback runs on the ordered collection coordinator. Release the
+                # connection before returning so publication, cancellation and edits never
+                # have to wait for a browser or compete with a different DuckDB open mode.
+                collection.ready = lambda _documents: None
+                if job["cancel"].is_set():
+                    return
+                try:
+                    with closing(Case(document["path"], read_only=True, threads=1)) as case:
+                        names = case.headers[:12]
+                        fields = []
+                        for index in range(len(names)):
+                            column = case.column(index)
+                            fields.append(
+                                f"CASE WHEN length({column}) > 512 THEN left({column}, 511) || '…'"
+                                f" ELSE {column} END"
+                            )
+                        rows = case.db.execute(
+                            f"SELECT {','.join(fields)} FROM events WHERE __row_id BETWEEN 1 AND 20"
+                            " ORDER BY __row_id"
+                        ).fetchall()
+                        source = document["source"]
+                        preview = dict(
+                            label=str(source.get("label") or self._label(source, document["path"]))[:512],
+                            columns=[name[:256] for name in names],
+                            rows=rows,
+                            total_columns=len(case.headers),
+                            total_rows=verification["rows"],
+                        )
+                except Exception as exc:  # noqa: BLE001 — an optional sample cannot fail the import
+                    with self._lock:
+                        job["preview_error"] = str(exc)[:300]
+                    return
+                with self._lock:
+                    if not job["cancel"].is_set():
+                        job["preview"] = preview
+                return
+
+        collection.ready = capture
+
+    def import_preview(self, job_id):
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job or job["status"] != "running" or job.get("preview") is None:
+                raise ServiceError("The verified import preview is unavailable.")
+            return job["preview"]
+
     def import_job(self, job_id: str) -> dict:
         with self._lock:
             self._prune_jobs_locked()
@@ -8561,6 +8609,8 @@ class Library:
                 snapshot = {"percent": 100.0, "phase": "done", "finished": True}
             return {
                 "job": job_id,
+                "preview_available": job["status"] == "running" and job.get("preview") is not None,
+                "preview_error": job.get("preview_error"),
                 "password_request": (
                     job["archive_prompt"].pending() if job.get("archive_prompt") else None
                 ),
