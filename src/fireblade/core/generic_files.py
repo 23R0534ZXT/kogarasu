@@ -71,7 +71,7 @@ SUBSYSTEMS = {
 }
 
 
-def classify(path, *, head=None):
+def classify(path, *, head=None, pe_header=None):
     """The kind of a file, from its first bytes and, failing that, its name."""
     path = Path(path)
     if head is None:
@@ -84,7 +84,7 @@ def classify(path, *, head=None):
         return "sqlite"
     if head.startswith(b"mozLz40\x00"):
         return "mozlz4"
-    if head[:2] == b"MZ" and pe_fields(path, head=head):
+    if head[:2] == b"MZ" and (pe_header if pe_header is not None else pe_fields(path, head=head)):
         return "pe"
     suffix = path.suffix.casefold()
     textish = suffix in (*textreader.TEXT_SUFFIXES, *textreader.HTML_SUFFIXES) or (
@@ -209,13 +209,13 @@ def _flatten(value, prefix=""):
         yield prefix, _cell(value)
 
 
-def pe_fields(path, *, head=None):
+def pe_fields(path, *, head=None, stream=None):
     """The few things a PE header says: enough to tell binaries apart without running anything."""
     try:
         with ExitStack() as files:
-            stream = None
             if head is None:
-                stream = files.enter_context(Path(path).open("rb"))
+                if stream is None:
+                    stream = files.enter_context(Path(path).open("rb"))
                 head = stream.read(4096)
             offset = struct.unpack_from("<I", head, 0x3C)[0]
             if offset > 1 << 20:
@@ -257,10 +257,16 @@ def inventory_row(path, *, check=lambda: None):
     stat = path.stat()
     digest = hashlib.sha256()
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
+        block = stream.read(1 << 20)
+        head = block[:4096]
+        while block:
             check()
             digest.update(block)
-    kind = classify(path)
+            block = stream.read(1 << 20)
+        # A PE signature may be beyond the prefix; reuse this verified byte
+        # stream instead of reopening the evidence for each header inspection.
+        fields = pe_fields(path, head=head, stream=stream) if head.startswith(b"MZ") else {}
+    kind = classify(path, head=head, pe_header=fields)
     row = {
         "Path": str(path),
         "Name": path.name,
@@ -270,8 +276,7 @@ def inventory_row(path, *, check=lambda: None):
         "SHA-256": digest.hexdigest(),
         "Type": {"pe": "PE executable or library", "binary": "binary"}.get(kind, kind),
     }
-    if kind == "pe":
-        row.update(pe_fields(path))
+    row.update(fields)
     if not stat.st_size:
         row["Note"] = "empty file"
     after = path.stat()
@@ -514,9 +519,9 @@ def _sqlite_connection(source, output, warnings):
         yield connection
 
 
-def _json_text(source, compressed, encoding=None):
+def _json_text(source, compressed, encoding=None, source_bytes=None):
     """Bound the in-memory JSON reader before asking LZ4 to allocate an output buffer."""
-    with source.open("rb") as stream:
+    with io.BytesIO(source_bytes) if source_bytes is not None else source.open("rb") as stream:
         if compressed:
             import lz4.block
 
@@ -625,7 +630,16 @@ def _write_jsonl(source, target, encoding, warnings):
             return _write_rows(target, list(columns) or ["Value"], rows(incoming, decoder, columns))
 
 
-def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None, encoding=None):
+def parse(
+    source,
+    output,
+    progress=lambda _: None,
+    kind=None,
+    *,
+    delimiter=None,
+    encoding=None,
+    source_bytes=None,
+):
     """Read one file as what it is. Returns {"outputs": [{"csv", "rows", "table"}], "warnings"}."""
     source, output = Path(source), Path(output)
     kind = kind or classify(source)
@@ -670,7 +684,7 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
                     warnings=warnings,
                     kind=kind,
                 )
-        text = _json_text(source, kind == "mozlz4", encoding)
+        text = _json_text(source, kind == "mozlz4", encoding, source_bytes)
         decoder = _json_decoder(warnings)
         try:
             documents = [decoder.decode(text)]
@@ -713,8 +727,11 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
             warnings.append(f"Text read in part: {count} lines within the {TEXT_BYTES}-byte limit.")
         outputs.append(dict(csv=str(target), rows=count, table=name))
     elif kind == "text":
-        with source.open("rb") as stream:
-            raw = stream.read(TEXT_BYTES + 1)
+        if source_bytes is not None:
+            raw = source_bytes
+        else:
+            with source.open("rb") as stream:
+                raw = stream.read(TEXT_BYTES + 1)
         if len(raw) > TEXT_BYTES:
             warnings.append(f"read the first {TEXT_BYTES} bytes of a larger file")
         text = _text(raw[:TEXT_BYTES], encoding, partial=len(raw) > TEXT_BYTES)

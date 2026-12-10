@@ -9,6 +9,36 @@ from fireblade.core.collection import Collection, ToolPack
 from fireblade.core.errors import OperationCancelled, cancellation_scope
 
 
+@pytest.mark.parametrize("pe_offset", [None, 96, 6000])
+def test_inventory_row_hash_and_pe_fields_share_the_same_open_file(
+    tmp_path, monkeypatch, pe_offset
+):
+    import hashlib
+
+    path = tmp_path / "unnamed.bin"
+    payload = bytearray(7000)
+    if pe_offset:
+        payload[:2] = b"MZ"
+        payload[0x3C:0x40] = pe_offset.to_bytes(4, "little")
+        payload[pe_offset : pe_offset + 8] = b"PE\0\0\x64\x86\x03\0"
+    path.write_bytes(payload)
+    original_open = Path.open
+    reads = []
+
+    def observe(file, *args, **kwargs):
+        if file == path:
+            reads.append(file)
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    row = generic_files.inventory_row(path)
+    assert row["SHA-256"] == hashlib.sha256(payload).hexdigest()
+    assert row["Type"] == ("PE executable or library" if pe_offset else "binary")
+    if pe_offset:
+        assert row["Sections"] == "3"
+    assert len(reads) == 1
+
+
 def test_inventory_shares_one_prefix_and_preserves_input_order(tmp_path, monkeypatch):
     source = tmp_path / "source"
     source.mkdir()

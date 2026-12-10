@@ -721,11 +721,13 @@ def _duplicate_key(entry):
     )
 
 
-def _companion_digests(source):
+def _companion_digests(source, *, header=None):
     """Snapshot both presence and contents of every adjacent SQLite/hive companion."""
     source = Path(source)
-    with source.open("rb") as stream:
-        magic = stream.read(32)
+    if header is None:
+        with source.open("rb") as stream:
+            header = stream.read(32)
+    magic = header
     if _type6_registry_log(magic):
         return None
     if magic.startswith(b"regf"):
@@ -1559,7 +1561,7 @@ class Collection:
         target = self.output / "analyses" / (uuid.uuid4().hex + ".timeline")
         small = (
             kind != "native"
-            and Path(csv).stat().st_size <= 32 * 1024
+            and Path(csv).stat().st_size <= (256 * 1024 if kind == "Files" else 32 * 1024)
             and supports_small_database(target.parent)
         )
         with ExitStack() as writer:
@@ -2316,8 +2318,6 @@ class Collection:
         if entry["status"] not in ("complete", "attention"):
             del self.report["documents"][start:]
             return
-        if self.on_verified_source and start < len(self.report["documents"]):
-            self.on_verified_source(self.report["documents"][start:])
         if self.report["organization"] == "files":
             self.ready(copy.deepcopy(self.report["documents"][start:]))
 
@@ -2415,7 +2415,7 @@ class Collection:
         started = time.monotonic()
         self.event("file.started", path=str(source))
         try:
-            return self._read_entry(source, entry)
+            documents = self._read_entry(source, entry)
         finally:
             self.event(
                 "file.done",
@@ -2425,6 +2425,12 @@ class Collection:
                 analyses=sum(len(run.get("outputs", [])) for run in entry.get("runs", [])),
                 seconds=round(time.monotonic() - started, 3),
             )
+        # A closed, source-verified grid can already be sampled privately while an
+        # earlier reader is running. Durable receipts and ready() stay in merge order.
+        preview = self.on_verified_source
+        if preview is not None and documents and entry.get("status") in ("complete", "attention"):
+            preview(documents)
+        return documents
 
     def _run_native_reader(self, tool, source, output, run, digest, companions):
         try:
@@ -2512,7 +2518,21 @@ class Collection:
             link_target = os.readlink(source) if is_link else None
             if is_link:
                 entry.update(kind="symlink", target=link_target)
-            tools = ["CatScale"] if is_link else identify(source)
+            # Tiny unowned files can be identified, hashed and decoded from the
+            # same acquisition. Always rehash the actual path before accepting it.
+            snapshot = None
+            if is_link:
+                tools = ["CatScale"]
+            elif self.read_everything and observed.st_size <= 128 * 1024:
+                with source.open("rb") as stream:
+                    head = stream.read(4096)
+                    tools = _identify_header(source, head[:32])
+                    if not tools:
+                        snapshot = head + stream.read(max(0, observed.st_size - len(head)) + 1)
+                        if len(snapshot) != observed.st_size:
+                            raise ValueError("Source modifiée pendant le traitement")
+            else:
+                tools = identify(source)
             if not tools and self.read_everything:
                 tools = ["Files"]
             entry["tools"] = tools
@@ -2526,6 +2546,8 @@ class Collection:
                 # CSV engine's strict-validation probe. Read these bytes once.
                 source_fingerprint = csv_chunks.inspect_source(source, self.delimiter, check_cancel)
                 digest = source_fingerprint.sha256
+            elif snapshot is not None:
+                digest = hashlib.sha256(snapshot).hexdigest()
             else:
                 digest = (
                     hashlib.sha256(os.fsencode(link_target)).hexdigest()
@@ -2550,8 +2572,11 @@ class Collection:
                     reason="Registry transaction log (type 6). No matching adjacent primary hive was found.",
                 )
                 return documents
+            header = snapshot[:32] if snapshot is not None else None
             companions = (
-                replay_companions if replay else None if is_link else _companion_digests(source)
+                replay_companions
+                if replay
+                else (None if is_link else _companion_digests(source, header=header))
             )
             if companions is not None:
                 if "companions" in entry and entry["companions"] != companions:
@@ -2567,10 +2592,14 @@ class Collection:
                     and not self.pack.available("SQLECmd")
                 ),
             }
+            generic_kind = None
             if entry["reader_settings"]["generic"]:
                 from fireblade.core.textreader import STRUCTURED_SUFFIXES
 
-                kind = generic_classify(source)
+                generic_kind = generic_classify(
+                    source, head=snapshot[:4096] if snapshot is not None else None
+                )
+                kind = generic_kind
                 if kind == "text" and source.suffix.casefold() in STRUCTURED_SUFFIXES:
                     kind = "structured-text"
                 elif kind == "json":
@@ -2590,7 +2619,7 @@ class Collection:
                 # A copy can itself have changed while waiting for another reader.
                 if (
                     os.readlink(source) != link_target if is_link else sha256(source) != digest
-                ) or (not is_link and _companion_digests(source) != companions):
+                ) or (not is_link and _companion_digests(source, header=header) != companions):
                     raise ValueError("Source or companion changed before duplicate verification")
                 return documents
             entry["runs"] = []
@@ -2624,7 +2653,7 @@ class Collection:
                         tool == "SQLECmd"
                         and self.read_everything
                         and not self.pack.available("SQLECmd")
-                        and generic_classify(source) == "sqlite"
+                        and generic_kind == "sqlite"
                     ):
                         from fireblade.core.generic_files import parse as parse_generic
 
@@ -2632,8 +2661,10 @@ class Collection:
                             source,
                             output,
                             self.progress,
+                            kind=generic_kind,
                             delimiter=self.delimiter,
                             encoding=self.encoding,
+                            source_bytes=snapshot,
                         )
                         import_kind = "Files"
                         reader_outputs = {item["csv"]: item for item in result["outputs"]}
@@ -2856,7 +2887,7 @@ class Collection:
                     raise
                 except Exception as exc:
                     run.update(status="error", error=str(exc))
-            if not is_link and _companion_digests(source) != companions:
+            if not is_link and _companion_digests(source, header=header) != companions:
                 raise ValueError(
                     "Journal de transaction modifié pendant le traitement, ou compagnon de source modifié"
                 )
