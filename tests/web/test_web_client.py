@@ -430,7 +430,7 @@ def test_the_header_follows_the_visible_columns():
     js = _read(APP)
     body = js[js.index("function renderGrid(") : js.index("function renderGroupChart()")]
     assert '$("cols").innerHTML' in body
-    assert "columnWindow(visibleColumns())" in body
+    assert "columnWindow()" in body
     assert "shown.map(({ index, width })" in body
     assert "shown.forEach(({ index })" in body
     # The header loop must not iterate every column any more.

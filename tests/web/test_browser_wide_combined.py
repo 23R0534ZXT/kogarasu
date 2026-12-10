@@ -52,6 +52,15 @@ def test_wide_rows_are_projected_without_losing_far_fields(wide_case):
         assert len(page["columns"]) == 3206
         assert len(page["projection"]) == 64
         assert all(len(row) == 64 for row in page["rows"])
+        cached = httpx.get(
+            endpoint, params={"column_schema": page["column_schema"], "column": 3205}
+        ).json()
+        assert "columns" not in cached
+        assert cached["column_schema"] == page["column_schema"]
+        assert cached["projection"] == [0, 3205]
+        assert cached["rows"][-1] == [4, "value-3-799"]
+        stale = httpx.get(endpoint, params={"column_schema": "obsolete"}).json()
+        assert stale["columns"] == page["columns"]
         large_window = httpx.get(endpoint, params=[("column", i) for i in range(300)]).json()
         assert large_window["projection"] == list(range(300))
         assert all(len(row) == 300 for row in large_window["rows"])
@@ -100,6 +109,21 @@ def test_wide_grid_scroll_search_details_and_switch_to_narrow(wide_case):
         page.wait_for_function("rowsRequest === null")
         assert page.locator("#head th[data-column]").count() < 30
         assert page.locator("#body td").count() < 160
+        page.evaluate("openGroupPicker()")
+        group_choices = page.locator("#group-levels [data-group-level]")
+        assert group_choices.count() <= 101
+        page.locator("#group-fields-search").fill("field3_799")
+        page.locator("#group-levels").get_by_role("checkbox", name="field3_799", exact=True).check()
+        page.locator("#group-fields-search").fill("field0_0")
+        expect(
+            page.locator("#group-levels").get_by_role("checkbox", name="field3_799", exact=True)
+        ).to_be_checked()
+        page.locator("#group-modal").get_by_role("button", name="Cancel").click()
+        page.evaluate("pinActiveColumn('left')")
+        assert 0 < page.locator("#pin-field option").count() <= 100
+        page.locator("#pin-fields-search").fill("field3_799")
+        assert page.locator("#pin-field option").all_text_contents() == ["field3_799"]
+        page.locator("#pin-field-modal").get_by_role("button", name="Cancel").click()
         page.evaluate("openColumnManager()")
         assert page.locator("#columns-list input[data-col]").count() == 100
         page.fill("#column-search", "field3_799")
@@ -264,6 +288,30 @@ def test_wide_headers_follow_a_continuous_scroll_without_a_blank_viewport(wide_c
           }).length;
         }""")
         assert visible > 0, "headers must render while scrolling, before the scroll stops"
+        # A Windows file-family schema exceeded Chromium's 33,554,432px CSS
+        # limit. Exercise the viewport math without constructing 145k DuckDB fields.
+        geometry = page.evaluate("""() => {
+          const names = state.columns, grid = document.getElementById('grid'), wrap = grid.parentElement;
+          const original = grid.style.width, start = wrap.scrollLeft;
+          try {
+            state.columns = Array(145364).fill('A sufficiently wide real-world Windows field name');
+            const viewport = document.getElementById('gridbody');
+            viewport.scrollLeft = 0;
+            const width = GRID_LEADING_WIDTH + columnWindow().reduce((n, item) => n + item.width, 0);
+            grid.style.width = width + 'px';
+            const last = state.columns.length - 1;
+            viewport.scrollLeft = viewport.scrollWidth;
+            const tail = columnWindow().filter(x => x.index !== undefined);
+            viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
+            const middle = columnWindow().filter(x => x.index !== undefined);
+            return {width, tail: tail.at(-1).index, last, middle: middle[0].index, mounted: tail.length};
+          } finally {
+            state.columns = names; grid.style.width = original; wrap.scrollLeft = start;
+          }
+        }""")
+        assert geometry["width"] < 33_554_432 and geometry["mounted"] < 50
+        assert geometry["tail"] == geometry["last"]
+        assert abs(geometry["middle"] - geometry["last"] / 2) < 30
 
 
 def test_wide_grid_fills_a_larger_desktop_after_resizing(wide_case):

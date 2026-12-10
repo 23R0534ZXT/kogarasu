@@ -290,15 +290,23 @@ function syncGridGoMode() {
   $("grid-go-label").textContent = byEvent ? "Exact value" : "Position";
   $("grid-go-value").inputMode = byEvent ? "text" : "numeric";
   $("grid-go-status").textContent = byEvent ? "" : `${gridPageTotal().toLocaleString()} results in this view`;
+  $("grid-go-submit").disabled = false;
+  const select = $("grid-go-column");
+  select.replaceChildren();
+  if (!byEvent) return;
+  const fields = Array.from({ length: state.columns.length - 1 }, (_, index) => index);
+  const preferred = fields.find(index =>
+    /^(eventrecordid|recordid|eventidentifier)$/i.test(state.columns[index + 1].replace(/[^a-z]/gi, "")));
+  pageColumnChoices("grid-go-fields", fields, index => state.columns[index + 1], shown => {
+    const options = shown.sort((a, b) => a - b).map(index => new Option(state.columns[index + 1], index));
+    select.replaceChildren(...options);
+    if (shown.includes(preferred)) select.value = String(preferred);
+    $("grid-go-submit").disabled = !shown.length;
+  }, preferred === undefined ? [] : [preferred]);
 }
 
 function openGridGo() {
   if (!state.openCase || !state.columns.length) return;
-  const select = $("grid-go-column");
-  select.replaceChildren(...state.columns.slice(1).map((name, index) => new Option(name, index)));
-  const preferred = state.columns.findIndex((name, index) => index > 0 &&
-    /^(eventrecordid|recordid|eventidentifier)$/i.test(name.replace(/[^a-z]/gi, "")));
-  if (preferred > 0) select.value = String(preferred - 1);
   $("grid-go-mode").value = "position";
   $("grid-go-value").value = "";
   syncGridGoMode();

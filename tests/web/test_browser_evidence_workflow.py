@@ -7,6 +7,29 @@ from _browser import browser_page
 from conftest import make_case
 
 
+def test_jump_dialog_can_select_an_identifier_among_145363_columns(server):
+    name = "Wide identifier chooser"
+    make_case(server, name, "Host\nLAB\n")
+    with browser_page(server[0], name) as page:
+        page.evaluate("""() => {
+            state.columns = ["Row", ...Array.from({length: 145362}, (_, i) => "column-" + i), "EventRecordID"];
+        }""")
+        page.click("#grid-tools")
+        page.click("#grid-go-to")
+        assert page.locator("#grid-go-modal").is_visible()
+        assert page.locator("#grid-go-column option").count() == 0
+        page.select_option("#grid-go-mode", "event")
+        assert page.locator("#grid-go-column").input_value() == "145362"
+        assert page.locator("#grid-go-column option").count() <= 201
+        search = page.get_by_role("searchbox", name="Find an identifier column")
+        search.fill("column-145361")
+        assert page.locator("#grid-go-column").input_value() == "145361"
+        search.fill("absent-test-column")
+        assert page.locator("#grid-go-submit").is_disabled()
+        page.select_option("#grid-go-mode", "position")
+        assert page.locator("#grid-go-submit").is_enabled()
+
+
 def test_jump_to_sorted_rows_and_open_a_copied_link_after_relayout(server):
     base = server[0]
     name = "Evidence navigation"

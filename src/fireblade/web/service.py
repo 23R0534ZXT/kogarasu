@@ -26,10 +26,10 @@ import threading
 import time as clock
 import uuid
 from collections import OrderedDict
-from contextlib import closing, contextmanager, nullcontext, suppress
+from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, time
-from functools import lru_cache, wraps
+from functools import lru_cache, partial, wraps
 from itertools import chain, islice
 from pathlib import Path
 
@@ -115,11 +115,13 @@ def json_value(value):
     return str(value)
 
 
-def _case_operation(method):
+def _case_operation(method=None, *, grid_read=False):
     """Keep a case's handle alive through grid rendering and lifecycle changes.
 
     Locks are per case, so a slow layout does not hold the service's job/status lock.
     """
+    if method is None:
+        return partial(_case_operation, grid_read=grid_read)
 
     @wraps(method)
     def guarded(self, *args, **kwargs):
@@ -135,7 +137,7 @@ def _case_operation(method):
             ):
                 raise ServiceError("The service is shutting down.")
             gate = self._case_operations.setdefault(identifier, threading.RLock())
-        with gate:
+        with self._published_grid_read(identifier, gate) if grid_read else gate:
             if self._closed:
                 raise ServiceError("The service is closed.")
             self._local.operation_depth = depth + 1
@@ -214,6 +216,7 @@ class Library:
         self._idle = threading.Condition(self._lock)
         self._jobs: dict[str, dict] = {}
         self._case_operations: dict[str, threading.RLock] = {}
+        self._layout_readers: dict[str, threading.Lock] = {}
         self._activities: dict[str, int] = {}
         self._closing = False
         self._closed = False
@@ -2015,7 +2018,47 @@ class Library:
             return {}
         return {**fields, "display_timezone": case_data.get("display_timezone", "UTC")}
 
-    @_case_operation
+    @contextmanager
+    def _layout_copy(self, identifier):
+        # organize reads the originals and writes only new, unpublished files.
+        # Stop admitting readers and drain the last one before restoring notes
+        # or changing which analysis an index refers to.
+        reader = threading.Lock()
+        with self._lock:
+            self._layout_readers[identifier] = reader
+        try:
+            yield
+        finally:
+            with self._lock:
+                del self._layout_readers[identifier]
+            with reader:
+                pass
+
+    @contextmanager
+    def _published_grid_read(self, identifier, gate):
+        # A request can arrive before the writer has finished checkpointing.
+        # Give it access when copying begins, even if it is already waiting.
+        while not gate.acquire(timeout=0.1):
+            with self._lock:
+                reader = self._layout_readers.get(identifier)
+            if reader is not None:
+                with reader:
+                    with self._lock:
+                        if self._layout_readers.get(identifier) is not reader:
+                            continue
+                    with ExitStack() as handles:
+                        self._local.layout_handles = handles
+                        try:
+                            yield
+                        finally:
+                            del self._local.layout_handles
+                    return
+        try:
+            yield
+        finally:
+            gate.release()
+
+    @_case_operation(grid_read=True)
     def display(self, identifier: str, index: int) -> dict:
         """Widths, hidden and pinned columns, kept in the analysis like a view."""
         case = self._case_for(identifier, index)
@@ -6378,13 +6421,14 @@ class Library:
                 changed += int(recovered)
                 update("Collection already laid out", 1)
                 continue
-            annotations = capture(
-                collection,
-                progress=lambda done, total: update(
-                    f"Checking annotations · {done}/{total} grids",
-                    0.04 + 0.16 * done / max(1, total),
-                ),
-            )
+            with self._layout_copy(identifier):
+                annotations = capture(
+                    collection,
+                    progress=lambda done, total: update(
+                        f"Checking annotations · {done}/{total} grids",
+                        0.04 + 0.16 * done / max(1, total),
+                    ),
+                )
             if job_cancelled():
                 raise OperationCancelled()
             update("Annotations captured", 0.20)
@@ -6410,7 +6454,8 @@ class Library:
 
                 collection.emit_text = layout_update
                 try:
-                    organize(collection, keep_originals_on_memory_limit=False)
+                    with self._layout_copy(identifier):
+                        organize(collection, keep_originals_on_memory_limit=False)
                 except duckdb.OutOfMemoryException as exc:
                     raise ServiceError(
                         "There was not enough memory to build the requested grid. "
@@ -9144,9 +9189,10 @@ class Library:
             raise ServiceError("This analysis does not exist in the case.")
         key = (identifier, index)
         with self._lock:
-            existing = self._open.get(key)
             if entry is None:
                 entry = self._grid_entry(identifier, fields)
+            handles = getattr(self._local, "layout_handles", None)
+            existing = self._open.get(key) if handles is None else None
             if not entry["found"]:
                 if existing is not None:
                     self._open.pop(key).close()
@@ -9157,6 +9203,9 @@ class Library:
                 )
             path = Path(entry["path"])
             previous = path.stat()
+            if handles is not None:
+                case = self._open_grid(identifier, entry, path, previous, read_only=True)
+                return handles.enter_context(closing(case))
             if existing is not None:
                 if (
                     existing.review_recorded_path == source["recorded_path"]
@@ -9202,23 +9251,26 @@ class Library:
             # Writable: the analyst books rows and writes notes from the grid, and
             # DuckDB refuses two connections with different configurations on the
             # same file, so one handle serves reads and writes.
-            case = Case(path, settings=self._settings(), read_only=False)
+            case = self._open_grid(identifier, entry, path, previous, read_only=False)
+            self._open[key] = case
+            return case
+
+    def _open_grid(self, identifier, entry, path, previous, *, read_only):
+        case = Case(path, settings=self._settings(), read_only=read_only)
+        try:
             if not os.path.samestat(previous, path.stat()):
-                case.close()
                 raise ServiceError(
                     "The source file changed while opening the grid. Refresh the case."
                 )
-            try:
-                self._verify_source_fingerprint(case, source.get("source_info") or {})
-            except ServiceError:
-                case.close()
-                raise
+            self._verify_source_fingerprint(case, entry.get("source_info") or {})
             case.review_source_identity = (previous.st_dev, previous.st_ino)
             case.review_folder = self.library.folder(identifier)
             case.review_recorded_path = entry["recorded_path"]
             case.review_timestamps = (entry.get("view") or {}).get("timestamp_columns") or []
-            self._open[key] = case
             return case
+        except BaseException:
+            case.close()
+            raise
 
     def close(self):
         """Stop owned background work before closing handles or deleting scratch files."""
@@ -9692,7 +9744,7 @@ class Library:
             view.group_summary = max(0, min(int(order_summary), max(0, len(cleaned_summaries) - 1)))
         return view
 
-    @_case_operation
+    @_case_operation(grid_read=True)
     def rows(
         self,
         identifier: str,
@@ -9728,6 +9780,7 @@ class Library:
         branches: list[list[str | None]] | None = None,
         include_display: bool = False,
         recorded_path: str | None = None,
+        column_schema: str | None = None,
     ) -> dict:
         session = self._grid_session(identifier, index)
         if recorded_path is not None and session.get("recorded_path") != recorded_path:
@@ -9766,7 +9819,7 @@ class Library:
         outline = None
         outline_total = None
         located_row = None
-        labels = META_COLUMNS + column_labels(case)
+        labels, schema_id = _grid_columns(case)
         projection = None
         projected = False
         paint_rules = None
@@ -9961,7 +10014,8 @@ class Library:
         if recmd and grid_review.organized(case):
             recmd["file"] = 1  # the collection's source-file column
         return {
-            "columns": labels,
+            **({"columns": labels} if schema_id is None or column_schema != schema_id else {}),
+            **({"column_schema": schema_id} if schema_id is not None else {}),
             "recmd_columns": recmd,
             "rows": rows,
             "projection": projection,
@@ -10438,6 +10492,25 @@ def _raw_condition(case, node):
         if isinstance(node.get("children"), list):
             node["children"] = [_raw_condition(case, child) for child in node["children"]]
     return node
+
+
+def _grid_columns(case):
+    """Keep the names of a wide schema on the client across pages and projections."""
+    if len(case.headers) <= 127:
+        return META_COLUMNS + column_labels(case), None
+    names = tuple(case.headers)
+    translated = _written_by_fireblade(case.info)
+    previous = getattr(case, "_grid_column_schema", None)
+    if previous is None or previous[:2] != (names, translated):
+        labels = META_COLUMNS + column_labels(case)
+        encoded = json.dumps(labels, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        previous = case._grid_column_schema = (
+            names,
+            translated,
+            labels,
+            hashlib.sha256(encoded).hexdigest(),
+        )
+    return previous[2], previous[3]
 
 
 def column_labels(case) -> list[str]:

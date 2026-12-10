@@ -2326,6 +2326,7 @@ def create_app(
         event_value: str = "",
         include_display: bool = False,
         recorded_path: str | None = None,
+        column_schema: str | None = None,
     ):
         # sortkey=3:desc — several keys, applied in the order they are sent.
         sorts = _sort_keys(sortkey)
@@ -2374,6 +2375,7 @@ def create_app(
             event_value=event_value,
             include_display=include_display,
             recorded_path=recorded_path,
+            column_schema=column_schema,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/export")

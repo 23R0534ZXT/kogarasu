@@ -1242,7 +1242,15 @@
 <div class="modal" id="pin-field-modal">
   <div class="dialog">
     <h3 id="pin-field-title">Pin a column</h3>
-    <div class="body"><label>Column <select id="pin-field"></select></label></div>
+    <div class="body">
+      <div id="pin-fields-tools" class="row" hidden>
+        <input id="pin-fields-search" type="search" aria-label="Find a column to pin" placeholder="Find a column">
+        <button id="pin-fields-prev" type="button" class="btn">Previous</button>
+        <span id="pin-fields-range"></span>
+        <button id="pin-fields-next" type="button" class="btn">Next</button>
+      </div>
+      <label>Column <select id="pin-field"></select></label>
+    </div>
     <div class="foot"><button class="btn" data-act="settings-close">Cancel</button><button class="btn" id="pin-field-apply">Pin</button></div>
   </div>
 </div>
@@ -1460,7 +1468,16 @@
       <div class="row"><label for="grid-go-mode">Find by</label>
         <select id="grid-go-mode"><option value="position">Position in this view</option><option value="event">Exact event identifier</option></select>
       </div>
-      <div class="row" id="grid-go-column-row" hidden><label for="grid-go-column">Identifier column</label><select id="grid-go-column"></select></div>
+      <div id="grid-go-column-row" hidden>
+        <div class="row" id="grid-go-fields-tools" hidden>
+          <label for="grid-go-fields-search">Find an identifier column</label>
+          <input id="grid-go-fields-search" type="search" autocomplete="off">
+          <button type="button" class="btn" id="grid-go-fields-prev" aria-label="Previous identifier columns">Previous</button>
+          <span id="grid-go-fields-range" role="status"></span>
+          <button type="button" class="btn" id="grid-go-fields-next" aria-label="Next identifier columns">Next</button>
+        </div>
+        <div class="row"><label for="grid-go-column">Identifier column</label><select id="grid-go-column"></select></div>
+      </div>
       <div class="row"><label for="grid-go-value" id="grid-go-label">Position</label>
         <input id="grid-go-value" required autocomplete="off" inputmode="numeric">
       </div>
@@ -3032,6 +3049,12 @@
     <h3>Group the results</h3>
     <div class="body">
       <div class="note">Tick the columns to group. Drag to reorder the levels from top to bottom, or use the arrow buttons.</div>
+      <div id="group-fields-tools" class="row" hidden>
+        <input id="group-fields-search" type="search" aria-label="Find a grouping column" placeholder="Find a column">
+        <button id="group-fields-prev" type="button" class="btn">Previous</button>
+        <span id="group-fields-range"></span>
+        <button id="group-fields-next" type="button" class="btn">Next</button>
+      </div>
       <div class="columns-list" id="group-levels"></div>
       <div class="row">
         <label for="group-interval">Date interval</label>

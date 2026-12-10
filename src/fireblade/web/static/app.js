@@ -171,6 +171,7 @@ async function startDiskAnalysis() {
     const outcome = await followImportJob(started.job, operation);
     finishOperation(operation);
     if (state.openCase?.id !== caseId || revision !== caseOpenRevision || !operation.foreground) {
+      await refreshBackgroundImport(caseId);
       rememberMessage(`${operation.caseName}: disk analysis ${outcome.status}`, outcome.status !== "complete");
       return;
     }
@@ -1062,7 +1063,8 @@ function progressPaint(payload) {
   const bar = $("import-progress-bar");
   const message = payload.message || payload.status || "";
   $("import-progress-message").textContent = message;
-  const percent = typeof progress.percent === "number" ? progress.percent : null;
+  const discovering = progress.phase === "inventory" && !progress.total;
+  const percent = !discovering && typeof progress.percent === "number" ? progress.percent : null;
   if (percent === null) bar.parentElement.removeAttribute("aria-valuenow");
   else bar.parentElement.setAttribute("aria-valuenow", String(percent));
   const count = progress.total ? `${progress.done}/${progress.total} ${progress.unit || ""}`.trim() : "";
@@ -1070,7 +1072,7 @@ function progressPaint(payload) {
     bar.classList.add("indeterminate");
     bar.style.width = "35%";
     $("import-progress-info").textContent =
-      [count,
+      [discovering ? "Inventory" : count,
        progress.rows ? `${progress.rows} row(s)` : "",
        progress.elapsed ? `${Math.round(progress.elapsed)} s` : ""].filter(Boolean).join(" · ")
       || "Working…";
@@ -2455,6 +2457,7 @@ function renderCaseSelection() {
 }
 
 let caseOpenRevision = 0;
+let importCatalogueRequest = 0;
 
 function renderEmptyCaseGrid() {
   if ([...activeOperations.values()].some(op => op.kind === "import" && op.caseId === state.openCase?.id)) {
@@ -2474,30 +2477,62 @@ function updateCaseSummary(detail) {
   });
 }
 
+function initialCaseAnalysis(detail) {
+  const first = detail.analyses[0];
+  // Supporting-file unions may precede the artifact grids in the saved session.
+  return mergedSupportingGrid(first)
+    ? detail.analyses.find(item => !["Supporting files", "Files inventory"].includes(item.family)) || first
+    : first;
+}
+
 async function refreshBackgroundImport(identifier) {
   const previous = state.openCase, revision = caseOpenRevision;
   if (previous?.id !== identifier) return false;
+  const request = ++importCatalogueRequest;
+  const isCurrent = () => revision === caseOpenRevision && request === importCatalogueRequest && previous === state.openCase;
   try {
     const detail = await api(`/api/cases/${identifier}`);
-    if (revision !== caseOpenRevision || previous !== state.openCase) return false;
+    if (!isCurrent()) return false;
     const selected = currentAnalysis();
-    if (selected && detail.analyses.some(item => item.index === selected.index && item.recorded_path === selected.recorded_path)) {
-      // An appended source does not invalidate the current grid's filters, selection or viewport.
-      Object.assign(previous, detail, {closed: previous.closed});
-      updateCaseSummary(detail);
-      renderTree();
-      renderCases();
-      if ($("tab-imports").classList.contains("active")) await loadImports();
-      return true;
+    const kept = selected && detail.analyses.find(item => item.recorded_path === selected.recorded_path);
+    Object.assign(previous, detail, {closed: previous.closed});
+    updateCaseSummary(detail);
+    // Keep an existing grid's filters, selection and viewport. A new grid
+    // can load beneath the current tab without navigating away from it.
+    const loadGrid = !kept || kept.index !== state.analysis;
+    if (loadGrid) {
+      const next = kept || detail.analyses.find(item => item.active && item.session_view) || initialCaseAnalysis(detail);
+      state.analysis = next?.index ?? 0;
+      resetAnalysisQuery();
+      if (next?.session_view) applyViewFields(next.session_view);
     }
-    return await openCase(identifier, selected?.recorded_path, false, undefined, true, detail);
+    syncCaseLayout(detail);
+    renderTree();
+    renderCases();
+    if ($("tab-imports").classList.contains("active")) loadImports();
+    if (!detail.analyses.length) renderEmptyCaseGrid();
+    else if (loadGrid) return await loadRows(true);
+    return true;
   } catch (error) {
+    if (!isCurrent()) return false;
+    if (!previous.analyses.length) clearGrid("Unable to refresh the imported analyses. Reopen the case to retry.");
     rememberMessage(`${operationLabel(identifier)}: ${error.message}`, true);
     return false;
   }
 }
 
-async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false, publishedDetail = null) {
+function syncCaseLayout(detail) {
+  const layout = $("import-layout");
+  if (detail.layout && [...layout.options].some(option => option.value === detail.layout)) {
+    layout.value = detail.layout;
+  } else if (detail.layout === "mixed" || (!detail.layout && detail.analyses.some(item => item.collection?.layout))) {
+    layout.value = "";
+  } else if (!layout.value) {
+    layout.value = "files";
+  }
+}
+
+async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false) {
   const revision = ++caseOpenRevision;
   try {
     const kept = state.cases.find((item) => item.id === identifier);
@@ -2507,7 +2542,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       say("This case is kept in an archive: press Restore… to bring it back", true);
       return;
     }
-    const detail = publishedDetail || await api(`/api/cases/${identifier}`);
+    const detail = await api(`/api/cases/${identifier}`);
     if (revision !== caseOpenRevision) return false;
     const changedCase = state.openCase?.id !== detail.id;
     const workspaceTab = preserveTab && !changedCase
@@ -2565,27 +2600,13 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       // A layout rebuild can assign different grid indices to the same case.
       resetScenario();
     }
-    const first = detail.analyses[0];
-    // A compact supporting-files union can precede forensic families in the
-    // session's natural ordering. Prefer an actual artifact on a fresh open
-    // without overriding the analyst's saved or explicit source selection.
-    const initial = mergedSupportingGrid(first)
-      ? detail.analyses.find(item => !["Supporting files", "Files inventory"].includes(item.family)) || first
-      : first;
     const analysis = detail.analyses.find(item => item.index === analysisIndex || item.recorded_path === analysisIndex)
       || (changedCase && lastInvestigationAnalysis(detail))
-      || detail.analyses.find(item => item.active && item.session_view) || initial;
+      || detail.analyses.find(item => item.active && item.session_view) || initialCaseAnalysis(detail);
     state.analysis = analysis?.index ?? 0;
     resetAnalysisQuery();
     if (analysis?.session_view) applyViewFields(analysis.session_view);
-    const layout = $("import-layout");
-    if (detail.layout && [...layout.options].some((option) => option.value === detail.layout)) {
-      layout.value = detail.layout;
-    } else if (detail.layout === "mixed" || (!detail.layout && detail.analyses.some(item => item.collection?.layout))) {
-      layout.value = "";
-    } else if (!layout.value) {
-      layout.value = "files";
-    }
+    syncCaseLayout(detail);
     $("casecombo-label").textContent = detail.name || "Case";
     $("resume-investigation").hidden = false;
     showTab(timelineVisible ? "timeline" : workspaceTab || "analyses");
@@ -9352,7 +9373,8 @@ function readGridPage(signal, locate, offset = state.offset, includeDisplay = fa
   if (recordedPath) params.set("recorded_path", recordedPath);
   if (includeDisplay) params.set("include_display", "true");
   if (state.columns.length > GRID_COLUMN_WINDOW_THRESHOLD && state.columnContext === gridSourceKey()) {
-    for (const item of columnWindow(visibleColumns())) {
+    if (state.payload?.column_schema) params.set("column_schema", state.payload.column_schema);
+    for (const item of columnWindow()) {
       if (item.index !== undefined) params.append("column", String(item.index));
     }
   }
@@ -9376,7 +9398,7 @@ function refreshGridProjection() {
   const projection = state.payload?.projection;
   if (!projection || state.grouped || state.columnContext !== gridSourceKey()) return;
   const loaded = new Set(projection);
-  const missing = columnWindow(visibleColumns()).some(item => item.index !== undefined && !loaded.has(item.index));
+  const missing = columnWindow().some(item => item.index !== undefined && !loaded.has(item.index));
   if (!missing) return;
   // Never start a nested request from renderGrid while loadRows is applying a
   // page or saved layout. It would abort the very request painting that grid.
@@ -9440,8 +9462,14 @@ async function loadRows(reset, preserveSelection = false, viewport = null, locat
       state.selected = state.anchor = null;
       showDetails(null);
     }
+    if (!Array.isArray(payload.columns)) {
+      if (state.columnContext !== source || !payload.column_schema || payload.column_schema !== state.payload?.column_schema)
+        throw new Error("The displayed columns changed. Reload the analysis.");
+      payload.columns = state.columns;
+    }
     const rows = payload.projection ? payload.rows.map((values) => {
-      const row = new Array(payload.columns.length);
+      // A projected page contains only mounted cells, even on a 145k-column grid.
+      const row = [];
       payload.projection.forEach((column, position) => { row[column] = values[position]; });
       return row;
     }) : payload.rows;
@@ -9600,6 +9628,7 @@ function ruleCss(rule) {
 const GRID_MARK_WIDTH = 30;
 const GRID_NOTE_WIDTH = 112;
 const GRID_LEADING_WIDTH = GRID_MARK_WIDTH + GRID_NOTE_WIDTH;
+const MAX_SCROLL_WIDTH = 8_000_000;
 
 function pinSide(column) {
   return state.pinned.has(column) ? "left" : state.pinnedRight.has(column) ? "right" : "";
@@ -9614,22 +9643,61 @@ function visibleColumns() {
 
 /* Keep the real column order and scroll width, but create cells only around the
    viewport. Sparse response arrays distinguish an unloaded value from SQL NULL. */
-function columnWindow(columns) {
-  if (state.columns.length <= GRID_COLUMN_WINDOW_THRESHOLD) return columns;
-  const wrap = $("gridbody");
-  const low = Math.max(0, wrap.scrollLeft - 400);
-  const high = wrap.scrollLeft + wrap.clientWidth + 400;
-  let left = GRID_LEADING_WIDTH;
-  const result = [];
-  for (const item of columns) {
-    const width = state.widths[item.index] || defaultWidth(item.name, item.index);
-    const shown = (left + width >= low && left <= high)
-      || state.pinned.has(item.index - 1) || state.pinnedRight.has(item.index - 1);
-    if (shown) result.push({ ...item, width });
-    else if (result.length && result[result.length - 1].index === undefined) result[result.length - 1].width += width;
-    else result.push({ width });
-    left += width;
+let columnGeometry;
+function gridColumnGeometry() {
+  const settings = JSON.stringify([state.colOrder, state.widths, [...state.hidden], [...state.hiddenEmpty],
+    [...state.pinned], [...state.pinnedRight]]);
+  if (columnGeometry?.names === state.columns && columnGeometry.settings === settings) return columnGeometry;
+  const columns = visibleColumns();
+  const edges = new Float64Array(columns.length + 1);
+  edges[0] = GRID_LEADING_WIDTH;
+  let leftPins = 0, rightPins = 0;
+  columns.forEach(({ name, index }, i) => {
+    edges[i + 1] = edges[i] + (state.widths[index] || defaultWidth(name, index));
+    if (state.pinned.has(index - 1)) leftPins++;
+    else if (state.pinnedRight.has(index - 1)) rightPins++;
+  });
+  columnGeometry = { names: state.columns, settings, columns, edges, leftPins, rightPins };
+  return columnGeometry;
+}
+
+function columnWindow() {
+  if (state.columns.length <= GRID_COLUMN_WINDOW_THRESHOLD) {
+    columnGeometry = null;
+    return visibleColumns();
   }
+  const { columns, edges, leftPins, rightPins } = gridColumnGeometry();
+  const wrap = $("gridbody");
+  const count = columns.length, width = edges[count], viewport = wrap.clientWidth;
+  // Browsers cap element widths. Compress only the unmounted gaps, preserving
+  // the real widths of pinned fields and every cell in the viewport.
+  const displayWidth = Math.min(width, MAX_SCROLL_WIDTH);
+  const scroll = Math.max(0, Math.min(wrap.scrollLeft, displayWidth - viewport));
+  const logical = displayWidth === width ? scroll : scroll * (width - viewport) / Math.max(1, displayWidth - viewport);
+  function firstEdgeBeyond(x) {
+    let low = 0, high = count;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (edges[mid] <= x) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+  const start = Math.max(leftPins, Math.min(count - rightPins, firstEdgeBeyond(logical - 400) - 1));
+  const end = Math.max(start, Math.min(count - rightPins, firstEdgeBeyond(logical + viewport + 400)));
+  const before = edges[start] - edges[leftPins], after = edges[count - rightPins] - edges[end];
+  const reduction = Math.min(before + after, width - displayWidth);
+  const reduceBefore = Math.max(0, Math.min(before, Math.max(reduction - after, logical - scroll)));
+  const result = [];
+  function addFields(first, last) {
+    for (let i = first; i < last; i++) result.push({ ...columns[i], width: edges[i + 1] - edges[i] });
+  }
+  addFields(0, leftPins);
+  if (before > reduceBefore) result.push({ width: before - reduceBefore });
+  addFields(start, end);
+  const reduceAfter = reduction - reduceBefore;
+  if (after > reduceAfter) result.push({ width: after - reduceAfter });
+  addFields(count - rightPins, count);
   return result;
 }
 
@@ -9903,6 +9971,22 @@ function scheduleColumnTip(event) {
   }, 650);
 }
 
+const fieldRolesBySchema = new WeakMap();
+function gridFieldRoles(columns) {
+  let fields = fieldRolesBySchema.get(columns);
+  if (fields) return fields;
+  const roles = new Map();
+  let providerColumn = -1;
+  columns.forEach((name, index) => {
+    const key = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (artifactFieldLabels.has(key)) roles.set(index, artifactFieldLabels.get(key));
+    if (providerColumn < 0 && ["provider", "providername", "eventprovider"].includes(key)) providerColumn = index;
+  });
+  fields = {roles, providerColumn};
+  fieldRolesBySchema.set(columns, fields);
+  return fields;
+}
+
 function renderGrid(deferColumns = false, announce = true) {
   const loading = $("grid-loading");
   if (loading && !loading.hidden && state.columnContext !== gridSourceKey()) return;
@@ -9912,7 +9996,7 @@ function renderGrid(deferColumns = false, announce = true) {
   if (!state.grouped) $("group-chart").hidden = true;
   updateGridPager();
   if (state.grouped) { renderGroupedGrid(announce); return; }
-  const shown = columnWindow(visibleColumns());
+  const shown = columnWindow();
   if (!state.columns.length) {
     clearGrid("No analysis open.");
     return;
@@ -9976,9 +10060,7 @@ function renderGrid(deferColumns = false, announce = true) {
 
   const clipped = document.documentElement.classList.contains("rowclip");
   const tagPalette = new Map(quickMarks().map(mark => [mark.code, markColours(mark)]));
-  const fieldKeys = state.columns.map(name => name.toLowerCase().replace(/[^a-z0-9]/g, ""));
-  const roles = fieldKeys.map(key => artifactFieldLabels.get(key));
-  const providerColumn = fieldKeys.findIndex(key => ["provider", "providername", "eventprovider"].includes(key));
+  const { roles, providerColumn } = gridFieldRoles(state.columns);
   const dataRows = state.rows.map((row) => {
     const id = row[0];
     const evidence = alertEvidence.columnsForRow(id);
@@ -10012,7 +10094,7 @@ function renderGrid(deferColumns = false, announce = true) {
         : (cellRule ? ` style="${ruleCss(rule)}"` : "");
       // Wrapped but not fitted: the text lives in a box as tall as the row.
       const [open, close] = clipped ? ['<div class="clip">', "</div>"] : ["", ""];
-      const meaning = artifactValueLabel(roles[index], value, row[providerColumn]);
+      const meaning = artifactValueLabel(roles.get(index), value, row[providerColumn]);
       const content = (state.highlight || state.search) ? markText(text, [state.highlight, state.search]) : renderBoolean(index - 1, text);
       return `<td class="${cls}${visual ? ` ${visual.cls}` : ""}"${title}${painted} data-cell="${index - 1}">${open}`
         + (visual && visual.icon ? `<span class="vicon" style="color:${visual.ink}">${visual.icon}</span>` : "")
@@ -10400,27 +10482,52 @@ function showTab(name) {
   }
 }
 
+function pageColumnChoices(prefix, columns, label, render, initiallySelected = [], readSelected = () => []) {
+  const search = $(prefix + "-search"), previous = $(prefix + "-prev"), next = $(prefix + "-next");
+  const limit = 100;
+  $(prefix + "-tools").hidden = columns.length <= limit;
+  search.value = "";
+  let offset = 0;
+  function draw(selected = readSelected()) {
+    const chosen = new Set(selected);
+    const query = search.value.trim().toLocaleLowerCase();
+    const matches = columns.filter(col => !chosen.has(col) && (!query || label(col).toLocaleLowerCase().includes(query)));
+    offset = Math.min(offset, Math.max(0, Math.floor((matches.length - 1) / limit) * limit));
+    previous.disabled = offset === 0;
+    next.disabled = offset + limit >= matches.length;
+    $(prefix + "-range").textContent = matches.length
+      ? `${offset + 1}–${Math.min(offset + limit, matches.length)} / ${matches.length}` : "0 matches";
+    render([...selected, ...matches.slice(offset, offset + limit)], chosen);
+  }
+  search.oninput = () => { offset = 0; draw(); };
+  previous.onclick = () => { offset = Math.max(0, offset - limit); draw(); };
+  next.onclick = () => { offset += limit; draw(); };
+  draw(initiallySelected);
+}
+
 function openGroupPicker() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
   const list = $("group-levels");
   const columns = [TAG_GROUP_COLUMN, BOOKMARK_GROUP_COLUMN, ...state.columns.slice(1).map((_, column) => column)];
-  const order = [...state.groups, ...columns
-    .filter((column) => !state.groups.includes(column))];
-  list.innerHTML = order.map((column) => `
+  function render(order, selected) {
+    list.innerHTML = order.map((column) => `
     <div class="row" draggable="true" data-group-choice>
-      <label><input type="checkbox" data-group-level="${column}" ${state.groups.includes(column) ? "checked" : ""}>
+      <label><input type="checkbox" data-group-level="${column}" ${selected.has(column) ? "checked" : ""}>
         ${escapeHtml(groupColumnName(column))}</label>
       <button type="button" class="btn" data-group-up aria-label="Move ${escapeHtml(groupColumnName(column))} up">↑</button>
       <button type="button" class="btn" data-group-down aria-label="Move ${escapeHtml(groupColumnName(column))} down">↓</button>
     </div>`).join("");
-  list.querySelectorAll("[data-group-up], [data-group-down]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const row = button.parentElement;
-      if (button.hasAttribute("data-group-up")) row.previousElementSibling?.before(row);
-      else row.nextElementSibling?.after(row);
-      button.focus();
-    });
-  });
+  }
+  const selected = () => [...list.querySelectorAll("[data-group-level]:checked")].map(input => Number(input.dataset.groupLevel));
+  pageColumnChoices("group-fields", columns, groupColumnName, render, state.groups, selected);
+  list.onclick = (event) => {
+    const button = event.target.closest("[data-group-up], [data-group-down]");
+    if (!button) return;
+    const row = button.parentElement;
+    if (button.hasAttribute("data-group-up")) row.previousElementSibling?.before(row);
+    else row.nextElementSibling?.after(row);
+    button.focus();
+  };
   $("group-interval").value = state.interval;
   $("group-modal").classList.add("show");
 }
@@ -10449,9 +10556,13 @@ function pinActiveColumn(side) {
     return;
   }
   const select = $("pin-field");
-  select.replaceChildren(...visibleColumns().filter(item => item.index > 0)
-    .map(item => new Option(item.name, String(item.index - 1))));
-  if (!select.length) return;
+  const columns = visibleColumns().filter(item => item.index > 0).map(item => item.index - 1);
+  if (!columns.length) return;
+  const label = col => state.columns[col + 1];
+  pageColumnChoices("pin-fields", columns, label, page => {
+    select.replaceChildren(...page.map(col => new Option(label(col), String(col))));
+    $("pin-field-apply").disabled = page.length === 0;
+  });
   $("pin-field-title").textContent = `Pin a column to the ${side}`;
   $("pin-field-modal").classList.add("show");
   $("pin-field-apply").onclick = () => {
@@ -10543,12 +10654,11 @@ function openColumnManager() {
     closeModals();
     if (state.grouped) { state.groups = []; state.path = []; state.expandAll = false; await loadRows(true); }
     renderGrid();
-    let left = GRID_LEADING_WIDTH;
-    for (const item of visibleColumns()) {
-      if (item.index === index) break;
-      left += state.widths[item.index] || defaultWidth(item.name, item.index);
-    }
-    $("gridbody").scrollLeft = Math.max(0, left - GRID_LEADING_WIDTH);
+    const { columns, edges } = gridColumnGeometry();
+    const position = columns.findIndex(item => item.index === index);
+    const wrap = $("gridbody"), logicalWidth = edges[columns.length];
+    const scale = Math.min(1, (MAX_SCROLL_WIDTH - wrap.clientWidth) / Math.max(1, logicalWidth - wrap.clientWidth));
+    if (position >= 0) wrap.scrollLeft = Math.max(0, (edges[position] - GRID_LEADING_WIDTH) * scale);
     renderGrid();
     saveLayoutSoon();
   }));

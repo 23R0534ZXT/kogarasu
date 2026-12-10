@@ -77,6 +77,61 @@ def _paths(library, identifier):
     return {entry["recorded_path"] for entry in library.case(identifier)["analyses"]}
 
 
+@pytest.mark.parametrize("stage", ["annotations", "records"])
+def test_published_rows_stay_readable_while_a_new_layout_is_built(imported, monkeypatch, stage):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+
+    from fireblade.web.service import ServiceError
+
+    library, identifier = imported
+    entry = library.case(identifier)["analyses"][0]
+    index, path = entry["index"], entry["recorded_path"]
+    old_page = library.rows(identifier, index, offset=1, recorded_path=path)
+    reading, resume = threading.Event(), threading.Event()
+    module, name = (
+        (collection_annotations, "capture")
+        if stage == "annotations"
+        else (collection_organization, "organize")
+    )
+    build = getattr(module, name)
+
+    def paused(collection, **options):
+        from fireblade.core.engine import Case
+
+        # A real source is open in the mode used by the layout builder.
+        with closing(Case(path, read_only=True)):
+            reading.set()
+            assert resume.wait(12)
+        return build(collection, **options)
+
+    monkeypatch.setattr(module, name, paused)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        layout = pool.submit(library.reorganize, identifier, "combined")
+        try:
+            assert reading.wait(12)
+            page = pool.submit(library.rows, identifier, index, offset=1, recorded_path=path)
+            assert page.result(timeout=3)["rows"] == old_page["rows"]
+            assert library.display(identifier, index) == {
+                "hidden": [],
+                "order": [],
+                "pinned": [],
+                "pinned_right": [],
+                "widths": {},
+            }
+            edit = pool.submit(library.bookmark, identifier, index, 1, "old", recorded_path=path)
+            assert not edit.done()
+        finally:
+            resume.set()
+        assert layout.result(timeout=15)["grids"] == 1
+        with pytest.raises(ServiceError, match="changed"):
+            edit.result(timeout=5)
+        with pytest.raises(ServiceError, match="changed"):
+            library.rows(identifier, index, recorded_path=path)
+        assert library.rows(identifier, 0)["total"] == 3
+
+
 def test_layouts_are_reused_in_both_directions(imported, monkeypatch):
     library, identifier = imported
     raw = _paths(library, identifier)

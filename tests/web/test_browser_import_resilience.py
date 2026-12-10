@@ -73,9 +73,12 @@ def test_stopping_a_selection_between_jobs_keeps_only_the_finished_source(
 
 
 @pytest.mark.parametrize("has_open_grid", [False, True])
-def test_background_import_refreshes_current_case_without_switching_tabs(server, tmp_path, has_open_grid):
-    from fireblade.core.investigations import InvestigationLibrary
+def test_background_import_refreshes_current_case_without_switching_tabs(
+    server, tmp_path, has_open_grid
+):
     from test_audit_fix_service import _snapshot
+
+    from fireblade.core.investigations import InvestigationLibrary
 
     name = f"Background completion {has_open_grid}"
     cid = make_case(server, name)
@@ -98,10 +101,18 @@ def test_background_import_refreshes_current_case_without_switching_tabs(server,
         # Publish immutable test grids directly and hold the final poll. This
         # exercises the browser/Host catalogue and rows without starting any import.
         hold_complete_job(page)
-        page.route(f"**/api/cases/{cid}/import-jobs", lambda route: route.fulfill(json={"job": "fixture"}))
-        page.route("**/api/import-jobs/fixture", lambda route: route.fulfill(json={
-            "status": "complete_with_warnings", "result": {"analyses": 1, "read_files": 1, "warning_files": 1},
-        }))
+        page.route(
+            f"**/api/cases/{cid}/import-jobs", lambda route: route.fulfill(json={"job": "fixture"})
+        )
+        page.route(
+            "**/api/import-jobs/fixture",
+            lambda route: route.fulfill(
+                json={
+                    "status": "complete_with_warnings",
+                    "result": {"analyses": 1, "read_files": 1, "warning_files": 1},
+                }
+            ),
+        )
         if has_open_grid:
             page.fill("#search", "KEEP")
             page.press("#search", "Enter")
@@ -116,7 +127,9 @@ def test_background_import_refreshes_current_case_without_switching_tabs(server,
         page.click("#tab-imports")
         publish("next.csv", "Code\nNEW\n")
         page.evaluate("window.releasePoll()")
-        page.wait_for_function("state.openCase.analyses.length === " + str(len(documents)),timeout=7000)
+        page.wait_for_function(
+            "state.openCase.analyses.length === " + str(len(documents)), timeout=7000
+        )
         expect(page.locator("#tab-imports")).to_have_attribute("aria-selected", "true")
         page.click("#tab-analyses")
         expect(page.locator("#body tr[data-row]")).to_have_count(1)
@@ -130,6 +143,36 @@ def switch_case(page, name):
     page.click('.tabs .tab:text-is("Cases")')
     page.locator("#cases-body td", has_text=name).first.dblclick()
     expect(page.locator("#casecombo-label")).to_have_text(name)
+
+
+@pytest.mark.parametrize("switch_away", [False, True])
+def test_late_import_catalogue_never_overwrites_a_newer_view(server, switch_away):
+    name = f"Delayed catalogue {switch_away}"
+    cid = make_case(server, name)
+    if switch_away:
+        other = "Second catalogue destination"
+        other_id = make_case(server, other)
+    with browser_page(server[0], name, wait_rows=False) as page:
+        held = []
+
+        def capture(route):
+            held.append((route, route.fetch().json()))
+            page.evaluate("window.delayedCatalogueReady = true")
+
+        page.route(f"**/api/cases/{cid}", capture, times=1)
+        page.evaluate(
+            "() => { window.delayedCatalogue = refreshBackgroundImport(state.openCase.id); }"
+        )
+        page.wait_for_function("window.delayedCatalogueReady")
+        if switch_away:
+            switch_case(page, other)
+        else:
+            assert page.evaluate("refreshBackgroundImport(state.openCase.id)")
+        route, original = held.pop()
+        route.fulfill(json={**original, "description": "Obsolete catalogue metadata"})
+        assert page.evaluate("window.delayedCatalogue") is False
+        assert page.evaluate("state.openCase.id") == (other_id if switch_away else cid)
+        assert page.evaluate("state.openCase.description") != "Obsolete catalogue metadata"
 
 
 def test_background_resume_reports_its_outcome_while_another_case_is_importing(server, tmp_path):
