@@ -495,7 +495,7 @@ class Library:
             "storage_archive": bool(data.get("storage_archive")),
         }
 
-    def case(self, identifier: str) -> dict:
+    def case(self, identifier: str, *, include_headers: bool = True) -> dict:
         data = self.library.read(identifier)
         summary = self._summary(data)
         summary["hide_empty_columns"] = data.get("hide_empty_columns")
@@ -564,6 +564,11 @@ class Library:
                 ]
                 # Retain the human-facing source names for ordinary tree searches too.
                 item["tree_sources"] = [file["label"] for file in files]
+            if not include_headers:
+                # The grid gets its column labels with its first page of rows.
+                item["source_info"] = {
+                    field: value for field, value in item["source_info"].items() if field != "headers"
+                }
         layouts = {info["layout"] for info in collection_cache.values()}
         summary["layout"] = next(iter(layouts)) if len(layouts) == 1 else None
         return summary
@@ -9919,6 +9924,7 @@ class Library:
         include_display: bool = False,
         recorded_path: str | None = None,
         column_schema: str | None = None,
+        initial_columns: int | None = None,
     ) -> dict:
         session = self._grid_session(identifier, index)
         if recorded_path is not None and session.get("recorded_path") != recorded_path:
@@ -9963,9 +9969,11 @@ class Library:
         paint_rules = None
 
         def column_window():
-            if columns is None and len(labels) <= 128:
-                return None
-            requested = list(range(min(64, len(labels)))) if columns is None else columns
+            requested = columns
+            if requested is None:
+                if len(labels) <= (initial_columns or 128):
+                    return None
+                requested = list(range(min(initial_columns or 64, len(labels))))
             if len(requested) > len(labels) or any(
                 type(i) is not int or not 0 <= i < len(labels) for i in requested
             ):

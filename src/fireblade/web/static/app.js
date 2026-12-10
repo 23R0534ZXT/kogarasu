@@ -2597,7 +2597,7 @@ async function refreshBackgroundImport(identifier) {
   const request = ++importCatalogueRequest;
   const isCurrent = () => revision === caseOpenRevision && request === importCatalogueRequest && previous === state.openCase;
   try {
-    const detail = await api(`/api/cases/${identifier}`);
+    const detail = await api(`/api/cases/${identifier}?include_headers=false`);
     if (!isCurrent()) return false;
     const selected = currentAnalysis();
     const kept = selected && detail.analyses.find(item => item.recorded_path === selected.recorded_path);
@@ -2648,7 +2648,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       say("This case is kept in an archive: press Restore… to bring it back", true);
       return;
     }
-    const detail = await api(`/api/cases/${identifier}`);
+    const detail = await api(`/api/cases/${identifier}?include_headers=false`);
     if (revision !== caseOpenRevision) return false;
     const changedCase = state.openCase?.id !== detail.id;
     const workspaceTab = preserveTab && !changedCase
@@ -9483,6 +9483,10 @@ function readGridPage(signal, locate, offset = state.offset, includeDisplay = fa
     for (const item of columnWindow()) {
       if (item.index !== undefined) params.append("column", String(item.index));
     }
+  } else if (state.columnContext !== gridSourceKey()) {
+    // Cover the viewport and its horizontal overscan before we know the schema.
+    const initial = Math.ceil(($("gridbody").clientWidth + 400) / 90) + 2;
+    params.set("initial_columns", String(Math.min(64, Math.max(GRID_COLUMN_WINDOW_THRESHOLD, initial))));
   }
   let branches;
   if (state.groups.length && !state.path.length) {

@@ -52,6 +52,10 @@ def test_wide_rows_are_projected_without_losing_far_fields(wide_case):
         assert len(page["columns"]) == 3206
         assert len(page["projection"]) == 64
         assert all(len(row) == 64 for row in page["rows"])
+        first = httpx.get(endpoint, params={"initial_columns": 24}).json()
+        assert first["columns"] == page["columns"]
+        assert first["projection"] == list(range(24))
+        assert first["rows"] == [row[:24] for row in page["rows"]]
         cached = httpx.get(
             endpoint, params={"column_schema": page["column_schema"], "column": 3205}
         ).json()

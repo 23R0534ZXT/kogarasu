@@ -503,9 +503,9 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/cases/{identifier}")
-    def case(identifier: str):
+    def case(identifier: str, include_headers: bool = True):
         try:
-            return library.case(identifier)
+            return library.case(identifier, include_headers=include_headers)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -2359,6 +2359,7 @@ def create_app(
         include_display: bool = False,
         recorded_path: str | None = None,
         column_schema: str | None = None,
+        initial_columns: int | None = Query(default=None, ge=1, le=64),
     ):
         # sortkey=3:desc — several keys, applied in the order they are sent.
         sorts = _sort_keys(sortkey)
@@ -2408,6 +2409,7 @@ def create_app(
             include_display=include_display,
             recorded_path=recorded_path,
             column_schema=column_schema,
+            initial_columns=initial_columns,
         )
 
     @app.get("/api/cases/{identifier}/analyses/{index}/export")

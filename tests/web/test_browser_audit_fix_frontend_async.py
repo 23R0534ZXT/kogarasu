@@ -88,7 +88,7 @@ def test_second_import_does_not_report_previous_completion_during_refresh(empty_
     def hold_refresh(route):
         held.append((route, route.fetch()))
 
-    page.route(f"**/api/cases/{case}", hold_refresh, times=1)
+    page.route(f"**/api/cases/{case}?include_headers=false", hold_refresh, times=1)
     page.click("#preview-import")
     _wait_for(page, lambda: len(held) == 1)
     route, response = held[0]

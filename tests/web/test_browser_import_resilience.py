@@ -233,7 +233,7 @@ def test_late_import_catalogue_never_overwrites_a_newer_view(server, switch_away
             held.append((route, route.fetch().json()))
             page.evaluate("window.delayedCatalogueReady = true")
 
-        page.route(f"**/api/cases/{cid}", capture, times=1)
+        page.route(f"**/api/cases/{cid}?include_headers=false", capture, times=1)
         page.evaluate(
             "() => { window.delayedCatalogue = refreshBackgroundImport(state.openCase.id); }"
         )
