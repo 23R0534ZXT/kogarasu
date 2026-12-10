@@ -75,6 +75,27 @@ def test_analysis_columns_and_rows(case_with_analysis):
         service.close()
 
 
+def test_bookmarks_and_cell_notes_have_stable_record_order(case_with_analysis):
+    root, identifier = case_with_analysis
+    service = Library(root)
+    try:
+        service.set_preferences({"query_threads": 4})
+        case = service._case_for(identifier, 0)
+        case.bookmark_many([3, 1, 2], mode="mark")
+        case.set_cell_note(3, 2, "Last")
+        case.set_cell_note(1, 2, "Second")
+        case.set_cell_note(1, 0, "First")
+        assert [mark["row_id"] for mark in service.bookmarks(identifier, 0)["bookmarks"]] == [
+            1,
+            2,
+            3,
+        ]
+        assert list(case.bookmarks([3, 1])) == [1, 3]
+        assert list(case.cell_notes()) == [(1, 0), (1, 2), (3, 2)]
+    finally:
+        service.close()
+
+
 def test_grid_page_reads_only_its_bookmarks_and_requested_display(case_with_analysis, monkeypatch):
     root, identifier = case_with_analysis
     service = Library(root)

@@ -1487,6 +1487,8 @@ class Case:
             if row_ids is not None:
                 sql += " AND row_id IN (SELECT unnest(?::BIGINT[]))"
                 args.append(list(row_ids))
+            # Parallel DuckDB scans must not determine the presentation order.
+            sql += " ORDER BY row_id, column_id"
             return {
                 (row_id, column): note
                 for row_id, column, note in self.db.execute(sql, args).fetchall()
@@ -1552,6 +1554,7 @@ class Case:
             if row_ids is not None:
                 sql += " AND row_id IN (SELECT unnest(?::BIGINT[]))"
                 args.append(list(row_ids))
+            sql += " ORDER BY row_id"
             return dict(self.db.execute(sql, args).fetchall())
 
     def bookmark_count(self):

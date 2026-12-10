@@ -2444,9 +2444,16 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       // A layout rebuild can assign different grid indices to the same case.
       resetScenario();
     }
+    const first = detail.analyses[0];
+    // A compact supporting-files union can precede forensic families in the
+    // session's natural ordering. Prefer an actual artifact on a fresh open
+    // without overriding the analyst's saved or explicit source selection.
+    const initial = first?.family === "Supporting files"
+      ? detail.analyses.find(item => !["Supporting files", "Files inventory"].includes(item.family)) || first
+      : first;
     const analysis = detail.analyses.find(item => item.index === analysisIndex || item.recorded_path === analysisIndex)
       || (changedCase && lastInvestigationAnalysis(detail))
-      || detail.analyses.find(item => item.active && item.session_view) || detail.analyses[0];
+      || detail.analyses.find(item => item.active && item.session_view) || initial;
     state.analysis = analysis?.index ?? 0;
     resetAnalysisQuery();
     if (analysis?.session_view) applyViewFields(analysis.session_view);
@@ -8965,10 +8972,11 @@ function treeHtml(analyses) {
         if (group !== activeFamily) treeState.collapsed.add(familyKey);
       }
     }
-    const familyOpenFor = group => group.members.length === 1 || narrowSearch || !treeState.collapsed.has(familyKeyFor(group.family));
+    const familyOpenFor = group => (group.members.length === 1 && group.family !== "Supporting files")
+      || narrowSearch || !treeState.collapsed.has(familyKeyFor(group.family));
     const leafSize = Math.min(TREE_PAGE_SIZE, Math.max(1, Math.floor(rootBudget / Math.max(1, families.filter(familyOpenFor).length))));
     for (const { family, members, oneGrid } of families) {
-      if (members.length === 1) {
+      if (members.length === 1 && family !== "Supporting files") {
         const item = members[0];
         html.push(treeLeaf(item, 1, undefined, true, fileSize));
         continue;
