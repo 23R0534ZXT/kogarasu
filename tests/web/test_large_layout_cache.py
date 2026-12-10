@@ -78,6 +78,37 @@ def _paths(library, identifier):
     return {entry["recorded_path"] for entry in library.case(identifier)["analyses"]}
 
 
+def test_initial_compact_families_feed_the_first_global_after_restart(tmp_path, monkeypatch):
+    root = tmp_path / "cases"
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    (evidence / "events.csv").write_text("TimeCreated,Value\n2026-01-01,a\n2026-01-02,b\n")
+    (evidence / "other.csv").write_text("Other,Value\n003,c\n")
+    monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+    identifier = InvestigationLibrary(root).create("Restarted families", "", "windows")["id"]
+    library = Library(root)
+    try:
+        library.import_source(identifier, evidence, organization="artifacts")
+        artifact_grids = library.case(identifier)["analyses"]
+        assert sum(entry["source_info"]["rows"] for entry in artifact_grids) == 3
+    finally:
+        library.close()
+    library = Library(root)
+    try:
+        library.reorganize(identifier, "combined")
+        (folder,) = (library.library.folder(identifier) / "collections").iterdir()
+        report = json.loads((folder / "collection.json").read_bytes())
+        (merged,) = report["documents"]
+        assert merged["verification"]["projected_from_families"] == {
+            "families": len(artifact_grids),
+            "sources": 2,
+            "rows": 3,
+        }
+        assert library.rows(identifier, 0)["total"] == 3
+    finally:
+        library.close()
+
+
 def test_per_file_layout_has_no_merged_cache_to_validate(imported, monkeypatch):
     from fireblade.web import layout_cache
 

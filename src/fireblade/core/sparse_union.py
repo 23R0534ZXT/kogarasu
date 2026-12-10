@@ -148,22 +148,41 @@ def _time_sql(case, view):
 
 def build_sparse_grid(collection, title, sources, folder, mode):
     """Build a verified, cancellable union from bounded source ranges."""
+    from fireblade.core.family_projection import FamilyChanged
+
+    try:
+        return _build_sparse_grid(collection, title, sources, folder, mode, use_families=True)
+    except FamilyChanged:
+        # A cache cannot prevent a fresh merge from the canonical analyses.
+        return _build_sparse_grid(collection, title, sources, folder, mode, use_families=False)
+
+
+def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families):
     from fireblade.core.collection import atomic_json, check_cancel
     from fireblade.core.collection_organization import (
         _close_case,
         _configure_staged_writer,
         _copy_ranges,
         _manifest_path,
-        _prepared_sources,
         _register_case,
         _remove_staged_grid,
+        _small_candidate,
         _small_source_rows,
         _SmallUnionBatch,
         column_keys,
     )
     from fireblade.core.engine import Case
+    from fireblade.core.family_projection import (
+        FamilyChanged,
+        FamilyReader,
+        FamilyRun,
+        prepared_runs,
+        still_current,
+        verified_families,
+    )
     from fireblade.core.models import View
     from fireblade.core.small_grid_cache import remember_existing
+    from fireblade.core.sparse_projection import compact_fields, native_dense_projection
 
     headers, positions, used = [], {}, set()
     state = getattr(collection, "progress_state", None)
@@ -199,6 +218,7 @@ def build_sparse_grid(collection, title, sources, folder, mode):
     expected = sum(int(document["source"]["rows"]) for document, _ in sources)
     completed = False
     small = _SmallUnionBatch(collection, case)
+    reader = FamilyReader(collection, case)
 
     def cached_projection(document, rows):
         indices = [positions[key] for key in column_keys(document["source"]["headers"])]
@@ -211,16 +231,20 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             for row in rows
         ], ("clock", "fields")
 
-    def setup(source, document):
+    def setup(source, document, *, native_dense=False):
         if not source.matches_source_info(document["source"]):
             raise ValueError("A source analysis changed before the combined view was built")
         indices = [positions[key] for key in column_keys(source.info["headers"])]
-        physical = indices[:PREFIX] if source.sparse else indices
-        keys = ",".join(map(str, physical))
-        values = ",".join(source.column(i) for i in range(len(physical)))
-        entries = (
-            f"list_filter(map_entries(map([{keys}],[{values}])), item -> item.value IS NOT NULL)"
+        stored_view = document.get("view") or {}
+        view = View.from_json(
+            stored_view if isinstance(stored_view, str) else json.dumps(stored_view)
         )
+        time_sql = _time_sql(source, view)
+        if native_dense:
+            query, fields = native_dense_projection(source, time_sql, indices)
+            return query, len(indices), fields
+        physical = indices[:PREFIX] if source.sparse else indices
+        mapping = compact_fields(physical, [source.column(i) for i in range(len(physical))])
         if source.sparse:
             # Translate each stored position once. Thousands of separate
             # map_extract_value calls would scan the same source map repeatedly.
@@ -230,13 +254,7 @@ def build_sparse_grid(collection, title, sources, folder, mode):
                 f'list_transform(map_keys("{FIELD_COLUMN}"), k -> k + 1)), '
                 f'map_values("{FIELD_COLUMN}")))'
             )
-            entries = f"list_concat({entries}, {stored})"
-        mapping = f"map_from_entries({entries})"
-        stored_view = document.get("view") or {}
-        view = View.from_json(
-            stored_view if isinstance(stored_view, str) else json.dumps(stored_view)
-        )
-        time_sql = _time_sql(source, view)
+            mapping = f"map_from_entries(list_concat(map_entries({mapping}), {stored}))"
         query = f"SELECT __row_id, {time_sql} AS clock, {mapping} AS fields FROM events"
         return query, len(indices), ("clock", "fields")
 
@@ -247,10 +265,43 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             + ",".join(f"c{i} VARCHAR" for i in range(PREFIX))
             + f', "{FIELD_COLUMN}" MAP(INTEGER,VARCHAR))'
         )
-        for number, (document, origin, prepared) in enumerate(
-            _prepared_sources(collection, sources, setup, cached_projection), 1
-        ):
+        families = (
+            verified_families(collection, sources, positions)
+            if mode == "combined" and use_families
+            else {}
+        )
+        number = 0
+        for item in prepared_runs(collection, sources, setup, cached_projection, families):
             check_cancel()
+            if isinstance(item, FamilyRun):
+                small.flush()
+                collection.progress(
+                    f"Reusing compact artifact family: {len(item.members)} original grids"
+                )
+                copied = 0
+                for written in reader.copy(item, total):
+                    copied += written
+                    if state is not None:
+                        state.organizing((total + copied) / max(1, expected))
+                    collection.progress(f"Copying records: {total + copied}/{expected} rows")
+                start = total
+                for doc, _origin in item.members:
+                    count = doc["source"]["rows"]
+                    references.append(
+                        dict(
+                            path=doc["path"],
+                            source_sha256=doc["source"]["sha256"],
+                            first_row=total + 1,
+                            rows=count,
+                        )
+                    )
+                    total += count
+                if total != start + copied:
+                    raise FamilyChanged("A family range has missing source records")
+                number += len(item.members)
+                continue
+            document, origin, prepared = item
+            number += 1
             collection.progress(
                 f"Copying records: {total}/{expected} rows — compact source {number}/{len(sources)}"
             )
@@ -274,8 +325,9 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             source = Case(document["path"], settings=collection.settings, read_only=True)
             _register_case(collection, source)
             try:
-                query, field_count, fields = setup(source, document)
-                rows = _small_source_rows(source, query, field_count)
+                native_dense = not source.sparse and not _small_candidate(document)
+                query, field_count, fields = setup(source, document, native_dense=native_dense)
+                rows = None if native_dense else _small_source_rows(source, query, field_count)
                 remember_existing(collection, source, document)
                 if rows is not None:
                     count = len(rows)
@@ -308,6 +360,9 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             finally:
                 _close_case(collection, source)
         small.flush()
+        for family in set(families.values()):
+            if not still_current(collection, family):
+                raise FamilyChanged("A family or original analysis changed while it was copied")
         check_cancel()
         actual = case.db.execute("SELECT count(*) FROM events").fetchone()[0]
         if actual != total or total != expected:
@@ -344,11 +399,21 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             header="",
             verification={"status": "ok", "rows": actual, "expected": total},
         )
+        if families:
+            reused = set(families.values())
+            document["verification"]["projected_from_families"] = {
+                "families": len(reused),
+                "sources": len(families),
+                "rows": sum(family.document["source"]["rows"] for family in reused),
+            }
         completed = True
         return document
     finally:
         try:
-            _close_case(collection, case)
+            try:
+                reader.close()
+            finally:
+                _close_case(collection, case)
         except BaseException:
             completed = False
             raise

@@ -1,0 +1,129 @@
+import json
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from fireblade.core import collection_organization as organization
+from fireblade.core import family_projection
+from fireblade.core.collection import Collection
+from fireblade.core.engine import Case
+from fireblade.core.models import View
+from fireblade.core.settings import Settings
+
+
+@pytest.fixture
+def mixed(tmp_path, monkeypatch):
+    source = tmp_path / "input"
+    source.mkdir()
+    collection = Collection(
+        source,
+        tmp_path / "case",
+        SimpleNamespace(root=tmp_path),
+        settings=Settings(memory_mb=256, threads=1),
+    )
+    (collection.output / "results").mkdir(parents=True)
+    for i, (family, text) in enumerate(
+        (
+            ("A", "Value,value,TimeCreated\nx,y,2026-01-02T03:04:05Z\n"),
+            ("B", "Branch,Value\nq,other\nr,\n"),
+            ("A", "Third,Value,Other\né,0001,z\n"),
+            ("B", "Missing,Branch\n,second\n"),
+            ("A", "Value,Clock\nlast,raw\n"),
+        )
+    ):
+        csv = source / f"{i}.csv"
+        csv.write_text(text, encoding="utf-8")
+        raw = collection._import_once(csv, "native", View(), False, collection.settings)
+        collection.report["documents"].append(raw)
+        collection.report["files"].append(
+            dict(
+                path=str(csv),
+                runs=[
+                    dict(
+                        tool="native",
+                        outputs=[dict(csv=str(csv), analysis=raw["path"], family=family)],
+                    )
+                ],
+            )
+        )
+    monkeypatch.setattr(organization, "MAX_COLUMNS", 1)
+    original = list(collection.report["documents"])
+    collection.report["organization"] = "artifacts"
+    organization.organize(collection)
+    families = collection.report["documents"]
+    assert all(f.get("family_projection") for f in families)
+    return collection, original, families
+
+
+def global_grid(collection, original, families):
+    collection.compact_families = families
+    collection.report.update(organization="combined", documents=original)
+    organization.organize(collection)
+    (out,) = collection.report["documents"]
+    with closing(Case(out["path"], read_only=True)) as case:
+        rows = case.db.execute("SELECT * FROM events ORDER BY __row_id").fetchall()
+    return (
+        rows,
+        out["source"]["headers"],
+        json.loads(Path(out["source"]["path"]).read_bytes())["sources"],
+    )
+
+
+@pytest.mark.parametrize("change", ["none", "raw", "family", "manifest", "absent", "mid-copy"])
+def test_family_shortcut_preserves_every_source_and_falls_back(mixed, monkeypatch, change):
+    collection, original, families = mixed
+    if change == "raw":
+        with closing(Case(original[0]["path"])) as grid:
+            grid.db.execute("UPDATE events SET c0='updated'")
+    if change == "family":
+        with closing(Case(families[0]["path"])) as grid:
+            grid.db.execute("UPDATE events SET c0='untrusted'")
+    if change == "manifest":
+        Path(families[0]["source"]["path"]).write_text("{}")
+    if change == "absent":
+        families[0].pop("family_projection")
+    expected = global_grid(collection, original, [])
+    reused = []
+    copy = family_projection.FamilyReader.copy
+
+    def tracked(reader, run, offset):
+        reused.extend(member[0]["path"] for member in run.members)
+        yield from copy(reader, run, offset)
+        if change == "mid-copy":
+            raise family_projection.FamilyChanged("Intermediate changed")
+
+    monkeypatch.setattr(family_projection.FamilyReader, "copy", tracked)
+    before = len(list((collection.output / "analyses").glob("*.timeline")))
+    assert global_grid(collection, original, families) == expected
+    if change == "none":
+        assert reused == [doc["path"] for doc in original]
+    elif change == "mid-copy":
+        assert reused == [original[0]["path"]]
+    else:
+        assert set(reused) == {original[1]["path"], original[3]["path"]}
+    assert len(list((collection.output / "analyses").glob("*.timeline"))) == before + 1
+
+
+def test_family_notes_and_cells_survive_while_other_families_are_reused(mixed):
+    from fireblade.core.collection_annotations import capture, restore
+
+    collection, original, families = mixed
+    with closing(Case(families[0]["path"])) as family:
+        family.bookmark(2, "record in the second A source")
+        family.set_cell_note(2, family.headers.index("Third"), "original field")
+    annotations = capture(collection)
+    global_grid(collection, original, families)
+    (merged,) = collection.report["documents"]
+    assert merged["verification"]["projected_from_families"] == {
+        "families": 1,
+        "sources": 2,
+        "rows": 3,
+    }
+    restore(collection, annotations)
+    with closing(Case(merged["path"], read_only=True)) as grid:
+        assert grid.db.execute("SELECT * FROM bookmarks ORDER BY row_id,column_id").fetchall() == [
+            (4, -1, "record in the second A source"),
+            (4, grid.headers.index("Third"), "original field"),
+        ]

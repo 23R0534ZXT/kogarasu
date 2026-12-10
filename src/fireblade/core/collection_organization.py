@@ -771,6 +771,7 @@ def organize(collection, *, keep_originals_on_memory_limit=True):
     if mode == "files" or not collection.report["documents"]:
         return
     from fireblade.core.collection import check_cancel
+    from fireblade.core.family_projection import input_signature, remember_family
     from fireblade.core.sparse_union import build_sparse_grid
 
     originals = list(collection.report["documents"])
@@ -793,6 +794,11 @@ def organize(collection, *, keep_originals_on_memory_limit=True):
             # thousands of distinct fields. Compact typed maps avoid the dense
             # union's enormous null projections, rather than splitting a family.
             prefer_sparse = _sparse_preferred(sources, width)
+            family_inputs = (
+                input_signature(collection, sources)
+                if prefer_sparse and mode == "artifacts"
+                else None
+            )
             try:
                 if prefer_sparse:
                     document = _retry_storage_sync(
@@ -810,6 +816,8 @@ def organize(collection, *, keep_originals_on_memory_limit=True):
                         document = _retry_storage_sync(
                             build_sparse_grid, collection, title, sources, folder, mode
                         )
+                if family_inputs and document["source"].get("storage_format"):
+                    remember_family(collection, document, sources, family_inputs)
                 documents.append(document)
                 if document["source"].get("storage_format"):
                     notes.append(

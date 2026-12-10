@@ -8,6 +8,29 @@ import pytest
 from fireblade.core.collection_organization import _SmallUnionBatch, _sparse_preferred
 
 
+def test_native_dense_projection_on_writer_keeps_every_field_and_row():
+    from fireblade.core.collection_organization import _insert_stream
+    from fireblade.core.sparse_projection import native_dense_projection
+
+    with duckdb.connect() as source, duckdb.connect() as target:
+        source.execute("CREATE TABLE events (__row_id BIGINT,c0 VARCHAR,c1 VARCHAR,c2 VARCHAR)")
+        records = [(1, "", None, "01"), (2, None, "a\x00b", "é"), (3, None, None, None)]
+        source.executemany("INSERT INTO events VALUES (?,?,?,?)", records)
+        target.execute(
+            "CREATE TABLE events (__row_id BIGINT,clock VARCHAR,fields MAP(INTEGER,VARCHAR))"
+        )
+        columns = SimpleNamespace(column=lambda index: f'"c{index}"')
+        query, fields = native_dense_projection(columns, "coalesce(c1,c0)", [105002, 4, 17])
+        relation = source.sql(query)
+        assert relation.columns == ["__row_id", "clock", "c0", "c1", "c2"]
+        assert _insert_stream(target, relation, "__row_id+100," + ",".join(fields)) == 3
+        assert target.execute("SELECT * FROM events ORDER BY __row_id").fetchall() == [
+            (101, "", {105002: "", 17: "01"}),
+            (102, "a\x00b", {4: "a\x00b", 17: "é"}),
+            (103, None, {}),
+        ]
+
+
 def test_large_mostly_empty_union_uses_compact_columns():
     # A frequent six-column export dominates the row count; many small
     # Windows registry readers supply the remaining distinct fields.
