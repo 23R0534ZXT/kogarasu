@@ -79,6 +79,10 @@ def physical_schema():
 
 def column_sql(info, index):
     if sparse(info) and PREFIX <= index < len(info["headers"]):
+        if info.get("columnar_fields"):
+            from fireblade.core.columnar_union import projected_column
+
+            return projected_column(info["columnar_fields"], index)
         return f'map_extract_value("{FIELD_COLUMN}", {index})'
     return f'"c{index}"'
 
@@ -89,13 +93,40 @@ def fields_from_record(case, record):
         yield from enumerate(record[1:])
         return
     yield from enumerate(record[1 : PREFIX + 1])
-    fields = record[PREFIX + 1] or {}
+    native = case.info.get("columnar_fields")
+    if native and len(record) >= _stored_width(case.info):
+        number = record[PREFIX + 3]
+        if number is not None:
+            shapes = case.info["columnar_shapes"]
+            if type(number) is not int or not 0 <= number < len(shapes):
+                raise ValueError("Invalid stored columnar shape")
+            locations = getattr(case, "_columnar_locations", None)
+            if locations is None:
+                positions = {i: j for j, i in enumerate(native, PREFIX + 4)}
+                locations = [[(i, positions[i]) for i in sorted(shape)] for shape in shapes]
+                case._columnar_locations = locations
+            yield from ((i, record[j]) for i, j in locations[number] if record[j] is not None)
+        fields = record[PREFIX + 2] or {}
+    else:
+        fields = record[PREFIX + 1] or {}
     base = len(case.info["headers"])
     for index, value in sorted(fields.items()):
         if type(index) is not int or not PREFIX <= index < base:
             raise ValueError("Invalid sparse analysis field index")
         yield index, value
-    yield from enumerate(record[PREFIX + 2 :], base)
+    yield from enumerate(record[_stored_width(case.info) :], base)
+
+
+def _stored_width(info):
+    fields = info.get("columnar_fields")
+    return PREFIX + 2 + (2 + len(fields) if fields else 0)
+
+
+def record_columns(case, star="*"):
+    """Read the actual stored values without also reconstructing their public map."""
+    if case.info.get("columnar_fields"):
+        return f'{star} REPLACE (NULL::MAP(INTEGER,VARCHAR) AS "{FIELD_COLUMN}")'
+    return star
 
 
 def expand_record(case, record):
@@ -112,7 +143,7 @@ class ExportCursor:
         self.case, self.cursor, self.selected = case, cursor, selected
 
     def fetchmany(self, size):
-        count = PREFIX + 2 + len(self.case.derived)
+        count = _stored_width(self.case.info) + len(self.case.derived)
         result = []
         for record in self.cursor.fetchmany(min(size, 32)):
             fields = dict(fields_from_record(self.case, record[:count]))
@@ -128,7 +159,11 @@ def values_sql(case, indices=None):
     ]
     original = sorted(i for i in selected if PREFIX <= i < len(case.info["headers"]))
     prefix = "list_value(" + ",".join(physical) + ")" if physical else "[]::VARCHAR[]"
-    if indices is None:
+    if case.info.get("columnar_fields"):
+        from fireblade.core.columnar_union import values_expression
+
+        entries = values_expression(case.info, None if indices is None else set(original))
+    elif indices is None:
         entries = f'map_values("{FIELD_COLUMN}")'
     elif original:
         keys = ",".join(str(i) for i in original)
@@ -148,16 +183,35 @@ def _time_sql(case, view):
 
 def build_sparse_grid(collection, title, sources, folder, mode):
     """Build a verified, cancellable union from bounded source ranges."""
+    from fireblade.core.columnar_union import ColumnarMemoryError
     from fireblade.core.family_projection import FamilyChanged
 
-    try:
-        return _build_sparse_grid(collection, title, sources, folder, mode, use_families=True)
-    except FamilyChanged:
-        # A cache cannot prevent a fresh merge from the canonical analyses.
-        return _build_sparse_grid(collection, title, sources, folder, mode, use_families=False)
+    use_families = use_columnar = True
+    while True:
+        try:
+            return _build_sparse_grid(
+                collection,
+                title,
+                sources,
+                folder,
+                mode,
+                use_families=use_families,
+                use_columnar=use_columnar,
+            )
+        except FamilyChanged:
+            if not use_families:
+                raise
+            use_families = False
+        except ColumnarMemoryError:
+            if not use_columnar:
+                raise
+            use_columnar = False
 
 
-def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families):
+def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families, use_columnar):
+    import duckdb
+
+    from fireblade.core import columnar_union
     from fireblade.core.collection import atomic_json, check_cancel
     from fireblade.core.collection_organization import (
         _close_case,
@@ -212,10 +266,17 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
     manifest = _manifest_path(folder, title)
     target = collection.output / "analyses" / (uuid.uuid4().hex + ".timeline")
     target.parent.mkdir(exist_ok=True, parents=True)
-    case = Case(target, settings=collection.settings)
-    _register_case(collection, case)
     references, total = [], 0
     expected = sum(int(document["source"]["rows"]) for document, _ in sources)
+    shapes, columnar_sources = (
+        columnar_union.plan(sources, positions, expected, mode) if use_columnar else ([], {})
+    )
+    native_fields = sorted({i for shape in shapes for i in shape})
+    case = Case(target, settings=collection.settings)
+    _register_case(collection, case)
+    if shapes:
+        case._union_insert = columnar_union.COLD_INSERT
+        case._columnar_fields = native_fields
     enable_preview(collection, case, mode, headers, expected, compact=True)
     completed = False
     small = _SmallUnionBatch(collection, case)
@@ -242,6 +303,11 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
         )
         time_sql = _time_sql(source, view)
         if native_dense:
+            if document["path"] in columnar_sources:
+                number = columnar_sources[document["path"]]
+                columns = [source.column(i) for i in range(len(indices))]
+                query = f"SELECT __row_id,{time_sql} AS clock,{','.join(columns)} FROM events"
+                return query, len(indices), ("clock", str(number), *columns)
             query, fields = native_dense_projection(source, time_sql, indices)
             return query, len(indices), fields
         physical = indices[:PREFIX] if source.sparse else indices
@@ -261,16 +327,17 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
 
     try:
         _configure_staged_writer(case)
+        table_schema = columnar_union.schema(native_fields) if shapes else physical_schema()
         case.db.execute(
-            "CREATE TABLE events (__row_id BIGINT,"
-            + ",".join(f"c{i} VARCHAR" for i in range(PREFIX))
-            + f', "{FIELD_COLUMN}" MAP(INTEGER,VARCHAR))'
+            "CREATE TABLE events (" + ",".join(f"{n} {t}" for n, t in table_schema) + ")"
         )
         families = (
             verified_families(collection, sources, positions)
             if mode == "combined" and use_families
             else {}
         )
+        if columnar_sources:
+            families = {p: f for p, f in families.items() if p not in columnar_sources}
         number = 0
         for item in prepared_runs(collection, sources, setup, cached_projection, families):
             check_cancel()
@@ -304,7 +371,10 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
             source = Case(document["path"], settings=collection.settings, read_only=True)
             _register_case(collection, source)
             try:
-                native_dense = not source.sparse and not _small_candidate(document)
+                shape_number = columnar_sources.get(document["path"])
+                native_dense = not source.sparse and (
+                    shape_number is not None or not _small_candidate(document)
+                )
                 query, field_count, fields = setup(source, document, native_dense=native_dense)
                 rows = None if native_dense else _small_source_rows(source, query, field_count)
                 remember_existing(collection, source, document)
@@ -317,7 +387,14 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
                 else:
                     small.flush()
                     count = 0
-                    for written in _copy_ranges(source, case, query, fields, origin, total):
+                    into = (
+                        columnar_union.insert_target(shapes[shape_number])
+                        if shape_number is not None
+                        else None
+                    )
+                    for written in _copy_ranges(
+                        source, case, query, fields, origin, total, into=into
+                    ):
                         count += written
                         if state is not None:
                             state.organizing((total + count) / max(1, expected))
@@ -359,6 +436,13 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
             encoding="utf-8",
             delimiter="auto",
         )
+        if shapes:
+            columnar_union.publish(case.db, shapes, native_fields)
+            info.update(
+                schema_version=2,
+                columnar_shapes=[list(s) for s in shapes],
+                columnar_fields=native_fields,
+            )
         case.db.execute("CREATE TABLE metadata (key VARCHAR PRIMARY KEY,value VARCHAR)")
         case.db.execute("INSERT INTO metadata VALUES ('source',?)", [json.dumps(info)])
         case.db.execute(
@@ -378,6 +462,11 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
         )
         completed = True
         return document
+    except duckdb.OutOfMemoryException as error:
+        if shapes:
+            check_cancel()
+            raise columnar_union.ColumnarMemoryError() from error
+        raise
     finally:
         try:
             try:

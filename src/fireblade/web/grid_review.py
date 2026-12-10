@@ -59,7 +59,7 @@ def leaf_page(case, view, depth, offset, limit, total, projection=None):
     returned IDs or exact count do not agree with that recorded layout. Narrow
     projections need not fetch/expand every logical column of a very wide table.
     """
-    from fireblade.core.sparse_union import expand_record, fields_from_record
+    from fireblade.core.sparse_union import expand_record, fields_from_record, record_columns
 
     limit = min(limit, case.settings.page_size)
     where, args = case.where(view, depth)
@@ -74,11 +74,11 @@ def leaf_page(case, view, depth, offset, limit, total, projection=None):
     # that behavior rather than re-sorting the same large scope horizontally.
     if not plain and (projection is None or offset >= case.settings.max_loaded_rows):
         return ordinary()
-    physical = case.sparse or projection is None
+    physical = (case.sparse and not case.info.get("columnar_fields")) or projection is None
     if not physical and len(projection) > 512:
         return ordinary()
     columns = (
-        "*"
+        record_columns(case)
         if physical
         else ",".join("__row_id" if i == 0 else case.column(i - 1) for i in projection)
     )
@@ -103,7 +103,7 @@ def leaf_page(case, view, depth, offset, limit, total, projection=None):
                 ).fetchall()
     except duckdb.OutOfMemoryException:
         return ordinary()
-    if case.sparse:
+    if case.sparse and physical:
         if projection is None:
             return [expand_record(case, row) for row in rows]
         projected = []

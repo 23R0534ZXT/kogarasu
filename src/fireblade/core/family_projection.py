@@ -117,7 +117,12 @@ def verified_reuse(collection, families):
         "projected_from_families": {
             "families": len(reused),
             "sources": len(families),
-            "rows": sum(family.document["source"]["rows"] for family in reused),
+            "rows": sum(
+                doc["source"]["rows"]
+                for family in reused
+                for doc, _ in family.sources
+                if doc["path"] in families
+            ),
         }
     }
 
@@ -378,7 +383,10 @@ class FamilyReader:
                 with source.operation(), self.target.operation():
                     # The verified original storage columns exclude any derived presentation.
                     written = _insert_stream(
-                        self.target.db, source.db.sql(query + where), projection
+                        self.target.db,
+                        source.db.sql(query + where),
+                        projection,
+                        into=getattr(self.target, "_union_insert", "events"),
                     )
                 if written != last - start + 1:
                     raise FamilyChanged("Incomplete family projection")

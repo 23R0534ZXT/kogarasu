@@ -577,8 +577,11 @@ def hunt(
                     where, args = case.where(view)
                     candidates = selected_time_candidates(case, document, time_columns or {})
                     selection, _labels = clock_choice_sql(case, candidates)
+                    from fireblade.core.sparse_union import fields_from_record, record_columns
+
                     cursor = case.db.execute(
-                        "SELECT *, (" + selection + ").raw AS __fb_source_time FROM events" + where,
+                        f"SELECT {record_columns(case)}, ({selection}).raw AS __fb_source_time FROM events"
+                        + where,
                         args,
                     )
                     while records := cursor.fetchmany(32):
@@ -587,8 +590,6 @@ def hunt(
                             scanned += 1
                             scanned_total += 1
                             row_matches = set()
-                            from fireblade.core.sparse_union import fields_from_record
-
                             record_fields = dict(fields_from_record(case, record[:-1]))
                             date = str(record[-1] or "")
                             if len(date) > 512:

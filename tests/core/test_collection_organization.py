@@ -290,7 +290,8 @@ def test_wide_combined_collection_is_one_queryable_portable_grid(tmp_path, monke
         reopened.close()
 
 
-def test_sparse_combined_chronology_and_ioc_keep_original_fields(tmp_path, monkeypatch):
+@pytest.mark.parametrize("columnar", [False, True])
+def test_sparse_combined_chronology_and_ioc_keep_original_fields(tmp_path, monkeypatch, columnar):
     import json
 
     from fireblade.core import collection_organization
@@ -305,8 +306,16 @@ def test_sparse_combined_chronology_and_ioc_keep_original_fields(tmp_path, monke
     collection._cases = set()
     (collection.output / "analyses").mkdir()
     monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 3)
+    if columnar:
+        from fireblade.core import columnar_union
+
+        monkeypatch.setattr(columnar_union, "MIN_SOURCE_ROWS", 1)
+        monkeypatch.setattr(columnar_union, "MIN_TOTAL_ROWS", 1)
+        monkeypatch.setattr(columnar_union, "MIN_WIDTH", 1)
+        monkeypatch.setattr(collection_organization, "_small_candidate", lambda _doc: False)
     organize(collection)
     item = collection.report["documents"][0]
+    assert bool(item["source"].get("columnar_shapes")) == columnar
     doc = AnalysisSnapshot(
         item["path"], item["source"], View.from_json(json.dumps(item["view"])), b""
     )

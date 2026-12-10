@@ -286,18 +286,18 @@ def _verify_range(source, first, last, where):
         raise ValueError("A source analysis has missing records.")
 
 
-def _insert_stream(target_db, relation, projection="*", params=()):
+def _insert_stream(target_db, relation, projection="*", params=(), *, into="events"):
     """Consume a DuckDB relation on another connection without an external file."""
     target_db.register("native_source_range", relation.__arrow_c_stream__())
     try:
         return target_db.execute(
-            f"INSERT INTO events SELECT {projection} FROM native_source_range", params
+            f"INSERT INTO {into} SELECT {projection} FROM native_source_range", params
         ).fetchone()[0]
     finally:
         target_db.unregister("native_source_range")
 
 
-def _copy_ranges(source, target, query, fields, origin, offset):
+def _copy_ranges(source, target, query, fields, origin, offset, *, into=None):
     """Stream verified ranges between two independent DuckDB handles.
 
     DuckDB exports and scans the Arrow C stream natively. Both handles keep
@@ -318,7 +318,13 @@ def _copy_ranges(source, target, query, fields, origin, offset):
         )
         _verify_range(source, first, last, where)
         with source.operation(), target.operation():
-            written = _insert_stream(target.db, source.db.sql(query + where), projection, origin)
+            written = _insert_stream(
+                target.db,
+                source.db.sql(query + where),
+                projection,
+                origin,
+                into=into or getattr(target, "_union_insert", "events"),
+            )
         if written != last - first + 1:
             raise ValueError("The merged grid did not retain every source record.")
         rows_written(target, written)
@@ -538,7 +544,7 @@ class _SmallUnionBatch:
             types += ["VARCHAR"] * len(fields)
             output = names[:4] + list(values)
         query = (
-            "INSERT INTO events SELECT "
+            f"INSERT INTO {getattr(self.case, '_union_insert', 'events')} SELECT "
             + ",".join(output)
             + " FROM (SELECT "
             + ",".join(f"unnest(?::JSON::{kind}[]) AS {name}" for kind, name in zip(types, names))

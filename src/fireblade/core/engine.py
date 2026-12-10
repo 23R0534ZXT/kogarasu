@@ -988,7 +988,7 @@ class Case:
         with self.operation(final_check=False):
             try:
                 self.db.execute("BEGIN")
-                if not self.derived:
+                if not self.derived and not self.info.get("columnar_shapes"):
                     # DuckDB blocks renaming a table with dependent indexes.
                     # Rebuild our optional navigation index on its new storage
                     # name, only when a point page is subsequently requested.
@@ -1250,7 +1250,18 @@ class Case:
             if mapped:
                 keys = ",".join(str(i) for i in mapped)
                 fields = ",".join(f'"c{i}"' for i in mapped)
-                visible = f'(SELECT *, map([{keys}], [{fields}]) AS "{FIELD_COLUMN}" FROM visible)'
+                name = FIELD_COLUMN
+                extras = ""
+                if self.info.get("columnar_fields"):
+                    from fireblade.core.columnar_union import COLD, native_column
+
+                    name = COLD
+                    extras = "".join(
+                        f', "c{i}" AS "{native_column(i)}"'
+                        for i in mapped
+                        if i in self.info["columnar_fields"]
+                    )
+                visible = f'(SELECT *, map([{keys}], [{fields}]) AS "{name}"{extras} FROM visible)'
         record = "(cast(? AS BIGINT)" + ", cast(? AS VARCHAR)" * len(columns) + ")"
         values = [value for row in rows for value in [row[0]] + [row[i + 1] for i in columns]]
         with self.operation():
@@ -1330,7 +1341,9 @@ class Case:
                     and (offset >= self.settings.max_loaded_rows or self._page_cache_key == key)
                 ):
                     return self.sorted_page(where, args, order, key, offset, limit)
-                sql = f"SELECT * FROM events{where}{order} LIMIT ? OFFSET ?"
+                from fireblade.core.sparse_union import record_columns
+
+                sql = f"SELECT {record_columns(self)} FROM events{where}{order} LIMIT ? OFFSET ?"
                 if self.sparse:
                     from fireblade.core.sparse_union import expand_record
 
@@ -1401,6 +1414,10 @@ class Case:
         ):
             self._source_index_tried = True
             table = "__fireblade_source_events" if self.derived else "events"
+            if self.info.get("columnar_shapes"):
+                from fireblade.core.columnar_union import BASE
+
+                table = BASE
             try:
                 with self.serial_query_threads():
                     self.db.execute(
@@ -1408,7 +1425,13 @@ class Case:
                     )
             except duckdb.OutOfMemoryException:
                 pass
-        query = "SELECT * FROM events WHERE __row_id IN (" + ",".join("?" for _ in ids) + ")"
+        from fireblade.core.sparse_union import record_columns
+
+        query = (
+            f"SELECT {record_columns(self)} FROM events WHERE __row_id IN ("
+            + ",".join("?" for _ in ids)
+            + ")"
+        )
         try:
             rows = self.db.execute(query, ids).fetchall()
         except duckdb.OutOfMemoryException:
@@ -1712,7 +1735,9 @@ class Case:
                         existing.add(candidate.casefold())
                 sql = f"SELECT {cols} FROM events{where}{self.order(view)}"
                 if self.sparse:
-                    cols = "events.*" + annotations
+                    from fireblade.core.sparse_union import record_columns
+
+                    cols = record_columns(self, "events.*") + annotations
                     sql = f"SELECT {cols} FROM events{where}{self.order(view)}"
             owns_temporary = False
             try:

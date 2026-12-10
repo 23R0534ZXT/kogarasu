@@ -226,6 +226,27 @@ def test_combined_preview_is_withdrawn_before_retrying_from_raw(mixed, monkeypat
     assert first == rebuilt
 
 
+def test_native_columnar_sources_and_partial_family_reuse_preserve_ranges(mixed, monkeypatch):
+    from fireblade.core import columnar_union
+
+    collection, docs, _ = mixed
+    sources = [docs[i] for i in (0, 1, 3)]
+    collection.report.update(organization="artifacts", documents=sources)
+    organization.organize(collection)
+    families = collection.report["documents"]
+    expected, headers, refs = global_grid(collection, sources, families)
+    monkeypatch.setattr(columnar_union, "MIN_SOURCE_ROWS", 2)
+    monkeypatch.setattr(columnar_union, "MIN_TOTAL_ROWS", 1)
+    monkeypatch.setattr(columnar_union, "MIN_WIDTH", 1)
+    monkeypatch.setattr(organization, "_small_candidate", lambda _doc: False)
+    rows, h, r = global_grid(collection, sources, families)
+    assert headers == h and refs == r
+    assert [row[:6] for row in rows] == expected
+    (final,) = collection.report["documents"]
+    assert final["source"]["columnar_shapes"]
+    assert final["verification"]["projected_from_families"] == dict(families=2, sources=2, rows=2)
+
+
 @pytest.mark.parametrize("clock_type", ["derived", "old-pack"])
 def test_unproven_clocks_use_the_original_when_merging_dense_families(
     mixed, monkeypatch, clock_type

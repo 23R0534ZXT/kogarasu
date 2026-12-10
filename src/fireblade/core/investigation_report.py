@@ -13,7 +13,7 @@ from pathlib import Path
 from fireblade.core.collection_annotations import source_ranges
 from fireblade.core.models import OPERATORS, FilterGroup, View
 from fireblade.core.paths import evidence_name, protected_destination
-from fireblade.core.sparse_union import FORMAT, fields_from_record
+from fireblade.core.sparse_union import FORMAT, fields_from_record, record_columns
 from fireblade.core.workspace_reader import WorkspaceReader
 
 
@@ -374,7 +374,7 @@ def build_report(
                     + "</p>"
                 )
                 cursor = case.db.execute(
-                    "SELECT events.*, (SELECT note FROM bookmarks b WHERE b.row_id=events.__row_id AND b.column_id=-1), "
+                    f"SELECT {record_columns(case, 'events.*')}, (SELECT note FROM bookmarks b WHERE b.row_id=events.__row_id AND b.column_id=-1), "
                     "(SELECT list(struct_pack(field_index := b.column_id, text := b.note) ORDER BY b.column_id) "
                     " FROM bookmarks b WHERE b.row_id=events.__row_id AND b.column_id>=0) "
                     "FROM events" + where + " ORDER BY __row_id LIMIT ?",

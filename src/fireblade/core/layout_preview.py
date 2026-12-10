@@ -24,6 +24,10 @@ def enable_preview(collection, case, mode, headers, total_rows, *, compact=False
             column = (
                 f'map_extract_value("{FIELD_COLUMN}", {i})' if compact and i >= PREFIX else f"c{i}"
             )
+            if compact and i >= PREFIX and getattr(case, "_columnar_fields", None):
+                from fireblade.core.columnar_union import projected_column
+
+                column = projected_column(case._columnar_fields, i, staged=True)
             fields.append(
                 f"CASE WHEN length({column}) > 512 THEN left({column}, 511) || '…' ELSE {column} END"
             )

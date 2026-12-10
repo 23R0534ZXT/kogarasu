@@ -140,16 +140,22 @@ def connect_analysis(path, *, read_only=False, allow_empty_import=False):
         for definition in derived:
             validate_definition(definition)
         base = "__fireblade_source_events" if derived else "events"
-        if tables != {"metadata", "bookmarks", "views", base} or views != (
-            {"events"} if derived else set()
-        ):
+        allowed_views = {"events"} if derived else set()
+        columnar = "columnar_shapes" in info or "columnar_fields" in info
+        if columnar:
+            from fireblade.core import columnar_union
+
+            fields = columnar_union.validated_fields(info)
+            base = columnar_union.BASE
+            allowed_views = {"events", "__fireblade_source_events"}
+        if tables != {"metadata", "bookmarks", "views", base} or views != allowed_views:
             raise ValueError("Analyse contenant des tables ou vues SQL non autorisées")
         if "storage_format" in info or "field_storage" in info:
             from fireblade.core.sparse_union import PREFIX, physical_schema, sparse
 
             if not sparse(info) or len(headers) < PREFIX:
                 raise ValueError("Format de stockage d’analyse invalide")
-            expected = physical_schema()
+            expected = columnar_union.schema(fields) if columnar else physical_schema()
         else:
             expected = [("__row_id", "BIGINT")] + [
                 (f"c{i}", "VARCHAR") for i in range(len(headers))
@@ -166,6 +172,17 @@ def connect_analysis(path, *, read_only=False, allow_empty_import=False):
             or schema.get("views") != [("name", "VARCHAR"), ("value", "VARCHAR")]
         ):
             raise ValueError("Schéma des tables d’analyse invalide")
+        if columnar:
+            columnar_union.validate_view(
+                connection,
+                name,
+                "__fireblade_source_events",
+                columnar_union.source_view_sql(info["columnar_shapes"], fields),
+            )
+            if not derived:
+                columnar_union.validate_view(
+                    connection, name, "events", "SELECT * FROM __fireblade_source_events"
+                )
         # Derived views may use approved .NET UDFs restored by Case after opening.
         # External access stays disabled when those views are subsequently bound.
         return connection
