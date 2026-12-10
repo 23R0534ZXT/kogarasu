@@ -7,7 +7,6 @@ through Case.column(), and portable analyses remain self-contained DuckDB files.
 
 import hashlib
 import json
-import shutil
 import tempfile
 import uuid
 from pathlib import Path
@@ -98,18 +97,28 @@ def _time_sql(case, view):
     return f"({choice}).raw"
 
 
-def organize_sparse(collection, sources):
+def build_sparse_grid(collection, title, sources, folder, mode):
     """Build a verified, cancellable union through compact Parquet bridges."""
     from fireblade.core.collection import atomic_json, check_cancel
-    from fireblade.core.collection_organization import column_keys
+    from fireblade.core.collection_organization import (
+        _bridge_ranges,
+        _close_case,
+        _configure_staged_writer,
+        _manifest_path,
+        _prepared_sources,
+        _register_case,
+        _remove_staged_grid,
+        _small_source_rows,
+        _SmallUnionBatch,
+        _verify_range,
+        column_keys,
+    )
     from fireblade.core.csv_chunks import native_scan_path
     from fireblade.core.engine import Case
     from fireblade.core.models import View
 
     headers, positions, used = [], {}, set()
     state = getattr(collection, "progress_state", None)
-    if state is not None:
-        state.organize_start(len(sources))
     for number, (document, _origin) in enumerate(sources, 1):
         check_cancel()
         if number == 1 or number % 20 == 0 or number == len(sources):
@@ -133,69 +142,125 @@ def organize_sparse(collection, sources):
         common.append(label)
         used.add(label.casefold())
     headers = common + headers
-    folder = collection.output / "results" / ("organisation-" + uuid.uuid4().hex)
-    folder.mkdir()
-    manifest = folder / "Combined collection.json"
+    manifest = _manifest_path(folder, title)
     target = collection.output / "analyses" / (uuid.uuid4().hex + ".timeline")
+    target.parent.mkdir(exist_ok=True, parents=True)
     case = Case(target, settings=collection.settings)
-    with collection._case_lock:
-        collection._cases.add(case)
+    _register_case(collection, case)
     references, total = [], 0
+    expected = sum(int(document["source"]["rows"]) for document, _ in sources)
     completed = False
+    small = _SmallUnionBatch(collection, case)
+
+    def setup(source, document):
+        if not source.matches_source_info(document["source"]):
+            raise ValueError("A source analysis changed before the combined view was built")
+        projection = sorted(
+            (positions[key], source.column(i))
+            for i, key in enumerate(column_keys(source.info["headers"]))
+        )
+        keys = ",".join(str(i) for i, _column in projection)
+        values = ",".join(column for _i, column in projection)
+        mapping = f"map_from_entries(list_filter(map_entries(map([{keys}],[{values}])), item -> item.value IS NOT NULL))"
+        stored_view = document.get("view") or {}
+        view = View.from_json(
+            stored_view if isinstance(stored_view, str) else json.dumps(stored_view)
+        )
+        time_sql = _time_sql(source, view)
+        query = f"SELECT __row_id, {time_sql} AS clock, {mapping} AS fields FROM events"
+        return query, len(projection), (time_sql, mapping)
+
     try:
+        _configure_staged_writer(case)
         case.db.execute(
             "CREATE TABLE events (__row_id BIGINT,"
             + ",".join(f"c{i} VARCHAR" for i in range(PREFIX))
             + f', "{FIELD_COLUMN}" MAP(INTEGER,VARCHAR))'
         )
-        for number, (document, origin) in enumerate(sources, 1):
+        for number, (document, origin, prepared) in enumerate(
+            _prepared_sources(collection, sources, setup), 1
+        ):
             check_cancel()
             collection.progress(
-                f"Combined view: {number}/{len(sources)} analyses — {total} rows written"
+                f"Copying records: {total}/{expected} rows — compact source {number}/{len(sources)}"
             )
+            if prepared is not None:
+                rows, fingerprint, _ = prepared
+                count = len(rows)
+                small.add(rows, total, origin)
+                references.append(
+                    dict(
+                        path=document["path"],
+                        source_sha256=fingerprint,
+                        first_row=total + 1,
+                        rows=count,
+                    )
+                )
+                total += count
+                if state is not None:
+                    state.organizing(total / max(1, expected))
+                collection.progress(f"Copying records: {total}/{expected} rows")
+                continue
             source = Case(document["path"], settings=collection.settings, read_only=True)
+            _register_case(collection, source)
             try:
-                with collection._case_lock:
-                    collection._active_case = source
-                with source.operation():
-                    if source.info != document["source"]:
-                        raise ValueError(
-                            "A source analysis changed before the combined view was built"
-                        )
-                    count, low, high = source.db.execute(
-                        "SELECT count(*),min(__row_id),max(__row_id) FROM events"
-                    ).fetchone()
-                    if count != source.info["rows"] or (count and (low != 1 or high != count)):
-                        raise ValueError("A source analysis has inconsistent row identifiers")
-                    projection = sorted(
-                        (positions[key], source.column(i))
-                        for i, key in enumerate(column_keys(source.info["headers"]))
-                    )
-                    keys = ",".join(str(i) for i, _column in projection)
-                    values = ",".join(column for _i, column in projection)
-                    mapping = f"map_from_entries(list_filter(map_entries(map([{keys}],[{values}])), item -> item.value IS NOT NULL))"
-                    stored_view = document.get("view") or {}
-                    view = View.from_json(
-                        stored_view if isinstance(stored_view, str) else json.dumps(stored_view)
-                    )
-                    query = f"SELECT (__row_id+{total})::BIGINT, ?::VARCHAR AS c0, ?::VARCHAR AS c1, ?::VARCHAR AS c2, {_time_sql(source, view)} AS c3, {mapping} AS fields FROM events ORDER BY __row_id"
+                query, field_count, variables = setup(source, document)
+                time_sql, mapping = variables
+                rows = _small_source_rows(source, query, field_count)
+                if rows is not None:
+                    count = len(rows)
+                    small.add(rows, total, origin)
+                    if state is not None:
+                        state.organizing((total + count) / max(1, expected))
+                    collection.progress(f"Copying records: {total + count}/{expected} rows")
+                else:
+                    small.flush()
                     spill = Path(str(source.path) + ".tmp")
                     spill.mkdir(exist_ok=True)
-                    with tempfile.TemporaryDirectory(prefix=".union-", dir=spill) as temporary:
-                        bridge = Path(temporary) / "records.parquet"
-                        location = str(bridge).replace("'", "''")
-                        source.db.execute(
-                            f"COPY ({query}) TO '{location}' (FORMAT PARQUET, COMPRESSION ZSTD)",
-                            list(origin),
-                        )
+                    count = 0
+                    for first, last in _bridge_ranges(source):
                         check_cancel()
-                        with collection._case_lock:
-                            collection._active_case = case
-                        with case.operation(), native_scan_path(bridge) as scan_path:
-                            case.db.execute(
-                                "INSERT INTO events SELECT * FROM read_parquet(?, hive_partitioning=false)",
-                                [scan_path],
-                            )
+                        where = (
+                            ""
+                            if first == 1 and last == source.info["rows"]
+                            else f" WHERE __row_id BETWEEN {first} AND {last}"
+                        )
+                        _verify_range(source, first, last, where)
+                        query = (
+                            f"SELECT (__row_id+{total})::BIGINT, ?::VARCHAR AS c0, "
+                            f"?::VARCHAR AS c1, ?::VARCHAR AS c2, {time_sql} AS c3, {mapping} AS fields "
+                            f"FROM events{where}"
+                        )
+                        with tempfile.TemporaryDirectory(prefix=".union-", dir=spill) as temporary:
+                            bridge = Path(temporary) / "records.parquet"
+                            location = str(bridge).replace("'", "''")
+                            with collection._case_lock:
+                                collection._active_case = source
+                            with source.operation():
+                                batch_count = source.db.execute(
+                                    f"COPY ({query}) TO '{location}' (FORMAT PARQUET, COMPRESSION SNAPPY)",
+                                    list(origin),
+                                ).fetchone()[0]
+                            if batch_count != last - first + 1:
+                                raise ValueError("A source analysis has missing records")
+                            check_cancel()
+                            with collection._case_lock:
+                                collection._active_case = case
+                            with case.operation(), native_scan_path(bridge) as scan_path:
+                                written = case.db.execute(
+                                    "INSERT INTO events SELECT * FROM read_parquet(?, hive_partitioning=false)",
+                                    [scan_path],
+                                ).fetchone()[0]
+                                if written != batch_count:
+                                    raise ValueError(
+                                        "The compact grid did not retain every source record"
+                                    )
+                        count += batch_count
+                        if state is not None:
+                            state.organizing((total + count) / max(1, expected))
+                        collection.progress(f"Copying records: {total + count}/{expected} rows")
+                if count != source.info["rows"]:
+                    raise ValueError("A source analysis has missing records")
                 references.append(
                     {
                         "path": document["path"],
@@ -205,21 +270,22 @@ def organize_sparse(collection, sources):
                     }
                 )
                 total += count
-                if state is not None:
-                    state.organize_step()
                 collection.progress(
-                    f"Combined view: {number}/{len(sources)} analyses complete — {total} rows written"
+                    f"Compact grid: {number}/{len(sources)} analyses complete — {total} rows written"
                 )
             finally:
-                source.close()
+                _close_case(collection, source)
+        small.flush()
         check_cancel()
         actual = case.db.execute("SELECT count(*) FROM events").fetchone()[0]
-        if actual != total:
+        if actual != total or total != expected:
             raise ValueError("The combined view did not retain every source record")
-        atomic_json(manifest, {"format": FORMAT, "rows": total, "sources": references})
+        atomic_json(
+            manifest, {"format": FORMAT, "title": title, "rows": total, "sources": references}
+        )
         info = dict(
             path=str(manifest),
-            label="Combined collection",
+            label=title,
             size=manifest.stat().st_size,
             sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
             headers=headers,
@@ -240,21 +306,20 @@ def organize_sparse(collection, sources):
         document = dict(
             path=str(target),
             source=info,
-            view=json.loads(View(groups=[0], timestamp_columns=[3]).to_json()),
+            view=json.loads(
+                View(groups=[0] if mode == "combined" else [], timestamp_columns=[3]).to_json()
+            ),
             header="",
             verification={"status": "ok", "rows": actual, "expected": total},
         )
-        collection.report["raw_documents"] = [source for source, _origin in sources]
-        collection.report["documents"] = [document]
-        collection.report["organization_notes"] = [
-            f"Combined view: one grid, {total} rows and {len(headers)} columns; absent fields use compact storage."
-        ]
         completed = True
+        return document
     finally:
-        with collection._case_lock:
-            collection._cases.discard(case)
-            collection._active_case = None
-        case.close()
-        if not completed:
-            target.unlink(missing_ok=True)
-            shutil.rmtree(folder, ignore_errors=True)
+        try:
+            _close_case(collection, case)
+        except BaseException:
+            completed = False
+            raise
+        finally:
+            if not completed:
+                _remove_staged_grid(target, manifest)

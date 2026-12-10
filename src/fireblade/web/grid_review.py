@@ -3,16 +3,116 @@
 import json
 import re
 from bisect import bisect_right
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
+
+import duckdb
 
 from fireblade.core import case_workspace as ws
 from fireblade.core.models import View
 from fireblade.core.sessions import MAX_SESSION_BYTES
 
 MAX_MANIFEST = MAX_SESSION_BYTES
+
+
+def scoped_result(case, query, args, load):
+    """Keep a tiny per-handle cache of exact counts / empty columns for grid windows.
+
+    Raw events are immutable inside the Host. Derived expressions may involve
+    functions whose values change, so never memoize a query on a derived view.
+    Bookmarks and tag group tables have their own revisions.
+    """
+    if case.derived or len(query) > 32768:
+        return load()
+    try:
+        arguments = json.dumps(args, ensure_ascii=True, sort_keys=True)
+    except (TypeError, ValueError):
+        return load()
+    if len(arguments) > 32768:
+        return load()
+    key = (
+        query,
+        arguments,
+        case._bookmark_revision,
+        getattr(case, "_tag_group_revision", None),
+    )
+    if not hasattr(case, "_review_scope_cache"):
+        case._review_scope_cache = OrderedDict()
+    cache = case._review_scope_cache
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    result = load()
+    cache[key] = result
+    if len(cache) > 12:
+        cache.popitem(last=False)
+    return result
+
+
+def leaf_page(case, view, depth, offset, limit, total, projection=None):
+    """Read an evidence window without sorting millions of natural-order row IDs.
+
+    The importer assigns contiguous row IDs starting at one, and every merged
+    layout follows the same invariant. Fall back to the ordinary pager if the
+    returned IDs or exact count do not agree with that recorded layout. Narrow
+    projections need not fetch/expand every logical column of a very wide table.
+    """
+    from fireblade.core.sparse_union import expand_record, fields_from_record
+
+    limit = min(limit, case.settings.page_size)
+    where, args = case.where(view, depth)
+    order = case.order(view)
+    plain = not where and order == " ORDER BY __row_id" and total == case.info.get("rows")
+
+    def ordinary():
+        rows = case.page(view, path=depth, offset=offset, limit=limit)
+        return rows if projection is None else [tuple(row[i] for i in projection) for row in rows]
+
+    # The core keeps a reusable order for deep sorted/filtered pages. Preserve
+    # that behavior rather than re-sorting the same large scope horizontally.
+    if not plain and (projection is None or offset >= case.settings.max_loaded_rows):
+        return ordinary()
+    physical = case.sparse or projection is None
+    if not physical and len(projection) > 512:
+        return ordinary()
+    columns = (
+        "*"
+        if physical
+        else ",".join("__row_id" if i == 0 else case.column(i - 1) for i in projection)
+    )
+    try:
+        with case.operation():
+            if plain:
+                stop = min(total, offset + limit)
+                if offset >= stop:
+                    return []
+                rows = case.db.execute(
+                    f"SELECT {columns} FROM events WHERE __row_id>? AND __row_id<=? ORDER BY __row_id",
+                    [offset, stop],
+                ).fetchall()
+                if len(rows) != stop - offset or any(
+                    row[0] != offset + i for i, row in enumerate(rows, 1)
+                ):
+                    return ordinary()
+            else:
+                rows = case.db.execute(
+                    f"SELECT {columns} FROM events{where}{order} LIMIT ? OFFSET ?",
+                    args + [limit, offset],
+                ).fetchall()
+    except duckdb.OutOfMemoryException:
+        return ordinary()
+    if case.sparse:
+        if projection is None:
+            return [expand_record(case, row) for row in rows]
+        projected = []
+        for row in rows:
+            fields = dict(fields_from_record(case, row))
+            projected.append(tuple(row[0] if i == 0 else fields.get(i - 1) for i in projection))
+        return projected
+    return rows
+
 
 LNK_CLOCKS = {
     "sourcecreated": "Creation time of the shortcut file read by the parser.",
@@ -117,51 +217,83 @@ def provenance(case, values):
     }
 
 
-def source_ranges(case):
-    """The ranges of original records that make up an analysis."""
-    info = case.info
-    references = info.get("row_sources") or []
-    if case.sparse:
-        from fireblade.core.sparse_union import FORMAT
+@lru_cache(maxsize=2)
+def _verified_sparse_ranges(manifest, signature, expected_sha, expected_rows, budget):
+    from fireblade.core.sparse_union import FORMAT
 
+    try:
+        with manifest.open("rb") as stream:
+            content = stream.read(budget + 1)
+    except OSError as exc:
+        raise ValueError("The combined record references are unavailable.") from exc
+    if len(content) > budget:
+        raise ValueError("The combined record references exceed their memory budget.")
+    if sha256(content).hexdigest() != expected_sha:
+        raise ValueError("The combined record references have changed since import.")
+    payload = json.loads(content)
+    if (
+        not isinstance(payload, dict)
+        or payload.get("format") != FORMAT
+        or payload.get("rows") != expected_rows
+        or not isinstance(payload.get("sources"), list)
+    ):
+        raise ValueError("Invalid combined record references.")
+    references = payload["sources"]
+    first = 1
+    starts = []
+    for reference in references:
+        if (
+            not isinstance(reference, dict)
+            or not isinstance(reference.get("path"), str)
+            or not reference["path"]
+            or type(reference.get("first_row")) is not int
+            or reference["first_row"] != first
+            or type(reference.get("rows")) is not int
+            or reference["rows"] < 0
+        ):
+            raise ValueError("Invalid combined record references.")
+        starts.append(first)
+        first += reference["rows"]
+    if first - 1 != expected_rows:
+        raise ValueError("Combined record references do not cover the recorded rows.")
+    # Do not cache a file that was replaced during the bounded read.
+    if _file_signature(manifest) != signature:
+        raise ValueError("The combined record references have changed since import.")
+    return references, starts
+
+
+def _file_signature(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _range_index(case):
+    info = case.info
+    if case.sparse:
         manifest = Path(str(info.get("path", "")).replace("\\", "/"))
         if not manifest.is_file():
             manifest = case.path.parent.parent / "results" / manifest.parent.name / manifest.name
         try:
-            with manifest.open("rb") as stream:
-                content = stream.read(MAX_MANIFEST + 1)
+            signature = _file_signature(manifest)
         except OSError as exc:
             raise ValueError("The combined record references are unavailable.") from exc
-        if len(content) > MAX_MANIFEST:
-            raise ValueError("The combined record references exceed their memory budget.")
-        if sha256(content).hexdigest() != info.get("sha256"):
-            raise ValueError("The combined record references have changed since import.")
-        payload = json.loads(content)
-        if (
-            not isinstance(payload, dict)
-            or payload.get("format") != FORMAT
-            or payload.get("rows") != info.get("rows")
-            or not isinstance(payload.get("sources"), list)
-        ):
-            raise ValueError("Invalid combined record references.")
-        references = payload["sources"]
-        first = 1
-        for reference in references:
-            if (
-                not isinstance(reference, dict)
-                or not isinstance(reference.get("path"), str)
-                or not reference["path"]
-                or type(reference.get("first_row")) is not int
-                or reference["first_row"] != first
-                or type(reference.get("rows")) is not int
-                or reference["rows"] < 0
-            ):
-                raise ValueError("Invalid combined record references.")
-            first += reference["rows"]
-        if first - 1 != info["rows"]:
-            raise ValueError("Combined record references do not cover the recorded rows.")
-        return references
-    return references or [{"path": str(case.path), "first_row": 1, "rows": info.get("rows", 0)}]
+        return _verified_sparse_ranges(
+            manifest, signature, info.get("sha256"), info.get("rows"), MAX_MANIFEST
+        )
+    references = info.get("row_sources")
+    if not references:
+        return [{"path": str(case.path), "first_row": 1, "rows": info.get("rows", 0)}], [1]
+    cached = getattr(case, "_review_range_index", None)
+    if cached is not None and cached[0] is references:
+        return cached
+    cached = references, [item["first_row"] for item in references]
+    case._review_range_index = cached
+    return cached
+
+
+def source_ranges(case):
+    """The verified ranges of original records that make up an analysis."""
+    return _range_index(case)[0]
 
 
 def record_path(library, folder, case, recorded, aliases=None):
@@ -193,8 +325,7 @@ def portable_aliases(folder):
 
 def record_keys(library, folder, case, row_ids):
     """Map grid positions to original analysis paths and row numbers."""
-    references = source_ranges(case)
-    starts = [item["first_row"] for item in references]
+    references, starts = _range_index(case)
     paths = {}
     aliases = portable_aliases(folder)
     result = {}

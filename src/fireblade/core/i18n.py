@@ -521,6 +521,8 @@ EN = {
     "Analyses ouvertes…": "Open analyses…",
     "Onglet suivant": "Next tab",
     "Onglet précédent": "Previous tab",
+    "Onglets précédents": "Previous tabs",
+    "Onglets suivants": "Next tabs",
     "Espace de travail": "Workspace",
     "Analyse": "Analysis",
     "Chronologie seule": "Timeline only",

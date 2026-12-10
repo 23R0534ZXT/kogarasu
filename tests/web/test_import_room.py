@@ -121,7 +121,11 @@ def test_the_layout_can_be_changed_after_the_import_and_back(lib, monkeypatch):
     assert len(library.case(identifier)["analyses"]) == 4, "one grid per file again"
 
 
-def test_layout_progress_reports_annotation_scan_and_row_batches(lib):
+def test_layout_progress_reports_annotation_scan_and_row_batches(lib, monkeypatch):
+    from fireblade.core import collection_organization
+
+    # Exercise several native bounded-copy batches without a huge fixture.
+    monkeypatch.setattr(collection_organization, "MERGE_BATCH_ROWS", 2048)
     library, identifier, tmp_path = lib
     source = _many(tmp_path / "progress", 4)
     (source / "f0.csv").write_text("Time,Host,User\n" + "2026-11-01T10:00:00Z,PC,U\n" * 10000)
@@ -168,8 +172,9 @@ def test_per_file_layout_keeps_each_file_without_widening_its_schema(lib):
     assert all(len(a["source_info"]["headers"]) <= 5 for a in case["analyses"]), "not widened"
 
 
-def test_a_family_too_wide_to_merge_is_split_by_shape_and_says_so(lib, monkeypatch):
-    """'One grid per artifact family' on files of many shapes must not build one huge table."""
+def test_a_wide_family_stays_one_compact_grid_and_says_so(lib, monkeypatch):
+    """One grid per artifact family remains true even when the union is very wide."""
+
     from fireblade.core import collection_organization
 
     library, identifier, tmp_path = lib
@@ -181,11 +186,12 @@ def test_a_family_too_wide_to_merge_is_split_by_shape_and_says_so(lib, monkeypat
             f"Time,Shape{number % 4}a,Shape{number % 4}b\n2026-11-01T10:00:00Z,x,y{number}\n"
         )
     result = library.import_source(identifier, folder, organization="artifacts")
-    assert result["analyses"] == 4, result
-    assert "Too many columns to merge" in result["notice"], result
+    assert result["analyses"] == 1, result
+    assert "compact storage" in result["notice"], result
     case = library.case(identifier)
     assert sum(a["source_info"]["rows"] for a in case["analyses"]) == 8, "no row lost"
-    assert all(len(a["source_info"]["headers"]) <= 6 for a in case["analyses"])
+    assert case["analyses"][0]["source_info"]["storage_format"] == "sparse-union-v1"
+    assert len(case["analyses"][0]["source_info"]["headers"]) > 6
 
 
 def test_the_layout_step_counts_its_families_and_names_the_one_it_is_on(lib):

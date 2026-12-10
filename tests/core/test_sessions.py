@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from fireblade.core import sessions
@@ -134,3 +137,44 @@ def test_analysis_counts_have_no_fixed_thousand_or_five_thousand_ceiling(tmp_pat
     sessions.write_session(target, documents, len(documents) - 1)
     restored, active = sessions.read_session(target)
     assert len(restored) == 5100 and active == 5099
+
+
+def test_decoded_session_payload_preserves_independent_view_and_metadata(tmp_path):
+    document = snapshot(tmp_path)
+    document.source_info = {"headers": ["One", "Two"]}
+    document.view.groups = [0]
+    document.view.group_intervals = {"0": "day"}
+    document.web_display = {"hidden": [2]}
+    target = tmp_path / "payload.fireblade-session"
+    sessions.write_session(target, [document], 0)
+    payload = json.loads(target.read_text())
+    restored, active = sessions.snapshots_from_payload(target, payload)
+    assert active == 0 and restored == [document]
+    restored[0].view.groups.append(1)
+    restored[0].view.group_intervals["0"] = "year"
+    restored[0].source_info["headers"].append("Three")
+    restored[0].web_display["hidden"].clear()
+    assert payload["documents"][0]["view"]["groups"] == [0]
+    assert payload["documents"][0]["view"]["group_intervals"] == {"0": "day"}
+    assert payload["documents"][0]["source"]["headers"] == ["One", "Two"]
+    assert payload["documents"][0]["web_display"] == {"hidden": [2]}
+
+
+def test_parent_path_batch_resolution_still_rejects_aliases_and_missing_files(tmp_path):
+    folder = tmp_path / "analyses"
+    folder.mkdir()
+    document = snapshot(folder)
+    alias = folder / "alias.timeline"
+    try:
+        alias.symlink_to(Path(document.path))
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks unavailable on this platform")
+    target = tmp_path / "payload.fireblade-session"
+    snapshots = [document, AnalysisSnapshot(str(alias), {}, View(), b"")]
+    with pytest.raises(ValueError, match="dupliquée"):
+        sessions.write_session(target, snapshots, 0)
+    sessions.write_session(target, [document], 0)
+    payload = json.loads(target.read_text())
+    Path(document.path).unlink()
+    with pytest.raises(ValueError, match="absente"):
+        sessions.snapshots_from_payload(target, payload)

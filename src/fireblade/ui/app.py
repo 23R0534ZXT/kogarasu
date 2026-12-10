@@ -793,7 +793,16 @@ class Window(
         self.setWindowTitle("Fireblade")
         self.update_alert_context_bar()
 
-    def attach(self, case, initial_view=None, header_state=None, auto_layout=None):
+    def attach(
+        self,
+        case,
+        initial_view=None,
+        header_state=None,
+        auto_layout=None,
+        *,
+        document_index=None,
+        refresh_case_panels=True,
+    ):
         if hasattr(self, "workbench"):
             self.workbench.setCurrentIndex(0)
         initial_view, auto_layout = self.prepare_context_view(case, initial_view, auto_layout)
@@ -830,10 +839,7 @@ class Window(
         self.tree.selectionModel().currentChanged.connect(self.show_details)
         self.tree.header().setSectionsMovable(True)
         self.tree.header().setSectionResizeMode(QHeaderView.Interactive)
-        for i in range(self.model.columnCount()):
-            self.tree.setColumnHidden(i, False)
-            self.tree.header().moveSection(self.tree.header().visualIndex(i), i)
-            self.tree.setColumnWidth(i, 90 if i == 0 else 150)
+        self.tree.reset_columns()
         self.sort_column.blockSignals(True)
         self.sort_column.clear()
         self.sort_column.addItem("Ordre source", None)
@@ -855,13 +861,13 @@ class Window(
         self.restore_pins()
         if use_auto_layout:
             self.restore_format_layout()
-        self.track_case()
+        self.track_case(document_index)
         if getattr(self, "hayabusa_panel", None):
             self.hayabusa_panel.ensure_assistant_scope()
         if not header_state:
             self.configure_context_columns()
         self.update_alert_context_bar()
-        if hasattr(self, "active_investigation"):
+        if refresh_case_panels and hasattr(self, "active_investigation"):
             self.remember_investigation_collection()
             self.update_investigation_badge()
 

@@ -231,7 +231,7 @@ class InvestigationMixin:
         self.refresh_investigations()
         self.workbench.setCurrentIndex(self.cases_tab_index)
 
-    def update_investigation_badge(self):
+    def update_investigation_badge(self, *, refresh_panels=True):
         if not hasattr(self, "case_badge"):
             return
         data = self.active_investigation
@@ -256,9 +256,9 @@ class InvestigationMixin:
         self.save_case_action.setEnabled(data is not None)
         self.close_case_action.setEnabled(data is not None)
         self.case_collection_panel.setVisible(data is not None)
-        if getattr(self, "operations_panel", None) is not None:
+        if refresh_panels and getattr(self, "operations_panel", None) is not None:
             self.operations_panel.refresh()
-        if getattr(self, "graph_panel", None) is not None:
+        if refresh_panels and getattr(self, "graph_panel", None) is not None:
             self.graph_panel.reload()
         self.update_case_gate()
 
@@ -405,7 +405,9 @@ class InvestigationMixin:
             self.investigation_collections.append(
                 dict(path=path, name=self.collection.root.name[:256])
             )
-        self.refresh_investigation_collections()
+            self.refresh_investigation_collections()
+        elif self.case_collections_combo.currentData() != path:
+            self.refresh_investigation_collections()
 
     def refresh_investigation_collections(self):
         self.case_collections_combo.blockSignals(True)
@@ -447,7 +449,7 @@ class InvestigationMixin:
             self.error(exc)
         self.refresh_investigation_collections()
 
-    def persist_investigation(self, automatic=False, *, active_collection=None):
+    def persist_investigation(self, automatic=False, *, active_collection=None, refresh_ui=True):
         if getattr(self, "_case_destruction_in_progress", False):
             return False
         if self.active_investigation is None:
@@ -474,8 +476,9 @@ class InvestigationMixin:
                 self.closed_documents,
             )
             self.active_investigation = data
-            self.update_investigation_badge()
-            self.refresh_investigations()
+            self.update_investigation_badge(refresh_panels=refresh_ui)
+            if refresh_ui:
+                self.refresh_investigations()
             return True
         except Exception as exc:
             message = "Le case n’a pas été enregistré : " + str(exc)
@@ -647,7 +650,14 @@ class InvestigationMixin:
             self.sync_tabs()
             if snapshots:
                 snapshot = snapshots[active]
-                self.attach(candidate, snapshot.view, snapshot.header_state, auto_layout=False)
+                self.attach(
+                    candidate,
+                    snapshot.view,
+                    snapshot.header_state,
+                    auto_layout=False,
+                    document_index=active,
+                    refresh_case_panels=False,
+                )
                 candidate = None
             self.refresh_investigation_collections()
             self.show_collection_report(self.collection.report if self.collection else None)

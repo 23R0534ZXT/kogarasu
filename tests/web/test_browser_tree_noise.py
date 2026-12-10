@@ -3,6 +3,7 @@
 import json
 
 from _audit import pick_import_source
+from playwright.sync_api import expect
 
 
 def test_wide_configuration_documents_are_named_and_collapsed_behind_the_artifacts(
@@ -24,31 +25,56 @@ def test_wide_configuration_documents_are_named_and_collapsed_behind_the_artifac
     page.click('[data-act="preview-path"]')
     page.wait_for_selector("#preview-body .preview-card")
     page.click("#preview-import")
-    page.wait_for_function("state.openCase.analyses.length === 3", timeout=60000)
+    # Wide supporting JSON schemas now share a sparse grid rather than
+    # fragmenting the requested artifact-family layout by schema.
+    page.wait_for_function(
+        "state.openCase.analyses.length === 2 && rowsRequest === null", timeout=60000
+    )
     children = page.locator("#tree .node.child")
-    assert children.count() == 1
-    assert children.first.inner_text().strip() == "Exports CSV"
-    support = page.locator("#tree .node.grp", has_text="Supporting files (2)")
+    expect(children).to_have_count(1)
+    expect(children.first).to_have_text("Exports CSV")
+    assert page.evaluate("currentAnalysis().family") == "Exports CSV"
+    support = page.locator("#tree .node.grp", has_text="Supporting files (1)")
     assert support.get_attribute("aria-expanded") == "false"
     assert page.locator("#tree .node.grp", has_text="Exports CSV").count() == 0
     support.click()
-    assert children.count() == 3
-    names = children.all_inner_texts()
-    assert any("config-alpha.json" in name for name in names)
-    assert any("config-beta.json" in name for name in names)
-    assert not any("setting_" in name for name in names)
+    expect(children).to_have_count(2)
+    assert not any("setting_" in name for name in children.all_inner_texts())
+    merged = page.evaluate(
+        "state.openCase.analyses.find(item => item.family === 'Supporting files')"
+    )
+    assert merged["source_info"]["rows"] == 2
+    assert {file["path"].rsplit("/", 1)[-1] for file in merged["tree_source_files"]} == {
+        "config-alpha.json",
+        "config-beta.json",
+    }
     support.click()
-    page.fill("#tree-search", "config-beta.json")
-    assert children.count() == 1
-    assert "config-beta.json" in children.first.inner_text()
-    children.first.click()
-    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 1 row')")
+    for prefix in ("alpha", "beta"):
+        page.fill("#tree-search", f"config-{prefix}.json")
+        expect(children).to_have_count(1)
+        expect(children.first).to_contain_text(f"config-{prefix}.json")
+        children.first.click()
+        page.wait_for_function(
+            "filename => state.total === 1 && rowsRequest === null "
+            "&& state.filters.some(filter => String(filter.value).includes(filename))",
+            arg=f"config-{prefix}.json",
+        )
+        # The original member is still selectable and its far-offscreen field
+        # has the exact source value, not the other file's sparse placeholder.
+        column = f"{prefix}_setting_1599"
+        page.evaluate("openColumnManager()")
+        page.fill("#column-search", column)
+        page.click("#columns-list [data-jump-column]")
+        page.wait_for_function(
+            "name => rowsRequest === null && String(state.rows[0]?.[state.columns.indexOf(name)]) === '1599'",
+            arg=column,
+        )
     page.fill("#tree-search", "")
-    assert children.count() == 1  # searching did not change the analyst's collapsed state
+    expect(children).to_have_count(1)  # searching did not change the analyst's collapsed state
     page.click("#tree-expand")
-    assert children.count() == 3
+    expect(children).to_have_count(2)
     page.select_option("#tree-mode", "flat")
-    assert children.count() == 3
+    expect(children).to_have_count(2)
     assert page.locator("#tree .node.grp").count() == 1
     page.select_option("#tree-mode", "families")
-    assert children.count() == 3
+    expect(children).to_have_count(2)

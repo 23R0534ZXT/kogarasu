@@ -7,6 +7,9 @@ puts in); a message added to the core without an entry here is caught by
 """
 
 ERRORS = {
+    "Disposition de vue invalide": "Invalid view layout",
+    "Le fichier source a changé pendant le calcul SHA-256": "The source file changed during the SHA-256 calculation",
+    "Le fichier source a changé avant l’import": "The source file changed before import",
     "Liste de valeurs typée": "Typed value list",
     "Égalité numérique typée": "Typed numeric equality",
     "Analyse dupliquée : {}": "Duplicate analysis: {}",

@@ -2,14 +2,62 @@
 
 import csv
 import glob
+import hashlib
 import os
 import string
 import tempfile
 import unicodedata
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 CHUNK_BYTES = 16 * 1024 * 1024
+
+
+def file_identity(stat):
+    """Stable identity/contents metadata; reading may itself change access time."""
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+@dataclass(frozen=True)
+class CsvFingerprint:
+    source: Path
+    delimiter: str | None
+    sha256: str
+    needs_validation: bool
+    identity: tuple
+
+    def matches(self, source, delimiter, stat):
+        return (
+            self.source == source
+            and self.delimiter == delimiter
+            and self.identity == file_identity(stat)
+        )
+
+
+def inspect_source(source, delimiter, check_cancelled):
+    """Fingerprint a source and flag strict CSV validation in the same read."""
+    source = Path(source).resolve()
+    before = file_identity(source.stat())
+    separators = (delimiter,) if delimiter else (",", ";", "\t", "|")
+    field_ends = tuple(value.encode() for value in separators)
+    record_ends = tuple(value + end for value in field_ends for end in (b"\r", b"\n"))
+    # A multibyte separator can straddle raw buffer boundaries.
+    needs_validation = any(len(value) > 1 for value in field_ends)
+    digest = hashlib.sha256()
+    with source.open("rb") as stream:
+        while chunk := stream.read(4 * 1024 * 1024):
+            check_cancelled()
+            digest.update(chunk)
+            if not needs_validation:
+                needs_validation = (
+                    b'"' in chunk
+                    or chunk.endswith(field_ends)
+                    or any(marker in chunk for marker in record_ends)
+                )
+    if before != file_identity(source.stat()):
+        raise ValueError("Le fichier source a changé pendant le calcul SHA-256")
+    return CsvFingerprint(source, delimiter, digest.hexdigest(), needs_validation, before)
 
 
 @contextmanager

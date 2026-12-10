@@ -212,18 +212,24 @@ class OutcomeModel(QAbstractTableModel):
         if role == Qt.ToolTipRole:
             return str(entry.get("path", ""))
         if role == Qt.DisplayRole:
-            status = translate(STATUSES.get(entry["status"], entry["status"]))
-            if outcome(entry) == "errors" and entry["status"] == "attention":
-                status += translate(" · erreur de lecteur")
-            if entry.get("ignored"):
-                status += translate(" · écarté")
-            return [
-                status,
-                str(entry.get("path", "")),
-                ", ".join(entry.get("tools", [])),
-                translate(str(entry.get("error") or entry.get("reason") or "")),
-                sum(len(run.get("outputs", [])) for run in entry.get("runs", [])),
-            ][index.column()]
+            # During proxy sorting Qt repeatedly asks for one particular cell,
+            # so do not also compute the other four display values.
+            column = index.column()
+            if column == 0:
+                status = translate(STATUSES.get(entry["status"], entry["status"]))
+                if entry["status"] == "attention" and outcome(entry) == "errors":
+                    status += translate(" · erreur de lecteur")
+                if entry.get("ignored"):
+                    status += translate(" · écarté")
+                return status
+            if column == 1:
+                return str(entry.get("path", ""))
+            if column == 2:
+                return ", ".join(entry.get("tools", []))
+            if column == 3:
+                return translate(str(entry.get("error") or entry.get("reason") or ""))
+            if column == 4:
+                return sum(len(run.get("outputs", [])) for run in entry.get("runs", []))
 
 
 class OutcomeFilter(QSortFilterProxyModel):
@@ -234,6 +240,8 @@ class OutcomeFilter(QSortFilterProxyModel):
         entry = self.sourceModel().entries[row]
         if self.status and outcome(entry) != self.status:
             return False
+        if not self.query:
+            return True
         return (
             self.query
             in (
@@ -244,6 +252,24 @@ class OutcomeFilter(QSortFilterProxyModel):
                 + " ".join(entry.get("tools", []))
             ).casefold()
         )
+
+
+def row_signature(entry):
+    """The fields which can affect table cells, sorting or filters.
+
+    Keep immutable values rather than previous entry dictionaries: a caller may
+    update an existing entry in-place when a reader completes.
+    """
+    return (
+        entry.get("path"),
+        entry["status"],
+        bool(entry.get("ignored")),
+        outcome(entry),
+        tuple(entry.get("tools", [])),
+        entry.get("error"),
+        entry.get("reason"),
+        sum(len(run.get("outputs", [])) for run in entry.get("runs", [])),
+    )
 
 
 def elapsed_text(seconds):
@@ -260,6 +286,7 @@ class CollectionReport(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._text = ""
+        self._row_signatures = []
         self.report = None
         self.on_changed = None
         self.on_analyse = None
@@ -335,7 +362,7 @@ class CollectionReport(QWidget):
             buttons.addWidget(button)
         layout.addWidget(actions_row)
         complete = QPushButton("Bilan complet")
-        complete.clicked.connect(lambda: self.details.setPlainText(self._text))
+        complete.clicked.connect(lambda: self.details.setPlainText(self.toPlainText()))
         history = QPushButton("Historique…")
         history.setToolTip(
             "Fichier par fichier : ce qui a été importé, écarté, refusé, et pourquoi."
@@ -352,6 +379,10 @@ class CollectionReport(QWidget):
         self.proxy = OutcomeFilter(self)
         self.proxy.setSourceModel(self.model)
         self.table.setModel(self.proxy)
+        # Open in acquisition order. Eagerly sorting every file's translated
+        # status before the analyst even looks at the list is especially costly
+        # on large receipts. A header click still requests ordinary Qt sorting.
+        self.table.horizontalHeader().setSortIndicator(-1, Qt.AscendingOrder)
         self.table.setSortingEnabled(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -377,7 +408,7 @@ class CollectionReport(QWidget):
         self.refresh_buttons()
 
     def summary_text(self):
-        counts = Counter(outcome(e) for e in self.model.entries)
+        counts = Counter(signature[3] for signature in self._row_signatures)
         # The template is translated before formatting, so the English entry can
         # be found: a formatted string never matches a table entry.
         head = translate(
@@ -444,6 +475,7 @@ class CollectionReport(QWidget):
         self.show_progress(report)
         self.model.beginResetModel()
         self.model.entries = list(report.get("files", [])) if report else []
+        self._row_signatures = [row_signature(entry) for entry in self.model.entries]
         self.model.endResetModel()
         self.open_folder.setEnabled(report is not None)
         self.copy_button.setEnabled(report is not None)
@@ -461,45 +493,60 @@ class CollectionReport(QWidget):
                 "« Voir le fichier » affiche un aperçu de son contenu, sans jamais modifier la preuve."
             )
             if report
-            else text
+            else self.toPlainText()
         )
         self.filter()
 
     def refresh(self, report, text):
-        self.show_progress(report)
         """A collection that is still running: rows appear, states change.
 
         A reset at every file would drop the selection and the scroll position on
         every tick, so rows are only appended and the cells already shown are the
         only ones repainted.
         """
+        self.show_progress(report)
         self.report = report
         self._text = text
         entries = list(report.get("files", [])) if report else []
         model = self.model
         shown = model.entries
+        signatures = [row_signature(entry) for entry in entries]
+        previous = self._row_signatures
+        self._row_signatures = signatures
         if len(entries) < len(shown) or any(
-            entries[index].get("path") != shown[index].get("path") for index in range(len(shown))
+            signatures[index][0] != previous[index][0] for index in range(len(shown))
         ):
             model.beginResetModel()
             model.entries = entries
             model.endResetModel()
-        elif len(entries) > len(shown):
-            model.beginInsertRows(QModelIndex(), len(shown), len(entries) - 1)
-            model.entries = entries
-            model.endInsertRows()
         else:
-            model.entries = entries
-            if entries:
+            if len(entries) > len(shown):
+                model.beginInsertRows(QModelIndex(), len(shown), len(entries) - 1)
+                model.entries = entries
+                model.endInsertRows()
+            else:
+                model.entries = entries
+            # Notify only changed existing rows; the dynamic proxy will update
+            # those rows' sort/filter positions, including during an append.
+            changes = []
+            for index, old in enumerate(previous):
+                if signatures[index] != old:
+                    if changes and changes[-1][1] == index - 1:
+                        changes[-1] = (changes[-1][0], index)
+                    else:
+                        changes.append((index, index))
+            # A large batch of scattered changes is cheaper to announce once.
+            if len(changes) > 128:
+                changes = [(changes[0][0], changes[-1][1])]
+            for first, last in changes:
                 model.dataChanged.emit(
-                    model.index(0, 0), model.index(len(entries) - 1, model.columnCount() - 1)
+                    model.index(first, 0), model.index(last, model.columnCount() - 1)
                 )
         self.open_folder.setEnabled(True)
         self.copy_button.setEnabled(True)
         self.export_button.setEnabled(True)
         self.summary.setText(self.summary_text())
-        if self.proxy.status or self.proxy.query:
-            self.filter()
+        self.refresh_buttons()
         return True
 
     def filter(self, *_):
@@ -702,7 +749,7 @@ class CollectionReport(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.report["output"]))))
 
     def toPlainText(self):
-        return self._text
+        return self._text() if callable(self._text) else self._text
 
     def setPlainText(self, text):
         self._text = text

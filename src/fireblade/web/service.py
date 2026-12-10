@@ -24,8 +24,9 @@ import tempfile
 import threading
 import time as clock
 import uuid
+from collections import OrderedDict
 from contextlib import closing, contextmanager, nullcontext, suppress
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, time
 from functools import lru_cache, wraps
 from itertools import chain, islice
@@ -50,7 +51,12 @@ from fireblade.core.errors import OperationCancelled, cancellation_scope, job_ca
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.core.models import OPERATORS as CORE_OPERATORS
 from fireblade.core.models import AnalysisSnapshot, Filter, SortKey, View
-from fireblade.core.sessions import MAX_SESSION_BYTES, read_session
+from fireblade.core.sessions import (
+    MAX_SESSION_BYTES,
+    read_session,
+    resolve_analysis_path,
+    snapshots_from_payload,
+)
 from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN, TAG_GROUP_COLUMN
 from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore, timeline_column_options
 from fireblade.core.workspace_reader import WorkspaceReader
@@ -189,6 +195,8 @@ class Library:
         self._downloads: dict[Path, str] = {}
         self._client_previews: dict[str, tuple] = {}
         self._search_cache = SearchCache()
+        self._collection_tree_cache = OrderedDict()
+        self._collection_tree_bytes = 0
 
     def _require_live_case(self, identifier, *, allow_shutting_down=False):
         with self._lock:
@@ -351,12 +359,16 @@ class Library:
     def _settings(self, threads: str = "query"):
         """The engine settings the saved preferences describe: for the next analyses opened."""
         from fireblade.core import machine
-        from fireblade.core.settings import Settings
+        from fireblade.core.settings import Settings, available_memory_mb
 
         stored = self.preferences()
         wanted = stored["parsing_threads" if threads == "parsing" else "query_threads"]
         if not stored["resource_memory_mb"] and not wanted:
-            return Settings(threads=0) if threads == "parsing" else Settings()
+            if threads == "parsing":
+                return Settings(threads=0)
+            # Automatic should neither force a single CPU on a workstation
+            # nor overcommit the four retained grid handles in a container.
+            return Settings(memory_mb=max(64, min(2048, available_memory_mb() // 5)), threads=0)
         memory = stored["resource_memory_mb"] or machine.from_settings(0, 0).memory_mb
         return Settings(memory_mb=max(64, min(16384, int(memory))), threads=int(wanted))
 
@@ -449,6 +461,7 @@ class Library:
         ]
         summary["collection_count"] = len(summary["collections"])
         collection_cache = {}
+        family_profiles = {}
         owners = {}
         for entry in summary["collections"]:
             directory = Path(entry["path"])
@@ -473,16 +486,18 @@ class Library:
                 if owner
                 else {"key": "", "name": "Analyses outside a collection"}
             )
-            item["family"] = self._family_of(item)
+            item["family"] = self._family_of(item, family_profiles)
             action = owner.get("family_controls", {}).get(item["recorded_path"])
             if action:
-                item["family_layout"] = action
+                item["family_layout"] = dict(action)
                 label = english.english_text(action["label"]).split(" · ", 1)[0]
                 item["family"] = "Supporting files" if label == "Files" else label
             if item["family"] == "Supporting files":
                 self._supporting_tree_name(item, collection_cache)
             if files := owner.get("tree_sources", {}).get(item["recorded_path"]):
-                item["tree_source_files"] = files
+                item["tree_source_files"] = [
+                    {**file, "first_rows": list(file["first_rows"])} for file in files
+                ]
                 # Retain the human-facing source names for ordinary tree searches too.
                 item["tree_sources"] = [file["label"] for file in files]
         layouts = {info["layout"] for info in collection_cache.values()}
@@ -490,16 +505,37 @@ class Library:
         return summary
 
     @staticmethod
-    def _collection_tree_info(directory: Path, *, key=None) -> dict:
+    def _metadata_stamp(path):
+        try:
+            stat = Path(path).stat()
+            return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+        except OSError:
+            return None
+
+    def _collection_tree_info(self, directory: Path, *, key=None) -> dict:
         """The collection folder an analysis lives under, named after its evidence."""
         key = key or directory.name
         name = key
         report = directory / "collection.json"
+        stamp = self._metadata_stamp(report)
+        cache_key = directory, key
+        with self._lock:
+            cached = self._collection_tree_cache.get(cache_key)
+        if (
+            cached
+            and cached[0] == stamp
+            and all(self._metadata_stamp(path) == signature for path, signature in cached[1])
+        ):
+            with self._lock:
+                if self._collection_tree_cache.get(cache_key) is cached:
+                    self._collection_tree_cache.move_to_end(cache_key)
+            return cached[2]
         layout = None
         supporting = {}
         family_controls = {}
         tree_sources = {}
         documents = []
+        dependencies = None
         try:
             metadata = json.loads(report.read_text(encoding="utf-8"))
             documents = [doc["path"] for doc in metadata.get("documents") or []]
@@ -511,6 +547,19 @@ class Library:
                     supporting.setdefault(shape, set()).add(source_name)
             source = (metadata.get("disk") or {}).get("source") or metadata.get("source")
             layout = metadata.get("organization")
+            from fireblade.core.sparse_union import sparse
+
+            # Unlike dense row references, sparse reference manifests are
+            # independent files and can change without the receipt changing.
+            manifests = {
+                doc["source"]["path"]
+                for doc in [
+                    *(metadata.get("documents") or []),
+                    *(metadata.get("split_grids") or []),
+                ]
+                if sparse(doc.get("source") or {})
+            }
+            dependencies = tuple((path, self._metadata_stamp(path)) for path in manifests)
             family_controls = family_layout.controls(metadata, key)
             tree_sources = family_layout.tree_sources(metadata)
             if layout not in ("files", "artifacts", "combined", "schemas"):
@@ -519,7 +568,7 @@ class Library:
                 name = Path(str(source).replace("\\", "/")).name or key
         except (OSError, ValueError, AttributeError):
             pass
-        return {
+        result = {
             "key": key,
             "name": name,
             "layout": layout,
@@ -528,6 +577,30 @@ class Library:
             "tree_sources": tree_sources,
             "documents": documents,
         }
+        if (
+            stamp
+            and stamp[2] <= 32 * 1024**2
+            and dependencies is not None
+            and (
+                self._metadata_stamp(report) == stamp
+                and all(self._metadata_stamp(path) == signature for path, signature in dependencies)
+            )
+        ):
+            # The receipt can be large; cap retained tree summaries by receipt
+            # bytes as well as count and never keep the parsed receipt itself.
+            with self._lock:
+                previous = self._collection_tree_cache.pop(cache_key, None)
+                if previous:
+                    self._collection_tree_bytes -= previous[0][2]
+                self._collection_tree_cache[cache_key] = stamp, dependencies, result
+                self._collection_tree_bytes += stamp[2]
+                while (
+                    len(self._collection_tree_cache) > 4
+                    or self._collection_tree_bytes > 32 * 1024**2
+                ):
+                    _, removed = self._collection_tree_cache.popitem(last=False)
+                    self._collection_tree_bytes -= removed[0][2]
+        return result
 
     @staticmethod
     def _supporting_tree_name(item: dict, cache: dict) -> None:
@@ -539,7 +612,9 @@ class Library:
         headers = list(info.get("headers") or [])
         organized = "/results/organisation-" in str(item.get("source") or "").replace("\\", "/")
         if organized:
-            headers = headers[3:]  # the organized grid adds its three provenance columns
+            from fireblade.core.sparse_union import PREFIX, sparse
+
+            headers = headers[PREFIX if sparse(info) else 3 :]
             owner = cache.get((item.get("collection") or {}).get("key"), {})
             sources = sorted(owner.get("supporting", {}).get(tuple(headers), []))
         else:
@@ -554,7 +629,7 @@ class Library:
         item["tree_label"] = label
         item["tree_sources"] = sources
 
-    def _family_of(self, item: dict) -> str:
+    def _family_of(self, item: dict, profiles=None) -> str:
         """What an analysis is, as the desktop's tree names it: a recognised profile, else a family by name."""
         from fireblade.core.profiles import detect_profile
 
@@ -578,7 +653,13 @@ class Library:
             return "Hayabusa detection"
         if stem == "Contexte EVTX":
             return "EVTX context"
-        profile = detect_profile(info.get("headers") or [])
+        headers = tuple(info.get("headers") or [])
+        if profiles is None:
+            profile = detect_profile(headers)
+        else:
+            if headers not in profiles:
+                profiles[headers] = detect_profile(headers)
+            profile = profiles[headers]
         if profile is not None:
             return profile.name
         import re
@@ -618,12 +699,38 @@ class Library:
             raise ServiceError("Invalid Kogarasu session.")
         active = payload.get("active", 0)
         entries = []
+        relocated = None
+        parents = {}
+
+        def candidates(name):
+            # A moved Windows case can have thousands of now-absolute foreign
+            # paths. Walk the case once, not once per missing analysis. Keep at
+            # most two matches because any ambiguity must still be refused.
+            nonlocal relocated
+            if relocated is None:
+                wanted = {
+                    Path(str(doc["path"]).replace("\\", "/")).name
+                    for doc in documents
+                    if isinstance(doc, dict) and "path" in doc
+                }
+                relocated = {}
+                for directory, _, names in os.walk(folder, followlinks=False):
+                    for basename in wanted.intersection(names):
+                        matches = relocated.setdefault(basename, [])
+                        if len(matches) < 2:
+                            candidate = Path(directory) / basename
+                            if candidate.is_file() and not candidate.is_symlink():
+                                matches.append(candidate)
+            return relocated.get(name, [])
+
         for index, document in enumerate(documents):
             if not isinstance(document, dict) or "path" not in document:
                 continue
             source = document.get("source") or {}
             recorded = str(document["path"])
-            resolved = self._resolve_analysis(folder, recorded, source)
+            resolved = self._resolve_analysis(
+                folder, recorded, source, candidates=candidates, parents=parents
+            )
             entries.append(
                 {
                     "index": index,
@@ -749,16 +856,18 @@ class Library:
         return Path(str(fallback).replace("\\", "/")).stem or "analysis"
 
     @staticmethod
-    def _resolve_analysis(folder: Path, recorded: str, expected=None) -> Path | None:
+    def _resolve_analysis(
+        folder: Path, recorded: str, expected=None, *, candidates=None, parents=None
+    ) -> Path | None:
         # A Windows session stores backslashes; on Linux they are ordinary characters,
         # not separators, so the separator is normalised before anything else.
         candidate = Path(recorded.replace("\\", "/"))
         if candidate.is_absolute() and candidate.is_file():
-            return candidate.resolve()
+            return resolve_analysis_path(candidate, parents)
         if not candidate.is_absolute():
             relative = folder / candidate
             if relative.is_file():
-                return relative.resolve()
+                return resolve_analysis_path(relative, parents)
         name = candidate.name
         if not name or name in (".", ".."):
             return None
@@ -767,7 +876,7 @@ class Library:
         if not isinstance(expected, dict) or not expected.get("sha256"):
             return None
         matches = []
-        for path in folder.rglob(name):
+        for path in candidates(name) if candidates is not None else folder.rglob(name):
             if path.is_file() and not path.is_symlink():
                 matches.append(path)
             if len(matches) > 1:
@@ -1832,7 +1941,7 @@ class Library:
 
     @staticmethod
     @lru_cache(maxsize=2)
-    def _grid_session_fields(session: Path) -> dict:
+    def _grid_session_fields(session: Path, signature) -> dict:
         # Case revisions name immutable sessions. Retain the grid fields only.
         if session.stat().st_size > MAX_SESSION_BYTES:
             raise ServiceError("The session file is too large.")
@@ -1867,7 +1976,10 @@ class Library:
         case_data = self.library.read(identifier)
         session = self.library.session_path(case_data)
         try:
-            fields = self._grid_session_fields(session).get(index, {}) if session else {}
+            signature = self._metadata_stamp(session) if session else None
+            fields = (
+                self._grid_session_fields(session, signature).get(index, {}) if signature else {}
+            )
         except FileNotFoundError:
             return {}
         if not fields:
@@ -2760,7 +2872,7 @@ class Library:
                 return directory
         raise ServiceError("This collection is not in the case.")
 
-    def _recorded_import_reports(self, folder, selected=""):
+    def _recorded_import_reports(self, folder, selected="", *, include_legacy=True):
         """Case-local receipts only, before any presentation-only repairs."""
         registered = self.library.read(folder.name).get("collections") or []
         directories = set(self._local_receipt_directories(folder))
@@ -2783,7 +2895,7 @@ class Library:
                 continue
             if isinstance(payload, dict):
                 reports.append((directory, payload))
-        receipts = legacy_evtx_receipts(payload for _, payload in reports)
+        receipts = legacy_evtx_receipts(payload for _, payload in reports) if include_legacy else {}
         return reports, receipts
 
     def imports(self, identifier: str, *, reader_details: bool = False) -> dict:
@@ -5850,6 +5962,7 @@ class Library:
         drop_paths=(),
         auto_profiles: bool = False,
         publishing=None,
+        incoming_payload=None,
     ) -> tuple[int, int]:
         """Add a collection's documents to the case session; return (first index, count).
 
@@ -5875,17 +5988,28 @@ class Library:
                 ) from exc
         incoming, active = ([], -1)
         if Path(session_path).is_file():
-            incoming, active = read_session(Path(session_path))
+            if incoming_payload is None:
+                incoming, active = read_session(Path(session_path))
+            else:
+                # Both dictionaries are owned by this publication and remain
+                # read-only until the session is committed.
+                incoming, active = snapshots_from_payload(
+                    session_path, incoming_payload, copy_values=False
+                )
         removed = False
         if (drop_under is not None or drop_paths) and incoming:
             original_count = len(earlier) + len(earlier_closed)
-            incoming_paths = {Path(item.path).resolve() for item in incoming}
+            # read_session/snapshots_from_payload already resolved and checked
+            # all paths. Re-resolving the same 10k paths here needlessly walks
+            # every parent directory, often several times per switch.
+            incoming_paths = {item.path for item in incoming}
+            boundary = drop_under.resolve() if drop_under is not None else None
+            dropped = set(drop_paths)
 
             def keep(item):
-                path = Path(item.path).resolve()
-                return path in incoming_paths or (
-                    str(path) not in drop_paths
-                    and (drop_under is None or not path.is_relative_to(drop_under.resolve()))
+                return item.path in incoming_paths or (
+                    item.path not in dropped
+                    and (boundary is None or not Path(item.path).is_relative_to(boundary))
                 )
 
             earlier = [item for item in earlier if keep(item)]
@@ -5898,11 +6022,9 @@ class Library:
         # A collection's session names every document it ever produced, so a second
         # run of the same collection would add the same analyses again. The path is
         # the identity of an analysis file.
-        known = {str(Path(str(item.path))) for item in earlier + earlier_closed}
+        known = {item.path for item in chain(earlier, earlier_closed)}
         fresh = [
-            (position, item)
-            for position, item in enumerate(incoming)
-            if str(Path(str(item.path))) not in known
+            (position, item) for position, item in enumerate(incoming) if item.path not in known
         ]
         if not fresh and not removed:
             if collections is not None:
@@ -5926,7 +6048,14 @@ class Library:
         # Indexes shift: no cached handle may survive the rewrite.
         self.close_case(identifier)
         if auto_profiles:
-            combined[len(earlier) :] = self._profile_imports(combined[len(earlier) :], publishing)
+            prepared = {
+                doc["path"]
+                for doc in (incoming_payload or {}).get("documents", [])
+                if doc.get("host_profile_prepared")
+            }
+            combined[len(earlier) :] = self._profile_imports(
+                combined[len(earlier) :], publishing, prepared=prepared
+            )
         if publishing:
             publishing(0.85)
         # The closed analyses belong to the case too: an import must not drop them.
@@ -5941,25 +6070,26 @@ class Library:
         )
         return len(earlier), len(fresh)
 
-    def _profile_imports(self, snapshots, publishing=None):
+    def _profile_imports(self, snapshots, publishing=None, *, prepared=()):
         """Use verified import headers and publish all presentation changes in one save."""
         from duckdb import Error as DuckDBError
 
-        from fireblade.core.profiles import detect_profile
-
-        profiles = {}
+        plans = {}
         for index, snapshot in enumerate(snapshots):
-            if publishing:
+            if publishing and (index % 64 == 0 or index + 1 == len(snapshots)):
                 publishing(0.2 + 0.6 * index / len(snapshots))
             if job_cancelled():
                 break
+            if snapshot.path in prepared:
+                continue
             headers = tuple(snapshot.source_info.get("headers") or ())
             try:
-                if headers not in profiles:
-                    profiles[headers] = detect_profile(headers)
-                profile = profiles[headers]
-                if profile is not None:
-                    snapshots[index], _result = self._profile_snapshot(snapshot, profile, headers)
+                plan = self._automatic_profile_plan(headers, plans)
+                if plan is not None:
+                    profile, definitions, detected, planned_headers = plan
+                    snapshots[index], _result = self._profile_snapshot(
+                        snapshot, profile, headers, plan=(definitions, detected, planned_headers)
+                    )
             except OperationCancelled:
                 break
             except (ServiceError, ValueError, OSError, KeyError, DuckDBError):
@@ -5967,25 +6097,121 @@ class Library:
         return snapshots
 
     @staticmethod
-    def _session_metadata_bytes(documents):
-        payload = {"documents": documents}
-        return sum(
-            len(part.encode("utf-8", errors="backslashreplace"))
-            for part in json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(payload)
-        )
+    def _automatic_profile_plan(headers, plans):
+        """Resolve and compile one presentation plan per distinct import schema."""
+        from fireblade.core.profiles import detect_profile, profile_transformations, profile_view
 
-    def _fit_session_limit(self, output: Path, pack, progress=None) -> str:
+        if headers not in plans:
+            profile = detect_profile(headers)
+            plan = None
+            if profile is not None:
+                definitions = profile_transformations(profile, headers)
+                planned_headers = (*headers, *(definition["name"] for definition in definitions))
+                detected, _order = profile_view(profile, planned_headers)
+                plan = profile, definitions, detected, planned_headers
+            plans[headers] = plan
+        return plans[headers]
+
+    def _prepare_import_analyses(self, collection):
+        """Prepare presentation and empty-note metadata on the original writer.
+
+        A folder parser has already opened and verified each new database. Do
+        not close thousands of them just to reopen every recognized schema
+        during publication. These callbacks are local to this import and are
+        safe when parser workers finish in parallel.
+        """
+        from fireblade.core.collection_annotations import remember_empty_annotations
+
+        automatic = (
+            collection.report.get("organization") == "files" and self.preferences_auto_profiles()
+        )
+        plans, pending = {}, {}
+        lock = threading.Lock()
+
+        def prepare(case, document):
+            try:
+                if automatic and not job_cancelled():
+                    headers = tuple(document["source"].get("headers") or ())
+                    with lock:
+                        plan = self._automatic_profile_plan(headers, plans)
+                    if plan is not None:
+                        profile, definitions, detected, planned_headers = plan
+                        snapshot = AnalysisSnapshot(
+                            path=document["path"],
+                            source_info=document["source"],
+                            view=View.from_dict(document["view"]),
+                            header_state=b"",
+                        )
+                        snapshot, _result = self._profile_snapshot(
+                            snapshot,
+                            profile,
+                            headers,
+                            case=case,
+                            plan=(definitions, detected, planned_headers),
+                        )
+                        document["view"] = asdict(snapshot.view)
+                    document["host_profile_prepared"] = True
+            except Exception:  # noqa: BLE001 — optional presentation must not abort acquisition
+                # Presentation is advisory, not evidence acquisition. The
+                # publication fallback may still attempt this analysis later.
+                pass
+            if document.get("verification", {}).get("status") == "ok":
+                try:
+                    file = case.path.stat()
+                    keys = tuple(("derived", item["name"]) for item in case.derived)
+                    with lock:
+                        pending[document["path"]] = keys, (file.st_dev, file.st_ino)
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+
+        def committed(document):
+            try:
+                with lock:
+                    value = pending.pop(document["path"], None)
+                if value is not None:
+                    keys, identity = value
+                    remember_empty_annotations(document["path"], keys, identity=identity)
+            except Exception:  # noqa: BLE001 — never fail a verified grid for a cache
+                pass
+
+        collection.prepare_analysis = prepare
+        collection.analysis_committed = committed
+
+    @staticmethod
+    def _session_metadata_bytes(documents):
+        # write_session uses compact UTF-8 JSON. Retaining verification fields
+        # from the receipt here is conservative; include the full session envelope.
+        def size(value):
+            return len(
+                json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8", errors="backslashreplace"
+                )
+            )
+
+        envelope = dict(
+            format="fireblade-session",
+            version=1,
+            active=max(0, len(documents) - 1),
+            documents=[],
+            closed=[],
+        )
+        return size(envelope) + sum(map(size, documents)) + max(0, len(documents) - 1)
+
+    def _fit_session_limit(self, output: Path, pack, progress=None, *, report=None) -> str:
         """Only oversized metadata triggers automatic grouping; analysis counts are unrestricted."""
         from fireblade.core.collection import Collection
         from fireblade.core.collection_organization import organize
 
-        collection = Collection.reopen(output, pack)
-        report = collection.report
+        if report is None:
+            report = json.loads((output / "collection.json").read_text(encoding="utf-8"))
         if (
             report.get("organization") != "files"
             or self._session_metadata_bytes(report.get("documents") or []) <= MAX_SESSION_BYTES
         ):
             return ""
+        # Ordinary collections already fit. Only construct the importer and
+        # revisit its inventory if a compact layout is actually required.
+        collection = Collection.reopen(output, pack, self._import_settings(), report=report)
         raw = list(report["documents"])
         for mode in ("schemas", "artifacts", "combined"):
             report["documents"] = list(raw)
@@ -6015,6 +6241,7 @@ class Library:
                 identifier,
                 collection.output / "collection.fireblade-session",
                 drop_paths={item["path"] for item in report["pending_layout"]},
+                incoming_payload=self._collection_session_payload(report),
             )
         except Exception:
             if previous is not None:
@@ -6035,6 +6262,7 @@ class Library:
         from fireblade.core.collection import Collection
         from fireblade.core.collection_annotations import capture, restore
         from fireblade.core.collection_organization import organize
+        from fireblade.web.layout_cache import LayoutCache
 
         if mode not in ("files", "artifacts", "combined"):
             raise ServiceError(f"Unknown layout: {mode}")
@@ -6042,24 +6270,20 @@ class Library:
         folder = self.library.folder(identifier)
         pack = ToolPack(Path(self.tools_root or tempfile.gettempdir()))
         entries = [
-            entry
-            for entry, receipt in self._recorded_import_reports(folder)[0]
+            (entry, receipt)
+            for entry, receipt in self._recorded_import_reports(folder, include_legacy=False)[0]
             if receipt.get("kind") != "worksheet" and not receipt.get("disk")
         ]
         if progress:
             progress("Preparing layout · large cases may take several minutes", percent=None)
         if mode == "files":
             documents = []
-            for position, entry in enumerate(entries):
+            for position, (_entry, report) in enumerate(entries):
                 if progress:
                     progress(
                         f"Checking layout metadata · {position + 1}/{len(entries)} collections",
                         percent=None,
                     )
-                try:
-                    report = json.loads((entry / "collection.json").read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
                 documents.extend(report.get("raw_documents") or report.get("documents") or [])
             if self._session_metadata_bytes(documents) > MAX_SESSION_BYTES:
                 raise ServiceError(
@@ -6069,14 +6293,17 @@ class Library:
         changed = 0
         notices = []
         running = self._running_imports()
-        entries = [entry for entry in entries if str(entry) not in running]
+        entries = [(entry, report) for entry, report in entries if str(entry) not in running]
         grids = rows = 0
-        for position, entry in enumerate(entries):
-            collection = Collection.reopen(entry, pack)
+        for position, (entry, loaded_report) in enumerate(entries):
+            collection = Collection.reopen(
+                entry, pack, self._import_settings(), report=loaded_report
+            )
             report = collection.report
             recovered = self._publish_layout(identifier, collection)
             raw = report.get("raw_documents") or report["documents"]
             rows += sum(int(doc["source"].get("rows") or 0) for doc in raw)
+            cache = LayoutCache(collection, raw)
 
             def update(text, fraction, position=position, rows=rows):
                 if progress:
@@ -6090,7 +6317,16 @@ class Library:
                     )
 
             update(f"Reading {len(raw)} source grids · {entry.name}", 0.03)
-            if (report.get("organization") == mode and not report.get("split_grids")) or not raw:
+            cache.remember_current()
+            legacy_split = any(
+                "laid out as" in note for note in report.get("organization_notes") or []
+            )
+            if (
+                report.get("organization") == mode
+                and not report.get("split_grids")
+                and not report.get("organization_failures")
+                and not legacy_split
+            ) or not raw:
                 grids += len(report["documents"])
                 changed += int(recovered)
                 update("Collection already laid out", 1)
@@ -6102,6 +6338,8 @@ class Library:
                     0.04 + 0.16 * done / max(1, total),
                 ),
             )
+            if job_cancelled():
+                raise OperationCancelled()
             update("Annotations captured", 0.20)
             previous = report.copy()
             previous_paths = {doc["path"] for doc in report["documents"]}
@@ -6110,7 +6348,14 @@ class Library:
             report["organization"] = mode
             report.pop("split_grids", None)
             report.pop("organization_notes", None)
-            if mode != "files":
+            report.pop("organization_failures", None)
+            cached = cache.load(mode)
+            if cached is not None:
+                report["documents"] = cached["documents"]
+                if cached["notes"]:
+                    report["organization_notes"] = cached["notes"]
+                update("Reusing verified layout", 0.85)
+            elif mode != "files":
 
                 def layout_update(text, collection=collection, update=update):
                     fraction = collection.progress_state.snapshot()["organization_fraction"]
@@ -6122,13 +6367,17 @@ class Library:
             restore(
                 collection,
                 annotations,
+                force=cached is not None,
                 progress=lambda done, total: update(
                     f"Restoring annotations · {done}/{total} grids",
                     0.88 + 0.07 * done / max(1, total),
                 ),
             )
             update("Saving the case session", 0.95)
+            if job_cancelled():
+                raise OperationCancelled()
             self._publish_layout(identifier, collection, previous, previous_paths)
+            LayoutCache(collection, raw).remember_current(new_layout=cached is None)
             notices.extend(report.get("organization_notes") or [])
             changed += 1
             grids += len(report["documents"])
@@ -6724,6 +6973,7 @@ class Library:
             settings=settings,
         )
         collection.read_everything = True
+        self._prepare_import_analyses(collection)
         collection.report["host_import"] = {
             "delimiter": collection.delimiter,
             "encoding": collection.encoding,
@@ -6757,6 +7007,7 @@ class Library:
         auto_profiles=False,
         before_publish=None,
         publishing=None,
+        committed_report=None,
     ):
         if before_publish is not None:
             before_publish()
@@ -6782,6 +7033,11 @@ class Library:
             auto_profiles=auto_profiles,
             publishing=publishing,
             drop_under=output if replace_layout else None,
+            incoming_payload=(
+                self._collection_session_payload(committed_report)
+                if committed_report is not None
+                else None
+            ),
         )
 
     @staticmethod
@@ -6795,6 +7051,15 @@ class Library:
             # replayed without adding duplicate grids.
             message = "The analyses were published, but the completion marker could not be written. Resume is safe."
             result.update(status="complete_with_warnings", notice=message, message=message)
+
+    @staticmethod
+    def _collection_session_payload(report):
+        return {
+            "format": "fireblade-session",
+            "version": 1,
+            "active": 0,
+            "documents": report["documents"],
+        }
 
     @staticmethod
     def _restore_committed_collection_session(output, report=None):
@@ -6812,12 +7077,7 @@ class Library:
         if not documents:
             session.unlink(missing_ok=True)
             return report
-        payload = {
-            "format": "fireblade-session",
-            "version": 1,
-            "active": 0,
-            "documents": documents,
-        }
+        payload = Library._collection_session_payload(report)
         current = None
         with suppress(OSError, ValueError):
             current = json.loads(session.read_text(encoding="utf-8"))
@@ -6847,6 +7107,8 @@ class Library:
     def _clear_append_publication(self, output):
         try:
             report = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+            if not isinstance(report, dict):
+                raise ValueError("Invalid committed collection receipt.")
             if self._append_publication_pending(report):
                 report.pop("host_publication")
                 atomic_json(output / "collection.json", report)
@@ -6874,13 +7136,16 @@ class Library:
                 if self._disk_full(failure)
                 else (str(failure) or failure.__class__.__name__)[:200]
             )
-        elif collection.report.get("status") == "complete":
-            notice = self._fit_session_limit(output, collection.pack, progress)
         # A failed final save can leave a newer session file alongside an older
         # receipt. Never publish analyses omitted from the committed report.
         # A later resume can safely reconstruct/re-read the unfinished work.
         try:
-            report = self._restore_committed_collection_session(output)
+            report = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+            if not isinstance(report, dict):
+                raise ValueError("Invalid committed collection receipt.")
+            if failure is None and collection.report.get("status") == "complete":
+                notice = self._fit_session_limit(output, collection.pack, progress, report=report)
+            report = self._restore_committed_collection_session(output, report)
         except (OSError, ValueError) as exc:
             if failure is not None and not (output / "collection.json").is_file():
                 raise ServiceError(
@@ -6895,10 +7160,7 @@ class Library:
         notes = list(report.get("organization_notes") or [])
         if notes:
             notice = (
-                (notice + " " if notice else "")
-                + "Too many columns to merge: "
-                + "; ".join(notes)
-                + "."
+                (notice + " " if notice else "") + "Compact grid layout: " + "; ".join(notes) + "."
             )
         if failure is not None:
             report["status"] = "interrupted"
@@ -6972,6 +7234,7 @@ class Library:
                 replace_layout=replace_layout,
                 publishing=collection.progress_state.publishing,
                 auto_profiles=organization == "files" and self.preferences_auto_profiles(),
+                committed_report=report,
             )
         except Exception as exc:  # noqa: BLE001
             # Keep the parsed collection and a durable publication checkpoint.
@@ -7237,12 +7500,22 @@ class Library:
         )
         return result
 
-    def _profile_snapshot(self, snapshot, profile, headers, case=None):
+    def _profile_snapshot(self, snapshot, profile, headers, case=None, *, plan=None):
         # The profile's conversions go into columns of their own, the source values staying intact:
         # the desktop writes them before it applies the view, and so does the Host.
+        # Shared plans are immutable templates. Case-specific views/rules and
+        # derived definitions always get their own mutable objects.
+        from copy import deepcopy
+
         from fireblade.core.profiles import profile_transformations, profile_view
 
-        definitions = profile_transformations(profile, headers)
+        if plan is not None:
+            definitions, detected, planned_headers = plan
+            definitions = deepcopy(definitions)
+        else:
+            definitions = profile_transformations(profile, headers)
+            detected = None
+            planned_headers = ()
         if definitions:
             temporary = case is None
             if temporary:
@@ -7254,7 +7527,8 @@ class Library:
             finally:
                 if temporary:
                     case.close()
-        detected, _order = profile_view(profile, headers)
+        if detected is None or tuple(headers) != tuple(planned_headers):
+            detected, _order = profile_view(profile, headers)
         current = snapshot.view
         updated = View(
             search=getattr(current, "search", ""),
@@ -7266,7 +7540,7 @@ class Library:
             bookmarks_only=bool(getattr(current, "bookmarks_only", False)),
             expression=getattr(current, "expression", None),
             format_rules=list(getattr(current, "format_rules", []) or [])
-            + list(detected.format_rules),
+            + deepcopy(detected.format_rules),
             timestamp_columns=list(detected.timestamp_columns),
             boolean_columns=list(detected.boolean_columns),
             group_intervals=dict(getattr(current, "group_intervals", {}) or {}),
@@ -7613,6 +7887,7 @@ class Library:
         collection.delimiter = options.get("delimiter")
         collection.encoding = options.get("encoding", "auto")
         collection.read_everything = True
+        self._prepare_import_analyses(collection)
         remember(collection)
         layout = report["organization"] != "files"
         if report["status"] == "complete":
@@ -8838,6 +9113,10 @@ class Library:
                     existing.review_timestamps = (entry.get("view") or {}).get(
                         "timestamp_columns"
                     ) or []
+                    # Keep recently visited families, not just the last four
+                    # opened once. A back-and-forth review should stay warm.
+                    self._open.pop(key)
+                    self._open[key] = existing
                     return existing
                 self._open.pop(key).close()
                 self._search_cache.invalidate_case(identifier)
@@ -8930,6 +9209,8 @@ class Library:
                     with suppress(Exception):
                         case.close()
                 self._open.clear()
+                self._collection_tree_cache.clear()
+                self._collection_tree_bytes = 0
             with self._timeline_lock:
                 for store in self._timelines.values():
                     with suppress(Exception):
@@ -8948,8 +9229,10 @@ class Library:
         return META_COLUMNS + column_labels(case)
 
     @_case_operation
-    def column_values(self, identifier, index, column, text="", offset=0, context=None):
-        case = self._case_for(identifier, index)
+    def column_values(
+        self, identifier, index, column, text="", offset=0, context=None, *, recorded_path=None
+    ):
+        case = self._recorded_case(identifier, index, recorded_path)
         context = context or {}
         source_files = column is None
         if source_files:
@@ -9201,7 +9484,8 @@ class Library:
         case = self._case_for(identifier, index)
         where, args = self._column_scope(case, context)
         whitespace = "' ' || chr(9) || chr(10) || chr(13)"
-        with case.lock, case.operation():
+
+        def scan():
             if case.sparse:
                 from fireblade.core.sparse_union import FIELD_COLUMN, PREFIX
 
@@ -9227,7 +9511,14 @@ class Library:
                 "SELECT count(*) > 0, " + ", ".join(checks) + " FROM events" + where, args
             ).fetchone()
             present.update(i for i, value in zip(check, values) if value)
-        return [i + 1 for i in range(len(case.headers)) if i not in present] if has_rows else []
+            return (
+                tuple(i + 1 for i in range(len(case.headers)) if i not in present)
+                if has_rows
+                else ()
+            )
+
+        with case.lock, case.operation():
+            return list(grid_review.scoped_result(case, "empty-columns" + where, args, scan))
 
     def _view_from(
         self,
@@ -9416,6 +9707,21 @@ class Library:
         outline = None
         outline_total = None
         located_row = None
+        labels = META_COLUMNS + column_labels(case)
+        projection = None
+        projected = False
+        paint_rules = None
+
+        def column_window():
+            if columns is None and len(labels) <= 128:
+                return None
+            requested = list(range(min(64, len(labels)))) if columns is None else columns
+            if len(requested) > len(labels) or any(
+                type(i) is not int or not 0 <= i < len(labels) for i in requested
+            ):
+                raise ServiceError("Invalid column window")
+            return list(dict.fromkeys([0, *requested]))
+
         with case.lock:
             if event_column is not None or source_row is not None:
                 if source_row is not None and (
@@ -9444,7 +9750,10 @@ class Library:
                     raise ServiceError("Enter a valid positive position.")
                 limit = min(limit, case.settings.page_size)
                 offset = (position - 1) // limit * limit
-            total = case.count(view)
+            where, args = case.where(view)
+            total = grid_review.scoped_result(
+                case, "count(*) FROM events" + where, args, lambda: case.count(view)
+            )
             if position is not None and not view.groups and position > total:
                 raise ServiceError("That position is beyond the current view.")
             if (
@@ -9483,11 +9792,29 @@ class Library:
                         field = group_expression(case, view, view.groups[len(depth)])
                         count = f"count(DISTINCT {field}) + coalesce(max(({field} IS NULL)::INT),0)"
                     with case.operation():
-                        page_total = case.db.execute(
-                            f"SELECT {count} FROM events{where}", args
-                        ).fetchone()[0]
+                        sql = f"SELECT {count} FROM events{where}"
+                        page_total = grid_review.scoped_result(
+                            case, sql, args, lambda: case.db.execute(sql, args).fetchone()[0]
+                        )
                     offset = min(offset, max(0, (page_total - 1) // limit * limit))
-                page = case.page(view, path=depth, offset=offset, limit=limit)
+                if len(depth) < len(view.groups):
+                    page = case.page(view, path=depth, offset=offset, limit=limit)
+                else:
+                    projection = column_window()
+                    if projection is not None:
+                        # Colour rules can refer to any column, not just visible
+                        # ones. In that case preserve the core's full logical row.
+                        paint_rules = self._painting_rules(case)
+                        projected = not any(paint_rules)
+                    page = grid_review.leaf_page(
+                        case,
+                        view,
+                        depth,
+                        offset,
+                        limit,
+                        total,
+                        projection=projection if projected else None,
+                    )
             if position is not None and position > (
                 outline_total if outline is not None else page_total
             ):
@@ -9512,6 +9839,7 @@ class Library:
                     ).fetchone()
                 footer = [json_value(value) for value in found[1:]]
         grouped = outline is None and len(depth) < len(view.groups)
+        positions = {column: i for i, column in enumerate(projection)} if projected else None
         if not grouped:
             from fireblade.core.timestamps import case_time, display_timestamp, format_timestamp
 
@@ -9525,9 +9853,10 @@ class Library:
             )
             for row in rows:
                 for column in date_cells:
-                    cell_index = column + 1
+                    cell_index = positions.get(column + 1) if projected else column + 1
                     if (
-                        cell_index >= len(row)
+                        cell_index is None
+                        or cell_index >= len(row)
                         or not isinstance(row[cell_index], str)
                         or not row[cell_index]
                     ):
@@ -9540,7 +9869,6 @@ class Library:
                     elif date_format in ("iso", "iso7"):
                         value = display_timestamp(value, date_format)
                     row[cell_index] = value
-        labels = META_COLUMNS + column_labels(case)
         if not grouped and "/results/organisation-" in str(session.get("source") or "").replace(
             "\\", "/"
         ):
@@ -9548,19 +9876,20 @@ class Library:
             artifact = next(
                 (i for i, label in enumerate(labels) if label in ("Artifact", "Artefact")), None
             )
+            if projected:
+                artifact = positions.get(artifact)
             if artifact is not None:
                 for row in rows:
                     if artifact < len(row) and isinstance(row[artifact], str):
                         row[artifact] = english.english_text(row[artifact])
-        styles, rule_set = ({}, []) if grouped else self._painting(identifier, case, view, page)
-        projection = None
-        if not grouped and (columns is not None or len(labels) > 128):
-            requested = list(range(min(64, len(labels)))) if columns is None else columns
-            if len(requested) > len(labels) or any(
-                type(i) is not int or not 0 <= i < len(labels) for i in requested
-            ):
-                raise ServiceError("Invalid column window")
-            projection = list(dict.fromkeys([0, *requested]))
+        styles, rule_set = (
+            ({}, [])
+            if grouped or projected
+            else self._painting(identifier, case, view, page, loaded=paint_rules)
+        )
+        if not grouped and projection is None:
+            projection = column_window()
+        if projection is not None and not projected:
             rows = [[row[i] for i in projection] for row in rows]
         recmd = grid_review.recmd_columns(case.headers)
         visible_ids = [] if grouped else [row[0] for row in page]
@@ -9630,7 +9959,20 @@ class Library:
             "footer_mode": view.group_footer_mode,
         }
 
-    def _painting(self, identifier: str, case, view, page) -> tuple[dict, list]:
+    def _painting_rules(self, case):
+        """Resolve the local/shared rule lists without running their queries."""
+        with case.lock:
+            stored = case.view(self.RULES_VIEW)
+        local = list(stored.format_rules) if stored else []
+        shared = []
+        if self._global_rules_enabled():
+            book, _error, _store = self._global_rules_book()
+            if book.rules:
+                adapted, _skipped = book.adapt(list(case.headers))
+                shared = [rule for rule in adapted if rule.enabled]
+        return local, shared
+
+    def _painting(self, identifier: str, case, view, page, *, loaded=None) -> tuple[dict, list]:
         """What colours the rows of a page: the analysis' rules, then the shared book's.
 
         The core decides which rule a row answers to (`Case.page_styles`, the call the desktop's
@@ -9642,15 +9984,7 @@ class Library:
 
         from fireblade.core.visual_bounds import resolve_rules
 
-        with case.lock:
-            stored = case.view(self.RULES_VIEW)
-        local = list(stored.format_rules) if stored else []
-        shared = []
-        if self._global_rules_enabled():
-            book, _error, _store = self._global_rules_book()
-            if book.rules:
-                adapted, _skipped = book.adapt(list(case.headers))
-                shared = [rule for rule in adapted if rule.enabled]
+        local, shared = self._painting_rules(case) if loaded is None else loaded
         if not page or not (local or shared):
             return {}, []
         styled = copy.copy(view)

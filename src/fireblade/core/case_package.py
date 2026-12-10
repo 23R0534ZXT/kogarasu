@@ -180,6 +180,8 @@ def relocate(value, mapping, key=None):
         "alert_analysis",
         "source_analysis",
         "working_path",
+        "manifest",
+        "log",
         "documents",
         "sources",
         "extracted",

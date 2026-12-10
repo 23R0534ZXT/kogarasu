@@ -1,8 +1,10 @@
 """Navigation through a real grid while nonessential metadata is slow or unavailable."""
 
+import threading
+
 import httpx
 import pytest
-from _audit import answer
+from _audit import answer, pick_import_source
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
@@ -31,6 +33,260 @@ def _evidence_with_bookmarks(server, name):
         case.close()
     library.save(identifier, [snapshot], 0, [], None, metadata["revision"])
     return identifier
+
+
+def test_large_collection_tree_mounts_pages_without_rebuilding_on_selection(server):
+    name = "Paged collection tree"
+    make_case(server, name, "Label\nEvidence\n")
+    with browser_page(server[0], name) as page:
+        # Exercise the browser with the shape of a large files-layout collection
+        # without spending the test's time creating thousands of small databases.
+        mounted = page.evaluate("""() => {
+          const template = state.openCase.analyses[0];
+          const collection = {key: "collection", name: "Collection"};
+          state.openCase.analyses = Array.from({length: 50000}, (_, index) => ({
+            ...template, index, collection, family: "Event logs",
+            label: `Grid ${index}`, tree_label: `Grid ${index}`,
+            source: `/evidence/Grid ${index}.evtx`, path: `/data/grid-${index}`,
+            recorded_path: `grid-${index}`, tree_sources: [], tree_source_files: []
+          }));
+          renderTree();
+          const original = document.querySelector('#tree [data-analysis="0"]');
+          state.analysis = 1;
+          renderTreeSelection();
+          return {
+            count: document.querySelectorAll("#tree [data-analysis]").length,
+            retained: original === document.querySelector('#tree [data-analysis="0"]'),
+            selected: document.querySelector("#tree .sel")?.dataset.analysis
+          };
+        }""")
+        assert mounted == {"count": 250, "retained": True, "selected": "1"}
+        page.locator("#tree [data-tree-more]").click()
+        expect(page.locator("#tree [data-analysis]")).to_have_count(251)
+        expect(page.locator('#tree [data-analysis="250"]')).to_be_visible()
+        expect(page.locator('#tree [data-analysis="0"]')).to_have_count(0)
+        page.locator("#tree [data-tree-prev]").click()
+        expect(page.locator("#tree [data-analysis]")).to_have_count(250)
+        page.fill("#tree-search", "Grid 49999.evtx")
+        expect(page.locator("#tree [data-analysis]")).to_have_count(1)
+        expect(page.locator("#tree [data-analysis]")).to_contain_text("Grid 49999")
+        page.fill("#tree-search", "")
+        expect(page.locator("#tree [data-analysis]")).to_have_count(250)
+        page.evaluate("""() => {
+          state.analysis = 49999;
+          renderTreeSelection();
+        }""")
+        expect(page.locator("#tree .sel")).to_contain_text("Grid 49999")
+        expect(page.locator("#tree [data-analysis]")).to_have_count(251)
+
+
+def test_combined_grid_source_search_mounts_bounded_matches(server):
+    name = "Paged collection source matches"
+    make_case(server, name, "Label\nEvidence\n")
+    with browser_page(server[0], name) as page:
+        page.evaluate("""() => {
+          const item = state.openCase.analyses[0];
+          item.tree_source_files = Array.from({length: 50000}, (_, index) => ({
+            path: `/evidence/Source-${index}.evtx`, label: `Source-${index}.evtx`, rows: 1
+          }));
+          item.tree_sources = item.tree_source_files.map(file => file.path);
+          renderTree();
+        }""")
+        assert len(page.locator("#tree [data-analysis]").get_attribute("title")) < 2000
+        page.fill("#tree-search", "Source-")
+        expect(page.locator("#tree [data-tree-match]")).to_have_count(100)
+        page.locator("#tree [data-tree-more]").click()
+        expect(page.locator("#tree [data-tree-match]")).to_have_count(100)
+        expect(page.locator("#tree [data-tree-match]").first).to_contain_text("Source-100.evtx")
+        page.locator("#tree [data-tree-prev]").click()
+        expect(page.locator("#tree [data-tree-match]").first).to_contain_text("Source-0.evtx")
+        page.fill("#tree-search", "Source-49999.evtx")
+        expect(page.locator("#tree [data-tree-match]")).to_have_count(1)
+        expect(page.locator("#tree [data-tree-match]")).to_contain_text("Source-49999.evtx")
+
+
+def test_expanding_many_collections_and_families_stays_bounded(server):
+    name = "50k grids across many collections"
+    make_case(server, name, "Label\nEvidence\n")
+    with browser_page(server[0], name) as page:
+        page.evaluate("""() => {
+          const template = state.openCase.analyses[0];
+          state.openCase.analyses = Array.from({length: 50000}, (_, index) => ({
+            ...template, index,
+            collection: {key: `c-${Math.floor(index/1000)}`, name: `Collection ${Math.floor(index/1000)}`},
+            family: `Family ${Math.floor(index%1000/20)}`,
+            label: `Grid ${index}`, tree_label: `Grid ${index}`, source: `/evidence/Grid ${index}.evtx`,
+            path: `/data/grid-${index}`, recorded_path: `grid-${index}`,
+            tree_sources: [], tree_source_files: [], family_layout: null,
+          }));
+          renderTree();
+        }""")
+        assert page.locator("#tree .node").count() < 100
+        page.click("#tree-expand")
+        # Even an explicit Expand all reveals groups/pages, not 50,000 DOM leaves.
+        assert page.locator("#tree [data-analysis]").count() <= 1500
+        assert page.locator("#tree .node").count() < 4000
+        page.fill("#tree-search", "Grid 49999.evtx")
+        expect(page.locator("#tree [data-analysis]")).to_have_count(1)
+        expect(page.locator("#tree [data-analysis]")).to_contain_text("Grid 49999")
+        page.fill("#tree-search", "")
+        page.wait_for_function("treeState.term === ''")
+        page.evaluate("state.analysis = 49999; renderTreeSelection()")
+        expect(page.locator("#tree .sel")).to_contain_text("Grid 49999")
+        assert page.locator("#tree [data-analysis]").count() <= 1501
+
+
+def test_slow_empty_column_scan_does_not_block_grid_or_paint_a_stale_view(server):
+    base, _, evidence = server
+    name = "Fast first paint with automatic empty columns"
+    case = make_case(server, name)
+    folder = evidence / case
+    (folder / "Alpha.csv").write_text("Event,AlphaEmpty\nAlpha record,\n")
+    (folder / "Bravo.csv").write_text("Event,BravoEmpty\nBravo record,\n")
+    endpoint = f"{base}/api/cases/{case}"
+    httpx.post(
+        endpoint + "/import", json={"source": str(folder), "organization": "files"}, timeout=60
+    ).raise_for_status()
+    httpx.patch(endpoint, json={"hide_empty_columns": True}).raise_for_status()
+    analyses = httpx.get(endpoint).raise_for_status().json()["analyses"]
+    indices = {entry["source"].rsplit("/", 1)[-1]: entry["index"] for entry in analyses}
+    with browser_page(base, name) as page:
+        alpha, bravo = indices["Alpha.csv"], indices["Bravo.csv"]
+        page.locator(f'#tree [data-analysis="{alpha}"]').click()
+        expect(page.locator("#body")).to_contain_text("Alpha record")
+        page.wait_for_function("backgroundEmptyScan === null")
+        page.evaluate(
+            """bravo => {
+          const original = window.fetch;
+          window.fetch = async (path, options) => {
+            const response = await original(path, options);
+            if (String(path).endsWith(`/analyses/${bravo}/empty-columns`)) {
+              await new Promise(resolve => { window.releaseEmptyScan = resolve; });
+            }
+            return response;
+          };
+        }""",
+            bravo,
+        )
+        page.locator(f'#tree [data-analysis="{bravo}"]').click()
+        page.wait_for_function("Boolean(window.releaseEmptyScan)")
+        expect(page.locator("#body")).to_contain_text("Bravo record", timeout=3000)
+        expect(page.locator("#grid-loading")).to_be_hidden()
+        assert not page.locator("#gridbody").evaluate("node => node.inert")
+        page.locator(f'#tree [data-analysis="{alpha}"]').click()
+        expect(page.locator("#body")).to_contain_text("Alpha record")
+        page.evaluate("window.releaseEmptyScan()")
+        page.wait_for_function("rowsRequest === null && backgroundEmptyScan === null")
+        expect(page.get_by_role("button", name="Sort by AlphaEmpty")).to_have_count(0)
+        expect(page.locator("#body")).not_to_contain_text("Bravo record")
+
+
+def test_medium_width_large_grid_keeps_mounted_cells_bounded(server):
+    name = "Medium width large grid"
+    headers = [f"Field{i}" for i in range(90)]
+    csv = (
+        ",".join(headers)
+        + "\n"
+        + "".join(
+            ",".join(f"value-{row}-{column}" for column in range(len(headers))) + "\n"
+            for row in range(400)
+        )
+    )
+    make_case(server, name, csv)
+    with browser_page(server[0], name) as page:
+        assert page.locator("#head th[data-column]").count() < 30
+        assert page.locator("#body td").count() < 6500
+        page.locator("#gridbody").evaluate("box => {box.scrollLeft = box.scrollWidth}")
+        expect(page.get_by_role("button", name="Sort by Field89", exact=True)).to_be_visible()
+        page.locator("#gridbody").evaluate("box => {box.scrollTop = box.scrollHeight}")
+        page.wait_for_function("state.rows.at(-1)?.[0] === 400 && rowsRequest === null")
+        expect(page.locator("#body tr[data-row='400']")).to_contain_text("value-399-89")
+        assert page.locator("#body td").count() < 6500
+
+
+def test_layout_controls_are_case_scoped_while_a_real_import_runs(server, monkeypatch):
+    from fireblade.core.collection import Collection
+
+    base, _, evidence = server
+    names = ("Existing evidence while importing", "Other case layout switching")
+    cases = []
+    for name in names:
+        identifier = make_case(server, name)
+        folder = evidence / identifier
+        for item in ("amcache-a.csv", "amcache-b.csv", "prefetch-a.csv"):
+            (folder / item).write_text(f"Host,Message\nPC,record {item}\n")
+        httpx.post(
+            f"{base}/api/cases/{identifier}/import",
+            json={"source": str(folder), "organization": "artifacts"},
+            timeout=60,
+        ).raise_for_status()
+        cases.append(identifier)
+    incoming = evidence / "incoming-large"
+    incoming.mkdir()
+    for number in range(200):
+        (incoming / f"event-{number}.csv").write_text("Host,Message\n" + "PC,New record\n" * 200)
+
+    # Hold the real collection worker at a deterministic parser checkpoint, not
+    # a mocked success response. The existing evidence and another case must
+    # remain navigable until this job is stopped.
+    entered, release = threading.Event(), threading.Event()
+    original = Collection.parse
+
+    def slow_parse(self, **kwargs):
+        entered.set()
+        if not release.wait(90):
+            raise RuntimeError("Test parser checkpoint timed out")
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(Collection, "parse", slow_parse)
+    try:
+        with browser_page(base, names[0]) as page:
+            pick_import_source(page, "import-folder")
+            page.fill("#preview-server", str(incoming))
+            page.click('[data-act="preview-path"]')
+            expect(page.locator("#preview-import")).to_be_enabled(timeout=20000)
+            page.click("#preview-import")
+            assert entered.wait(30), "the import worker did not reach its parser checkpoint"
+            expect(page.locator("#import-progress-stop")).to_be_enabled()
+            page.keyboard.press("Escape")
+            expect(page.locator("#background-jobs")).to_have_text("Jobs (1)")
+            expect(page.locator("#import-layout")).to_be_disabled()
+            assert "import is running" in page.locator("#import-layout").get_attribute("title")
+            expect(page.locator("#tree [data-family-layout]").first).to_be_disabled()
+            # Existing grids still work without waiting for the incoming folder.
+            for grid in ("Prefetch", "Amcache", "Prefetch"):
+                page.locator("#tree [data-analysis]").filter(has_text=grid).first.click()
+                expect(page.locator("#body")).to_contain_text("record ")
+                expect(page.locator("#grid-loading")).to_be_hidden()
+            # The operation belongs to its case, not the globally shared selector.
+            page.click("#tab-cases")
+            page.get_by_role("cell", name=names[1], exact=True).dblclick()
+            expect(page.locator("#import-layout")).to_be_enabled()
+            for mode, grids in (("combined", 1), ("files", 3), ("artifacts", 2)):
+                page.select_option("#import-layout", mode)
+                page.wait_for_function(
+                    "([mode, grids]) => state.openCase.layout === mode && state.openCase.analyses.length === grids "
+                    "&& rowsRequest === null && !document.getElementById('import-layout').disabled",
+                    arg=[mode, grids],
+                    timeout=60000,
+                )
+                expect(page.locator("#background-jobs")).to_have_text("Jobs (1)")
+            page.click("#tab-cases")
+            page.get_by_role("cell", name=names[0], exact=True).dblclick()
+            expect(page.locator("#import-layout")).to_be_disabled()
+            page.click("#background-jobs")
+            page.locator("#background-job-list button").filter(has_text=names[0]).click()
+            expect(page.locator("#import-progress-case")).to_have_text(f"Case: {names[0]}")
+            page.click("#import-progress-stop")
+            page.wait_for_function(
+                "[...activeOperations.values()].some(operation => operation.stopRequested)"
+            )
+            release.set()
+            expect(page.locator("#background-jobs")).to_be_hidden(timeout=60000)
+            expect(page.locator("#import-layout")).to_be_enabled()
+            expect(page.locator("#tree [data-analysis]").first).to_be_visible()
+    finally:
+        release.set()
 
 
 @pytest.mark.parametrize("full_bookmarks", ["held", "unavailable"])

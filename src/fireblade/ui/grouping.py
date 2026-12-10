@@ -1,5 +1,7 @@
 """Classic header-to-group-bar drag and drop, without loading extra rows."""
 
+from contextlib import contextmanager
+
 from PySide6.QtCore import QByteArray, QMimeData, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDrag, QFontMetrics, QPalette
 from PySide6.QtWidgets import (
@@ -51,6 +53,7 @@ class GroupHeader(QHeaderView):
     filterChanged = Signal(int, str, str)
     sortRequested = Signal(int, bool)
     hideRequested = Signal(int)
+    VIRTUALIZE_AFTER = 64
 
     def __init__(self, parent=None):
         super().__init__(Qt.Horizontal, parent)
@@ -61,6 +64,12 @@ class GroupHeader(QHeaderView):
         self.operators = {}
         self.operator_of = {}
         self.pending = {}
+        self._synced_model = None
+        self._conditions = None
+        self._sort_column = None
+        self._descending = False
+        self._positioning_controls = False
+        self._defer_controls = False
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(450)
@@ -70,84 +79,140 @@ class GroupHeader(QHeaderView):
         self.geometriesChanged.connect(self.position_controls)
 
     def sync_filters(self, filters, sort_column=None, descending=False):
-        count = self.count()
-        for section in list(self.controls):
-            if section >= count:
-                for widget in self.controls.pop(section):
-                    widget.deleteLater()
-                self.operators.pop(section).deleteLater()
-                self.operator_of.pop(section, None)
-                self.pending.pop(section - 1, None)
-        for section in range(1, count):
-            if section not in self.controls:
-                edit = QLineEdit(self.viewport())
-                edit.setPlaceholderText(translate("Contient…"))
-                edit.setClearButtonEnabled(True)
-                edit.setAccessibleName(
-                    translate("Filtrer la colonne {}").format(
-                        (self.model().headerData(section, Qt.Horizontal) if self.model() else None)
-                        or section
-                    )
-                )
-                edit.setToolTip("Contient ce texte · les filtres de colonnes se combinent avec ET")
-                edit.textEdited.connect(lambda text, c=section - 1: self.queue_filter(c, text))
-                edit.returnPressed.connect(self.flush_filters)
-                buttons = []
-                for direction, arrow in [(False, Qt.UpArrow), (True, Qt.DownArrow)]:
-                    button = QToolButton(self.viewport())
-                    button.setArrowType(arrow)
-                    button.setAutoRaise(True)
-                    button.setCheckable(True)
-                    label = translate("Tri décroissant" if direction else "Tri croissant")
-                    button.setToolTip(label)
-                    button.setAccessibleName(label)
-                    button.clicked.connect(
-                        lambda checked=False, c=section - 1, d=direction: self.sortRequested.emit(
-                            c, d
-                        )
-                    )
-                    buttons.append(button)
-                self.operator_of[section] = "contains"
-                operator = QToolButton(self.viewport())
-                operator.setAutoRaise(True)
-                operator.setText(OPERATOR_GLYPHS.get("contains", "∈"))
-                operator.setToolTip(translate("Opérateur du filtre : Contient"))
-                operator.setAccessibleName(translate("Choisir l’opérateur du filtre"))
-                menu = QMenu(operator)
-                for label, code in OPERATORS:
-                    action = menu.addAction(OPERATOR_GLYPHS.get(code, "") + "  " + translate(label))
-                    action.triggered.connect(
-                        lambda checked=False,
-                        c=section - 1,
-                        s=section,
-                        code=code,
-                        label=label: self.set_operator(c, s, code, label)
-                    )
-                operator.setMenu(menu)
-                operator.setPopupMode(QToolButton.InstantPopup)
-                self.operators[section] = operator
-                close = QToolButton(self.viewport())
-                close.setText("×")
-                close.setAutoRaise(True)
-                close.setToolTip(translate("Masquer la colonne"))
-                close.setAccessibleName(
-                    translate("Masquer la colonne {}").format(
-                        self.model().headerData(section, Qt.Horizontal) if self.model() else section
-                    )
-                )
-                close.clicked.connect(
-                    lambda checked=False, c=section - 1: self.hideRequested.emit(c)
-                )
-                self.controls[section] = (edit, *buttons, close)
-            for direction, button in zip((False, True), self.controls[section][1:]):
-                button.setChecked(sort_column == section - 1 and descending == direction)
-            condition = next((f for f in filters if f.column == section - 1), None)
-            if section - 1 not in self.pending:
-                code = condition.operator if condition else "contains"
-                label = dict((key, name) for name, key in OPERATORS)[code]
-                self.show_operator(section, code, label)
-                self.controls[section][0].setText(condition.value if condition else "")
+        # Filtering state belongs to the view, not to the widgets that happen to
+        # be visible. In a wide combined collection, creating every section's
+        # editors, buttons and operator menu would allocate tens of thousands of
+        # QObjects on each switch, including in the invisible pinned panels.
+        self._synced_model = self.model()
+        self._conditions = {}
+        for condition in filters:
+            self._conditions.setdefault(condition.column + 1, condition)
+        self._sort_column = sort_column
+        self._descending = descending
+        self.operator_of = {
+            section: condition.operator for section, condition in self._conditions.items()
+        }
+        self.operator_of.update(
+            {column + 1: operator for column, (_, operator) in self.pending.items()}
+        )
+        for column in list(self.pending):
+            if column + 1 >= self.count():
+                self.pending.pop(column, None)
         self.position_controls()
+        for section in list(self.controls):
+            self._sync_control(section)
+
+    @contextmanager
+    def batch_controls(self):
+        """Apply a sequence of section moves/hides before placing editors once."""
+        previous = self._defer_controls
+        self._defer_controls = True
+        try:
+            yield
+        finally:
+            self._defer_controls = previous
+            if not previous:
+                self.position_controls()
+
+    def _create_control(self, section):
+        edit = QLineEdit(self.viewport())
+        edit.setPlaceholderText(translate("Contient…"))
+        edit.setClearButtonEnabled(True)
+        edit.setAccessibleName(
+            translate("Filtrer la colonne {}").format(
+                (self.model().headerData(section, Qt.Horizontal) if self.model() else None)
+                or section
+            )
+        )
+        edit.setToolTip("Contient ce texte · les filtres de colonnes se combinent avec ET")
+        edit.textEdited.connect(lambda text, c=section - 1: self.queue_filter(c, text))
+        edit.returnPressed.connect(self.flush_filters)
+        buttons = []
+        for direction, arrow in [(False, Qt.UpArrow), (True, Qt.DownArrow)]:
+            button = QToolButton(self.viewport())
+            button.setArrowType(arrow)
+            button.setAutoRaise(True)
+            button.setCheckable(True)
+            label = translate("Tri décroissant" if direction else "Tri croissant")
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.clicked.connect(
+                lambda checked=False, c=section - 1, d=direction: self.sortRequested.emit(c, d)
+            )
+            buttons.append(button)
+        self.operator_of.setdefault(section, "contains")
+        operator = QToolButton(self.viewport())
+        operator.setAutoRaise(True)
+        operator.setText(OPERATOR_GLYPHS.get("contains", "∈"))
+        operator.setToolTip(translate("Opérateur du filtre : Contient"))
+        operator.setAccessibleName(translate("Choisir l’opérateur du filtre"))
+        menu = QMenu(operator)
+        for label, code in OPERATORS:
+            action = menu.addAction(OPERATOR_GLYPHS.get(code, "") + "  " + translate(label))
+            action.triggered.connect(
+                lambda checked=False,
+                c=section - 1,
+                s=section,
+                code=code,
+                label=label: self.set_operator(c, s, code, label)
+            )
+        operator.setMenu(menu)
+        operator.setPopupMode(QToolButton.InstantPopup)
+        self.operators[section] = operator
+        close = QToolButton(self.viewport())
+        close.setText("×")
+        close.setAutoRaise(True)
+        close.setToolTip(translate("Masquer la colonne"))
+        close.setAccessibleName(
+            translate("Masquer la colonne {}").format(
+                self.model().headerData(section, Qt.Horizontal) if self.model() else section
+            )
+        )
+        close.clicked.connect(lambda checked=False, c=section - 1: self.hideRequested.emit(c))
+        self.controls[section] = (edit, *buttons, close)
+
+    def _sync_control(self, section):
+        for direction, button in zip((False, True), self.controls[section][1:]):
+            button.setChecked(self._sort_column == section - 1 and self._descending == direction)
+        condition = self._conditions.get(section)
+        text = condition.value if condition else ""
+        code = condition.operator if condition else self.operator_of.get(section, "contains")
+        if section - 1 in self.pending:
+            text, code = self.pending[section - 1]
+        label = dict((key, name) for name, key in OPERATORS)[code]
+        self.show_operator(section, code, label)
+        edit, _, _, close = self.controls[section]
+        if edit.text() != text:
+            edit.setText(text)
+        title = self.model().headerData(section, Qt.Horizontal) if self.model() else None
+        edit.setAccessibleName(translate("Filtrer la colonne {}").format(title or section))
+        close.setAccessibleName(translate("Masquer la colonne {}").format(title or section))
+
+    def _drop_control(self, section):
+        for widget in (*self.controls.pop(section), self.operators.pop(section)):
+            widget.hide()
+            widget.deleteLater()
+
+    def _visible_sections(self):
+        if self.count() <= self.VIRTUALIZE_AFTER:
+            # Keep the established behavior for ordinary, small tables.
+            return set(range(1, self.count()))
+        # Walk viewport pixels by section boundaries, not by the logical schema.
+        # This also handles reordered and hidden sections in pinned grids.
+        width = self.viewport().width()
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        position = width - 1 if rtl else 0
+        result = set()
+        while 0 <= position < width:
+            section = self.logicalIndexAt(position)
+            if section < 0:
+                break
+            start = self.sectionViewportPosition(section)
+            size = self.sectionSize(section)
+            if section > 0 and size:
+                result.add(section)
+            position = min(position - 1, start - 1) if rtl else max(position + 1, start + size)
+        return result
 
     def show_operator(self, section, code, label):
         self.operator_of[section] = code
@@ -160,6 +225,9 @@ class GroupHeader(QHeaderView):
 
     def set_operator(self, column, section, code, label):
         """The glyph in front of the field: what the text is compared with."""
+        if section not in self.controls:
+            # A popup may finish closing after its scrolled-away widget was removed.
+            return
         previous = self.operator_of.get(section)
         self.show_operator(section, code, label)
         edit = self.controls[section][0]
@@ -182,23 +250,40 @@ class GroupHeader(QHeaderView):
             self.filterChanged.emit(column, operator, text)
 
     def position_controls(self, *_):
-        row_height = self.fontMetrics().height() + 12
-        top_height = max(24, self.height() - row_height)
-        for section, (edit, up, down, close) in self.controls.items():
-            visible = section < self.count() and not self.isSectionHidden(section)
-            x, width = self.sectionViewportPosition(section), self.sectionSize(section)
-            op = self.operators.get(section)
-            if op is not None:
-                op.setGeometry(x + 3, top_height + 1, 17, row_height - 3)
-                op.setVisible(visible and width > 60)
-            edit.setGeometry(x + 22, top_height + 1, max(1, width - 25), row_height - 3)
-            up.setGeometry(x + width - 36, 1, 16, top_height - 2)
-            down.setGeometry(x + width - 19, 1, 16, top_height - 2)
-            close.setGeometry(x + width - 53, 1, 16, top_height - 2)
-            edit.setVisible(visible and width > 32)
-            up.setVisible(visible and width > 60)
-            down.setVisible(visible and width > 60)
-            close.setVisible(visible and width > 88)
+        if self._positioning_controls or self._defer_controls:
+            return
+        self._positioning_controls = True
+        try:
+            if self._conditions is None or self._synced_model is not self.model():
+                # Between two models, never create controls for a stale view.
+                for section in list(self.controls):
+                    self._drop_control(section)
+                return
+            desired = self._visible_sections()
+            for section in self.controls.keys() - desired:
+                self._drop_control(section)
+            for section in sorted(desired - self.controls.keys()):
+                self._create_control(section)
+                self._sync_control(section)
+            row_height = self.fontMetrics().height() + 12
+            top_height = max(24, self.height() - row_height)
+            for section, (edit, up, down, close) in self.controls.items():
+                visible = section < self.count() and not self.isSectionHidden(section)
+                x, width = self.sectionViewportPosition(section), self.sectionSize(section)
+                op = self.operators.get(section)
+                if op is not None:
+                    op.setGeometry(x + 3, top_height + 1, 17, row_height - 3)
+                    op.setVisible(visible and width > 60)
+                edit.setGeometry(x + 22, top_height + 1, max(1, width - 25), row_height - 3)
+                up.setGeometry(x + width - 36, 1, 16, top_height - 2)
+                down.setGeometry(x + width - 19, 1, 16, top_height - 2)
+                close.setGeometry(x + width - 53, 1, 16, top_height - 2)
+                edit.setVisible(visible and width > 32)
+                up.setVisible(visible and width > 60)
+                down.setVisible(visible and width > 60)
+                close.setVisible(visible and width > 88)
+        finally:
+            self._positioning_controls = False
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

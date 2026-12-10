@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -275,7 +276,19 @@ class View:
 
     @classmethod
     def from_json(cls, value):
-        data = json.loads(value)
+        return cls.from_dict(json.loads(value), copy_values=False)
+
+    @classmethod
+    def from_dict(cls, value, *, copy_values=True):
+        """Decode already parsed session JSON without a second stringify/parse.
+
+        A caller keeping the original JSON document receives independent view
+        fields by default. The session reader owns its freshly decoded payload
+        and can avoid that extra copy.
+        """
+        if not isinstance(value, dict):
+            raise ValueError("Disposition de vue invalide")
+        data = deepcopy(value) if copy_values else dict(value)
         data["filters"] = [Filter(**f) for f in data.get("filters", [])]
         if data.get("expression") is not None:
             data["expression"] = condition_from_dict(data["expression"])

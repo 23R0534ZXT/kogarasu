@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import signal
+import stat as stat_module
 import subprocess
 import tarfile
 import tempfile
@@ -35,12 +36,21 @@ from fireblade.core.import_index import update as update_index
 from fireblade.core.import_index import usable as usable_index_receipt
 from fireblade.core.import_journal import ImportJournal
 from fireblade.core.models import View
-from fireblade.core.settings import Settings, auto_threads, grown_memory, physical_memory_mb
+from fireblade.core.settings import (
+    Settings,
+    auto_threads,
+    available_memory_mb,
+    grown_memory,
+    physical_memory_mb,
+)
 from fireblade.core.timestamps import stat_time
 
 
 def evidence_times(source, *, follow_symlinks=True):
-    stat = source.stat(follow_symlinks=follow_symlinks)
+    return _evidence_times_from_stat(source.stat(follow_symlinks=follow_symlinks))
+
+
+def _evidence_times_from_stat(stat):
     result = dict(
         collected=datetime.now(UTC).isoformat(),
         modified=stat_time(stat, "st_mtime"),
@@ -52,12 +62,17 @@ def evidence_times(source, *, follow_symlinks=True):
     return result
 
 
-def _remember_evidence_times(source, entry, *, follow_symlinks=True):
+def _remember_evidence_times(source, entry, *, follow_symlinks=True, observed=None):
     # An initial probe may itself update access time. Capture before reading,
     # and do not substitute a later observation for an existing receipt.
-    if entry.get("container") or entry.get("sha256"):
+    if entry.get("container") or entry.get("sha256") or entry.get("collected"):
+        if "size" not in entry:
+            stat = observed or source.stat(follow_symlinks=follow_symlinks)
+            entry["size"] = stat.st_size
         return
-    for key, value in evidence_times(source, follow_symlinks=follow_symlinks).items():
+    stat = observed or source.stat(follow_symlinks=follow_symlinks)
+    entry.setdefault("size", stat.st_size)
+    for key, value in _evidence_times_from_stat(stat).items():
         entry.setdefault(key, value)
 
 
@@ -146,13 +161,13 @@ def normalise_sources(root):
     for item in items:
         path = Path(item)
         unique.setdefault(Path(os.path.abspath(path)), path)
-    folders = [
+    folders = {
         absolute for absolute, path in unique.items() if path.is_dir() and not path.is_symlink()
-    ]
+    }
     return [
         path
         for absolute, path in unique.items()
-        if not any(folder != absolute and folder in absolute.parents for folder in folders)
+        if not any(parent in folders for parent in absolute.parents)
     ]
 
 
@@ -212,7 +227,33 @@ def atomic_json(path, value):
             delete=False,
         ) as stream:
             temporary = Path(stream.name)
-            json.dump(value, stream, ensure_ascii=False, indent=2)
+            if isinstance(value, dict) and value.get("format") in (
+                "fireblade-collection",
+                "fireblade-session",
+            ):
+                # Receipts can contain hundreds of thousands of file records.
+                # Use the C JSON encoder on bounded batches, not the Python
+                # pretty-print iterator (millions of tiny writes per checkpoint).
+                # Never construct a second in-memory copy of the whole report.
+                encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+                stream.write("{")
+                for index, (key, item) in enumerate(value.items()):
+                    if index:
+                        stream.write(",")
+                    stream.write(encoder.encode(key))
+                    stream.write(":")
+                    if isinstance(item, list):
+                        stream.write("[")
+                        for start in range(0, len(item), 512):
+                            if start:
+                                stream.write(",")
+                            stream.write(encoder.encode(item[start : start + 512])[1:-1])
+                        stream.write("]")
+                    else:
+                        stream.write(encoder.encode(item))
+                stream.write("}")
+            else:
+                json.dump(value, stream, ensure_ascii=False, indent=2)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -771,7 +812,7 @@ def _successful_read(entry):
     )
 
 
-def _verify_replay_source(entry):
+def _verify_replay_source(entry, *, actual=None):
     """A historical acquisition can be recreated, never replaced by new bytes."""
     digest = entry.get("sha256")
     if not digest:
@@ -786,11 +827,12 @@ def _verify_replay_source(entry):
             )
         return
     source = Path(entry["path"])
-    actual = (
-        hashlib.sha256(os.fsencode(os.readlink(source))).hexdigest()
-        if source.is_symlink()
-        else sha256(source)
-    )
+    if actual is None:
+        actual = (
+            hashlib.sha256(os.fsencode(os.readlink(source))).hexdigest()
+            if source.is_symlink()
+            else sha256(source)
+        )
     if actual != digest:
         raise ValueError("Source changed since collection; reconstruction refused")
     companions = None if source.is_symlink() else _companion_digests(source)
@@ -798,6 +840,7 @@ def _verify_replay_source(entry):
         raise ValueError(
             "Companions changed or were not recorded at collection; reconstruction refused"
         )
+    return companions
 
 
 def _evtx_has_records(path):
@@ -1187,9 +1230,9 @@ class Collection:
         self.sources = normalise_sources(root)
         self.root, self.output = common_root(self.sources), Path(output).resolve()
         # The common root is a display convenience, not the authority to read another file.
-        self._source_folders = [
+        self._source_folders = {
             item.resolve() for item in self.sources if item.is_dir() and not item.is_symlink()
-        ]
+        }
         self._source_files = {
             item.parent.resolve() / item.name if item.is_symlink() else item.resolve()
             for item in self.sources
@@ -1217,10 +1260,22 @@ class Collection:
         self.request_archive_password = None
         self.progress_state = CollectionProgress()
         self.ready = lambda documents: None
+        # A workspace can prepare the default analysis view while its writer
+        # is still open. The callback must not publish or alter evidence.
+        self.prepare_analysis = lambda case, document: None
+        self.analysis_committed = lambda document: None
+        self._native_prepared = {}
         self._last_checkpoint = 0
+        self._checkpoint_interval = 1.0
         self._case_lock = threading.Lock()
         self._parser_pool_lock = threading.Lock()
         self._file_budget = ContextVar("collection_file_budget", default=None)
+        # Per-file budgets may grow on a retry. Reserve them collectively so
+        # eight wide imports cannot each claim half the machine's memory.
+        configured = (settings or Settings()).memory_mb
+        self._import_memory_limit = min(16384, max(configured, 64, available_memory_mb() // 2))
+        self._import_memory_used = 0
+        self._import_memory_ready = threading.Condition()
         self._active_case = None
         self._cases = set()
         self.journal = ImportJournal(self.output / "journal.jsonl")
@@ -1258,9 +1313,17 @@ class Collection:
             self.report["toolchain"] = json.loads(manifest.read_text(encoding="utf-8"))
 
     @classmethod
-    def reopen(cls, output, pack, settings=None, progress=lambda _: None, index_folder=None):
+    def reopen(
+        cls, output, pack, settings=None, progress=lambda _: None, index_folder=None, *, report=None
+    ):
         output = Path(output).resolve()
-        data = json.loads((output / "collection.json").read_text(encoding="utf-8"))
+        # A caller under its case gate may already own the decoded committed
+        # receipt. Reuse it rather than parsing a huge report again.
+        data = (
+            report
+            if report is not None
+            else json.loads((output / "collection.json").read_text(encoding="utf-8"))
+        )
         settle_empty_runs(data)
         if data.get("format") != "fireblade-collection" or data.get("version") != 1:
             raise ValueError("Dossier de travail Fireblade invalide")
@@ -1308,7 +1371,7 @@ class Collection:
         )
 
     def save(self):
-        self._last_checkpoint = time.monotonic()
+        started = time.monotonic()
         settle_empty_runs(self.report)
         self.report["summary"] = self.summary()
         session = self.output / "collection.fireblade-session"
@@ -1326,6 +1389,10 @@ class Collection:
             session.unlink(missing_ok=True)
         # Reopen uses the report as the commit marker for the session.
         atomic_json(self.output / "collection.json", self.report)
+        self._last_checkpoint = time.monotonic()
+        # Measure the checkpoint itself, and throttle repeated full snapshots
+        # on large inventories. Explicit completion/cancellation still saves.
+        self._checkpoint_interval = max(1.0, min(10.0, 8 * (self._last_checkpoint - started)))
 
     def _finish_import(self, **fields):
         """Only committed receipts can enter the duplicate index or close the journal."""
@@ -1353,21 +1420,46 @@ class Collection:
                 pool.close()
                 self._parse_pool = None
 
-    def import_result(self, csv, kind, view=None, register=True, evidence=None):
+    def import_result(
+        self, csv, kind, view=None, register=True, evidence=None, *, source_fingerprint=None
+    ):
         check_cancel()
+        # A reopened collection can adopt a different resource preference.
+        # Never wait forever for a reservation bigger than its old ceiling.
+        configured = (self.settings or Settings()).memory_mb
+        with self._import_memory_ready:
+            if configured > self._import_memory_limit:
+                self._import_memory_limit = configured
+                self._import_memory_ready.notify_all()
         # Fireblade must read a folder whatever the machine: a collection running out
         # of memory is a budget problem, not a reason to fail. Each attempt raises the
         # budget (x4, at least +256 MB) up to half the physical RAM, then leans on the
         # bounded row-by-row path, which survives a file far larger than memory.
         budget, attempt = (
-            fit_budget_to_file(self._file_budget.get() or self.settings, csv, self.progress),
+            fit_budget_to_file(
+                self._file_budget.get() or self.settings or Settings(),
+                csv,
+                self.progress,
+                ceiling_mb=self._import_memory_limit,
+            ),
             0,
         )
         while True:
             try:
-                return self._import_once(csv, kind, view, register, budget, evidence)
+                with self._reserve_import_memory(budget.memory_mb):
+                    if source_fingerprint is not None:
+                        return self._import_once(
+                            csv,
+                            kind,
+                            view,
+                            register,
+                            budget,
+                            evidence,
+                            source_fingerprint=source_fingerprint,
+                        )
+                    return self._import_once(csv, kind, view, register, budget, evidence)
             except (duckdb.OutOfMemoryException, MemoryError) as exc:
-                bigger = grown_memory(getattr(budget, "memory_mb", 128))
+                bigger = grown_memory(budget.memory_mb, ceiling_mb=self._import_memory_limit)
                 if not bigger:
                     raise
                 attempt += 1
@@ -1383,7 +1475,25 @@ class Collection:
                     error=str(exc)[:200],
                 )
 
-    def _import_once(self, csv, kind, view, register, budget, evidence=None):
+    @contextmanager
+    def _reserve_import_memory(self, amount):
+        """An import's full effective memory budget, including retries."""
+        with self._import_memory_ready:
+            while self._import_memory_used + amount > self._import_memory_limit:
+                check_cancel()
+                self._import_memory_ready.wait(0.1)
+            check_cancel()
+            self._import_memory_used += amount
+        try:
+            yield
+        finally:
+            with self._import_memory_ready:
+                self._import_memory_used -= amount
+                self._import_memory_ready.notify_all()
+
+    def _import_once(
+        self, csv, kind, view, register, budget, evidence=None, *, source_fingerprint=None
+    ):
         target = self.output / "analyses" / (uuid.uuid4().hex + ".timeline")
         case = Case(target, settings=budget)
         with self._case_lock:
@@ -1402,12 +1512,14 @@ class Collection:
             # source delimiter/encoding. Otherwise a mixed folder can corrupt
             # an external reader's correctly produced rows.
             generated_csv = kind != "native"
+            options = {"source_fingerprint": source_fingerprint} if source_fingerprint else {}
             case.import_csv(
                 csv,
                 delimiter="," if generated_csv else self.delimiter,
                 encoding="utf-8" if generated_csv else self.encoding,
                 progress=self.progress,
                 provenance=provenance,
+                **options,
             )
             view = view or View()
             # Counted on the connection that just wrote the file: opening the analysis
@@ -1428,6 +1540,7 @@ class Collection:
                 header="",
                 verification=verdict,
             )
+            self.prepare_analysis(case, document)
             if register:
                 self.report["documents"].append(document)
                 return str(target)
@@ -1442,6 +1555,8 @@ class Collection:
                 case.close()
             if failed:
                 target.unlink(missing_ok=True)
+            else:
+                self.analysis_committed(document)
 
     def interrupt(self):
         with self._case_lock:
@@ -1653,9 +1768,13 @@ class Collection:
         extracted = getattr(self, "_extracted", {})
         if str(source) in extracted:
             return filesystem_display(extracted[str(source)])
-        path = Path(source)
+        # This is a label, not an authorization check. Sources from the
+        # walker are already absolute. Resolving every component on disk twice
+        # per file (and again for every progress message) made merely naming
+        # 100,000 files expensive. _read_entry still resolves and validates
+        # the actual input independently before reading its bytes.
+        absolute = Path(os.path.abspath(source))
         try:
-            absolute = path.parent.resolve() / path.name if path.is_symlink() else path.resolve()
             return filesystem_display(absolute.relative_to(self.root).as_posix())
         except ValueError:
             return filesystem_display(absolute.as_posix())
@@ -1831,8 +1950,13 @@ class Collection:
             check_cancel()
             source, entry = queue.popleft()
             try:
-                if source.is_symlink() or source.is_file():
-                    _remember_evidence_times(source, entry, follow_symlinks=not source.is_symlink())
+                observed = source.lstat()
+                link = stat_module.S_ISLNK(observed.st_mode)
+                regular = stat_module.S_ISREG(observed.st_mode)
+                if link or regular:
+                    _remember_evidence_times(
+                        source, entry, follow_symlinks=not link, observed=observed
+                    )
                 volumes = external_archives.volume_paths(source)
                 if volumes and source != volumes[0] and str(volumes[0].absolute()) in planned:
                     entry.update(
@@ -1845,18 +1969,11 @@ class Collection:
                     )
                     continue
                 depth = int(entry.get("archive_depth", 0))
-                archive_kind = (
-                    archives.archive_kind(source)
-                    if not source.is_symlink() and source.is_file()
-                    else None
-                )
+                archive_kind = archives.archive_kind(source) if regular else None
                 if not entry.get("container") and archive_kind:
                     entry["archive_name"] = source.name
                     entry["archive_receipt"] = uuid.uuid4().hex
-                    try:
-                        entry["size"] = source.stat().st_size
-                    except OSError:
-                        pass  # The reader records an inaccessible source below.
+                    entry["size"] = observed.st_size
                 # An archive a reader already owns (a CatScale collection, the Linux log reader's own zips
                 # and tars) stays whole: that reader opens it, nested members included.
                 if not archive_kind:
@@ -1987,8 +2104,12 @@ class Collection:
         target = folder / "Files inventory.csv"
         self.progress(f"Listing {len(listed)} binary file(s)")
         by_source = dict(listed)
+        listed_count = 0
+        listed_bytes = 0
+        last_progress = time.monotonic()
 
         def inventory_receipt(source, row):
+            nonlocal listed_count, listed_bytes, last_progress
             entry = by_source[source]
             if entry.get("sha256") and row.get("SHA-256") not in (None, entry["sha256"]):
                 # A replay is not a new acquisition. Retain the recorded hash
@@ -2018,6 +2139,16 @@ class Collection:
             self.event(
                 "file.done", path=str(source), status=entry["status"], reason=entry["reason"]
             )
+            listed_count += 1
+            if row.get("SHA-256"):
+                listed_bytes += int(entry.get("size") or 0)
+            now = time.monotonic()
+            if listed_count == len(listed) or now - last_progress >= 0.5:
+                self.progress(
+                    f"Listing binary files: {listed_count}/{len(listed)} · "
+                    f"{listed_bytes:,} bytes checked"
+                )
+                last_progress = now
 
         temporary = folder / (uuid.uuid4().hex + ".partial")
         try:
@@ -2031,6 +2162,7 @@ class Collection:
                 },
                 evidence_entries={source: entry for source, entry in listed},
                 on_row=inventory_receipt,
+                workers=self.workers(),
             )
             check_cancel()
             temporary.replace(target)
@@ -2159,6 +2291,31 @@ class Collection:
                 seconds=round(time.monotonic() - started, 3),
             )
 
+    def _run_native_reader(self, tool, source, output, run, digest, companions):
+        try:
+            scope = (
+                _isolated_amcache_input(source, output, digest, companions)
+                if tool == "AmcacheParser"
+                else nullcontext(source)
+            )
+            with scope as parser_source:
+                if tool == "AmcacheParser":
+                    run["input_scope"] = "isolated-source-and-companions"
+                command = self.pack.arguments(tool, parser_source, output)
+                run["command"] = command
+                execute(command, str(Path(self.pack.root) / tool), output / "parser.log")
+        except OperationCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a partial CSV is still evidence
+            # A parser that dies after writing part of its CSV is not a file
+            # with nothing in it: keep what it produced and say why.
+            produced = sorted(output.rglob("*.csv"))
+            if not produced:
+                raise
+            run["exit_error"] = str(exc)[:400]
+            run["status"] = "complete_with_warnings"
+        return sorted(output.rglob("*.csv"))
+
     def _read_entry(self, source, entry):
         """One file, from identity to its analyses. Returns the documents it produced.
 
@@ -2190,26 +2347,24 @@ class Collection:
         check_cancel()
         self.progress("Collecte : " + self.label_for(source))
         try:
-            is_link = source.is_symlink()
+            observed = source.lstat()
+            is_link = stat_module.S_ISLNK(observed.st_mode)
             absolute = source.parent.resolve() / source.name if is_link else source.resolve()
             inside = (
                 absolute in self._source_files
-                or any(folder in absolute.parents for folder in self._source_folders)
+                or any(parent in self._source_folders for parent in absolute.parents)
                 or self.output in absolute.parents
             )
             if not inside or (is_link and not catscale.recognized(source)):
                 entry.update(status="skipped", error="Lien de fichier non suivi")
                 return documents
-            if not is_link and not source.exists():
-                raise FileNotFoundError("Source no longer exists: " + str(source))
-            if not is_link and not source.is_file():
+            if not is_link and not stat_module.S_ISREG(observed.st_mode):
                 entry.update(
                     status="skipped", error="Fichier spécial non lu (socket, FIFO ou périphérique)"
                 )
                 return documents
-            _remember_evidence_times(source, entry, follow_symlinks=not is_link)
-            _verify_replay_source(entry)
-            entry.setdefault("size", source.stat(follow_symlinks=not is_link).st_size)
+            _remember_evidence_times(source, entry, follow_symlinks=not is_link, observed=observed)
+            entry.setdefault("size", observed.st_size)
             link_target = os.readlink(source) if is_link else None
             if is_link:
                 entry.update(kind="symlink", target=link_target)
@@ -2217,11 +2372,24 @@ class Collection:
             if not tools and self.read_everything:
                 tools = ["Files"]
             entry["tools"] = tools
-            digest = (
-                hashlib.sha256(os.fsencode(link_target)).hexdigest() if is_link else sha256(source)
-            )
-            if entry.get("sha256") and entry["sha256"] != digest:
-                raise ValueError("Source changed since collection; reconstruction refused")
+            source_fingerprint = None
+            if (
+                tools == ["native"]
+                and not entry.get("generated")
+                and filesystem_display(source) == str(source)
+            ):
+                # The initial hash is needed by both de-duplication and the
+                # CSV engine's strict-validation probe. Read these bytes once.
+                source_fingerprint = csv_chunks.inspect_source(source, self.delimiter, check_cancel)
+                digest = source_fingerprint.sha256
+            else:
+                digest = (
+                    hashlib.sha256(os.fsencode(link_target)).hexdigest()
+                    if is_link
+                    else sha256(source)
+                )
+            replay = bool(entry.get("sha256"))
+            replay_companions = _verify_replay_source(entry, actual=digest)
             entry["sha256"] = digest
             if not tools:
                 entry["status"] = "unsupported"
@@ -2230,7 +2398,9 @@ class Collection:
             if tools == ["companion"]:
                 entry.update(tools=[], status="companion", kind="registry_transaction_log")
                 return documents
-            companions = None if is_link else _companion_digests(source)
+            companions = (
+                replay_companions if replay else None if is_link else _companion_digests(source)
+            )
             if companions is not None:
                 if "companions" in entry and entry["companions"] != companions:
                     raise ValueError("Companions changed since collection; reconstruction refused")
@@ -2276,8 +2446,14 @@ class Collection:
                 check_cancel()
                 run = dict(tool=tool, status="running", outputs=[])
                 entry["runs"].append(run)
-                output = self.output / "results" / uuid.uuid4().hex
-                output.mkdir()
+                prepared = self._native_prepared.get(source)
+                if prepared is not None and (
+                    len(tools) != 1 or prepared.receipt.get("sha256") != digest
+                ):
+                    prepared = None
+                output = prepared.output if prepared else self.output / "results" / uuid.uuid4().hex
+                if not prepared:
+                    output.mkdir()
                 try:
                     reader_outputs = {}
                     import_kind = tool
@@ -2363,31 +2539,21 @@ class Collection:
                             csvs = [source]
                     else:
                         self.progress(tool + " : " + self.label_for(source))
-                        try:
-                            scope = (
-                                _isolated_amcache_input(source, output, digest, companions)
-                                if tool == "AmcacheParser"
-                                else nullcontext(source)
+                        if prepared:
+                            # The directory read already routed this source's
+                            # exact output records and validated reader counts.
+                            # The normal per-file fingerprint, de-duplication,
+                            # database import and final integrity gates still run.
+                            run["command"] = prepared.command
+                            run["batch"] = prepared.receipt
+                            reader_outputs = {
+                                path: {"rows": rows} for path, rows in prepared.rows.items()
+                            }
+                            csvs = list(prepared.csvs)
+                        else:
+                            csvs = self._run_native_reader(
+                                tool, source, output, run, digest, companions
                             )
-                            with scope as parser_source:
-                                if tool == "AmcacheParser":
-                                    run["input_scope"] = "isolated-source-and-companions"
-                                command = self.pack.arguments(tool, parser_source, output)
-                                run["command"] = command
-                                execute(
-                                    command, str(Path(self.pack.root) / tool), output / "parser.log"
-                                )
-                        except OperationCancelled:
-                            raise
-                        except Exception as exc:  # noqa: BLE001 - a partial CSV is still evidence
-                            # A parser that dies after writing part of its CSV is not a file
-                            # with nothing in it: keep what it produced and say why.
-                            produced = sorted(output.rglob("*.csv"))
-                            if not produced:
-                                raise
-                            run["exit_error"] = str(exc)[:400]
-                            run["status"] = "complete_with_warnings"
-                        csvs = sorted(output.rglob("*.csv"))
                         header_only = bool(csvs) and all(_empty_output(csv) for csv in csvs)
                         csvs = [csv for csv in csvs if not _empty_output(csv)]
                         if not csvs and not run.get("exit_error"):
@@ -2446,8 +2612,13 @@ class Collection:
                             evidence["reader_table_count"] = len(reader_outputs)
                             if len(reader_outputs) > 1:
                                 evidence["label"] = f"{self.label_for(source)} — {table}"
+                        fingerprint = (
+                            {"source_fingerprint": source_fingerprint}
+                            if source_fingerprint and csv == source and import_kind == "native"
+                            else {}
+                        )
                         document = self.import_result(
-                            csv, import_kind, register=False, evidence=evidence
+                            csv, import_kind, register=False, evidence=evidence, **fingerprint
                         )
                         expected = reader_outputs.get(str(csv), {}).get("rows")
                         observed = document.get("verification", {}).get("rows")
@@ -2858,7 +3029,7 @@ class Collection:
         start = len(self.report["documents"])
         self.report["documents"].extend(documents)
         self.publish_results(start, entry)
-        if time.monotonic() - self._last_checkpoint >= 1:
+        if time.monotonic() - self._last_checkpoint >= self._checkpoint_interval:
             self.save()
 
     def _run_entries(self, pending):
@@ -2867,10 +3038,29 @@ class Collection:
         Files are independent — each has its own output folder and its own analysis —
         so the only shared state is the report, and it is written by this thread alone.
         """
+        from fireblade.core import native_batches
+
+        self._native_prepared.clear()
+        plans = native_batches.plan(
+            pending,
+            self._source_folders,
+            native_batches.qualified_tools(self.report.get("toolchain"))
+            if self.deduplicate_content
+            else set(),
+            check_cancel,
+        )
+
+        def prepare(source):
+            if group := plans.pop(source, None):
+                for member, _entry in group.members:
+                    plans.pop(member, None)
+                self._native_prepared.update(native_batches.prepare(self, group))
+
         workers = self.workers()
         if workers <= 1 or len(pending) < 2:
             for source, entry in pending:
                 self.progress_state.begin(self.label_for(source), self._weight(entry))
+                prepare(source)
                 self._merge(entry, self.safe_parse(source, entry))
                 self.progress_state.finish_current()
             return
@@ -2891,39 +3081,51 @@ class Collection:
                     memory_mb=max(64, budget.memory_mb // workers),
                 ),
             )
-            # Workers update private entries. A checkpoint may only publish a completed
-            # status together with the documents returned for that entry.
-            work = [(source, copy.deepcopy(entry)) for source, entry in pending]
-            futures = [
-                pool.submit(context.copy().run, self._parse_entry, source, entry)
-                for source, entry in work
-            ]
+            # Keep only a small window of private entries and futures in flight.
+            # Submitting the full tree made even a 100,000-file inventory allocate
+            # 100,000 futures, context copies and duplicate receipts up front.
+            # A bounded lookahead still allows several small files to run while
+            # the first large file is being parsed, without abandoning file order.
+            entries = iter(pending)
+            inflight = deque()
+
+            def schedule():
+                try:
+                    source, entry = next(entries)
+                except StopIteration:
+                    return
+                prepare(source)
+                parsed = copy.deepcopy(entry)
+                future = pool.submit(context.copy().run, self._parse_entry, source, parsed)
+                inflight.append((source, entry, parsed, future))
+
             merged = 0
             try:
-                for index, ((source, entry), future) in enumerate(zip(pending, futures)):
+                for _ in range(workers * 4):
+                    schedule()
+                while inflight:
                     # A worker sees the stop through its copied context, but a file that
                     # finished before the request never raises: before publishing the next
                     # one, this thread honours the stop itself. What is already merged stays.
-                    if index:
+                    if merged:
                         check_cancel()
+                    source, entry, parsed, future = inflight[0]
                     self.progress_state.begin(self.label_for(source), self._weight(entry))
-                    parsed = work[index][1]
                     documents = self._future_documents(future, source, parsed)
+                    inflight.popleft()
                     entry.update(parsed)
                     self._merge(entry, documents)
                     self.progress_state.finish_current()
                     merged += 1
+                    schedule()
             except OperationCancelled:
-                for future in futures:
+                for _source, _entry, _parsed, future in inflight:
                     future.cancel()
                 # A cancelled collection keeps what it had already finished: the files
                 # that completed are published, in file order, before the stop is reported.
-                for index in range(merged, len(futures)):
-                    future = futures[index]
+                for source, entry, parsed, future in inflight:
                     if future.cancelled():
                         continue
-                    source, parsed = work[index]
-                    entry = pending[index][1]
                     try:
                         documents = self._future_documents(future, source, parsed)
                     except OperationCancelled:

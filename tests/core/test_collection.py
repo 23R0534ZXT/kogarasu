@@ -360,14 +360,11 @@ def test_collection_organization_preserves_rows_fields_and_provenance(
 def test_organization_failure_keeps_original_session(collection, monkeypatch):
     collection.report["organization"] = "combined"
     monkeypatch.setattr("fireblade.core.collection.execute", fake_execute)
-    original = collection.import_result
 
-    def fail_organized(source, kind, **kwargs):
-        if kind == "organized":
-            raise ValueError("Organisation interrompue")
-        return original(source, kind, **kwargs)
+    def fail_organized(*args, **kwargs):
+        raise ValueError("Organisation interrompue")
 
-    monkeypatch.setattr(collection, "import_result", fail_organized)
+    monkeypatch.setattr("fireblade.core.collection_organization._build_dense_grid", fail_organized)
     with pytest.raises(ValueError, match="Organisation interrompue"):
         collection.parse()
     assert len(read_session(collection.output / "collection.fireblade-session")[0]) == 2

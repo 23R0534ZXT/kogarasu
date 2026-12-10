@@ -284,6 +284,9 @@ class StartWorkflowMixin:
         self.disk_job = job
         self._background_final_received = False
         self._background_last_save = 0.0
+        self._background_save_interval = 1.0
+        self._background_last_publish = 0.0
+        self._background_publish_interval = 0.15
         self.disk_drain.start()
         # Disk walks have the same durable collection receipt as folder
         # imports. Select it now so Imports follows the visibly selected
@@ -334,15 +337,20 @@ class StartWorkflowMixin:
     def drain_disk_documents(self):
         if not self._disk_pending or not self.can_open_file():
             return
-        incoming, self._disk_pending = self._disk_pending[:16], self._disk_pending[16:]
+        running = bool(self.disk_pool.activeThreadCount())
+        started = time.monotonic()
+        if running and started - self._background_last_publish < self._background_publish_interval:
+            return
+        # A backlog of many thousands must not take minutes at 16 files per
+        # timer tick. Publish larger batches; after the worker stops, install its
+        # final metadata once rather than repeatedly rebuilding the same tree.
+        batch = 512 if running else len(self._disk_pending)
+        incoming, self._disk_pending = self._disk_pending[:batch], self._disk_pending[batch:]
         existing = {s.path for s in [*self.documents, *self.closed_documents]}
+        changed = False
         for document in incoming:
             if document["path"] in existing:
                 continue
-            if len(self.documents) >= 1000:
-                self.cancel_disk()
-                self.disk_message("Limite de 1000 analyses ; résultats conservés sur disque.")
-                break
             if document.get("navigation"):
                 self._analysis_origins[document["path"]] = document["navigation"]
             self.documents.append(
@@ -354,13 +362,24 @@ class StartWorkflowMixin:
                 )
             )
             existing.add(document["path"])
+            changed = True
+        if not changed:
+            return
         self.sync_tabs()
+        self._background_last_publish = time.monotonic()
+        self._background_publish_interval = max(
+            0.15, min(2.0, 4 * (self._background_last_publish - started))
+        )
         # Never steal the current analysis when a later result arrives.
         if self.case is None and self.documents:
             self.switch_document(0)
-        if time.monotonic() - self._background_last_save >= 1:
-            self.persist_investigation(automatic=True)
+        if time.monotonic() - self._background_last_save >= self._background_save_interval:
+            saving = time.monotonic()
+            self.persist_investigation(automatic=True, refresh_ui=False)
             self._background_last_save = time.monotonic()
+            self._background_save_interval = max(
+                1.0, min(15.0, 8 * (self._background_last_save - saving))
+            )
 
     def disk_cancelled(self):
         if self.disk_pool.activeThreadCount():

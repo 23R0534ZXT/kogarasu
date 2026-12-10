@@ -38,6 +38,7 @@ class FakeCollection:
         self.settings = None
         self._case_lock = threading.Lock()
         self._active_case = None
+        self._cases = set()
         self.report = dict(
             organization=organization, documents=[dict(doc) for doc in documents], files=files
         )
@@ -129,15 +130,23 @@ def read_rows(path):
         return list(csv.DictReader(stream))
 
 
+def grid_rows(document):
+    case = Case(document["path"], read_only=True)
+    try:
+        return [dict(zip(case.headers, row[1:])) for row in case.page(View())]
+    finally:
+        case.close()
+
+
 def test_by_artifact_merges_every_evtx_into_one_grid(tmp_path):
     documents, files = evidence(tmp_path)
     collection = FakeCollection(tmp_path, documents, files, "artifacts")
     organize(collection)
     merged = collection.report["documents"]
     assert len(merged) == 2, [Path(doc["path"]).name for doc in merged]
-    names = {Path(doc["source"]["csv"]).stem: doc for doc in merged}
+    names = {doc["source"]["label"]: doc for doc in merged}
     assert set(names) == {"EVTX", "Amcache"}
-    rows = read_rows(names["EVTX"]["source"]["csv"])
+    rows = grid_rows(names["EVTX"])
     assert len(rows) == 3
     assert {row["Channel"] for row in rows} == {"Application", "System", "Security"}
     assert all(row["Parseur"] == "EvtxECmd" for row in rows)
@@ -150,8 +159,8 @@ def test_one_grid_for_everything_keeps_a_fixed_grouping(tmp_path):
     organize(collection)
     merged = collection.report["documents"]
     assert len(merged) == 1
-    assert Path(merged[0]["path"]).name.startswith("Collecte complète")
-    rows = read_rows(merged[0]["source"]["csv"])
+    assert merged[0]["source"]["label"] == "Collecte complète"
+    rows = grid_rows(merged[0])
     assert len(rows) == 4
     assert {row["Artefact"] for row in rows} == {"EVTX", "Amcache"}
 
@@ -447,9 +456,282 @@ def test_cancellation_after_memory_fallback_never_removes_original_grids(tmp_pat
         if "Keeping original grids" in message:
             raise OperationCancelled()
 
-    monkeypatch.setattr(collection, "import_result", memory_limit)
+    from fireblade.core import collection_organization, sparse_union
+
+    monkeypatch.setattr(collection_organization, "_build_dense_grid", memory_limit)
+    monkeypatch.setattr(sparse_union, "build_sparse_grid", memory_limit)
     monkeypatch.setattr(collection, "progress", cancel_at_fallback)
     before = {doc["path"]: Path(doc["path"]).read_bytes() for doc in documents}
     with pytest.raises(OperationCancelled):
         organize(collection)
     assert before == {path: Path(path).read_bytes() for path in before}
+
+
+def test_wide_artifact_family_is_never_split(tmp_path, monkeypatch):
+    from fireblade.core import collection_organization
+
+    documents, files = evidence(tmp_path)
+    collection = FakeCollection(tmp_path, documents, files, "artifacts")
+    monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 2)
+    organize(collection)
+    merged = {doc["source"]["label"]: doc for doc in collection.report["documents"]}
+    assert set(merged) == {"EVTX", "Amcache"}
+    case = Case(merged["EVTX"]["path"], read_only=True)
+    try:
+        assert case.sparse
+        assert case.count(View()) == 3
+        assert {row[case.headers.index("Channel") + 1] for row in case.page(View())} == {
+            "Application",
+            "System",
+            "Security",
+        }
+    finally:
+        case.close()
+
+
+def test_dense_native_merge_has_provenance_and_no_full_csv_copy(tmp_path):
+    import hashlib
+    import json
+
+    documents, files = evidence(tmp_path)
+    collection = FakeCollection(tmp_path, documents, files, "combined")
+    organize(collection)
+    merged = collection.report["documents"][0]
+    info = merged["source"]
+    manifest = Path(info["path"])
+    assert not list((collection.output / "results").rglob("*.csv"))
+    assert hashlib.sha256(manifest.read_bytes()).hexdigest() == info["sha256"]
+    assert json.loads(manifest.read_bytes())["sources"] == info["row_sources"]
+    assert [ref["first_row"] for ref in info["row_sources"]] == [1, 2, 3, 4]
+    assert [ref["path"] for ref in info["row_sources"]] == [doc["path"] for doc in documents]
+    case = Case(merged["path"], read_only=True)
+    try:
+        assert case.count(View()) == 4
+        assert case.rows_by_ids([1, 4])[1][case.headers.index("EventId") + 1] == "4624"
+        assert (
+            case.rows_by_ids([1, 4])[4][case.headers.index("Application Name") + 1] == "update.exe"
+        )
+    finally:
+        case.close()
+
+
+def test_dense_merge_rejects_duplicate_row_identifiers(tmp_path):
+    documents, files = evidence(tmp_path)
+    case = Case(documents[0]["path"])
+    try:
+        # The schema by itself does not establish row identifier uniqueness.
+        case.db.execute("INSERT INTO events SELECT * FROM events")
+    finally:
+        case.close()
+    collection = FakeCollection(tmp_path, documents, files, "combined")
+    with pytest.raises(Exception, match="inconsistent row identifiers"):
+        organize(collection)
+    assert collection.report["documents"] == documents
+    assert not list((collection.output / "analyses").iterdir())
+    assert not list((collection.output / "results").iterdir())
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_native_union_uses_bounded_bridges_and_stable_row_ids(tmp_path, monkeypatch, sparse):
+    from fireblade.core import collection_organization
+
+    doc = analysis(tmp_path, "prefetch", ["Entry", "Field"], [[n, f"value-{n}"] for n in range(5)])
+    files = [
+        dict(
+            path="Prefetch.csv",
+            runs=[dict(tool="native", outputs=[dict(csv="Prefetch.csv", analysis=doc["path"])])],
+        )
+    ]
+    collection = FakeCollection(tmp_path, [doc], files, "combined")
+    monkeypatch.setattr(collection_organization, "MERGE_BATCH_ROWS", 2)
+    if sparse:
+        monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+    organize(collection)
+    item = collection.report["documents"][0]
+    case = Case(item["path"], read_only=True)
+    try:
+        assert case.sparse == sparse
+        assert case.info["rows"] == 5
+        col = case.headers.index("Field")
+        assert [(row[0], row[col + 1]) for row in case.page(View())] == [
+            (i + 1, f"value-{i}") for i in range(5)
+        ]
+    finally:
+        case.close()
+    assert not list(tmp_path.rglob("records.parquet"))
+    assert not collection._cases and collection._active_case is None
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_bounded_parallel_small_grid_batches_keep_exact_source_order(tmp_path, monkeypatch, sparse):
+    import json
+
+    from fireblade.core import collection_organization
+    from fireblade.core.settings import Settings
+
+    documents, files = [], []
+    for i in range(8):
+        headers = ["TimeCreated", "Value", "First" if i < 4 else "Second"]
+        doc = analysis(
+            tmp_path,
+            f"amcache-{i:02d}",
+            headers,
+            [["2026-11-01T10:00:00Z", str(i), ""], ["2026-11-01T10:00:01Z", f"r{i}", "data"]],
+        )
+        documents.append(doc)
+        files.append(
+            dict(
+                path=f"original-{i}.csv",
+                runs=[
+                    dict(
+                        tool="native", outputs=[dict(csv=f"amcache-{i}.csv", analysis=doc["path"])]
+                    )
+                ],
+            )
+        )
+    collection = FakeCollection(tmp_path, documents, files, "combined")
+    collection.settings = Settings(memory_mb=512, threads=4)
+    monkeypatch.setattr(collection_organization, "SMALL_BATCH_ROWS", 4)
+    if sparse:
+        monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+    prepared = []
+    lock = threading.Lock()
+    original = collection_organization._prepare_small
+
+    def prepare(*args):
+        result = original(*args)
+        with lock:
+            prepared.append(args[1]["path"])
+        return result
+
+    monkeypatch.setattr(collection_organization, "_prepare_small", prepare)
+    organize(collection)
+    assert set(prepared) == {doc["path"] for doc in documents}
+    item = collection.report["documents"][0]
+    case = Case(item["path"], read_only=True)
+    try:
+        assert case.sparse == sparse
+        assert case.count(View()) == 16
+        rows = case.page(View(), limit=16)
+        assert [row[0] for row in rows] == list(range(1, 17))
+        value = case.headers.index("Value") + 1
+        assert [row[value] for row in rows] == [
+            value for i in range(8) for value in (str(i), f"r{i}")
+        ]
+        first, second = case.headers.index("First") + 1, case.headers.index("Second") + 1
+        assert all(row[second] is None for row in rows[:8])
+        assert all(row[first] is None for row in rows[8:])
+        manifest = json.loads(Path(case.info["path"]).read_bytes())
+        assert [r["path"] for r in manifest["sources"]] == [doc["path"] for doc in documents]
+        assert [r["first_row"] for r in manifest["sources"]] == list(range(1, 16, 2))
+    finally:
+        case.close()
+    assert not collection._cases and collection._active_case is None
+    assert not list(tmp_path.rglob("records.parquet"))
+
+
+def test_many_source_references_use_manifest_only_storage_before_metadata_limit(
+    tmp_path, monkeypatch
+):
+    from fireblade.core import collection_organization
+
+    documents, files = evidence(tmp_path)
+    collection = FakeCollection(tmp_path, documents, files, "combined")
+    monkeypatch.setattr(collection_organization, "MAX_INLINE_REFERENCE_BYTES", 1)
+    organize(collection)
+    item = collection.report["documents"][0]
+    assert item["source"]["storage_format"] == "sparse-union-v1"
+    assert "row_sources" not in item["source"]
+    case = Case(item["path"], read_only=True)
+    try:
+        assert case.count(View()) == 4
+    finally:
+        case.close()
+
+
+def test_cancel_parallel_source_prefetch_cleans_staged_union(tmp_path, monkeypatch):
+    from fireblade.core import collection_organization
+    from fireblade.core.errors import OperationCancelled, cancellation_scope
+    from fireblade.core.settings import Settings
+
+    documents, files = evidence(tmp_path)
+    collection = FakeCollection(tmp_path, documents, files, "combined")
+    collection.settings = Settings(memory_mb=512, threads=4)
+    stop = threading.Event()
+    original = collection_organization._prepare_small
+
+    def prepare(*args):
+        result = original(*args)
+        stop.set()
+        return result
+
+    monkeypatch.setattr(collection_organization, "_prepare_small", prepare)
+    before = {doc["path"]: Path(doc["path"]).read_bytes() for doc in documents}
+    with cancellation_scope(stop), pytest.raises(OperationCancelled):
+        organize(collection)
+    assert collection.report["documents"] == documents
+    assert not list((collection.output / "analyses").iterdir())
+    assert not list((collection.output / "results").iterdir())
+    assert not collection._cases and collection._active_case is None
+    assert before == {path: Path(path).read_bytes() for path in before}
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_transient_storage_sync_failure_retries_only_staged_family(
+    tmp_path, monkeypatch, persistent
+):
+    import duckdb
+
+    from fireblade.core import collection_organization
+    from fireblade.core.settings import Settings
+
+    documents, files = evidence(tmp_path)
+    collection = FakeCollection(tmp_path, documents, files, "artifacts")
+    collection.settings = Settings(memory_mb=512, threads=4)
+    original = collection_organization._build_dense_grid
+    attempts = []
+
+    def build(collection, title, *args):
+        attempts.append((title, collection.settings.threads))
+        if title == "Amcache" and (
+            persistent or attempts.count(("Amcache", 4)) == 1 and collection.settings.threads == 4
+        ):
+            raise duckdb.FatalException(
+                "FATAL Error: Failed to create checkpoint because of error: fsync failed!"
+            )
+        return original(collection, title, *args)
+
+    monkeypatch.setattr(collection_organization, "_build_dense_grid", build)
+    before = {doc["path"]: Path(doc["path"]).read_bytes() for doc in documents}
+    if persistent:
+        with pytest.raises(duckdb.FatalException, match="fsync failed"):
+            organize(collection)
+        assert collection.report["documents"] == documents
+        assert not list((collection.output / "analyses").iterdir())
+        assert not list((collection.output / "results").iterdir())
+    else:
+        organize(collection)
+        assert len(collection.report["documents"]) == 2
+        assert sum(doc["source"]["rows"] for doc in collection.report["documents"]) == 4
+    assert attempts == [("EVTX", 4), ("Amcache", 4), ("Amcache", 1)]
+    assert collection.settings.threads == 4
+    assert before == {path: Path(path).read_bytes() for path in before}
+    assert not collection._cases and collection._active_case is None
+
+
+def test_failed_staged_union_cleans_its_wal_and_spill_only(tmp_path):
+    from fireblade.core.collection_organization import _remove_staged_grid
+
+    original = tmp_path / "original.timeline"
+    original.touch()
+    target = tmp_path / "staged.timeline"
+    target.touch()
+    wal = Path(str(target) + ".wal")
+    wal.touch()
+    spill = Path(str(target) + ".tmp")
+    spill.mkdir()
+    (spill / "chunk").touch()
+    manifest = tmp_path / "staged.json"
+    manifest.touch()
+    _remove_staged_grid(target, manifest)
+    assert list(tmp_path.iterdir()) == [original]

@@ -1,9 +1,14 @@
 """Stream heterogeneous collection results into artifact tabs or one grouped table."""
 
-import csv
+import hashlib
+import json
 import shutil
+import tempfile
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from dataclasses import replace
 from pathlib import Path
 
 import duckdb
@@ -66,11 +71,14 @@ def column_keys(headers):
     return keys
 
 
-# A merged table keeps the union of its files' columns. Past this many the native reader needs more
-# memory than a machine can give, and the row-by-row path takes hours: the family is laid out as one
-# grid per shape instead (files with exactly the same columns), and the import says so.
+# Old layouts used this limit to split families. New layouts keep one grid
+# and use compact storage instead. The legacy split is still used to resolve
+# pre-existing receipts which did not store their original row ranges.
 MAX_COLUMNS = 3000
-MAX_SPLIT_GRIDS = 400  # a family with more shapes than this is merged, not split
+MAX_SPLIT_GRIDS = 400
+MAX_INLINE_REFERENCE_BYTES = 8 * 1024**2
+MERGE_BATCH_ROWS = 1_000_000
+MERGE_BRIDGE_BYTES = 256 * 1024**2
 
 
 def _union_width(sources):
@@ -166,195 +174,631 @@ def source_groups(report, originals):
     return groups
 
 
+def _label(header, used):
+    label, number = header, 2
+    while label.casefold() in used:
+        label = f"{header} ({number})"
+        number += 1
+    used.add(label.casefold())
+    return label
+
+
+def _dense_schema(sources):
+    from fireblade.core.collection import check_cancel
+
+    headers, positions, used = [], {}, set()
+    for document, _origin in sources:
+        check_cancel()
+        for key in column_keys(document["source"]["headers"]):
+            if key not in positions:
+                positions[key] = len(headers)
+                headers.append(_label(key[0], used))
+    metadata = []
+    for base in ("Artefact", "Fichier source", "Parseur"):
+        label, number = base, 2
+        while label.casefold() in used:
+            label = f"{base} (Fireblade {number})"
+            number += 1
+        used.add(label.casefold())
+        metadata.append(label)
+    return metadata + headers, positions
+
+
+def _manifest_path(folder, title):
+    # Keep meaningful file names for both the Desktop and Host tabs; reader
+    # family names may contain path separators or characters invalid on Windows.
+    name = "".join(c if c.isalnum() or c in " ._+,-·" else "_" for c in title)
+    name = name[:100].strip(" .") or "Collection"
+    if name.upper() in {"CON", "PRN", "AUX", "NUL"} or (
+        len(name) == 4 and name[:3].upper() in {"COM", "LPT"} and name[-1].isdigit()
+    ):
+        name = "_" + name
+    used = {path.name.casefold() for path in folder.iterdir()}
+    base, number = name, 2
+    while (name + ".json").casefold() in used:
+        name = f"{base} ({number})"
+        number += 1
+    return folder / (name + ".json")
+
+
+def _sparse_preferred(sources, width):
+    if width > MAX_COLUMNS:
+        return True
+    # Dense grids also inline provenance ranges in analysis/session metadata.
+    # Use the manifest-only compact layout before reaching the analysis metadata
+    # byte ceiling (many thousands of originals can be a narrow family).
+    reference_bytes = sum(
+        len(str(doc["path"]).encode("utf-8", errors="backslashreplace")) + 192 for doc, _ in sources
+    )
+    if reference_bytes > MAX_INLINE_REFERENCE_BYTES:
+        return True
+    # Dense union storage is inefficient when hundreds of columns are present
+    # only in a small minority of the records, even below the hard schema limit.
+    if width < 384:
+        return False
+    rows = sum(int(doc["source"]["rows"]) for doc, _ in sources)
+    cells = sum(len(doc["source"]["headers"]) * int(doc["source"]["rows"]) for doc, _ in sources)
+    return rows > 0 and cells * 3 < rows * width
+
+
+def _bridge_ranges(source):
+    """Bound temporary copies even when one original analysis is several GB."""
+    count = int(source.info["rows"])
+    if count == 0:
+        return [(1, 0)]
+    size = max(1, source.path.stat().st_size)
+    bridge_bytes = min(MERGE_BRIDGE_BYTES, source.settings.memory_mb * 1024**2 // 4)
+    batch = min(MERGE_BATCH_ROWS, max(1024, bridge_bytes * count // size))
+    if count <= batch:
+        return [(1, count)]
+    # A range scan deliberately excludes corrupt IDs outside the expected
+    # interval. Check the whole cardinality once, then each range exactly.
+    with source.operation():
+        if source.db.execute("SELECT count(*) FROM events").fetchone()[0] != count:
+            raise ValueError("A source analysis has missing or extra records.")
+    return ((first, min(count, first + batch - 1)) for first in range(1, count + 1, batch))
+
+
+def _verify_range(source, first, last, where):
+    """Validate identifiers exactly without sorting wide evidence payloads."""
+    with source.operation():
+        rows, inconsistent = source.db.execute(
+            "SELECT count(*), count(*) FILTER (WHERE __row_id IS DISTINCT FROM expected_id) "
+            "FROM (SELECT __row_id, "
+            f"row_number() OVER (ORDER BY __row_id) + {first - 1} AS expected_id "
+            f"FROM events{where})"
+        ).fetchone()
+    if inconsistent:
+        raise ValueError("A source analysis has inconsistent row identifiers.")
+    if rows != last - first + 1:
+        raise ValueError("A source analysis has missing records.")
+
+
+def _register_case(collection, case):
+    with collection._case_lock:
+        collection._active_case = case
+        collection._cases.add(case)
+
+
+def _close_case(collection, case):
+    with collection._case_lock:
+        collection._cases.discard(case)
+        if collection._active_case is case:
+            collection._active_case = None
+        case.close()
+
+
+# Small native analyses often contain just one task, shortcut, or event.
+# Avoid a separate INSERT (and WAL commit) for every source. Batches never
+# hold all records or all columns of a wide union in Python.
+SMALL_BATCH_ROWS = 16_384
+SMALL_BATCH_CELLS = 262_144
+SMALL_BATCH_BYTES = 8 * 1024**2
+
+
+def _small_candidate(document):
+    info = document["source"]
+    try:
+        return (
+            0 < int(info["rows"]) <= min(512, MERGE_BATCH_ROWS)
+            and len(info["headers"]) <= 128
+            and Path(document["path"]).stat().st_size <= 2 * 1024**2
+            and int(info.get("size") or 0) <= 2 * 1024**2
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _prepare_small(collection, document, setup, settings):
+    """Open, validate and read one original on an independent read-only handle."""
+    from fireblade.core.collection import check_cancel
+
+    check_cancel()
+    source = Case(document["path"], settings=settings, read_only=True)
+    _register_case(collection, source)
+    try:
+        query, fields, values = setup(source, document)
+        rows = _small_source_rows(source, query, fields)
+        if rows is None:
+            return None
+        return rows, source.info["sha256"], values
+    finally:
+        _close_case(collection, source)
+
+
+def _prepared_sources(collection, sources, setup):
+    """Bounded, ordered prefetch of tiny source grids; never overlap large scans."""
+    from fireblade.core.collection import check_cancel
+    from fireblade.core.settings import Settings
+
+    settings = collection.settings or Settings()
+    workers = min(4, settings.effective_threads, max(1, settings.memory_mb // 256))
+    if workers <= 1:
+        for document, origin in sources:
+            yield document, origin, None
+        return
+    worker_settings = replace(
+        settings, threads=1, memory_mb=max(64, min(256, settings.memory_mb // (workers + 1)))
+    )
+    index = 0
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="union-read") as pool:
+        while index < len(sources):
+            check_cancel()
+            document, origin = sources[index]
+            if not _small_candidate(document):
+                yield document, origin, None
+                index += 1
+                continue
+            batch = []
+            while index < len(sources) and len(batch) < workers:
+                document, origin = sources[index]
+                if not _small_candidate(document):
+                    break
+                context = copy_context()
+                future = pool.submit(
+                    context.run, _prepare_small, collection, document, setup, worker_settings
+                )
+                batch.append((document, origin, future))
+                index += 1
+            # Await in original source order, never materialize thousands of
+            # futures/results, and copy no records from an unverified source.
+            for document, origin, future in batch:
+                check_cancel()
+                yield document, origin, future.result()
+
+
+def _small_source_rows(source, query, field_count):
+    """Read a bounded small original; use native bridges for larger evidence."""
+    from fireblade.core.collection import check_cancel
+
+    count = int(source.info["rows"])
+    if (
+        not 0 < count <= min(512, MERGE_BATCH_ROWS)
+        or field_count > 128
+        or source.path.stat().st_size > 2 * 1024**2
+        or int(source.info.get("size") or 0) > 2 * 1024**2
+    ):
+        return None
+    with source.operation():
+        rows = source.db.execute(query + " ORDER BY __row_id").fetchall()
+    if len(rows) != count or any(row[0] != i for i, row in enumerate(rows, 1)):
+        raise ValueError("A source analysis has inconsistent row identifiers or missing records.")
+    check_cancel()
+    return rows
+
+
+class _SmallUnionBatch:
+    """Accumulate consecutive small tables into one bounded vectorized write.
+
+    Row ranges are still in source order, and each original is verified before
+    entering the batch. The staged destination is unpublished until all
+    batches have completed and the exact final cardinality is checked.
+    """
+
+    def __init__(self, collection, case):
+        self.collection, self.case = collection, case
+        self.schema = None
+        self.vectors = []
+        self.rows = self.cells = self.bytes = 0
+
+    @staticmethod
+    def _value_bytes(value):
+        if isinstance(value, str):
+            # Include approximate Python object/reference overhead and Unicode.
+            return 64 + 4 * len(value)
+        if isinstance(value, dict):
+            return 64 + sum(32 + _SmallUnionBatch._value_bytes(v) for v in value.values())
+        return 16
+
+    def add(self, rows, total, origin, *, values=None):
+        from fireblade.core.collection import check_cancel
+
+        # Sparse rows already contain the verified common clock and typed map.
+        # Dense batches with different source projections must be flushed in
+        # order, so the physical row IDs remain ordered for the pager.
+        sparse = values is None
+        schema = (sparse, None if sparse else tuple(values), len(rows[0]))
+        cells = len(rows) * (len(rows[0]) + 3)
+        size = sum(self._value_bytes(value) for row in rows for value in row)
+        size += len(rows) * sum(self._value_bytes(value) for value in origin)
+        if self.rows and (
+            self.schema != schema
+            or self.rows + len(rows) > SMALL_BATCH_ROWS
+            or self.cells + cells > SMALL_BATCH_CELLS
+            or self.bytes + size > SMALL_BATCH_BYTES
+        ):
+            self.flush()
+        if self.schema is None:
+            self.schema = schema
+            self.vectors = [[] for _ in range(len(rows[0]) + 3)]
+        self.vectors[0].extend(row[0] + total for row in rows)
+        for index, value in enumerate(origin, 1):
+            self.vectors[index].extend([value] * len(rows))
+        for index, vector in enumerate(zip(*(row[1:] for row in rows)), 4):
+            if sparse and index == 5:
+                # DuckDB's generic dict-to-struct conversion can introduce
+                # absent map keys. Explicit key/value arrays preserve sparse
+                # maps exactly, including empty maps and empty strings.
+                self.vectors[index].extend(
+                    {"key": list(value), "value": list(value.values())} for value in vector
+                )
+            else:
+                self.vectors[index].extend(vector)
+        self.rows += len(rows)
+        self.cells += cells
+        self.bytes += size
+        check_cancel()
+        if (
+            self.rows >= SMALL_BATCH_ROWS
+            or self.cells >= SMALL_BATCH_CELLS
+            or self.bytes >= SMALL_BATCH_BYTES
+        ):
+            self.flush()
+
+    def flush(self):
+        from fireblade.core.collection import check_cancel
+
+        if not self.rows:
+            return
+        check_cancel()
+        sparse, values, _ = self.schema
+        names = ["__row_id", "c0", "c1", "c2"]
+        types = ["BIGINT", "VARCHAR", "VARCHAR", "VARCHAR"]
+        if sparse:
+            names += ["c3", "fields"]
+            types += ["VARCHAR", "MAP(INTEGER,VARCHAR)"]
+            output = names
+        else:
+            fields = [f"v{i}" for i in range(len(self.vectors) - 4)]
+            names += fields
+            types += ["VARCHAR"] * len(fields)
+            output = names[:4] + list(values)
+        query = (
+            "INSERT INTO events SELECT "
+            + ",".join(output)
+            + " FROM (SELECT "
+            + ",".join(f"unnest(?::{kind}[]) AS {name}" for kind, name in zip(types, names))
+            + ")"
+        )
+        with self.collection._case_lock:
+            self.collection._active_case = self.case
+        with self.case.operation():
+            written = self.case.db.execute(query, self.vectors).fetchone()[0]
+        if written != self.rows:
+            raise ValueError("The merged grid did not retain every source record.")
+        self.schema = None
+        self.vectors = []
+        self.rows = self.cells = self.bytes = 0
+
+
+def _configure_staged_writer(case):
+    """Use bounded durable checkpoints, not the default 16 MiB per bulk insert.
+
+    The union is not exposed until its final exact count, metadata and explicit
+    checkpoint have completed. WAL syncs/checkpoints remain enabled.
+    """
+    threshold = max(64, min(512, case.settings.memory_mb // 2))
+    case.db.execute(f"SET checkpoint_threshold='{threshold}MB'")
+
+
+def _remove_staged_grid(target, manifest=None):
+    # Only freshly generated union paths are passed here, never originals.
+    target = Path(target)
+    target.unlink(missing_ok=True)
+    Path(str(target) + ".wal").unlink(missing_ok=True)
+    shutil.rmtree(Path(str(target) + ".tmp"), ignore_errors=True)
+    if manifest is not None:
+        Path(manifest).unlink(missing_ok=True)
+
+
+def _retry_storage_sync(builder, collection, title, sources, folder, mode):
+    """Retry one unpublished grid on a transient sync failure.
+
+    The previous layout and already verified sibling grids are retained.
+    Persistent I/O errors (including disk-full) are still reported; no
+    durability options are disabled and no failed grid is published.
+    """
+    from fireblade.core.collection import check_cancel
+    from fireblade.core.settings import Settings
+
+    try:
+        return builder(collection, title, sources, folder, mode)
+    except (duckdb.FatalException, duckdb.IOException) as exc:
+        detail = str(exc).casefold()
+        if (
+            ("fsync failed" not in detail and "failed to sync" not in detail)
+            or "no space" in detail
+            or "disk full" in detail
+        ):
+            raise
+        check_cancel()
+        collection.progress("Storage sync failed; retrying the current grid once")
+        time.sleep(0.25)
+        check_cancel()
+        previous = collection.settings
+        collection.settings = replace(previous or Settings(), threads=1)
+        try:
+            return builder(collection, title, sources, folder, mode)
+        finally:
+            collection.settings = previous
+
+
+def _build_dense_grid(collection, title, sources, folder, mode):
+    """Build a self-contained analysis in native batches, without expanding CSV rows.
+
+    The temporary bridge has only the source's own columns; missing fields are
+    supplied by native SQL in the destination. The provenance manifest replaces
+    the old generated CSV (another full copy of every source record).
+    """
+    from fireblade.core.collection import atomic_json, check_cancel
+    from fireblade.core.csv_chunks import native_scan_path
+
+    headers, positions = _dense_schema(sources)
+    target = collection.output / "analyses" / (uuid.uuid4().hex + ".timeline")
+    target.parent.mkdir(exist_ok=True, parents=True)
+    manifest = _manifest_path(folder, title)
+    case = Case(target, settings=collection.settings)
+    _register_case(collection, case)
+    references, total = [], 0
+    expected = sum(int(document["source"]["rows"]) for document, _ in sources)
+    completed = False
+    state = getattr(collection, "progress_state", None)
+    small = _SmallUnionBatch(collection, case)
+
+    def setup(source, document):
+        if any(
+            source.info.get(key) != value
+            for key, value in document["source"].items()
+            if key in ("path", "sha256", "headers", "rows", "reader_table", "companions")
+        ):
+            raise ValueError("A source analysis changed before organization.")
+        columns = source.info["headers"]
+        projection = {positions[key]: f"v{i}" for i, key in enumerate(column_keys(columns))}
+        fields = [f"{source.column(i)} AS v{i}" for i in range(len(columns))]
+        values = [projection.get(i, "NULL::VARCHAR") for i in range(len(headers) - 3)]
+        return f"SELECT __row_id,{','.join(fields)} FROM events", len(fields), values
+
+    try:
+        _configure_staged_writer(case)
+        case.db.execute(
+            "CREATE TABLE events (__row_id BIGINT,"
+            + ",".join(f"c{i} VARCHAR" for i in range(len(headers)))
+            + ")"
+        )
+        for number, (document, origin, prepared) in enumerate(
+            _prepared_sources(collection, sources, setup), 1
+        ):
+            check_cancel()
+            collection.progress(
+                f"Copying records: {total}/{expected} rows — source {number}/{len(sources)}"
+            )
+            if prepared is not None:
+                rows, fingerprint, values = prepared
+                copied = len(rows)
+                small.add(rows, total, origin, values=values)
+                references.append(
+                    dict(
+                        path=document["path"],
+                        source_sha256=fingerprint,
+                        first_row=total + 1,
+                        rows=copied,
+                    )
+                )
+                total += copied
+                if state is not None:
+                    state.organizing(total / max(1, expected))
+                collection.progress(f"Copying records: {total}/{expected} rows")
+                continue
+            source = Case(document["path"], settings=collection.settings, read_only=True)
+            _register_case(collection, source)
+            try:
+                query, field_count, values = setup(source, document)
+                rows = _small_source_rows(source, query, field_count)
+                if rows is not None:
+                    copied = len(rows)
+                    small.add(rows, total, origin, values=values)
+                    if state is not None:
+                        state.organizing((total + copied) / max(1, expected))
+                    collection.progress(f"Copying records: {total + copied}/{expected} rows")
+                else:
+                    small.flush()
+                    spill = Path(str(source.path) + ".tmp")
+                    spill.mkdir(exist_ok=True)
+                    copied = 0
+                    for first, last in _bridge_ranges(source):
+                        check_cancel()
+                        # For a single batch, validate all IDs, including out-of-range
+                        # ones. For large sources, use zone-map friendly range scans.
+                        where = (
+                            ""
+                            if first == 1 and last == source.info["rows"]
+                            else f" WHERE __row_id BETWEEN {first} AND {last}"
+                        )
+                        _verify_range(source, first, last, where)
+                        batch_query = query + where
+                        with tempfile.TemporaryDirectory(prefix=".union-", dir=spill) as temporary:
+                            bridge = Path(temporary) / "records.parquet"
+                            location = str(bridge).replace("'", "''")
+                            with collection._case_lock:
+                                collection._active_case = source
+                            with source.operation():
+                                batch_count = source.db.execute(
+                                    f"COPY ({batch_query}) TO '{location}' (FORMAT PARQUET, COMPRESSION SNAPPY)"
+                                ).fetchone()[0]
+                            if batch_count != last - first + 1:
+                                raise ValueError("A source analysis has missing records.")
+                            check_cancel()
+                            with collection._case_lock:
+                                collection._active_case = case
+                            with case.operation(), native_scan_path(bridge) as scan_path:
+                                written = case.db.execute(
+                                    f"INSERT INTO events SELECT (__row_id + {total})::BIGINT,"
+                                    + "?::VARCHAR,?::VARCHAR,?::VARCHAR,"
+                                    + ",".join(values)
+                                    + " FROM read_parquet(?, hive_partitioning=false)",
+                                    [*origin, scan_path],
+                                ).fetchone()[0]
+                            if written != batch_count:
+                                raise ValueError(
+                                    "The merged grid did not retain every source record."
+                                )
+                        copied += batch_count
+                        if state is not None:
+                            state.organizing((total + copied) / max(1, expected))
+                        collection.progress(f"Copying records: {total + copied}/{expected} rows")
+                if copied != source.info["rows"]:
+                    raise ValueError("A source analysis has missing records.")
+                references.append(
+                    dict(
+                        path=document["path"],
+                        source_sha256=source.info["sha256"],
+                        first_row=total + 1,
+                        rows=copied,
+                    )
+                )
+                total += copied
+                if state is not None:
+                    state.organizing(total / max(1, expected))
+            finally:
+                _close_case(collection, source)
+        small.flush()
+        check_cancel()
+        actual = case.db.execute("SELECT count(*) FROM events").fetchone()[0]
+        if actual != expected or actual != total:
+            raise ValueError("The merged grid did not retain every source record.")
+        atomic_json(
+            manifest,
+            dict(format="organized-union-v1", title=title, rows=total, sources=references),
+        )
+        info = dict(
+            path=str(manifest),
+            label=title,
+            size=manifest.stat().st_size,
+            sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
+            headers=headers,
+            rows=total,
+            row_sources=references,
+            schema_version=1,
+            encoding="utf-8",
+            delimiter="auto",
+        )
+        case.db.execute("CREATE TABLE metadata (key VARCHAR PRIMARY KEY,value VARCHAR)")
+        case.db.execute("INSERT INTO metadata VALUES ('source',?)", [json.dumps(info)])
+        case.db.execute(
+            "CREATE TABLE bookmarks (row_id BIGINT,column_id INTEGER,note VARCHAR,PRIMARY KEY(row_id,column_id))"
+        )
+        case.db.execute("CREATE TABLE views (name VARCHAR PRIMARY KEY,value VARCHAR)")
+        check_cancel()
+        case.db.execute("CHECKPOINT")
+        case.db.execute("SET enable_external_access=false")
+        completed = True
+        return dict(
+            path=str(target),
+            source=info,
+            view=json.loads((View(groups=[0]) if mode == "combined" else View()).to_json()),
+            header="",
+            verification=dict(status="ok", rows=actual, expected=total),
+        )
+    finally:
+        try:
+            _close_case(collection, case)
+        except BaseException:
+            completed = False
+            raise
+        finally:
+            if not completed:
+                _remove_staged_grid(target, manifest)
+
+
 def organize(collection):
     mode = collection.report.get("organization", "files")
     if mode == "files" or not collection.report["documents"]:
         return
     from fireblade.core.collection import check_cancel
+    from fireblade.core.sparse_union import build_sparse_grid
 
     originals = list(collection.report["documents"])
     groups = source_groups(collection.report, originals)
-    if mode == "combined" and _union_width(groups["Collecte complète"]) > MAX_COLUMNS:
-        from fireblade.core.sparse_union import organize_sparse
-
-        organize_sparse(collection, groups["Collecte complète"])
-        return
-    notes = []
-    if mode in ("artifacts", "combined"):
-        groups = _split_too_wide(groups, mode, notes)
     folder = collection.output / "results" / ("organisation-" + uuid.uuid4().hex)
     folder.mkdir()
-    documents = []
-    failures = []
+    documents, notes, failures = [], [], []
     state = getattr(collection, "progress_state", None)
     if state is not None:
         state.organize_start(len(groups))
     reporter = collection.progress
     try:
-        for family_number, (title, sources) in enumerate(groups.items(), 1):
+        for number, (title, sources) in enumerate(groups.items(), 1):
             check_cancel()
-            # Every message of this family says which one it is: without it the counters of the
-            # import (records written) start again for each family and look like a loop.
-            collection.progress = lambda text, n=family_number, t=title: reporter(
+            collection.progress = lambda text, n=number, t=title: reporter(
                 f"[{n}/{len(groups)}] {t} — {text}"
             )
-            union, positions, headers = [], {}, []
-            used = set()
-            for position, (document, _) in enumerate(sources, 1):
-                check_cancel()
-                if state is not None:
-                    state.organizing(0.15 * (position - 1) / len(sources))
-                if position == 1 or position % 20 == 0 or position == len(sources):
-                    collection.progress(f"Reading columns: {position}/{len(sources)} source grids")
-                # The analysis states its own columns: opening it (about 35 ms) only to read them
-                # doubled the time of this step on a collection of a thousand files.
-                known = list((document.get("source") or {}).get("headers") or [])
-                if not known:
-                    case = Case(document["path"], settings=collection.settings, read_only=True)
-                    try:
-                        known = case.info["headers"]
-                    finally:
-                        case.close()
-                for key in column_keys(known):
-                    if key in positions:
-                        continue
-                    label = key[0]
-                    number = 2
-                    while label.casefold() in used:
-                        label = key[0] + " (" + str(number) + ")"
-                        number += 1
-                    used.add(label.casefold())
-                    positions[key] = len(union)
-                    union.append(key)
-                    headers.append(label)
-            metadata = []
-            for base in ("Artefact", "Fichier source", "Parseur"):
-                label, number = base, 2
-                while label.casefold() in used:
-                    label = base + " (Fireblade " + str(number) + ")"
-                    number += 1
-                used.add(label.casefold())
-                metadata.append(label)
-            target = folder / (title + ".csv")
-            temporary = target.with_suffix(".partial")
-            csv.field_size_limit(2**31 - 1)
-            expected = sum(int(doc["source"].get("rows") or 0) for doc, _ in sources) or 1
-            completed = 0
-            last_progress = 0.0
-            with temporary.open("x", encoding="utf-8", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(metadata + headers)
-                for document, origin in sources:
-                    check_cancel()
-                    if state is not None:
-                        state.organizing(0.15 + 0.65 * completed / expected)
-                    collection.progress(f"Copying records: {completed}/{expected} rows")
-                    case = Case(document["path"], settings=collection.settings, read_only=True)
-                    with collection._case_lock:
-                        collection._active_case = case
-                    try:
-                        # The union schema comes from the source fields. Profile and
-                        # user-derived columns remain available in the original analysis.
-                        if any(
-                            case.info.get(key) != value
-                            for key, value in document["source"].items()
-                            if key
-                            in ("path", "sha256", "headers", "rows", "reader_table", "companions")
-                        ):
-                            raise ValueError("A source analysis changed before organization.")
-                        source_headers = case.info["headers"]
-                        projection = [positions[key] for key in column_keys(source_headers)]
-                        with case.operation():
-                            copied = 0
-                            cursor = case.db.execute(
-                                "SELECT __row_id,"
-                                + ",".join(case.column(i) for i in range(len(source_headers)))
-                                + " FROM events ORDER BY __row_id"
-                            )
-                            while rows := cursor.fetchmany(
-                                collection.settings.export_batch_rows
-                                if collection.settings
-                                else 2048
-                            ):
-                                check_cancel()
-                                for row in rows:
-                                    copied += 1
-                                    if row[0] != copied:
-                                        raise ValueError(
-                                            "A source analysis has inconsistent row identifiers."
-                                        )
-                                    values = [None] * len(union)
-                                    for index, value in zip(projection, row[1:]):
-                                        values[index] = value
-                                    writer.writerow(list(origin) + values)
-                                completed += len(rows)
-                                if state is not None:
-                                    state.organizing(0.15 + 0.65 * min(completed / expected, 1))
-                                now = time.monotonic()
-                                if now - last_progress >= 0.1 or completed >= expected:
-                                    collection.progress(
-                                        f"Copying records: {completed}/{expected} rows"
-                                    )
-                                    last_progress = now
-                            if copied != case.info["rows"]:
-                                raise ValueError("A source analysis has missing records.")
-                    finally:
-                        with collection._case_lock:
-                            collection._active_case = None
-                            case.close()
-            temporary.replace(target)
-            if state is not None:
-                state.organizing(0.8)
-            collection.progress("Building the merged grid database")
-            view = View(groups=[0]) if mode == "combined" else View()
+            width = _union_width(sources)
+            # A family must remain one grid even if separate readers expose
+            # thousands of distinct fields. Compact typed maps avoid the dense
+            # union's enormous null projections, rather than splitting a family.
+            prefer_sparse = _sparse_preferred(sources, width)
             try:
-                document = collection.import_result(target, "organized", view=view, register=False)
+                if prefer_sparse:
+                    document = _retry_storage_sync(
+                        build_sparse_grid, collection, title, sources, folder, mode
+                    )
+                else:
+                    try:
+                        document = _retry_storage_sync(
+                            _build_dense_grid, collection, title, sources, folder, mode
+                        )
+                    except duckdb.OutOfMemoryException:
+                        collection.progress(
+                            "Dense grid exceeds memory budget; using compact storage"
+                        )
+                        document = _retry_storage_sync(
+                            build_sparse_grid, collection, title, sources, folder, mode
+                        )
+                documents.append(document)
+                if document["source"].get("storage_format"):
+                    notes.append(
+                        f"{title}: one grid, {document['source']['rows']} rows and "
+                        f"{len(document['source']['headers'])} columns; absent fields use compact storage."
+                    )
+                collection.progress("Grid ready")
             except duckdb.OutOfMemoryException as exc:
-                # A merged family can need more memory than the collection's budget.
-                # Keep this family as its original analyses rather than losing the
-                # whole collection on the last step, and record why.
-                target.unlink(missing_ok=True)
                 failures.append(dict(artifact=title, reason=str(exc)))
-                documents.extend(document for document, _origin in sources)
-                if state is not None:
-                    state.organize_step()
+                documents.extend(document for document, _ in sources)
                 collection.progress("Keeping original grids (memory limit)")
-                continue
-            # Register this staged grid for cleanup before writing its row references.
-            documents.append(document)
-            references, first = [], 1
-            for source, _origin in sources:
-                references.append(
-                    dict(path=source["path"], first_row=first, rows=source["source"]["rows"])
-                )
-                first += source["source"]["rows"]
-            document["source"]["row_sources"] = references
-            merged_case = Case(document["path"], settings=collection.settings)
-            try:
-                import json
-
-                merged_case.db.execute(
-                    "UPDATE metadata SET value=? WHERE key='source'",
-                    [json.dumps(document["source"])],
-                )
-            finally:
-                merged_case.close()
             if state is not None:
                 state.organize_step()
-            collection.progress("Grid ready")
         collection.report["raw_documents"] = originals
         collection.report["documents"] = documents
         if notes:
             collection.report["organization_notes"] = notes
-        collection.progress = reporter
         if failures:
             collection.report["organization_failures"] = failures
     except BaseException:
-        collection.progress = reporter
-        # Originals remain the active session until the complete organization succeeds.
         original_paths = {document["path"] for document in originals}
         for document in documents:
             if document["path"] not in original_paths:
-                Path(document["path"]).unlink(missing_ok=True)
-        shutil.rmtree(folder)
+                _remove_staged_grid(document["path"])
+        shutil.rmtree(folder, ignore_errors=True)
         raise
+    finally:
+        collection.progress = reporter

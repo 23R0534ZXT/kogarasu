@@ -1,0 +1,272 @@
+"""Native batch reads never trade per-artifact evidence for fewer process starts."""
+
+import csv
+import hashlib
+import json
+import threading
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from fireblade.core import native_batches
+from fireblade.core.collection import Collection, ToolPack, check_cancel
+from fireblade.core.engine import Case
+from fireblade.core.errors import cancellation_scope
+from fireblade.core.models import View
+from fireblade.core.settings import Settings
+
+
+def pack(tmp_path, tool):
+    root = tmp_path / "pack"
+    (root / tool).mkdir(parents=True)
+    (root / tool / (tool + ".dll")).touch()
+    (root / "dotnet").mkdir()
+    for name in ("dotnet", "dotnet.exe"):
+        (root / "dotnet" / name).touch()
+    manifest = {
+        "format": "fireblade-forensic-toolchain",
+        "version": 1,
+        "parsers": [{"name": tool, "commit": native_batches.QUALIFIED[tool][0]}],
+    }
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    return ToolPack(root)
+
+
+def source_group(tmp_path, ext="lnk", duplicate=False):
+    root = tmp_path / "sources"
+    root.mkdir()
+    # A duplicate basename in a nested directory must not merge its records.
+    for number in range(6):
+        folder = root / str(number)
+        folder.mkdir()
+        path = folder / f"record.{ext}"
+        magic = b"ElfFile\0" if ext == "evtx" else b"\x4c\x00\x00\x00\x01\x14\x02\x00"
+        path.write_bytes(magic + bytes([number if not duplicate else number % 5]) * 120)
+    return root
+
+
+def fake_reader(calls, *, defect=None):
+    def execute(command, _cwd, log):
+        mode = "-d" if "-d" in command else "-f"
+        source = Path(command[command.index(mode) + 1])
+        output = Path(command[command.index("--csv") + 1])
+        paths = sorted(source.rglob("*.lnk")) if mode == "-d" else [source]
+        calls.append((mode, source))
+        with (output / "LECmd_Output.csv").open("w", encoding="utf-8", newline="") as stream:
+            # Use non-normalized quoting deliberately, and preserve a multiline record.
+            stream.write("SourceFile,TargetCreated,FileSize,Note\r\n")
+            for number, path in enumerate(paths):
+                if defect == "unknown" and mode == "-d" and number == 0:
+                    path = source.parent / "outside.lnk"
+                stream.write(f'"{path}",,1,"a,b\nrecord"\r\n')
+        lines = [f"Processing {path}" for path in paths]
+        lines.append(f"Processed {len(paths)} out of {len(paths)} files in 0.01 seconds")
+        if defect == "warning" and mode == "-d":
+            lines.append("WRN] file had an error")
+        if defect == "count" and mode == "-d":
+            lines[-1] = f"Processed 1 out of {len(paths)} files in 0.01 seconds"
+        Path(log).write_text("\n".join(lines), encoding="utf-8")
+        if defect == "changed" and mode == "-d":
+            paths[0].write_bytes(b"changed bytes after batch")
+
+    return execute
+
+
+def import_collection(root, target, tools, threads=2):
+    return Collection(root, target, tools, Settings(threads=threads, memory_mb=512))
+
+
+def values(report):
+    result = {}
+    for document in report["documents"]:
+        case = Case(document["path"], read_only=True)
+        try:
+            result[document["source"]["path"]] = (
+                document["source"]["sha256"],
+                case.headers,
+                case.page(View()),
+            )
+        finally:
+            case.close()
+    return result
+
+
+def dispositions(report):
+    return {
+        entry["path"]: (
+            entry["status"],
+            entry.get("sha256"),
+            tuple((r["tool"], r["status"], r.get("reason")) for r in entry.get("runs", [])),
+        )
+        for entry in report["files"]
+    }
+
+
+def test_batch_preserves_exact_records_and_duplicate_receipts(tmp_path, monkeypatch):
+    root = source_group(tmp_path, duplicate=True)
+    tools = pack(tmp_path, "LECmd")
+    calls = []
+    monkeypatch.setattr("fireblade.core.collection.execute", fake_reader(calls))
+    # Independent -f baseline. One worker makes duplicate ownership deterministic.
+    with monkeypatch.context() as patch:
+        patch.setattr(native_batches, "qualified_tools", lambda _: set())
+        before = import_collection(root, tmp_path / "before", tools, threads=1).parse()
+    assert len(calls) == 5
+    calls.clear()
+    after = import_collection(root, tmp_path / "after", tools, threads=1).parse()
+    assert calls == [("-d", root)]
+    assert dispositions(after) == dispositions(before)
+    assert values(after) == values(before)
+    for document in after["documents"]:
+        path = Path(document["source"]["working_path"])
+        assert b',,1,"a,b\nrecord"\r\n' in path.read_bytes()
+    assert all(
+        Path(run["batch"]["manifest"]).is_file()
+        for entry in after["files"]
+        for run in entry.get("runs", [])
+    )
+
+
+@pytest.mark.parametrize("defect", ["unknown", "warning", "count"])
+def test_ambiguous_or_warned_batch_falls_back_to_all_independent_reads(
+    tmp_path, monkeypatch, defect
+):
+    root = source_group(tmp_path)
+    tools = pack(tmp_path, "LECmd")
+    calls = []
+    monkeypatch.setattr("fireblade.core.collection.execute", fake_reader(calls, defect=defect))
+    work = import_collection(root, tmp_path / "work", tools)
+    report = work.parse()
+    assert Counter(mode for mode, _path in calls) == {"-d": 1, "-f": 6}
+    assert len(report["documents"]) == 6
+    assert all(entry["status"] == "complete" for entry in report["files"])
+    assert "reader.batch_fallback" in (work.output / "journal.jsonl").read_text()
+    assert not list((work.output / "results").glob("native-batch-*"))
+
+
+def test_batch_source_mutation_rejects_only_changed_evidence(tmp_path, monkeypatch):
+    root = source_group(tmp_path)
+    tools = pack(tmp_path, "LECmd")
+    changed = root / "0" / "record.lnk"
+    expected = hashlib.sha256(changed.read_bytes()).hexdigest()
+    calls = []
+    monkeypatch.setattr("fireblade.core.collection.execute", fake_reader(calls, defect="changed"))
+    result = import_collection(root, tmp_path / "work", tools).parse()
+    entry = next(e for e in result["files"] if e["path"] == str(changed))
+    assert entry["status"] == "error" and entry["sha256"] == expected
+    assert len(result["documents"]) == 5
+    assert all(d["source"]["path"] != str(changed) for d in result["documents"])
+
+
+def test_cancelled_batch_persists_source_fingerprints(tmp_path, monkeypatch):
+    root = source_group(tmp_path)
+    tools = pack(tmp_path, "LECmd")
+    stop = threading.Event()
+    changed = root / "0" / "record.lnk"
+    digest = hashlib.sha256(changed.read_bytes()).hexdigest()
+
+    def cancel(command, cwd, log):
+        assert "-d" in command
+        stop.set()
+        check_cancel()
+
+    monkeypatch.setattr("fireblade.core.collection.execute", cancel)
+    work = import_collection(root, tmp_path / "work", tools)
+    with cancellation_scope(stop):
+        report = work.parse()
+    assert report["status"] == "cancelled" and not report["documents"]
+    assert all(entry["sha256"] for entry in report["files"])
+    changed.write_bytes(b"changed")
+    monkeypatch.setattr("fireblade.core.collection.execute", fake_reader([]))
+    replay = Collection.reopen(work.output, tools).resume()
+    entry = next(e for e in replay["files"] if e["path"] == str(changed))
+    assert entry["status"] == "error" and entry["sha256"] == digest
+    assert len(replay["documents"]) == 5
+
+
+def test_plan_never_expands_a_partial_selection_or_follows_links(tmp_path):
+    root = source_group(tmp_path)
+    paths = sorted(root.rglob("*.lnk"))
+    pending = [(path, {"size": path.stat().st_size}) for path in paths]
+    tools = {"LECmd"}
+    assert len(native_batches.plan(pending, {root}, tools, lambda: None)) == 6
+    assert not native_batches.plan(pending[:-1], {root}, tools, lambda: None)
+    (root / "unselected.txt").write_text("unselected")
+    assert not native_batches.plan(pending, {root}, tools, lambda: None)
+    (root / "unselected.txt").unlink()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (root / "link").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Directory symlinks not available")
+    assert not native_batches.plan(pending, {root}, tools, lambda: None)
+
+
+def empty_evtx_header(marker):
+    header = bytearray(4096)
+    header[:8] = b"ElfFile\0"
+    header[40:42] = (4096).to_bytes(2, "little")
+    header[120] = marker
+    return header
+
+
+def test_explicit_evtx_zero_receipt_and_missing_summary_are_distinct(tmp_path, monkeypatch):
+    root = source_group(tmp_path, ext="evtx")
+    for number, path in enumerate(sorted(root.rglob("*.evtx"))):
+        path.write_bytes(empty_evtx_header(number))
+    tools = pack(tmp_path, "EvtxECmd")
+    calls = []
+
+    def execute(command, _cwd, log):
+        mode = "-d" if "-d" in command else "-f"
+        source = Path(command[command.index(mode) + 1])
+        output = Path(command[command.index("--csv") + 1])
+        paths = sorted(source.rglob("*.evtx")) if mode == "-d" else [source]
+        calls.append((mode, source))
+        lines = []
+        with (output / "EvtxECmd_Output.csv").open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["SourceFile", "EventRecordId", "TimeCreated", "Channel"])
+            for path in paths:
+                lines.append(f"Processing {path}...")
+                number = int(path.parent.name)
+                if number == 5 and mode == "-d":
+                    # Absence of both rows AND summary is not a verified empty read.
+                    continue
+                count = number % 2
+                if count:
+                    writer.writerow([path, 1, "2026-01-01", f"C{number}"])
+                lines.append(f"Records included: {count} Errors: 0 Events dropped: 0")
+        Path(log).write_text("\n".join(lines))
+        if mode == "-d":
+            assert command[command.index("--dedupe") + 1] == "false"
+
+    monkeypatch.setattr("fireblade.core.collection.execute", execute)
+    work = import_collection(root, tmp_path / "work", tools)
+    result = work.parse()
+    assert Counter(mode for mode, _path in calls) == {"-d": 1, "-f": 1}
+    assert len(result["documents"]) == 3
+    for entry in result["files"]:
+        number = int(Path(entry["path"]).parent.name)
+        run = entry["runs"][0]
+        assert bool(run.get("batch")) == (number != 5)
+        if number % 2 == 0:
+            assert run["status"] == "no_output" and run["empty_verified"]
+        else:
+            assert run["status"] == "complete"
+
+
+def test_wrong_reader_version_cannot_trigger_batch(tmp_path, monkeypatch):
+    root = source_group(tmp_path)
+    tools = pack(tmp_path, "LECmd")
+    manifest = tools.root / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["parsers"][0]["commit"] = "not-qualified"
+    manifest.write_text(json.dumps(data))
+    calls = []
+    monkeypatch.setattr("fireblade.core.collection.execute", fake_reader(calls))
+    work = import_collection(root, tmp_path / "work", tools)
+    assert len(work.parse()["documents"]) == 6
+    assert Counter(mode for mode, _path in calls) == {"-f": 6}

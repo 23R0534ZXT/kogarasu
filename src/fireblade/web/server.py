@@ -2139,6 +2139,7 @@ def create_app(
                 str(payload.get("text") or ""),
                 int(payload.get("offset") or 0),
                 payload.get("context"),
+                recorded_path=payload.get("recorded_path"),
             )
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=_english(exc)) from exc

@@ -1,5 +1,7 @@
 """Pinned views share one paged model and selection; no duplicated data rows."""
 
+from contextlib import ExitStack, nullcontext
+
 from PySide6.QtCore import QModelIndex, Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHeaderView, QTreeView
 
@@ -13,6 +15,7 @@ class PinnedTree(QTreeView):
         self._syncing = False
         self._positioning = False
         self._widths = {}
+        self._panel_columns = {}
         from fireblade.ui.row_heights import RowHeights
 
         self.row_heights = RowHeights(self)
@@ -30,12 +33,14 @@ class PinnedTree(QTreeView):
         header.sectionResized.connect(self.columns_changed)
 
     def columns_changed(self, *_):
+        if self._syncing:
+            return
         self.position_pins()
         self.row_heights.schedule()
 
     def setColumnHidden(self, column, hidden):
         super().setColumnHidden(column, hidden)
-        if hasattr(self, "row_heights"):
+        if hasattr(self, "row_heights") and not self._syncing:
             self.row_heights.schedule()
 
     @property
@@ -85,6 +90,7 @@ class PinnedTree(QTreeView):
         return panel
 
     def setModel(self, model):
+        self._panel_columns.clear()
         if hasattr(self, "frozen"):
             for panel in self.frozen_views:
                 panel.setModel(model)
@@ -99,30 +105,49 @@ class PinnedTree(QTreeView):
     def set_pins(self, columns, right_columns=()):
         self._syncing = True
         try:
-            for column in self.all_pinned:
-                super().setColumnHidden(column, False)
-                if column in self._widths:
-                    self.setColumnWidth(column, self._widths[column])
-            self.pinned = list(dict.fromkeys(columns))
-            self.right_pinned = [c for c in dict.fromkeys(right_columns) if c not in self.pinned]
-            if self.model():
+            with ExitStack() as stack:
+                # Moving/hiding many sections may emit a geometry signal for each
+                # section. Place the virtual header controls only after the batch.
+                for grid in (self, *self.frozen_views):
+                    stack.enter_context(getattr(grid.header(), "batch_controls", nullcontext)())
+                old = set(self.all_pinned)
+                self.pinned = list(dict.fromkeys(columns))
+                self.right_pinned = [
+                    c for c in dict.fromkeys(right_columns) if c not in self.pinned
+                ]
+                for column in old - set(self.all_pinned):
+                    super().setColumnHidden(column, False)
+                    if column in self._widths:
+                        self.setColumnWidth(column, self._widths[column])
                 for panel, pinned in (
                     (self.frozen, self.pinned),
                     (self.right_frozen, self.right_pinned),
                 ):
-                    for column in range(self.model().columnCount()):
-                        panel.setColumnHidden(column, column not in pinned)
-                    for position, column in enumerate(pinned):
-                        width = self._widths.get(column) or self.columnWidth(column) or 150
-                        self._widths[column] = width
-                        panel.setColumnWidth(column, width)
-                        panel.header().moveSection(panel.header().visualIndex(column), position)
-                        super().setColumnHidden(column, True)
-            for panel, pinned in (
-                (self.frozen, self.pinned),
-                (self.right_frozen, self.right_pinned),
-            ):
-                panel.setVisible(bool(pinned) and self.model() is not None)
+                    if self.model() is not None and pinned:
+                        wanted = set(pinned)
+                        previous = self._panel_columns.get(panel)
+                        changes = (
+                            range(self.model().columnCount())
+                            if previous is None
+                            else previous.symmetric_difference(wanted)
+                        )
+                        for column in changes:
+                            hidden = column not in wanted
+                            if panel.isColumnHidden(column) != hidden:
+                                panel.setColumnHidden(column, hidden)
+                        self._panel_columns[panel] = wanted
+                        for position, column in enumerate(pinned):
+                            width = self._widths.get(column) or self.columnWidth(column) or 150
+                            self._widths[column] = width
+                            if panel.columnWidth(column) != width:
+                                panel.setColumnWidth(column, width)
+                            visual = panel.header().visualIndex(column)
+                            if visual != position:
+                                panel.header().moveSection(visual, position)
+                            if not self.isColumnHidden(column):
+                                super().setColumnHidden(column, True)
+                    # Do not iterate all columns of a frozen panel that is hidden.
+                    panel.setVisible(bool(pinned) and self.model() is not None)
         finally:
             self._syncing = False
         self.position_pins()
@@ -130,6 +155,27 @@ class PinnedTree(QTreeView):
         for panel in self.frozen_views:
             panel.doItemsLayout()
             panel.viewport().update()
+
+    def reset_columns(self):
+        """Restore the initial logical order and widths without per-section UI work."""
+        header = self.header()
+        self._syncing = True
+        try:
+            with getattr(header, "batch_controls", nullcontext)():
+                header.setDefaultSectionSize(150)
+                for column in range(header.count()):
+                    if self.isColumnHidden(column):
+                        super().setColumnHidden(column, False)
+                    visual = header.visualIndex(column)
+                    if visual != column:
+                        header.moveSection(visual, column)
+                    width = 90 if column == 0 else 150
+                    if self.columnWidth(column) != width:
+                        self.setColumnWidth(column, width)
+        finally:
+            self._syncing = False
+        self.position_pins()
+        self.row_heights.schedule()
 
     def pin_resized(self, column, _old, width):
         if not self._syncing and column in self.all_pinned and width > 0:

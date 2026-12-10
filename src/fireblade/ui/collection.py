@@ -244,6 +244,7 @@ class CollectionMixin(AlertContextMixin):
 
     def collection_read_snapshot(self, collection):
         if not self.collection_worker_owns(collection):
+            self._live_collection_checkpoint = None
             return collection.report if collection is not None else None
         # Only read atomic checkpoints while the worker owns the mutable
         # report. Progress has its own synchronized snapshot API.
@@ -251,9 +252,18 @@ class CollectionMixin(AlertContextMixin):
 
         try:
             checkpoint = collection.output / "collection.json"
-            if checkpoint.stat().st_size > 32 * 1024 * 1024:
+            stat = checkpoint.stat()
+            if stat.st_size > 32 * 1024 * 1024:
                 return None
-            report = json.loads(checkpoint.read_text(encoding="utf-8"))
+            # The file is atomically replaced, not edited in place. Do not decode
+            # the same potentially multi-megabyte receipt every second.
+            key = (checkpoint, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            cached = getattr(self, "_live_collection_checkpoint", None)
+            if cached is not None and cached[0] == key:
+                report = cached[1]
+            else:
+                report = json.loads(checkpoint.read_text(encoding="utf-8"))
+                self._live_collection_checkpoint = (key, report)
         except (OSError, ValueError):
             return None
         if hasattr(collection, "progress_state"):
@@ -397,7 +407,9 @@ class CollectionMixin(AlertContextMixin):
         if owned:
             report = self.collection_read_snapshot(self.collection)
         self.collection_report.set_read_only(owned)
-        self.collection_report.set_report(report, self.collection_report_text(report))
+        # The detailed, potentially very large receipt is assembled only when
+        # the analyst actually requests it, not during a progress tick or switch.
+        self.collection_report.set_report(report, lambda: self.collection_report_text(report))
         self.update_collection_controls()
         self.refresh_navigation()
 
@@ -407,8 +419,18 @@ class CollectionMixin(AlertContextMixin):
         self.collection_report.set_read_only(self.collection_worker_owns(collection))
         report = self.collection_read_snapshot(collection)
         if not report:
+            # An oversized or not-yet-published checkpoint must not freeze the
+            # synchronized progress counters while a large collection is being read.
+            state = getattr(collection, "progress_state", None)
+            if state is not None and self.collection_worker_owns(collection):
+                self.collection_report.show_progress(
+                    {"status": "running", "progress": state.snapshot()}
+                )
             return
-        self.collection_report.refresh(report, self.collection_report_text(report))
+        if self.collection_worker_owns(collection) and report is self.collection_report.report:
+            self.collection_report.show_progress(report)
+            return
+        self.collection_report.refresh(report, lambda: self.collection_report_text(report))
 
     def watch_collection_report(self, watching=True):
         timer = getattr(self, "report_timer", None)
@@ -544,10 +566,6 @@ class CollectionMixin(AlertContextMixin):
                 else:
                     # A standalone collection replaces its prior workspace.
                     closed = []
-                if len(snapshots) + len(closed) > 1000:
-                    raise ValueError(
-                        "Le case dépasserait 1000 analyses. Les résultats restent dans le dossier de collecte."
-                    )
                 wanted = explicit or incoming[active].path
                 if snapshots:
                     selected = next(
@@ -563,7 +581,9 @@ class CollectionMixin(AlertContextMixin):
                     )
                 else:
                     selected = -1
-                self.validate_session_snapshots(snapshots)
+                # Imported grids already have their receipt identity. As with a
+                # large saved workspace, inactive databases are checked on use.
+                self.validate_session_snapshots(snapshots, eager=False)
                 self.install_session_snapshots(snapshots, selected, closed)
                 self._reader_analysis = None
                 if self.case and (report.get("detection") or {}).get("outputs"):

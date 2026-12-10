@@ -371,9 +371,23 @@ class Case:
                 self.streaming_chunks = 0
 
     def import_csv(
-        self, source, delimiter=None, encoding="utf-8", progress=lambda _: None, provenance=None
+        self,
+        source,
+        delimiter=None,
+        encoding="utf-8",
+        progress=lambda _: None,
+        provenance=None,
+        *,
+        source_fingerprint=None,
     ):
-        return self._import_table(source, delimiter, encoding, progress, provenance=provenance)
+        return self._import_table(
+            source,
+            delimiter,
+            encoding,
+            progress,
+            provenance=provenance,
+            source_fingerprint=source_fingerprint,
+        )
 
     def import_excel(self, source, sheet, progress=lambda _: None, *, label=None, on_progress=None):
         """Import one worksheet with optional structured row and indexing progress."""
@@ -398,6 +412,7 @@ class Case:
         provenance=None,
         *,
         on_sheet_progress=None,
+        source_fingerprint=None,
     ):
         source = Path(source).resolve()
         if self.headers:
@@ -406,31 +421,12 @@ class Case:
             # Hash before and after parsing detects source changes during acquisition.
             progress("Calcul SHA-256 de la source…")
 
-            # DuckDB can discard both an unterminated quoted record and surplus
-            # empty trailing fields. A raw UTF-8 scan can cheaply rule these
-            # cases out. Transcoded and generated CSVs are validated below.
-            separators = (delimiter,) if delimiter else (",", ";", "\t", "|")
-            field_ends = tuple(value.encode() for value in separators)
-            record_ends = tuple(value + end for value in field_ends for end in (b"\r", b"\n"))
-            # A multibyte separator can straddle raw buffer boundaries.
-            # Such dialects are uncommon; validate their decoded records directly.
-            needs_validation = any(len(value) > 1 for value in field_ends)
-
-            def digest(*, inspect_records=False):
-                nonlocal needs_validation
+            def digest():
                 h = hashlib.sha256()
                 with source.open("rb") as f:
                     while chunk := f.read(4 * 1024 * 1024):
                         self.check_cancelled()
                         h.update(chunk)
-                        if inspect_records and not needs_validation:
-                            # A field ending at a block boundary might be the last
-                            # field on its line, including an unterminated final line.
-                            needs_validation = (
-                                b'"' in chunk
-                                or chunk.endswith(field_ends)
-                                or any(marker in chunk for marker in record_ends)
-                            )
                 return h.hexdigest()
 
             before = source.stat()
@@ -444,7 +440,17 @@ class Case:
                     modified=stat_time(before, "st_mtime"),
                     accessed=stat_time(before, "st_atime"),
                 )
-            sha = digest(inspect_records=True)
+            # Native collections already inspected the exact same source while
+            # acquiring its identity for de-duplication. Use that initial hash
+            # only after checking its file identity and CSV dialect. The final
+            # full hash below still verifies every byte read by the import.
+            fingerprint = source_fingerprint or csv_chunks.inspect_source(
+                source, delimiter, self.check_cancelled
+            )
+            if not fingerprint.matches(source, delimiter, before):
+                raise ValueError("Le fichier source a changé avant l’import")
+            sha = fingerprint.sha256
+            needs_validation = fingerprint.needs_validation
             if encoding == "auto":
                 from fireblade.core.encodings import bom_encoding
 
@@ -666,9 +672,8 @@ class Case:
                 progress("Vérification de l’intégrité de la source…")
                 after_sha = digest()
                 after = source.stat()
-                if sha != after_sha or (before.st_size, before.st_mtime_ns) != (
-                    after.st_size,
-                    after.st_mtime_ns,
+                if sha != after_sha or csv_chunks.file_identity(before) != csv_chunks.file_identity(
+                    after
                 ):
                     raise ValueError("Le fichier source a changé pendant l’import")
                 info = dict(
@@ -1482,6 +1487,8 @@ class Case:
             if row_ids is not None:
                 sql += " AND row_id IN (SELECT unnest(?::BIGINT[]))"
                 args.append(list(row_ids))
+            # Parallel DuckDB scans must not determine the presentation order.
+            sql += " ORDER BY row_id, column_id"
             return {
                 (row_id, column): note
                 for row_id, column, note in self.db.execute(sql, args).fetchall()
@@ -1547,6 +1554,7 @@ class Case:
             if row_ids is not None:
                 sql += " AND row_id IN (SELECT unnest(?::BIGINT[]))"
                 args.append(list(row_ids))
+            sql += " ORDER BY row_id"
             return dict(self.db.execute(sql, args).fetchall())
 
     def bookmark_count(self):

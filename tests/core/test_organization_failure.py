@@ -13,16 +13,17 @@ def test_a_family_too_big_for_memory_stays_separate_and_says_why(tmp_path, monke
     collection = Collection(
         root, tmp_path / "work", ToolPack(tmp_path / "pack"), organization="artifacts"
     )
-    original = Collection.import_result
+    # The native organizer now tries dense and then compact storage. Exercise
+    # the actual build paths, not the removed generated-CSV import.
+    from fireblade.core import collection_organization, sparse_union
 
-    def out_of_memory(self, csv, kind, view=None, register=True, evidence=None):
-        if kind == "organized":
-            raise duckdb.OutOfMemoryException(
-                "Out of Memory Error: failed to pin block of size 256.0 KiB (60.8 MiB/61.0 MiB used)"
-            )
-        return original(self, csv, kind, view=view, register=register, evidence=evidence)
+    def out_of_memory(*args, **kwargs):
+        raise duckdb.OutOfMemoryException(
+            "Out of Memory Error: failed to pin block of size 256.0 KiB (60.8 MiB/61.0 MiB used)"
+        )
 
-    monkeypatch.setattr(Collection, "import_result", out_of_memory)
+    monkeypatch.setattr(collection_organization, "_build_dense_grid", out_of_memory)
+    monkeypatch.setattr(sparse_union, "build_sparse_grid", out_of_memory)
     report = collection.parse()
 
     failures = report.get("organization_failures", [])

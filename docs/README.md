@@ -33,6 +33,7 @@ guides describe the Windows interface and its bundled tools.
 | Where the code lives and where to change it | [Architecture](development/ARCHITECTURE.md) |
 | Which inputs are supported, and how they are read | [Compatibility](development/COMPATIBILITE.md) |
 | The measured comparison with Timeline Explorer | [Benchmark](development/BENCHMARK-0.4.0.md) |
+| Qualify a very large collection and repeated layout changes | [Collection benchmark (French)](development/BENCHMARK-COLLECTION.md) |
 | Write a plugin or a .NET reader | [Plugins](development/PLUGINS.md) |
 | Build, test and publish | [Contributing](development/CONTRIBUER.md) |
 | What each release changed | [Release notes](development/RELEASE-NOTES.md) |
@@ -44,6 +45,7 @@ guides describe the Windows interface and its bundled tools.
 | What the embedded readers were tested against | [Forensic readers](validation/COLLECTE-FORENSIC.md) |
 | The Windows qualification scope | [Windows validation](validation/WINDOWS.md) |
 | The 3 GiB load qualification | [Load qualification](validation/QUALIFICATION.md) |
+| Large Windows collections and repeated layout switches | [Performance qualification](validation/reports/large-collection-performance.md) |
 
 Validation reports are kept with the release they belong to; the CI run linked from each
 release is the authoritative record.
