@@ -2068,7 +2068,20 @@ class Collection:
         last_progress = time.monotonic()
         if total:
             self.progress(f"Checking archive signatures: 0/{total} files")
-        for source, entry, future in _probe_candidates(queue, self.workers(), _read_archive_prefix):
+        samples = {}
+        max_samples = 65536
+
+        def probe(source):
+            observed, prefix = _read_archive_prefix(source)
+            binary = None
+            if self.read_everything and prefix is not None and len(samples) < max_samples:
+                try:
+                    binary = generic_classify(source, head=prefix) in ("pe", "binary")
+                except (OSError, ValueError):
+                    pass  # A fresh routing read will report any classification error.
+            return observed, prefix, binary
+
+        for source, entry, future in _probe_candidates(queue, self.workers(), probe):
             check_cancel()
             now = time.monotonic()
             if now - last_progress >= 0.5:
@@ -2077,11 +2090,11 @@ class Collection:
                 check_cancel()
             checked += 1
             try:
-                prefix = None
+                prefix = binary = None
                 if future is None:
                     observed = source.lstat()
                 else:
-                    observed, prefix = future.result()
+                    observed, prefix, binary = future.result()
                     current = source.lstat()
                     # A queued observation must still describe the file at this path.
                     if (
@@ -2091,7 +2104,7 @@ class Collection:
                         or observed.st_mtime_ns != current.st_mtime_ns
                         or observed.st_ctime_ns != current.st_ctime_ns
                     ):
-                        observed, prefix = current, None
+                        observed, prefix, binary = current, None, None
                 link = stat_module.S_ISLNK(observed.st_mode)
                 regular = stat_module.S_ISREG(observed.st_mode)
                 if link or regular:
@@ -2118,6 +2131,11 @@ class Collection:
                 # An archive a reader already owns (a CatScale collection, the Linux log reader's own zips
                 # and tars) stays whole: that reader opens it, nested members included.
                 if not archive_kind:
+                    if binary is not None and observed.st_ino and len(samples) < max_samples:
+                        # Save the routing verdict and native-reader signature, never
+                        # an archive-wide cache of 4 KiB input buffers. The next
+                        # phase checks file identity again before using this sample.
+                        samples[source] = (csv_chunks.file_identity(observed), prefix[:32], binary)
                     kept.append((source, entry))
                     continue
                 # Only dedicated collection/log readers own entire named archives.
@@ -2203,9 +2221,9 @@ class Collection:
                 total += 1
         if total:
             self.progress(f"Checking archive signatures: {checked}/{total} files")
-        return self.inventory_unowned(kept)
+        return self.inventory_unowned(kept, samples=samples)
 
-    def inventory_unowned(self, pending):
+    def inventory_unowned(self, pending, *, samples=None):
         """The binaries no reader owns (executables, libraries, opaque data) are listed in one
         inventory — size, dates, SHA-256, PE header — instead of one analysis each."""
         from fireblade.core import generic_files
@@ -2218,6 +2236,19 @@ class Collection:
             if not self.read_everything or source in companions:
                 return False
             # Do not open a symlink, directory or special file to inspect its contents.
+            sample = samples.get(source) if samples else None
+            if sample:
+                try:
+                    observed = source.lstat()
+                except OSError:
+                    pass
+                else:
+                    if (
+                        stat_module.S_ISREG(observed.st_mode)
+                        and csv_chunks.file_identity(observed) == sample[0]
+                    ):
+                        # Ownership can depend on a sibling added during discovery.
+                        return not _identify_header(source, sample[1]) and sample[2]
             if source.is_symlink() or not source.is_file():
                 return False
             with source.open("rb") as stream:

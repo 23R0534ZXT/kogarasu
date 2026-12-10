@@ -125,3 +125,35 @@ def test_pe_signature_beyond_prefix_still_gets_read(tmp_path):
     prefix = bytes(pe[:4096])
     assert generic_files.classify(path, head=prefix) == "pe"
     assert generic_files.pe_fields(path, head=prefix) == generic_files.pe_fields(path)
+
+
+def test_folder_inventory_reuses_archive_probe_and_rechecks_replaced_sources(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    files = [source / f"part-{i:02}.bin" for i in range(24)]
+    for path in files:
+        path.write_bytes(b"\x00\x01" * 24)
+    work = Collection(source, tmp_path / "work", ToolPack(tmp_path / "tools"))
+    work.read_everything = True
+    work.prepare_output()
+    monkeypatch.setattr(work, "workers", lambda: 3)
+    calls = Counter()
+    original_open = Path.open
+
+    def observe(path, *args, **kwargs):
+        if path in files and args and args[0] == "rb":
+            calls[path] += 1
+        return original_open(path, *args, **kwargs)
+
+    original = work.inventory_unowned
+
+    def replace_before_classification(pending, **kwargs):
+        files[-1].write_bytes(b"plain different text")
+        return original(pending, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    monkeypatch.setattr(work, "inventory_unowned", replace_before_classification)
+    rest = work.open_archives([(p, {"path": str(p)}) for p in files])
+    assert files[-1] in {p for p, _ in rest}
+    assert all(calls[p] == 2 for p in files[:-1])  # signature, then full SHA-256
+    assert calls[files[-1]] == 2  # signature, then a fresh routing read after the change
