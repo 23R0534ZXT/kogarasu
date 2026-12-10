@@ -376,6 +376,73 @@ def test_standard_zip64_index_with_small_fixture(tmp_path, monkeypatch):
     extract_exact(source, tmp_path / "out", {"sample.csv": CSV}, kind="zip")
 
 
+def _zip64_with_trailer(monkeypatch, trailer):
+    import struct
+
+    stream = io.BytesIO()
+    with monkeypatch.context() as patch:
+        patch.setattr(zipfile, "ZIP64_LIMIT", 1)
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("sample.csv", CSV)
+            archive.writestr("empty", b"")
+    data = bytearray(stream.getvalue())
+    end = data.rindex(b"PK\x05\x06")
+    struct.pack_into("<HH", data, end + 8, 65535, 65535)
+    return data + trailer
+
+
+def test_complete_zip64_with_short_postamble_retains_members_and_reports_extra_bytes(
+    tmp_path, monkeypatch
+):
+    from fireblade.core.linux_streams import validate_zip
+
+    source = tmp_path / "collection.zip"
+    original = _zip64_with_trailer(monkeypatch, bytes(range(48)))
+    source.write_bytes(original)
+    with source.open("rb") as stream, pytest.raises(ValueError):
+        validate_zip(stream, 10, 65536)  # callers that cannot report the caveat remain strict
+    files, problems = archives.extract(source, tmp_path / "out")
+    assert read_members(files, tmp_path / "out") == {"sample.csv": CSV, "empty": b""}
+    assert len(problems) == 1 and isinstance(problems[0], archives.ArchiveCaution)
+    assert "48" in problems[0] and source.read_bytes() == original
+
+
+def test_zip64_trailer_preserves_per_member_crc_validation(tmp_path, monkeypatch):
+    source = tmp_path / "collection.zip"
+    data = _zip64_with_trailer(monkeypatch, bytes(range(48)))
+    data[data.index(CSV)] ^= 1
+    source.write_bytes(data)
+    files, problems = archives.extract(source, tmp_path / "out")
+    assert read_members(files, tmp_path / "out") == {"empty": b""}
+    assert any("CRC" in problem for problem in problems)
+
+
+@pytest.mark.parametrize(
+    "damage", ["count", "directory-offset", "central-disk", "oversize", "another-header"]
+)
+def test_zip64_postamble_needs_one_exact_bounded_directory(tmp_path, monkeypatch, damage):
+    import struct
+
+    data = _zip64_with_trailer(monkeypatch, b"private trailer")
+    end = data.rindex(b"PK\x06\x06")
+    directory = data.index(b"PK\x01\x02")
+    if damage == "count":
+        struct.pack_into("<QQ", data, end + 24, 1, 1)
+    elif damage == "directory-offset":
+        struct.pack_into("<Q", data, end + 48, directory - 1)
+    elif damage == "central-disk":
+        struct.pack_into("<H", data, directory + 34, 1)
+    elif damage == "oversize":
+        data.extend(bytes(4097))
+    else:
+        data.extend(b"PK\x03\x04")
+    source = tmp_path / "collection.zip"
+    source.write_bytes(data)
+    with pytest.raises(ValueError):
+        archives.extract(source, tmp_path / "out")
+    assert not list((tmp_path / "out").rglob("*.csv"))
+
+
 def test_streamed_zip_data_descriptor_exact(tmp_path):
     class SequentialZip(io.BytesIO):
         def seek(self, *_args, **_kwargs):

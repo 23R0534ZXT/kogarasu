@@ -99,7 +99,25 @@ def bom_encoding(prefix):
     return None
 
 
-def validate_zip(stream, max_members, max_metadata):
+def _check_zip64_directory(stream, offset, size, count):
+    """Prove the bounded directory accounts for exactly the declared records."""
+    import struct
+
+    stream.seek(offset)
+    central = stream.read(size)
+    position = 0
+    for _ in range(count):
+        if position + 46 > len(central) or central[position : position + 4] != b"PK\x01\x02":
+            raise ValueError("Invalid ZIP64 central directory record")
+        name, extra, comment, disk = struct.unpack_from("<4H", central, position + 28)
+        if disk:
+            raise ValueError("ZIP64 central directory refers to another disk")
+        position += 46 + name + extra + comment
+    if position != len(central) or len(central) != size:
+        raise ValueError("ZIP64 central directory length or member count differs")
+
+
+def validate_zip(stream, max_members, max_metadata, *, allow_zip64_trailer=False):
     """Bound ZIP central-directory allocation before ZipFile loads its index."""
     import struct
 
@@ -113,10 +131,30 @@ def validate_zip(stream, max_members, max_metadata):
     disk, central_disk, on_disk, count, central_size, central_offset, comment = struct.unpack_from(
         "<4H2IH", tail, position + 4
     )
-    if len(tail) - position != 22 + comment or disk or central_disk or on_disk != count:
+    trailing = len(tail) - position - 22 - comment
+    zip64 = count == 65535 or central_size == 0xFFFFFFFF or central_offset == 0xFFFFFFFF
+    if trailing and not (
+        allow_zip64_trailer
+        and zip64
+        and 0 < trailing <= 4096
+        and not any(
+            signature in tail[-trailing:]
+            for signature in (
+                b"PK\x03\x04",
+                b"PK\x01\x02",
+                b"PK\x05\x06",
+                b"PK\x06\x06",
+                b"PK\x06\x07",
+                b"PK\x07\x08",
+                b"PK\x05\x05",
+            )
+        )
+    ):
+        raise ValueError("ZIP multi-volume ou répertoire incohérent")
+    if disk or central_disk or on_disk != count:
         raise ValueError("ZIP multi-volume ou répertoire incohérent")
     absolute = length - len(tail) + position
-    if count == 65535 or central_size == 0xFFFFFFFF or central_offset == 0xFFFFFFFF:
+    if zip64:
         if absolute < 20:
             raise ValueError("Localisateur ZIP64 absent")
         stream.seek(absolute - 20)
@@ -139,7 +177,18 @@ def validate_zip(stream, max_members, max_metadata):
         raise ValueError("Index ZIP supérieur aux limites de membres ou de mémoire")
     if central_offset + central_size > absolute:
         raise ValueError("Répertoire ZIP hors du fichier")
+    if trailing:
+        # A nonstandard collector trailer is outside the ZIP. Admit it only
+        # when every boundary from central directory through EOCD is exact.
+        if (
+            int.from_bytes(record[4:12], "little") != 44
+            or record_offset + 56 != absolute - 20
+            or central_offset + central_size != record_offset
+        ):
+            raise ValueError("Ambiguous end of ZIP64 directory")
+        _check_zip64_directory(stream, central_offset, central_size, count)
     stream.seek(0)
+    return trailing
 
 
 class StrictBlocks(io.RawIOBase):

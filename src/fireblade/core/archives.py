@@ -625,7 +625,9 @@ def extract(
             if kind in ("cab", "7zip"):
                 from fireblade.core import solid_archives
 
-                scope = solid_archives.open_members(reader, members, MAX_BYTES - budget.bytes, _safe)
+                scope = solid_archives.open_members(
+                    reader, members, MAX_BYTES - budget.bytes, _safe
+                )
             with scope as open_member:
                 for member in tracked(members, len(members)):
                     if not unpack(
@@ -737,7 +739,16 @@ def extract(
         from fireblade.core.linux_streams import validate_zip
 
         with archive.open("rb") as source:
-            validate_zip(source, MAX_MEMBERS - budget.members, 64 * 1024**2)
+            trailing = validate_zip(
+                source, MAX_MEMBERS - budget.members, 64 * 1024**2, allow_zip64_trailer=True
+            )
+            if trailing:
+                problems.append(
+                    ArchiveCaution(
+                        f"{trailing} trailing bytes after the verified ZIP64 directory "
+                        "are preserved in the original archive and were not interpreted."
+                    )
+                )
             with ArchiveZipMembers(
                 source, label or archive.name, request_password, check=check, original=archive
             ) as zipped:
