@@ -1439,17 +1439,27 @@ function memberUploadBody(file, batch) {
 }
 
 function smallFolderMember(file) {
-  // Keep the 32 members and their UTF-8 multipart paths below the request limit.
-  return file.size <= 128 * 1024 && (file.webkitRelativePath || file.name).length <= 4096;
+  return file.size <= 1024 * 1024 && (file.webkitRelativePath || file.name).length <= 4096;
 }
 
 function folderUploadGroups(ordered, batchSmall) {
   const groups = [];
+  let batch = null, bytes = 0;
   for (const file of ordered) {
-    const last = groups.at(-1);
-    if (batchSmall && smallFolderMember(file) && last && last.length < 32 && smallFolderMember(last[0]))
-      last.push(file);
-    else groups.push([file]);
+    if (!batchSmall || !smallFolderMember(file)) {
+      groups.push([file]);
+      batch = null;
+      continue;
+    }
+    // Reserve room for multipart headers and UTF-8 paths, including quotes and line breaks.
+    const cost = file.size + 640 + 3 * ((file.webkitRelativePath || file.name).length + file.name.length);
+    if (!batch || batch.length >= 128 || bytes + cost > 4 * 1024 * 1024) {
+      batch = [];
+      groups.push(batch);
+      bytes = 0;
+    }
+    batch.push(file);
+    bytes += cost;
   }
   return groups;
 }
@@ -1994,7 +2004,7 @@ async function confirmImport() {
   if (!caseId || !previewState.items.length || previewState.reading || previewState.capacity?.loading) return;
   const revision = caseOpenRevision;
   const parsingThreads = previewState.capacity?.available ? $("import-threads").valueAsNumber : null;
-  const layout = $("import-layout").value || "files";
+  const layout = $("import-layout").value || "artifacts";
   const options = csvOptions();
   let imported = 0;
   let kept = 0;
@@ -2590,14 +2600,14 @@ async function refreshBackgroundImport(identifier) {
   }
 }
 
-function syncCaseLayout(detail) {
+function syncCaseLayout(detail, changedCase = false) {
   const layout = $("import-layout");
   if (detail.layout && [...layout.options].some(option => option.value === detail.layout)) {
     layout.value = detail.layout;
   } else if (detail.layout === "mixed" || (!detail.layout && detail.analyses.some(item => item.collection?.layout))) {
     layout.value = "";
-  } else if (!layout.value) {
-    layout.value = "files";
+  } else if (changedCase || !layout.value) {
+    layout.value = "artifacts";
   }
 }
 
@@ -2675,7 +2685,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     state.analysis = analysis?.index ?? 0;
     resetAnalysisQuery();
     if (analysis?.session_view) applyViewFields(analysis.session_view);
-    syncCaseLayout(detail);
+    syncCaseLayout(detail, changedCase);
     $("casecombo-label").textContent = detail.name || "Case";
     $("resume-investigation").hidden = false;
     showTab(timelineVisible ? "timeline" : workspaceTab || "analyses");

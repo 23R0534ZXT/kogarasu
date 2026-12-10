@@ -514,7 +514,7 @@ def create_app(
                 identifier,
                 source,
                 tools_root=tools_root,
-                organization=(payload or {}).get("organization", "files"),
+                organization=(payload or {}).get("organization"),
                 delimiter=(payload or {}).get("delimiter") or None,
                 encoding=(payload or {}).get("encoding") or None,
             )
@@ -638,12 +638,14 @@ def create_app(
         batch = form.get("batch")
         if not isinstance(batch, str) or not re.fullmatch(r"upload-[0-9a-f]{32}", batch):
             raise HTTPException(status_code=400, detail="Invalid folder upload batch.")
-        if not 1 <= len(files) <= 32 or len(files) != len(relatives):
+        if not 1 <= len(files) <= 128 or len(files) != len(relatives):
             raise HTTPException(status_code=400, detail="Supply one relative path per file.")
         if any(
-            not isinstance(f, FormUpload) or f.size is None or f.size > 128 * 1024 for f in files
-        ):
-            raise HTTPException(status_code=413, detail="Small folder members must fit in 128 KiB.")
+            not isinstance(f, FormUpload) or f.size is None or f.size > 1024**2 for f in files
+        ) or sum(f.size for f in files) > 4 * 1024**2:
+            raise HTTPException(
+                status_code=413, detail="Folder batches allow 1 MiB per file and 4 MiB in total."
+            )
         if not all(isinstance(value, str) for value in relatives):
             raise HTTPException(status_code=400, detail="Invalid relative path.")
         paths = [Path(*relative_parts(value)) for value in relatives]
@@ -678,7 +680,7 @@ def create_app(
 
         try:
             form = await MultiPartParser(
-                request.headers, bounded_body(), max_files=32, max_fields=33
+                request.headers, bounded_body(), max_files=128, max_fields=129
             ).parse()
         except (MultiPartException, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -728,7 +730,7 @@ def create_app(
     @app.post("/api/cases/{identifier}/upload")
     def upload(
         identifier: str,
-        organization: str = "files",
+        organization: str | None = None,
         file: UploadFile = File(...),
         delimiter: str | None = Form(None),
         encoding: str | None = Form(None),
@@ -1559,7 +1561,7 @@ def create_app(
     @app.post("/api/cases/{identifier}/import-jobs")
     def start_import_job(
         identifier: str,
-        organization: str = Form("files"),
+        organization: str | None = Form(None),
         delimiter: str | None = Form(None),
         encoding: str | None = Form(None),
         sheet: str = Form(""),

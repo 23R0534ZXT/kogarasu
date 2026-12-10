@@ -6477,6 +6477,8 @@ class Library:
                     update(english.english_text(str(text)), 0.20 + 0.65 * fraction)
 
                 collection.emit_text = layout_update
+                if mode == "combined" and previous.get("organization") == "artifacts":
+                    collection.compact_families = previous.get("documents", ())
                 try:
                     with self._layout_copy(identifier):
                         organize(collection, keep_originals_on_memory_limit=False)
@@ -7044,7 +7046,7 @@ class Library:
         identifier: str,
         source: str | Path | list,
         tools_root: str | Path | None = None,
-        organization: str = "files",
+        organization: str | None = None,
         progress=None,
         delimiter: str | None = None,
         encoding: str | None = None,
@@ -7068,6 +7070,8 @@ class Library:
             raise ServiceError("Choose a supported source encoding.")
         paths = self._selected_sources(source)
         source = paths[0] if len(paths) == 1 else paths
+        if organization is None:
+            organization = self._default_import_organization(paths)
         if parsing_threads is not None and not any(path.is_dir() for path in paths):
             raise ServiceError("An import thread override is available for folders only.")
         settings = self._import_settings(parsing_threads)
@@ -7944,6 +7948,12 @@ class Library:
             raise ServiceError("A selected file or folder is missing.")
         return normalise_sources(paths)
 
+    @staticmethod
+    def _default_import_organization(paths: list[Path]) -> str:
+        # A collection opens by artifact family. Direct API clients importing
+        # one standalone file keep its native column order and presentation.
+        return "artifacts" if len(paths) > 1 or paths[0].is_dir() else "files"
+
     @_case_operation
     def resume_import_job(self, identifier: str, name: str) -> dict:
         # A synchronous reader has a case activity, not a background job ID.
@@ -8077,7 +8087,7 @@ class Library:
         self,
         identifier: str,
         source: str | Path | list,
-        organization: str = "files",
+        organization: str | None = None,
         delimiter: str | None = None,
         encoding: str | None = None,
         sheet: str = "",
@@ -8091,6 +8101,8 @@ class Library:
         self._require_live_case(identifier)
         if resume_output is None:
             paths = self._selected_sources(source)
+            if organization is None:
+                organization = self._default_import_organization(paths)
             if organization not in ("files", "artifacts", "combined"):
                 raise ServiceError("Choose a supported collection organization.")
             if delimiter and delimiter not in self.CSV_DELIMITERS:
@@ -8546,19 +8558,19 @@ class Library:
         )
 
     def _enable_import_preview(self, job, collection):
-        """Take one bounded sample in source order, after the reader verifies and closes it."""
+        """Take one bounded sample from the first finished, source-verified reader."""
 
         def capture(documents):
             for document in documents:
                 verification = document.get("verification") or {}
                 if verification.get("status") != "ok" or not verification.get("rows"):
                     continue
-                # This callback runs on the ordered collection coordinator. Release the
-                # connection before returning so publication, cancellation and edits never
-                # have to wait for a browser or compete with a different DuckDB open mode.
-                collection.on_verified_source = None
-                if job["cancel"].is_set():
-                    return
+                # Workers may finish together. Claim the preview before opening the
+                # database, release the job lock, and retain only the small row sample.
+                with self._lock:
+                    if collection.on_verified_source is not capture or job["cancel"].is_set():
+                        return
+                    collection.on_verified_source = None
                 try:
                     with closing(
                         Case(

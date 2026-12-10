@@ -190,6 +190,7 @@ def test_a_folder_sent_from_the_browser_is_rebuilt_in_the_case_and_imported(empt
     (folder / "a.csv").write_text("Time,Host\n2026-11-01T10:00:00Z,PC01\n")
     (folder / "logs" / "b.csv").write_text("Time,Host\n2026-11-01T10:01:00Z,PC02\n")
     page = empty_page
+    assert page.locator("#import-layout").input_value() == "artifacts"
     pick_import_source(page, "import-folder")
     page.set_input_files("#folder-input", str(folder))
     page.wait_for_function(
@@ -201,11 +202,12 @@ def test_a_folder_sent_from_the_browser_is_rebuilt_in_the_case_and_imported(empt
     page.wait_for_function(
         "document.getElementById('status').innerText.includes('imported')", timeout=60000
     )
-    page.wait_for_function("document.querySelectorAll('#tree .node.child').length === 2")
-    labels = page.eval_on_selector_all(
-        "#tree .node.child", "els => els.map(e => e.innerText.trim())"
-    )
-    assert sorted(labels) == ["a.csv", "b.csv"]
+    page.wait_for_selector("#body tr[data-row]")
+    assert page.locator("#import-layout").input_value() == "artifacts"
+    assert page.evaluate("state.openCase.analyses.length") == 1
+    assert rows(page) == 2
+    cells = page.locator("#body tr[data-row] td[data-cell]").all_text_contents()
+    assert {str(Path(first, "a.csv")), str(Path(first, "logs", "b.csv"))} <= set(cells)
 
     # Another acquisition can carry the same directory and file names.
     # Both staged sources must stay available with their respective contents.
@@ -357,10 +359,10 @@ def test_small_folder_members_batch_and_retry_a_partially_published_group(empty_
     root = Path(page.evaluate("previewState.items[0].payload.path"))
     assert str(root) == before and page.evaluate("previewState.items[0].payload.count") == 44
     groups, singles = page.evaluate("[groups, singleUploads]")
-    assert groups[0]["sizes"] and max(len(g["sizes"]) for g in groups) == 32
+    assert max(len(g["sizes"]) for g in groups) == 42
     assert len({g["batch"] for g in groups}) == 1
-    assert all(1 < len(g["sizes"]) <= 32 and max(g["sizes"]) <= 128 * 1024 for g in groups)
-    assert any(p.endswith("medium.bin") for p in singles)
+    assert all(1 < len(g["sizes"]) <= 128 and sum(g["sizes"]) <= 4 * 1024**2 for g in groups)
+    assert any(path.endswith("medium.bin") for g in groups for path in g["paths"])
     originals = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*.bin")}
     assert {p.relative_to(root): p.read_bytes() for p in root.rglob("*.bin")} == originals
 
@@ -374,7 +376,7 @@ def test_folder_upload_bootstraps_a_small_member_then_cancels_the_bounded_pool(
     for index, size in enumerate([7, 5, 2, 6, 4, 1, 3]):
         (folder / f"{index}.txt").write_bytes(b"A" * (size * 1024))
     if grouped:
-        for index in range(160):
+        for index in range(640):
             (folder / f"small-{index}.txt").write_bytes(b"B")
     page = empty_page
     page.evaluate("""() => {
@@ -403,7 +405,7 @@ def test_folder_upload_bootstraps_a_small_member_then_cancels_the_bounded_pool(
     page.set_input_files("#folder-input", str(folder))
     page.wait_for_function("uploadSizes.length === 5")
     if grouped:
-        assert page.evaluate("uploadCounts") == [1, 32, 32, 32, 32]
+        assert page.evaluate("uploadCounts") == [1, 128, 128, 128, 128]
         assert page.evaluate("uploadSizes[0]") == 1
     else:
         assert page.evaluate("uploadCounts") == [1] * 5
@@ -505,6 +507,7 @@ def test_sqlite_databases_import_with_a_read_only_reader_installation(empty_page
 
     page = empty_page
     folder = _case_folder(page, server) / "databases"
+    page.select_option("#import-layout", "files")
     folder.mkdir()
     expected = {"first.sqlite": 3, "second.sqlite": 5}
     for name, count in expected.items():
@@ -571,6 +574,7 @@ def test_committed_sqlite_wal_records_survive_generic_fallback_in_the_gui(
         connection.close()
     before = {path: path.read_bytes() for path in [source, wal]}
     page = empty_page
+    page.select_option("#import-layout", "files")
     _open_import(page)
     page.fill("#preview-server", str(folder))
     page.click('[data-act="preview-path"]')

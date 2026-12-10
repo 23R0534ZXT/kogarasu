@@ -107,13 +107,18 @@ def test_small_member_batch_keeps_paths_and_recovers_a_partial_retry(tmp_path):
         assert send([retry[0], first[0]]).raise_for_status().json() == response
         assert not list(tmp_path.rglob("*.partial"))
 
+        group = [(f"collecté/logs/tiny-{i}", b"x") for i in range(127)]
+        group.append(("collecté/logs/medium", bytes(1024**2)))
+        assert send(group).raise_for_status().json()["count"] == 128
+        assert (root / "logs/medium").stat().st_size == 1024**2
         invalid = [
             [("collecté/new.bin", b"ok"), ("../outside.bin", b"bad")],
             [("collecté/new.bin", b"ok"), ("other/new.bin", b"bad")],
             [("collecté/new.bin", b"ok"), ("collecté/new.bin", b"same name")],
             [("missing-folder", b"unnested")],
-            [("collecté/oversize", bytes(128 * 1024 + 1))],
-            [(f"collecté/{i}.bin", b"") for i in range(33)],
+            [("collecté/oversize", bytes(1024**2 + 1))],
+            [(f"collecté/{i}.bin", b"") for i in range(129)],
+            [(f"collecté/too-many-bytes-{i}", bytes(1024**2)) for i in range(5)],
         ]
         for rows in invalid:
             assert 400 <= send(rows).status_code < 500
