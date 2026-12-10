@@ -193,8 +193,8 @@ def test_first_verified_rows_are_readable_while_the_folder_job_runs(
             path=snapshot.path, source=snapshot.source_info, verification=dict(rows=1, status="ok")
         )
         start = time.monotonic()
-        collection.report["documents"] = [document]
-        collection.publish_results(0, {"status": "complete"})
+        collection._read_entry = lambda path, entry: [document]
+        collection._parse_entry(source, {"status": "complete", "path": str(source)})
         sampled = time.monotonic()
         page.get_by_text("Preview verified rows", exact=True).click(timeout=6000)
         expect(page.locator("#import-progress-modal table.import-preview")).to_contain_text("0019")
