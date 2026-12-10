@@ -74,7 +74,9 @@ def test_folder_named_like_workbook_is_still_a_folder(intake, tmp_path, async_jo
         state = _job(client, base, source=str(source), organization="files")
         assert state["status"] == "complete", state
     else:
-        result = client.post(base + "/import", json={"source": str(source)})
+        result = client.post(
+            base + "/import", json={"source": str(source), "organization": "files"}
+        )
         assert result.status_code == 200, result.text
         assert result.json()["status"] == "complete"
     analyses = _analyses(client, base)

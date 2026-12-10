@@ -121,6 +121,12 @@ def test_mixed_7z_rar_gpg_nested_file_and_folder(empty_page, tmp_path, entrypoin
     answer(page, "02-rar.rar", "password")
     finish(page)
     assert "imported" in page.inner_text("#status")
+    assert page.locator("#import-layout").input_value() == "artifacts"
+    page.select_option("#import-layout", "files")
+    page.wait_for_function(
+        "state.openCase?.layout === 'files' && !document.getElementById('import-layout').disabled",
+        timeout=30000,
+    )
     assert page.locator("#tree .node.child").count() >= 3
 
 
