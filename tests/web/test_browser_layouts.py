@@ -208,3 +208,155 @@ def test_layout_failure_refreshes_published_grids_before_retry(browser_page, hos
     assert page.evaluate("state.openCase.analyses.length") == 3
     page.select_option("#import-layout", "files")
     page.wait_for_function("state.openCase?.analyses.length === 4")
+
+
+def test_mixed_case_can_choose_the_layout_displayed_for_the_previous_case(browser_page, host):
+    from fireblade.web.service import Library
+
+    page = browser_page
+    _, tmp = host
+    library = Library(tmp / "cases")
+    cases = {item["name"]: item["id"] for item in library.cases()["cases"]}
+    try:
+        for case, layout, label in (
+            ("Layout combined", "combined", "first"),
+            ("Layout files", "combined", "second"),
+            ("Layout files", "files", "third"),
+        ):
+            folder = tmp / label
+            folder.mkdir()
+            for name in ("a", "b"):
+                (folder / f"{name}.csv").write_text(f"Host\n{label}-{name}\n")
+            library.import_source(cases[case], folder, organization=layout)
+    finally:
+        library.close()
+    for case in ("Layout combined", "Layout files"):
+        page.click('.tabs .tab:text-is("Cases")')
+        page.get_by_role("cell", name=case, exact=True).dblclick()
+        page.wait_for_function("name => state.openCase?.name === name", arg=case)
+    assert page.locator("#import-layout option:checked").inner_text() == "Mixed layouts"
+    page.select_option("#import-layout", "combined")
+    page.wait_for_function("state.openCase?.layout === 'combined'")
+    assert sorted(page.evaluate("state.openCase.analyses.map(a => a.source_info.rows)")) == [2, 2]
+
+
+@pytest.mark.parametrize("family_change", [False, True], ids=["all-grids", "one-family"])
+def test_layout_change_waits_for_pending_grid_preferences(browser_page, host, family_change):
+    from fireblade.web.service import Library
+
+    page = browser_page
+    _, tmp = host
+    root = tmp / "evidence"
+    root.mkdir()
+    (root / "amcache-a.csv").write_text("Name,Value\na,1\n")
+    (root / "amcache-b.csv").write_text("Name,Value\nb,2\n")
+    service = Library(tmp / "cases")
+    try:
+        identifier = next(
+            c["id"] for c in service.cases()["cases"] if c["name"] == "Layout artifacts"
+        )
+        service.import_source(identifier, root, organization="artifacts")
+    finally:
+        service.close()
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Layout artifacts")) td >> nth=0')
+    page.wait_for_selector("#body tr[data-row]")
+
+    tasks = []
+    page.on(
+        "request",
+        lambda r: tasks.append(r.post_data_json)
+        if r.url.endswith("/tasks") and r.method == "POST"
+        else None,
+    )
+
+    def fail_save(route):
+        if route.request.method == "POST":
+            route.fulfill(status=400, json={"detail": "Grid preferences could not be saved"})
+        else:
+            route.continue_()
+
+    page.route("**/display", fail_save)
+    # Schedule a preference write and use the selector before its debounce fires.
+    # An index can point to another source immediately after either layout operation.
+    change = """family => {
+        state.widths[1] = 192;
+        saveLayoutSoon();
+        if (family) document.querySelector('#tree [data-family-layout]').click();
+        else {
+          const select = document.getElementById('import-layout');
+          select.value = 'files';
+          select.dispatchEvent(new Event('change'));
+        }
+    }"""
+    page.evaluate(change, family_change)
+    page.wait_for_function("!pendingLayoutChanges.size && !pendingLayouts.size")
+    assert not tasks
+    assert "Grid preferences could not be saved" in page.locator("#status").inner_text()
+    assert page.input_value("#import-layout") == "artifacts"
+    assert page.evaluate("state.openCase.analyses.length") == 1
+
+    page.unroute("**/display", fail_save)
+    requests = []
+    page.on(
+        "request",
+        lambda r: requests.append(r.url.rsplit("/", 1)[-1]) if r.method == "POST" else None,
+    )
+    page.evaluate(change, family_change)
+    page.wait_for_function("!pendingLayoutChanges.size && state.openCase.analyses.length === 2")
+    assert requests.index("display") < requests.index("tasks")
+
+
+def test_slow_grid_preference_save_does_not_block_another_cases_layout(browser_page, host):
+    from fireblade.web.service import Library
+
+    page = browser_page
+    _, tmp = host
+    source = tmp / "evidence"
+    source.mkdir()
+    (source / "first.csv").write_text("ID\n1\n")
+    (source / "second.csv").write_text("ID\n2\n")
+    library = Library(tmp / "cases")
+    try:
+        cases = {item["name"]: item["id"] for item in library.cases()["cases"]}
+        for name in ("Layout files", "Layout artifacts"):
+            library.import_source(cases[name], source, organization="files")
+    finally:
+        library.close()
+
+    def open_case(name):
+        page.click('.tabs .tab:text-is("Cases")')
+        page.get_by_role("cell", name=name, exact=True).dblclick()
+        page.wait_for_function(
+            "name => state.openCase?.name === name && rowsRequest === null", arg=name
+        )
+
+    open_case("Layout files")
+    slow = "**/cases/" + cases["Layout files"] + "/analyses/0/display"
+    held = []
+    page.route(
+        slow,
+        lambda route: held.append(route) if route.request.method == "POST" else route.continue_(),
+    )
+    with page.expect_request(
+        lambda request: request.method == "POST" and request.url.endswith("/display")
+    ):
+        page.evaluate("() => { state.widths[1] = 192; saveLayoutSoon(); }")
+    try:
+        open_case("Layout artifacts")
+        # This case's own display preference must still reach the service first.
+        with page.expect_request("**/cases/" + cases["Layout artifacts"] + "/tasks", timeout=8000):
+            page.evaluate("() => { state.widths[1] = 220; saveLayoutSoon(); }")
+            page.select_option("#import-layout", "artifacts")
+        page.wait_for_function(
+            "state.openCase?.layout === 'artifacts' && !pendingLayoutChanges.size"
+        )
+        page.evaluate(
+            "() => { window.allLayoutsSaved = false; "
+            "flushLayouts().then(() => { window.allLayoutsSaved = true; }); }"
+        )
+        assert not page.evaluate("window.allLayoutsSaved")
+    finally:
+        for route in held:
+            route.continue_()
+    page.wait_for_function("window.allLayoutsSaved && !pendingLayouts.size")

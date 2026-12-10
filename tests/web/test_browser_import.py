@@ -224,6 +224,23 @@ def test_a_folder_sent_from_the_browser_is_rebuilt_in_the_case_and_imported(empt
     ).read_bytes()
 
 
+def test_large_folder_member_streams_from_browser_and_preserves_bytes(empty_page, tmp_path):
+    folder = tmp_path / "big-member"
+    folder.mkdir()
+    data = b"ordinary test data\n" * 80000
+    member = folder / "Événements.txt"
+    member.write_bytes(data)
+    page = empty_page
+    pick_import_source(page, "import-folder")
+    with page.expect_response(lambda r: "/upload-folder-stream?" in r.url) as received:
+        page.set_input_files("#folder-input", str(folder))
+    result = received.value
+    assert result.ok, result.text()
+    page.wait_for_function("document.querySelector('#preview-note').textContent.includes('ready')")
+    root = Path(page.evaluate("previewState.items[0].payload.path"))
+    assert (root / member.name).read_bytes() == data
+
+
 def test_folder_upload_bootstraps_a_small_member_then_cancels_the_bounded_pool(
     empty_page, tmp_path
 ):

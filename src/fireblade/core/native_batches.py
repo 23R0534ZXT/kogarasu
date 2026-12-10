@@ -41,8 +41,13 @@ WARNING = re.compile(
     r"(?i)(?:\bERR\]|\bWRN\]|failed to|error (?:processing|reading|loading)|could not|"
     r"\b[1-9][\d,]* problem\(s\) with pages or records were found and skipped)"
 )
-EVTX_COUNTS = re.compile(r"^Records included: ([\d,]+) Errors: ([\d,]+) Events dropped: ([\d,]+)$")
-FILE_COUNTS = re.compile(r"^Processed ([\d,]+) out of ([\d,]+) files? in ")
+# The readers use the machine's number format in their console summaries.
+# A separator belongs between thousands groups, never inside an arbitrary count.
+_GROUP_SEPARATORS = ",. '\u2019\u00a0\u202f"
+_COUNT = rf"([0-9]+|[0-9]{{1,3}}(?:[{re.escape(_GROUP_SEPARATORS)}][0-9]{{3}})+)"
+_UNGROUP = str.maketrans("", "", _GROUP_SEPARATORS)
+EVTX_COUNTS = re.compile(rf"^Records included: {_COUNT} Errors: {_COUNT} Events dropped: {_COUNT}$")
+FILE_COUNTS = re.compile(rf"^Processed {_COUNT} out of {_COUNT} files? in ")
 
 
 @dataclass(frozen=True)
@@ -178,6 +183,7 @@ class _RecordLines:
 def _split(csv_path, tool, destinations, check):
     """Route raw records using one exact source-path column; limit open handles."""
     counts, runs, parsing_errors, handles = Counter(), {}, set(), OrderedDict()
+    absolute_names = {str(source): source for source in destinations if source.is_absolute()}
     with csv_path.open(encoding="utf-8-sig", newline="") as stream:
         lines = _RecordLines(stream)
         reader = csv.reader(lines, strict=True)
@@ -208,12 +214,17 @@ def _split(csv_path, tool, destinations, check):
                 raw = lines.take()
                 if len(row) != len(header):
                     raise ValueError("Reader produced a malformed CSV record")
-                source = Path(row[source_col])
-                if source not in destinations or not source.is_absolute():
-                    raise ValueError("Reader record refers to a source outside the batch")
-                target = destinations[source] / csv_path.name
+                source_name = row[source_col]
+                source = absolute_names.get(source_name)
+                if source is None:
+                    # Preserve the platform's separator/case equivalence for
+                    # alternate spellings without caching untrusted strings.
+                    source = Path(source_name)
+                    if not source.is_absolute() or source not in destinations:
+                        raise ValueError("Reader record refers to a source outside the batch")
                 handle = handles.pop(source, None)
                 if handle is None:
+                    target = destinations[source] / csv_path.name
                     target.parent.mkdir(exist_ok=True)
                     exists = target.exists()
                     handle = target.open("a", encoding="utf-8", newline="")
@@ -240,11 +251,16 @@ def _log_counts(log, group, main_counts, check):
     evtx_counts, file_counts = {}, []
     names = {path for path, _entry in group.members}
     current = None
-    with log.open(encoding="utf-8", errors="replace") as stream:
+    with log.open("rb") as stream:
         for index, line in enumerate(stream):
             if index % 128 == 0:
                 check()
-            text = line.strip()
+            try:
+                text = line.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                # Redirected .NET console output on Windows can use the OEM
+                # code page (e.g. CP850 0xff for the French grouping space).
+                text = line.decode("oem" if os.name == "nt" else "utf-8", "replace").strip()
             if WARNING.search(text):
                 raise ValueError("Batch reader reported a diagnostic; use individual receipts")
             if text.startswith("Processing "):
@@ -258,14 +274,16 @@ def _log_counts(log, group, main_counts, check):
                 else:
                     raise ValueError("Reader processed a path outside the batch")
             if match := EVTX_COUNTS.fullmatch(text):
-                count, errors, drops = (int(value.replace(",", "")) for value in match.groups())
+                count, errors, drops = (int(value.translate(_UNGROUP)) for value in match.groups())
                 if errors or drops:
                     raise ValueError("EVTX reader reported errors or dropped records")
                 if current is None or current in evtx_counts:
                     raise ValueError("Ambiguous EVTX per-file summary")
                 evtx_counts[current] = count
             if match := FILE_COUNTS.match(text):
-                file_counts.append(tuple(int(value.replace(",", "")) for value in match.groups()))
+                file_counts.append(
+                    tuple(int(value.translate(_UNGROUP)) for value in match.groups())
+                )
     if set(seen) != {path for path, _entry in group.members} or any(
         value != 1 for value in seen.values()
     ):

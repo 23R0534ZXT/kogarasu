@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import csv
 import hashlib
+import heapq
 import io
 import json
 import os
@@ -73,6 +74,30 @@ OPERATORS = {code for _label, code in CORE_OPERATORS} | {"one_of"}
 
 class ServiceError(Exception):
     """A request the service refuses, with a message meant for a human."""
+
+
+def _folder_files(root):
+    """Use the directory entry's metadata for preview and space estimates."""
+    directories = [root]
+    while directories:
+        directory = directories.pop()
+        try:
+            with os.scandir(directory) as children:
+                for child in children:
+                    try:
+                        info = child.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        if not (
+                            getattr(info, "st_file_attributes", 0)
+                            & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                        ):
+                            directories.append(child.path)
+                    elif stat.S_ISREG(info.st_mode):
+                        yield Path(child.path), info.st_size
+        except OSError:
+            continue
 
 
 def json_value(value):
@@ -564,6 +589,9 @@ class Library:
             tree_sources = family_layout.tree_sources(metadata)
             if layout not in ("files", "artifacts", "combined", "schemas"):
                 layout = None
+            if metadata.get("organization_failures"):
+                originals = {doc["path"] for doc in metadata.get("raw_documents") or []}
+                layout = "files" if all(path in originals for path in documents) else "mixed"
             if source:
                 name = Path(str(source).replace("\\", "/")).name or key
         except (OSError, ValueError, AttributeError):
@@ -3197,17 +3225,15 @@ class Library:
         if path.is_dir():
             entries = []
             total = size = 0
-            for item in sorted(path.rglob("*")):
-                try:
-                    info = item.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                if not stat.S_ISREG(info.st_mode):
-                    continue
-                total += 1
-                size += info.st_size
-                if len(entries) >= 200:  # only the list shown is bounded, never the count
-                    continue
+
+            def regular_files():
+                nonlocal total, size
+                for item, file_size in _folder_files(path):
+                    total += 1
+                    size += file_size
+                    yield item
+
+            for item in heapq.nsmallest(200, regular_files()):
                 try:
                     tools = identify(item)
                 except (OSError, ValueError):
@@ -6376,7 +6402,13 @@ class Library:
                     update(english.english_text(str(text)), 0.20 + 0.65 * fraction)
 
                 collection.emit_text = layout_update
-                organize(collection)
+                try:
+                    organize(collection, keep_originals_on_memory_limit=False)
+                except duckdb.OutOfMemoryException as exc:
+                    raise ServiceError(
+                        "There was not enough memory to build the requested grid. "
+                        "This collection kept its previous layout."
+                    ) from exc
             update(f"Restoring annotations · {len(report['documents'])} grids", 0.88)
             restore(
                 collection,
@@ -6836,28 +6868,21 @@ class Library:
         from fireblade.core.disk import candidate
 
         total = count = 0
-        for directory, _dirs, names in os.walk(path):
-            for name in names:
-                file = Path(directory) / name
-                try:
-                    info = file.stat(follow_symlinks=False)
-                except OSError:
+        for file, file_size in _folder_files(path):
+            if mounted and not candidate(file):
+                name = file.name
+                suffix = next(
+                    (
+                        ext
+                        for ext in (".log1", ".log2", "-wal", "-shm", "-journal")
+                        if name.casefold().endswith(ext)
+                    ),
+                    None,
+                )
+                if not suffix or not candidate(file.with_name(name[: -len(suffix)] or name)):
                     continue
-                if not stat.S_ISREG(info.st_mode):
-                    continue
-                if mounted and not candidate(file):
-                    suffix = next(
-                        (
-                            ext
-                            for ext in (".log1", ".log2", "-wal", "-shm", "-journal")
-                            if name.casefold().endswith(ext)
-                        ),
-                        None,
-                    )
-                    if not suffix or not candidate(file.with_name(name[: -len(suffix)] or name)):
-                        continue
-                total += info.st_size
-                count += 1
+            total += file_size
+            count += 1
         return total, count
 
     @staticmethod
@@ -6894,16 +6919,19 @@ class Library:
         paths = [path.expanduser() for path in paths]
         if not all(path.exists() for path in paths):
             return {"free": None, "size": 0, "files": 0, "status": "unknown"}
-        members = {member for path in paths for member in self._source_members(path)}
-        size = files = 0
-        for member in members:
-            try:
-                metadata = member.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            if stat.S_ISREG(metadata.st_mode):
-                size += metadata.st_size
-                files += 1
+        if len(paths) == 1 and paths[0].is_dir():
+            size, files = self._estimate_folder(paths[0], mounted=False)
+        else:
+            members = {member for path in paths for member in self._source_members(path)}
+            size = files = 0
+            for member in members:
+                try:
+                    metadata = member.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(metadata.st_mode):
+                    size += metadata.st_size
+                    files += 1
         try:
             free = shutil.disk_usage(folder).free
         except OSError:
@@ -7177,6 +7205,13 @@ class Library:
             notice = (
                 (notice + " " if notice else "") + "Compact grid layout: " + "; ".join(notes) + "."
             )
+        layout_failures = report.get("organization_failures") or []
+        if layout_failures:
+            families = ", ".join(item["artifact"] for item in layout_failures)
+            notice = (
+                f"{notice} The import kept the original grids for {families} because "
+                "the requested layout exceeded the available memory."
+            ).strip()
         if failure is not None:
             report["status"] = "interrupted"
             report["reason"] = reason
@@ -7199,7 +7234,9 @@ class Library:
         )
         incomplete_members = sum(1 for item in files for _ in unread_members(item))
         status = report.get("status", "complete")
-        if status == "complete" and (incomplete_members or warning_files or failed_files):
+        if status == "complete" and (
+            incomplete_members or warning_files or failed_files or layout_failures
+        ):
             status = "complete_with_warnings"
         issue_counts = {
             "failed_files": failed_files,

@@ -532,7 +532,45 @@ def test_dense_merge_rejects_duplicate_row_identifiers(tmp_path):
 
 
 @pytest.mark.parametrize("sparse", [False, True])
-def test_native_union_uses_bounded_bridges_and_stable_row_ids(tmp_path, monkeypatch, sparse):
+@pytest.mark.parametrize("mode", ["artifacts", "combined"])
+def test_large_sources_need_no_writable_copy_beside_the_original_grid(
+    tmp_path, sparse, mode, monkeypatch
+):
+    from fireblade.core import collection_organization
+
+    doc = analysis(
+        tmp_path, "evtx", ["ID", "Label"], [[f"{n:04}", f"record-{n}"] for n in range(1200)]
+    )
+    files = [
+        dict(
+            path="System.evtx",
+            runs=[dict(tool="EvtxECmd", outputs=[dict(csv="System.csv", analysis=doc["path"])])],
+        )
+    ]
+    collection = FakeCollection(tmp_path, [doc], files, mode)
+    if sparse:
+        monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+    # A read-only original need not provide writable staging space beside its DB.
+    # A file occupies the default spill path on Windows and POSIX alike.
+    spill = Path(doc["path"] + ".tmp")
+    spill.write_bytes(b"keep")
+    organize(collection)
+    [item] = collection.report["documents"]
+    case = Case(item["path"], read_only=True)
+    try:
+        assert case.sparse == sparse
+        assert case.count(View()) == 1200
+        records = case.rows_by_ids([1, 1200])
+        field = case.headers.index("ID") + 1
+        assert records[1][field] == "0000"
+        assert records[1200][field] == "1199"
+    finally:
+        case.close()
+    assert spill.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_native_union_uses_bounded_ranges_and_stable_row_ids(tmp_path, monkeypatch, sparse):
     from fireblade.core import collection_organization
 
     doc = analysis(tmp_path, "prefetch", ["Entry", "Field"], [[n, f"value-{n}"] for n in range(5)])

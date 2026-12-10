@@ -434,7 +434,9 @@ def test_an_export_is_named_after_the_case_and_the_analysis(case_with_analysis):
         service.close()
 
 
-def test_a_folder_preview_counts_every_file_and_lists_a_bounded_number(tmp_path):
+def test_a_folder_preview_counts_every_file_and_lists_a_bounded_number(tmp_path, monkeypatch):
+    from pathlib import Path
+
     root = tmp_path / "cases"
     root.mkdir()
     folder = tmp_path / "collection"
@@ -442,10 +444,20 @@ def test_a_folder_preview_counts_every_file_and_lists_a_bounded_number(tmp_path)
     for number in range(230):
         (folder / f"log-{number:03}.txt").write_text("x\n", encoding="utf-8")
     service = Library(root)
+    original_stat = Path.stat
+
+    def stat_without_rescanning_omitted_file(path, *args, **kwargs):
+        assert path.name != "log-229.txt", "Use the directory entry for omitted files"
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_without_rescanning_omitted_file)
     try:
         preview = service.preview_source(str(folder))
         assert preview["kind"] == "folder"
         assert preview["count"] == 230 and len(preview["files"]) == 200
+        assert [item["name"] for item in preview["files"]] == [
+            f"log-{n:03}.txt" for n in range(200)
+        ]
     finally:
         service.close()
 

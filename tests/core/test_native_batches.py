@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import json
+import os
 import threading
 from collections import Counter
 from pathlib import Path
@@ -270,3 +271,71 @@ def test_wrong_reader_version_cannot_trigger_batch(tmp_path, monkeypatch):
     work = import_collection(root, tmp_path / "work", tools)
     assert len(work.parse()["documents"]) == 6
     assert Counter(mode for mode, _path in calls) == {"-f": 6}
+
+
+@pytest.mark.parametrize(
+    ("separator", "encoding"),
+    [(",", "utf-8"), (".", "utf-8"), ("\u202f", "utf-8"), ("\xa0", "oem")],
+)
+def test_evtx_summary_validates_localized_record_counts(tmp_path, separator, encoding):
+    if encoding == "oem":
+        if os.name != "nt" or separator.encode("oem", "replace").decode("oem") != separator:
+            pytest.skip("Requires a Windows OEM code page with a nonbreaking grouping space")
+    source = Path(tmp_path.anchor) / "Application.evtx"
+    log = tmp_path / "parser.log"
+    log.write_bytes(
+        (
+            f"Processing {source}...\nRecords included: 16{separator}276 Errors: 0 Events dropped: 0\n"
+        ).encode(encoding)
+    )
+    group = native_batches.BatchPlan(tmp_path, "EvtxECmd", ((source, {}),))
+    counts = native_batches._log_counts(log, group, {source: 16276}, lambda: None)
+    assert counts == {source: 16276}
+    with pytest.raises(ValueError):
+        native_batches._log_counts(log, group, {source: 16275}, lambda: None)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Records included: 1 02 Errors: 0 Events dropped: 0",
+        "Records included: 102 Errors: 1\u202f000 Events dropped: 0",
+        "Records included: 102 Errors: 0 Events dropped: 1\xa0000",
+    ],
+)
+def test_evtx_rejects_malformed_or_nonzero_diagnostic_counts(tmp_path, message):
+    source = tmp_path / "Application.evtx"
+    log = tmp_path / "parser.log"
+    log.write_text(f"Processing {source}...\n{message}\n", encoding="utf-8")
+    group = native_batches.BatchPlan(tmp_path, "EvtxECmd", ((source, {}),))
+    with pytest.raises(ValueError):
+        native_batches._log_counts(log, group, {source: 102}, lambda: None)
+
+
+def test_evtx_routes_repeated_records_without_reparsing_their_source_path(tmp_path, monkeypatch):
+    first, second = tmp_path / "Application.evtx", tmp_path / "System.evtx"
+    # The reader returns ordered runs of a channel, but rows may alternate.
+    table = tmp_path / "output.csv"
+    with table.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["SourceFile", "EventRecordId", "TimeCreated", "Channel"])
+        for i in range(120):
+            writer.writerow([[first, second][i % 2], i, "", "Channel"])
+
+    conversions = 0
+
+    def counted_path(value):
+        nonlocal conversions
+        conversions += 1
+        return Path(value)
+
+    monkeypatch.setattr(native_batches, "Path", counted_path)
+    destinations = {first: tmp_path / "first", second: tmp_path / "second"}
+    counts, *_ = native_batches._split(table, "EvtxECmd", destinations, lambda: None)
+    assert counts == {first: 60, second: 60}
+    for number, source in enumerate((first, second)):
+        with (destinations[source] / table.name).open(encoding="utf-8", newline="") as stream:
+            assert [int(r["EventRecordId"]) for r in csv.DictReader(stream)] == list(
+                range(number, 120, 2)
+            )
+    assert conversions <= len(destinations)

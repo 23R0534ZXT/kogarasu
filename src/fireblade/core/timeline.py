@@ -5,12 +5,13 @@ import os
 import re
 import tempfile
 import threading
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
 
-from fireblade.core.csv_chunks import csv_chunks, native_scan_path
+from fireblade.core.collection_organization import _insert_stream, _source_ranges
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.models import View, analysis_label
 from fireblade.core.paths import evidence_name
@@ -433,6 +434,7 @@ class TimelineStore:
                         column=None,
                     )
                     stage = "reading"
+                    written = 0
                     try:
                         with reader.open(document) as case:
                             # A chosen column (None included) wins. Otherwise the
@@ -516,73 +518,40 @@ class TimelineStore:
                                         arrays, ("users", "ips", "paths", "hashes")
                                     )
                                 )
-                                + f", __clock.field AS clock_field FROM (SELECT *, {selection} AS __clock FROM events{where}) events"
+                                + f", __clock.field AS clock_field FROM (SELECT *, {selection} AS __clock FROM events"
                             )
                             from fireblade.core.coverage import analysis_fingerprint
 
                             source["analysis_fingerprint"] = analysis_fingerprint(
                                 case, reader.check
                             )
-                            # The analysis connection can write only inside its
-                            # own spill space; do not grant access to the host's
-                            # timeline directory just to transfer query results.
-                            spill = Path(str(case.path) + ".tmp")
-                            spill.mkdir(exist_ok=True)
-                            transfer = tempfile.TemporaryDirectory(dir=spill, prefix=".timeline-")
-                            bridge = Path(transfer.name) / "bridge.csv"
-                            try:
-                                location = str(bridge).replace("'", "''")
-                                case.db.execute(
-                                    f"COPY ({query}) TO '{location}' (FORMAT CSV, HEADER)", args
-                                )
+                            # Fully evaluate each source range before its result enters
+                            # the timeline transaction. A bad source may be skipped;
+                            # a destination failure must roll back the whole rebuild.
+                            batch = "timeline_batch_" + uuid.uuid4().hex
+                            for first, last in _source_ranges(case):
+                                stage = "reading"
                                 reader.check()
-                                stage = "indexing"
-                                headers = [
-                                    "source",
-                                    "row_id",
-                                    "time_ns",
-                                    "source_time",
-                                    "summary",
-                                    "note",
-                                    "bookmarked",
-                                    "naive",
-                                    "text",
-                                    "users",
-                                    "ips",
-                                    "paths",
-                                    "hashes",
-                                    "clock_field",
-                                ]
-                                chunks = csv_chunks(
-                                    bridge,
-                                    headers,
-                                    ",",
-                                    self.root,
-                                    min(16 * 1024**2, self.memory_mb * 1024**2 // 16),
-                                    reader.check,
+                                selection_where = where
+                                if first != 1 or last != case.info["rows"]:
+                                    selection_where += (" AND " if where else " WHERE ") + (
+                                        f"__row_id BETWEEN {first} AND {last}"
+                                    )
+                                case.db.execute(
+                                    f"CREATE TEMP TABLE {batch} AS {query}{selection_where}) events",
+                                    args,
                                 )
-                                written = 0
                                 try:
-                                    for chunk, records in chunks:
-                                        reader.check()
-                                        buffer = max(16384, chunk.stat().st_size + 1)
-                                        with native_scan_path(chunk) as scan:
-                                            self.db.execute(
-                                                "INSERT INTO events SELECT source::INTEGER,row_id::BIGINT,time_ns::HUGEINT,source_time,summary,note,"
-                                                "bookmarked::BOOLEAN,naive::BOOLEAN,text,users,ips,paths,hashes,clock_field "
-                                                "FROM read_csv(?,header=true,all_varchar=true,parallel=false,delim=',',hive_partitioning=false,"
-                                                f"max_line_size={buffer},buffer_size={buffer})",
-                                                [scan],
-                                            )
-                                        written += records
-                                        progress(
-                                            f"Chronologie · analyse {number + 1}/{len(reader.documents)} · {written:,} événements indexés"
-                                        )
+                                    reader.check()
+                                    stage = "indexing"
+                                    written += _insert_stream(
+                                        self.db, case.db.sql(f"SELECT * FROM temp.main.{batch}")
+                                    )
+                                    progress(
+                                        f"Chronologie · analyse {number + 1}/{len(reader.documents)} · {written:,} événements indexés"
+                                    )
                                 finally:
-                                    chunks.close()
-                            finally:
-                                bridge.unlink(missing_ok=True)
-                                transfer.cleanup()
+                                    case.db.execute(f"DROP TABLE temp.main.{batch}")
                         self.measure_source(source)
                     except OperationCancelled:
                         raise
@@ -590,6 +559,8 @@ class TimelineStore:
                         # DuckDB errors in our transaction abort it; source errors do not.
                         if stage == "indexing":
                             raise
+                        if written:
+                            self.db.execute("DELETE FROM events WHERE source=?", [number])
                         source["error"] = str(exc)
                     sources.append(source)
                 reader.check()
@@ -754,15 +725,21 @@ class TimelineStore:
     def page(self, offset=0, *, sort="date", descending=False, **filters):
         where, args = self.where(**filters)
         order, order_args = self._order(sort, descending)
+        offset = max(0, int(offset))
         with self.lock:
             count = self.db.execute("SELECT count(*) FROM events" + where, args).fetchone()[0]
-            rows = self.db.execute(
-                "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field FROM events"
-                + where
-                + order
-                + " LIMIT ? OFFSET ?",
-                [*args, *order_args, self.PAGE_SIZE, max(0, int(offset))],
-            ).fetchall()
+            columns = (
+                "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field "
+                "FROM events"
+            )
+            window = where + order + " LIMIT ? OFFSET ?"
+            params = [*args, *order_args, self.PAGE_SIZE, offset]
+            if offset >= self.PAGE_SIZE:
+                # Sorting all preceding wide summaries and notes can exhaust a
+                # small memory budget. Fetch the payload for just this page.
+                window = f" WHERE rowid IN (SELECT rowid FROM events{window})" + order
+                params.extend(order_args)
+            rows = self.db.execute(columns + window, params).fetchall()
             return dict(count=count, rows=rows)
 
     def grouped(self, field, offset=0, **filters):

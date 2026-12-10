@@ -13,6 +13,50 @@ from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.service import Library
 
 
+def test_failed_layout_keeps_committed_grids_and_initial_import_explains_fallback(
+    tmp_path, monkeypatch
+):
+    import duckdb
+
+    from fireblade.core import sparse_union
+    from fireblade.web.service import ServiceError
+
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in ("evtx-a", "evtx-b"):
+        (source / f"{name}.csv").write_text(f"ID\n{name}\n")
+    root = tmp_path / "cases"
+    library = Library(root)
+    identifier = InvestigationLibrary(root).create("Memory limited layouts", "", "windows")["id"]
+
+    def too_large(*args, **kwargs):
+        raise duckdb.OutOfMemoryException("out of memory")
+
+    try:
+        with monkeypatch.context() as limited:
+            limited.setattr(collection_organization, "_build_dense_grid", too_large)
+            limited.setattr(sparse_union, "build_sparse_grid", too_large)
+            result = library.import_source(identifier, source, organization="artifacts")
+            assert result["status"] == "complete_with_warnings"
+            assert "original grids" in result["notice"]
+            assert library.case(identifier)["layout"] == "files"
+
+        library.reorganize(identifier, "artifacts")
+        previous = _paths(library, identifier)
+        assert len(previous) == 1
+        library.bookmark(identifier, 0, 2, "retained")
+        with monkeypatch.context() as limited:
+            limited.setattr(collection_organization, "_build_dense_grid", too_large)
+            limited.setattr(sparse_union, "build_sparse_grid", too_large)
+            with pytest.raises(ServiceError, match="memory"):
+                library.reorganize(identifier, "combined")
+        assert _paths(library, identifier) == previous
+        assert library.case(identifier)["layout"] == "artifacts"
+        assert library.rows(identifier, 0)["row_bookmarks"] == {"2": "retained"}
+    finally:
+        library.close()
+
+
 @pytest.fixture
 def imported(tmp_path):
     root = tmp_path / "cases"

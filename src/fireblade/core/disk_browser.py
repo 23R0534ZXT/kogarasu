@@ -376,29 +376,67 @@ def open_image(
         yield _resolve_filesystems(target, recovery_key, resources, empty_error)
 
 
+def _valid_data_stream(stream, size, valid, filesystem):
+    """Uninitialized allocations read as zeroes through the logical file."""
+    from dissect.util.stream import RangeStream
+
+    if not 0 <= valid <= size:
+        raise ValueError(f"Invalid {filesystem} valid data length.")
+
+    class LogicalStream(RangeStream):
+        def _read(self, offset, length):
+            length = min(length, self.size - offset)
+            initialized = max(0, min(length, valid - offset))
+            data = super()._read(offset, initialized) if initialized else b""
+            if len(data) != initialized:
+                raise EOFError(f"Incomplete initialized {filesystem} file data.")
+            return data + bytes(length - initialized)
+
+    return LogicalStream(stream, 0, size)
+
+
 def image_root(fs):
+    if fs.__type__ == "ntfs":
+        from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+        from dissect.target.filesystems.ntfs import NtfsFilesystemEntry
+        from dissect.target.helpers.fsutil import TargetPath
+
+        class NtfsFile(NtfsFilesystemEntry):
+            def open(self, name=""):
+                stream = super().open(name)
+                if self.is_symlink():
+                    return stream
+                attrs = self.entry.attributes.find(name or self.ads, ATTRIBUTE_TYPE_CODE.DATA)
+                if attrs.header.resident:
+                    return stream
+                # Only the extent starting at VCN zero carries the stream sizes.
+                base = next((a.header for a in attrs if a.header.lowest_vcn == 0), None)
+                if base is None:
+                    raise ValueError("Missing initial NTFS data extent.")
+                valid = base.header.Form.Nonresident.ValidDataLength
+                if valid == base.size:
+                    return stream
+                return _valid_data_stream(stream, base.size, valid, "NTFS")
+
+        class NtfsPath(TargetPath):
+            def get(self):
+                entry = super().get()
+                if type(entry) is NtfsFilesystemEntry:
+                    self._entry = NtfsFile(fs, str(self), entry.entry)
+                return self._entry
+
+        return NtfsPath(fs, "/")
+
     if fs.__type__ != "exfat":
         return fs.path("/")
 
     from dissect.target.filesystems.exfat import ExfatFilesystemEntry
     from dissect.target.helpers.fsutil import TargetPath
-    from dissect.util.stream import RangeStream
 
     class ExfatFile(ExfatFilesystemEntry):
         def open(self):
             valid = self.entry[0].stream.valid_data_length
-
-            class LogicalStream(RangeStream):
-                def _read(self, offset, length):
-                    # exFAT §7.6.5: unwritten reservations read as zeroes.
-                    length = min(length, self.size - offset)
-                    initialized = max(0, min(length, valid - offset))
-                    data = super()._read(offset, initialized) if initialized else b""
-                    if len(data) != initialized:
-                        raise EOFError("Incomplete initialized exFAT file data.")
-                    return data + bytes(length - initialized)
-
-            return LogicalStream(super().open(), 0, self.size)
+            return _valid_data_stream(super().open(), self.size, valid, "exFAT")
 
     class ExfatPath(TargetPath):
         def get(self):

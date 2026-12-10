@@ -1,5 +1,6 @@
 import csv
 import hashlib
+from pathlib import Path
 
 import pytest
 
@@ -103,6 +104,66 @@ def test_cancelled_rebuild_preserves_previous_index(evidence):
     assert not (store.root / "bridge.csv").exists()
 
 
+def test_timeline_reads_bounded_batches_without_writing_a_source_bridge(evidence, monkeypatch):
+    from fireblade.core import collection_organization
+
+    store, documents, cases = evidence
+    spill = Path(str(cases[0].path) + ".tmp")
+    spill.write_bytes(b"keep")
+    monkeypatch.setattr(collection_organization, "MERGE_BATCH_ROWS", 2)
+    sources = build(store, documents, cases)
+    assert [source["rows"] for source in sources] == [4, 4]
+    assert store.page(bookmarks=True)["count"] == 2
+    assert store.page()["count"] == 8
+    assert spill.read_bytes() == b"keep"
+
+
+def test_timeline_reports_out_of_range_ids_instead_of_indexing_a_partial_source(
+    evidence, monkeypatch
+):
+    from fireblade.core import collection_organization
+
+    store, documents, cases = evidence
+    cases[0].db.execute("UPDATE events SET __row_id=74 WHERE __row_id=4")
+    monkeypatch.setattr(collection_organization, "MERGE_BATCH_ROWS", 2)
+    sources = build(store, documents, cases)
+    assert "row identifiers" in sources[0]["error"]
+    assert sources[1]["rows"] == 4
+    assert store.page(sources=[0])["count"] == 0
+
+
+def test_unreadable_later_range_does_not_leave_part_of_a_source_in_the_timeline(
+    evidence, monkeypatch
+):
+    from fireblade.core import collection_organization
+
+    store, documents, cases = evidence
+    cases[1].close()
+    reader = WorkspaceReader(documents, active=cases[0])
+    monkeypatch.setattr(collection_organization, "MERGE_BATCH_ROWS", 2)
+    original_check = reader.check
+    fail_next_range = False
+
+    def progress(line):
+        nonlocal fail_next_range
+        if "analyse 1/2 · 2 événements indexés" in line:
+            fail_next_range = True
+
+    def check():
+        nonlocal fail_next_range
+        if fail_next_range:
+            fail_next_range = False
+            raise OSError("source became unavailable")
+        original_check()
+
+    monkeypatch.setattr(reader, "check", check)
+    sources = store.build(reader, {doc.path: 0 for doc in documents}, progress=progress)
+    assert sources[0]["error"] == "source became unavailable"
+    assert sources[1]["rows"] == 4
+    assert store.page(sources=[0])["count"] == 0
+    assert store.page()["count"] == 4
+
+
 def test_missing_source_database_does_not_hide_other_sources(evidence, tmp_path):
     store, documents, cases = evidence
     documents.append(
@@ -132,6 +193,10 @@ def test_large_index_pagination_and_filters_use_whole_dataset(tmp_path):
         store.build(WorkspaceReader([doc], active=case), {doc.path: 0})
         assert store.page(text="user1", kind="user", exact=True)["count"] == 600
         assert [row[1] for row in store.page(offset=1750)["rows"]] == list(range(1751, 1801))
+        tail = store.page(
+            offset=595, sort="analysis", descending=True, text="user1", kind="user", exact=True
+        )
+        assert [row[1] for row in tail["rows"]] == [1787, 1790, 1793, 1796, 1799]
         store.build(WorkspaceReader([doc], active=case), {doc.path: 0}, respect_filters=True)
         assert store.page()["count"] == 600
         assert hashlib.sha256(source.read_bytes()).hexdigest() == before
@@ -157,6 +222,25 @@ def test_dates_outside_int64_ns_range_still_filter_to_exact_nanosecond(tmp_path)
     finally:
         store.close()
         case.close()
+
+
+def test_deep_timeline_page_fits_the_index_memory_budget(tmp_path):
+    store = TimelineStore(tmp_path, memory_mb=64)
+    try:
+        store.db.execute(
+            "INSERT INTO events(source,row_id,time_ns,source_time,summary,note) "
+            "SELECT 0,n,n,'2026-01-02T03:04:05.' || lpad(n::VARCHAR,9,'0'), "
+            "'Windows security event ' || n::VARCHAR || repeat(' raw field',30), 'record ' || n::VARCHAR "
+            "FROM range(1,180001) r(n)"
+        )
+        page = store.page(offset=179998)
+        assert page["count"] == 180000
+        assert [(row[1], row[5]) for row in page["rows"]] == [
+            (179999, "record 179999"),
+            (180000, "record 180000"),
+        ]
+    finally:
+        store.close()
 
 
 def test_cancellation_after_inserted_batch_rolls_back_and_cleans_chunks(evidence):

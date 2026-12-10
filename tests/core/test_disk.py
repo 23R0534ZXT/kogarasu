@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import json
 import struct
@@ -12,6 +13,47 @@ from fireblade.core.engine import Case
 from fireblade.core.errors import cancellation_scope
 
 LOG = b"2026-11-03T12:00:00Z host sshd[42]: Accepted publickey for alice from 192.0.2.1 port 22 ssh2\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "record", "attr_offset", "cluster", "size", "valid"),
+    [
+        ("Random.bin", 33, 264, 1153, 524288, 65539),
+        ("$Secure:$SDS", 9, 256, 832, 264080, 0),
+    ],
+)
+def test_ntfs_logical_reads_and_collection_respect_valid_data_length(
+    tmp_path, name, record, attr_offset, cluster, size, valid
+):
+    from fireblade.core.disk_browser import image_entry, open_image
+
+    fixture = Path(__file__).parents[1] / "fixtures/disks/ntfs.bin.gz"
+    disk = bytearray(gzip.decompress(fixture.read_bytes()))
+    # Both pinned files have a single allocated run. Random.bin has the NTFS
+    # compression flag with full, verbatim compression units in that run.
+    attr = 597 * 4096 + record * 1024 + attr_offset
+    assert struct.unpack_from("<I", disk, attr)[0] == 0x80 and disk[attr + 8] == 1
+    assert struct.unpack_from("<QQ", disk, attr + 48) == (size, size)
+    struct.pack_into("<Q", disk, attr + 56, valid)
+    contents = disk[cluster * 4096 : cluster * 4096 + size]
+    assert any(contents[valid:])
+    expected = bytes(contents[:valid]) + bytes(size - valid)
+    image = tmp_path / "reservation.ntfs"
+    image.write_bytes(disk)
+    job = DiskCollection(
+        image, tmp_path / "case", ToolPack(tmp_path / "tools"), source_kind="image"
+    )
+    with open_image(image) as view:
+        node = image_entry(view, 1, "/" + name)
+        with node.open("rb") as stream:
+            start = max(0, valid - 5)
+            stream.seek(start)
+            assert stream.read(17) == expected[start : start + 17]
+            stream.seek(-5, 2)
+            assert stream.read(15) == bytes(5) and stream.read(1) == b""
+        copied = job.copy_artifact(node, "partition-1", "capture.bin", original=name)
+    assert copied.read_bytes() == expected
+    assert job.disk["artifacts"][0]["sha256"] == hashlib.sha256(expected).hexdigest()
 
 
 def fat_image(path):

@@ -17,7 +17,7 @@ import time
 import uuid
 import zipfile
 from collections import Counter, deque
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -485,11 +485,12 @@ class ToolPack:
         if name == "AmcacheParser":
             # Old-format hives omit the associated program/file records by default.
             args += ["-i"]
-        if name in ("SQLECmd", "WxTCmd", "AmcacheParser"):
+        if name in ("SQLECmd", "WxTCmd", "AmcacheParser", "SrumECmd"):
             # The default is a shared Temp folder beside the installed DLL. That
             # location may be read-only, and parallel readers can remove each
             # other's copies. Every invocation already has its own writable output.
-            args += ["--temp", str(Path(output) / "sqlite-temp")]
+            temp_name = "srum-temp" if name == "SrumECmd" else "sqlite-temp"
+            args += ["--temp", str(Path(output) / temp_name)]
         if name in ("AmcacheParser", "AppCompatCacheParser", "PECmd", "LECmd", "JLECmd", "RBCmd"):
             # These readers default to second-resolution output even when the
             # source contains FILETIMEs with seven fractional decimal places.
@@ -503,6 +504,14 @@ class ToolPack:
 
 
 BLOCKED_SIGNATURES = ("0x800711C7", "FileLoadException")
+
+
+def _srum_scratch_fits(folder):
+    # ESE still requires a classic Windows path (260 UTF-16 code units
+    # including NUL). The pinned reader creates this private repair subtree.
+    inner = Path(folder) / ("SrumData-" + "0" * 32) / "nologs" / "SRUDB.INTEG.RAW"
+    return len(str(inner).encode("utf-16-le")) < 2 * 260
+
 
 # Read once so the two branches can be exercised from either platform's tests.
 WINDOWS = os.name == "nt"
@@ -2298,10 +2307,19 @@ class Collection:
                 if tool == "AmcacheParser"
                 else nullcontext(source)
             )
-            with scope as parser_source:
+            with scope as parser_source, ExitStack() as temporary:
                 if tool == "AmcacheParser":
                     run["input_scope"] = "isolated-source-and-companions"
                 command = self.pack.arguments(tool, parser_source, output)
+                if tool == "SrumECmd" and WINDOWS:
+                    slot = command.index("--temp") + 1
+                    if not _srum_scratch_fits(command[slot]):
+                        owner = (
+                            self.output if _srum_scratch_fits(self.output / "s-xxxxxxxx") else None
+                        )
+                        command[slot] = temporary.enter_context(
+                            tempfile.TemporaryDirectory(prefix="s-", dir=owner)
+                        )
                 run["command"] = command
                 execute(command, str(Path(self.pack.root) / tool), output / "parser.log")
         except OperationCancelled:
@@ -2687,8 +2705,11 @@ class Collection:
                                         r"\b[1-9][\d,]* problem\(s\) with pages or records were found and skipped)",
                                         line,
                                     )
-                                    and len(warnings) < 100
-                                ):
+                                    or (
+                                        tool == "SrumECmd"
+                                        and "was repaired with esentutl /p" in line.casefold()
+                                    )
+                                ) and len(warnings) < 100:
                                     warnings.append(line.strip())
                         if warnings:
                             run["warnings"] = [*run.get("warnings", []), *warnings]

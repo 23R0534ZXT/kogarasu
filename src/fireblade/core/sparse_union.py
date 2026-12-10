@@ -7,9 +7,7 @@ through Case.column(), and portable analyses remain self-contained DuckDB files.
 
 import hashlib
 import json
-import tempfile
 import uuid
-from pathlib import Path
 
 FORMAT = "sparse-union-v1"
 PREFIX = 4
@@ -98,22 +96,20 @@ def _time_sql(case, view):
 
 
 def build_sparse_grid(collection, title, sources, folder, mode):
-    """Build a verified, cancellable union through compact Parquet bridges."""
+    """Build a verified, cancellable union from bounded source ranges."""
     from fireblade.core.collection import atomic_json, check_cancel
     from fireblade.core.collection_organization import (
-        _bridge_ranges,
         _close_case,
         _configure_staged_writer,
+        _copy_ranges,
         _manifest_path,
         _prepared_sources,
         _register_case,
         _remove_staged_grid,
         _small_source_rows,
         _SmallUnionBatch,
-        _verify_range,
         column_keys,
     )
-    from fireblade.core.csv_chunks import native_scan_path
     from fireblade.core.engine import Case
     from fireblade.core.models import View
 
@@ -168,7 +164,7 @@ def build_sparse_grid(collection, title, sources, folder, mode):
         )
         time_sql = _time_sql(source, view)
         query = f"SELECT __row_id, {time_sql} AS clock, {mapping} AS fields FROM events"
-        return query, len(projection), (time_sql, mapping)
+        return query, len(projection), ("clock", "fields")
 
     try:
         _configure_staged_writer(case)
@@ -204,8 +200,7 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             source = Case(document["path"], settings=collection.settings, read_only=True)
             _register_case(collection, source)
             try:
-                query, field_count, variables = setup(source, document)
-                time_sql, mapping = variables
+                query, field_count, fields = setup(source, document)
                 rows = _small_source_rows(source, query, field_count)
                 if rows is not None:
                     count = len(rows)
@@ -215,47 +210,9 @@ def build_sparse_grid(collection, title, sources, folder, mode):
                     collection.progress(f"Copying records: {total + count}/{expected} rows")
                 else:
                     small.flush()
-                    spill = Path(str(source.path) + ".tmp")
-                    spill.mkdir(exist_ok=True)
                     count = 0
-                    for first, last in _bridge_ranges(source):
-                        check_cancel()
-                        where = (
-                            ""
-                            if first == 1 and last == source.info["rows"]
-                            else f" WHERE __row_id BETWEEN {first} AND {last}"
-                        )
-                        _verify_range(source, first, last, where)
-                        query = (
-                            f"SELECT (__row_id+{total})::BIGINT, ?::VARCHAR AS c0, "
-                            f"?::VARCHAR AS c1, ?::VARCHAR AS c2, {time_sql} AS c3, {mapping} AS fields "
-                            f"FROM events{where}"
-                        )
-                        with tempfile.TemporaryDirectory(prefix=".union-", dir=spill) as temporary:
-                            bridge = Path(temporary) / "records.parquet"
-                            location = str(bridge).replace("'", "''")
-                            with collection._case_lock:
-                                collection._active_case = source
-                            with source.operation():
-                                batch_count = source.db.execute(
-                                    f"COPY ({query}) TO '{location}' (FORMAT PARQUET, COMPRESSION SNAPPY)",
-                                    list(origin),
-                                ).fetchone()[0]
-                            if batch_count != last - first + 1:
-                                raise ValueError("A source analysis has missing records")
-                            check_cancel()
-                            with collection._case_lock:
-                                collection._active_case = case
-                            with case.operation(), native_scan_path(bridge) as scan_path:
-                                written = case.db.execute(
-                                    "INSERT INTO events SELECT * FROM read_parquet(?, hive_partitioning=false)",
-                                    [scan_path],
-                                ).fetchone()[0]
-                                if written != batch_count:
-                                    raise ValueError(
-                                        "The compact grid did not retain every source record"
-                                    )
-                        count += batch_count
+                    for written in _copy_ranges(source, case, query, fields, origin, total):
+                        count += written
                         if state is not None:
                             state.organizing((total + count) / max(1, expected))
                         collection.progress(f"Copying records: {total + count}/{expected} rows")

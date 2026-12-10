@@ -2,6 +2,7 @@
 
 import errno
 import shutil
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -61,6 +62,24 @@ def test_a_roomy_disk_is_not_in_the_way(lib):
     library, identifier, tmp_path = lib
     info = library.check_room(identifier, _evidence(tmp_path / "evidence"))
     assert info["status"] == "ok" and info["files"] == 3
+
+
+def test_folder_preflight_uses_directory_metadata_once(lib, monkeypatch):
+    library, identifier, tmp_path = lib
+    folder = _evidence(tmp_path / "evidence", files=40)
+    expected_size = sum(path.stat().st_size for path in folder.iterdir())
+    repeated = []
+    original = Path.stat
+
+    def observe(path, *args, **kwargs):
+        if path.parent == folder:
+            repeated.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", observe)
+    info = library.check_room(identifier, folder)
+    assert (info["files"], info["size"]) == (40, expected_size)
+    assert not repeated
 
 
 def test_what_was_written_before_the_disk_filled_is_kept_and_said(lib, monkeypatch):

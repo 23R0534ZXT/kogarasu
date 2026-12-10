@@ -1,11 +1,14 @@
 """A folder sent from the browser keeps its tree; a path that tries to leave is refused."""
 
 import io
+from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
-from fireblade.web.server import _store_upload
+from fireblade.web.server import _store_upload, create_app
 
 
 class _Sent:
@@ -47,3 +50,33 @@ def test_a_plain_upload_preserves_its_basename_at_a_distinct_path(tmp_path):
     assert target.name == "a.csv" and target.parent != case / "evidence"
     assert target.read_bytes() == b"new"
     assert (case / "evidence" / "a.csv").read_bytes() == b"old"
+
+
+def test_streamed_folder_member_is_atomic_and_retries_in_the_same_batch(tmp_path):
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        case_id = client.post("/api/cases", json={"name": "stream"}).json()["id"]
+        endpoint = f"/api/cases/{case_id}/upload-folder-stream"
+        relative = "collecté/C/Windows/System.evtx"
+        data = b"ABCD" * (512 * 1024)
+        params = {"batch": "upload-" + "0" * 32, "size": len(data)}
+        headers = {
+            "X-Kogarasu-Relative": quote(relative),
+            "Content-Type": "application/octet-stream",
+        }
+
+        def send(body):
+            return client.post(endpoint, params=params, headers=headers, content=body)
+
+        assert send(data[:-1]).status_code == 400
+        assert not list(tmp_path.rglob("*.partial"))
+        assert not list(tmp_path.rglob("System.evtx"))
+        published = send(data).raise_for_status().json()
+        target = Path(published["path"])
+        assert target == Path(published["root"]) / "C" / "Windows" / "System.evtx"
+        assert Path(published["root"]).name == "collecté"
+        assert send(data).raise_for_status().json() == published
+        assert send(data[::-1]).status_code == 409
+        assert target.read_bytes() == data
+        headers["X-Kogarasu-Relative"] = quote("../escape")
+        assert send(data).status_code == 400
+        assert not list(tmp_path.rglob("*.partial"))

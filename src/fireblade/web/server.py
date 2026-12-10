@@ -13,13 +13,16 @@ import tempfile
 import threading
 from contextlib import suppress
 from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote
 
+from anyio import from_thread
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.responses import JSONResponse as BaseJSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.requests import ClientDisconnect
 
 from fireblade.web import (
     checklist_evidence,
@@ -173,6 +176,13 @@ def _publish_upload(incoming: Path, target: Path) -> None:
 
 
 def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
+    def write(stream):
+        shutil.copyfileobj(file.file, stream, length=1024 * 1024)
+
+    return _stage_upload(folder, file.filename, relative, getattr(file, "size", None), write)
+
+
+def _stage_upload(folder, filename, relative, expected, write) -> Path:
     """Publish complete evidence, preserving its original name and relative path.
 
     A retry of the same folder member is idempotent when the bytes match.
@@ -195,7 +205,7 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
         if not original.parent.resolve().is_relative_to(evidence.resolve()):
             raise HTTPException(status_code=400, detail="Invalid evidence directory.")
     else:
-        name = PureWindowsPath(file.filename or "evidence").name
+        name = PureWindowsPath(filename or "evidence").name
         if not name or name in (".", ".."):
             raise HTTPException(status_code=400, detail="Invalid file name.")
         original = evidence / name
@@ -211,8 +221,7 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
             dir=staging, prefix="upload-", suffix=".partial", delete=False
         ) as stream:
             incoming = Path(stream.name)
-            shutil.copyfileobj(file.file, stream, length=1024 * 1024)
-        expected = getattr(file, "size", None)
+            write(stream)
         if type(expected) is int and incoming.stat().st_size != expected:
             raise OSError(
                 "Incomplete upload: the received file length does not match the transfer."
@@ -568,26 +577,16 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/cases/{identifier}/upload-folder")
-    def upload_folder(
-        identifier: str,
-        file: UploadFile = File(...),
-        relative: str = Form(...),
-        batch: str = Form(""),
-    ):
-        """One file of a folder the browser sent, at its own path under evidence/.
-
-        The browser can hand over a whole directory (`webkitdirectory`): each file arrives
-        with its relative path, the tree is rebuilt in the case, and the folder is then
-        previewed and imported exactly as the desktop imports a collection.
-        """
+    def store_folder_member(identifier, relative, batch, store):
         parts = Path(relative.replace("\\", "/")).parts
-        if not parts or ".." in parts or parts[0] == "/":
+        if not parts or ".." in parts or PureWindowsPath(relative).anchor:
             raise HTTPException(status_code=400, detail="Invalid relative path.")
         try:
             with library.case_activity(identifier):
                 folder = library.library.folder(identifier)
                 evidence = folder / "evidence"
+                if evidence.is_symlink():
+                    raise HTTPException(status_code=400, detail="Invalid evidence directory.")
                 if batch == "new":
                     evidence.mkdir(parents=True, exist_ok=True)
                     batch = Path(tempfile.mkdtemp(prefix="upload-", dir=evidence)).name
@@ -603,11 +602,63 @@ def create_app(
                     if not directory.is_dir() or directory.is_symlink():
                         raise HTTPException(status_code=400, detail="Unknown folder upload.")
                 path = Path(batch, *parts)
-                target = _store_upload(folder, file, relative=str(path))
+                target = store(folder, str(path))
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         root = evidence / batch / parts[0]
         return {"path": str(target), "root": str(root), "batch": batch}
+
+    @app.post("/api/cases/{identifier}/upload-folder")
+    def upload_folder(
+        identifier: str,
+        file: UploadFile = File(...),
+        relative: str = Form(...),
+        batch: str = Form(""),
+    ):
+        return store_folder_member(
+            identifier,
+            relative,
+            batch,
+            lambda folder, path: _store_upload(folder, file, relative=path),
+        )
+
+    @app.post("/api/cases/{identifier}/upload-folder-stream")
+    def upload_folder_stream(
+        identifier: str, request: Request, batch: str, size: int = Query(ge=0)
+    ):
+        """Stream a large member directly to case staging, without a multipart spool."""
+        try:
+            relative = unquote(request.headers.get("x-kogarasu-relative", ""), errors="strict")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(status_code=400, detail="Invalid relative path.") from exc
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise HTTPException(status_code=415, detail="Expected a binary folder member.")
+        if not re.fullmatch(r"upload-[0-9a-f]{32}", batch):
+            raise HTTPException(status_code=400, detail="Invalid folder upload batch.")
+
+        def write(stream):
+            received = 0
+            chunks = request.stream()
+            while True:
+                # The sync route owns its case activity and performs blocking disk
+                # I/O on one worker. Pull the next chunk only after writing the last.
+                chunk = from_thread.run(anext, chunks, None)
+                if chunk is None:
+                    break
+                received += len(chunk)
+                if received > size:
+                    raise ValueError("Folder member exceeds its declared size.")
+                stream.write(chunk)
+
+        try:
+            return store_folder_member(
+                identifier,
+                relative,
+                batch,
+                lambda folder, path: _stage_upload(folder, None, path, size, write),
+            )
+        except ClientDisconnect as exc:
+            raise HTTPException(status_code=400, detail="Folder upload interrupted.") from exc
 
     @app.post("/api/cases/{identifier}/upload")
     def upload(

@@ -1469,9 +1469,19 @@ async function importFolder(files, retry = null) {
     note.textContent = `Sending ${transfer.sent.size}/${files.length} · ${storageSize(completedBytes)} / ${storageSize(size)} completed — ${file.webkitRelativePath || file.name}`;
   };
   const send = async (file) => {
-    const body = memberUploadBody(file, transfer.batch);
-    const response = await fetch(url(`/api/cases/${identifier}/upload-folder`), {
-      method: "POST", body, signal: controller.signal,
+    const relative = encodeURIComponent(file.webkitRelativePath || file.name);
+    // Keep unusually long paths in the multipart body, clear of HTTP header limits.
+    const stream = file.size > 1024 * 1024 && relative.length <= 4096;
+    const endpoint = stream
+      ? `/api/cases/${identifier}/upload-folder-stream?batch=${transfer.batch}&size=${file.size}`
+      : `/api/cases/${identifier}/upload-folder`;
+    const response = await fetch(url(endpoint), {
+      method: "POST", signal: controller.signal,
+      body: stream ? file : memberUploadBody(file, transfer.batch),
+      headers: stream ? {
+        "Content-Type": "application/octet-stream",
+        "X-Kogarasu-Relative": relative,
+      } : undefined,
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.detail || response.statusText);
@@ -1901,7 +1911,7 @@ async function confirmImport() {
   if (!caseId || !previewState.items.length || previewState.reading || previewState.capacity?.loading) return;
   const revision = caseOpenRevision;
   const parsingThreads = previewState.capacity?.available ? $("import-threads").valueAsNumber : null;
-  const layout = $("import-layout").value;
+  const layout = $("import-layout").value || "files";
   const options = csvOptions();
   let imported = 0;
   let kept = 0;
@@ -2458,8 +2468,12 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     resetAnalysisQuery();
     if (analysis?.session_view) applyViewFields(analysis.session_view);
     const layout = $("import-layout");
-    if ([...layout.options].some((option) => option.value === detail.layout)) {
+    if (detail.layout && [...layout.options].some((option) => option.value === detail.layout)) {
       layout.value = detail.layout;
+    } else if (detail.layout === "mixed" || (!detail.layout && detail.analyses.some(item => item.collection?.layout))) {
+      layout.value = "";
+    } else if (!layout.value) {
+      layout.value = "files";
     }
     $("casecombo-label").textContent = detail.name || "Case";
     $("resume-investigation").hidden = false;
@@ -2537,7 +2551,7 @@ function closeCase({ discardConfirmed = false } = {}) {
 /* ---------- column layout ---------- */
 
 const pendingLayouts = new Map();
-let layoutWrite = Promise.resolve();
+const layoutWrites = new Map();
 
 function allHiddenColumns() {
   return new Set([...state.hidden, ...state.hiddenEmpty]);
@@ -2625,22 +2639,32 @@ async function loadLayout(signal, fetched) {
   }
 }
 
-function flushLayouts() {
+async function flushLayouts(caseId = null) {
+  const pending = [];
   for (const [key, entry] of pendingLayouts) {
+    if (caseId !== null && caseId !== entry.caseId) continue;
+    pending.push(entry);
     if (!entry.timer) continue;
     clearTimeout(entry.timer);
     queueLayoutWrite(key, entry);
   }
-  return layoutWrite;
+  if (caseId === null) await Promise.all(layoutWrites.values());
+  else await layoutWrites.get(caseId);
+  return pending.every(entry => !entry.error);
 }
 
 function queueLayoutWrite(key, entry) {
   entry.timer = null;
-  layoutWrite = layoutWrite.then(async () => {
+  const previous = layoutWrites.get(entry.caseId) || Promise.resolve();
+  const write = previous.then(async () => {
     try { await apiPost(entry.path, entry.display); }
-    catch (error) { say(error.message, true); }
-    finally { if (pendingLayouts.get(key) === entry) pendingLayouts.delete(key); }
+    catch (error) { entry.error = error; say(error.message, true); }
+    finally {
+      if (pendingLayouts.get(key) === entry) pendingLayouts.delete(key);
+      if (layoutWrites.get(entry.caseId) === write) layoutWrites.delete(entry.caseId);
+    }
   });
+  layoutWrites.set(entry.caseId, write);
 }
 
 function saveLayoutSoon() {
@@ -2650,7 +2674,7 @@ function saveLayoutSoon() {
   state.layoutConfigured = true;
   const display = { ...currentDisplay(), configured: true, recorded_path: currentAnalysis()?.recorded_path };
   clearTimeout(pendingLayouts.get(key)?.timer);
-  const entry = { path, display };
+  const entry = { path, display, caseId: state.openCase.id };
   pendingLayouts.set(key, entry);
   entry.timer = setTimeout(() => queueLayoutWrite(key, entry), 300);
 }
@@ -8854,6 +8878,9 @@ async function changeFamilyLayout(index) {
   pendingLayoutChanges.add(caseId);
   syncLayoutAvailability();
   try {
+    if (!await flushLayouts(caseId) || !current()) return;
+    rowsRequest?.abort();
+    gridRulesRequest?.abort();
     const result = await runTask("family-layout", { family, split },
       split ? `Splitting ${item.family}` : `Reassembling ${item.family}`, caseId);
     if (!result || !current()) return;
@@ -11617,6 +11644,12 @@ function wire() {
     syncLayoutAvailability();
     say("Laying the analyses out again…");
     try {
+      if (!await flushLayouts(id) || !current()) {
+        if (current()) select.value = layout === "mixed" ? "" : (layout || "");
+        return;
+      }
+      rowsRequest?.abort();
+      gridRulesRequest?.abort();
       const done = await runTask("reorganize", { mode }, "Changing analysis layout", id);
       if (!done) {
         if (current()) {

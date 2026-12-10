@@ -10,8 +10,11 @@ import json
 import threading
 from bisect import bisect_right
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 
 from fireblade.core.analysis_storage import connect_analysis
@@ -184,6 +187,30 @@ def _layout(collection, document, raw):
     return references, keys
 
 
+def _annotation_tables(documents, settings):
+    workers = (
+        min(4, settings.effective_threads, max(1, settings.memory_mb // 128)) if settings else 1
+    )
+    if workers == 1 or len(documents) < 8:
+        for document in documents:
+            if job_cancelled():
+                raise OperationCancelled()
+            yield document, _read_annotations(document["path"], settings)
+        return
+
+    # On a cold restart each independent database needs its own validated
+    # read-only handle. Limit both the handles and the outstanding note lists.
+    bounded = replace(settings, threads=1, memory_mb=min(256, settings.memory_mb // workers))
+    remaining = iter(documents)
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="layout-notes") as pool:
+        while batch := list(islice(remaining, workers)):
+            if job_cancelled():
+                raise OperationCancelled()
+            futures = [pool.submit(_read_annotations, doc["path"], bounded) for doc in batch]
+            for document, future in zip(batch, futures, strict=True):
+                yield document, future.result()
+
+
 def capture(collection, documents=None, progress=None):
     """Read only the annotation tables, not the grid's event data or derived plug-ins."""
     saved = {}
@@ -194,12 +221,13 @@ def capture(collection, documents=None, progress=None):
         for item in collection.report.get("raw_documents") or collection.report["documents"]
     }
     documents = collection.report["documents"] if documents is None else documents
-    for index, document in enumerate(documents):
+    for index, (document, (notes, derived)) in enumerate(
+        _annotation_tables(documents, collection.settings)
+    ):
         if job_cancelled():
             raise OperationCancelled()
         if progress:
             progress(index, len(documents))
-        notes, derived = _read_annotations(document["path"], collection.settings)
         if not notes and not saved:
             continue
         references, keys = _layout(collection, document, raw)

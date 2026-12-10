@@ -23,6 +23,7 @@ import re
 import shutil
 import sqlite3
 import struct
+import sys
 import tempfile
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -32,8 +33,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fireblade.core import textreader
+from fireblade.core.csv_chunks import file_identity
 from fireblade.core.encodings import filesystem_display
-from fireblade.core.errors import OperationCancelled
+from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.timestamps import canonical_time, stat_time
 
 TEXT_BYTES = (
@@ -529,6 +531,90 @@ def _json_text(source, compressed, encoding=None):
     return _text(raw, encoding)
 
 
+def _json_record(value):
+    return dict(_flatten(value)) if isinstance(value, (dict, list)) else {"Value": _cell(value)}
+
+
+def _jsonl_records(stream, decoder):
+    encoding = codecs.lookup(stream.encoding).name
+    # TextIO strips the file BOM. Count the bytes of this physical record,
+    # without adding a fresh BOM when checking an unusually long line.
+    encoding = {"utf-8-sig": "utf-8", "utf-16": "utf-16-le", "utf-32": "utf-32-le"}.get(
+        encoding, encoding
+    )
+    line_number = 0
+    while True:
+        if job_cancelled():
+            raise OperationCancelled()
+        line = stream.readline(JSON_BYTES + 1)
+        if not line:
+            break
+        if len(line) > JSON_BYTES or (
+            len(line) > JSON_BYTES // 4 and len(line.encode(encoding)) > JSON_BYTES
+        ):
+            raise ValueError(f"JSON Lines record {line_number + 1} exceeds the reader limit.")
+        if line_number == 0:
+            line = line.removeprefix("\ufeff")
+        line_number += 1
+        if line.strip():
+            yield _json_record(decoder.decode(line))
+
+
+def _write_jsonl(source, target, encoding, warnings):
+    """Scan once for ordered columns, then stream rows from the same open file."""
+    observed = source.stat()
+    identity = file_identity(observed)
+
+    def rows(stream, decoder, columns):
+        for record in _jsonl_records(stream, decoder):
+            if not record.keys() <= columns.keys():
+                raise ValueError("JSON Lines source changed while reading.")
+            yield [record.get(key, "") for key in columns]
+        if file_identity(source.stat()) != identity:
+            raise ValueError("JSON Lines source changed while reading.")
+
+    with source.open("rb") as incoming:
+        head = incoming.read(4096)
+    declared = (
+        encoding
+        if encoding and encoding != "auto"
+        else (textreader.bom_encoding(head) or textreader.unicode_without_bom(head))
+    )
+    codecs_to_try = (declared,) if declared else ("utf-8-sig", "cp1252")
+    for codec in codecs_to_try:
+        columns = {}
+        header_bytes = 0
+        decoder = _json_decoder(warnings)
+        with source.open(encoding=codec, newline="") as incoming:
+            try:
+                for record in _jsonl_records(incoming, decoder):
+                    for key in record:
+                        if key not in columns:
+                            columns[key] = None
+                            header_bytes += sys.getsizeof(key)
+                            if (
+                                observed.st_size > JSON_BYTES
+                                and header_bytes + sys.getsizeof(columns) > JSON_BYTES
+                            ):
+                                raise ValueError("JSON Lines column names exceed the reader limit.")
+            except UnicodeDecodeError:
+                if codec == codecs_to_try[-1]:
+                    raise
+                # The regular JSON reader uses a single encoding for the
+                # entire file, even if a legacy byte occurs near the end.
+                warnings.clear()
+                continue
+            except json.JSONDecodeError:
+                # A bounded, pretty-printed JSON document may have a .jsonl
+                # name. Only its first nonblank line can be incomplete.
+                if not columns and observed.st_size <= JSON_BYTES:
+                    return None
+                raise
+            incoming.seek(0)
+
+            return _write_rows(target, list(columns) or ["Value"], rows(incoming, decoder, columns))
+
+
 def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None, encoding=None):
     """Read one file as what it is. Returns {"outputs": [{"csv", "rows", "table"}], "warnings"}."""
     source, output = Path(source), Path(output)
@@ -565,6 +651,15 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
                 if count:
                     outputs.append(dict(csv=str(target), rows=count, table=table))
     elif kind in ("mozlz4", "json"):
+        target = output / "records.csv"
+        if kind == "json" and source.suffix.casefold() == ".jsonl":
+            count = _write_jsonl(source, target, encoding, warnings)
+            if count is not None:
+                return dict(
+                    outputs=[dict(csv=str(target), rows=count, table=name)],
+                    warnings=warnings,
+                    kind=kind,
+                )
         text = _json_text(source, kind == "mozlz4", encoding)
         decoder = _json_decoder(warnings)
         try:
@@ -585,14 +680,10 @@ def parse(source, output, progress=lambda _: None, kind=None, *, delimiter=None,
             and (source.suffix.casefold() != ".jsonl" or re.search(r"[\r\n]", text.strip()))
             else documents
         )
-        flat = [
-            dict(_flatten(record)) if isinstance(record, (dict, list)) else {"Value": _cell(record)}
-            for record in records
-        ]
+        flat = [_json_record(record) for record in records]
         header = []
         for record in flat:
             header += [key for key in record if key not in header]
-        target = output / "records.csv"
         count = _write_rows(
             target,
             header or ["Value"],

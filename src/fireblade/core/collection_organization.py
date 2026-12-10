@@ -3,7 +3,6 @@
 import hashlib
 import json
 import shutil
-import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -77,8 +76,8 @@ def column_keys(headers):
 MAX_COLUMNS = 3000
 MAX_SPLIT_GRIDS = 400
 MAX_INLINE_REFERENCE_BYTES = 8 * 1024**2
-MERGE_BATCH_ROWS = 1_000_000
-MERGE_BRIDGE_BYTES = 256 * 1024**2
+MERGE_BATCH_ROWS = 65_536
+MERGE_BATCH_BYTES = 16 * 1024**2
 
 
 def _union_width(sources):
@@ -234,28 +233,38 @@ def _sparse_preferred(sources, width):
         return True
     # Dense union storage is inefficient when hundreds of columns are present
     # only in a small minority of the records, even below the hard schema limit.
-    if width < 384:
+    if width < 128:
         return False
     rows = sum(int(doc["source"]["rows"]) for doc, _ in sources)
     cells = sum(len(doc["source"]["headers"]) * int(doc["source"]["rows"]) for doc, _ in sources)
-    return rows > 0 and cells * 3 < rows * width
+    dense_cells = rows * width
+    if width >= 384:
+        return cells * 3 < dense_cells
+    # A few hundred fields can still mean hundreds of millions of NULLs:
+    # e.g. a large Procmon export grouped with many small registry schemas.
+    return dense_cells >= 128_000_000 and cells * 8 < dense_cells
 
 
-def _bridge_ranges(source):
-    """Bound temporary copies even when one original analysis is several GB."""
+def _source_ranges(source):
+    """Keep each streamed range bounded when an original analysis is several GB."""
     count = int(source.info["rows"])
     if count == 0:
         return [(1, 0)]
-    size = max(1, source.path.stat().st_size)
-    bridge_bytes = min(MERGE_BRIDGE_BYTES, source.settings.memory_mb * 1024**2 // 4)
-    batch = min(MERGE_BATCH_ROWS, max(1024, bridge_bytes * count // size))
+    size = max(1, source.path.stat().st_size, int(source.info.get("size") or 0))
+    batch_bytes = min(MERGE_BATCH_BYTES, source.settings.memory_mb * 1024**2 // 4)
+    batch = min(MERGE_BATCH_ROWS, max(1, batch_bytes * count // size))
     if count <= batch:
         return [(1, count)]
-    # A range scan deliberately excludes corrupt IDs outside the expected
-    # interval. Check the whole cardinality once, then each range exactly.
+    # Range predicates exclude NULL or out-of-range IDs. Refuse an incomplete
+    # timeline even when the recorded total still matches the table's row count.
     with source.operation():
-        if source.db.execute("SELECT count(*) FROM events").fetchone()[0] != count:
+        actual, identified, lowest, highest = source.db.execute(
+            "SELECT count(*), count(__row_id), min(__row_id), max(__row_id) FROM events"
+        ).fetchone()
+        if actual != count:
             raise ValueError("A source analysis has missing or extra records.")
+        if identified != count or lowest < 1 or highest > count:
+            raise ValueError("A source analysis has inconsistent row identifiers.")
     return ((first, min(count, first + batch - 1)) for first in range(1, count + 1, batch))
 
 
@@ -272,6 +281,44 @@ def _verify_range(source, first, last, where):
         raise ValueError("A source analysis has inconsistent row identifiers.")
     if rows != last - first + 1:
         raise ValueError("A source analysis has missing records.")
+
+
+def _insert_stream(target_db, relation, projection="*", params=()):
+    """Consume a DuckDB relation on another connection without an external file."""
+    target_db.register("native_source_range", relation.__arrow_c_stream__())
+    try:
+        return target_db.execute(
+            f"INSERT INTO events SELECT {projection} FROM native_source_range", params
+        ).fetchone()[0]
+    finally:
+        target_db.unregister("native_source_range")
+
+
+def _copy_ranges(source, target, query, fields, origin, offset):
+    """Stream verified ranges between two independent DuckDB handles.
+
+    DuckDB exports and scans the Arrow C stream natively. Both handles keep
+    their own access policy; no temporary evidence file or Python row copies
+    are needed. Limit each stream even for a single very large source.
+    """
+    from fireblade.core.collection import check_cancel
+
+    projection = f"(__row_id + {offset})::BIGINT,?::VARCHAR,?::VARCHAR,?::VARCHAR," + ",".join(
+        fields
+    )
+    for first, last in _source_ranges(source):
+        check_cancel()
+        where = (
+            ""
+            if first == 1 and last == source.info["rows"]
+            else f" WHERE __row_id BETWEEN {first} AND {last}"
+        )
+        _verify_range(source, first, last, where)
+        with source.operation(), target.operation():
+            written = _insert_stream(target.db, source.db.sql(query + where), projection, origin)
+        if written != last - first + 1:
+            raise ValueError("The merged grid did not retain every source record.")
+        yield written
 
 
 def _register_case(collection, case):
@@ -435,15 +482,7 @@ class _SmallUnionBatch:
         for index, value in enumerate(origin, 1):
             self.vectors[index].extend([value] * len(rows))
         for index, vector in enumerate(zip(*(row[1:] for row in rows)), 4):
-            if sparse and index == 5:
-                # DuckDB's generic dict-to-struct conversion can introduce
-                # absent map keys. Explicit key/value arrays preserve sparse
-                # maps exactly, including empty maps and empty strings.
-                self.vectors[index].extend(
-                    {"key": list(value), "value": list(value.values())} for value in vector
-                )
-            else:
-                self.vectors[index].extend(vector)
+            self.vectors[index].extend(vector)
         self.rows += len(rows)
         self.cells += cells
         self.bytes += size
@@ -477,13 +516,18 @@ class _SmallUnionBatch:
             "INSERT INTO events SELECT "
             + ",".join(output)
             + " FROM (SELECT "
-            + ",".join(f"unnest(?::{kind}[]) AS {name}" for kind, name in zip(types, names))
+            + ",".join(f"unnest(?::JSON::{kind}[]) AS {name}" for kind, name in zip(types, names))
             + ")"
         )
         with self.collection._case_lock:
             self.collection._active_case = self.case
+        # A Python list parameter makes DuckDB probe optional Python types per
+        # cell. Bind one string per bounded vector and decode its known type in SQL.
+        encoded = [
+            json.dumps(vector, ensure_ascii=False, separators=(",", ":")) for vector in self.vectors
+        ]
         with self.case.operation():
-            written = self.case.db.execute(query, self.vectors).fetchone()[0]
+            written = self.case.db.execute(query, encoded).fetchone()[0]
         if written != self.rows:
             raise ValueError("The merged grid did not retain every source record.")
         self.schema = None
@@ -546,12 +590,11 @@ def _retry_storage_sync(builder, collection, title, sources, folder, mode):
 def _build_dense_grid(collection, title, sources, folder, mode):
     """Build a self-contained analysis in native batches, without expanding CSV rows.
 
-    The temporary bridge has only the source's own columns; missing fields are
+    The stream has only the source's own columns; missing fields are
     supplied by native SQL in the destination. The provenance manifest replaces
     the old generated CSV (another full copy of every source record).
     """
     from fireblade.core.collection import atomic_json, check_cancel
-    from fireblade.core.csv_chunks import native_scan_path
 
     headers, positions = _dense_schema(sources)
     target = collection.output / "analyses" / (uuid.uuid4().hex + ".timeline")
@@ -622,47 +665,9 @@ def _build_dense_grid(collection, title, sources, folder, mode):
                     collection.progress(f"Copying records: {total + copied}/{expected} rows")
                 else:
                     small.flush()
-                    spill = Path(str(source.path) + ".tmp")
-                    spill.mkdir(exist_ok=True)
                     copied = 0
-                    for first, last in _bridge_ranges(source):
-                        check_cancel()
-                        # For a single batch, validate all IDs, including out-of-range
-                        # ones. For large sources, use zone-map friendly range scans.
-                        where = (
-                            ""
-                            if first == 1 and last == source.info["rows"]
-                            else f" WHERE __row_id BETWEEN {first} AND {last}"
-                        )
-                        _verify_range(source, first, last, where)
-                        batch_query = query + where
-                        with tempfile.TemporaryDirectory(prefix=".union-", dir=spill) as temporary:
-                            bridge = Path(temporary) / "records.parquet"
-                            location = str(bridge).replace("'", "''")
-                            with collection._case_lock:
-                                collection._active_case = source
-                            with source.operation():
-                                batch_count = source.db.execute(
-                                    f"COPY ({batch_query}) TO '{location}' (FORMAT PARQUET, COMPRESSION SNAPPY)"
-                                ).fetchone()[0]
-                            if batch_count != last - first + 1:
-                                raise ValueError("A source analysis has missing records.")
-                            check_cancel()
-                            with collection._case_lock:
-                                collection._active_case = case
-                            with case.operation(), native_scan_path(bridge) as scan_path:
-                                written = case.db.execute(
-                                    f"INSERT INTO events SELECT (__row_id + {total})::BIGINT,"
-                                    + "?::VARCHAR,?::VARCHAR,?::VARCHAR,"
-                                    + ",".join(values)
-                                    + " FROM read_parquet(?, hive_partitioning=false)",
-                                    [*origin, scan_path],
-                                ).fetchone()[0]
-                            if written != batch_count:
-                                raise ValueError(
-                                    "The merged grid did not retain every source record."
-                                )
-                        copied += batch_count
+                    for written in _copy_ranges(source, case, query, values, origin, total):
+                        copied += written
                         if state is not None:
                             state.organizing((total + copied) / max(1, expected))
                         collection.progress(f"Copying records: {total + copied}/{expected} rows")
@@ -730,7 +735,7 @@ def _build_dense_grid(collection, title, sources, folder, mode):
                 _remove_staged_grid(target, manifest)
 
 
-def organize(collection):
+def organize(collection, *, keep_originals_on_memory_limit=True):
     mode = collection.report.get("organization", "files")
     if mode == "files" or not collection.report["documents"]:
         return
@@ -782,6 +787,8 @@ def organize(collection):
                     )
                 collection.progress("Grid ready")
             except duckdb.OutOfMemoryException as exc:
+                if not keep_originals_on_memory_limit:
+                    raise
                 failures.append(dict(artifact=title, reason=str(exc)))
                 documents.extend(document for document, _ in sources)
                 collection.progress("Keeping original grids (memory limit)")
