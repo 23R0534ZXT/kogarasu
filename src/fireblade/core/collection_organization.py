@@ -611,6 +611,15 @@ def _retry_storage_sync(builder, collection, title, sources, folder, mode):
 
 
 def _build_dense_grid(collection, title, sources, folder, mode):
+    from fireblade.core.family_projection import FamilyChanged
+
+    try:
+        return _materialize_dense_grid(collection, title, sources, folder, mode, use_families=True)
+    except FamilyChanged:
+        return _materialize_dense_grid(collection, title, sources, folder, mode, use_families=False)
+
+
+def _materialize_dense_grid(collection, title, sources, folder, mode, *, use_families):
     """Build a self-contained analysis in native batches, without expanding CSV rows.
 
     The stream has only the source's own columns; missing fields are
@@ -618,6 +627,13 @@ def _build_dense_grid(collection, title, sources, folder, mode):
     the old generated CSV (another full copy of every source record).
     """
     from fireblade.core.collection import atomic_json, check_cancel
+    from fireblade.core.family_projection import (
+        FamilyReader,
+        FamilyRun,
+        prepared_runs,
+        verified_families,
+        verified_reuse,
+    )
     from fireblade.core.small_grid_cache import remember_existing
 
     headers, positions = _dense_schema(sources)
@@ -631,15 +647,23 @@ def _build_dense_grid(collection, title, sources, folder, mode):
     completed = False
     state = getattr(collection, "progress_state", None)
     small = _SmallUnionBatch(collection, case)
+    reader = FamilyReader(collection, case, dense_width=len(headers))
+    base_clocks = True
 
     def field_projection(columns):
         mapped = {positions[key]: f"v{i}" for i, key in enumerate(column_keys(columns))}
         return [mapped.get(i, "NULL::VARCHAR") for i in range(len(headers) - 3)]
 
     def cached_projection(document, rows):
+        nonlocal base_clocks
+        if document["layout_rows"].get("base_clock") is not True:
+            base_clocks = False
         return [[row[0], *row[2:]] for row in rows], field_projection(document["source"]["headers"])
 
     def setup(source, document):
+        nonlocal base_clocks
+        if source.derived:
+            base_clocks = False
         if any(
             source.info.get(key) != value
             for key, value in document["source"].items()
@@ -658,10 +682,25 @@ def _build_dense_grid(collection, title, sources, folder, mode):
             + ",".join(f"c{i} VARCHAR" for i in range(len(headers)))
             + ")"
         )
-        for number, (document, origin, prepared) in enumerate(
-            _prepared_sources(collection, sources, setup, cached_projection), 1
+        families = (
+            verified_families(
+                collection, sources, {key: i + 3 for key, i in positions.items()}, dense_target=True
+            )
+            if mode == "combined" and use_families
+            else {}
+        )
+        number = 0
+        for item in prepared_runs(
+            collection, sources, setup, cached_projection, families, dense_target=True
         ):
             check_cancel()
+            if isinstance(item, FamilyRun):
+                small.flush()
+                total = reader.append(item, total, expected, references)
+                number += len(item.members)
+                continue
+            number += 1
+            document, origin, prepared = item
             collection.progress(
                 f"Copying records: {total}/{expected} rows — source {number}/{len(sources)}"
             )
@@ -718,6 +757,7 @@ def _build_dense_grid(collection, title, sources, folder, mode):
             finally:
                 _close_case(collection, source)
         small.flush()
+        reuse = verified_reuse(collection, families)
         check_cancel()
         actual = case.db.execute("SELECT count(*) FROM events").fetchone()[0]
         if actual != expected or actual != total:
@@ -748,16 +788,22 @@ def _build_dense_grid(collection, title, sources, folder, mode):
         case.db.execute("CHECKPOINT")
         case.db.execute("SET enable_external_access=false")
         completed = True
-        return dict(
+        document = dict(
             path=str(target),
             source=info,
             view=json.loads((View(groups=[0]) if mode == "combined" else View()).to_json()),
             header="",
-            verification=dict(status="ok", rows=actual, expected=total),
+            verification=dict(status="ok", rows=actual, expected=total, **reuse),
         )
+        if mode == "artifacts" and len(sources) > 1:
+            document["family_base_clock"] = base_clocks
+        return document
     finally:
         try:
-            _close_case(collection, case)
+            try:
+                reader.close()
+            finally:
+                _close_case(collection, case)
         except BaseException:
             completed = False
             raise
@@ -796,7 +842,7 @@ def organize(collection, *, keep_originals_on_memory_limit=True):
             prefer_sparse = _sparse_preferred(sources, width)
             family_inputs = (
                 input_signature(collection, sources)
-                if prefer_sparse and mode == "artifacts"
+                if mode == "artifacts" and (prefer_sparse or len(sources) > 1)
                 else None
             )
             try:
@@ -816,7 +862,7 @@ def organize(collection, *, keep_originals_on_memory_limit=True):
                         document = _retry_storage_sync(
                             build_sparse_grid, collection, title, sources, folder, mode
                         )
-                if family_inputs and document["source"].get("storage_format"):
+                if family_inputs:
                     remember_family(collection, document, sources, family_inputs)
                 documents.append(document)
                 if document["source"].get("storage_format"):

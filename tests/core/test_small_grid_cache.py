@@ -113,3 +113,31 @@ def test_optional_row_pack_budget_keeps_originals_usable(tmp_path, monkeypatch):
     assert not list(col.output.glob(".layout-rows-*.bin"))
     with closing(Case(doc["path"], read_only=True)) as original:
         assert [row[1] for row in original.page(View())] == ["alpha", "beta"]
+
+
+def test_medium_reader_output_is_bounded_by_its_own_table(tmp_path):
+    from fireblade.core import small_grid_cache
+
+    evidence = tmp_path / "source.bin"
+    evidence.write_bytes(bytes(512 * 1024))
+    parsed = tmp_path / "output.csv"
+    parsed.write_text(
+        "ID,Value\n" + "\n".join(f"{i:04d},test" for i in range(900)), encoding="utf-8"
+    )
+    collection = Collection(evidence, tmp_path / "case", SimpleNamespace(root=tmp_path))
+    doc = collection._import_once(
+        parsed,
+        "reader",
+        View(),
+        False,
+        collection.settings,
+        evidence={
+            "path": str(evidence),
+            "size": evidence.stat().st_size,
+            "artifact": evidence.name,
+            "parser": "reader",
+        },
+    )
+    assert doc["source"]["size"] == 512 * 1024
+    rows = small_grid_cache.read_rows(collection, doc)
+    assert len(rows) == 900 and rows[0][2] == "0000" and rows[-1][2] == "0899"

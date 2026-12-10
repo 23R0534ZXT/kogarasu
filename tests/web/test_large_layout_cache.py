@@ -78,13 +78,15 @@ def _paths(library, identifier):
     return {entry["recorded_path"] for entry in library.case(identifier)["analyses"]}
 
 
-def test_initial_compact_families_feed_the_first_global_after_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("compact", [False, True])
+def test_initial_families_feed_the_first_global_after_restart(tmp_path, monkeypatch, compact):
     root = tmp_path / "cases"
     evidence = tmp_path / "evidence"
     evidence.mkdir()
-    (evidence / "events.csv").write_text("TimeCreated,Value\n2026-01-01,a\n2026-01-02,b\n")
-    (evidence / "other.csv").write_text("Other,Value\n003,c\n")
-    monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
+    (evidence / "evtx-a.csv").write_text("TimeCreated,Value\n2026-01-01,a\n2026-01-02,b\n")
+    (evidence / "evtx-b.csv").write_text("Other,Value\n003,c\n")
+    if compact:
+        monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
     identifier = InvestigationLibrary(root).create("Restarted families", "", "windows")["id"]
     library = Library(root)
     try:

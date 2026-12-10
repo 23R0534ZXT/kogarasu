@@ -127,3 +127,76 @@ def test_family_notes_and_cells_survive_while_other_families_are_reused(mixed):
             (4, -1, "record in the second A source"),
             (4, grid.headers.index("Third"), "original field"),
         ]
+
+
+@pytest.mark.parametrize("compact_global", [False, True])
+def test_dense_families_are_reused_with_the_same_rows_clocks_and_origins(
+    mixed, monkeypatch, compact_global
+):
+    collection, original, _ = mixed
+    collection.report.update(organization="artifacts", documents=original)
+    monkeypatch.setattr(organization, "MAX_COLUMNS", 3000)
+    organization.organize(collection)
+    dense_families = collection.report["documents"]
+    assert all(not d["source"].get("storage_format") for d in dense_families)
+    if compact_global:
+        monkeypatch.setattr(organization, "MAX_COLUMNS", 1)
+    baseline = global_grid(collection, original, [])
+    assert global_grid(collection, original, dense_families) == baseline
+    (merged,) = collection.report["documents"]
+    assert merged["verification"]["projected_from_families"] == {
+        "families": 2,
+        "sources": 5,
+        "rows": 6,
+    }
+    with closing(Case(original[0]["path"])) as changed:
+        changed.db.execute("UPDATE events SET c0='changed after family publication'")
+    updated = global_grid(collection, original, [])
+    assert global_grid(collection, original, dense_families) == updated
+    (rebuilt,) = collection.report["documents"]
+    assert rebuilt["verification"]["projected_from_families"] == {
+        "families": 1,
+        "sources": 2,
+        "rows": 3,
+    }
+
+
+@pytest.mark.parametrize("clock_type", ["derived", "old-pack"])
+def test_unproven_clocks_use_the_original_when_merging_dense_families(
+    mixed, monkeypatch, clock_type
+):
+    from fireblade.core import small_grid_cache
+
+    collection, original, _ = mixed
+    doc = original[2]
+    if clock_type == "derived":
+        with closing(Case(doc["path"])) as case:
+            case.add_derived_columns(
+                [{"name": "Custom clock", "operation": "expression", "expression": "[Value]"}]
+            )
+            doc["view"]["timestamp_columns"] = [len(case.info["headers"])]
+    else:
+        # Older blocks remain readable, but they do not prove which clock
+        # fields a dense family would need in a future global projection.
+        block = doc["layout_rows"]
+        block.pop("base_clock")
+        with (collection.output / block["pack"]).open("rb") as stream:
+            stream.seek(block["offset"])
+            block["sha256"] = small_grid_cache._digest(doc, stream.read(block["size"]))
+        assert small_grid_cache.read_rows(collection, doc)
+    collection.report.update(organization="artifacts", documents=original)
+    monkeypatch.setattr(organization, "MAX_COLUMNS", 3000)
+    organization.organize(collection)
+    families = collection.report["documents"]
+    assert [d["family_base_clock"] for d in families] == [False, True]
+    monkeypatch.setattr(organization, "MAX_COLUMNS", 1)
+    expected = global_grid(collection, original, [])
+    assert global_grid(collection, original, families) == expected
+    (merged,) = collection.report["documents"]
+    assert merged["verification"]["projected_from_families"] == {
+        "families": 1,
+        "sources": 2,
+        "rows": 3,
+    }
+    if clock_type == "derived":
+        assert expected[0][3][4] == "0001"

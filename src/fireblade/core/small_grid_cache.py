@@ -28,9 +28,12 @@ def _signature(collection, document):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def _digest(document, payload):
+def _digest(document, payload, base_clock=None):
+    description = [1, document["source"], document.get("view")]
+    if base_clock is not None:
+        description.append(base_clock)
     metadata = json.dumps(
-        [1, document["source"], document.get("view")],
+        description,
         sort_keys=True,
         ensure_ascii=True,
         separators=(",", ":"),
@@ -44,13 +47,25 @@ def _eligible(document):
     info = document["source"]
     count = int(info["rows"])
     width = len(info["headers"])
-    return (
+    if not (
         document.get("verification", {}).get("status") == "ok"
-        and 0 < count <= 512
+        and 0 < count <= 2048
         and 0 < width <= 128
         and count * width <= 16384
-        and info.get("size", BLOCK_LIMIT) <= 256 * 1024
-    )
+    ):
+        return False
+    if info.get("size", BLOCK_LIMIT) <= 256 * 1024:
+        return True
+    # Parser output can be a few KiB even when the collected evidence was
+    # several MiB. Its actual table and the cell/character budgets below
+    # bound the optional block independently of the size of the acquisition.
+    working = info.get("working_path")
+    if working and working != info.get("path"):
+        try:
+            return Path(working).stat().st_size <= 256 * 1024
+        except OSError:
+            pass
+    return False
 
 
 def capture_rows(case, document):
@@ -84,20 +99,25 @@ def capture_rows(case, document):
         if len(rows) != count:
             return None
         data = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
-        return zlib.compress(data, level=1) if len(data) <= BLOCK_LIMIT else None
+        # A dense family can reproduce the selected clock from its stored
+        # original fields only when the verified input had no derived fields.
+        return (
+            (zlib.compress(data, level=1), not case.derived) if len(data) <= BLOCK_LIMIT else None
+        )
     except (OSError, ValueError, TypeError, duckdb.Error):
         return None
 
 
-def store_rows(collection, document, payload, expected_signature=None):
+def store_rows(collection, document, block, expected_signature=None):
     """Append a complete block before publishing its pointer in the collection receipt."""
-    if payload is None:
+    if block is None:
         return
+    payload, base_clock = block
     try:
         signature = _signature(collection, document)
         if signature is None or expected_signature is not None and signature != expected_signature:
             return
-        checksum = _digest(document, payload)
+        checksum = _digest(document, payload, base_clock)
         with collection._case_lock:
             pack = getattr(collection, "_layout_row_pack", None)
             if pack is None:
@@ -128,6 +148,7 @@ def store_rows(collection, document, payload, expected_signature=None):
                 size=len(payload),
                 signature=signature,
                 sha256=checksum,
+                base_clock=base_clock,
             )
     except (OSError, ValueError, TypeError):
         # A full volume or lost optional cache must leave the canonical analysis usable.
@@ -170,7 +191,10 @@ def read_rows(collection, document):
         with path.open("rb") as handle:
             handle.seek(offset)
             payload = handle.read(size)
-        if len(payload) != size or _digest(document, payload) != block["sha256"]:
+        base_clock = block.get("base_clock")
+        if base_clock is not None and type(base_clock) is not bool:
+            return None
+        if len(payload) != size or _digest(document, payload, base_clock) != block["sha256"]:
             return None
         decoder = zlib.decompressobj()
         decoded = decoder.decompress(payload, BLOCK_LIMIT + 1)

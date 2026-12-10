@@ -173,12 +173,11 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
     )
     from fireblade.core.engine import Case
     from fireblade.core.family_projection import (
-        FamilyChanged,
         FamilyReader,
         FamilyRun,
         prepared_runs,
-        still_current,
         verified_families,
+        verified_reuse,
     )
     from fireblade.core.models import View
     from fireblade.core.small_grid_cache import remember_existing
@@ -275,29 +274,7 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
             check_cancel()
             if isinstance(item, FamilyRun):
                 small.flush()
-                collection.progress(
-                    f"Reusing compact artifact family: {len(item.members)} original grids"
-                )
-                copied = 0
-                for written in reader.copy(item, total):
-                    copied += written
-                    if state is not None:
-                        state.organizing((total + copied) / max(1, expected))
-                    collection.progress(f"Copying records: {total + copied}/{expected} rows")
-                start = total
-                for doc, _origin in item.members:
-                    count = doc["source"]["rows"]
-                    references.append(
-                        dict(
-                            path=doc["path"],
-                            source_sha256=doc["source"]["sha256"],
-                            first_row=total + 1,
-                            rows=count,
-                        )
-                    )
-                    total += count
-                if total != start + copied:
-                    raise FamilyChanged("A family range has missing source records")
+                total = reader.append(item, total, expected, references)
                 number += len(item.members)
                 continue
             document, origin, prepared = item
@@ -360,9 +337,7 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
             finally:
                 _close_case(collection, source)
         small.flush()
-        for family in set(families.values()):
-            if not still_current(collection, family):
-                raise FamilyChanged("A family or original analysis changed while it was copied")
+        reuse = verified_reuse(collection, families)
         check_cancel()
         actual = case.db.execute("SELECT count(*) FROM events").fetchone()[0]
         if actual != total or total != expected:
@@ -397,15 +372,8 @@ def _build_sparse_grid(collection, title, sources, folder, mode, *, use_families
                 View(groups=[0] if mode == "combined" else [], timestamp_columns=[3]).to_json()
             ),
             header="",
-            verification={"status": "ok", "rows": actual, "expected": total},
+            verification={"status": "ok", "rows": actual, "expected": total, **reuse},
         )
-        if families:
-            reused = set(families.values())
-            document["verification"]["projected_from_families"] = {
-                "families": len(reused),
-                "sources": len(families),
-                "rows": sum(family.document["source"]["rows"] for family in reused),
-            }
         completed = True
         return document
     finally:

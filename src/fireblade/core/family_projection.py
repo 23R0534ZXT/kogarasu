@@ -1,4 +1,4 @@
-"""Re-use verified compact artifact families in the first global projection."""
+"""Reuse verified artifact families in the first global projection."""
 
 import hashlib
 import itertools
@@ -7,6 +7,7 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 
@@ -54,10 +55,15 @@ def input_signature(collection, sources):
 
 def _family_signature(collection, document, inputs):
     digest = hashlib.sha256()
-    _update(
-        digest,
-        [1, inputs, document["source"], _stamp(document["path"], collection.output / "analyses")],
-    )
+    signature = [
+        1,
+        inputs,
+        document["source"],
+        _stamp(document["path"], collection.output / "analyses"),
+    ]
+    if "family_base_clock" in document:
+        signature.append(document["family_base_clock"])
+    _update(digest, signature)
     return digest.hexdigest()
 
 
@@ -81,6 +87,7 @@ class Family:
     starts: dict
     indices: list
     inputs: str
+    columns: dict
 
 
 @dataclass
@@ -100,7 +107,22 @@ def still_current(collection, family):
         return False
 
 
-def verified_families(collection, sources, positions):
+def verified_reuse(collection, families):
+    reused = set(families.values())
+    if not reused:
+        return {}
+    if not all(still_current(collection, family) for family in reused):
+        raise FamilyChanged("A family or original analysis changed while it was copied")
+    return {
+        "projected_from_families": {
+            "families": len(reused),
+            "sources": len(families),
+            "rows": sum(family.document["source"]["rows"] for family in reused),
+        }
+    }
+
+
+def verified_families(collection, sources, positions, *, dense_target=False):
     from fireblade.core.collection_organization import column_keys
     from fireblade.core.sessions import MAX_SESSION_BYTES
 
@@ -113,7 +135,10 @@ def verified_families(collection, sources, positions):
     by_path = {}
     for document in documents:
         info = document["source"]
-        if info.get("storage_format") != FORMAT or not document.get("family_projection"):
+        compact = info.get("storage_format") == FORMAT
+        if not document.get("family_projection") or (dense_target and compact):
+            continue
+        if not compact and not dense_target and document.get("family_base_clock") is not True:
             continue
         members = groups.get(info.get("label"))
         if not members:
@@ -134,7 +159,10 @@ def verified_families(collection, sources, positions):
             if len(body) > MAX_SESSION_BYTES or hashlib.sha256(body).hexdigest() != info["sha256"]:
                 continue
             data = json.loads(body)
-            if data["format"] != FORMAT or data["rows"] != info["rows"]:
+            if (
+                data["format"] != (FORMAT if compact else "organized-union-v1")
+                or data["rows"] != info["rows"]
+            ):
                 continue
             keys, starts, first = {}, {}, 1
             for ref, (raw, _origin) in zip(data["sources"], members, strict=True):
@@ -150,10 +178,16 @@ def verified_families(collection, sources, positions):
                 first += count
                 for key in column_keys(raw["source"]["headers"]):
                     keys.setdefault(key, positions[key])
-            if first - 1 != info["rows"] or len(keys) + PREFIX != len(info["headers"]):
+            prefix = PREFIX if compact else 3
+            if first - 1 != info["rows"] or len(keys) + prefix != len(info["headers"]):
                 continue
             family = Family(
-                document, members, starts, [None] * PREFIX + list(keys.values()), signature
+                document,
+                members,
+                starts,
+                [None] * prefix + list(keys.values()),
+                signature,
+                {} if compact else {key: prefix + i for i, key in enumerate(keys)},
             )
             by_path.update(dict.fromkeys(starts, family))
         except (OSError, KeyError, TypeError, ValueError):
@@ -161,13 +195,30 @@ def verified_families(collection, sources, positions):
     return by_path
 
 
-def prepared_runs(collection, sources, setup, projection, families):
+def _view(document):
+    from fireblade.core.models import View
+
+    view = document.get("view") or {}
+    return View.from_json(view) if isinstance(view, str) else View.from_dict(view)
+
+
+def prepared_runs(collection, sources, setup, projection, families, *, dense_target=False):
     from fireblade.core.collection_organization import _prepared_sources
 
     if not families:
         yield from _prepared_sources(collection, sources, setup, projection)
         return
-    for family, members in itertools.groupby(sources, lambda item: families.get(item[0]["path"])):
+
+    def run_key(item):
+        doc, _origin = item
+        family = families.get(doc["path"])
+        if family and family.columns and not dense_target:
+            # A dense family has no common clock. Only combine original schemas
+            # whose clock expression addresses the same family columns.
+            return family, doc["source"]["headers"], _view(doc).timestamp_columns
+        return family, None, None
+
+    for (family, _, _), members in itertools.groupby(sources, run_key):
         group = list(members)
         if family is None:
             yield from _prepared_sources(collection, group, setup, projection)
@@ -178,8 +229,9 @@ def prepared_runs(collection, sources, setup, projection, families):
 class FamilyReader:
     """One checked family handle and one bounded range in flight, in raw source order."""
 
-    def __init__(self, collection, target):
+    def __init__(self, collection, target, dense_width=None):
         self.collection, self.target = collection, target
+        self.dense_width = dense_width
         self.source = self.family = None
 
     def close(self):
@@ -188,6 +240,69 @@ class FamilyReader:
         if self.source is not None:
             _close_case(self.collection, self.source)
             self.source = self.family = None
+
+    def _queries(self, run, shifted_row):
+        from fireblade.core.collection_organization import column_keys
+        from fireblade.core.sparse_projection import compact_fields
+        from fireblade.core.sparse_union import _time_sql
+
+        family = run.family
+        if not family.columns:
+            query = "SELECT __row_id,c0,c1,c2,c3," + FIELD_COLUMN + " FROM events"
+            projection = (
+                f"{shifted_row},c0,c1,c2,c3,"
+                f"map(list_select((SELECT positions FROM family_projection_indices),"
+                f"list_transform(map_keys({FIELD_COLUMN}),k -> CASE WHEN k >= {PREFIX} AND k < {len(family.indices)} THEN k+1 "
+                f"ELSE error('Invalid saved family field') END)),map_values({FIELD_COLUMN}))"
+            )
+            return query, projection
+        columns = [f"c{i}" for i in range(3, len(family.indices))]
+        fields = ",".join(columns)
+        if self.dense_width is not None:
+            destinations = ["NULL::VARCHAR"] * (self.dense_width - 3)
+            for dest, name in zip(family.indices[3:], columns, strict=True):
+                destinations[dest - 3] = name
+            return (
+                f"SELECT __row_id,c0,c1,c2,{fields} FROM events",
+                f"{shifted_row},c0,c1,c2," + ",".join(destinations),
+            )
+        raw, _origin = run.members[0]
+        headers = raw["source"]["headers"]
+        original = [family.columns[k] for k in column_keys(headers)]
+        clock_source = SimpleNamespace(
+            headers=headers, sparse=False, column=lambda i: f'"c{original[i]}"'
+        )
+        clock = _time_sql(clock_source, _view(raw))
+        query = f"SELECT __row_id,c0,c1,c2,{clock} AS family_clock,{fields} FROM events"
+        projection = f"{shifted_row},c0,c1,c2,family_clock," + compact_fields(
+            family.indices[3:], columns
+        )
+        return query, projection
+
+    def append(self, run, offset, expected, references):
+        self.collection.progress(f"Reusing artifact family: {len(run.members)} original grids")
+        copied = 0
+        state = getattr(self.collection, "progress_state", None)
+        for written in self.copy(run, offset):
+            copied += written
+            if state is not None:
+                state.organizing((offset + copied) / max(1, expected))
+            self.collection.progress(f"Copying records: {offset + copied}/{expected} rows")
+        start = offset
+        for doc, _origin in run.members:
+            count = doc["source"]["rows"]
+            references.append(
+                dict(
+                    path=doc["path"],
+                    source_sha256=doc["source"]["sha256"],
+                    first_row=offset + 1,
+                    rows=count,
+                )
+            )
+            offset += count
+        if offset != start + copied:
+            raise FamilyChanged("A family range has missing source records")
+        return offset
 
     def copy(self, run, offset):
         from fireblade.core.collection import check_cancel
@@ -213,10 +328,11 @@ class FamilyReader:
                     != doc["family_projection"]
                 ):
                     raise FamilyChanged("The artifact family changed before the copy")
-                self.target.db.execute(
-                    "CREATE OR REPLACE TEMP TABLE family_projection_indices AS SELECT ?::JSON::INTEGER[] AS positions",
-                    [json.dumps(family.indices)],
-                )
+                if not family.columns:
+                    self.target.db.execute(
+                        "CREATE OR REPLACE TEMP TABLE family_projection_indices AS SELECT ?::JSON::INTEGER[] AS positions",
+                        [json.dumps(family.indices)],
+                    )
             except (OSError, KeyError, ValueError, duckdb.Error) as error:
                 raise FamilyChanged("The artifact family is unavailable") from error
             self.family = family
@@ -228,12 +344,7 @@ class FamilyReader:
             MERGE_BATCH_ROWS,
             max(1, limit * source.info["rows"] // max(1, source.path.stat().st_size)),
         )
-        projection = (
-            f"__row_id + ({offset + 1 - first}),c0,c1,c2,c3,"
-            f"map(list_select((SELECT positions FROM family_projection_indices),"
-            f"list_transform(map_keys({FIELD_COLUMN}),k -> CASE WHEN k >= {PREFIX} AND k < {len(family.indices)} THEN k+1 "
-            f"ELSE error('Invalid saved family field') END)),map_values({FIELD_COLUMN}))"
-        )
+        query, projection = self._queries(run, f"__row_id + ({offset + 1 - first})")
         for start in range(first, first + count, batch):
             check_cancel()
             last = min(first + count - 1, start + batch - 1)
@@ -242,8 +353,9 @@ class FamilyReader:
                 _verify_range(source, start, last, where)
                 with source.operation(), self.target.operation():
                     # The verified original storage columns exclude any derived presentation.
-                    query = "SELECT __row_id,c0,c1,c2,c3," + FIELD_COLUMN + " FROM events" + where
-                    written = _insert_stream(self.target.db, source.db.sql(query), projection)
+                    written = _insert_stream(
+                        self.target.db, source.db.sql(query + where), projection
+                    )
                 if written != last - start + 1:
                     raise FamilyChanged("Incomplete family projection")
             except (OSError, ValueError, duckdb.Error) as error:
