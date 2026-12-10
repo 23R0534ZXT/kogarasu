@@ -97,7 +97,7 @@ def _time_sql(case, view):
     return f"({choice}).raw"
 
 
-def build_sparse_grid(collection, sources, title, folder, mode):
+def build_sparse_grid(collection, title, sources, folder, mode):
     """Build a verified, cancellable union through compact Parquet bridges."""
     from fireblade.core.collection import atomic_json, check_cancel
     from fireblade.core.collection_organization import (
