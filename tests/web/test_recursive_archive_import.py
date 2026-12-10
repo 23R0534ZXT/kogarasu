@@ -57,15 +57,17 @@ def test_folder_uploads_preserve_paths_with_bounded_parallel_requests(empty_page
     folder = tmp_path / "capture"
     sub = folder / "sub"
     sub.mkdir(parents=True)
-    for i in range(12):
+    for i in range(300):
         (sub / f"sample-{i:02}.csv").write_text(f"Asset,Count\nTraining,{i}\n")
     page = empty_page
     in_flight = set()
-    peak = 0
+    peak = batches = 0
 
     def starting(request):
-        nonlocal peak
-        if request.url.endswith("/upload-folder"):
+        nonlocal peak, batches
+        if request.url.endswith("/upload-folder-batch"):
+            batches += 1
+        if request.url.endswith(("/upload-folder", "/upload-folder-batch")):
             in_flight.add(request)
             peak = max(peak, len(in_flight))
 
@@ -78,7 +80,8 @@ def test_folder_uploads_preserve_paths_with_bounded_parallel_requests(empty_page
     pick_import_source(page, "import-folder")
     page.set_input_files("#folder-input", str(folder))
     page.wait_for_function("document.getElementById('preview-note').textContent.includes('ready')")
-    assert 2 <= peak <= 4, peak
+    assert batches == 3
+    assert 1 <= peak <= 4, peak
     staged = Path(page.evaluate("previewState.items[0].payload.path"))
     assert {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*.csv")} == {
         p.relative_to(staged).as_posix(): p.read_bytes() for p in staged.rglob("*.csv")
@@ -105,6 +108,7 @@ def test_folder_nested_archives_ask_only_for_distinct_passwords(empty_page, tmp_
     page.set_input_files("#folder-input", str(folder))
     page.wait_for_function("document.getElementById('preview-note').textContent.includes('ready')")
     assert "archive" in page.inner_text("#preview-body").lower()
+    page.select_option("#import-layout", "files")
     page.click("#preview-import")
     answer(page, "01-first.zip", "demo-one")
     answer(page, "03-other.zip", "demo-two")
@@ -270,6 +274,7 @@ def test_same_nested_encrypted_tree_imports_from_file_or_folder(empty_page, tmp_
     page.wait_for_function(
         "document.getElementById('preview-note').textContent.includes('ready')", timeout=30000
     )
+    page.select_option("#import-layout", "files")
     page.click("#preview-import")
     answer(page, "01-wrapper.blob", "first-password")
     answer(page, "renamed.payload", "second-password")

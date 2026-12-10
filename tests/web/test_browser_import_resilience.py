@@ -47,6 +47,7 @@ def test_stopping_a_selection_between_jobs_keeps_only_the_finished_source(
     _open(page)
     _path(page, first)
     _path(page, next_file, 2)
+    page.select_option("#import-layout", "files")
     hold_complete_job(page)
     page.click("#preview-import")
     page.wait_for_function("window.completedJob", timeout=30000)
@@ -382,8 +383,7 @@ def test_interrupted_folder_transfer_can_retry_with_exact_paths_and_no_partial_i
     result = []
     for analysis in _analyses(page, server):
         _grid(page, analysis)
-        [(station, code)] = zip(column_values(page, "Station"), column_values(page, "Code"))
-        result.append((station, code))
+        result.extend(zip(column_values(page, "Station"), column_values(page, "Code"), strict=True))
     assert sorted(result) == [(station, code) for station, (_, code, _) in sources.items()]
     receipts = _files(page, server)
     assert len(receipts) == 2

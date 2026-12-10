@@ -106,6 +106,7 @@ def test_a_case_is_created_saved_imported_renamed_and_erased(page, host):
     )
     page.set_input_files("#preview-input", str(sample))
     page.wait_for_function("!document.getElementById('preview-import').disabled", timeout=15000)
+    page.select_option("#import-layout", "files")
     page.click("#preview-import")
     page.wait_for_selector("#body tr[data-row]", timeout=30000)
     assert page.locator("#body tr[data-row]").count() == 2

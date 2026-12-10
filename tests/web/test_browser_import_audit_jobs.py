@@ -65,6 +65,7 @@ def test_background_archive_job_can_be_reopened_and_retry_then_reuses_password(
     page = empty_page
     _open(page)
     _upload(page, [first, second])
+    page.select_option("#import-layout", "files")
     held = []
 
     # Delay only the first real polling request so that a small independent
@@ -186,8 +187,9 @@ def test_browser_mounted_volume_analysis_reads_only_recognized_files(empty_page,
     (analysis,) = _analyses(page, server)
     _grid(page, analysis)
     assert rows(page) == 2
-    text = page.locator("#body").inner_text()
-    assert "alice" in text and "bob" in text
+    for row, name in enumerate(("alice", "bob")):
+        page.locator("#body tr[data-row]").nth(row).locator("td[data-cell]").first.click()
+        expect(page.locator("#details")).to_contain_text(name)
     assert {path: _hash(path) for path in before} == before
     (report,) = _files(page, server)
     assert report["sha256"] == before[source] and report["status"] == "complete"
@@ -233,7 +235,8 @@ def test_image_explorer_preview_collect_and_analyse_preserve_raw_image_bytes(
     (analysis,) = _analyses(page, server)
     _grid(page, analysis)
     assert rows(page) == 1
-    assert "alice" in page.locator("#body").inner_text()
+    page.locator("#body tr[data-row] td[data-cell]").first.click()
+    expect(page.locator("#details")).to_contain_text("alice")
     assert _hash(image) == original
     (file,) = _files(page, server)
     assert file["sha256"] == member_hash and file["status"] == "complete"

@@ -117,7 +117,9 @@ def test_stopped_folder_carries_recorded_files_for_offline_resume(tmp_path, monk
 
         with monkeypatch.context() as patch:
             patch.setattr(Collection, "_read_entry", pause_second)
-            job = library.start_import_job(original, folder, parsing_threads=1)["job"]
+            job = library.start_import_job(
+                original, folder, organization="files", parsing_threads=1
+            )["job"]
             try:
                 assert entered.wait(15)
                 assert library.cancel_import_job(job)["cancelled"]

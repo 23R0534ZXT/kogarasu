@@ -75,7 +75,7 @@ def test_filtering_out_the_selected_case_disables_library_actions(page, server):
 def test_the_last_case_opened_wins_when_an_older_response_arrives_late(page, server):
     older = make_case(server, "Case opened first")
     latest = make_case(server, "Case opened last")
-    old_url = f"{server[0]}/api/cases/{older}"
+    old_url = f"{server[0]}/api/cases/{older}?include_headers=false"
     payload = httpx.get(old_url).raise_for_status().json()
     page.evaluate("loadCases()")
     _cases_tab(page)

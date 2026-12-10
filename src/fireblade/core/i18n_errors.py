@@ -198,6 +198,7 @@ ERRORS = {
     "Le fichier a changé depuis la collecte ; analyse refusée": "The file changed since the collection; analysis refused",
     "Aucun EVTX inventorié dans cette collecte": "No EVTX is listed in this collection",
     "Journal de transaction modifié pendant le traitement": "Transaction log changed during processing",
+    "Source modifiée pendant le traitement": "Source changed during processing",
     "Source modifiée pendant le traitement ; résultats à vérifier": "Source changed during processing; check the results",
     "Hayabusa n’a pas produit de CSV ; vérifier le journal": "Hayabusa produced no CSV; check the log",
     "Délai du moteur dépassé ; consulter le journal": "Engine timeout; check the log",

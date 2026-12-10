@@ -107,6 +107,7 @@ def test_a_spreadsheet_is_not_opened_as_an_archive(tmp_path):
 def test_refuse_zip_links_and_duplicate_members_without_overwriting(tmp_path):
     source = tmp_path / "conflicts.zip"
     link = zipfile.ZipInfo("shortcut")
+    link.create_system = 3  # Unix file type bits must also be set when running on Windows.
     link.external_attr = (stat.S_IFLNK | 0o777) << 16
     with zipfile.ZipFile(source, "w") as archive:
         archive.writestr(link, "/outside")
@@ -282,7 +283,7 @@ def test_grouping_uploaded_archives_keeps_duplicate_compound_filenames(tmp_path)
     try:
         # The background selection used to copy into a new staging tree. It
         # now groups the original paths, preserving names and companions.
-        job = library.start_import_job(identifier, sources)["job"]
+        job = library.start_import_job(identifier, sources, organization="files")["job"]
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             state = library.import_job(job)
@@ -340,7 +341,7 @@ def test_truncated_unnamed_compressed_file_does_not_interrupt_other_evidence(tmp
     identifier = library.create_case("Partial transfer")["id"]
     try:
         assert archives.archive_kind(folder / "incomplete") == "gzip"
-        result = library.import_source(identifier, folder)
+        result = library.import_source(identifier, folder, organization="files")
         assert result["status"] == "complete_with_warnings"
         receipt = next(
             item
@@ -377,7 +378,7 @@ def test_standalone_compression_streams_dispatch_their_inner_csv(tmp_path):
     identifier = library.create_case("Compressed streams")["id"]
     try:
         assert all(archives.archive_kind(source) for source in folder.iterdir())
-        result = library.import_source(identifier, folder)
+        result = library.import_source(identifier, folder, organization="files")
         assert result["analyses"] == 5
         labels = [item["label"] for item in library.case(identifier)["analyses"]]
         assert all(".csv" in label for label in labels)

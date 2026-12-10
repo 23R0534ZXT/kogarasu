@@ -38,7 +38,9 @@ def test_fresh_profile_writer_and_first_annotation_capture_do_not_reopen_grids(
         with monkeypatch.context() as patch:
             patch.setattr(profiles, "profile_view", counted)
             patch.setattr(service, "Case", forbidden)
-            result = library.import_source(identifier, source, parsing_threads=2)
+            result = library.import_source(
+                identifier, source, organization="files", parsing_threads=2
+            )
         assert result["analyses"] == 12
         assert calls == (["PECmd"] if automatic else [])
         record = library.library.read(identifier)

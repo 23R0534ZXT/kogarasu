@@ -45,6 +45,7 @@ def test_batch_import_remains_with_the_confirmed_case(server, tmp_path):
             held.append((route, response))
 
         page.route(f"**/api/cases/{first}/import-jobs", hold_first, times=1)
+        page.select_option("#import-layout", "files")
         page.click("#preview-import")
         _wait_for(page, lambda: bool(held))
         _switch(page, second)

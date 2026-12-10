@@ -227,6 +227,7 @@ def test_explicit_csv_decoding_survives_preview_and_import(
     expect(preview).to_contain_text("René")
     expect(preview).to_contain_text("0042")
     expect(preview).to_contain_text(f"left{delimiter}right")
+    page.select_option("#import-layout", "files")
     _finish(page, 1)
     _assert_values(page, "Code", ["0007", "0042", "0050"])
     assert column_values(page, "Name") == ["René", "Málaga", "Zürich"]
@@ -256,6 +257,7 @@ def test_multiple_uploaded_name_collisions_keep_both_original_bytes(empty_page, 
     _upload(page, [first, second])
     expect(page.locator(".preview-card").nth(0)).to_contain_text("North")
     expect(page.locator(".preview-card").nth(1)).to_contain_text("South")
+    page.select_option("#import-layout", "files")
     _finish(page, 2)
     analyses = _analyses(page, server)
     assert len(analyses) == 2
@@ -334,6 +336,7 @@ def test_drop_multiple_benign_files_opens_preview_and_reads_them(empty_page, ser
     page.dispatch_event("body", "drop", {"dataTransfer": data})
     expect(page.locator("#import-modal")).to_be_visible()
     expect(page.locator(".preview-card")).to_have_count(2)
+    page.select_option("#import-layout", "files")
     _finish(page, 2)
     observed = {}
     for analysis in _analyses(page, server):
@@ -466,6 +469,7 @@ def test_local_archives_selected_together_reuse_confirmed_password(empty_page, s
     _open(page)
     for i, path in enumerate(paths, 1):
         _path(page, path, i)
+    page.select_option("#import-layout", "files")
     page.click("#preview-import")
     prompts = []
     deadline = time.monotonic() + 30
@@ -514,6 +518,7 @@ def test_preview_and_import_generic_text_json_and_binary_inventory(empty_page, s
     expect(page.locator(".preview-card", has_text="sample.bin")).to_contain_text(
         "Readers that would run: Inventory"
     )
+    page.select_option("#import-layout", "files")
     _finish(page, 3)
     analyses = _analyses(page, server)
     assert len(analyses) == 3
@@ -552,6 +557,7 @@ def test_portable_case_chooser_roundtrip_preserves_uploaded_values_and_fingerpri
     page = empty_page
     _open(page)
     _upload(page, [source])
+    page.select_option("#import-layout", "files")
     _finish(page, 1)
     _assert_values(page, "Serial", ["00001", "00002"])
     identifier = page.evaluate("state.openCase.id")
@@ -597,6 +603,7 @@ def test_folder_binary_inventory_counts_original_sources_not_generated_csv(
     _path(page, folder)
     expect(page.locator(".preview-card")).to_contain_text("3 file(s)")
     expect(page.locator("#preview-import")).to_be_enabled()
+    page.select_option("#import-layout", "files")
     page.click("#preview-import")
     expect(page.locator("#status")).to_contain_text("file(s) imported", timeout=30000)
     assert "3 file(s) imported" in page.locator("#status").inner_text()
@@ -645,6 +652,7 @@ def test_mixed_preview_does_not_submit_workbook_without_a_readable_header(
         page.locator(".preview-card", has_text="blank.xlsx").locator(".preview-bad")
     ).to_be_visible()
     expect(page.locator("#preview-note")).to_contain_text("1 could not be previewed")
+    page.select_option("#import-layout", "files")
     _finish(page, 1)
     (analysis,) = _analyses(page, server)
     assert analysis["label"] == "readable.csv"

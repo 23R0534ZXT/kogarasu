@@ -97,6 +97,10 @@ def _total(page):
 def _column(page, label):
     """The data index of a column by the name on screen (filter inputs are keyed by it)."""
     field = page.get_by_role("textbox", name=f"Filter {label}", exact=True)
+    if not field.count():
+        page.locator(".grid-preferences").click()
+        page.fill("#column-search", label)
+        page.locator("#columns-list [data-jump-column]").first.click()
     return field.get_attribute("data-filter")
 
 
@@ -261,10 +265,8 @@ def test_a_derived_column_joins_the_grid(page):
     page.select_option("#derived-operation", "expression")
     page.fill("#derived-expression", "lower(Method)")
     page.click('#derived-modal [data-act="derived-add"]')
-    page.wait_for_function(
-        "[...document.querySelectorAll('#head th')].some(th => th.innerText.includes('Method lower'))",
-        timeout=15000,
-    )
+    page.wait_for_function("state.columns.includes('Method lower') && rowsRequest === null")
+    assert _column(page, "Method lower") is not None
 
 
 def test_a_global_search_names_every_analysis_that_holds_the_value(page):
