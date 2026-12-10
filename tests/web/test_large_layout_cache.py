@@ -77,6 +77,26 @@ def _paths(library, identifier):
     return {entry["recorded_path"] for entry in library.case(identifier)["analyses"]}
 
 
+def test_per_file_layout_has_no_merged_cache_to_validate(imported, monkeypatch):
+    from fireblade.web import layout_cache
+
+    library, identifier = imported
+    original = layout_cache._input_key
+    organizations = []
+
+    def measured(collection, raw):
+        organizations.append(collection.report["organization"])
+        return original(collection, raw)
+
+    monkeypatch.setattr(layout_cache, "_input_key", measured)
+    library.reorganize(identifier, "files")
+    assert organizations == []
+    library.reorganize(identifier, "artifacts")
+    organizations.clear()
+    assert library.reorganize(identifier, "files")["grids"] == 2
+    assert organizations == ["artifacts"]
+
+
 @pytest.mark.parametrize("stage", ["annotations", "records"])
 def test_published_rows_stay_readable_while_a_new_layout_is_built(imported, monkeypatch, stage):
     import threading

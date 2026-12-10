@@ -1,0 +1,97 @@
+import threading
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from fireblade.core import generic_files
+from fireblade.core.collection import Collection, ToolPack
+from fireblade.core.errors import OperationCancelled, cancellation_scope
+
+
+def test_inventory_shares_one_prefix_and_preserves_input_order(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    binaries = [source / f"part-{i}.bin" for i in reversed(range(20))]
+    for path in binaries:
+        path.write_bytes(b"\x00\x01" * 24)
+    pe = bytearray(384)
+    pe[:2] = b"MZ"
+    pe[0x3C:0x40] = (96).to_bytes(4, "little")
+    pe[96:100] = b"PE\0\0"
+    binaries[1].write_bytes(pe)
+    dedicated = source / "renamed.bin"
+    dedicated.write_bytes(b"ElfFile\0" + b"\0" * 32)
+    text = source / "content.txt"
+    text.write_text("test text\n")
+    unreadable = source / "unavailable.bin"
+    unreadable.touch()
+    paths = [dedicated, *binaries[:5], text, unreadable, *binaries[5:]]
+    pending = [(path, {"path": str(path)}) for path in paths]
+    original = Path.open
+    counts = Counter()
+    threads = set()
+    lock = threading.Lock()
+    second = threading.Event()
+
+    def observe(path, *args, **kwargs):
+        if path == unreadable:
+            raise PermissionError("test evidence unavailable")
+        if path in binaries:
+            with lock:
+                counts[path] += 1
+                threads.add(threading.get_ident())
+                if len(threads) > 1:
+                    second.set()
+            if path == binaries[0]:
+                second.wait(0.3)
+        return original(path, *args, **kwargs)
+
+    listed = []
+
+    class Routed(Exception):
+        pass
+
+    def capture(members, *args, **kwargs):
+        listed.extend(members)
+        raise Routed()
+
+    job = Collection(source, tmp_path / "out", ToolPack(tmp_path / "tools"))
+    job.read_everything = True
+    monkeypatch.setattr(job, "workers", lambda: 3)
+    monkeypatch.setattr(generic_files, "write_inventory", capture)
+    monkeypatch.setattr(Path, "open", observe)
+    with pytest.raises(Routed):
+        job.inventory_unowned(pending)
+    assert listed == binaries
+    assert dict(pending)[unreadable]["status"] == "error"
+    assert counts == dict.fromkeys(binaries, 1)
+    assert 1 < len(threads) <= 3
+
+
+def test_cancel_before_routing_opens_no_source(tmp_path, monkeypatch):
+    source = tmp_path / "file.bin"
+    source.write_bytes(b"\0" * 16)
+    job = Collection(source, tmp_path / "out", ToolPack(tmp_path / "tools"))
+    job.read_everything = True
+
+    def forbid(*args, **kwargs):
+        pytest.fail("A cancelled routing pass opened the evidence")
+
+    monkeypatch.setattr(Path, "open", forbid)
+    cancel = threading.Event()
+    cancel.set()
+    with cancellation_scope(cancel), pytest.raises(OperationCancelled):
+        job.inventory_unowned([(source, {})])
+
+
+def test_pe_signature_beyond_prefix_still_gets_read(tmp_path):
+    pe = bytearray(8192)
+    pe[:2] = b"MZ"
+    pe[0x3C:0x40] = (5000).to_bytes(4, "little")
+    pe[5000:5004] = b"PE\0\0"
+    path = tmp_path / "renamed.bin"
+    path.write_bytes(pe)
+    prefix = bytes(pe[:4096])
+    assert generic_files.classify(path, head=prefix) == "pe"
+    assert generic_files.pe_fields(path, head=prefix) == generic_files.pe_fields(path)

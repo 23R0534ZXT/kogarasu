@@ -309,7 +309,7 @@ def _password_line(password):
     return password + b"\n"
 
 
-def _windows_7zip(args, maximum, check, password, output, env):
+def _windows_decoder(args, maximum, check, password, output, env):
     """Drain both Windows anonymous pipes while the caller checks limits and cancellation."""
     diagnostic = bytearray()
 
@@ -377,8 +377,13 @@ def _run(
     try:
         # Do not expose deployment secrets or inherited key settings to native readers.
         env = {"PATH": os.defpath, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
-        if os.name == "nt" and Path(args[0]).stem.casefold() in ("7z", "7zz"):
-            return _windows_7zip(args, maximum, check, password, output, env)
+        if os.name == "nt":
+            executable = Path(args[0])
+            system_tar = Path(os.environ.get("SystemRoot", "")) / "System32" / "tar.exe"
+            if executable.stem.casefold() in ("7z", "7zz") or (
+                system_tar.is_absolute() and executable == system_tar
+            ):
+                return _windows_decoder(args, maximum, check, password, output, env)
         if home is not None:
             # Some GnuPG builds need HOME when starting an agent. Never use
             # the Host account's keyring or config for an evidence identity.
@@ -561,6 +566,8 @@ class Member:
     directory: bool
     regular: bool
     times: dict
+    block: str | None = None
+    crc32: int | None = None
 
 
 def _listing(stream, maximum, *, kind=None):
@@ -617,8 +624,18 @@ def _listing(stream, maximum, *, kind=None):
         times = {"modified": None, "created": None}
         if current.get("Modified"):
             times["archive_modified_local"] = current["Modified"]
+        crc = current.get("CRC", "")
         records.append(
-            Member(name, size, current.get("Encrypted") == "+", directory, regular, times)
+            Member(
+                name,
+                size,
+                current.get("Encrypted") == "+",
+                directory,
+                regular,
+                times,
+                current.get("Block"),
+                int(crc, 16) if re.fullmatch(r"[a-fA-F0-9]{8}", crc) else None,
+            )
         )
         current.clear()
 

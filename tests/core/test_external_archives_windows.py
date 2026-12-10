@@ -1,5 +1,8 @@
+import io
 import os
 import subprocess
+import tarfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -105,3 +108,164 @@ def test_windows_decoder_discovery_ignores_files_in_current_directory(tmp_path, 
         monkeypatch.delenv(key, raising=False)
     with pytest.raises(ValueError, match="unavailable"):
         external_archives.tool("7zz")
+
+
+@pytest.fixture
+def solid_cab(tmp_path, installed):
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    if not (system / "makecab.exe").is_file() or not (system / "tar.exe").is_file():
+        pytest.skip("Windows CAB and TAR tools unavailable")
+    contents = {f"member-{i:02}.txt": bytes([i]) * (8000 + i) for i in range(20)}
+    for name, payload in contents.items():
+        (tmp_path / name).write_bytes(payload)
+    spec = tmp_path / "input.ddf"
+    spec.write_text(
+        "\n".join(
+            (
+                ".Set CabinetNameTemplate=test.cab",
+                ".Set DiskDirectoryTemplate=.",
+                ".Set Cabinet=on",
+                ".Set Compress=on",
+                ".Set CompressionType=LZX",
+                *contents,
+            )
+        ),
+        encoding="ascii",
+    )
+    subprocess.run(
+        [system / "makecab.exe", "/F", spec], cwd=tmp_path, check=True, capture_output=True
+    )
+    return tmp_path / "test.cab", contents
+
+
+def test_solid_cab_reads_named_verified_members_together(tmp_path, solid_cab, monkeypatch):
+    source, expected = solid_cab
+
+    def individual(_self, _member):
+        pytest.fail("the solid block was decompressed once per member")
+
+    monkeypatch.setattr(external_archives.ExternalArchive, "open", individual)
+    extract_exact(source, tmp_path / "out", expected, kind="cab")
+
+
+@pytest.fixture
+def solid_seven_zip(tmp_path, installed):
+    root = tmp_path / "tree"
+    root.mkdir()
+    expected = {"tree/empty": b""}
+    (root / "empty").touch()
+    for i in range(20):
+        name = f"sub/file-{i:02}.txt"
+        data = f"Data {i:02} ".encode() * 1100
+        path = root / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+        expected["tree/" + name] = data
+    source = tmp_path / "solid.7z"
+    subprocess.run(
+        [installed, "a", "-t7z", "-ms=on", source, "tree"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    )
+    return source, expected
+
+
+def test_solid_7zip_reads_named_members_including_nested_directories(
+    tmp_path, solid_seven_zip, monkeypatch
+):
+    source, expected = solid_seven_zip
+
+    def individual(_self, _member):
+        pytest.fail("the solid 7z block was decompressed once per member")
+
+    monkeypatch.setattr(external_archives.ExternalArchive, "open", individual)
+    extract_exact(source, tmp_path / "out", expected, kind="7zip")
+
+
+def test_solid_7zip_retries_individually_on_crc_mismatch(tmp_path, solid_seven_zip, monkeypatch):
+    source, expected = solid_seven_zip
+    original_listing = external_archives.ExternalArchive.members
+    original_open = external_archives.ExternalArchive.open
+    individual = []
+
+    def altered_listing(reader):
+        members = original_listing(reader)
+        index = next(i for i, member in enumerate(members) if member.size)
+        members[index] = replace(members[index], crc32=members[index].crc32 ^ 1)
+        return members
+
+    def individually(reader, member):
+        individual.append(member.name)
+        return original_open(reader, member)
+
+    monkeypatch.setattr(external_archives.ExternalArchive, "members", altered_listing)
+    monkeypatch.setattr(external_archives.ExternalArchive, "open", individually)
+    extract_exact(source, tmp_path / "out", expected, kind="7zip")
+    assert len(individual) == len(expected)
+
+
+@pytest.mark.parametrize("mismatch", ["bytes", "missing_name"])
+def test_solid_cab_retries_individually_if_decoders_disagree(
+    tmp_path, solid_cab, monkeypatch, mismatch
+):
+    source, expected = solid_cab
+    original = external_archives._run
+    individual = []
+
+    def disagree(args, *rest, **kwargs):
+        result = original(args, *rest, **kwargs)
+        if mismatch == "missing_name" and Path(args[0]).name.casefold() == "tar.exe":
+            result[2].close()
+            substituted = io.BytesIO()
+            with tarfile.open(fileobj=substituted, mode="w") as archive:
+                for name, payload in list(expected.items())[1:]:
+                    item = tarfile.TarInfo(name)
+                    item.size = len(payload)
+                    archive.addfile(item, io.BytesIO(payload))
+            substituted.seek(0)
+            return 0, b"", substituted
+        if args[1] == "x":
+            if any(arg.startswith("-i!") for arg in args):
+                individual.append(args)
+            elif mismatch == "bytes":
+                # Both decoders report success and the size is correct. The
+                # disagreement must be caught before a member is published.
+                spool = result[2]
+                spool.write(b"!")
+                spool.seek(0)
+        return result
+
+    monkeypatch.setattr(external_archives, "_run", disagree)
+    extract_exact(source, tmp_path / "out", expected, kind="cab")
+    assert len(individual) == len(expected)
+
+
+def test_solid_cab_preserves_shared_budget_and_cancels_before_publication(
+    tmp_path, solid_cab, monkeypatch
+):
+    source, expected = solid_cab
+    original = external_archives._run
+    tar_started = False
+
+    def track(args, *rest, **kwargs):
+        nonlocal tar_started
+        if Path(args[0]).name.casefold() == "tar.exe":
+            tar_started = True
+        return original(args, *rest, **kwargs)
+
+    monkeypatch.setattr(external_archives, "_run", track)
+    budget = archives.ExtractionBudget()
+    budget.bytes = archives.MAX_BYTES - len(expected["member-00.txt"])
+    files, issues = archives.extract(source, tmp_path / "limited", budget=budget)
+    assert not tar_started
+    assert len(files) == 1 and files[0].read_bytes() == expected["member-00.txt"]
+    assert any("limit reached" in issue for issue in issues)
+
+    def check():
+        if tar_started:
+            raise OperationCancelled()
+
+    with pytest.raises(OperationCancelled):
+        archives.extract(source, tmp_path / "cancelled", check)
+    assert not list((tmp_path / "cancelled").iterdir())

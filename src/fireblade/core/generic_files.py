@@ -71,19 +71,20 @@ SUBSYSTEMS = {
 }
 
 
-def classify(path):
+def classify(path, *, head=None):
     """The kind of a file, from its first bytes and, failing that, its name."""
     path = Path(path)
-    try:
-        with path.open("rb") as stream:
-            head = stream.read(4096)
-    except OSError:
-        return "binary"
+    if head is None:
+        try:
+            with path.open("rb") as stream:
+                head = stream.read(4096)
+        except OSError:
+            return "binary"
     if head.startswith(b"SQLite format 3\x00"):
         return "sqlite"
     if head.startswith(b"mozLz40\x00"):
         return "mozlz4"
-    if head[:2] == b"MZ" and pe_fields(path):
+    if head[:2] == b"MZ" and pe_fields(path, head=head):
         return "pe"
     suffix = path.suffix.casefold()
     textish = suffix in (*textreader.TEXT_SUFFIXES, *textreader.HTML_SUFFIXES) or (
@@ -208,16 +209,25 @@ def _flatten(value, prefix=""):
         yield prefix, _cell(value)
 
 
-def pe_fields(path):
+def pe_fields(path, *, head=None):
     """The few things a PE header says: enough to tell binaries apart without running anything."""
     try:
-        with Path(path).open("rb") as stream:
-            data = stream.read(4096)
-            offset = struct.unpack_from("<I", data, 0x3C)[0]
+        with ExitStack() as files:
+            stream = None
+            if head is None:
+                stream = files.enter_context(Path(path).open("rb"))
+                head = stream.read(4096)
+            offset = struct.unpack_from("<I", head, 0x3C)[0]
             if offset > 1 << 20:
                 return {}
-            stream.seek(offset)
-            header = stream.read(4 + 20 + 240)
+            end = offset + 4 + 20 + 240
+            if end <= len(head) or len(head) < 4096:
+                header = head[offset:end]
+            else:
+                if stream is None:
+                    stream = files.enter_context(Path(path).open("rb"))
+                stream.seek(offset)
+                header = stream.read(end - offset)
     except (OSError, struct.error):
         return {}
     if header[:4] != b"PE\x00\x00" or len(header) < 24:

@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import tempfile
+from functools import cached_property
 from pathlib import Path
 
 from fireblade.core.collection_annotations import source_ranges
@@ -248,10 +249,15 @@ class LayoutCache:
     def __init__(self, collection, raw):
         self.collection = collection
         self.raw = raw
+
+    @cached_property
+    def input_key(self):
+        # A file-per-grid view has no derived cache. Only inspect the originals
+        # when a merged layout actually needs to be validated or recorded.
         try:
-            self.input_key = _input_key(collection, raw)
+            return _input_key(self.collection, self.raw)
         except (OSError, ValueError, KeyError, TypeError):
-            self.input_key = None
+            return None
 
     def _path(self, mode):
         return self.collection.output / f".host-layout-cache-{mode}.json"
@@ -270,7 +276,7 @@ class LayoutCache:
             return None
 
     def load(self, mode):
-        if not self.input_key or mode not in _MODES:
+        if mode not in _MODES or not self.input_key:
             return None
         try:
             entry = self._read(mode)
@@ -292,11 +298,11 @@ class LayoutCache:
         report = self.collection.report
         mode = report.get("organization")
         if (
-            not self.input_key
-            or mode not in _MODES
+            mode not in _MODES
             or report.get("split_grids")
             or report.get("organization_failures")
             or any("laid out as" in note for note in report.get("organization_notes") or [])
+            or not self.input_key
         ):
             return
         try:

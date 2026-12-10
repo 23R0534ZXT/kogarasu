@@ -17,7 +17,7 @@ import struct
 import tarfile
 import zipfile
 import zlib
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal, localcontext
@@ -603,16 +603,23 @@ def extract(
                 MAX_MEMBERS - budget.members,
                 kind=kind,
             )
-            for member in reader.members():
-                if not unpack(
-                    member.name,
-                    member.size,
-                    member.regular,
-                    member.directory,
-                    lambda member=member: reader.open(member),
-                    member,
-                ):
-                    break
+            members = reader.members()
+            scope = nullcontext(reader.open)
+            if kind in ("cab", "7zip"):
+                from fireblade.core import solid_archives
+
+                scope = solid_archives.open_members(reader, members, MAX_BYTES - budget.bytes, _safe)
+            with scope as open_member:
+                for member in members:
+                    if not unpack(
+                        member.name,
+                        member.size,
+                        member.regular,
+                        member.directory,
+                        lambda member=member: open_member(member),
+                        member,
+                    ):
+                        break
         return files, problems
     if kind in external_archives.ENCRYPTION_KINDS | external_archives.COMPRESSION_KINDS:
         budget.members += 1

@@ -156,8 +156,8 @@ def _read_archive_prefix(source):
     return observed, prefix
 
 
-def _archive_candidates(queue, workers):
-    """Yield in discovery order, including members appended while extracting parents."""
+def _probe_candidates(queue, workers, probe):
+    """Bound queued reads while yielding in discovery order; the caller can append new members."""
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
 
@@ -173,7 +173,7 @@ def _archive_candidates(queue, workers):
             check_cancel()
             while queue and len(inflight) < workers * 2:
                 source, entry = queue.popleft()
-                future = pool.submit(copy_context().run, _read_archive_prefix, source)
+                future = pool.submit(copy_context().run, probe, source)
                 inflight.append((source, entry, future))
             yield inflight.popleft()
     finally:
@@ -397,9 +397,13 @@ def _type6_registry_log(header):
 def identify(path):
     """File signatures and well-known names; never execute an input file."""
     path = Path(path)
-    name = path.name.casefold()
     with path.open("rb") as stream:
         magic = stream.read(32)
+    return _identify_header(path, magic)
+
+
+def _identify_header(path, magic):
+    name = path.name.casefold()
     type6 = _type6_registry_log(magic)
     if name.endswith((".log1", ".log2")) or (type6 and name.endswith(".log")):
         hive = path.with_name(path.name.rsplit(".", 1)[0])
@@ -2011,7 +2015,7 @@ class Collection:
         last_progress = time.monotonic()
         if total:
             self.progress(f"Checking archive signatures: 0/{total} files")
-        for source, entry, future in _archive_candidates(queue, self.workers()):
+        for source, entry, future in _probe_candidates(queue, self.workers(), _read_archive_prefix):
             check_cancel()
             now = time.monotonic()
             if now - last_progress >= 0.5:
@@ -2148,9 +2152,33 @@ class Collection:
         inventory — size, dates, SHA-256, PE header — instead of one analysis each."""
         from fireblade.core import generic_files
 
+        check_cancel()
         companions = _selected_sqlite_companions(pending)
+
+        def needs_inventory(source):
+            check_cancel()
+            if not self.read_everything or source in companions:
+                return False
+            # Do not open a symlink, directory or special file to inspect its contents.
+            if source.is_symlink() or not source.is_file():
+                return False
+            with source.open("rb") as stream:
+                magic = stream.read(32)
+                if _identify_header(source, magic):
+                    return False
+                try:
+                    prefix = magic + stream.read(4096 - len(magic))
+                except OSError:
+                    # The generic classifier treats an unreadable sample as binary.
+                    return True
+            return generic_files.classify(source, head=prefix) in ("pe", "binary")
+
         listed, rest = [], []
-        for source, entry in pending:
+        workers = self.workers() if self.read_everything else 1
+        if not self.read_everything and not companions:
+            return list(pending)
+        for source, entry, future in _probe_candidates(deque(pending), workers, needs_inventory):
+            check_cancel()
             try:
                 if source in companions:
                     owner, digest = companions[source]
@@ -2169,13 +2197,8 @@ class Collection:
                         "file.done", path=str(source), status="companion", reason=entry["reason"]
                     )
                     continue
-                if (
-                    self.read_everything
-                    and not source.is_symlink()
-                    and source.is_file()
-                    and not identify(source)
-                    and generic_files.classify(source) in ("pe", "binary")
-                ):
+                include = future.result() if future is not None else needs_inventory(source)
+                if include:
                     listed.append((source, entry))
                 else:
                     rest.append((source, entry))
