@@ -1987,6 +1987,7 @@ class Collection:
                 request_password=self.request_archive_password,
                 member_times=member_times,
                 progress=progress,
+                workers=self.workers(),
             )
             return files, problems, member_times
         finally:

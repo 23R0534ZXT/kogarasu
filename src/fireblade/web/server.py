@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
+from fireblade.core.paths import resolved_directory_inside as _resolved_upload_parent_inside
 from fireblade.web import (
     checklist_evidence,
     english,
@@ -183,26 +184,6 @@ def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
         shutil.copyfileobj(file.file, stream, length=1024 * 1024)
 
     return _stage_upload(folder, file.filename, relative, getattr(file, "size", None), write)
-
-
-def _resolved_upload_parent_inside(parent: Path, root: Path) -> bool:
-    if parent.is_relative_to(root):
-        return True
-    if (
-        os.name == "nt"
-        and parent.drive != root.drive
-        and (parent.drive.startswith("\\\\?\\") or root.drive.startswith("\\\\?\\"))
-    ):
-        # A concurrent mkdir can make realpath retain the Win32 extended prefix
-        # on a missing descendant only. Require a real ancestor with the same
-        # filesystem identity as the evidence root in this other namespace.
-        for ancestor in (parent, *parent.parents):
-            try:
-                if ancestor.samefile(root):
-                    return True
-            except FileNotFoundError:
-                continue
-    return False
 
 
 def _stage_upload(folder, filename, relative, expected, write) -> Path:

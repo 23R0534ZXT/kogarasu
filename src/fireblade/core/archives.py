@@ -22,12 +22,13 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_FLOOR, Decimal, localcontext
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from zstandard import ZstdError
 
 from fireblade.core import external_archives
 from fireblade.core.errors import OperationCancelled
+from fireblade.core.paths import resolved_directory_inside
 from fireblade.core.protected_zip import ZipMembers
 from fireblade.core.timestamps import time_from_ns
 
@@ -85,6 +86,7 @@ ZIP_DOCUMENT_SUFFIXES = {
 MAX_DEPTH = 8
 MAX_MEMBERS = 500_000
 MAX_BYTES = 64 * 1024**3  # shared across the inventory's nested archives
+PARALLEL_ZIP_MIN_BYTES = 32 * 1024**2
 
 
 def zip_document_kind(path):
@@ -350,6 +352,102 @@ class ExtractionBudget:
     tar_bytes: int = 0  # Also bound TAR traversal, including padding and refused members.
 
 
+@dataclass
+class _Extraction:
+    files: list
+    problems: list
+    times: dict | None
+    budget: ExtractionBudget
+
+
+def _independent_zip_members(group, result):
+    """Limit parallel writes to distinct regular targets and native, unencrypted streams.
+
+    The work directory was created exclusively for this call. Unusual path spellings,
+    file/directory conflicts and incomplete central timestamps take the ordered serial path.
+    """
+    paths = []
+    for info in group:
+        target = _safe(info.filename)
+        if (
+            target is None
+            or info.is_dir()
+            or info.flag_bits & (1 | 64)
+            or info.compress_type not in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED)
+            or (
+                info.create_system == 3
+                and stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG)
+            )
+            or (result.times is not None and len(_zip_extra_times(info.extra, local=False)[1]) != 3)
+            or any(
+                not part.isascii()
+                or part.endswith((" ", "."))
+                or any(ord(c) < 32 or c in '~:*?<>|"' for c in part)
+                or PureWindowsPath(part).is_reserved()
+                for part in target.parts
+            )
+        ):
+            return False
+        parts = tuple(p.casefold() for p in target.parts)
+        if any(parts[: len(other)] == other or other[: len(parts)] == parts for other in paths):
+            return False
+        paths.append(parts)
+    return True
+
+
+def _ordered_zip_batches(members, workers, unpack_one, result, check):
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from contextvars import copy_context
+
+    budget = result.budget
+    with ThreadPoolExecutor(workers, thread_name_prefix="fireblade-unzip") as pool:
+        for start in range(0, len(members), workers):
+            check()
+            group = members[start : start + workers]
+            declared = sum(m.file_size for m in group)
+            if (
+                len(group) < 2
+                or len(group) > MAX_MEMBERS - budget.members
+                or declared > MAX_BYTES - budget.bytes
+                or not _independent_zip_members(group, result)
+            ):
+                for info in group:
+                    if not unpack_one(info):
+                        return
+                    yield None
+                continue
+            # Charge the entire group to the shared, nested-archive budget before any
+            # worker starts. An unreadable or corrupt regular member remains charged.
+            budget.members += len(group)
+            budget.bytes += declared
+            partials = [
+                _Extraction([], [], {} if result.times is not None else None, ExtractionBudget())
+                for _ in group
+            ]
+            futures = []
+            published = 0
+            try:
+                for info, part in zip(group, partials):
+                    futures.append(pool.submit(copy_context().run, unpack_one, info, part))
+                wait(futures)
+                for future, part in zip(futures, partials):
+                    future.result()
+                    result.files.extend(part.files)
+                    result.problems.extend(part.problems)
+                    if result.times is not None:
+                        result.times.update(part.times)
+                    published += 1
+                    yield None
+                # Containment is checked again by each writer. A target refused before
+                # reading its payload consumes only the member count, as in serial mode.
+                budget.bytes -= declared - sum(p.budget.bytes for p in partials)
+            finally:
+                wait(futures)
+                for part in partials[published:]:
+                    for path in part.files:
+                        path.unlink(missing_ok=True)
+
+
 def _extra_fields(extra):
     offset = 0
     while offset + 4 <= len(extra):
@@ -530,6 +628,7 @@ def extract(
     label=None,
     member_times=None,
     progress=None,
+    workers=1,
 ):
     """Unpack `archive` under `destination`. Returns (files, problems).
 
@@ -537,9 +636,15 @@ def extract(
     the member count are bounded.
     """
     archive, destination = Path(archive), Path(destination)
-    destination.mkdir(parents=True, exist_ok=True)
+    try:
+        destination.mkdir(parents=True)
+        fresh = True
+    except FileExistsError:
+        destination.mkdir(parents=True, exist_ok=True)
+        fresh = False
     files, problems = [], []
     budget = budget or ExtractionBudget()
+    result = _Extraction(files, problems, member_times, budget)
 
     def tracked(members, total=None):
         if progress is None:
@@ -556,7 +661,10 @@ def extract(
         if last_count and last_count != count:
             progress(count, total)
 
-    def unpack(name, size, regular, directory, open_member, member, *, zip_source=None):
+    def unpack(
+        name, size, regular, directory, open_member, member, *, zip_source=None, into=result
+    ):
+        budget, files, problems, member_times = into.budget, into.files, into.problems, into.times
         check()
         budget.members += 1
         if budget.members > MAX_MEMBERS or size > MAX_BYTES - budget.bytes:
@@ -569,7 +677,7 @@ def extract(
             problems.append(f"Unsafe name, link or special file refused: {name}")
             return True
         out = destination / target
-        if destination.resolve() not in out.resolve().parents:
+        if not resolved_directory_inside(out.resolve().parent, destination.resolve()):
             problems.append(f"Path outside the extraction folder refused: {name}")
             return True
         # Reserve even a corrupt member's declared size: repeated failed copies
@@ -761,18 +869,36 @@ def extract(
                 source, label or archive.name, request_password, check=check, original=archive
             ) as zipped:
                 members = zipped.archive.infolist()
-                for info in tracked(members, len(members)):
+
+                def unpack_one(info, into=result):
                     mode = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
-                    if not unpack(
+                    return unpack(
                         info.filename,
                         info.file_size,
                         mode in (0, stat.S_IFREG),
                         info.is_dir(),
                         lambda info=info: zipped.open(info),
                         info,
-                        zip_source=source,
+                        # Parallel entries have complete central times. Never reposition
+                        # the ZipFile's shared stream while its readers are running.
+                        zip_source=source if into is result else None,
+                        into=into,
+                    )
+
+                if (
+                    fresh
+                    and workers > 1
+                    and sum(i.file_size for i in members) >= PARALLEL_ZIP_MIN_BYTES
+                ):
+                    for _ in tracked(
+                        _ordered_zip_batches(members, min(workers, 4), unpack_one, result, check),
+                        len(members),
                     ):
-                        break
+                        pass
+                else:
+                    for info in tracked(members, len(members)):
+                        if not unpack_one(info):
+                            break
         return files, problems
     # Streaming TAR traversal must check the compression footer as well as its
     # members: tarfile normally stops at the first TAR end marker.

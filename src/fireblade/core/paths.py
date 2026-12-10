@@ -5,6 +5,26 @@ import os
 from pathlib import Path
 
 
+def resolved_directory_inside(parent: Path, root: Path) -> bool:
+    if parent.is_relative_to(root):
+        return True
+    if (
+        os.name == "nt"
+        and parent.drive != root.drive
+        and (parent.drive.startswith("\\\\?\\") or root.drive.startswith("\\\\?\\"))
+    ):
+        # A concurrent mkdir can make realpath retain the Win32 extended prefix
+        # on a missing descendant only. Require a real ancestor with the same
+        # filesystem identity as the evidence root in this other namespace.
+        for ancestor in (parent, *parent.parents):
+            try:
+                if ancestor.samefile(root):
+                    return True
+            except FileNotFoundError:
+                continue
+    return False
+
+
 def evidence_name(path):
     """The file name of a recorded evidence path, whatever machine wrote it.
 
