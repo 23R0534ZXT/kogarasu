@@ -1657,6 +1657,13 @@ def create_app(
         except (ServiceError, ValueError, KeyError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.get("/api/import-jobs/{job}/preview")
+    def import_preview(job: str):
+        try:
+            return library.import_preview(job)
+        except ServiceError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.post("/api/import-jobs/{job}/cancel")
     def cancel_import_job(job: str):
         try:

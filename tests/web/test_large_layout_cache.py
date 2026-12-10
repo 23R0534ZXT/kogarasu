@@ -1,5 +1,6 @@
 """Layout switching must reuse verified grids without retaining deleted annotations."""
 
+import json
 import os
 import subprocess
 import sys
@@ -95,6 +96,37 @@ def test_per_file_layout_has_no_merged_cache_to_validate(imported, monkeypatch):
     organizations.clear()
     assert library.reorganize(identifier, "files")["grids"] == 2
     assert organizations == ["artifacts"]
+
+
+def test_large_receipts_cache_only_the_retained_tree(tmp_path, monkeypatch):
+    from fireblade.web import service
+
+    monkeypatch.setattr(service, "TREE_CACHE_BYTES", 4096)
+    path = tmp_path / "import"
+    path.mkdir()
+    root = tmp_path / "cases"
+    library = Library(root)
+    receipt = {
+        "organization": "files",
+        "files": [],
+        "documents": [],
+        "source": "host",
+        "unrelated": "x" * 10000,
+    }
+    try:
+        (path / "collection.json").write_text(json.dumps(receipt))
+        first = library._collection_tree_info(path)
+        assert library._collection_tree_info(path) is first
+        assert 0 < library._collection_tree_bytes <= 4096
+        receipt["source"] = "different host"
+        (path / "collection.json").write_text(json.dumps(receipt))
+        changed = library._collection_tree_info(path)
+        assert changed is not first and changed["name"] == "different host"
+        receipt["source"] = "x" * 8192
+        (path / "collection.json").write_text(json.dumps(receipt))
+        assert library._collection_tree_info(path) is not library._collection_tree_info(path)
+    finally:
+        library.close()
 
 
 @pytest.mark.parametrize("stage", ["annotations", "records"])

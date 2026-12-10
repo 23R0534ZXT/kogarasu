@@ -47,6 +47,7 @@ class Case:
         read_only=False,
         *,
         shared_read=False,
+        _new_connection=None,
     ):
         self.settings = settings or Settings()
         overrides = {}
@@ -75,10 +76,14 @@ class Case:
         self.plugin_restore_errors = []
         from fireblade.core.analysis_storage import connect_analysis
 
-        self.db = connect_analysis(
-            self.path,
-            read_only=read_only and not shared_read,
-            allow_empty_import=not self._read_only,
+        self.db = (
+            _new_connection
+            if _new_connection is not None
+            else connect_analysis(
+                self.path,
+                read_only=read_only and not shared_read,
+                allow_empty_import=not self._read_only,
+            )
         )
         self.db.execute(f"SET memory_limit='{self.settings.memory_mb}MB'")
         self.db.execute(f"SET threads={self.settings.effective_threads}")
@@ -93,9 +98,12 @@ class Case:
         # revoking external access on an existing analysis.
         self._plugin_udf = False
         self.headers: list[str] = []
-        if self.db.execute(
-            "SELECT count(*) FROM information_schema.tables WHERE table_name='metadata'"
-        ).fetchone()[0]:
+        if (
+            _new_connection is None
+            and self.db.execute(
+                "SELECT count(*) FROM information_schema.tables WHERE table_name='metadata'"
+            ).fetchone()[0]
+        ):
             self.info = json.loads(
                 self.db.execute("SELECT value FROM metadata WHERE key='source'").fetchone()[0]
             )
@@ -114,6 +122,19 @@ class Case:
         else:
             self.info = {}
             self.derived = []
+
+    @classmethod
+    @contextmanager
+    def small_collection_writer(cls, target, settings):
+        from fireblade.core.analysis_storage import new_small_database
+
+        settings = settings or Settings()
+        with new_small_database(target, settings.effective_threads) as (staged, connection):
+            case = cls(staged, settings=settings, _new_connection=connection)
+            try:
+                yield case
+            finally:
+                case.close()
 
     def matches_source_info(self, source_info):
         """A legacy Host workbook could store its display label only in the session."""

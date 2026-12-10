@@ -238,6 +238,10 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 .note-editor textarea{flex:1;min-width:0;height:20px;resize:none;border:1px solid var(--border);background:var(--base);font-family:inherit;font-size:11px;line-height:18px;padding:0 4px;outline:none}
 .rowid{color:var(--muted)}
 .emptygrid{padding:10px 12px;color:var(--disabled);font-size:11px;line-height:1.6}
+.import-preview{color:var(--text);width:max-content;min-width:100%;table-layout:auto}
+.import-preview caption{text-align:left;padding:0 0 6px;font-weight:600}
+.import-preview td,.import-preview th{max-width:42ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#import-preview-rows{max-height:28vh;overflow:auto}
 
 .details{display:flex;flex-direction:column;flex:0 0 116px;min-height:0;margin:4px 6px 0;border:1px solid var(--border);background:var(--base);position:relative;overflow:hidden}
 .detail-fields{flex:1;min-height:0;overflow:auto}

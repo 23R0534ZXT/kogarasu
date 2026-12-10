@@ -358,11 +358,25 @@ def _small_candidate(document):
         return False
 
 
-def _prepare_small(collection, document, setup, settings):
+def _cached_small(collection, document, projection):
+    from fireblade.core.small_grid_cache import read_rows
+
+    rows = read_rows(collection, document)
+    if rows is None:
+        return None
+    prepared, values = projection(document, rows)
+    return prepared, document["source"]["sha256"], values
+
+
+def _prepare_small(collection, document, setup, settings, projection):
     """Open, validate and read one original on an independent read-only handle."""
     from fireblade.core.collection import check_cancel
+    from fireblade.core.small_grid_cache import remember_existing
 
     check_cancel()
+    cached = _cached_small(collection, document, projection)
+    if cached is not None:
+        return cached
     source = Case(document["path"], settings=settings, read_only=True)
     _register_case(collection, source)
     try:
@@ -370,12 +384,13 @@ def _prepare_small(collection, document, setup, settings):
         rows = _small_source_rows(source, query, fields)
         if rows is None:
             return None
+        remember_existing(collection, source, document)
         return rows, source.info["sha256"], values
     finally:
         _close_case(collection, source)
 
 
-def _prepared_sources(collection, sources, setup):
+def _prepared_sources(collection, sources, setup, projection):
     """Bounded, ordered prefetch of tiny source grids; never overlap large scans."""
     from fireblade.core.collection import check_cancel
     from fireblade.core.settings import Settings
@@ -384,7 +399,7 @@ def _prepared_sources(collection, sources, setup):
     workers = min(4, settings.effective_threads, max(1, settings.memory_mb // 256))
     if workers <= 1:
         for document, origin in sources:
-            yield document, origin, None
+            yield document, origin, _cached_small(collection, document, projection)
         return
     worker_settings = replace(
         settings, threads=1, memory_mb=max(64, min(256, settings.memory_mb // (workers + 1)))
@@ -394,18 +409,24 @@ def _prepared_sources(collection, sources, setup):
         while index < len(sources):
             check_cancel()
             document, origin = sources[index]
-            if not _small_candidate(document):
+            if not document.get("layout_rows") and not _small_candidate(document):
                 yield document, origin, None
                 index += 1
                 continue
             batch = []
             while index < len(sources) and len(batch) < workers:
                 document, origin = sources[index]
-                if not _small_candidate(document):
+                if not document.get("layout_rows") and not _small_candidate(document):
                     break
                 context = copy_context()
                 future = pool.submit(
-                    context.run, _prepare_small, collection, document, setup, worker_settings
+                    context.run,
+                    _prepare_small,
+                    collection,
+                    document,
+                    setup,
+                    worker_settings,
+                    projection,
                 )
                 batch.append((document, origin, future))
                 index += 1
@@ -597,6 +618,7 @@ def _build_dense_grid(collection, title, sources, folder, mode):
     the old generated CSV (another full copy of every source record).
     """
     from fireblade.core.collection import atomic_json, check_cancel
+    from fireblade.core.small_grid_cache import remember_existing
 
     headers, positions = _dense_schema(sources)
     target = collection.output / "analyses" / (uuid.uuid4().hex + ".timeline")
@@ -610,6 +632,13 @@ def _build_dense_grid(collection, title, sources, folder, mode):
     state = getattr(collection, "progress_state", None)
     small = _SmallUnionBatch(collection, case)
 
+    def field_projection(columns):
+        mapped = {positions[key]: f"v{i}" for i, key in enumerate(column_keys(columns))}
+        return [mapped.get(i, "NULL::VARCHAR") for i in range(len(headers) - 3)]
+
+    def cached_projection(document, rows):
+        return [[row[0], *row[2:]] for row in rows], field_projection(document["source"]["headers"])
+
     def setup(source, document):
         if any(
             source.info.get(key) != value
@@ -618,9 +647,8 @@ def _build_dense_grid(collection, title, sources, folder, mode):
         ):
             raise ValueError("A source analysis changed before organization.")
         columns = source.info["headers"]
-        projection = {positions[key]: f"v{i}" for i, key in enumerate(column_keys(columns))}
         fields = [f"{source.column(i)} AS v{i}" for i in range(len(columns))]
-        values = [projection.get(i, "NULL::VARCHAR") for i in range(len(headers) - 3)]
+        values = field_projection(columns)
         return f"SELECT __row_id,{','.join(fields)} FROM events", len(fields), values
 
     try:
@@ -631,7 +659,7 @@ def _build_dense_grid(collection, title, sources, folder, mode):
             + ")"
         )
         for number, (document, origin, prepared) in enumerate(
-            _prepared_sources(collection, sources, setup), 1
+            _prepared_sources(collection, sources, setup, cached_projection), 1
         ):
             check_cancel()
             collection.progress(
@@ -659,6 +687,7 @@ def _build_dense_grid(collection, title, sources, folder, mode):
             try:
                 query, field_count, values = setup(source, document)
                 rows = _small_source_rows(source, query, field_count)
+                remember_existing(collection, source, document)
                 if rows is not None:
                     copied = len(rows)
                     small.add(rows, total, origin, values=values)

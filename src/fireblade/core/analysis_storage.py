@@ -4,13 +4,69 @@ Only an empty, object-free database can receive the explicit CSV import reader.
 Existing analyses keep external access disabled, including portable import.
 """
 
+import errno
 import json
+import os
+import tempfile
+from contextlib import closing, contextmanager
+from functools import lru_cache
+from pathlib import Path
 
 import duckdb
 
 from fireblade.core.paths import same_file
 
 CONFIG = {"autoload_known_extensions": False, "autoinstall_known_extensions": False}
+
+
+@lru_cache(maxsize=32)
+def supports_small_database(directory: Path):
+    """Check whether this collection can publish closed files without overwriting."""
+    if os.name == "nt":
+        return True  # Windows rename is exclusive.
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".link-check-", suffix=".tmp", dir=directory) as tmp:
+        source = Path(tmp) / "probe"
+        source.touch()
+        try:
+            os.link(source, source.with_name("link"))
+        except OSError as exc:
+            if exc.errno in (
+                errno.ENOTSUP,
+                errno.EOPNOTSUPP,
+                errno.EPERM,
+                errno.EACCES,
+                errno.ENOSYS,
+            ):
+                return False
+            raise
+    return True
+
+
+@contextmanager
+def new_small_database(target: Path, threads: int):
+    """Create one private DuckDB file; publish only the closed, complete database."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(target) or os.path.lexists(str(target) + ".wal"):
+        raise FileExistsError(target)
+    with tempfile.TemporaryDirectory(
+        prefix=".writing-", suffix=".tmp", dir=target.parent
+    ) as directory:
+        staged = Path(directory) / "new.timeline"
+        # This filename is newly allocated inside a private directory. No received
+        # database, catalog or SQL is ever opened with external access enabled.
+        config = dict(CONFIG, default_block_size=16384, threads=threads)
+        with closing(duckdb.connect(str(staged), config=config)) as connection:
+            yield staged, connection
+        if os.path.lexists(str(staged) + ".wal"):
+            raise OSError("Uncheckpointed journal on the new analysis")
+        if os.path.lexists(str(target) + ".wal"):
+            raise FileExistsError(str(target) + ".wal")
+        if os.name == "nt":
+            # Windows rename is atomic and refuses an existing destination.
+            staged.rename(target)
+        else:
+            os.link(staged, target)
 
 
 def connect_analysis(path, *, read_only=False, allow_empty_import=False):

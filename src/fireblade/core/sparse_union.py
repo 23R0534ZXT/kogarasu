@@ -163,6 +163,7 @@ def build_sparse_grid(collection, title, sources, folder, mode):
     )
     from fireblade.core.engine import Case
     from fireblade.core.models import View
+    from fireblade.core.small_grid_cache import remember_existing
 
     headers, positions, used = [], {}, set()
     state = getattr(collection, "progress_state", None)
@@ -198,6 +199,17 @@ def build_sparse_grid(collection, title, sources, folder, mode):
     expected = sum(int(document["source"]["rows"]) for document, _ in sources)
     completed = False
     small = _SmallUnionBatch(collection, case)
+
+    def cached_projection(document, rows):
+        indices = [positions[key] for key in column_keys(document["source"]["headers"])]
+        return [
+            (
+                row[0],
+                row[1],
+                {index: value for index, value in zip(indices, row[2:]) if value is not None},
+            )
+            for row in rows
+        ], ("clock", "fields")
 
     def setup(source, document):
         if not source.matches_source_info(document["source"]):
@@ -236,7 +248,7 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             + f', "{FIELD_COLUMN}" MAP(INTEGER,VARCHAR))'
         )
         for number, (document, origin, prepared) in enumerate(
-            _prepared_sources(collection, sources, setup), 1
+            _prepared_sources(collection, sources, setup, cached_projection), 1
         ):
             check_cancel()
             collection.progress(
@@ -264,6 +276,7 @@ def build_sparse_grid(collection, title, sources, folder, mode):
             try:
                 query, field_count, fields = setup(source, document)
                 rows = _small_source_rows(source, query, field_count)
+                remember_existing(collection, source, document)
                 if rows is not None:
                     count = len(rows)
                     small.add(rows, total, origin)

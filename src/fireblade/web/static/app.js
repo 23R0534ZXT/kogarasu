@@ -1022,19 +1022,28 @@ function progressOpen(operation) {
   bar.classList.add("indeterminate");
   $("import-progress-log").innerHTML = "";
   $("import-progress-note").textContent = operation.note || (operation.kind === "import"
-    ? "Stopping an import keeps what was already written in this case: nothing is deleted."
+    ? "Stop ends this import at the next checkpoint. Completed analysis grids stay in the case."
     : "The command runs on the service. Close this window to work elsewhere; Jobs lets you return to it.");
   $("import-progress-stop").hidden = operation.kind === "erasure";
   $("import-progress-stop").disabled = !operation.job || operation.stopping || operation.stopRequested;
   bar.parentElement.removeAttribute("aria-valuenow");
   $("import-progress-modal").classList.add("show");
+  paintProgressPreview(operation);
   if (operation.payload) progressPaint(operation.payload);
 }
 
 function updateOperation(operation, payload) {
   operation.payload = payload;
   renderActiveOperations();
+  if (operation.kind === "import" && state.openCase?.id === operation.caseId && !state.openCase.analyses.length) {
+    if (payload.preview_available) loadImportPreview(operation);
+    else if (operation.preview || payload.preview_error) {
+      operation.preview = null;
+      renderEmptyCaseGrid();
+    }
+  }
   if (!operationVisible(operation)) return;
+  paintProgressPreview(operation);
   $("import-progress-stop").disabled = !operation.job || operation.stopping || operation.stopRequested;
   progressPaint(payload);
 }
@@ -1881,6 +1890,7 @@ async function followImportJob(job, operation) {
   const own = !operation;
   operation ||= createOperation("import", "Importing", state.openCase?.id);
   operation.job = job;
+  operation.preview = null;
   operation.stopRequested = false;
   if (operationVisible(operation)) $("import-progress-stop").disabled = false;
   for (;;) {
@@ -1966,8 +1976,8 @@ async function stopImportJob() {
 function importStoppedMessage(files, kept) {
   const parts = [];
   if (files) parts.push(`${files} file(s) imported`);
-  if (kept) parts.push(`${kept} analysis(es) written before the stop kept`);
-  return "Import stopped — " + (parts.length ? parts.join(", ") : "nothing had been written yet");
+  if (kept) parts.push(`${kept} completed analysis grid${kept === 1 ? "" : "s"} kept`);
+  return "Import stopped — " + (parts.length ? parts.join(", ") : "no analysis grid was created");
 }
 
 function importReadIssues(result) {
@@ -2459,9 +2469,68 @@ function renderCaseSelection() {
 let caseOpenRevision = 0;
 let importCatalogueRequest = 0;
 
+async function loadImportPreview(operation) {
+  const job = operation.job;
+  if (!job || !operation.payload?.preview_available || operation.preview || operation.previewRequest === job) return;
+  operation.previewRequest = job;
+  try {
+    const preview = await api(`/api/import-jobs/${job}/preview`);
+    if (activeOperations.get(operation.token) !== operation || operation.job !== job || !operation.payload?.preview_available) return;
+    operation.preview = preview;
+    if (state.openCase?.id === operation.caseId && !state.openCase.analyses.length) renderEmptyCaseGrid();
+    if (operationVisible(operation)) paintProgressPreview(operation);
+  } catch (error) {
+    if (error.status !== 404 && operation.job === job && !operation.previewWarning) {
+      operation.previewWarning = true;
+      rememberMessage(`${operation.caseName}: ${error.message}`, true);
+    }
+  } finally {
+    if (operation.previewRequest === job) operation.previewRequest = null;
+  }
+}
+
+function importPreviewTable(preview) {
+  const table = document.createElement("table");
+  table.className = "import-preview";
+  table.setAttribute("aria-label", "Verified import preview");
+  table.createCaption().textContent = `${preview.label} · Read-only preview during import · First ${preview.rows.length} of ${preview.total_rows} rows · ${preview.columns.length} of ${preview.total_columns} fields`;
+  const header = table.createTHead().insertRow();
+  for (const name of preview.columns) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = name;
+    header.append(th);
+  }
+  const body = table.createTBody();
+  for (const values of preview.rows) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().textContent = value ?? "";
+  }
+  return table;
+}
+
+function paintProgressPreview(operation) {
+  const panel = $("import-preview-panel"), target = $("import-preview-rows");
+  const job = operation?.payload?.preview_available ? operation.job : "";
+  if (panel.dataset.job !== job) {
+    panel.open = false;
+    panel.dataset.job = job;
+    target.replaceChildren();
+  }
+  panel.hidden = !job;
+  if (!job || !panel.open) return;
+  if (!operation.preview) loadImportPreview(operation);
+  else if (!target.firstChild) target.append(importPreviewTable(operation.preview));
+}
+
 function renderEmptyCaseGrid() {
-  if ([...activeOperations.values()].some(op => op.kind === "import" && op.caseId === state.openCase?.id)) {
-    clearGrid("Import in progress. Analyses will appear when the import finishes.");
+  const imports = [...activeOperations.values()].filter(op => op.kind === "import" && op.caseId === state.openCase?.id);
+  const operation = imports.find(op => op.preview) || imports[0];
+  if (operation) {
+    clearGrid("Import in progress. Waiting for verified analyses.");
+    if (operation.preview) $("grid-empty").replaceChildren(importPreviewTable(operation.preview));
+    else if (operation.payload?.preview_error) $("grid-empty").textContent = "Import in progress. The verified preview could not be opened.";
+    else loadImportPreview(operation);
   } else {
     clearGrid("Import the first evidence", [["Import evidence…", "import-evidence"]],
       "Choose a file, a collection folder or a disk image for this case.");
@@ -11283,6 +11352,7 @@ function wire() {
   });
   $("disk-kind").addEventListener("change", () => { updateDiskKeyField(); refreshDiskSpace(); });
   $("import-progress-stop").addEventListener("click", stopImportJob);
+  $("import-preview-panel").addEventListener("toggle", () => paintProgressPreview(displayedOperation));
   $("background-jobs").addEventListener("click", () => {
     closeModals();
     renderActiveOperations();

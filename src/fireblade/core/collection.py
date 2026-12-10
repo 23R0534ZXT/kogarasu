@@ -1326,6 +1326,7 @@ class Collection:
         self.request_archive_password = None
         self.progress_state = CollectionProgress()
         self.ready = lambda documents: None
+        self.on_verified_source = None
         # A workspace can prepare the default analysis view while its writer
         # is still open. The callback must not publish or alter evidence.
         self.prepare_analysis = lambda case, document: None
@@ -1552,14 +1553,44 @@ class Collection:
     def _import_once(
         self, csv, kind, view, register, budget, evidence=None, *, source_fingerprint=None
     ):
-        from fireblade.core.small_grid_cache import capture_rows, store_rows
+        from fireblade.core.analysis_storage import supports_small_database
+        from fireblade.core.small_grid_cache import store_rows
 
         target = self.output / "analyses" / (uuid.uuid4().hex + ".timeline")
-        case = Case(target, settings=budget)
+        small = (
+            kind != "native"
+            and Path(csv).stat().st_size <= 32 * 1024
+            and supports_small_database(target.parent)
+        )
+        with ExitStack() as writer:
+            if small:
+                case = writer.enter_context(Case.small_collection_writer(target, budget))
+            else:
+                if os.path.lexists(target) or os.path.lexists(str(target) + ".wal"):
+                    raise FileExistsError(target)
+                case = Case(target, settings=budget)
+                writer.callback(case.close)
+            try:
+                document, layout_rows = self._load_analysis_output(
+                    case, target, csv, kind, view, evidence, source_fingerprint
+                )
+            except BaseException:
+                if not small:
+                    writer.close()
+                    target.unlink(missing_ok=True)
+                raise
+        if register:
+            self.report["documents"].append(document)
+        store_rows(self, document, layout_rows)
+        self.analysis_committed(document)
+        return str(target) if register else document
+
+    def _load_analysis_output(self, case, target, csv, kind, view, evidence, source_fingerprint):
+        from fireblade.core.small_grid_cache import capture_rows
+
         with self._case_lock:
             self._active_case = case
             self._cases.add(case)
-        failed = False
         try:
             self.progress("Chargement Fireblade : " + Path(csv).name)
             provenance = None
@@ -1602,23 +1633,11 @@ class Collection:
             )
             self.prepare_analysis(case, document)
             layout_rows = capture_rows(case, document)
-            if register:
-                self.report["documents"].append(document)
-                return str(target)
-            return document
-        except BaseException:
-            failed = True
-            raise
+            return document, layout_rows
         finally:
             with self._case_lock:
                 self._active_case = None
                 self._cases.discard(case)
-                case.close()
-            if failed:
-                target.unlink(missing_ok=True)
-            else:
-                store_rows(self, document, layout_rows)
-                self.analysis_committed(document)
 
     def interrupt(self):
         with self._case_lock:
@@ -2296,7 +2315,10 @@ class Collection:
         """Hook for immutable, closed results after source integrity checks."""
         if entry["status"] not in ("complete", "attention"):
             del self.report["documents"][start:]
-        elif self.report["organization"] == "files":
+            return
+        if self.on_verified_source and start < len(self.report["documents"]):
+            self.on_verified_source(self.report["documents"][start:])
+        if self.report["organization"] == "files":
             self.ready(copy.deepcopy(self.report["documents"][start:]))
 
     def parse_linux(self, source, output):

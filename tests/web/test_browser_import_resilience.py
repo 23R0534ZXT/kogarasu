@@ -138,6 +138,80 @@ def test_background_import_refreshes_current_case_without_switching_tabs(
             expect(page.locator("#search")).to_have_value("KEEP")
 
 
+def test_first_verified_rows_are_readable_while_the_folder_job_runs(
+    server, tmp_path, monkeypatch, record_property
+):
+    import os
+    import threading
+    import time
+
+    import httpx
+    from test_audit_fix_service import _snapshot
+
+    from fireblade.core.collection import Collection, ToolPack
+    from fireblade.web.service import Library
+
+    if os.environ.get("FIREBLADE_TEST_IMAGE"):
+        pytest.skip("The controlled job uses an in-process Host")
+    name = "First verified rows"
+    cid = make_case(server, name)
+    other = "Different investigation"
+    make_case(server, other)
+    source = tmp_path / "source.csv"
+    source.write_text("Code\n0019\n", encoding="utf-8")
+    output = tmp_path / "verified"
+    snapshot = _snapshot(output / "analyses" / "first.timeline", source)
+    collection = Collection(source, output, ToolPack(tmp_path / "tools"), _reopening=True)
+    job = dict(
+        id="fixture",
+        kind="import",
+        identifier=cid,
+        status="running",
+        finished=None,
+        cancel=threading.Event(),
+        collection=collection,
+        message="Reading the next source",
+    )
+
+    def controlled_job(library, identifier, target, **options):
+        assert identifier == cid
+        with library._lock:
+            monkeypatch.setitem(library._jobs, job["id"], job)
+            library._enable_import_preview(job, collection)
+        return {"job": job["id"]}
+
+    monkeypatch.setattr(Library, "start_import_job", controlled_job)
+    with (
+        browser_page(server[0], name, wait_rows=False) as page,
+        httpx.Client(base_url=server[0]) as client,
+    ):
+        _open(page)
+        _path(page, source)
+        page.click("#preview-import")
+        expect(page.locator("#import-progress-info")).to_be_visible()
+        document = dict(
+            path=snapshot.path, source=snapshot.source_info, verification=dict(rows=1, status="ok")
+        )
+        start = time.monotonic()
+        collection.report["documents"] = [document]
+        collection.publish_results(0, {"status": "complete"})
+        sampled = time.monotonic()
+        page.get_by_text("Preview verified rows", exact=True).click(timeout=6000)
+        expect(page.locator("#import-progress-modal table.import-preview")).to_contain_text("0019")
+        record_property("capture_seconds", round(sampled - start, 4))
+        record_property("seconds_verified_to_edge", round(time.monotonic() - start, 4))
+        page.get_by_role("button", name="Keep running in background").click()
+        expect(page.locator("#grid-empty table.import-preview")).to_contain_text("0019")
+        expect(page.locator("#grid-empty")).to_contain_text("source.csv")
+        assert page.evaluate("state.openCase.analyses.length") == 0
+        assert client.get("/api/import-jobs/fixture").json()["status"] == "running"
+        switch_case(page, other)
+        expect(page.get_by_role("table", name="Verified import preview")).to_have_count(0)
+        expect(page.locator("#grid-empty")).to_contain_text("Import the first evidence")
+        assert client.post("/api/import-jobs/fixture/cancel").json()["cancelled"]
+        assert client.get("/api/import-jobs/fixture/preview").status_code == 404
+
+
 def switch_case(page, name):
     page.keyboard.press("Escape")
     page.click('.tabs .tab:text-is("Cases")')

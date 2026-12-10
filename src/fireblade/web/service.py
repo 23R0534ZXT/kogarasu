@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import time as clock
@@ -71,6 +72,35 @@ from fireblade.web.search_cache import SearchCache, file_identity, search_identi
 
 # Columns the grid always shows before the analysis own columns, in display order.
 META_COLUMNS = ["__row_id"]
+TREE_CACHE_BYTES = 32 * 1024**2
+
+
+def _tree_bytes(value):
+    """Size the retained tree and its dependencies, counting shared objects once."""
+    seen = set()
+    total = 0
+
+    def visit(item):
+        nonlocal total
+        if total > TREE_CACHE_BYTES or id(item) in seen:
+            return
+        seen.add(id(item))
+        total += sys.getsizeof(item)
+        if isinstance(item, dict):
+            for key, child in item.items():
+                visit(key)
+                visit(child)
+                if total > TREE_CACHE_BYTES:
+                    break
+        elif isinstance(item, (list, tuple, set)):
+            for child in item:
+                visit(child)
+                if total > TREE_CACHE_BYTES:
+                    break
+
+    visit(value)
+    return total
+
 
 # The comparisons are the core's own list, never a copy of it: a filter or a rule the desktop can
 # write must be one the Host accepts.
@@ -616,27 +646,29 @@ class Library:
         }
         if (
             stamp
-            and stamp[2] <= 32 * 1024**2
             and dependencies is not None
             and (
                 self._metadata_stamp(report) == stamp
                 and all(self._metadata_stamp(path) == signature for path, signature in dependencies)
             )
         ):
-            # The receipt can be large; cap retained tree summaries by receipt
-            # bytes as well as count and never keep the parsed receipt itself.
+            # The raw receipt is discarded. Account for what remains in the
+            # cache even when a large inventory was needed to produce the tree.
+            cache_size = _tree_bytes((cache_key, stamp, dependencies, result))
             with self._lock:
                 previous = self._collection_tree_cache.pop(cache_key, None)
                 if previous:
-                    self._collection_tree_bytes -= previous[0][2]
-                self._collection_tree_cache[cache_key] = stamp, dependencies, result
-                self._collection_tree_bytes += stamp[2]
+                    self._collection_tree_bytes -= previous[3]
+                if cache_size > TREE_CACHE_BYTES:
+                    return result
+                self._collection_tree_cache[cache_key] = stamp, dependencies, result, cache_size
+                self._collection_tree_bytes += cache_size
                 while (
                     len(self._collection_tree_cache) > 4
-                    or self._collection_tree_bytes > 32 * 1024**2
+                    or self._collection_tree_bytes > TREE_CACHE_BYTES
                 ):
                     _, removed = self._collection_tree_cache.popitem(last=False)
-                    self._collection_tree_bytes -= removed[0][2]
+                    self._collection_tree_bytes -= removed[3]
         return result
 
     @staticmethod
@@ -7300,7 +7332,7 @@ class Library:
             self._publish_import(identifier, output)
             unreadable = sum(1 for item in files if item.get("status") in ("attention", "error"))
             if status == "cancelled":
-                message = "Import stopped before anything was written."
+                message = "Import stopped before an analysis grid was created. See Imports for the inventory report."
             elif unreadable:
                 message = (
                     f"No analysis produced: {unreadable} file(s) could not be read. "
@@ -8515,6 +8547,7 @@ class Library:
 
     def _enable_import_preview(self, job, collection):
         """Take one bounded sample in source order, after the reader verifies and closes it."""
+
         def capture(documents):
             for document in documents:
                 verification = document.get("verification") or {}
@@ -8523,11 +8556,18 @@ class Library:
                 # This callback runs on the ordered collection coordinator. Release the
                 # connection before returning so publication, cancellation and edits never
                 # have to wait for a browser or compete with a different DuckDB open mode.
-                collection.ready = lambda _documents: None
+                collection.on_verified_source = None
                 if job["cancel"].is_set():
                     return
                 try:
-                    with closing(Case(document["path"], read_only=True, threads=1)) as case:
+                    with closing(
+                        Case(
+                            document["path"],
+                            settings=collection.settings,
+                            read_only=True,
+                            threads=1,
+                        )
+                    ) as case:
                         names = case.headers[:12]
                         fields = []
                         for index in range(len(names)):
@@ -8542,7 +8582,9 @@ class Library:
                         ).fetchall()
                         source = document["source"]
                         preview = dict(
-                            label=str(source.get("label") or self._label(source, document["path"]))[:512],
+                            label=str(source.get("label") or self._label(source, document["path"]))[
+                                :512
+                            ],
                             columns=[name[:256] for name in names],
                             rows=rows,
                             total_columns=len(case.headers),
@@ -8557,7 +8599,7 @@ class Library:
                         job["preview"] = preview
                 return
 
-        collection.ready = capture
+        collection.on_verified_source = capture
 
     def import_preview(self, job_id):
         with self._lock:
