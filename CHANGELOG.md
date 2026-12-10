@@ -7,6 +7,28 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.16.6] — 2026-12-10
+
+### Changed
+
+- New collections open with one grid per artifact family. Analysts can preview
+  verified records during import and while Host builds the combined grid.
+- Speed up folder inventory, browser transfers and ZIP extraction. Reuse verified
+  family rows when building a combined grid and batch small alternating tables
+  such as Prefetch detail and timeline results.
+- Size the first row request and the rendered column window to the viewport. Combined grids
+  with a few dominant dense sources can store their frequent fields in native
+  columns while keeping other fields in compact maps.
+
+### Fixed
+
+- Read supported ZIP64 collector trailers and preserve member timestamps. Use the
+  file signature to route Firefox JSON backups, and retry generated CSV records
+  that exceed the initial record-size limit.
+- Preserve the paths and bytes of batched browser folder uploads across retries
+  and concurrent directory creation. Analysts can keep reading a published grid
+  while another layout is built.
+
 ## [0.16.5] — 2026-12-10
 
 ### Large collection performance
@@ -579,7 +601,9 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.4...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.6...HEAD
+[0.16.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.5...v0.16.6
+[0.16.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.1...v0.16.2

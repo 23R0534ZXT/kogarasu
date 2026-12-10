@@ -1,3 +1,67 @@
+# Kogarasu 0.16.6 — Faster collection imports and wide grids
+
+New collections open with a grid for each artifact family. You can inspect the
+first verified records during import. When you select the combined grid for the
+first time, Host shows a read-only preview while it builds the full view. Once
+the build completes, the normal grid supports filtering and navigation through
+the last row.
+
+## Import and analysis
+
+- Folder inventory reuses identity-checked file probes. The browser groups small
+  uploads, streams large files and can retry a partially received folder while
+  preserving each relative path and its bytes.
+- ZIP collection imports handle supported ZIP64 trailers, preserve member clocks
+  and extract independent entries in bounded groups. Compatible native Windows
+  readers can process verified extracted inputs in batches.
+- Files with the Firefox JSON compression signature reach the JSON reader even
+  when their suffix suggests a different format. Generated CSVs with oversized
+  records get a bounded retry.
+- The first combined grid can reuse verified row ranges from the artifact
+  families. If the stored ranges or their inputs have changed, Host reads the
+  original analyses. Small alternating family tables share database writes
+  while preserving row order, provenance and missing fields.
+- The browser reuses confirmed grid headers and renders the rows and columns
+  needed for the viewport. In very wide combined grids dominated by a few large
+  dense sources, Host stores their frequent fields column by column. Older case
+  grids remain readable.
+
+## Browser qualification
+
+Each input was imported once per revision into a fresh case using a dedicated
+headless Edge session on the same machine. The reference ran first. Windows
+retained its filesystem cache between runs. The comparison covers the final
+optimization pass from `3627316` to `052ac68` during development of 0.16.6.
+The ZIP was selected through the file chooser. The extracted public Magnet
+folder was selected by server path in the browser. Times are seconds.
+
+| Input and operation | Reference | Final |
+| --- | ---: | ---: |
+| ZIP with 2,674 regular members · import completion | 134.769 | 112.884 |
+| ZIP · first family cells visible | 135.357 | 113.308 |
+| ZIP · first complete combined grid | 44.056 | 27.859 |
+| Public folder with 50,100 files · import completion | 424.524 | 358.518 |
+| Public folder · first family cells visible | 426.237 | 359.921 |
+| Public folder · first complete combined grid | 51.872 | 50.085 |
+
+Import and first-family times start at the import click. Combined-grid times
+start at its first selection and end when the full grid shows its cells. The
+read-only combined previews appeared earlier, at 1.619 seconds for the ZIP and
+4.007 seconds for the public folder on the final revision.
+
+The ZIP produced 17 families and 1,390,187 rows with 12,628 fields in the
+combined grid. An independent check verified each member's size, SHA-256 and
+CRC. Comparison of all 47,227,169 original logical cells found differences
+only in generated working paths and independently confirmed run-dependent
+timestamps.
+
+The public folder produced 14 families, 2,391,756 rows and 146,003 combined
+fields on both runs. Both recorded eight failed files, 146 warnings and zero
+incomplete members. Only one original analysis qualified for columnar storage,
+covering 26.33% of the rows. The required coverage is 50%, so this grid used
+the existing compact map format. The final browser run reached row 2,391,756
+in 0.380 seconds once the grid was available.
+
 # Kogarasu 0.16.5 — Large collection performance
 
 This release improves the behavior of large Windows and mixed-source collections:
