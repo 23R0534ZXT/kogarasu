@@ -36,6 +36,14 @@ rows and 1,751,181 original cell values with zero mismatches. Repeated layout
 switches reuse already materialized data; they do not represent first-build
 timings.
 
+A physical 4.242 GB synthetic workload imported 7.2 million rows. After a
+checkpoint sync failure during the first layout build, the retained raw case
+was successfully used for two complete layout cycles, with exact row counts
+and source hashes preserved. The cached family and combined switches took
+1.10 and 0.50 seconds respectively under the measured conditions. The
+release retains bounded durable checkpointing and explicitly reports
+persistent storage failures.
+
 The [performance qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.5/docs/validation/reports/large-collection-performance.md)
 records measured before/after operations, genuine Windows reader outcomes,
 large synthetic stress tests, exact row counts, and source integrity controls.

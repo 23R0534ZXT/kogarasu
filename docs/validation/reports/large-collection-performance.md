@@ -370,3 +370,39 @@ error. The retry uses one query thread, retains successfully staged
 siblings, honors cancellation, and does not hide a persistent storage
 failure. Regression tests simulate both recoverable and persistent sync
 failures and verify that original grids and source bytes remain unchanged.
+
+The recovery was then carried out on the **same committed raw case, without
+re-importing the sources**, with two complete switching cycles:
+
+| Operation | Verified grids | Rows |
+|---|---:|---:|
+| Original files | 72 | 7,200,000 |
+| First families | 6 | 7,200,000 |
+| First combined | 1 | 7,200,000 |
+| Return to files | 72 | 7,200,000 |
+| Cached families | 6 | 7,200,000 |
+| Cached combined | 1 | 7,200,000 |
+| Return to files | 72 | 7,200,000 |
+
+**PASS**: all source reference partitions and sampled values (24 in each
+distinct layout), first/repeat and deep-page queries, and full pre/post
+source manifest hashes matched. No new reader import was performed. The
+raw source import had taken 132.07 s (72 complete files; 598.5 MiB sampled
+process-tree RSS). The recovered layout campaign observed 249 fsync/fdatasync
+calls and zero syscall errors. Under syscall tracing and simultaneous native
+corpus work, first family and combined builds took 287.51 and 479.55 s;
+these are functional measurements under concurrent load, not isolated
+first-build throughput. The second family switch took **1.097 s**,
+the second combined switch **0.503 s**, and the second return to files
+**0.460 s**. Combined first/repeat page median 0.916/0.239 s; sampled deep
+family pages median 3.997 s. Peak process RSS 1,374.8 MiB; minimum free
+storage 9.20 GB. See the separate initial failure, integrity, and recovery
+JSON reports. This is a real physical 4.242 GB synthetic scale qualification,
+not a 100 GB acquisition.
+
+The CI follow-up also found and fixed deterministic bookmark ordering
+with parallel queries, compact supporting-file navigation for a very wide
+merged family, legacy memory-fault injection for native layout builds, and
+missing translations. Targeted tests for these fixes passed; intentional
+layout behavior still verifies both original configuration sources and
+their exact far-column values.

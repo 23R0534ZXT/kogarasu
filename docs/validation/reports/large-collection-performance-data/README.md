@@ -36,8 +36,17 @@ reader fields. The actual source SHA-256 aggregate was unchanged.
 | [Physical 4 GB synthetic source manifest](scale-4gb-synthetic-manifest.json) | 72 deterministic CSV files, 4,242,016,704 bytes, 7,200,000 records; six families, repeated compressible blocks, not acquired evidence |
 | [Initial 4 GB stress failure](scale-4gb-synthetic-initial-failure.json) | Import and raw grid checks passed; first family materialization failed during a DuckDB automatic checkpoint with `fsync failed` despite free disk. Failed layout is not a pass. |
 | [Post-failure integrity](scale-4gb-synthetic-post-failure-integrity.json) | Complete source re-hash, all 72 original grids and 7,200,000 row-ID ranges independently verified. No partial layout was published. |
+| [Same-case 4 GB recovery](scale-4gb-synthetic-recovery.json) | Two complete layout cycles on the original committed raw case after the checkpoint patch: 72→6→1→72→6→1→72 grids, exactly 7,200,000 rows each time, sampled values/deep pages and complete source SHA-256 verified. 249 traced sync calls, zero errors. |
 
 Wall times from concurrent functional runs are descriptive, not controlled
 performance comparisons. File sizes refer to actual logical file bytes;
 physical allocation is reported where supported, and RSS sums can count shared
 memory more than once.
+
+The 4 GB first import took 132.071 s and committed all original grids before
+the initial layout failure. The traced same-case retry succeeded: first family
+and combined builds took 287.508 s and 479.552 s under the concurrent native
+corpus campaign. Cached second family and combined switches were 1.097 s and
+0.503 s respectively. The first-build duration includes substantial concurrent
+and tracing overhead; the recovery demonstrates correctness and reuse, not a
+controlled first-build speed improvement.

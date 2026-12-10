@@ -2448,7 +2448,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     // A compact supporting-files union can precede forensic families in the
     // session's natural ordering. Prefer an actual artifact on a fresh open
     // without overriding the analyst's saved or explicit source selection.
-    const initial = first?.family === "Supporting files"
+    const initial = mergedSupportingGrid(first)
       ? detail.analyses.find(item => !["Supporting files", "Files inventory"].includes(item.family)) || first
       : first;
     const analysis = detail.analyses.find(item => item.index === analysisIndex || item.recorded_path === analysisIndex)
@@ -8809,6 +8809,13 @@ function treeMatchesFile(file, term) {
   return [file.path, file.label].some(value => String(value || "").toLowerCase().includes(term));
 }
 
+function mergedSupportingGrid(item) {
+  // A raw supporting document still gets its ordinary, directly visible
+  // leaf. Only a merged grid backed by multiple original files needs the
+  // synthetic Supporting files group when it is the family's only grid.
+  return item?.family === "Supporting files" && (item.tree_source_files || []).length > 1;
+}
+
 function treeFileMatches(item) {
   if (!treeState.term) return [];
   const files = item.tree_source_files || [];
@@ -8964,19 +8971,20 @@ function treeHtml(analyses) {
     const activeFamily = rootActive ? owner.families.get(active.family || "Other artifacts") : null;
     const families = treePage(owner.groups, familyPageKey, TREE_GROUP_PAGE_SIZE, activeFamily);
     const familyKeyFor = family => `f|${key}|${family}`;
+    const groupedFamily = group => group.members.length > 1 || mergedSupportingGrid(group.members[0]);
     for (const group of families) {
       const familyKey = familyKeyFor(group.family);
-      if ((group.family === "Supporting files" || group.members.length > TREE_PAGE_SIZE || owner.groups.length > 8)
+      if (groupedFamily(group) && (group.family === "Supporting files" || group.members.length > TREE_PAGE_SIZE || owner.groups.length > 8)
           && !treeState.initialized.has(familyKey)) {
         treeState.initialized.add(familyKey);
         if (group !== activeFamily) treeState.collapsed.add(familyKey);
       }
     }
-    const familyOpenFor = group => (group.members.length === 1 && group.family !== "Supporting files")
+    const familyOpenFor = group => !groupedFamily(group)
       || narrowSearch || !treeState.collapsed.has(familyKeyFor(group.family));
     const leafSize = Math.min(TREE_PAGE_SIZE, Math.max(1, Math.floor(rootBudget / Math.max(1, families.filter(familyOpenFor).length))));
     for (const { family, members, oneGrid } of families) {
-      if (members.length === 1 && family !== "Supporting files") {
+      if (members.length === 1 && !mergedSupportingGrid(members[0])) {
         const item = members[0];
         html.push(treeLeaf(item, 1, undefined, true, fileSize));
         continue;
