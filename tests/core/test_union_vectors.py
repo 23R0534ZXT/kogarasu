@@ -77,3 +77,50 @@ def test_small_union_writes_whole_vectors_and_preserves_values(sparse):
         assert all(not isinstance(p, (list, dict, tuple)) for p in params_seen), (
             "Binding nested Python objects makes the driver infer a type for every cell"
         )
+
+
+@pytest.mark.parametrize(
+    "mix_dense, width, row_limit, expected_writes",
+    [(True, 4, 32, 1), (True, 4, 3, 3), (False, 4, 32, 8), (True, 65, 32, 8)],
+)
+def test_alternating_dense_projections_keep_physical_order_and_missing_fields(
+    monkeypatch, mix_dense, width, row_limit, expected_writes
+):
+    from fireblade.core import collection_organization
+
+    monkeypatch.setattr(collection_organization, "SMALL_BATCH_ROWS", row_limit)
+    # Logical columns are "Path", "Path" again, "path", "Time". The second
+    # source has only Time, Path. Repeat both many times in alternating order.
+    padding = ["NULL::VARCHAR"] * (width - 4)
+    with duckdb.connect() as db:
+        db.execute(
+            "CREATE TABLE events (__row_id BIGINT,"
+            + ",".join(f"c{i} VARCHAR" for i in range(width + 3))
+            + ")"
+        )
+        writes = []
+
+        def execute(query, params):
+            writes.append(len(params))
+            return db.execute(query, params)
+
+        case = SimpleNamespace(db=SimpleNamespace(execute=execute), operation=nullcontext)
+        batch = _SmallUnionBatch(
+            SimpleNamespace(_case_lock=threading.RLock()), case, mix_dense=mix_dense
+        )
+        expected = []
+        for i in range(8):
+            origin = ("family", str(i), "reader")
+            if i % 2:
+                row = (1, "T", "")
+                projection = ["v1", "NULL::VARCHAR", "NULL::VARCHAR", "v0"]
+                ordered = ("", None, None, "T")
+            else:
+                row = (1, "é", "second", None, "")
+                projection = ["v0", "v1", "v2", "v3"]
+                ordered = row[1:]
+            batch.add([row], i, origin, values=projection + padding)
+            expected.append((i + 1, *origin, *ordered, *([None] * len(padding))))
+        batch.flush()
+        assert db.execute("SELECT * FROM events").fetchall() == expected
+        assert len(writes) == expected_writes

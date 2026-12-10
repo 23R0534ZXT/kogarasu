@@ -473,10 +473,11 @@ class _SmallUnionBatch:
     batches have completed and the exact final cardinality is checked.
     """
 
-    def __init__(self, collection, case):
+    def __init__(self, collection, case, *, mix_dense=False):
         self.collection, self.case = collection, case
-        self.schema = None
-        self.vectors = []
+        self.mix_dense = mix_dense
+        self.groups = {}
+        self.mix_eligible = True
         self.rows = self.cells = self.bytes = 0
 
     @staticmethod
@@ -491,29 +492,35 @@ class _SmallUnionBatch:
     def add(self, rows, total, origin, *, values=None):
         from fireblade.core.collection import check_cancel
 
-        # Sparse rows already contain the verified common clock and typed map.
-        # Dense batches with different source projections must be flushed in
-        # order, so the physical row IDs remain ordered for the pager.
         sparse = values is None
         schema = (sparse, None if sparse else tuple(values), len(rows[0]))
+        # Prefetch alternates a detail and a timeline table for every file.
+        # Keep each small projection in its native vectors until the single
+        # ordered INSERT. Wider/larger inputs retain the single-shape path.
+        can_mix = self.mix_dense and not sparse and len(values) <= 64 and len(rows) <= 16
         cells = len(rows) * (len(rows[0]) + 3)
         size = sum(self._value_bytes(value) for row in rows for value in row)
         size += len(rows) * sum(self._value_bytes(value) for value in origin)
         if self.rows and (
-            self.schema != schema
+            (
+                schema not in self.groups
+                and not (self.mix_eligible and can_mix and len(self.groups) < 4)
+            )
+            or (len(self.groups) > 1 and not can_mix)
             or self.rows + len(rows) > SMALL_BATCH_ROWS
             or self.cells + cells > SMALL_BATCH_CELLS
             or self.bytes + size > SMALL_BATCH_BYTES
         ):
             self.flush()
-        if self.schema is None:
-            self.schema = schema
-            self.vectors = [[] for _ in range(len(rows[0]) + 3)]
-        self.vectors[0].extend(row[0] + total for row in rows)
+        if schema not in self.groups:
+            self.groups[schema] = [[] for _ in range(len(rows[0]) + 3)]
+        vectors = self.groups[schema]
+        self.mix_eligible = self.mix_eligible and can_mix
+        vectors[0].extend(row[0] + total for row in rows)
         for index, value in enumerate(origin, 1):
-            self.vectors[index].extend([value] * len(rows))
+            vectors[index].extend([value] * len(rows))
         for index, vector in enumerate(zip(*(row[1:] for row in rows)), 4):
-            self.vectors[index].extend(vector)
+            vectors[index].extend(vector)
         self.rows += len(rows)
         self.cells += cells
         self.bytes += size
@@ -525,13 +532,9 @@ class _SmallUnionBatch:
         ):
             self.flush()
 
-    def flush(self):
-        from fireblade.core.collection import check_cancel
-
-        if not self.rows:
-            return
-        check_cancel()
-        sparse, values, _ = self.schema
+    @staticmethod
+    def _select(schema):
+        sparse, values, width = schema
         names = ["__row_id", "c0", "c1", "c2"]
         types = ["BIGINT", "VARCHAR", "VARCHAR", "VARCHAR"]
         if sparse:
@@ -539,31 +542,44 @@ class _SmallUnionBatch:
             types += ["VARCHAR", "MAP(INTEGER,VARCHAR)"]
             output = names
         else:
-            fields = [f"v{i}" for i in range(len(self.vectors) - 4)]
+            fields = [f"v{i}" for i in range(width - 1)]
             names += fields
             types += ["VARCHAR"] * len(fields)
             output = names[:4] + list(values)
-        query = (
-            f"INSERT INTO {getattr(self.case, '_union_insert', 'events')} SELECT "
+        return (
+            "SELECT "
             + ",".join(output)
             + " FROM (SELECT "
             + ",".join(f"unnest(?::JSON::{kind}[]) AS {name}" for kind, name in zip(types, names))
             + ")"
         )
+
+    def flush(self):
+        from fireblade.core.collection import check_cancel
+
+        if not self.rows:
+            return
+        check_cancel()
+        select = " UNION ALL ".join(self._select(schema) for schema in self.groups)
+        if len(self.groups) > 1:
+            select += " ORDER BY __row_id"
+        query = f"INSERT INTO {getattr(self.case, '_union_insert', 'events')} " + select
         with self.collection._case_lock:
             self.collection._active_case = self.case
         # A Python list parameter makes DuckDB probe optional Python types per
         # cell. Bind one string per bounded vector and decode its known type in SQL.
         encoded = [
-            json.dumps(vector, ensure_ascii=False, separators=(",", ":")) for vector in self.vectors
+            json.dumps(vector, ensure_ascii=False, separators=(",", ":"))
+            for vectors in self.groups.values()
+            for vector in vectors
         ]
         with self.case.operation():
             written = self.case.db.execute(query, encoded).fetchone()[0]
         if written != self.rows:
             raise ValueError("The merged grid did not retain every source record.")
         rows_written(self.case, written)
-        self.schema = None
-        self.vectors = []
+        self.groups.clear()
+        self.mix_eligible = True
         self.rows = self.cells = self.bytes = 0
 
 
@@ -656,7 +672,7 @@ def _materialize_dense_grid(collection, title, sources, folder, mode, *, use_fam
     enable_preview(collection, case, mode, headers, expected)
     completed = False
     state = getattr(collection, "progress_state", None)
-    small = _SmallUnionBatch(collection, case)
+    small = _SmallUnionBatch(collection, case, mix_dense=mode == "artifacts")
     reader = FamilyReader(collection, case, dense_width=len(headers))
     base_clocks = True
 

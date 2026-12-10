@@ -672,8 +672,12 @@ def test_native_union_uses_bounded_ranges_and_stable_row_ids(tmp_path, monkeypat
     assert not collection._cases and collection._active_case is None
 
 
-@pytest.mark.parametrize("sparse", [False, True])
-def test_bounded_parallel_small_grid_batches_keep_exact_source_order(tmp_path, monkeypatch, sparse):
+@pytest.mark.parametrize(
+    "mode, sparse", [("combined", False), ("combined", True), ("artifacts", False)]
+)
+def test_bounded_parallel_small_grid_batches_keep_exact_source_order(
+    tmp_path, monkeypatch, mode, sparse
+):
     import json
 
     from fireblade.core import collection_organization
@@ -681,7 +685,7 @@ def test_bounded_parallel_small_grid_batches_keep_exact_source_order(tmp_path, m
 
     documents, files = [], []
     for i in range(8):
-        headers = ["TimeCreated", "Value", "First" if i < 4 else "Second"]
+        headers = ["TimeCreated", "Value", "First" if i % 2 == 0 else "Second"]
         doc = analysis(
             tmp_path,
             f"amcache-{i:02d}",
@@ -699,9 +703,13 @@ def test_bounded_parallel_small_grid_batches_keep_exact_source_order(tmp_path, m
                 ],
             )
         )
-    collection = FakeCollection(tmp_path, documents, files, "combined")
+    collection = FakeCollection(tmp_path, documents, files, mode)
     collection.settings = Settings(memory_mb=512, threads=4)
     monkeypatch.setattr(collection_organization, "SMALL_BATCH_ROWS", 4)
+    writes = []
+    monkeypatch.setattr(
+        collection_organization, "rows_written", lambda _, count: writes.append(count)
+    )
     if sparse:
         monkeypatch.setattr(collection_organization, "MAX_COLUMNS", 1)
     prepared = []
@@ -716,6 +724,8 @@ def test_bounded_parallel_small_grid_batches_keep_exact_source_order(tmp_path, m
 
     monkeypatch.setattr(collection_organization, "_prepare_small", prepare)
     organize(collection)
+    if mode == "artifacts":
+        assert writes == [4] * 4
     assert set(prepared) == {doc["path"] for doc in documents}
     item = collection.report["documents"][0]
     case = Case(item["path"], read_only=True)
@@ -729,8 +739,8 @@ def test_bounded_parallel_small_grid_batches_keep_exact_source_order(tmp_path, m
             value for i in range(8) for value in (str(i), f"r{i}")
         ]
         first, second = case.headers.index("First") + 1, case.headers.index("Second") + 1
-        assert all(row[second] is None for row in rows[:8])
-        assert all(row[first] is None for row in rows[8:])
+        for i, row in enumerate(rows):
+            assert row[second if (i // 2) % 2 == 0 else first] is None
         manifest = json.loads(Path(case.info["path"]).read_bytes())
         assert [r["path"] for r in manifest["sources"]] == [doc["path"] for doc in documents]
         assert [r["first_row"] for r in manifest["sources"]] == list(range(1, 16, 2))
