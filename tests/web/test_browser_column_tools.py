@@ -9,6 +9,22 @@ from conftest import make_case
 from playwright.sync_api import expect
 
 
+def test_medium_family_mounts_visible_columns_and_scrolls_to_last_field(server):
+    headers = [f"Field {n}" for n in range(50)]
+    values = [f"Value {n}" for n in range(50)]
+    name = "Medium family viewport"
+    make_case(server, name, ",".join(headers) + "\n" + ",".join(values) + "\n")
+    with browser_page(server[0], name, width=1000) as page:
+        cells = page.locator("#body tr[data-row='1'] [data-cell]")
+        expect(cells.filter(has_text="Value 0")).to_have_count(1)
+        assert cells.count() < len(headers)
+        page.locator("#gridbody").evaluate("el => el.scrollLeft = el.scrollWidth")
+        expect(page.get_by_role("button", name="Sort by Field 49", exact=True)).to_be_visible()
+        expect(cells.filter(has_text="Value 49")).to_be_visible()
+        page.locator("#gridbody").evaluate("el => el.scrollLeft = 0")
+        expect(cells.filter(has_text="Value 0")).to_be_visible()
+
+
 def test_branch_visibility_and_case_default_survive_reopening(server):
     name = "Column visibility across views"
     identifier = make_case(server, name, "Kind,Early,Late,Missing\na,yes,,\nb,,yes,\n")

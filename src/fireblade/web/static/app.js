@@ -2,7 +2,7 @@
 "use strict";
 
 const PAGE = 200;
-const GRID_COLUMN_WINDOW_THRESHOLD = 64;
+const GRID_COLUMN_WINDOW_THRESHOLD = 24;
 let filterTimer = null;
 const $ = (id) => document.getElementById(id);
 
@@ -466,7 +466,6 @@ function saveCopyPrefs() {
 
 /* One timestamp, written the way the analyst asked for it. A value that is not a
    date is left exactly as the source wrote it. */
-const DATE_TEXT = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/;
 
 function formatTimestamp(text, mode) {
   if (mode === "source" || text === null || text === undefined) return text;
@@ -10167,6 +10166,7 @@ function renderGrid(deferColumns = false, announce = true) {
 
   const clipped = document.documentElement.classList.contains("rowclip");
   const tagPalette = new Map(quickMarks().map(mark => [mark.code, markColours(mark)]));
+  const booleanFields = booleanColumns();
   const { roles, providerColumn } = gridFieldRoles(state.columns);
   const dataRows = state.rows.map((row) => {
     const id = row[0];
@@ -10179,10 +10179,6 @@ function renderGrid(deferColumns = false, announce = true) {
     const cells = shown.map(({ index }) => {
       if (index === undefined) return '<td class="column-spacer"></td>';
       const value = row[index];
-      // The case names its date columns when it has them; a value that reads as a
-      // full timestamp is formatted anyway, so the preference is never a no-op.
-      const isDate = (Array.isArray(state.timestamps) && state.timestamps.includes(index - 1))
-        || DATE_TEXT.test(value === null || value === undefined ? "" : String(value));
       const text = value === undefined ? "…" : value === null || value === ""
         ? "∅"
         : String(value); // the server has already written the date columns the way Preferences asked
@@ -10202,7 +10198,8 @@ function renderGrid(deferColumns = false, announce = true) {
       // Wrapped but not fitted: the text lives in a box as tall as the row.
       const [open, close] = clipped ? ['<div class="clip">', "</div>"] : ["", ""];
       const meaning = artifactValueLabel(roles.get(index), value, row[providerColumn]);
-      const content = (state.highlight || state.search) ? markText(text, [state.highlight, state.search]) : renderBoolean(index - 1, text);
+      const content = (state.highlight || state.search) ? markText(text, [state.highlight, state.search])
+        : booleanFields.has(index - 1) ? renderBoolean(text) : escapeHtml(text);
       return `<td class="${cls}${visual ? ` ${visual.cls}` : ""}"${title}${painted} data-cell="${index - 1}">${open}`
         + (visual && visual.icon ? `<span class="vicon" style="color:${visual.ink}">${visual.icon}</span>` : "")
         + (meaning ? `<span class="artifact-value" title="${escapeHtml(meaning)}">${content}</span>` : content)
@@ -10694,6 +10691,7 @@ function openColumnManager() {
   const query = $("column-search").value.trim().toLocaleLowerCase();
   const hiddenOnly = $("columns-hidden-only").checked;
   const hidden = allHiddenColumns();
+  const booleanFields = booleanColumns();
   const matches = orderedColumns().filter(({ name, index }) =>
     (!hiddenOnly || hidden.has(index)) && (index === 0 ? "Row number" : name).toLocaleLowerCase().includes(query));
   columnManagerOffset = Math.min(columnManagerOffset, Math.max(0, Math.floor((matches.length - 1) / 100) * 100));
@@ -10715,7 +10713,7 @@ function openColumnManager() {
         <select data-column-pin="${column}" aria-label="Pin ${title}">
           <option value="">Unpinned</option><option value="left" ${pinSide(column) === "left" ? "selected" : ""}>Pin left</option>
           <option value="right" ${pinSide(column) === "right" ? "selected" : ""}>Pin right</option></select>
-        <label><input type="checkbox" data-bool="${column}" ${booleanColumns().has(column) ? "checked" : ""}> Boolean</label>
+        <label><input type="checkbox" data-bool="${column}" ${booleanFields.has(column) ? "checked" : ""}> Boolean</label>
         <button type="button" class="btn" data-jump-column="${index}">Go to</button></div>` : ""}
     </div>`;
   }).join("");
@@ -11157,8 +11155,7 @@ function booleanColumns() {
   catch (_) { return new Set(); }
 }
 
-function renderBoolean(column, text) {
-  if (!booleanColumns().has(column)) return escapeHtml(text);
+function renderBoolean(text) {
   if (/^(true|vrai|1)$/i.test(text)) return "✓";
   if (/^(false|faux|0)$/i.test(text)) return "✗";
   return escapeHtml(text);
