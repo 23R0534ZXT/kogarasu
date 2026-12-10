@@ -257,16 +257,19 @@ def test_drag_headers_and_pin_keeps_header_filter_and_value_at_viewport_edge(ser
         pin.click(button="right")
         page.locator('#row-menu [data-act="pin-column"]').click()
         page.locator("#gridbody").evaluate("box => { box.scrollLeft = 0 }")
+        expect(page.locator("#head th.pinned-left[data-column='7']")).to_be_visible()
         before = pin.bounding_box()["x"]
         page.locator("#gridbody").evaluate("box => { box.scrollLeft = box.scrollWidth }")
         assert page.locator("#gridbody").evaluate("box => box.scrollLeft") > 500
+        expect(page.locator("#head th[data-column='25']")).to_be_visible()
+        expect(page.locator("#body [data-cell='6']")).to_have_text("value6")
         for cell in (
             pin,
             page.locator("#head th[data-filter-column='7']"),
             page.locator("#body [data-cell='6']"),
         ):
+            expect(cell).to_be_visible()
             assert cell.bounding_box()["x"] == pytest.approx(before, abs=1)
-        expect(page.locator("#body [data-cell='6']")).to_have_text("value6")
 
 
 def _start_header_drag(page, header):
