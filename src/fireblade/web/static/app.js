@@ -1631,12 +1631,15 @@ async function importFolder(files, retry = null) {
   finishPreviewReading(reading, identifier, items);
 }
 
-function uploadFilePreview(identifier, body, onProgress, endpoint = "preview-upload") {
-  // fetch does not expose upload progress. Keep the same multipart endpoint,
-  // but report the actual bytes sent for large evidence archives.
+function uploadFilePreview(identifier, body, onProgress, endpoint = "preview-upload", relative = "") {
+  // XHR reports progress for both multipart uploads and streamed evidence.
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", url(`/api/cases/${identifier}/${endpoint}`));
+    if (relative) {
+      request.setRequestHeader("Content-Type", "application/octet-stream");
+      request.setRequestHeader("X-Kogarasu-Relative", relative);
+    }
     request.responseType = "json";
     request.upload.onprogress = onProgress;
     request.onload = () => {
@@ -1681,9 +1684,20 @@ async function previewFiles(files) {
   for (const [index, file] of files.entries()) {
     if (!currentPreview(identifier, items)) return;
     const key = (file.webkitRelativePath || file.name).toLowerCase();
-    const batch = names.get(key) > 1 ? newUploadBatch() : sharedBatch;
-    const body = batch ? memberUploadBody(file, batch) : new FormData();
-    if (!batch) {
+    const relative = encodeURIComponent(file.webkitRelativePath || file.name);
+    const stream = file.size > 1024 * 1024 && relative.length <= 4096;
+    const batch = names.get(key) > 1 || (stream && !multiple) ? newUploadBatch() : sharedBatch;
+    let body;
+    let endpoint;
+    if (stream) {
+      body = file;
+      endpoint = `upload-folder-stream?batch=${batch}&size=${file.size}`;
+    } else if (batch) {
+      body = memberUploadBody(file, batch);
+      endpoint = "upload-folder";
+    } else {
+      body = new FormData();
+      endpoint = "preview-upload";
       body.append("file", file);
       if (options.delimiter) body.append("delimiter", options.delimiter);
       if (options.encoding) body.append("encoding", options.encoding);
@@ -1698,7 +1712,7 @@ async function previewFiles(files) {
         $("preview-note").textContent = percent === 100
           ? `Upload complete · checking ${file.name}…`
           : `${label} · ${percent}% (${storageSize(event.loaded)} / ${storageSize(event.total)})`;
-      }, batch ? "upload-folder" : "preview-upload");
+      }, endpoint, stream ? relative : "");
       if (!currentPreview(identifier, items)) return;
       if (!payload.path || (batch && payload.batch !== batch))
         throw new Error("The server did not return the selected upload.");

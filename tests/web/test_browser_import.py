@@ -243,6 +243,24 @@ def test_large_folder_member_streams_from_browser_and_preserves_bytes(empty_page
     assert (root / member.name).read_bytes() == data
 
 
+def test_large_standalone_archive_is_streamed_then_previewed(empty_page, tmp_path):
+    from zipfile import ZIP_STORED, ZipFile
+
+    source = tmp_path / "Collecte été.zip"
+    with ZipFile(source, "w", compression=ZIP_STORED) as archive:
+        archive.writestr("events.csv", b"time,message\n" + b"2025-06-02,event\n" * 70000)
+    _open_import(empty_page)
+    with empty_page.expect_response(lambda r: "/upload-folder-stream?" in r.url) as received:
+        empty_page.set_input_files("#preview-input", str(source))
+    assert received.value.ok, received.value.text()
+    empty_page.wait_for_selector("#preview-import:enabled")
+    payload = empty_page.evaluate("previewState.items[0].payload")
+    staged = Path(payload["path"])
+    assert payload["kind"] == "archive"
+    assert staged.name == source.name and staged != source
+    assert staged.read_bytes() == source.read_bytes()
+
+
 def test_unreadable_reported_empty_folder_file_uses_the_host_path(empty_page, server, tmp_path):
     import hashlib
     import json
