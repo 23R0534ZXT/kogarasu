@@ -161,6 +161,28 @@ def test_dense_families_are_reused_with_the_same_rows_clocks_and_origins(
     }
 
 
+def test_adjacent_mixed_schemas_share_one_transfer_and_keep_their_own_clocks(mixed, monkeypatch):
+    collection, docs, _ = mixed
+    order = [docs[i] for i in (0, 2, 4, 1, 3)]
+    order[1]["view"]["timestamp_columns"] = [0]
+    monkeypatch.setattr(organization, "MAX_COLUMNS", 3000)
+    collection.report.update(organization="artifacts", documents=order)
+    organization.organize(collection)
+    families = collection.report["documents"]
+    monkeypatch.setattr(organization, "MAX_COLUMNS", 1)
+    expected = global_grid(collection, order, [])
+    ranges = []
+    original = family_projection.FamilyReader.copy
+
+    def observe(reader, run, start):
+        ranges.append(len(run.members))
+        yield from original(reader, run, start)
+
+    monkeypatch.setattr(family_projection.FamilyReader, "copy", observe)
+    assert global_grid(collection, order, families) == expected
+    assert ranges == [3, 2]
+
+
 @pytest.mark.parametrize("clock_type", ["derived", "old-pack"])
 def test_unproven_clocks_use_the_original_when_merging_dense_families(
     mixed, monkeypatch, clock_type

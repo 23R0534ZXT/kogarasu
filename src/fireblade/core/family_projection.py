@@ -209,21 +209,48 @@ def prepared_runs(collection, sources, setup, projection, families, *, dense_tar
         yield from _prepared_sources(collection, sources, setup, projection)
         return
 
-    def run_key(item):
-        doc, _origin = item
-        family = families.get(doc["path"])
-        if family and family.columns and not dense_target:
-            # A dense family has no common clock. Only combine original schemas
-            # whose clock expression addresses the same family columns.
-            return family, doc["source"]["headers"], _view(doc).timestamp_columns
-        return family, None, None
-
-    for (family, _, _), members in itertools.groupby(sources, run_key):
-        group = list(members)
+    for family, members in itertools.groupby(sources, lambda item: families.get(item[0]["path"])):
         if family is None:
-            yield from _prepared_sources(collection, group, setup, projection)
+            yield from _prepared_sources(collection, list(members), setup, projection)
+        elif family.columns and not dense_target:
+            # Bound the number of clock ranges in any one SQL statement.
+            while group := list(itertools.islice(members, 256)):
+                yield FamilyRun(family, group)
         else:
-            yield FamilyRun(family, group)
+            yield FamilyRun(family, list(members))
+
+
+def _dense_clocks(run):
+    """Choose the original clock expression for each verified family row range."""
+    from fireblade.core.collection_organization import column_keys
+    from fireblade.core.sparse_union import _time_sql
+
+    schemas, clocks, starts, used = {}, {}, [], set()
+    for doc, _origin in run.members:
+        if not doc["source"]["rows"]:
+            continue
+        headers = doc["source"]["headers"]
+        view = _view(doc)
+        schema = tuple(headers), tuple(view.timestamp_columns)
+        if schema not in schemas:
+            original = [run.family.columns[k] for k in column_keys(headers)]
+            used.update(original)
+            source = SimpleNamespace(
+                headers=headers, sparse=False, column=lambda i, indices=original: f'"c{indices[i]}"'
+            )
+            clock = _time_sql(source, view)
+            schemas[schema] = clocks.setdefault(clock, len(clocks))
+        clock_id = schemas[schema]
+        if not starts or clock_id != starts[-1][1]:
+            starts.append((run.family.starts[doc["path"]], clock_id))
+    if len(clocks) <= 1:
+        return next(iter(clocks), "NULL::VARCHAR"), "", sorted(used)
+    ranges = ",".join(f"({start},{clock_id})" for start, clock_id in starts)
+    join = (
+        f" ASOF JOIN (VALUES {ranges}) clocks(first_id,kind) ON events.__row_id >= clocks.first_id"
+    )
+    branches = " ".join(f"WHEN {i} THEN {sql}" for sql, i in clocks.items())
+    return f"CASE clocks.kind {branches} END", join, sorted(used)
 
 
 class FamilyReader:
@@ -242,9 +269,7 @@ class FamilyReader:
             self.source = self.family = None
 
     def _queries(self, run, shifted_row):
-        from fireblade.core.collection_organization import column_keys
         from fireblade.core.sparse_projection import compact_fields
-        from fireblade.core.sparse_union import _time_sql
 
         family = run.family
         if not family.columns:
@@ -266,16 +291,12 @@ class FamilyReader:
                 f"SELECT __row_id,c0,c1,c2,{fields} FROM events",
                 f"{shifted_row},c0,c1,c2," + ",".join(destinations),
             )
-        raw, _origin = run.members[0]
-        headers = raw["source"]["headers"]
-        original = [family.columns[k] for k in column_keys(headers)]
-        clock_source = SimpleNamespace(
-            headers=headers, sparse=False, column=lambda i: f'"c{original[i]}"'
-        )
-        clock = _time_sql(clock_source, _view(raw))
-        query = f"SELECT __row_id,c0,c1,c2,{clock} AS family_clock,{fields} FROM events"
+        clock, join, selected = _dense_clocks(run)
+        columns = [f"c{i}" for i in selected]
+        fields = ",".join(columns)
+        query = f"SELECT __row_id,c0,c1,c2,{clock} AS family_clock,{fields} FROM events{join}"
         projection = f"{shifted_row},c0,c1,c2,family_clock," + compact_fields(
-            family.indices[3:], columns
+            [family.indices[i] for i in selected], columns
         )
         return query, projection
 
@@ -339,6 +360,8 @@ class FamilyReader:
         source = self.source
         first = family.starts[run.members[0][0]["path"]]
         count = sum(doc["source"]["rows"] for doc, _origin in run.members)
+        if not count:
+            return
         limit = min(MERGE_BATCH_BYTES, source.settings.memory_mb * 1024**2 // 4)
         batch = min(
             MERGE_BATCH_ROWS,
