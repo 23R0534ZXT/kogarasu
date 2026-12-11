@@ -9,6 +9,15 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.6] — 2026-12-10
 
+### Container revision 0.16.6-r1
+
+- Read one sample per file in the folder preview. Reuse the full signature
+  read for the inventory of small binaries whose file identity still matches.
+- Batch qualified Prefetch folders with up to 1,024 sources. Keep the individual
+  reader for files the batch cannot verify.
+- Let grid titles fill the header. Narrow columns wrap titles and put the
+  values menu below them. The filter row follows the header while scrolling.
+
 ### Changed
 
 - New collections open with one grid per artifact family. Analysts can preview

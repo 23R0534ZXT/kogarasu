@@ -1,5 +1,30 @@
 # Kogarasu 0.16.6 — Faster collection imports and wide grids
 
+## Container revision 0.16.6-r1
+
+The folder preview now shares one signature read across reader and archive
+detection. Fully read small binaries can reuse that snapshot for the inventory
+after a file identity check. Qualified Prefetch folders can send up to 1,024
+files to a single reader invocation. Each file is verified independently and
+the individual reader handles any file the batch cannot qualify.
+
+Grid titles use the available width. In narrow columns they can wrap, with the
+values menu under the title. The header and filters stay together while the
+analyst scrolls.
+
+On the public 50,100-file Windows collection (2.27 GB), the import completed
+in 320.4 seconds, down from 456.6 seconds in the initial 0.16.6 build. The
+parsing phase went from 232.9 to 188.4 seconds. The browser displayed the first
+family in 321.9 seconds. Both runs reported 14 families, 2,391,756 rows, eight
+files in error and 146 warnings. The runs used fresh cases and isolated Edge
+profiles on the same host. The original build ran first, with the Windows
+filesystem cache retained between runs.
+
+The [0.16.6 release](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.16.6)
+lists the offline archive and checksum for this revision.
+
+## Initial 0.16.6 release
+
 New collections open with a grid for each artifact family. You can inspect the
 first verified records during import. When you select the combined grid for the
 first time, Host shows a read-only preview while it builds the full view. Once
