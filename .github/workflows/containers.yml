@@ -4,8 +4,8 @@ name: Host containers
 # Kagarasu aliases also serve update commands embedded in releases before 0.15.1.
 #
 # main publishes `edge`; a version tag vX.Y.Z publishes X.Y.Z, X.Y and latest.
-# container/vX.Y.Z-rN publishes an explicit revision without rewriting the original.
-# latest is promoted only after both revision images have been built.
+# container/vX.Y.Z-rN publishes a pinned image and offline package revision.
+# The current release's latest images are promoted after qualification.
 
 on:
   push:
@@ -140,7 +140,7 @@ jobs:
 
   offline:
     name: Qualify and attach the air-gapped Host package
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/container/v')
     needs: [host]
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -150,10 +150,23 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HOST_DIGEST: ${{ needs.host.outputs.digest }}
+      REVISION: ${{ needs.host.outputs.revision }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate version
-        run: python -m scripts.host_release "$GITHUB_REF_NAME"
+      - name: Identify the release and package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="$GITHUB_REF_NAME"
+          asset="kogarasu-offline-$release-linux-amd64.tar.gz"
+          if [[ "$GITHUB_REF_NAME" == container/v* ]]; then
+            [[ "$GITHUB_REF_NAME" == "container/v$REVISION" && "$REVISION" =~ -r[1-9][0-9]*$ ]]
+            release="v${REVISION%-r*}"
+            asset="kogarasu-offline-v$REVISION-linux-amd64.tar.gz"
+          fi
+          python -m scripts.host_release "$release"
+          printf 'release=%s\nasset=%s\n' "$release" "$asset" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -161,15 +174,46 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Package the exact published Host image
         shell: bash
+        env:
+          TAG: ${{ steps.package.outputs.release }}
+          ASSET: ${{ steps.package.outputs.asset }}
         run: |
           set -euo pipefail
           [[ "$HOST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
+          out="$RUNNER_TEMP/offline"
+          mkdir -p "$out"
+          archive_digest=""
+          if [[ -n "$REVISION" ]]; then
+            release=$(gh release view "$TAG" --json assets,isDraft,isImmutable)
+            if ! jq -e '.isDraft == false and .isImmutable == false' <<< "$release" >/dev/null; then
+              echo "The base release must be published and accept additional assets." >&2
+              exit 1
+            fi
+            archive_digest=$(jq -r --arg name "$ASSET" '.assets[] | select(.name == $name) |
+              if .state == "uploaded" then .digest // "invalid" else "invalid" end' <<< "$release")
+          fi
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kogarasu@$HOST_DIGEST"
           docker pull --platform linux/amd64 "$image"
-          scripts/build_offline_package.sh "$image" "$version" "$RUNNER_TEMP/offline"
+          image_id=$(docker image inspect -f '{{.Id}}' "$image")
+          [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if [[ -n "$archive_digest" ]]; then
+            # Resume a partial publication using the exact bytes already uploaded.
+            [[ "$archive_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Existing asset $ASSET has no uploaded digest." >&2; exit 1; }
+            gh release download "$TAG" --pattern "$ASSET" --dir "$out"
+            (cd "$out" && sha256sum "$ASSET" > "$ASSET.sha256")
+            read -r sha _ < "$out/$ASSET.sha256"
+            [[ "sha256:$sha" == "$archive_digest" ]]
+            recorded_id=$(tar -xOzf "$out/$ASSET" "${ASSET%.tar.gz}/image-id")
+            if [[ "$recorded_id" != "$image_id" ]]; then
+              echo "The existing archive was built from a different Host image." >&2
+              exit 1
+            fi
+          else
+            scripts/build_offline_package.sh "$image" "$version" "$out" "${REVISION##*-}"
+            docker image rm "kogarasu-offline:$version"
+          fi
           # Fresh installation: the source image and package tag must both be absent.
-          docker image rm "kogarasu-offline:$version"
           if docker image inspect "$image" >/dev/null 2>&1; then
             docker image rm "$image"
           fi
@@ -178,23 +222,64 @@ jobs:
             echo "Image unexpectedly remains installed" >&2
             exit 1
           fi
+          echo "EXPECTED_IMAGE_ID=$image_id" >> "$GITHUB_ENV"
       - name: Install and investigate using the offline asset
         shell: bash
-        run: scripts/test_offline_package.sh "$RUNNER_TEMP/offline/kogarasu-offline-${GITHUB_REF_NAME}-linux-amd64.tar.gz"
-      - name: Attach qualified archive and SHA-256 to the matching release
+        env:
+          TAG: ${{ steps.package.outputs.release }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        run: |
+          set -euo pipefail
+          scripts/test_offline_package.sh "$RUNNER_TEMP/offline/$ASSET"
+          [[ $(docker image inspect -f '{{.Id}}' "kogarasu-offline:${TAG#v}") == "$EXPECTED_IMAGE_ID" ]]
+      - name: Attach the qualified revision
+        if: env.REVISION != ''
         shell: bash
+        env:
+          TAG: ${{ steps.package.outputs.release }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        run: |
+          set -euo pipefail
+          asset="$RUNNER_TEMP/offline/$ASSET"
+          published_digest() {
+            gh release view "$TAG" --json assets | jq -r --arg name "$1" '.assets[] | select(.name == $name) |
+              if .state == "uploaded" then .digest // "invalid" else "invalid" end'
+          }
+          upload() {
+            local path=$1 name digest published
+            name=${path##*/}
+            digest="sha256:$(sha256sum "$path" | cut -d ' ' -f1)"
+            published=$(published_digest "$name")
+            if [[ -z "$published" ]]; then
+              gh release upload "$TAG" "$path"
+              published=$(published_digest "$name")
+            fi
+            if [[ "$published" != "$digest" ]]; then
+              echo "The uploaded digest for $name does not match the qualified file." >&2
+              exit 1
+            fi
+          }
+          # Upload the archive first so a retry can recover a missing checksum from it.
+          upload "$asset"
+          upload "$asset.sha256"
+      - name: Attach qualified archive and SHA-256 to the matching release
+        if: env.REVISION == ''
+        shell: bash
+        env:
+          TAG: ${{ steps.package.outputs.release }}
+          ASSET: ${{ steps.package.outputs.asset }}
         run: |
           set -euo pipefail
           # Tag-triggered release.yml runs in parallel; manual release dispatch creates it first.
           for attempt in {1..30}; do
-            if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
               break
             fi
             sleep 10
           done
-          gh release view "$GITHUB_REF_NAME" >/dev/null
-          asset="$RUNNER_TEMP/offline/kogarasu-offline-${GITHUB_REF_NAME}-linux-amd64.tar.gz"
-          gh release upload "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --clobber
+          gh release view "$TAG" >/dev/null
+          asset="$RUNNER_TEMP/offline/$ASSET"
+          gh release upload "$TAG" "$asset" "$asset.sha256" --clobber
 
   offline-backfill:
     name: Backfill an existing release with a qualified offline package
@@ -271,7 +356,7 @@ jobs:
   promote-revision:
     name: Promote tested container revision
     if: startsWith(github.ref, 'refs/tags/container/v')
-    needs: [host, driver]
+    needs: [host, driver, offline]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -286,6 +371,7 @@ jobs:
           HOST_DIGEST: ${{ needs.host.outputs.digest }}
           DRIVER_DIGEST: ${{ needs.driver.outputs.digest }}
           REVISION: ${{ needs.host.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -315,6 +401,11 @@ jobs:
           docker exec "$smoke" python -c 'from fireblade.core.external_archives import KINDS, available; assert all(available(kind) for kind in KINDS)'
           docker rm -f "$smoke" >/dev/null
           trap - EXIT
+          current_release=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          if [[ "$current_release" != "v$expected" ]]; then
+            echo "Release $current_release is current; the revision is available by its pinned tag."
+            exit 0
+          fi
           for image in kogarasu-driver kagarasu-driver; do
             docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
           done

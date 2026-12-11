@@ -112,7 +112,7 @@ def test_revision_promotion_waits_for_both_images():
     containers = workflow("containers")
     assert "container/v*" in containers["on"]["push"]["tags"]
     promotion = containers["jobs"]["promote-revision"]
-    assert promotion["needs"] == ["host", "driver"]
+    assert promotion["needs"] == ["host", "driver", "offline"]
     assert promotion["if"] == "startsWith(github.ref, 'refs/tags/container/v')"
     script = next(step["run"] for step in promotion["steps"] if "run" in step)
     assert script.index("http://127.0.0.1:8080/health") < script.index("imagetools create")
@@ -125,7 +125,8 @@ def test_revision_promotion_waits_for_both_images():
 def test_offline_package_uses_host_digest_and_is_tested_before_upload():
     job = workflow("containers")["jobs"]["offline"]
     assert job["needs"] == ["host"]
-    assert job["if"] == "startsWith(github.ref, 'refs/tags/v')"
+    assert "startsWith(github.ref, 'refs/tags/v')" in job["if"]
+    assert "startsWith(github.ref, 'refs/tags/container/v')" in job["if"]
     assert job["env"]["HOST_DIGEST"] == "${{ needs.host.outputs.digest }}"
     script = "\n".join(step.get("run", "") for step in job["steps"])
     assert "kogarasu@$HOST_DIGEST" in script
@@ -133,6 +134,20 @@ def test_offline_package_uses_host_digest_and_is_tested_before_upload():
     assert script.index("docker image rm") < script.index("test_offline_package.sh")
     assert script.index("test_offline_package.sh") < script.index("gh release upload")
     assert '"$asset" "$asset.sha256"' in script
+
+
+def test_offline_revision_routes_to_the_base_release_and_preserves_existing_assets():
+    job = workflow("containers")["jobs"]["offline"]
+    assert job["env"]["REVISION"] == "${{ needs.host.outputs.revision }}"
+    steps = job["steps"]
+    names = next(step for step in steps if step.get("id") == "package")
+    assert 'release="v${REVISION%-r*}"' in names["run"]
+    assert 'asset="kogarasu-offline-v$REVISION-linux-amd64.tar.gz"' in names["run"]
+    upload = next(step for step in steps if step.get("name") == "Attach the qualified revision")
+    assert upload["env"]["TAG"] == "${{ steps.package.outputs.release }}"
+    assert "--clobber" not in upload["run"]
+    assert 'upload "$asset"' in upload["run"]
+    assert upload["run"].index('upload "$asset"') < upload["run"].index('upload "$asset.sha256"')
 
 
 def test_release_notes_and_host_recette_include_the_offline_distribution():

@@ -20,8 +20,10 @@ the root — this folder only keeps the entry point and the instructions.
 | `ghcr.io/23r0534zxt/kogarasu` | Host with the readers, .NET runtime and browser client. The `kogarasu-host` image name is an alias. |
 | `ghcr.io/23r0534zxt/kogarasu-driver` | Local case manager for deployments that isolate each case in a separate container. |
 
-The `:latest` tag follows stable releases and `:edge` follows `main`. Use the same release
-tag on the driver and case images for a reproducible deployment. [Release tags](https://github.com/23R0534ZXT/kogarasu/releases)
+The `:latest` tag follows stable releases and their qualified corrections. The `:edge` tag
+follows `main`. For a reproducible deployment, use the pinned tag from the release notes
+on both images, including its `-rN` suffix when present.
+[Release tags](https://github.com/23R0534ZXT/kogarasu/releases)
 
 ## Build
 

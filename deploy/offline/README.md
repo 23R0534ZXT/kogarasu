@@ -35,17 +35,19 @@ dans leurs répertoires dans l'image.
 
 ## 1. Télécharger et contrôler (poste de transfert connecté)
 
-Sur la release GitHub de la version choisie, télécharger les deux assets :
+Suivre les liens de téléchargement dans les notes de la release GitHub choisie.
+Le nom du paquet peut inclure une révision, par exemple `v0.16.6-r1` pour un
+correctif de `v0.16.6`. Télécharger les deux fichiers pour la même révision :
 
-- `kogarasu-offline-v<VERSION>-linux-amd64.tar.gz`
-- `kogarasu-offline-v<VERSION>-linux-amd64.tar.gz.sha256`
+- `kogarasu-offline-v<VERSION_DU_PAQUET>-linux-amd64.tar.gz`
+- `kogarasu-offline-v<VERSION_DU_PAQUET>-linux-amd64.tar.gz.sha256`
 
 Les conserver côte à côte. Comparer le SHA-256 au fichier obtenu de la release
 via un canal de confiance. Exemple Bash (remplacer la version) :
 
 ```bash
-version=0.16.6
-archive="kogarasu-offline-v$version-linux-amd64.tar.gz"
+package_version=0.16.6-r1  # reprendre la version exacte du fichier téléchargé
+archive="kogarasu-offline-v$package_version-linux-amd64.tar.gz"
 sha256sum --check --strict "$archive.sha256"
 ```
 
@@ -60,13 +62,17 @@ et contrôler à nouveau le SHA-256 sur le poste isolé, avant extraction.
 Sur le poste déconnecté, depuis le dossier des assets :
 
 ```bash
-version=0.16.6  # version exacte de l'asset téléchargé
-archive="kogarasu-offline-v$version-linux-amd64.tar.gz"
+package_version=0.16.6-r1  # reprendre la version exacte du fichier téléchargé
+archive="kogarasu-offline-v$package_version-linux-amd64.tar.gz"
 sha256sum --check --strict "$archive.sha256" &&
 tar -xzf "$archive" &&
-cd "kogarasu-offline-v$version-linux-amd64" &&
+cd "${archive%.tar.gz}" &&
 bash install.sh
 ```
+
+L’application affiche sa version de base. Pour identifier le paquet exact
+installé, conserver son nom complet et son fichier SHA-256 avec les notes de
+mise à jour.
 
 Si nécessaire, exécuter la dernière commande avec `sudo bash install.sh` sur
 un Docker Engine qui nécessite les privilèges ; utiliser ensuite le même daemon

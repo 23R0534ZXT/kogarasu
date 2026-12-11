@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Build on the connected release machine, using an already-built, local Host image.
-# Usage: scripts/build_offline_package.sh IMAGE VERSION OUT_DIR
+# Usage: scripts/build_offline_package.sh IMAGE VERSION OUT_DIR [rN]
 set -euo pipefail
 
-[[ $# == 3 ]] || { echo "Usage: $0 IMAGE VERSION OUT_DIR" >&2; exit 2; }
+[[ $# == 3 || $# == 4 ]] || { echo "Usage: $0 IMAGE VERSION OUT_DIR [rN]" >&2; exit 2; }
 image=$1
 version=$2
 out=$3
+revision=${4:-}
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || { echo "Invalid version" >&2; exit 2; }
+[[ -z $revision || ( $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $revision =~ ^r[1-9][0-9]*$ ) ]] \
+    || { echo "Invalid stable package revision" >&2; exit 2; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -22,7 +25,7 @@ from fireblade import __version__
 assert __version__ == sys.argv[1], (__version__, sys.argv[1])
 ' "$version"
 
-name="kogarasu-offline-v$version-linux-amd64"
+name="kogarasu-offline-v$version${revision:+-$revision}-linux-amd64"
 tag="kogarasu-offline:$version"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
