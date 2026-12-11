@@ -31,6 +31,75 @@ def traditional():
     )
 
 
+def test_traditional_zip_retries_a_password_rejected_after_open(tmp_path, monkeypatch):
+    from fireblade.core import archives
+
+    source = tmp_path / "legacy.zip"
+    source.write_bytes(traditional())
+    candidates = iter((b"mistyped", b"legacy-reader"))
+    prompts = []
+    open_member = zipfile.ZipFile.open
+
+    class FailedIntegrity(io.RawIOBase):
+        def __init__(self):
+            super().__init__()
+            self.prefix = io.BytesIO(b"invalid")
+
+        def readable(self):
+            return True
+
+        def readinto(self, buffer):
+            count = self.prefix.readinto(buffer)
+            if count:
+                return count
+            raise zipfile.BadZipFile("Bad CRC-32 for the test member")
+
+    def open_with_weak_header(archive, member, mode="r", pwd=None, **options):
+        if pwd == b"mistyped":
+            return FailedIntegrity()
+        return open_member(archive, member, mode, pwd, **options)
+
+    def ask(_label, retry):
+        prompts.append(retry)
+        return next(candidates)
+
+    with zipfile.ZipFile(source) as archive:
+        expected = archive.read("legacy.csv", pwd=b"legacy-reader")
+    monkeypatch.setattr(zipfile.ZipFile, "open", open_with_weak_header)
+
+    files, problems = archives.extract(source, tmp_path / "out", request_password=ask)
+
+    assert prompts == [False, True]
+    assert not problems
+    assert [file.read_bytes() for file in files] == [expected]
+    assert source.read_bytes() == traditional()
+
+
+def test_traditional_zip_reports_damage_after_same_credential_is_reentered(tmp_path):
+    from fireblade.core import archives
+
+    source = tmp_path / "damaged.zip"
+    payload = bytearray(traditional())
+    # Alter one byte in the stored member after the 12-byte encryption header.
+    payload[30 + len(b"legacy.csv") + 12] ^= 1
+    source.write_bytes(payload)
+    with zipfile.ZipFile(source, "a") as archive:
+        archive.writestr("unprotected.csv", b"ID\nintact\n")
+    prompts = []
+
+    def ask(_label, retry):
+        prompts.append(retry)
+        assert len(prompts) <= 2
+        return b"legacy-reader"
+
+    files, problems = archives.extract(source, tmp_path / "out", request_password=ask)
+
+    assert prompts == [False, True]
+    assert len(problems) == 1 and "CRC-32" in problems[0]
+    assert [file.name for file in files] == ["unprotected.csv"]
+    assert not (tmp_path / "out/legacy.csv").exists()
+
+
 def wait_state(url, predicate):
     deadline = time.monotonic() + 15
     with httpx.Client() as client:

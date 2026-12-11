@@ -1,5 +1,13 @@
 # Kogarasu 0.16.6 — Faster collection imports and wide grids
 
+## Container revision 0.16.6-r2
+
+This revision includes the folder import and grid changes below. Traditional
+ZIP encryption now prompts again when a supplied password passes the initial
+header check but fails full validation. Decoding completes before the member
+is sent to an artifact reader, and a damaged member keeps its integrity error
+if the same credential is re-entered.
+
 ## Container revision 0.16.6-r1
 
 The folder preview now shares one signature read across reader and archive

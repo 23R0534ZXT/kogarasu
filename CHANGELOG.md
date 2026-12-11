@@ -9,6 +9,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.6] — 2026-12-10
 
+### Container revision 0.16.6-r2
+
+- Retry a rejected password for legacy encrypted ZIP members when the initial
+  check accepts it but full decoding fails. Expose member data only after it
+  passes its integrity check.
+
 ### Container revision 0.16.6-r1
 
 - Read one sample per file in the folder preview. Reuse the full signature

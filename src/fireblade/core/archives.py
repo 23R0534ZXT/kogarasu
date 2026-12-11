@@ -492,10 +492,12 @@ class ArchiveZipMembers(ZipMembers):
     def __init__(
         self, stream, label, request_password, *, check, original=None, consume=lambda size: None
     ):
-        super().__init__(stream, label, request_password)
+        super().__init__(stream, label, request_password, check=check, consume=consume)
         self.stream, self.original = stream, original
-        self.check, self.consume = check, consume
         self.external_reader = None
+
+    def decodes_before_read(self, info):
+        return _zip_external_codec(info) or self.uses_zipcrypto(info)
 
     @contextmanager
     def open(self, info):

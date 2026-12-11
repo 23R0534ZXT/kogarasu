@@ -1214,9 +1214,8 @@ def parse(source, output, progress=lambda _: None, span=None, *, request_passwor
                                         )
                                     )
                                     continue
-                                # External decoding already charged the full verified spool.
-                                # Native ZIP streams are charged as the reader consumes them.
-                                if not archives._zip_external_codec(item):
+                                # A verified spool already charged its decoded bytes.
+                                if not archive.decodes_before_read(item):
                                     child = Counted(child)
                                 read(child, member_path, depth + 1)
                 entry["status"] = "archive"

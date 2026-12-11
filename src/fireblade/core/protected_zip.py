@@ -2,9 +2,12 @@
 
 import inspect
 import io
+import lzma
 import threading
 import zipfile
+import zlib
 from contextlib import ExitStack, contextmanager
+from tempfile import SpooledTemporaryFile
 
 from fireblade.core.errors import OperationCancelled
 
@@ -218,10 +221,13 @@ class _ConfirmOnRead(io.RawIOBase):
 
 
 class ZipMembers(ExitStack):
-    def __init__(self, stream, label, request_password=None):
+    def __init__(
+        self, stream, label, request_password=None, *, check=lambda: None, consume=lambda size: None
+    ):
         super().__init__()
         self.archive = self.enter_context(zipfile.ZipFile(stream))
         self.label = label
+        self.check, self.consume = check, consume
         self.passwords = request_password
         self._own_passwords = request_password is not None and not isinstance(
             request_password, ImportPasswords
@@ -230,6 +236,69 @@ class ZipMembers(ExitStack):
             self.passwords = ImportPasswords(request_password)
         self._aes = None
         self._aes_entries = None
+
+    @staticmethod
+    def uses_zipcrypto(info):
+        return (
+            bool(info.flag_bits & 1) and not info.flag_bits & (1 << 6) and info.compress_type != 99
+        )
+
+    @contextmanager
+    def _open_zipcrypto(self, info):
+        # A legacy header check can accept a wrong password. Confirm the full
+        # member before exposing any bytes to a parser or an extraction target.
+        with SpooledTemporaryFile(max_size=1024 * 1024) as output:
+            rejected, reserved = None, False
+
+            def verify(password):
+                nonlocal rejected, reserved
+                self.check()
+                try:
+                    incoming = self.archive.open(info, pwd=password)
+                except RuntimeError as exc:
+                    if not str(exc).startswith("Bad password for file "):
+                        raise
+                    raise BadArchivePassword() from exc
+                with incoming:
+                    if not reserved:
+                        self.consume(info.file_size)
+                        reserved = True
+                    output.seek(0)
+                    output.truncate()
+                    remaining = info.file_size
+                    while True:
+                        self.check()
+                        try:
+                            block = incoming.read(min(1024 * 1024, remaining + 1))
+                        except (
+                            zipfile.BadZipFile,
+                            zlib.error,
+                            lzma.LZMAError,
+                            EOFError,
+                            OSError,
+                        ) as exc:
+                            # The bzip2 decoder reports invalid compressed data as an OSError.
+                            if isinstance(exc, OSError) and not (
+                                info.compress_type == zipfile.ZIP_BZIP2
+                                and exc.args == ("Invalid data stream",)
+                            ):
+                                raise
+                            if password == rejected:
+                                raise zipfile.BadZipFile(str(exc)) from exc
+                            rejected = password
+                            raise BadArchivePassword() from exc
+                        if not block:
+                            break
+                        remaining -= len(block)
+                        if remaining < 0:
+                            raise zipfile.BadZipFile("ZIP member exceeds its declared size")
+                        output.write(block)
+                    if remaining:
+                        raise zipfile.BadZipFile("Truncated ZIP member")
+                output.seek(0)
+
+            self.passwords.verified(self.label, verify)
+            yield output
 
     @contextmanager
     def open(self, info):
@@ -240,6 +309,10 @@ class ZipMembers(ExitStack):
         encrypted = bool(info.flag_bits & 1)
         if encrypted and self.passwords is None:
             raise ValueError("A password is required for this ZIP member")
+        if self.uses_zipcrypto(info):
+            with self._open_zipcrypto(info) as incoming:
+                yield incoming
+            return
         if info.compress_type == 99:
             import pyzipper
 

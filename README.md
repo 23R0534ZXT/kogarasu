@@ -140,7 +140,7 @@ For an isolated Linux x86-64 workstation, use the offline package links in the
 [release notes](https://github.com/23R0534ZXT/kogarasu/releases/latest).
 Download the archive and its matching `.sha256`. A correction to an existing
 release includes a revision in the package name, for example
-`kogarasu-offline-v0.16.6-r1-linux-amd64.tar.gz`. Transfer both files,
+`kogarasu-offline-v0.16.6-r2-linux-amd64.tar.gz`. Transfer both files,
 verify the SHA-256, extract and run `bash install.sh` with a preinstalled local
 Docker Engine. No registry, package manager or model download is used.
 See the [offline installation, prerequisites and update guide](deploy/offline/README.md).
