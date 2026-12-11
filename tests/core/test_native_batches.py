@@ -55,6 +55,8 @@ def fake_reader(calls, *, defect=None):
         output = Path(command[command.index("--csv") + 1])
         paths = sorted(source.rglob("*.lnk")) if mode == "-d" else [source]
         calls.append((mode, source))
+        if defect == "timeout" and mode == "-d":
+            raise TimeoutError("directory reader timed out")
         with (output / "LECmd_Output.csv").open("w", encoding="utf-8", newline="") as stream:
             # Use non-normalized quoting deliberately, and preserve a multiline record.
             stream.write("SourceFile,TargetCreated,FileSize,Note\r\n")
@@ -217,10 +219,8 @@ def test_qualified_lnk_reader_leaves_archive_peer_with_its_own_receipt(
     )
 
 
-@pytest.mark.parametrize("defect", ["unknown", "warning", "count"])
-def test_ambiguous_or_warned_batch_falls_back_to_all_independent_reads(
-    tmp_path, monkeypatch, defect
-):
+@pytest.mark.parametrize("defect", ["unknown", "warning", "count", "timeout"])
+def test_failed_batch_falls_back_to_all_independent_reads(tmp_path, monkeypatch, defect):
     root = source_group(tmp_path)
     tools = pack(tmp_path, "LECmd")
     calls = []
@@ -291,6 +291,30 @@ def test_plan_never_expands_a_partial_selection_or_follows_links(tmp_path):
     except OSError:
         pytest.skip("Directory symlinks not available")
     assert not native_batches.plan(pending, {root}, tools, lambda: None)
+
+
+@pytest.mark.parametrize(
+    ("tool", "suffix", "limit"),
+    [("PECmd", "pf", 1024), ("LECmd", "lnk", 512), ("EvtxECmd", "evtx", 512)],
+)
+def test_native_batch_file_limits_keep_complete_directories(tmp_path, tool, suffix, limit):
+    root = tmp_path / "artifacts"
+    root.mkdir()
+    pending = []
+    for i in range(limit):
+        source = root / f"{i}.{suffix}"
+        source.write_bytes(b"artifact")
+        pending.append((source, {"size": 8}))
+
+    def plans(entries):
+        return native_batches.plan(entries, {root}, {tool}, lambda: None)
+
+    selected = plans(pending)
+    assert set(selected) == {source for source, _ in pending}
+    extra = root / f"extra.{suffix}"
+    extra.write_bytes(b"artifact")
+    assert not plans(pending)
+    assert not plans([*pending, (extra, {"size": 8})])
 
 
 def empty_evtx_header(marker):

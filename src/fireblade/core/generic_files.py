@@ -22,6 +22,7 @@ import json
 import re
 import shutil
 import sqlite3
+import stat
 import struct
 import sys
 import tempfile
@@ -253,9 +254,41 @@ def pe_fields(path, *, head=None, stream=None):
     return fields
 
 
-def inventory_row(path, *, check=lambda: None):
+def _describe_inventory(path, observed, digest, kind, fields):
+    row = {
+        "Path": str(path),
+        "Name": path.name,
+        "Extension": path.suffix.casefold(),
+        "Size": str(observed.st_size),
+        "Modified (UTC)": stat_time(observed, "st_mtime"),
+        "SHA-256": digest,
+        "Type": {"pe": "PE executable or library", "binary": "binary"}.get(kind, kind),
+    }
+    row.update(fields)
+    if not observed.st_size:
+        row["Note"] = "empty file"
+    return row
+
+
+def inventory_sample(path, observed, data):
+    """Keep only the fingerprint and PE fields of a fully read signature sample."""
+    fields = pe_fields(path, head=data, stream=io.BytesIO(data)) if data.startswith(b"MZ") else {}
+    kind = classify(path, head=data, pe_header=fields)
+    if kind in ("pe", "binary"):
+        return file_identity(observed), hashlib.sha256(data).hexdigest(), kind, fields
+    return None
+
+
+def inventory_row(path, *, check=lambda: None, sample=None):
     path = Path(path)
-    stat = path.stat()
+    if sample is not None:
+        identity, digest, kind, fields = sample
+        observed = path.lstat()
+        if not stat.S_ISREG(observed.st_mode):
+            raise OSError("The source is no longer a regular inventory file.")
+        if file_identity(observed) == identity:
+            return _describe_inventory(path, observed, digest, kind, fields)
+    observed = path.stat()
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         block = stream.read(1 << 20)
@@ -268,28 +301,9 @@ def inventory_row(path, *, check=lambda: None):
         # stream instead of reopening the evidence for each header inspection.
         fields = pe_fields(path, head=head, stream=stream) if head.startswith(b"MZ") else {}
     kind = classify(path, head=head, pe_header=fields)
-    row = {
-        "Path": str(path),
-        "Name": path.name,
-        "Extension": path.suffix.casefold(),
-        "Size": str(stat.st_size),
-        "Modified (UTC)": stat_time(stat, "st_mtime"),
-        "SHA-256": digest.hexdigest(),
-        "Type": {"pe": "PE executable or library", "binary": "binary"}.get(kind, kind),
-    }
-    row.update(fields)
-    if not stat.st_size:
-        row["Note"] = "empty file"
-    after = path.stat()
-    if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-        after.st_ctime_ns,
-    ):
+    if file_identity(observed) != file_identity(path.stat()):
         raise OSError("The source changed while reading its inventory metadata.")
-    return row
+    return _describe_inventory(path, observed, digest.hexdigest(), kind, fields)
 
 
 @contextmanager
@@ -325,13 +339,16 @@ def _inventory_clocks(entry):
     return clocks
 
 
-def _inventory_rows(paths, check, workers):
+def _inventory_rows(paths, check, workers, samples):
     """Read/hash files concurrently with a bounded, deterministic result window."""
 
     def read(path):
         check()
         try:
-            return inventory_row(path, check=check)
+            sample = samples.get(path) if samples else None
+            if sample is None:
+                return inventory_row(path, check=check)
+            return inventory_row(path, check=check, sample=sample)
         except OSError as exc:
             return {"Path": str(path), "Name": Path(path).name, "Note": f"unreadable: {exc}"}
 
@@ -391,6 +408,7 @@ def write_inventory(
     evidence_entries=None,
     on_row=None,
     workers=1,
+    samples=None,
 ):
     """One CSV for every file given: the inventory of what has no richer reader."""
     rows = 0
@@ -401,7 +419,10 @@ def write_inventory(
     for entry in entries.values():
         optional.update(_inventory_clocks(entry))
     headers = [*INVENTORY_HEADER, *sorted(optional.difference(INVENTORY_HEADER))]
-    with _new_csv(target) as outgoing, closing(_inventory_rows(paths, check, workers)) as incoming:
+    with (
+        _new_csv(target) as outgoing,
+        closing(_inventory_rows(paths, check, workers, samples)) as incoming,
+    ):
         writer = csv.writer(outgoing)
         writer.writerow(headers)
         for path, row in incoming:

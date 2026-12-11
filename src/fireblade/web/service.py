@@ -112,7 +112,7 @@ class ServiceError(Exception):
 
 
 def _folder_files(root):
-    """Use the directory entry's metadata for preview and space estimates."""
+    """Yield path strings and sizes from the directory entries without resolving them."""
     directories = [root]
     while directories:
         directory = directories.pop()
@@ -130,7 +130,7 @@ def _folder_files(root):
                         ):
                             directories.append(child.path)
                     elif stat.S_ISREG(info.st_mode):
-                        yield Path(child.path), info.st_size
+                        yield child.path, info.st_size
         except OSError:
             continue
 
@@ -3305,8 +3305,8 @@ class Library:
         from fireblade.core.collection import identify
         from fireblade.core.external_archives import KINDS, available
 
-        def fallback_readers(item):
-            kind = generic_files.classify(item)
+        def fallback_readers(item, prefix=None):
+            kind = generic_files.classify(item, head=prefix)
             return ["Inventory"] if kind in ("pe", "binary") else ["Files"]
 
         if delimiter and delimiter not in self.CSV_DELIMITERS:
@@ -3320,6 +3320,11 @@ class Library:
             entries = []
             total = size = 0
 
+            # Compare path components as pathlib does, while creating Path
+            # objects only for the small, sorted preview sample.
+            def sort_key(name):
+                return os.path.normcase(name).split(os.sep)
+
             def regular_files():
                 nonlocal total, size
                 for item, file_size in _folder_files(path):
@@ -3327,16 +3332,22 @@ class Library:
                     size += file_size
                     yield item
 
-            for item in heapq.nsmallest(200, regular_files()):
+            for name in heapq.nsmallest(200, regular_files(), key=sort_key):
+                item = Path(name)
                 try:
-                    tools = identify(item)
+                    with item.open("rb") as stream:
+                        prefix = stream.read(4096)
+                except OSError:
+                    prefix = None
+                try:
+                    tools = identify(item, prefix=prefix) if prefix is not None else []
                 except (OSError, ValueError):
                     tools = []
-                kind = archive_kind(item)
+                kind = archive_kind(item, prefix=prefix if prefix is not None else b"")
                 if kind and kind != named_archive_kind(item):
                     tools = []
                 elif not kind and not tools:
-                    tools = fallback_readers(item)
+                    tools = fallback_readers(item, prefix) if prefix is not None else ["Inventory"]
                 entries.append(
                     {
                         "name": str(item.relative_to(path)),
@@ -6966,8 +6977,8 @@ class Library:
         from fireblade.core.disk import candidate
 
         total = count = 0
-        for file, file_size in _folder_files(path):
-            if mounted and not candidate(file):
+        for filename, file_size in _folder_files(path):
+            if mounted and not candidate(file := Path(filename)):
                 name = file.name
                 suffix = next(
                     (

@@ -35,6 +35,9 @@ QUALIFIED = {
 BY_SUFFIX = {value[1]: name for name, value in QUALIFIED.items()}
 MIN_FILES = 4
 MAX_FILES = 512
+# Real Windows Prefetch directories can exceed 512 files while staying well
+# within the byte budget. Keep the larger batch specific to the pinned reader.
+MAX_FILES_BY_TOOL = {"PECmd": 1024}
 MAX_BYTES = 256 * 1024**2
 MAX_OUTPUT_BYTES = 1024**3
 
@@ -87,6 +90,7 @@ def _members(directory, eligible, tool, check, archive_members=()):
     result = []
     peers = []
     size = 0
+    max_files = MAX_FILES_BY_TOOL.get(tool, MAX_FILES)
     if directory.resolve() != directory:
         raise ValueError("Directory links are not eligible for batch reading")
 
@@ -121,7 +125,7 @@ def _members(directory, eligible, tool, check, archive_members=()):
             else:
                 result.append((child, item[1]))
             size += observed.st_size
-            if len(result) + len(peers) > MAX_FILES or size > MAX_BYTES:
+            if len(result) + len(peers) > max_files or size > MAX_BYTES:
                 raise ValueError("Batch exceeds its file or byte budget")
     return tuple(sorted(result, key=lambda item: item[0])), tuple(sorted(peers))
 
@@ -175,7 +179,7 @@ def plan(pending, roots, tools, check, *, archive_roots=None):
         tool, count, size = stats[directory]
         if (
             not tool
-            or not MIN_FILES <= count <= MAX_FILES
+            or not MIN_FILES <= count <= MAX_FILES_BY_TOOL.get(tool, MAX_FILES)
             or size > MAX_BYTES
             or any(parent in covered for parent in directory.parents)
         ):

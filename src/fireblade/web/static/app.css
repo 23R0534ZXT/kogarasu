@@ -195,10 +195,48 @@ thead th{
 }
 thead th .sort{font-size:8px;color:var(--muted);margin-left:4px}
 thead th.sorted{background:var(--head-sorted)}
-.column-sort{display:inline-flex;max-width:100%;align-items:center;vertical-align:middle;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.column-sort .column-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* A wrapped label can grow the header. Keep the title and filter rows sticky together. */
+#head:has(> .colfilter){position:sticky;top:0;z-index:6}
+#head:has(> .colfilter) th{top:auto}
+#grid th[data-column][draggable="true"]{padding-inline:3px 4px;cursor:grab}
+.column-heading{
+  container:column-heading / inline-size;position:relative;display:grid;
+  grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:2px
+}
+.column-sort{
+  display:flex;align-items:center;gap:3px;min-width:0;padding:0;border:0;
+  background:transparent;color:inherit;font:inherit;text-align:left;cursor:grab
+}
+.column-sort::before{
+  content:"";flex:0 0 3px;height:11px;color:var(--muted);
+  background:radial-gradient(circle,currentColor 1px,transparent 1.2px) 0 0 / 3px 4px
+}
+.column-sort .column-name{
+  flex:1;min-width:0;overflow:hidden;white-space:normal;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2
+}
+.column-sort .sort{flex:none;margin:0}
 .column-sort .sort:empty{display:none}
-.column-sort:focus-visible{outline:2px solid var(--accent-dark);outline-offset:1px}
+.column-sort:focus-visible{outline:2px solid var(--accent-dark);outline-offset:-1px}
+.column-values{
+  display:grid;place-items:center;width:15px;height:16px;padding:0;border:0;
+  background:transparent;color:inherit;cursor:pointer
+}
+.column-values::after{
+  content:"";width:5px;height:5px;transform:rotate(45deg);border-right:1px solid;border-bottom:1px solid
+}
+@container column-heading (max-width:62px){
+  .column-sort{grid-column:1/-1}
+  .column-sort::before{position:absolute;bottom:2px;left:0;width:3px}
+  .column-sort .sort{position:absolute;bottom:2px;left:7px}
+  .column-values{grid-column:2}
+}
+@container column-heading (max-width:33px){
+  .column-sort{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+  .column-sort::before{display:none}
+  .column-sort .sort{position:static}
+}
 thead th .grip{position:absolute;right:0;top:0;width:4px;height:100%;cursor:col-resize}
 #imports-table th{padding-right:12px}
 .import-column-grip{position:absolute;inset:0 0 0 auto;width:10px;cursor:col-resize;touch-action:none;user-select:none}
@@ -970,12 +1008,10 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .grid-preferences { border-bottom: 0; cursor: pointer; }
 .grid-preferences.first-visit { color: var(--accent-dark); font-weight: 600; }
 .grid-source { max-width: min(33%, 310px); margin: auto 5px auto auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#grid th:has(.column-values) { padding-right: 23px; text-overflow: ellipsis; }
-.column-values, .mark-settings {
+.mark-settings {
   border: 0; background: var(--header); color: var(--text); cursor: pointer;
   padding: 0 4px; line-height: 17px;
 }
-.column-values { position: absolute; right: 5px; top: 2px; font-weight: 700; }
 .column-values:is(:hover,:focus-visible), .mark-settings:is(:hover,:focus-visible) { background: var(--sel); }
 .markcell .cb { padding: 0; cursor: pointer; line-height: 11px; }
 .markcell .cb.marked::after { content: "★"; color: white; font-size: 9px; }
@@ -1081,9 +1117,6 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .graph-record { padding: 4px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 #group-path:not([hidden]) { display: inline; }
 #pane-tabs .ptab.active { flex: 0 1 auto; min-width: 38px; overflow: hidden; text-overflow: ellipsis; }
-.column-values { width: 15px; height: 16px; }
-.column-values::after { content: ""; display: block; width: 5px; height: 5px; transform: rotate(45deg); border-right: 1px solid; border-bottom: 1px solid; }
-
 .timeline-source-zone { width: 11rem; }
 #timeline-rows td:first-child small { display: block; color: inherit; opacity: .78; }
 #resume-investigation[hidden], #imports-resumable[hidden] { display: none; }
@@ -1124,7 +1157,6 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .merged-source-list dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 
 #grid { min-width: 100%; }
-#grid th[data-column][draggable="true"], #grid th[data-column][draggable="true"] .column-sort { cursor: grab; }
 #grid th[data-drop-side="before"] { box-shadow: inset 3px 0 var(--accent-dark); }
 #grid th[data-drop-side="after"] { box-shadow: inset -3px 0 var(--accent-dark); }
 #grid .grid-note-column { position: sticky; left: 30px; background: var(--window); z-index: 2; }
@@ -1132,10 +1164,6 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #grid tbody tr:nth-child(even) .grid-note-column { background: var(--alt); }
 #grid tbody tr.sel .grid-note-column { background: var(--sel); }
 .grid-note-button { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 1px 0; color: inherit; font: inherit; cursor: pointer; }
-#grid th[draggable="true"] .column-sort::before {
-  content: ""; flex: 0 0 6px; height: 11px; margin-right: 4px; color: var(--muted);
-  background: radial-gradient(circle, currentColor 1px, transparent 1.2px) 0 0 / 3px 4px;
-}
 .grid-note-empty { color: var(--muted); }
 .grid-note-button:hover { text-decoration: underline; }
 
@@ -1364,8 +1392,6 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
   box-shadow: 0 2px 6px #0002; padding: 5px 8px; font-size: 12px; overflow-wrap: anywhere;
 }
 #grid .artifact-value { font-weight: 600; text-decoration: underline dotted var(--header-sep); text-underline-offset: 3px; }
-#grid th:has(.column-values) { padding-left: 4px; padding-right: 20px; }
-#grid th[draggable="true"] .column-sort::before { flex-basis: 3px; margin-right: 2px; }
 @media (max-width: 760px) {
   .column-setting { grid-template-columns: 14px minmax(0, 1fr); }
   .column-controls { grid-column: 2; flex-wrap: wrap; }
@@ -1383,9 +1409,6 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
   border-radius:50%;animation:grid-load-spin .8s linear infinite;flex:none}
 @keyframes grid-load-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.grid-loading::before{animation:none}}
-#grid th[data-short-name] .column-sort::before { display: none; }
-#grid th[data-short-name]:has(.column-values) { padding-left: 3px; padding-right: 17px; }
-#grid th[data-short-name] .column-values { right: 3px; width: 13px; }
 
 /* A result grid is a separate workspace, not a new copy of a case's evidence. */
 #tab-search-results[hidden]{display:none}

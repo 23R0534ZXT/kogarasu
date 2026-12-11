@@ -462,6 +462,41 @@ def test_a_folder_preview_counts_every_file_and_lists_a_bounded_number(tmp_path,
         service.close()
 
 
+def test_folder_preview_opens_each_sample_once(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    root = tmp_path / "cases"
+    root.mkdir()
+    folder = tmp_path / "evidence"
+    folder.mkdir()
+    sources = {
+        folder / "records.csv": (b"Name,Count\nitem,1\n", ["native"]),
+        folder / "notes.txt": (b"Evidence note\n", ["Files"]),
+        folder / "opaque.bin": (b"\x00\x01\x02\xff", ["Inventory"]),
+    }
+    for path, (content, _readers) in sources.items():
+        path.write_bytes(content)
+    original = Path.open
+    reads = []
+
+    def observe(path, *args, **kwargs):
+        if path in sources:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe)
+    service = Library(root)
+    try:
+        preview = service.preview_source(folder)
+        assert preview["count"] == len(sources)
+        assert [(item["name"], item["readers"]) for item in preview["files"]] == [
+            (path.name, sources[path][1]) for path in sorted(sources)
+        ]
+        assert reads == sorted(sources)
+    finally:
+        service.close()
+
+
 def test_a_disk_walk_speaks_english_and_a_missing_source_is_refused_plainly(tmp_path):
     from fireblade.web.service import _english_disk_message
 

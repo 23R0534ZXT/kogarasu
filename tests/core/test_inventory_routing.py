@@ -1,3 +1,4 @@
+import hashlib
 import threading
 from collections import Counter
 from pathlib import Path
@@ -13,8 +14,6 @@ from fireblade.core.errors import OperationCancelled, cancellation_scope
 def test_inventory_row_hash_and_pe_fields_share_the_same_open_file(
     tmp_path, monkeypatch, pe_offset
 ):
-    import hashlib
-
     path = tmp_path / "unnamed.bin"
     payload = bytearray(7000)
     if pe_offset:
@@ -127,7 +126,9 @@ def test_pe_signature_beyond_prefix_still_gets_read(tmp_path):
     assert generic_files.pe_fields(path, head=prefix) == generic_files.pe_fields(path)
 
 
-def test_folder_inventory_reuses_archive_probe_and_rechecks_replaced_sources(tmp_path, monkeypatch):
+def test_folder_inventory_reuses_complete_probe_and_rechecks_replaced_sources(
+    tmp_path, monkeypatch
+):
     source = tmp_path / "source"
     source.mkdir()
     files = [source / f"part-{i:02}.bin" for i in range(24)]
@@ -155,5 +156,33 @@ def test_folder_inventory_reuses_archive_probe_and_rechecks_replaced_sources(tmp
     monkeypatch.setattr(work, "inventory_unowned", replace_before_classification)
     rest = work.open_archives([(p, {"path": str(p)}) for p in files])
     assert files[-1] in {p for p, _ in rest}
-    assert all(calls[p] == 2 for p in files[:-1])  # signature, then full SHA-256
+    # The signature read contains every byte.
+    assert [calls[p] for p in files[:-1]] == [1] * (len(files) - 1)
     assert calls[files[-1]] == 2  # signature, then a fresh routing read after the change
+
+
+def test_inventory_rehashes_a_changed_binary_after_routing(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    files = [source / f"part-{number:02}.bin" for number in range(24)]
+    for path in files:
+        path.write_bytes(b"\x00\x01" * 24)
+    work = Collection(source, tmp_path / "work", ToolPack(tmp_path / "tools"))
+    work.read_everything = True
+    work.prepare_output()
+    monkeypatch.setattr(work, "workers", lambda: 3)
+    write = generic_files.write_inventory
+    changed = files[-1]
+    replacement = b"\x00\x03" * 25
+
+    def replace_before_write(paths, target, **kwargs):
+        assert changed in kwargs["samples"]
+        changed.write_bytes(replacement)
+        return write(paths, target, **kwargs)
+
+    monkeypatch.setattr(generic_files, "write_inventory", replace_before_write)
+    entries = [(p, {"path": str(p)}) for p in files]
+    work.open_archives(entries)
+    for path, entry in entries:
+        assert entry["status"] == "complete"
+        assert entry["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()

@@ -10154,9 +10154,11 @@ function renderGrid(deferColumns = false, announce = true) {
     const arrow = sorted ? (flag ? "▼" : "▲") + (multi >= 0 ? String(multi + 1) : "") : "";
     const sortOrder = sorted && multi <= 0 ? ` aria-sort="${flag ? "descending" : "ascending"}"` : "";
     const label = escapeHtml(name);
-    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}"${name.length <= 4 ? " data-short-name" : ""} draggable="${index === 0 ? "false" : "true"}" title="${label}"${index ? ' aria-description="Drag to reorder, group, or hide at the top. The column values menu also offers Hide column."' : ""}>
-      ${index ? `<button type="button" class="column-sort" aria-label="Sort by ${label}" title="Sort by ${label}"><span class="column-name">${label}</span><span class="sort" aria-hidden="true">${arrow}</span></button>` : '<span class="column-name">Row</span>'}
-      ${index ? `<button type="button" class="column-values" data-column-values="${index - 1}" aria-label="Values in ${escapeHtml(name)}" title="View values or hide this column"></button>` : ""}
+    head.push(`<th scope="col" class="${sorted ? "sorted" : ""}"${sortOrder} data-column="${index}" draggable="${index === 0 ? "false" : "true"}" title="${label}"${index ? ' aria-description="Drag to reorder, group, or hide at the top. The column values menu also offers Hide column."' : ""}>
+      ${index ? `<div class="column-heading">
+        <button type="button" class="column-sort" aria-label="Sort by ${label}" title="Sort by ${label}"><span class="column-name">${label}</span><span class="sort" aria-hidden="true">${arrow}</span></button>
+        <button type="button" class="column-values" data-column-values="${index - 1}" aria-label="Values in ${label}" title="View values or hide this column"></button>
+      </div>` : '<span class="column-name">Row</span>'}
       <span class="grip" data-grip="${index}"></span></th>`);
   });
   head.push("</tr>");

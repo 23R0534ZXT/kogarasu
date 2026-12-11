@@ -152,8 +152,19 @@ def _read_archive_prefix(source):
         try:
             with source.open("rb") as stream:
                 prefix = stream.read(4096)
+                if len(prefix) == observed.st_size:
+                    opened = os.fstat(stream.fileno())
+                    # Windows can report different ctimes through fstat and lstat.
+                    # The pathname is still rechecked with lstat before use.
+                    if (
+                        not observed.st_ino
+                        or not os.path.samestat(opened, observed)
+                        or opened.st_size != observed.st_size
+                        or opened.st_mtime_ns != observed.st_mtime_ns
+                    ):
+                        prefix = None
         except OSError:
-            pass  # The ordinary detector handles named, unreadable and damaged sources.
+            prefix = None  # The ordinary detector handles unreadable and damaged sources.
     return observed, prefix
 
 
@@ -395,12 +406,13 @@ def _type6_registry_log(header):
     return header.startswith(b"regf") and header[28:32] == b"\x06\0\0\0"
 
 
-def identify(path):
+def identify(path, *, prefix=None):
     """File signatures and well-known names; never execute an input file."""
     path = Path(path)
-    with path.open("rb") as stream:
-        magic = stream.read(32)
-    return _identify_header(path, magic)
+    if prefix is None:
+        with path.open("rb") as stream:
+            prefix = stream.read(32)
+    return _identify_header(path, prefix[:32])
 
 
 def _identify_header(path, magic):
@@ -2056,7 +2068,7 @@ class Collection:
         """Every archive met — a zip, a tar, a compressed tar, in a folder or in another archive — is
         opened into the collection's work folder and its members join the inventory. An archive another
         reader owns (a CatScale collection) stays whole."""
-        from fireblade.core import archives, external_archives
+        from fireblade.core import archives, external_archives, generic_files
 
         queue, kept, number = deque(pending), [], 0
         planned = {str(Path(source).absolute()) for source, _ in pending}
@@ -2069,17 +2081,23 @@ class Collection:
         if total:
             self.progress(f"Checking archive signatures: 0/{total} files")
         samples = {}
+        inventory_samples = {}
         max_samples = 65536
 
         def probe(source):
             observed, prefix = _read_archive_prefix(source)
             binary = None
+            inventory_sample = None
             if self.read_everything and prefix is not None and len(samples) < max_samples:
                 try:
-                    binary = generic_classify(source, head=prefix) in ("pe", "binary")
+                    if len(prefix) == observed.st_size and observed.st_ino:
+                        inventory_sample = generic_files.inventory_sample(source, observed, prefix)
+                        binary = inventory_sample is not None
+                    else:
+                        binary = generic_classify(source, head=prefix) in ("pe", "binary")
                 except (OSError, ValueError):
                     pass  # A fresh routing read will report any classification error.
-            return observed, prefix, binary
+            return observed, prefix, binary, inventory_sample
 
         for source, entry, future in _probe_candidates(queue, self.workers(), probe):
             check_cancel()
@@ -2091,10 +2109,11 @@ class Collection:
             checked += 1
             try:
                 prefix = binary = None
+                inventory_sample = None
                 if future is None:
                     observed = source.lstat()
                 else:
-                    observed, prefix, binary = future.result()
+                    observed, prefix, binary, inventory_sample = future.result()
                     current = source.lstat()
                     # A queued observation must still describe the file at this path.
                     if (
@@ -2105,6 +2124,7 @@ class Collection:
                         or observed.st_ctime_ns != current.st_ctime_ns
                     ):
                         observed, prefix, binary = current, None, None
+                        inventory_sample = None
                 link = stat_module.S_ISLNK(observed.st_mode)
                 regular = stat_module.S_ISREG(observed.st_mode)
                 if link or regular:
@@ -2136,6 +2156,8 @@ class Collection:
                         # an archive-wide cache of 4 KiB input buffers. The next
                         # phase checks file identity again before using this sample.
                         samples[source] = (csv_chunks.file_identity(observed), prefix[:32], binary)
+                        if inventory_sample is not None:
+                            inventory_samples[source] = inventory_sample
                     kept.append((source, entry))
                     continue
                 # Only dedicated collection/log readers own entire named archives.
@@ -2221,9 +2243,9 @@ class Collection:
                 total += 1
         if total:
             self.progress(f"Checking archive signatures: {checked}/{total} files")
-        return self.inventory_unowned(kept, samples=samples)
+        return self.inventory_unowned(kept, samples=samples, inventory_samples=inventory_samples)
 
-    def inventory_unowned(self, pending, *, samples=None):
+    def inventory_unowned(self, pending, *, samples=None, inventory_samples=None):
         """The binaries no reader owns (executables, libraries, opaque data) are listed in one
         inventory — size, dates, SHA-256, PE header — instead of one analysis each."""
         from fireblade.core import generic_files
@@ -2362,6 +2384,7 @@ class Collection:
                 evidence_entries={source: entry for source, entry in listed},
                 on_row=inventory_receipt,
                 workers=self.workers(),
+                samples=inventory_samples,
             )
             check_cancel()
             temporary.replace(target)
