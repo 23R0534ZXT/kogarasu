@@ -1599,11 +1599,13 @@ class Collection:
         from fireblade.core.small_grid_cache import store_rows
 
         target = self.output / "analyses" / (uuid.uuid4().hex + ".timeline")
-        small = (
-            kind != "native"
-            and Path(csv).stat().st_size <= (256 * 1024 if kind == "Files" else 32 * 1024)
-            and supports_small_database(target.parent)
-        )
+        # Small native sources use the same staged writer as small reader tables:
+        # one connection, compact blocks and an exclusive publication. The full
+        # writer costs a second connection and a much larger checkpoint per file,
+        # which dominated folders of many small exports.
+        small = Path(csv).stat().st_size <= (
+            256 * 1024 if kind in ("Files", "native") else 32 * 1024
+        ) and supports_small_database(target.parent)
         with ExitStack() as writer:
             if small:
                 case = writer.enter_context(Case.small_collection_writer(target, budget))
