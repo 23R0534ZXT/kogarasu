@@ -306,6 +306,30 @@ def test_non_utf8_filename_roundtrips_without_hiding_neighbor(tmp_path):
     assert len(set(labels)) == 3
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX filenames are arbitrary bytes")
+@pytest.mark.parametrize("organization", ["artifacts", "combined"])
+@pytest.mark.parametrize("threads", [1, 2])
+def test_non_utf8_filename_joins_merged_grids_with_its_display_path(
+    tmp_path, organization, threads
+):
+    # One undecodable name used to abort every family grid of the import:
+    # its raw surrogate path could not be sent to DuckDB as a source value.
+    root = tmp_path / "evidence"
+    root.mkdir()
+    legacy = root / os.fsdecode(b"table-\xff.csv")
+    legacy.write_text("Marker\nlegacy\n")
+    (root / "good.csv").write_text("Marker\nrecord\n")
+    work = collection(tmp_path, root, threads=threads, organization=organization)
+    report = work.parse()
+    assert report["status"] == "complete"
+    assert sorted(markers(report)) == ["legacy", "record"]
+    assert len(report["raw_documents"]) == 2
+    origins = set(markers(report, "Fichier source"))
+    assert "[filesystem bytes] " + repr(os.fsencode(legacy)) in origins
+    assert str(root / "good.csv") in origins
+    assert entry_for(report, legacy)["status"] == "complete"
+
+
 def test_multivolume_selections_are_read_even_without_shared_parent(tmp_path, monkeypatch):
     a, b = tmp_path / "first-volume", tmp_path / "second-volume"
     a.mkdir()

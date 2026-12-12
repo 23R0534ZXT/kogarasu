@@ -12,6 +12,7 @@ from pathlib import Path
 
 import duckdb
 
+from fireblade.core.encodings import filesystem_display
 from fireblade.core.engine import Case
 from fireblade.core.layout_preview import discard_preview, enable_preview, rows_written
 from fireblade.core.models import View
@@ -152,7 +153,9 @@ def source_groups(report, originals):
                 if output.get("analysis"):
                     origins[output["analysis"]] = (
                         output.get("family") or artifact_name(run["tool"], output["csv"]),
-                        entry["path"],
+                        # The merged grids store this as text: an undecodable POSIX
+                        # name gets the same UTF-8-safe label as its own grid.
+                        filesystem_display(entry["path"]),
                         run["tool"],
                     )
     groups = {}
