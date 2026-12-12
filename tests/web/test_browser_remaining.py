@@ -34,9 +34,9 @@ def test_the_advanced_filter_nests_groups_and_each_group_combines_in_its_own_way
     page.locator("#expr-root [data-expr-group-remove]").first.click()
     assert page.locator("#expr-root .expr-group").count() == 1
     page.click('[data-act="expr-clear"]')
-    page.wait_for_function(
-        f"document.querySelectorAll('#body tr[data-row]').length === {rows(page)}"
-    )
+    # Wait for the whole analysis, not for the row count read while bob's page may still show.
+    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 60 row')")
+    assert rows(page) == 60
     page.keyboard.press("Escape")
 
 
