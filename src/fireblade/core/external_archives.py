@@ -17,6 +17,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import zlib
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -212,10 +213,53 @@ def volume_paths(path):
     return tuple(matches[number] for number in sorted(matches))
 
 
+def _arj_header(prefix):
+    """An ARJ main header: bounded basic header, main-header type and its CRC-32."""
+    size = int.from_bytes(prefix[2:4], "little")
+    if not 30 <= size <= 2600 or len(prefix) < 8 + size:
+        return False
+    header = prefix[4 : 4 + size]
+    return (
+        header[0] <= size
+        and header[6] == 2
+        and zlib.crc32(header) == int.from_bytes(prefix[4 + size : 8 + size], "little")
+    )
+
+
+def _binary_cpio_header(prefix):
+    """A binary CPIO entry: a NUL-terminated name of its declared length."""
+    if len(prefix) < 28:
+        return False
+    order = "little" if prefix[:2] == b"\xc7\x71" else "big"
+    size = int.from_bytes(prefix[20:22], order)
+    if not 2 <= size <= 4096 or len(prefix) < 26 + size:
+        return False
+    name = prefix[26 : 26 + size]
+    return name[-1] == 0 and 0 not in name[:-1] and name[:-1].isascii()
+
+
+def _compress_header(prefix):
+    """UNIX compress: 9 to 16 code bits and the reserved flag bits clear."""
+    return len(prefix) >= 3 and not prefix[2] & 0x60 and 9 <= prefix[2] & 0x1F <= 16
+
+
+# A two-byte signature matches one opaque binary in 65,536 by chance. These
+# formats are claimed by content only when their first header is consistent;
+# a damaged file keeps its declared archive name as the format decision.
+SHORT_MAGIC_CHECKS = {
+    "arj": _arj_header,
+    "cpio": _binary_cpio_header,
+    "compress": _compress_header,
+}
+
+
 def detect(prefix, name):
     for magic, kind in ARCHIVE_MAGIC + ENCRYPTION_MAGIC:
         if prefix.startswith(magic):
-            return kind
+            check = SHORT_MAGIC_CHECKS.get(kind) if len(magic) == 2 else None
+            if check is None or check(prefix):
+                return kind
+            break
     # LHA/LArc identifies its compression method at offset two rather than
     # the start of the header; the usual header levels store their level at 20.
     if (

@@ -474,3 +474,37 @@ def test_openssl_success_is_not_reported_as_unread(tmp_path):
         assert receipt["status"] == "complete" and "Integrity caution" in receipt["reason"]
     finally:
         library.close()
+
+
+SHORT_MAGIC_NOISE = bytes.fromhex("aace16698dd6511a8b36a658") + bytes(range(256)) * 4
+
+
+@pytest.mark.parametrize(
+    "magic",
+    [b"\x60\xea", b"\x71\xc7", b"\xc7\x71", b"\x1f\x9d"],
+    ids=["arj", "cpio-le", "cpio-be", "compress"],
+)
+def test_two_byte_archive_magic_alone_does_not_claim_an_opaque_binary(tmp_path, magic):
+    # About one binary in 16,384 starts with one of these short signatures by
+    # chance. Without a consistent header it stays in the binary inventory
+    # instead of becoming an archive the decoder then fails to open.
+    source = tmp_path / "blob.dat"
+    source.write_bytes(magic + SHORT_MAGIC_NOISE)
+    assert external_archives.detect(source.read_bytes()[:4096], source.name) is None
+    assert archives.archive_kind(source) is None
+
+
+def test_consistent_short_magic_headers_are_still_archives(tmp_path):
+    arj = (Path(__file__).parents[1] / "fixtures/import-audit-archives/synthetic.arj").read_bytes()
+    assert external_archives.detect(arj[:4096], "capture.payload") == "arj"
+    # A binary little-endian CPIO entry ("070707" stored as c7 71).
+    name = b"table.csv\0"
+    fields = (0o070707, 1, 2, 0o100644, 0, 0, 1, 0, 0, 0, len(name), 0, len(CSV))
+    header = b"".join(value.to_bytes(2, "little") for value in fields)
+    cpio = header + name + CSV
+    assert external_archives.detect(cpio, "capture.payload") == "cpio"
+    big = b"".join(value.to_bytes(2, "big") for value in fields) + name + CSV
+    assert external_archives.detect(big, "capture.payload") == "cpio"
+    assert external_archives.detect(b"\x1f\x9d\x90" + CSV, "capture.payload") == "compress"
+    # A damaged archive keeps its declared name as the format decision.
+    assert external_archives.detect(b"\x60\xea" + SHORT_MAGIC_NOISE, "evidence.arj") == "arj"
