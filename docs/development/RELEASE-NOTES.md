@@ -1,5 +1,27 @@
 # Kogarasu 0.16.6 — Faster collection imports and wide grids
 
+## Container revision 0.16.6-r3
+
+Small native CSV files now go to the compact analysis writer that other small
+files already used. That writer opens one database connection per file instead
+of two, and its files are smaller. On a synthetic 1,000-file folder parsed with
+one worker, the import went from 47.3 to 22.9 seconds. On a 5,000-file folder
+with four workers, the files layout went from 78.3 to 48.0 seconds and the
+combined layout from 97.4 to 63.7 seconds. Analysis storage for the 5,000-file
+folder went from 2.8 GB to 0.58 GB. Both builds produced identical grids.
+
+This revision also fixes these issues found in an application audit:
+
+- A binary that started with a two-byte ARJ, binary CPIO or compress signature
+  was treated as an archive and then failed to open. The archive is now
+  recognized only when its header is consistent.
+- A file name that was not valid UTF-8 stopped the artifacts and combined
+  layouts from building their grids.
+- An invalid regular expression or number in a grid filter caused a server
+  error. Host now answers with a message for rows, exports and column tools.
+- A malformed or removed case identifier caused a server error on grid,
+  view, bookmark and rule routes. Host now answers "Case not found".
+
 ## Container revision 0.16.6-r2
 
 This revision includes the folder import and grid changes below. Traditional

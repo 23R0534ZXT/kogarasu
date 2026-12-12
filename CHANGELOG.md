@@ -9,6 +9,21 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.6] — 2026-12-10
 
+### Container revision 0.16.6-r3
+
+- Write small native CSV analyses with the staged compact writer. Folder
+  imports of many small files parse about twice as fast and use about a fifth
+  of the analysis storage.
+- Require a consistent header before a two-byte ARJ, binary CPIO or compress
+  signature marks a file as an archive. Other binaries that start with these
+  bytes are now inventoried normally instead of failing as damaged archives.
+- Keep family and combined grids building when a source file name is not
+  valid UTF-8.
+- Reject an invalid regular expression or number in a grid filter with a
+  message, instead of a server error, for rows, exports and column tools.
+- Return "Case not found" for a malformed or removed case identifier, instead
+  of a server error.
+
 ### Container revision 0.16.6-r2
 
 - Retry a rejected password for legacy encrypted ZIP members when the initial
