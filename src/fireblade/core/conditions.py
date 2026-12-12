@@ -1,8 +1,46 @@
 """Shared, parameterized SQL for filters and per-page format rules. No Qt."""
 
 import json
+from functools import lru_cache
 
 from fireblade.core.models import Filter, FilterGroup
+
+NUMBER_OPERATORS = ("gt", "ge", "lt", "le")
+
+
+@lru_cache(maxsize=512)
+def _rejected_operand(kind, value):
+    """Ask DuckDB itself, as the query will: RE2 syntax and DECIMAL(38,10) range."""
+    import duckdb
+
+    sql = {
+        "regex": "SELECT regexp_matches('', ?)",
+        "number": "SELECT cast(? AS DECIMAL(38,10))",
+    }[kind]
+    with duckdb.connect(":memory:", config={"memory_limit": "16MB", "threads": "1"}) as db:
+        try:
+            db.execute(sql, [value]).fetchone()
+        except duckdb.Error:
+            return True
+    return False
+
+
+def validate_operand(operator, value):
+    """Refuse an operand the query would reject, before it reaches the analysis.
+
+    A pattern or number still being typed must be a reason for the analyst, not a
+    database error in the middle of reading the grid. compile_condition itself
+    leaves the database error to its callers; the Host asks here first.
+    """
+    if not isinstance(value, str):
+        return
+    shown = value if len(value) <= 80 else value[:80] + "…"
+    if operator == "regex" and _rejected_operand("regex", value):
+        raise ValueError(f"Expression régulière RE2 invalide : {shown}")
+    if operator in NUMBER_OPERATORS and _rejected_operand("number", value):
+        if not value.strip():
+            raise ValueError("Saisissez un nombre pour ce filtre")
+        raise ValueError(f"Nombre invalide pour ce filtre : {shown}")
 
 
 def compile_condition(condition, column, numeric_expression, depth=0, budget=None):

@@ -33,6 +33,9 @@ ERRORS = {
     "Lecture refusée par Windows sur ce disque physique : elle exige des droits administrateur. Relancez Fireblade en tant qu’administrateur, ou analysez une image acquise (.raw / .E01) avec les droits courants.": "Windows refused to read this physical disk: it needs administrator rights. Start Fireblade as an administrator, or analyse an acquired image (.raw / .E01) with ordinary rights.",
     "Aucun système de fichiers lisible : le conteneur est reconnu mais aucune partition exploitable n’en a été extraite (image sans table de partitions, volume chiffré ou format non pris en charge).": "No readable file system: the container is recognised but no usable partition could be extracted from it (an image without a partition table, an encrypted volume, or an unsupported format).",
     # Conditions, colour rules, visual formats
+    "Expression régulière RE2 invalide : {}": "Invalid RE2 regular expression: {}",
+    "Nombre invalide pour ce filtre : {}": "Invalid number for this filter: {}",
+    "Saisissez un nombre pour ce filtre": "Type a number for this filter",
     "Couleur invalide ; utilisez #RRGGBB ou #AARRGGBB": "Invalid colour; use #RRGGBB or #AARRGGBB",
     "Fuseau horaire inconnu : {}": "Unknown time zone: {}",
     "Colonne dérivée impossible à calculer : {}": "The derived column cannot be computed: {}",

@@ -9820,6 +9820,24 @@ class Library:
             from fireblade.core.models import condition_from_dict
 
             view.expression = condition_from_dict(_raw_condition(case, expression))
+        # Compile every condition now: an incomplete expression, a pattern being
+        # typed or a word in a number filter is a refusal, not a failed query.
+        from fireblade.core.conditions import validate_operand
+        from fireblade.core.rule_store import atoms
+
+        try:
+            leaves = list(view.filters)
+            if view.expression is not None:
+                leaves.extend(atoms(view.expression))
+            for leaf in leaves:
+                validate_operand(leaf.operator, leaf.value)
+            with case.lock:
+                for condition in view.filters:
+                    case.condition(condition)
+                if view.expression is not None:
+                    case.condition(view.expression)
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from exc
         keys = [(item[0], item[1], item[2] if len(item) > 2 else sort_type) for item in sorts or ()]
         if not keys and sort is not None:
             keys = [(sort, bool(descending), sort_type)]
