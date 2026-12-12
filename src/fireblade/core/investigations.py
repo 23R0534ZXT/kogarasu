@@ -41,13 +41,21 @@ def now():
     return stamp.isoformat()
 
 
+class UnknownCase(FileNotFoundError, ValueError):
+    """No case of this identifier in the library: a malformed or a removed one.
+
+    Both bases keep the callers that already treat a bad identifier as a
+    ValueError, or a missing case record as a FileNotFoundError, unchanged.
+    """
+
+
 class InvestigationLibrary:
     def __init__(self, root):
         self.root = Path(root).resolve()
 
     def folder(self, identifier):
         if not isinstance(identifier, str) or not re.fullmatch(r"[0-9a-f]{32}", identifier):
-            raise ValueError("Identifiant de case invalide")
+            raise UnknownCase("Identifiant de case invalide")
         folder = self.root / identifier
         if folder.is_symlink():
             raise ValueError("Le dossier du case est un lien")
@@ -55,7 +63,11 @@ class InvestigationLibrary:
 
     def read(self, identifier):
         path = self.folder(identifier) / "case.json"
-        if path.stat().st_size > 256 * 1024:
+        try:
+            size = path.stat().st_size
+        except FileNotFoundError as exc:
+            raise UnknownCase("Case introuvable") from exc
+        if size > 256 * 1024:
             raise ValueError("Fiche de case limitée à 256 Ko")
         data = json.loads(path.read_text(encoding="utf-8"))
         if (

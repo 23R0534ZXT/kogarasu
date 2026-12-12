@@ -313,6 +313,7 @@ ERRORS = {
     "Type de tri invalide": "Invalid sort type",
     "Fiche de case invalide": "Invalid case record",
     "Identifiant de case invalide": "Invalid case identifier",
+    "Case introuvable": "Case not found",
     "Nombre d’analyses invalide": "Invalid number of analyses",
     "Session ou onglet actif invalide": "Invalid session or active tab",
     "Type ou statut de case invalide": "Invalid case type or status",

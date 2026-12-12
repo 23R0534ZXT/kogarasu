@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
+from fireblade.core.investigations import UnknownCase
 from fireblade.core.paths import resolved_directory_inside as _resolved_upload_parent_inside
 from fireblade.web import (
     checklist_evidence,
@@ -358,6 +359,12 @@ def create_app(
     )
 
     app.add_middleware(BrowserOrigin, offline=offline.enabled())
+
+    @app.exception_handler(UnknownCase)
+    async def _unknown_case(_request, exc: UnknownCase):
+        # A tab left open on a destroyed case, or a mistyped link: not a server error.
+        message = english.english_text(str(exc))
+        return JSONResponse(status_code=404, content={"detail": message, "error": message})
 
     @app.exception_handler(ServiceError)
     async def _service_error(_request, exc: ServiceError):
