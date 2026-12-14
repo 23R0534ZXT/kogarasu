@@ -467,7 +467,10 @@ jobs:
           mkdir "$work/partition"
           sudo mount -o loop "$work/partition.img" "$work/partition"
           trap 'docker rm -f kogarasu >/dev/null 2>&1 || true; sudo umount "$work/partition"' EXIT
-          bash kogarasu-update.sh --add-destination Partition "$work/partition"
+          menu=$(COLUMNS=1 bash kogarasu-update.sh --add-destination </dev/null 2>&1 || true)
+          choice=$(awk -v path="$work/partition" '$2 == path && $1 ~ /^[0-9]+\)$/ { print substr($1, 1, length($1) - 1) }' <<< "$menu")
+          [[ "$choice" =~ ^[0-9]+$ ]] || { printf '%s\n' "$menu"; exit 1; }
+          printf '%s\nPartition\n' "$choice" | COLUMNS=1 bash kogarasu-update.sh --add-destination
           case_id=$(curl -fsS -H 'Content-Type: application/json' -d '{"name":"Mounted partition check"}' http://127.0.0.1:18880/api/cases | jq -er .id)
           curl -fsS "http://127.0.0.1:18880/api/cases/$case_id/import-destinations" | jq -e 'any(.[]; .id == "Partition" and .available)'
           printf 'Name,Value\nPartition,1\n' > "$work/evidence.csv"

@@ -15,12 +15,14 @@ if [[ ${1:-} == --add-destination ]]; then
     shift
     command -v findmnt >/dev/null || die "Adding a destination requires findmnt on the Linux Docker host."
     if (($# == 0)); then
+        mount_table=$(findmnt --raw --noheadings --output SOURCE,TARGET,OPTIONS) ||
+            die "Could not list mounted partitions. See the findmnt error above."
         partitions=()
         while read -r device path options; do
             if [[ "$device" == /dev/* && "$path" != / && "$path" != /boot && "$path" != /boot/* && ",$options," == *,rw,* ]]; then
                 partitions+=("$(printf '%b' "$path")")
             fi
-        done < <(findmnt --list --raw --noheadings --output SOURCE,TARGET,OPTIONS)
+        done <<< "$mount_table"
         ((${#partitions[@]})) || die "No writable data partition is mounted. Mount it in Linux and try again."
         PS3='Choose a mounted partition by number: '
         select choice in "${partitions[@]}"; do
