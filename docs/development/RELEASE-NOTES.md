@@ -1,5 +1,19 @@
 # Kogarasu 0.16.6 — Faster collection imports and wide grids
 
+## Container revision 0.16.6-r5
+
+In **Artifacts → Collection → source folders**, analyses follow the original
+collection hierarchy, including paths inside archives. Files with the same
+name stay in their respective folders. Selecting one source in a merged grid
+filters the records to that file. Portable case export and import preserve
+these paths.
+
+The text preview and import detect delimited tables, aligned columns and
+headers that follow a preamble. Tables without headers get numbered columns.
+Quoted multiline fields stay together, with the original text and starting
+line available in the analysis. The import report flags records that do not
+fit the detected columns and partial reads of large text files.
+
 ## Container revision 0.16.6-r4
 
 After **Import a file** or **Parse a folder**, Host opens a directory tree with

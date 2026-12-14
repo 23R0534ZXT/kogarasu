@@ -9,6 +9,14 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.6] — 2026-12-10
 
+### Container revision 0.16.6-r5
+
+- Organize the Artifacts tree by the original source folders, including
+  subfolders inside archives. Selecting a source filters its merged grid.
+- Detect delimited and aligned columns in text exports, including after a
+  preamble and in tables without headers. Preserve quoted multiline values,
+  original text and line numbers. Report records that do not fit the columns.
+
 ### Container revision 0.16.6-r4
 
 - Open a directory coverage tree after file, archive and folder imports. View
