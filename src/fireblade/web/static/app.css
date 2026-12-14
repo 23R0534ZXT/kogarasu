@@ -1252,11 +1252,10 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .actions-heading {justify-content:space-between;padding:10px 12px 6px;}
 .actions-heading h2 {margin:0;font-size:16px;}
 /* Case review is always reachable, independent of the selected workspace. */
-#checklist-toggle {display:inline-flex;align-items:center;gap:7px;margin:3px 6px 3px auto;padding:3px 9px;border:1px solid #ffffff40;border-radius:5px;background:#33465b;color:#fff;cursor:pointer;font:inherit;font-weight:650;white-space:nowrap;}
-#checklist-toggle:hover,#checklist-toggle[aria-expanded=true] {background:#48637f;border-color:#ffffff80;}
-#checklist-toggle:disabled {opacity:.55;cursor:default;}
-#checklist-toggle:focus-visible {outline:2px solid #fff;outline-offset:2px;}
-#checklist-badge {padding:1px 5px;border-radius:9px;background:#162331;color:#dce8f3;font-size:11px;font-variant-numeric:tabular-nums;}
+#checklist-toggle {margin-inline-start:auto;border:0;border-left:1px solid #58626e;border-radius:0;background:transparent;color:inherit;font-family:inherit;font-size:inherit;white-space:nowrap;}
+#checklist-toggle:hover:not(:disabled),#checklist-toggle[aria-expanded=true] {background:var(--sel);color:var(--sel-text);}
+#checklist-toggle:disabled {background:transparent;color:inherit;opacity:.55;}
+#checklist-badge {margin-inline-start:5px;font-variant-numeric:tabular-nums;}
 #artifact-checklist {container:artifact-review / inline-size;position:fixed;z-index:80;top:var(--checklist-panel-top,36px);right:8px;width:min(1080px,calc(100vw - 16px));max-height:calc(100dvh - var(--checklist-panel-top,36px) - 12px);background:var(--window);border:1px solid var(--border);box-shadow:2px 3px 5px #0003;overflow:auto;overscroll-behavior:contain;}
 #artifact-checklist:not([open]) {display:none;}
 #artifact-checklist summary {position:sticky;top:0;padding:5px 8px;background:var(--alt);cursor:pointer;z-index:1;border-bottom:1px solid var(--border-soft);}

@@ -28,7 +28,14 @@ def test_checklist_uses_compact_rows_and_remains_reachable_on_narrow_windows(ser
     name = "Compact artifact review"
     make_case(server, name, "Host,Record\nLAB,One\n")
     with browser_page(server[0], name, width=1600, height=960) as page:
-        page.click("#checklist-toggle")
+        trigger = page.get_by_role("button", name="Investigation checklist", exact=False)
+        expect(trigger).to_have_css("border-top-left-radius", "0px")
+        assert trigger.evaluate(
+            """button => getComputedStyle(button).height ===
+                getComputedStyle(document.querySelector('.menubar [data-menu="case"]')).height"""
+        )
+        trigger.press("Enter")
+        expect(trigger).to_have_attribute("aria-expanded", "true")
         panel = page.locator("#artifact-checklist")
         rows = panel.locator("#artifact-checks article")
         assert_list(rows)

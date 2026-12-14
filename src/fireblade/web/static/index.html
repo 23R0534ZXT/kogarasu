@@ -31,9 +31,8 @@
     <div class="m" data-menu="help"><span class="mnemonic">H</span>elp</div>
     <button type="button" class="btn" id="artifacts-toggle" data-act="toggle-artifacts"
       aria-controls="artifacts" aria-expanded="false">Artifacts</button>
-    <button type="button" id="checklist-toggle" class="checklist-fab" aria-label="Investigation checklist" aria-controls="artifact-checklist" aria-expanded="false" disabled>
-      <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none"><rect x="3" y="2" width="14" height="16" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="m6 7 1.5 1.5L10 6m-4 6 1.5 1.5L10 11m2-3h3m-3 5h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span>Checklist</span><span id="checklist-badge">—</span>
+    <button type="button" id="checklist-toggle" class="m" aria-label="Investigation checklist" aria-controls="artifact-checklist" aria-expanded="false" disabled>
+      Checklist <span id="checklist-badge">—</span>
     </button>
 
     <div class="menu" data-for="case">
@@ -228,7 +227,9 @@
   <div class="menu" data-for="grid" id="grid-menu">
     <div class="item" data-act="group-column">Group by…</div>
     <div class="item" data-act="columns">Grid preferences…</div>
-    <button type="button" class="item" id="grid-hide-empty" data-act="hide-empty-columns">Hide empty columns</button>
+    <button type="button" class="item" id="grid-hide-empty" data-act="hide-grid-empty-columns">Hide empty columns in this grid</button>
+    <button type="button" class="item" id="grid-case-hide-empty" data-act="hide-case-empty-columns">Hide empty columns in this case</button>
+    <button type="button" class="item" id="grid-inherit-hide-empty" data-act="inherit-case-empty-columns" hidden>Use case setting for this grid</button>
     <button type="button" class="item" data-act="pin-active-left">Pin left</button>
     <button type="button" class="item" data-act="pin-active-right">Pin right</button>
     <button type="button" class="item" id="grid-go-to" data-act="grid-go">Go to…</button>
@@ -1284,7 +1285,8 @@
       <button type="button" class="item" data-act="pin-column-right">Pin right</button>
       <button type="button" class="item" data-act="column-first">Move next to row number</button>
       <button type="button" class="item" data-act="fit-column">Fit column to contents</button>
-      <button type="button" class="item" data-act="hide-column">Hide this column</button>
+      <button type="button" class="item" data-act="hide-column">Hide column in this grid</button>
+      <button type="button" class="item" data-act="hide-case-column">Hide column in this case</button>
     </section>
     <section data-context="row" aria-label="Row and selection">
       <h4>Row and selection</h4>
@@ -3027,7 +3029,8 @@
     <div class="foot">
       <button class="btn" id="column-values-prev">Previous</button>
       <button class="btn" id="column-values-more">Next values</button>
-      <button class="btn" id="column-values-hide">Hide column</button>
+      <button class="btn" id="column-values-hide">Hide column in this grid</button>
+      <button class="btn" id="column-values-hide-case">Hide column in this case</button>
       <button class="btn" id="column-values-apply">Apply selection</button>
       <button class="btn" data-act="settings-close">Close</button>
     </div>

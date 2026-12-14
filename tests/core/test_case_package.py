@@ -575,7 +575,10 @@ def test_portable_case_retains_its_column_visibility_preference(tmp_path):
     library = InvestigationLibrary(tmp_path / "cases")
     case = library.create("Column settings")
     case = library.update(case["id"], hide_empty_columns=True)
+    library.set_column_hidden(case["id"], "ApplicationName", True)
+    case = library.read(case["id"])
     package = tmp_path / "columns.fireblade-case"
     export_package(library, case, [], -1, package)
     restored = import_package(library, package)["case"]
     assert restored.get("hide_empty_columns") is True
+    assert restored.get("hidden_columns") == ["ApplicationName"]

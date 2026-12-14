@@ -99,6 +99,11 @@ class InvestigationLibrary:
                 raise ValueError("Référence d’archive de case invalide")
         if "hide_empty_columns" in data and type(data["hide_empty_columns"]) is not bool:
             raise ValueError("Invalid column visibility preference.")
+        hidden = data.get("hidden_columns", [])
+        if not isinstance(hidden, list) or not all(
+            isinstance(name, str) and name for name in hidden
+        ):
+            raise ValueError("Invalid hidden columns.")
         case_zone(data.get("display_timezone", "UTC"))
         name, description = data.get("name"), data.get("description")
         if (
@@ -236,6 +241,7 @@ class InvestigationLibrary:
         *,
         display_timezone="UTC",
         hide_empty_columns=None,
+        hidden_columns=None,
     ):
         identifier = uuid.uuid4().hex
         stamp = now()
@@ -259,6 +265,8 @@ class InvestigationLibrary:
         )
         if hide_empty_columns is not None:
             data["hide_empty_columns"] = hide_empty_columns
+        if hidden_columns is not None:
+            data["hidden_columns"] = hidden_columns
         self.validate(data)
         folder = self.folder(identifier)
         folder.mkdir(parents=True)
@@ -299,6 +307,22 @@ class InvestigationLibrary:
             self.validate(data)
             write_json(self.folder(identifier) / "case.json", data)
         return data
+
+    def set_column_hidden(self, identifier, name, hidden):
+        if not isinstance(name, str) or not name or type(hidden) is not bool:
+            raise ValueError("Choose a column and its visibility.")
+        with self.lock(identifier):
+            data = self.read(identifier)
+            columns = data.get("hidden_columns", [])
+            if hidden == (name in columns):
+                return columns
+            columns = (
+                [*columns, name] if hidden else [column for column in columns if column != name]
+            )
+            data.update(hidden_columns=columns, updated=now(), revision=uuid.uuid4().hex)
+            self.validate(data)
+            write_json(self.folder(identifier) / "case.json", data)
+            return columns
 
     @staticmethod
     def check_revision(data, expected):

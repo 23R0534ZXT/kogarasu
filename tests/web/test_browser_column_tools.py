@@ -33,8 +33,9 @@ def test_branch_visibility_and_case_default_survive_reopening(server):
         page.get_by_role("button", name="Sort by Kind").click(button="right")
         page.locator('#row-menu [data-act="group-by-column"]').click()
         page.get_by_role("button", name="Focus a", exact=True).click()
-        page.click("#grid-tools")
-        page.click("#grid-hide-empty")
+        page.locator(".grid-preferences").click()
+        page.get_by_role("button", name="Hide empty columns in this group", exact=True).click()
+        page.locator("#columns-modal").get_by_role("button", name="Close", exact=True).click()
         expect(page.get_by_role("button", name="Sort by Late")).to_have_count(0)
         page.click("#group-clear")
         expect(page.get_by_role("button", name="Sort by Missing")).to_be_visible(timeout=2500)
@@ -182,8 +183,9 @@ def test_branch_visibility_follows_nested_drill_until_leaving_its_parent(server)
             page.locator(f"#group-levels [data-group-level='{level}']").check()
         page.click('[data-act="group-apply"]')
         page.get_by_role("button", name="Focus a", exact=True).click()
-        page.click("#grid-tools")
-        page.click("#grid-hide-empty")
+        page.locator(".grid-preferences").click()
+        page.get_by_role("button", name="Hide empty columns in this group", exact=True).click()
+        page.locator("#columns-modal").get_by_role("button", name="Close", exact=True).click()
         page.get_by_role("button", name="Focus x", exact=True).click()
         expect(page.get_by_role("button", name="Sort by Type")).to_be_visible()
         expect(page.get_by_role("button", name="Sort by Value")).to_have_count(0, timeout=1500)
@@ -204,6 +206,134 @@ def test_failed_empty_scan_can_be_retried_from_the_same_column_command(server):
         page.click("#grid-hide-empty")
         expect(page.locator("#status")).to_contain_text("Scan unavailable")
         page.click("#grid-tools")
-        expect(page.locator("#grid-hide-empty")).to_have_text("Hide empty columns")
+        expect(page.locator("#grid-hide-empty")).to_have_text("Hide empty columns in this grid")
         page.click("#grid-hide-empty")
         expect(page.get_by_role("button", name="Sort by Blank")).to_have_count(0, timeout=1500)
+
+
+def test_grid_menu_can_switch_case_default_and_keep_a_grid_exception(server):
+    name = "Automatic column visibility scopes"
+    identifier = make_case(server, name, "Data,Blank\nvisible,\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}"
+    with browser_page(server[0], name) as page:
+        import_more(page, server, "second.csv", "Blank,Other\n,shown\n")
+        page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
+        page.click("#grid-tools")
+        page.get_by_role("button", name="Hide empty columns in this case", exact=True).click(
+            timeout=1500
+        )
+        blank = page.get_by_role("button", name="Sort by Blank", exact=True)
+        expect(blank).to_have_count(0)
+        page.click("#grid-tools")
+        page.get_by_role("button", name="Show empty columns in this grid", exact=True).click()
+        expect(blank).to_be_visible()
+        assert httpx.get(endpoint).json()["hide_empty_columns"] is True
+        page.click("#grid-tools")
+        page.get_by_role("button", name="Show empty columns in this case", exact=True).click()
+        expect(page.locator("#status")).to_contain_text("This grid keeps its own setting")
+        expect(blank).to_be_visible()
+        page.click("#grid-tools")
+        page.get_by_role("button", name="Hide empty columns in this case", exact=True).click()
+        expect(page.locator("#status")).to_contain_text("This grid keeps its own setting")
+        expect(blank).to_be_visible()
+        page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
+        expect(page.get_by_role("button", name="Sort by Other", exact=True)).to_be_visible()
+        expect(blank).to_have_count(0)
+
+    with browser_page(server[0], name) as page:
+        page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
+        expect(page.get_by_role("button", name="Sort by Data", exact=True)).to_be_visible()
+        blank = page.get_by_role("button", name="Sort by Blank", exact=True)
+        expect(blank).to_be_visible()
+        page.click("#grid-tools")
+        page.get_by_role("button", name="Use case setting for this grid", exact=True).click()
+        expect(blank).to_have_count(0)
+        page.click("#grid-tools")
+        page.get_by_role("button", name="Show empty columns in this case", exact=True).click()
+        expect(blank).to_be_visible()
+        page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
+        expect(page.get_by_role("button", name="Sort by Other", exact=True)).to_be_visible()
+        expect(blank).to_be_visible()
+        assert httpx.get(endpoint).json()["hide_empty_columns"] is False
+        page.get_by_role("button", name="Sort by Other", exact=True).click(button="right")
+        page.get_by_role("button", name="Group by this column", exact=True).click()
+        page.get_by_role("button", name="Focus shown", exact=True).click()
+        page.click("#grid-tools")
+        page.get_by_role("button", name="Hide empty columns in this grid", exact=True).click()
+        expect(blank).to_have_count(0)
+        page.click("#group-clear")
+        expect(page.get_by_role("button", name="Sort by Other", exact=True)).to_be_visible()
+        expect(blank).to_have_count(0)
+        page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
+        expect(page.get_by_role("button", name="Sort by Data", exact=True)).to_be_visible()
+        expect(blank).to_be_visible()
+
+
+def test_hidden_columns_can_apply_to_one_grid_or_the_whole_case(server):
+    name = "Column hiding scopes"
+    make_case(server, name, "Language,ApplicationName,SHA1\n1033,Example,abc\n")
+    make_case(server, "Separate visibility case", "SHA1,ApplicationName\ndef,Other\n")
+    with browser_page(server[0], name) as page:
+        import_more(page, server, "second.csv", "SHA1,ApplicationName,Language\ndef,Other,1036\n")
+        page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
+        for field, scope in [("SHA1", "this grid"), ("ApplicationName", "this case")]:
+            page.get_by_role("button", name=f"Sort by {field}", exact=True).click(button="right")
+            page.get_by_role("button", name=f"Hide column in {scope}", exact=True).click(
+                timeout=1500
+            )
+            expect(page.get_by_role("button", name=f"Sort by {field}", exact=True)).to_have_count(0)
+        page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
+        expect(page.get_by_role("button", name="Sort by SHA1", exact=True)).to_be_visible()
+        expect(
+            page.get_by_role("button", name="Sort by ApplicationName", exact=True)
+        ).to_have_count(0)
+
+    with browser_page(server[0], "Separate visibility case") as page:
+        expect(
+            page.get_by_role("button", name="Sort by ApplicationName", exact=True)
+        ).to_be_visible()
+
+    with browser_page(server[0], name) as page:
+        page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
+        page.get_by_role("button", name="Hidden columns (1)", exact=True).click()
+        page.get_by_role("checkbox", name="Show ApplicationName", exact=True).check()
+        page.locator("#columns-modal").get_by_role("button", name="Close", exact=True).click()
+        page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
+        expect(
+            page.get_by_role("button", name="Sort by ApplicationName", exact=True)
+        ).to_be_visible()
+        expect(page.get_by_role("button", name="Sort by SHA1", exact=True)).to_have_count(0)
+
+
+def test_empty_column_visibility_follows_expanded_groups_and_restores_ungrouped_columns(server):
+    name = "Amcache expanded groups"
+    make_case(
+        server,
+        name,
+        "Language,ApplicationName,SHA1,IsOsComponent,FullPath\n"
+        "65535,,abc,0,\n"
+        "1033,Example,,false,C:\\Program Files\\Example\n",
+    )
+    with browser_page(server[0], name) as page:
+        page.click("#grid-tools")
+        page.click("#grid-hide-empty")
+        page.get_by_role("button", name="Sort by Language", exact=True).click(button="right")
+        page.get_by_role("button", name="Group by this column", exact=True).click()
+        page.get_by_role("button", name="Expand 65535", exact=True).click()
+        expect(page.get_by_role("button", name="Sort by SHA1", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Sort by IsOsComponent", exact=True)).to_be_visible()
+        expect(
+            page.get_by_role("button", name="Sort by ApplicationName", exact=True)
+        ).to_have_count(0)
+        expect(page.get_by_role("button", name="Sort by FullPath", exact=True)).to_have_count(0)
+
+        page.get_by_role("button", name="Expand 1033", exact=True).click()
+        expect(
+            page.get_by_role("button", name="Sort by ApplicationName", exact=True)
+        ).to_be_visible()
+        expect(page.get_by_role("button", name="Sort by SHA1", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Collapse 65535", exact=True).click()
+        expect(page.get_by_role("button", name="Sort by SHA1", exact=True)).to_have_count(0)
+        page.click("#group-clear")
+        expect(page.get_by_role("button", name="Sort by SHA1", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="Sort by FullPath", exact=True)).to_be_visible()

@@ -6,6 +6,7 @@ import httpx
 from _audit import command
 from _browser import browser_page, serving
 from conftest import make_case
+from playwright.sync_api import expect
 
 from fireblade.web.service import Library
 
@@ -119,15 +120,18 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.keyboard.press("Escape")
         page.keyboard.press("Control+k")
         page.fill("#palette-input", "hide empty")
-        assert page.get_by_role("option", name="Hide empty columns", exact=False).count() == 1
-        page.press("#palette-input", "Enter")
+        for scope in ["this grid", "this case"]:
+            expect(
+                page.get_by_role("option", name=f"Hide empty columns in {scope}", exact=False)
+            ).to_have_count(1)
+        page.get_by_role("option", name="Hide empty columns in this grid", exact=False).click()
         page.locator("#head th[data-column='4']").wait_for(state="hidden")
         page.click("#grid-tools")
-        assert page.locator("#grid-hide-empty").inner_text() == "Show empty columns"
+        assert page.locator("#grid-hide-empty").inner_text() == "Show empty columns in this grid"
         page.click("#grid-hide-empty")
         page.locator("#head th[data-column='4']").wait_for()
         page.click("#grid-tools")
-        assert page.locator("#grid-hide-empty").inner_text() == "Hide empty columns"
+        assert page.locator("#grid-hide-empty").inner_text() == "Hide empty columns in this grid"
         page.click("#grid-hide-empty")
         page.locator("#head th[data-column='4']").wait_for(state="hidden")
         page.click("#grid-hidden-columns")

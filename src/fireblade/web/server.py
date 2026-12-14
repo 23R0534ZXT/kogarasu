@@ -450,6 +450,15 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.patch("/api/cases/{identifier}/column-visibility")
+    def case_column_visibility(identifier: str, payload: dict):
+        try:
+            return library.case_column_visibility(
+                identifier, payload.get("column"), payload.get("hidden")
+            )
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
     def erase_case(identifier: str, payload: dict, *, on_progress=None):
         payload = payload or {}
         try:

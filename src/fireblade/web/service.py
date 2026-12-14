@@ -64,7 +64,7 @@ from fireblade.core.sessions import (
     resolve_analysis_path,
     snapshots_from_payload,
 )
-from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN, TAG_GROUP_COLUMN
+from fireblade.core.summaries import BOOKMARK_GROUP_COLUMN, TAG_GROUP_COLUMN, group_expression
 from fireblade.core.timeline import TIMELINE_GROUPS, TimelineStore, timeline_column_options
 from fireblade.core.workspace_reader import WorkspaceReader
 from fireblade.web import english, family_layout, grid_review, timeline_views
@@ -502,6 +502,7 @@ class Library:
         data = self.library.read(identifier)
         summary = self._summary(data)
         summary["hide_empty_columns"] = data.get("hide_empty_columns")
+        summary["hidden_columns"] = data.get("hidden_columns", [])
         summary["analyses"] = self._analyses(data)
         # What the Artifacts tree groups by: the collection an analysis came from and its family.
         folder = self.library.folder(identifier)
@@ -2197,6 +2198,11 @@ class Library:
             "hidden": hidden,
             "hidden_empty": [column for column in hidden if column in empty],
             "hide_empty": bool(layout.get("hide_empty", empty)),
+            **(
+                {"hide_empty_override": layout["hide_empty_override"]}
+                if type(layout.get("hide_empty_override")) is bool
+                else {}
+            ),
             "shown_empty": [
                 int(value) for value in layout.get("shown_empty") or [] if int(value) > 0
             ],
@@ -9920,7 +9926,44 @@ class Library:
         path = context.get("path") or []
         if not isinstance(path, list) or len(path) > len(view.groups):
             raise ServiceError("Invalid grouping path.")
-        return case.where(view, path)
+        where, args = case.where(view, path)
+        outline = context.get("outline")
+        if path or not outline or not view.groups:
+            return where, args
+        branches = outline.get("branches") if isinstance(outline, dict) else None
+        if not isinstance(branches, list) or any(
+            not isinstance(branch, list)
+            or not 1 <= len(branch) <= len(view.groups)
+            or any(value is not None and not isinstance(value, str) for value in branch)
+            for branch in branches
+        ):
+            raise ServiceError("Invalid grouping branches.")
+        paths = {tuple(branch) for branch in branches}
+        expanded = outline.get("expanded") is True
+        by_depth = {}
+        for branch in sorted(paths, key=lambda value: (len(value), repr(value))):
+            depth = len(branch)
+            if not expanded and (
+                depth != len(view.groups) or any(branch[:n] not in paths for n in range(1, depth))
+            ):
+                continue
+            by_depth.setdefault(depth, []).append(branch)
+        if not by_depth:
+            return where, args
+
+        # A partial outline exposes rows only in open leaves. An expanded
+        # outline exposes every row except those under a collapsed branch.
+        fields = [group_expression(case, view, column) for column in view.groups]
+        terms = [
+            f"[{', '.join(fields[:depth])}] IN (SELECT unnest(?::VARCHAR[][]))"
+            for depth in by_depth
+        ]
+        predicate = ("NOT " if expanded else "") + "(" + " OR ".join(terms) + ")"
+        return where + (" AND " if where else " WHERE ") + predicate, [*args, *by_depth.values()]
+
+    @_case_operation
+    def case_column_visibility(self, identifier, column, hidden):
+        return {"hidden_columns": self.library.set_column_hidden(identifier, column, hidden)}
 
     @_case_operation
     def column_stats(self, identifier, index, column, context=None, recorded_path=None):

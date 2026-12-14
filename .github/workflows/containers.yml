@@ -360,6 +360,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -449,15 +450,23 @@ jobs:
             -v kogarasu-update-test-plugins:/data/plugins \
             --mount "type=bind,source=$work/imports,target=/data/import-destinations/Invest" "$image"
           old=$(docker inspect --format '{{.Id}}' kogarasu)
-          docker exec kogarasu python -c 'from pathlib import Path; Path("/data/import-destinations/Invest/update-check").write_text("preserved")'
+          curl -fsS --retry 8 --retry-all-errors http://127.0.0.1:18880/health | jq -e '.status == "ok"'
+          old_case=$(curl -fsS -H 'Content-Type: application/json' -d '{"name":"Update check"}' http://127.0.0.1:18880/api/cases | jq -er .id)
+          docker exec --user 10001 kogarasu python -c 'from pathlib import Path; Path("/data/import-destinations/Invest/update-check").write_text("preserved"); Path("/data/plugins/update-check").write_text("preserved")'
           curl -fsSLo kogarasu-update.sh --retry 5 --retry-all-errors \
             https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh
           bash kogarasu-update.sh
           updated=$(docker inspect --format '{{.Id}}' kogarasu)
           if [[ "$PREVIOUS" != "$EXPECTED" ]]; then [[ "$updated" != "$old" ]]; fi
           [[ $(docker inspect --format '{{.Image}}' kogarasu) == "$(docker image inspect --format '{{.Id}}' "$repository@$EXPECTED")" ]]
-          docker exec kogarasu python -c 'from pathlib import Path; assert Path("/data/import-destinations/Invest/update-check").read_text() == "preserved"'
           curl -fsS --retry 8 --retry-all-errors http://127.0.0.1:18880/health | jq -e '.status == "ok"'
+          curl -fsS "http://127.0.0.1:18880/api/cases/$old_case" | jq -e '.name == "Update check"'
+          docker exec --user 10001 kogarasu python -c 'from pathlib import Path; assert Path("/data/import-destinations/Invest/update-check").read_text() == "preserved"; assert Path("/data/plugins/update-check").read_text() == "preserved"'
+          # Verify the upgraded server serves the interface from the release checkout.
+          curl -fsS http://127.0.0.1:18880/ | cmp "$GITHUB_WORKSPACE/src/fireblade/web/static/index.html" -
+          for file in app.js review.js app.css; do
+            curl -fsS "http://127.0.0.1:18880/static/$file" | cmp "$GITHUB_WORKSPACE/src/fireblade/web/static/$file" -
+          done
           curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
           [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$updated" ]]
 

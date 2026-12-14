@@ -83,3 +83,41 @@ def test_projected_wide_rows_keep_rules_on_hidden_fields(tmp_path):
         assert result["styles"] == {"1": [0]}
     finally:
         library.close()
+
+
+def test_empty_columns_in_outline_use_all_open_leaves_and_skip_collapsed_ancestors(tmp_path):
+    root = tmp_path / "cases"
+    identifier = InvestigationLibrary(root).create("Grouped columns")["id"]
+    source = tmp_path / "groups.csv"
+    with source.open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["Language", "Kind", "Details", "SHA1", "AlwaysEmpty"])
+        writer.writerows(("65535", "Driver", "", "", "") for _ in range(250))
+        writer.writerow(["65535", "Driver", "", "late-sha1", ""])
+        writer.writerow(["65535", "Application", "app", "", ""])
+        writer.writerow(["1033", "Driver", "other", "", ""])
+    library = Library(root)
+    try:
+        library.import_source(identifier, source)
+        groups = [0, 1]
+        driver = ["65535", "Driver"]
+        application = ["65535", "Application"]
+        open_branches = [["65535"], driver, ["1033", "Driver"]]
+        page = library.rows(identifier, 0, groups=groups, branches=open_branches, limit=200)
+        assert page["page_total"] > 200
+        assert all(not row[4] for row in page["rows"])
+        assert library.empty_columns(
+            identifier, 0, {"groups": groups, "outline": {"branches": open_branches}}
+        ) == [3, 5]
+        assert library.empty_columns(
+            identifier,
+            0,
+            {"groups": groups, "outline": {"branches": [*open_branches, application]}},
+        ) == [5]
+        assert library.empty_columns(
+            identifier,
+            0,
+            {"groups": groups, "outline": {"expanded": True, "branches": [["65535"]]}},
+        ) == [4, 5]
+    finally:
+        library.close()

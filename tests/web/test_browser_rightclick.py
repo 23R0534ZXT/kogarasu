@@ -202,7 +202,8 @@ def test_double_click_reads_the_cell_and_header_menu_targets_only_its_column(pag
     page.locator('#head th[data-column="2"]').click(button="right")
     menu = page.locator("#row-menu")
     assert menu.is_visible()
-    assert menu.get_by_role("button", name="Hide this column").is_visible()
+    assert menu.get_by_role("button", name="Hide column in this grid").is_visible()
+    assert menu.get_by_role("button", name="Hide column in this case").is_visible()
     assert menu.locator('[data-act="track-row"]').is_hidden()
-    menu.get_by_role("button", name="Hide this column").click()
+    menu.get_by_role("button", name="Hide column in this grid").click()
     assert page.locator('#head th[data-column="2"]').count() == 0

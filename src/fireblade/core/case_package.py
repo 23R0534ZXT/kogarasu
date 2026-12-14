@@ -1039,6 +1039,7 @@ def import_package(library, source, *, max_bytes=None):
                 original["status"],
                 display_timezone=original.get("display_timezone", "UTC"),
                 hide_empty_columns=original.get("hide_empty_columns"),
+                hidden_columns=original.get("hidden_columns"),
             )
             destination = library.folder(created["id"])
             mapping = {}

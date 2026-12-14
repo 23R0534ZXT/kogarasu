@@ -263,13 +263,18 @@ def test_drag_headers_and_pin_keeps_header_filter_and_value_at_viewport_edge(ser
         assert page.locator("#gridbody").evaluate("box => box.scrollLeft") > 500
         expect(page.locator("#head th[data-column='25']")).to_be_visible()
         expect(page.locator("#body [data-cell='6']")).to_have_text("value6")
-        for cell in (
-            pin,
-            page.locator("#head th[data-filter-column='7']"),
-            page.locator("#body [data-cell='6']"),
-        ):
-            expect(cell).to_be_visible()
-            assert cell.bounding_box()["x"] == pytest.approx(before, abs=1)
+        # Measure one render of the projected grid. The server can replace its
+        # DOM between a locator's visibility check and a separate bounding box read.
+        positions = page.locator("#grid").evaluate(
+            "(grid, selectors) => selectors.map(selector =>"
+            " grid.querySelector(selector)?.getBoundingClientRect().x)",
+            [
+                "#head th[data-column='7']",
+                "#head th[data-filter-column='7']",
+                "#body [data-cell='6']",
+            ],
+        )
+        assert positions == pytest.approx([before, before, before], abs=1)
 
 
 def _start_header_drag(page, header):
@@ -324,7 +329,7 @@ def test_dragging_a_data_column_to_the_screen_top_hides_and_restores_it(server):
         expect(page.locator("#head th.pinned-left[data-column='2']")).to_be_visible()
         expect(page.locator("#body [data-cell='1']")).to_have_text("beta")
         page.get_by_role("button", name="Values in Details").press("Enter")
-        page.get_by_role("button", name="Hide column", exact=True).press("Enter")
+        page.get_by_role("button", name="Hide column in this grid", exact=True).press("Enter")
         expect(hidden).to_be_focused()
 
 

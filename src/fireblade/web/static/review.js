@@ -274,9 +274,10 @@ function updateGridPager() {
   $("gridbody").classList.toggle("continuous", continuous);
   $("grid-tools").disabled = !continuous;
   $("grid-go-to").disabled = !continuous;
-  for (const id of ["grid-hide-empty", "hide-empty-columns"]) {
-    $(id).textContent = state.hideEmpty ? "Show empty columns" : "Hide empty columns";
-  }
+  $("grid-hide-empty").textContent = `${gridHidesEmptyColumns() ? "Show" : "Hide"} empty columns in this grid`;
+  $("grid-case-hide-empty").textContent = `${state.openCase?.hide_empty_columns ? "Show" : "Hide"} empty columns in this case`;
+  $("grid-inherit-hide-empty").hidden = state.gridEmptyOverride === null;
+  $("hide-empty-columns").textContent = `${state.hideEmpty ? "Show" : "Hide"} empty columns in this ${state.path.length ? "group" : "grid"}`;
   const parent = $("grid-group-back");
   parent.hidden = !state.path.length;
   const hidden = allHiddenColumns().size;
@@ -1251,13 +1252,17 @@ document.addEventListener("DOMContentLoaded", () => {
     if (event.target.closest("[data-row-mark-settings]")) openQuickMarks();
   });
   $("column-values-apply").onclick = applyColumnValues;
-  $("column-values-hide").onclick = () => {
+  const hideFacetColumn = async (caseWide = false) => {
     if (!facet || state.analysis !== facet.analysis || state.openCase?.id !== facet.caseId) return;
     const column = facet.column;
+    const source = gridSourceKey();
     closeModals();
-    hideGridColumn(column);
-    $("grid-hidden-columns").focus({preventScroll: true});
+    if (caseWide) await setCaseColumnVisibility(state.columns[column + 1], true);
+    else hideGridColumn(column);
+    if (gridSourceKey() === source) $("grid-hidden-columns").focus({preventScroll: true});
   };
+  $("column-values-hide").onclick = () => hideFacetColumn();
+  $("column-values-hide-case").onclick = () => hideFacetColumn(true);
   let facetTimer;
   $("column-values-search").oninput = () => {
     clearTimeout(facetTimer);

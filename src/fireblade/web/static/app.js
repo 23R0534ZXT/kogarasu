@@ -64,10 +64,12 @@ const state = {
   multiSort: [],       // [{column, descending, kind}] in application order
   sortType: "text",    // how a click on a header compares: text, number or timestamp
   hidden: new Set(),    // column indexes hidden by the analyst
+  caseHidden: new Set(), // case-wide names resolved against the current grid
   hiddenEmpty: new Set(), // automatically hidden in the current filter and group scope
   shownEmpty: new Set(),  // explicitly shown while automatic hiding is enabled
   hideEmpty: false,
   gridHideEmpty: false,
+  gridEmptyOverride: null,
   branchEmptyModes: [],
   emptyScan: null,
   pinned: new Set(),    // column indexes frozen on the left
@@ -2908,18 +2910,32 @@ const pendingLayouts = new Map();
 const layoutWrites = new Map();
 
 function allHiddenColumns() {
-  return new Set([...state.hidden, ...state.hiddenEmpty]);
+  return new Set([...state.hidden, ...state.caseHidden, ...state.hiddenEmpty]);
+}
+
+function resolveCaseHiddenColumns() {
+  const names = new Set(state.openCase?.hidden_columns);
+  state.caseHidden = new Set();
+  if (names.size) state.columns.forEach((name, index) => {
+    if (index && names.has(name)) state.caseHidden.add(index);
+  });
 }
 
 function restoreHiddenColumns(layout) {
+  resolveCaseHiddenColumns();
   const hidden = layout.hidden || [];
   const automatic = new Set(layout.hidden_empty || []);
   state.hidden = new Set(hidden.filter(index => !automatic.has(index)));
   state.gridHideEmpty = layout.hide_empty ?? (automatic.size > 0);
+  state.gridEmptyOverride = layout.hide_empty_override ?? null;
   state.branchEmptyModes = state.branchEmptyModes.filter(mode => mode.key === branchVisibilityKey(mode.depth));
-  state.hideEmpty = state.branchEmptyModes.at(-1)?.enabled ?? state.openCase?.hide_empty_columns ?? state.gridHideEmpty;
+  state.hideEmpty = state.branchEmptyModes.at(-1)?.enabled ?? gridHidesEmptyColumns();
   state.shownEmpty = new Set(layout.shown_empty || []);
   state.hiddenEmpty = new Set();
+}
+
+function gridHidesEmptyColumns() {
+  return state.gridEmptyOverride ?? state.openCase?.hide_empty_columns ?? state.gridHideEmpty;
 }
 
 function branchVisibilityKey(depth = state.path.length) {
@@ -2943,6 +2959,7 @@ function resetHiddenColumns() {
   state.shownEmpty.clear();
   state.branchEmptyModes = [];
   state.gridHideEmpty = false;
+  state.gridEmptyOverride = null;
   state.hideEmpty = Boolean(state.openCase?.hide_empty_columns);
   if (state.hideEmpty) {
     // “Show all” restores this grid without changing the case default on other grids.
@@ -2952,9 +2969,11 @@ function resetHiddenColumns() {
 }
 
 function currentDisplay() {
+  const automatic = state.path.length ? [] : [...state.hiddenEmpty];
   return {
-    widths: { ...state.widths }, hidden: [...(state.path.length ? state.hidden : allHiddenColumns())], hidden_empty: state.path.length ? [] : [...state.hiddenEmpty],
+    widths: { ...state.widths }, hidden: [...new Set([...state.hidden, ...automatic])], hidden_empty: automatic,
     hide_empty: state.gridHideEmpty, shown_empty: [...state.shownEmpty], pinned: [...state.pinned],
+    ...(state.gridEmptyOverride === null ? {} : {hide_empty_override: state.gridEmptyOverride}),
     pinned_right: [...state.pinnedRight], order: [...state.colOrder],
   };
 }
@@ -3094,12 +3113,13 @@ function validatedLayout(document_, columnCount) {
   if (pinned.some(index => pinned_right.includes(index)) ||
       hidden_empty.some(index => !hidden.includes(index)))
     throw new Error("Conflicting column layout");
-  for (const field of ["hide_empty", "descending"]) {
+  for (const field of ["hide_empty", "hide_empty_override", "descending"]) {
     if (document_[field] !== undefined && typeof document_[field] !== "boolean")
       throw new Error(`Invalid ${field} in layout`);
   }
   return {
     display: { widths, hidden, hidden_empty, hide_empty: document_.hide_empty ?? hidden_empty.length > 0,
+      ...(document_.hide_empty_override === undefined ? {} : {hide_empty_override: document_.hide_empty_override}),
       shown_empty: positions("shown_empty", 1, columnCount - 1), pinned, pinned_right,
       order: positions("order", 0, columnCount - 2), configured: true },
     sort, sortType, multiSort, descending: Boolean(document_.descending),
@@ -3407,9 +3427,9 @@ function resetAnalysisQuery() {
     state.payload = null;
     state.layoutConfigured = false;
     state.widths = {};
-    state.hidden = new Set(); state.hiddenEmpty = new Set(); state.shownEmpty = new Set();
+    state.hidden = new Set(); state.caseHidden = new Set(); state.hiddenEmpty = new Set(); state.shownEmpty = new Set();
     state.pinned = new Set(); state.pinnedRight = new Set(); state.colOrder = [];
-    state.gridHideEmpty = false; state.hideEmpty = Boolean(state.openCase?.hide_empty_columns);
+    state.gridHideEmpty = false; state.gridEmptyOverride = null; state.hideEmpty = Boolean(state.openCase?.hide_empty_columns);
     state.bookmarks.clear();
     state.bookmarkCount = 0;
     state.total = 0;
@@ -5239,10 +5259,33 @@ function pinFromCell(side = "left", toggle = true) {
   say(`${pinned ? `Pinned to the ${side}` : "Unpinned"} ${state.columns[column + 1]}`);
 }
 
-function hideFromCell() {
+function hideFromCell(caseWide = false) {
   const column = contextColumnIndex();
   if (column === null) { say("Right-click a cell first", true); return; }
-  hideGridColumn(column);
+  return caseWide ? setCaseColumnVisibility(state.columns[column + 1], true) : hideGridColumn(column);
+}
+
+let caseColumnWrite = Promise.resolve();
+
+async function setCaseColumnVisibility(column, hidden) {
+  const id = state.openCase?.id;
+  if (!id || !column) return false;
+  const write = caseColumnWrite.then(() => apiPatch(`/api/cases/${id}/column-visibility`, {column, hidden}));
+  caseColumnWrite = write.catch(() => {});
+  try {
+    const result = await write;
+    if (state.openCase?.id !== id) return false;
+    state.openCase.hidden_columns = result.hidden_columns;
+    resolveCaseHiddenColumns();
+    applyCachedEmptyColumns();
+    renderGrid(false, false);
+    if ($("columns-modal").classList.contains("show")) openColumnManager();
+    say(`${column} ${hidden ? "hidden" : "restored"} in this case.`);
+    return true;
+  } catch (error) {
+    if (state.openCase?.id === id) say(error.message, true);
+    return false;
+  }
 }
 
 function hideGridColumn(column) {
@@ -10111,7 +10154,8 @@ function pinSide(column) {
 }
 
 function visibleColumns() {
-  const columns = orderedColumns().filter(item => !state.hidden.has(item.index) && !state.hiddenEmpty.has(item.index));
+  const hidden = allHiddenColumns();
+  const columns = orderedColumns().filter(item => !hidden.has(item.index));
   const bands = { left: [], right: [], "": [] };
   for (const item of columns) bands[pinSide(item.index - 1)].push(item);
   return [...bands.left, ...bands[""], ...bands.right];
@@ -10121,7 +10165,7 @@ function visibleColumns() {
    viewport. Sparse response arrays distinguish an unloaded value from SQL NULL. */
 let columnGeometry;
 function gridColumnGeometry() {
-  const settings = JSON.stringify([state.colOrder, state.widths, [...state.hidden], [...state.hiddenEmpty],
+  const settings = JSON.stringify([state.colOrder, state.widths, [...state.hidden], [...state.caseHidden], [...state.hiddenEmpty],
     [...state.pinned], [...state.pinnedRight]]);
   if (columnGeometry?.names === state.columns && columnGeometry.settings === settings) return columnGeometry;
   const columns = visibleColumns();
@@ -11074,10 +11118,11 @@ function openColumnManager() {
   list.innerHTML = pager + page.map(({ name, index }) => {
     const title = escapeHtml(index === 0 ? "Row number" : name);
     const column = index - 1;
+    const caseHidden = state.caseHidden.has(index);
     return `<div class="column-setting" data-layout-column="${index}" draggable="${index > 0}">
       <span class="column-handle" aria-hidden="true">${index ? "⠿" : ""}</span>
       <label class="column-visibility"><input type="checkbox" data-col="${index}" aria-label="Show ${title}" ${hidden.has(index) ? "" : "checked"}>
-        <span data-column-label>${title}</span></label>
+        <span data-column-label>${title}</span>${caseHidden ? '<small class="note">Hidden in this case</small>' : ""}</label>
       ${index ? `<div class="column-controls">
         <button type="button" class="btn" data-move="${column}" data-dir="-1" aria-label="Move ${title} earlier">↑</button>
         <button type="button" class="btn" data-move="${column}" data-dir="1" aria-label="Move ${title} later">↓</button>
@@ -11086,7 +11131,7 @@ function openColumnManager() {
           <option value="">Unpinned</option><option value="left" ${pinSide(column) === "left" ? "selected" : ""}>Pin left</option>
           <option value="right" ${pinSide(column) === "right" ? "selected" : ""}>Pin right</option></select>
         <label><input type="checkbox" data-bool="${column}" ${booleanFields.has(column) ? "checked" : ""}> Boolean</label>
-        <button type="button" class="btn" data-jump-column="${index}">Go to</button></div>` : ""}
+        <button type="button" class="btn" data-jump-column="${index}" ${caseHidden ? "disabled" : ""}>Go to</button></div>` : ""}
     </div>`;
   }).join("");
   const layoutRows = [...list.querySelectorAll("[draggable=true]")];
@@ -11152,9 +11197,18 @@ function openColumnManager() {
     });
   });
   list.querySelectorAll("input[data-col]").forEach((box) => {
-    box.addEventListener("change", () => {
+    box.addEventListener("change", async () => {
       const index = Number(box.dataset.col);
-      if (box.checked) showGridColumn(index);
+      if (box.checked) {
+        if (state.caseHidden.has(index)) {
+          const source = gridSourceKey();
+          box.disabled = true;
+          const saved = await setCaseColumnVisibility(state.columns[index], false);
+          if (source !== gridSourceKey()) return;
+          if (!saved) { updateColumnList(); return; }
+        }
+        showGridColumn(index);
+      }
       else { state.hidden.add(index); shownEmptyColumns().delete(index); }
       updateColumnList();
       renderGrid();
@@ -11192,11 +11246,18 @@ function updateColumnList() {
 }
 
 function emptyColumnScope() {
-  return {
+  const scope = {
     search: state.search, expression: state.expression, bookmarks_only: state.bookmarksOnly,
     filters: state.filters.map(({ column, operator, value }) => [column, operator, value]),
     groups: state.groups, interval: state.interval, path: state.path,
   };
+  if (state.groups.length && !state.path.length && state.groupBranches.size) {
+    scope.outline = {
+      expanded: state.expandAll,
+      branches: [...state.groupBranches].sort().map(key => JSON.parse(key)),
+    };
+  }
+  return scope;
 }
 
 function emptyColumnScopeKey(scope = emptyColumnScope()) {
@@ -11205,14 +11266,20 @@ function emptyColumnScopeKey(scope = emptyColumnScope()) {
 }
 
 function markedEmptyColumnScope(scope = emptyColumnScope()) {
-  return scope.bookmarks_only || scope.groups.slice(0, scope.path.length).some(column => column < 0);
+  const depth = scope.outline ? scope.groups.length : scope.path.length;
+  return scope.bookmarks_only || scope.groups.slice(0, depth).some(column => column < 0);
 }
 
 function applyCachedEmptyColumns() {
   const scan = state.emptyScan;
   if (!state.hideEmpty || markedEmptyColumnScope() || scan?.key !== emptyColumnScopeKey()) return false;
-  state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !shownEmptyColumns().has(column)));
+  applyEmptyColumnVisibility(scan.columns);
   return true;
+}
+
+function applyEmptyColumnVisibility(columns) {
+  const shown = shownEmptyColumns();
+  state.hiddenEmpty = new Set(columns.filter(column => !state.hidden.has(column) && !state.caseHidden.has(column) && !shown.has(column)));
 }
 
 let backgroundEmptyScan = null;
@@ -11232,9 +11299,10 @@ function refreshEmptyColumns() {
   backgroundEmptyScan = request;
   scanEmptyColumns(controller.signal).then(updated => {
     if (updated && backgroundEmptyScan === request && !controller.signal.aborted && key === emptyColumnScopeKey()) {
-      // A new page will paint the updated visibility when it arrives. Avoid
-      // replacing live filters or selection while another page is in flight.
-      if (!rowsRequest) renderGrid();
+      const branch = document.activeElement?.closest("#body .group-toggle")?.dataset.branch;
+      renderGrid(false, false);
+      if (branch) $("body").querySelector(`.group-toggle[data-branch="${CSS.escape(branch)}"]`)?.focus({preventScroll: true});
+      if ($("columns-modal").classList.contains("show")) openColumnManager();
     }
   }).catch(error => {
     if (!controller.signal.aborted && key === emptyColumnScopeKey()) say(error.message, true);
@@ -11261,62 +11329,72 @@ async function scanEmptyColumns(signal) {
     }
   }
   if (!current()) return false;
-  state.hiddenEmpty = new Set(scan.columns.filter(column => !state.hidden.has(column) && !shownEmptyColumns().has(column)));
+  applyEmptyColumnVisibility(scan.columns);
   return true;
 }
 
-async function hideEmptyColumns(caseWide = false) {
+async function hideEmptyColumns(scope = "view", caseEnabled = !state.openCase?.hide_empty_columns) {
   if (!state.openCase || !currentAnalysis()) return;
   const path = activeAnalysisPath();
   const id = state.openCase.id;
   const branch = branchVisibilityKey();
+  const caseWide = scope === "case";
+  const branchOnly = scope === "view" && branch !== null;
   const option = $("case-hide-empty");
-  const buttons = [option, $("hide-empty-columns"), $("grid-hide-empty")];
-  const enabled = caseWide ? option.checked : !state.hideEmpty;
+  const buttons = [option, $("hide-empty-columns"), $("grid-hide-empty"), $("grid-case-hide-empty"), $("grid-inherit-hide-empty")];
   const previous = {
     hideEmpty: state.hideEmpty, gridHideEmpty: state.gridHideEmpty, branchEmptyModes: state.branchEmptyModes,
+    gridEmptyOverride: state.gridEmptyOverride,
     hiddenEmpty: state.hiddenEmpty, shownEmpty: state.shownEmpty, emptyScan: state.emptyScan,
   };
   let savedForCase = false;
   buttons.forEach(button => { button.disabled = true; });
   try {
-    if (caseWide || (!branch && state.openCase.hide_empty_columns != null)) {
-      await apiPatch(`/api/cases/${id}`, { hide_empty_columns: enabled });
+    if (caseWide) {
+      await apiPatch(`/api/cases/${id}`, { hide_empty_columns: caseEnabled });
       if (state.openCase?.id !== id) return;
-      state.openCase.hide_empty_columns = enabled;
+      state.openCase.hide_empty_columns = caseEnabled;
       savedForCase = true;
-      state.branchEmptyModes = [];
       if (activeAnalysisPath() !== path || branch !== branchVisibilityKey()) {
         await loadRows(false, true);
         return;
       }
-    } else if (branch) {
+      if (state.gridEmptyOverride !== null) {
+        updateGridPager();
+        say("Case setting saved. This grid keeps its own setting.");
+        return;
+      }
+      state.branchEmptyModes = [];
+    } else if (branchOnly) {
       state.branchEmptyModes = state.branchEmptyModes.filter(mode => mode.key !== branch);
-      state.branchEmptyModes.push({ key: branch, depth: state.path.length, enabled, shown: new Set() });
+      state.branchEmptyModes.push({ key: branch, depth: state.path.length, enabled: !state.hideEmpty, shown: new Set() });
     } else {
-      state.gridHideEmpty = enabled;
+      state.gridEmptyOverride = scope === "inherit" ? null : !gridHidesEmptyColumns();
+      if (scope === "inherit") state.gridHideEmpty = false;
+      state.branchEmptyModes = [];
     }
     const previouslyHidden = state.hiddenEmpty.size;
+    const enabled = state.branchEmptyModes.at(-1)?.enabled ?? gridHidesEmptyColumns();
     state.hideEmpty = enabled;
-    if (!branch || caseWide) state.shownEmpty = new Set();
+    if (!branchOnly) state.shownEmpty = new Set();
     state.hiddenEmpty = new Set();
     state.emptyScan = null;
     cancelEmptyColumnScan();
-    if (!branch) saveLayoutSoon();
+    if (!branchOnly) saveLayoutSoon();
     if (enabled) {
       say("Checking this view for empty columns…");
       if (!await scanEmptyColumns()) return;
     }
     renderGrid();
     if ($("columns-modal").classList.contains("show")) openColumnManager();
-    if (!branch) saveLayoutSoon();
+    if (!branchOnly) saveLayoutSoon();
     say(enabled ? (state.hiddenEmpty.size ? `${state.hiddenEmpty.size} empty column(s) hidden` : "No visible empty columns")
       : `${previouslyHidden} empty column(s) shown`);
   } catch (error) {
     if (activeAnalysisPath() === path && branchVisibilityKey() === branch) {
       if (!savedForCase) {
         Object.assign(state, previous);
-        if (!branch) saveLayoutSoon();
+        if (!branchOnly) saveLayoutSoon();
       }
       renderGrid();
       if ($("columns-modal").classList.contains("show")) openColumnManager();
@@ -11933,7 +12011,7 @@ function wire() {
     const header = event.target.closest("th[data-column]");
     if (header) contextCell = Number(header.dataset.column) - 1;
   });
-  $("case-hide-empty").onchange = () => hideEmptyColumns(true);
+  $("case-hide-empty").onchange = event => hideEmptyColumns("case", event.target.checked);
   let resizing = null;
   $("head").addEventListener("mousedown", (event) => {
     const grip = event.target.closest("[data-grip]");
@@ -13296,6 +13374,7 @@ async function act(name, node) {
     case "alert-source": openSourceEvent(selectedAlertRow(node)); break;
     case "pin-column-right": pinFromCell("right"); break;
     case "hide-column": hideFromCell(); break;
+    case "hide-case-column": await hideFromCell(true); break;
     case "unmark-selection": await markSelection(false); break;
     case "group-column": openCurrentGrouping(); break;
     case "row-height": openRowHeight(); break;
@@ -13432,6 +13511,9 @@ async function act(name, node) {
     case "derived": openDerivedDialog(); break;
     case "derived-add": await addDerived(); break;
     case "hide-empty-columns": await hideEmptyColumns(); break;
+    case "hide-grid-empty-columns": await hideEmptyColumns("grid"); break;
+    case "hide-case-empty-columns": await hideEmptyColumns("case"); break;
+    case "inherit-case-empty-columns": await hideEmptyColumns("inherit"); break;
     case "columns-reset": resetHiddenColumns(); renderGrid(); openColumnManager(); saveLayoutSoon(); break;
     case "group-apply": applyGrouping(); break;
     case "group-remove":
