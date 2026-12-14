@@ -461,18 +461,33 @@ jobs:
           curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
           [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$updated" ]]
 
-          # A disposable Linux filesystem exercises findmnt and Docker with an actual mount.
-          truncate -s 512M "$work/partition.img"
-          mkfs.ext4 -q -F "$work/partition.img"
-          mkdir "$work/partition"
-          sudo mount -o loop "$work/partition.img" "$work/partition"
-          trap 'docker rm -f kogarasu >/dev/null 2>&1 || true; sudo umount "$work/partition"' EXIT
-          menu=$(COLUMNS=1 bash kogarasu-update.sh --add-destination </dev/null 2>&1 || true)
-          choice=$(awk -v path="$work/partition" '$2 == path && $1 ~ /^[0-9]+\)$/ { print substr($1, 1, length($1) - 1) }' <<< "$menu")
-          [[ "$choice" =~ ^[0-9]+$ ]] || { printf '%s\n' "$menu"; exit 1; }
-          printf '%s\nPartition\n' "$choice" | COLUMNS=1 bash kogarasu-update.sh --add-destination
+          # Two disposable Linux filesystems exercise interactive discovery and binding.
+          trap 'docker rm -f kogarasu >/dev/null 2>&1 || true
+                sudo umount "$work/Archive Drive" || true
+                sudo umount "$work/Partition" || true' EXIT
+          for partition in Partition 'Archive Drive'; do
+            truncate -s 512M "$work/$partition.img"
+            mkfs.ext4 -q -F "$work/$partition.img"
+            mkdir "$work/$partition"
+            sudo mount -o loop "$work/$partition.img" "$work/$partition"
+          done
+          sudo chmod 0700 "$work/Archive Drive"
+          menu=$(printf '\n' | script -qec 'bash kogarasu-update.sh' /dev/null)
+          choices=()
+          for partition in Partition 'Archive Drive'; do
+            choice=$(awk -v path="$work/$partition" 'index($0, ") " path "  [") { split($1, number, ")"); print number[1] }' <<< "$menu")
+            [[ "$choice" =~ ^[0-9]+$ ]] || { printf '%s\n' "$menu"; exit 1; }
+            choices+=("$choice")
+          done
+          [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$updated" ]]
+          printf '%s %s\n' "${choices[@]}" | script -qec 'bash kogarasu-update.sh' /dev/null
+          configured=$(docker inspect --format '{{.Id}}' kogarasu)
+          [[ "$configured" != "$updated" ]]
+          menu=$(printf '\n' | script -qec 'bash kogarasu-update.sh' /dev/null)
+          [[ "$menu" != *"$work/Partition"* && "$menu" != *"$work/Archive Drive"* ]]
+          [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$configured" ]]
           case_id=$(curl -fsS -H 'Content-Type: application/json' -d '{"name":"Mounted partition check"}' http://127.0.0.1:18880/api/cases | jq -er .id)
-          curl -fsS "http://127.0.0.1:18880/api/cases/$case_id/import-destinations" | jq -e 'any(.[]; .id == "Partition" and .available)'
+          curl -fsS "http://127.0.0.1:18880/api/cases/$case_id/import-destinations" | jq -e 'any(.[]; .id == "Partition" and .available) and any(.[]; .id == "Archive-Drive" and .available)'
           printf 'Name,Value\nPartition,1\n' > "$work/evidence.csv"
           curl -fsS -F "file=@$work/evidence.csv" "http://127.0.0.1:18880/api/cases/$case_id/upload?destination=Partition" >/dev/null
           docker exec --user 10001 kogarasu python -c 'from pathlib import Path; import sys; root=Path("/data/import-destinations") / "Partition" / sys.argv[1]; assert any((root / "collections").glob("*/collection.json")); assert any((root / "evidence").glob("*/evidence.csv")); assert (root.parent.parent / "Invest" / "update-check").read_text() == "preserved"' "$case_id"

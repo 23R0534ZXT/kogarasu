@@ -8,24 +8,106 @@ image=ghcr.io/23r0534zxt/kogarasu:latest
 die() { printf 'Kogarasu update: %s\n' "$*" >&2; exit 1; }
 inspect() { docker container inspect --format "$1" "$2"; }
 
-partition=
-partition_record=
-destination=
+partitions=()
+destinations=()
+partition_records=()
+list_partitions() {
+    local mount_table device path options
+    mount_table=$(findmnt --raw --noheadings --output SOURCE,TARGET,OPTIONS) || return 1
+    while read -r device path options; do
+        [[ "$device" == /dev/* && ",$options," == *,rw,* ]] || continue
+        path=$(printf '%b' "$path")
+        case "$path" in
+            /|/boot|/boot/*|/usr|/var|/home|/tmp|/opt|/srv) continue ;;
+        esac
+        [[ "$path" != *[[:cntrl:]]* ]] || continue
+        printf '%s\n' "$path"
+    done <<< "$mount_table"
+}
+
+record_partition() {
+    local destination=$1 partition=$2 record device options
+    [[ "$destination" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "Use a destination name of up to 64 letters, digits, dots, hyphens or underscores."
+    partition=$(realpath -e -- "$partition") || die "The partition mount point does not exist."
+    [[ -d "$partition" && "$partition" != / && "$partition" != /boot && "$partition" != /boot/* ]] || die "Choose a data partition's mount point."
+    record=$(findmnt --mountpoint "$partition" --raw --noheadings --output SOURCE,OPTIONS,ID) ||
+        die "This path is not a mounted partition: $partition"
+    read -r device options _ <<< "$record"
+    [[ "$device" == /dev/* && ",$options," == *,rw,* ]] || die "Choose a writable mounted disk partition."
+    destinations+=("$destination")
+    partitions+=("$partition")
+    partition_records+=("$record")
+}
+
+offer_partitions() {
+    local endpoint candidates sources targets partition label destination suffix choice index input
+    local LC_ALL=C
+    local available=() suggested=() choices=()
+    endpoint=${DOCKER_HOST:-}
+    if [[ -z "$endpoint" || -n ${DOCKER_CONTEXT:-} ]]; then
+        endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || return 0
+    fi
+    [[ "$endpoint" == unix://* ]] || return 0
+    if ! candidates=$(list_partitions); then
+        printf 'Kogarasu update: Could not list mounted partitions.\n' >&2
+        return 0
+    fi
+    [[ -n "$candidates" ]] || return 0
+    sources=$(inspect '{{range .Mounts}}{{println .Source}}{{end}}' "$old")
+    targets=$(inspect '{{range .Mounts}}{{println .Destination}}{{end}}' "$old")
+    while IFS= read -r partition; do
+        if grep -Fxq -- "$partition/kogarasu-imports" <<< "$sources"; then continue; fi
+        label=${partition##*/}
+        label=${label//[^A-Za-z0-9._-]/-}
+        [[ "$label" =~ ^[A-Za-z0-9] ]] || label="Disk-$label"
+        label=${label:0:60}
+        destination=$label
+        suffix=2
+        while grep -Fxq -- "/data/import-destinations/$destination" <<< "$targets"; do
+            destination="${label:0:54}-$suffix"
+            suffix=$((suffix + 1))
+        done
+        available+=("$partition")
+        suggested+=("$destination")
+        sources+=$'\n'"$partition/kogarasu-imports"
+        targets+=$'\n'"/data/import-destinations/$destination"
+    done <<< "$candidates"
+    [[ -n ${available[0]:-} ]] || return 0
+
+    printf '\nMounted partitions available for imports:\n' >&2
+    for index in "${!available[@]}"; do
+        printf '  %d) %s  [%s]\n' "$((index + 1))" "${available[index]}" "${suggested[index]}" >&2
+    done
+    while true; do
+        IFS= read -r -p 'Choose partition numbers (separated by spaces), or press Enter to skip: ' input || return 0
+        read -r -a choices <<< "$input"
+        for choice in "${choices[@]}"; do
+            if [[ ! "$choice" =~ ^[1-9][0-9]{0,8}$ ]] || ((choice > ${#available[@]})); then
+                printf 'Enter numbers from the list.\n' >&2
+                continue 2
+            fi
+        done
+        break
+    done
+    for choice in "${choices[@]}"; do
+        index=$((choice - 1))
+        [[ -n ${available[index]:-} ]] || continue
+        record_partition "${suggested[index]}" "${available[index]}"
+        unset 'available[index]'
+    done
+}
+
 if [[ ${1:-} == --add-destination ]]; then
     shift
     command -v findmnt >/dev/null || die "Adding a destination requires findmnt on the Linux Docker host."
     if (($# == 0)); then
-        mount_table=$(findmnt --raw --noheadings --output SOURCE,TARGET,OPTIONS) ||
+        candidates=$(list_partitions) ||
             die "Could not list mounted partitions. See the findmnt error above."
-        partitions=()
-        while read -r device path options; do
-            if [[ "$device" == /dev/* && "$path" != / && "$path" != /boot && "$path" != /boot/* && ",$options," == *,rw,* ]]; then
-                partitions+=("$(printf '%b' "$path")")
-            fi
-        done <<< "$mount_table"
-        ((${#partitions[@]})) || die "No writable data partition is mounted. Mount it in Linux and try again."
+        [[ -n "$candidates" ]] || die "No writable data partition is mounted. Mount it in Linux and try again."
+        mapfile -t choices <<< "$candidates"
+        partition=
         PS3='Choose a mounted partition by number: '
-        select choice in "${partitions[@]}"; do
+        select choice in "${choices[@]}"; do
             if [[ -n "$choice" ]]; then partition=$choice; break; fi
         done
         [[ -n "$partition" ]] || die "No mounted partition was selected."
@@ -36,13 +118,7 @@ if [[ ${1:-} == --add-destination ]]; then
     else
         die "Usage: bash update.sh [--add-destination [NAME MOUNTPOINT]]"
     fi
-    [[ "$destination" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "Use a destination name of up to 64 letters, digits, dots, hyphens or underscores."
-    partition=$(realpath -e -- "$partition") || die "The partition mount point does not exist."
-    [[ -d "$partition" && "$partition" != / && "$partition" != /boot && "$partition" != /boot/* ]] || die "Choose a data partition's mount point."
-    partition_record=$(findmnt --mountpoint "$partition" --raw --noheadings --output SOURCE,OPTIONS,ID) ||
-        die "This path is not a mounted partition: $partition"
-    read -r device options _ <<< "$partition_record"
-    [[ "$device" == /dev/* && ",$options," == *,rw,* ]] || die "Choose a writable mounted disk partition."
+    record_partition "$destination" "$partition"
 elif (($#)); then
     die "Usage: bash update.sh [--add-destination [NAME MOUNTPOINT]]"
 fi
@@ -52,7 +128,10 @@ old=$(inspect '{{.Id}}' "$name")
 current=$(inspect '{{.Image}}' "$old")
 docker pull --platform linux/amd64 "$image"
 latest=$(docker image inspect --format '{{.Id}}' "$image")
-if [[ "$current" == "$latest" && -z "$destination" ]]; then
+if [[ -z ${destinations[0]:-} && -t 0 ]] && command -v findmnt >/dev/null; then
+    offer_partitions
+fi
+if [[ "$current" == "$latest" && -z ${destinations[0]:-} ]]; then
     echo "Kogarasu is already up to date."
     exit 0
 fi
@@ -78,13 +157,17 @@ fi
 
 create_options=(--pull never --platform linux/amd64 --restart unless-stopped
     --publish "$publish" --volumes-from "$old")
-if [[ -n "$destination" ]]; then
+if [[ -n ${destinations[0]:-} ]]; then
+    sources=$(inspect '{{range .Mounts}}{{println .Source}}{{end}}' "$old")
+fi
+for index in "${!destinations[@]}"; do
+    partition=${partitions[index]}
+    destination=${destinations[index]}
     target="/data/import-destinations/$destination"
     if grep -Fxq -- "$target" <<< "$mounts"; then die "Destination $destination is already configured. Choose a different name."; fi
     source="$partition/kogarasu-imports"
-    sources=$(inspect '{{range .Mounts}}{{println .Source}}{{end}}' "$old")
     if grep -Fxq -- "$source" <<< "$sources"; then die "This import folder is already mounted in Kogarasu."; fi
-    [[ $(findmnt --mountpoint "$partition" --raw --noheadings --output SOURCE,OPTIONS,ID) == "$partition_record" ]] ||
+    [[ $(findmnt --mountpoint "$partition" --raw --noheadings --output SOURCE,OPTIONS,ID) == "${partition_records[index]}" ]] ||
         die "The selected partition changed. Mount it again before retrying."
     # Create or verify only the dedicated folder, using the Docker UID mapping of Host.
     docker run --rm --pull never --network none --user 0 --entrypoint python \
@@ -105,16 +188,22 @@ else:
         os.chown(folder, user.pw_uid, user.pw_gid, follow_symlinks=False)
     except OSError:
         pass  # Some filesystems derive ownership from mount options.
+# Check the dedicated folder as it will be bound in Host, without traversing
+# the partition root as the service user.
+os.chdir(folder)
 os.setgroups([])
 os.setgid(user.pw_gid)
 os.setuid(user.pw_uid)
-if not os.access(folder, os.W_OK | os.X_OK):
+if not os.access(".", os.W_OK | os.X_OK):
     raise SystemExit("The Host service needs write access to kogarasu-imports on this partition.")
 '
-    [[ $(findmnt --mountpoint "$partition" --raw --noheadings --output SOURCE,OPTIONS,ID) == "$partition_record" ]] ||
-        die "The selected partition changed. Mount it again before retrying."
     create_options+=(--mount "type=bind,\"source=${source//\"/\"\"}\",target=$target")
-fi
+done
+for index in "${!partitions[@]}"; do
+    partition=${partitions[index]}
+    [[ $(findmnt --mountpoint "$partition" --raw --noheadings --output SOURCE,OPTIONS,ID) == "${partition_records[index]}" ]] ||
+        die "The selected partition changed. Mount it again before retrying."
+done
 
 replacement=$(docker create "${create_options[@]}" "$image")
 renamed=false
@@ -145,7 +234,9 @@ fi
 trap - EXIT
 docker rm "$old" >/dev/null
 if [[ "$current" != "$latest" ]]; then echo "Kogarasu has been updated."; fi
-if [[ -n "$destination" ]]; then
-    printf 'Added destination %s on %s.\n' "$destination" "$partition"
+if [[ -n ${destinations[0]:-} ]]; then
+    for index in "${!destinations[@]}"; do
+        printf 'Added destination %s on %s.\n' "${destinations[index]}" "${partitions[index]}"
+    done
     if [[ "$running" == false ]]; then echo "Run docker start kogarasu to use it."; fi
 fi

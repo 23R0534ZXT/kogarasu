@@ -63,20 +63,18 @@ you have open.
 
 ### Add a mounted partition on Linux
 
-For an online Host installed with Quick start, run the downloaded update script
+For an online Host installed with Quick start, mount the disk or partition in Linux
+first. Run the [update command](../../README.md#operate-the-container) in a terminal
 on the machine that runs Docker.
 
-~~~bash
-bash kogarasu-update.sh --add-destination
-~~~
+The update command detects new writable partitions even when Kogarasu is already
+up to date. Enter one or more numbers separated by spaces, or press Enter to skip.
+The name in brackets is the one shown in **Destination**. The script creates a
+dedicated `kogarasu-imports` folder on each selected partition and reuses the existing
+mounts. Click **Refresh destinations** in the import dialog after the command finishes.
 
-The command lists writable partitions already mounted by Linux. Choose one and
-give it a stable name, for example `Invest`. The script adds a dedicated
-`kogarasu-imports` folder on that partition and recreates the container with its
-existing mounts. Use `sudo bash` if your Docker commands require `sudo`.
-You can also supply the name and mount point directly with
-`bash kogarasu-update.sh --add-destination Invest /mnt/invest`. Open the import
-dialog and click **Refresh destinations** to see it.
+To supply a custom name and mount point, run the downloaded script with
+`bash kogarasu-update.sh --add-destination Invest /mnt/invest`.
 
 ### Configure Docker mounts manually
 

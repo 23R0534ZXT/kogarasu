@@ -173,8 +173,7 @@ and [raw artifact pack](https://github.com/23R0534ZXT/kogarasu/releases/download
 | --- | --- |
 | Check startup | Run `docker logs kogarasu` and check the version reported by `/health`. |
 | Stop or resume | Run `docker stop kogarasu` or `docker start kogarasu`. |
-| Update | Run the command below to check for and install the latest stable Host image. |
-| Add a disk or partition | On Linux, run `bash kogarasu-update.sh --add-destination` after downloading the script below. [Storage setup guide](deploy/host/README.md#add-a-mounted-partition-on-linux) |
+| Update or add storage | Run the command below to update the Host and select any new mounted partitions for imports. [Storage setup guide](deploy/host/README.md#add-a-mounted-partition-on-linux) |
 | Select a version | The `:latest` tag follows stable releases and their qualified corrections. For a repeatable deployment, use the pinned image tag in the release notes. The `:edge` tag follows `main`. |
 | Work offline | Use the [air-gapped release package](deploy/offline/README.md): transfer, verify, extract and install without a pull. |
 
@@ -187,7 +186,10 @@ curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/koga
 Use `sudo bash kogarasu-update.sh` in place of `bash kogarasu-update.sh` if your Docker commands require `sudo`.
 From a repository checkout, the same command is `bash deploy/host/update.sh`.
 The script compares Docker image IDs, so it detects corrections published under the same version number.
-If an update is needed, it reuses the case, plug-in and import destination mounts.
+In a terminal on the Linux Docker host, it also lists new writable mounted partitions,
+even when Kogarasu is already up to date. Enter the numbers for the partitions you want
+to use, or press Enter to skip. The same command updates the Host and adds the selected
+destinations, keeping the existing case, plug-in and import destination mounts.
 An already stopped Host stays stopped. For the Driver, offline installations and custom `docker run` options, see the [deployment guide](deploy/host/README.md#upgrade-to-a-new-release).
 
 The optional update notice checks GitHub's public releases API and caches the result for
