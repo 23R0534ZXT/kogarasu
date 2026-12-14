@@ -581,4 +581,5 @@ def test_portable_case_retains_its_column_visibility_preference(tmp_path):
     export_package(library, case, [], -1, package)
     restored = import_package(library, package)["case"]
     assert restored.get("hide_empty_columns") is True
+    assert restored.get("empty_column_revision") == 1
     assert restored.get("hidden_columns") == ["ApplicationName"]

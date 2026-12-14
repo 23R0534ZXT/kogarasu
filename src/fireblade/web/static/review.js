@@ -274,9 +274,7 @@ function updateGridPager() {
   $("gridbody").classList.toggle("continuous", continuous);
   $("grid-tools").disabled = !continuous;
   $("grid-go-to").disabled = !continuous;
-  $("grid-hide-empty").textContent = `${gridHidesEmptyColumns() ? "Show" : "Hide"} empty columns in this grid`;
-  $("grid-case-hide-empty").textContent = `${state.openCase?.hide_empty_columns ? "Show" : "Hide"} empty columns in this case`;
-  $("grid-inherit-hide-empty").hidden = state.gridEmptyOverride === null;
+  $("grid-inherit-hide-empty").hidden = state.gridEmptyOverride === null && !state.shownEmpty.size;
   $("hide-empty-columns").textContent = `${state.hideEmpty ? "Show" : "Hide"} empty columns in this ${state.path.length ? "group" : "grid"}`;
   const parent = $("grid-group-back");
   parent.hidden = !state.path.length;

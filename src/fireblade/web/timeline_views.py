@@ -166,3 +166,62 @@ def file_stamps(paths):
             except FileNotFoundError:
                 stamps.append(None)
     return stamps
+
+
+def stored_identity(identity):
+    return sorted(json.dumps(item, ensure_ascii=True) for item in identity)
+
+
+def save_index(store):
+    store.db.execute(
+        "CREATE TABLE IF NOT EXISTS host_index_metadata (id INTEGER PRIMARY KEY, payload VARCHAR)"
+    )
+    store.db.execute(
+        "INSERT OR REPLACE INTO host_index_metadata VALUES (1, ?)",
+        [
+            json.dumps(
+                {
+                    "version": 1,
+                    "choices": store.host_choices,
+                    "identity": stored_identity(store.host_identity),
+                    "files": store.host_files,
+                    "stamps": store.host_stamps,
+                    "sources": store.sources,
+                    "host_sources": store.host_sources,
+                }
+            )
+        ],
+    )
+
+
+def load_index(store, entries, choices):
+    result = store.db.execute("SELECT payload FROM host_index_metadata WHERE id=1").fetchone()
+    if not result:
+        return False
+    metadata = json.loads(result[0])
+    if not isinstance(metadata, dict):
+        return False
+    sources = metadata.get("sources")
+    host_sources = metadata.get("host_sources")
+    if not all(
+        isinstance(items, list) and all(isinstance(item, dict) for item in items)
+        for items in (sources, host_sources)
+    ):
+        return False
+    by_path = {entry["path"]: entry for entry in entries}
+    files = sorted({entry[field] for entry in entries for field in ("path", "grid_path")})
+    stamps = [list(stamp) if stamp is not None else None for stamp in file_stamps(files)]
+    if (
+        metadata.get("version") != 1
+        or metadata["choices"] != choices
+        or metadata["identity"] != stored_identity({input_identity(entry) for entry in entries})
+        or metadata["files"] != files
+        or metadata["stamps"] != stamps
+        or not len(entries) == len(by_path) == len(sources) == len(host_sources)
+        or {source["path"] for source in sources} != by_path.keys()
+    ):
+        return False
+    store.sources = sources
+    store.host_sources = host_sources
+    store.host_choices = choices
+    return True

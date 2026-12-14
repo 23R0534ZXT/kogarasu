@@ -135,6 +135,51 @@ def test_lineage_opens_the_verified_parent_source(server):
         expect(page.locator("#body tr[data-row='2']")).to_contain_text("cmd.exe /c audit")
 
 
+def test_unanswered_start_clears_the_lineage_job_and_reports_the_error(server):
+    from _browser import browser_page
+    from playwright.sync_api import expect
+
+    name = "Lineage start timeout"
+    make_case(server, name, _case_csv(PARENT))
+    with browser_page(server[0], name) as page:
+        page.evaluate("""() => {
+          const timeout = AbortSignal.timeout.bind(AbortSignal);
+          AbortSignal.timeout = ms => timeout(ms === JOB_REQUEST_TIMEOUT ? 1000 : ms);
+        }""")
+        page.route("**/api/cases/*/tasks", lambda route: None, times=1)
+        _open_lineage(page)
+        progress = page.locator("#import-progress-modal")
+        expect(progress).to_be_visible()
+        expect(progress.get_by_text("Waiting for the service to start this job…")).to_be_visible()
+        expect(progress.get_by_role("button", name="Stop")).to_be_disabled()
+        expect(progress).to_be_hidden(timeout=5000)
+        expect(page.locator("#background-jobs")).to_be_hidden()
+        expect(page.locator("#status")).to_have_text(
+            "The service could not confirm that the job started."
+        )
+        expect(_open_lineage(page)).to_be_visible()
+
+
+def test_unanswered_progress_poll_reconnects_to_the_same_lineage_job(server):
+    from _browser import browser_page
+    from playwright.sync_api import expect
+
+    name = "Lineage progress timeout"
+    make_case(server, name, _case_csv(PARENT))
+    with browser_page(server[0], name) as page:
+        page.evaluate("""() => {
+          const timeout = AbortSignal.timeout.bind(AbortSignal);
+          AbortSignal.timeout = ms => timeout(ms === JOB_REQUEST_TIMEOUT ? 1000 : ms);
+        }""")
+        page.route(re.compile(r"/api/tasks/[0-9a-f]{32}$"), lambda route: None, times=1)
+        dialog = _open_lineage(page)
+        progress = page.locator("#import-progress-modal")
+        expect(progress.get_by_text("Progress unavailable", exact=False)).to_be_visible()
+        expect(progress.get_by_role("button", name="Stop")).to_be_enabled()
+        expect(dialog).to_be_visible()
+        expect(page.locator("#background-jobs")).to_be_hidden()
+
+
 def test_unresolved_launcher_is_reported_without_a_parent_edge(server):
     from _browser import browser_page
     from playwright.sync_api import expect

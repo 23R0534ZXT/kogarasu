@@ -99,6 +99,9 @@ class InvestigationLibrary:
                 raise ValueError("Référence d’archive de case invalide")
         if "hide_empty_columns" in data and type(data["hide_empty_columns"]) is not bool:
             raise ValueError("Invalid column visibility preference.")
+        empty_column_revision = data.get("empty_column_revision", 0)
+        if type(empty_column_revision) is not int or empty_column_revision < 0:
+            raise ValueError("Invalid column visibility revision.")
         hidden = data.get("hidden_columns", [])
         if not isinstance(hidden, list) or not all(
             isinstance(name, str) and name for name in hidden
@@ -241,6 +244,7 @@ class InvestigationLibrary:
         *,
         display_timezone="UTC",
         hide_empty_columns=None,
+        empty_column_revision=None,
         hidden_columns=None,
     ):
         identifier = uuid.uuid4().hex
@@ -265,6 +269,8 @@ class InvestigationLibrary:
         )
         if hide_empty_columns is not None:
             data["hide_empty_columns"] = hide_empty_columns
+        if empty_column_revision is not None:
+            data["empty_column_revision"] = empty_column_revision
         if hidden_columns is not None:
             data["hidden_columns"] = hidden_columns
         self.validate(data)
@@ -292,6 +298,9 @@ class InvestigationLibrary:
             data = self.read(identifier)
             self.check_revision(data, expected_revision)
             data.update(fields, updated=now(), revision=uuid.uuid4().hex)
+            if "hide_empty_columns" in fields:
+                # Apply the case preference without rewriting every grid's layout.
+                data["empty_column_revision"] = data.get("empty_column_revision", 0) + 1
             self.validate(data)
             write_json(self.folder(identifier) / "case.json", data)
         return data

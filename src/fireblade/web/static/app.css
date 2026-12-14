@@ -62,6 +62,12 @@ body{
 .menu .item:is(.disabled,:disabled):hover{background:transparent;color:var(--disabled)}
 .menu .sep{height:1px;background:#c8c8c8;margin:4px 3px}
 .menu .key{position:absolute;right:10px;color:var(--muted)}
+#grid-menu details summary{list-style:none}
+#grid-menu details summary::-webkit-details-marker{display:none}
+#grid-menu details summary::after{content:"";position:absolute;right:12px;top:8px;width:5px;height:5px;border:solid currentColor;border-width:1px 1px 0 0;transform:rotate(45deg)}
+#grid-menu details[open] summary::after{transform:rotate(135deg)}
+#grid-menu details button.item{padding-left:40px}
+#grid-inherit-hide-empty[hidden]{display:none}
 
 /* toolbar */
 .toolbar{display:flex;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid var(--toolbar-sep);min-height:26px;flex:0 0 auto;

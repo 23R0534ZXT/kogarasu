@@ -13,6 +13,36 @@ from conftest import make_case
 EVENTS = 700
 
 
+def test_opening_a_built_timeline_only_reads_it_until_rebuild_is_clicked(server):
+    import httpx
+    from _browser import browser_page
+    from playwright.sync_api import expect
+
+    name = "Previously built timeline"
+    case = make_case(server, name, "Timestamp,Description\n2026-07-02T00:00:00Z,Event\n")
+    endpoint = f"{server[0]}/api/cases/{case}"
+    assert httpx.get(f"{endpoint}/timeline").raise_for_status().json()["count"] == 1
+    with browser_page(server[0], name) as page:
+        jobs = []
+
+        def timeline_task(request):
+            return request.method == "POST" and request.url == f"{endpoint}/tasks"
+
+        page.on("request", lambda request: jobs.append(request) if timeline_task(request) else None)
+        page.click("#tab-timeline")
+        timeline_row = page.locator("#timeline-rows tr[data-tl-row]")
+        expect(timeline_row).to_have_count(1)
+        page.click("#tab-analyses")
+        page.click("#tab-timeline")
+        expect(timeline_row).to_be_visible()
+        assert not jobs
+        with page.expect_request(timeline_task) as started:
+            page.click("#timeline-build")
+        assert started.value.post_data_json["params"]["rebuild"] is True
+        expect(page.locator("#import-progress-modal")).to_be_hidden()
+        expect(timeline_row).to_be_visible()
+
+
 def _events():
     lines = ["Time,User,SourceIp"]
     for i in range(EVENTS):

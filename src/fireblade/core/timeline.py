@@ -359,19 +359,19 @@ def utc_label(ns):
 class TimelineStore:
     PAGE_SIZE = 250
 
-    def __init__(self, directory=None, memory_mb=256):
-        self.temporary = tempfile.TemporaryDirectory(prefix="fireblade-timeline-", dir=directory)
-        self.root = Path(self.temporary.name)
-        self.db = duckdb.connect(str(self.root / "timeline.duckdb"))
-        self.db.execute(f"SET memory_limit='{max(64, int(memory_mb))}MB'")
-        self.db.execute("SET threads=1")
-        self.db.execute("SET preserve_insertion_order=false")
-        self.db.execute("SET enable_progress_bar=false")
-        # Naive source dates are read as UTC, exactly like Case does when it
-        # imports and filters. DuckDB would otherwise use the analyst's
-        # timezone, so the same case would produce a different chronology on
-        # another machine.
-        self.db.execute("SET TimeZone='UTC'")
+    def __init__(self, directory=None, memory_mb=256, *, existing=None):
+        self.memory_mb = max(64, int(memory_mb))
+        self.temporary = None
+        if existing is None:
+            self.temporary = tempfile.TemporaryDirectory(
+                prefix="fireblade-timeline-", dir=directory
+            )
+            self.root = Path(self.temporary.name)
+            self.path = self.root / "timeline.duckdb"
+        else:
+            self.path = Path(existing)
+            self.root = self.path.parent
+        self.db = self._connect()
         self.lock = threading.RLock()
         self.reader = None
         self.sources = []
@@ -380,19 +380,45 @@ class TimelineStore:
         self.group_values = dict(TIMELINE_GROUPS)
         self.column_text = dict(TIMELINE_COLUMN_TEXT)
         self.closed = False
-        self.memory_mb = max(64, int(memory_mb))
-        self.db.execute(
-            "CREATE TABLE events(source INTEGER, row_id BIGINT, time_ns HUGEINT, source_time VARCHAR, "
-            "summary VARCHAR, note VARCHAR, bookmarked BOOLEAN, naive BOOLEAN, text VARCHAR, "
-            "users VARCHAR, ips VARCHAR, paths VARCHAR, hashes VARCHAR, clock_field VARCHAR)"
-        )
+        if existing is None:
+            self.db.execute(
+                "CREATE TABLE events(source INTEGER, row_id BIGINT, time_ns HUGEINT, source_time VARCHAR, "
+                "summary VARCHAR, note VARCHAR, bookmarked BOOLEAN, naive BOOLEAN, text VARCHAR, "
+                "users VARCHAR, ips VARCHAR, paths VARCHAR, hashes VARCHAR, clock_field VARCHAR)"
+            )
+
+    def _connect(self):
+        db = duckdb.connect(str(self.path))
+        db.execute(f"SET memory_limit='{self.memory_mb}MB'")
+        db.execute("SET threads=1")
+        db.execute("SET preserve_insertion_order=false")
+        db.execute("SET enable_progress_bar=false")
+        # Interpret naive source dates the same way as Case on every machine.
+        db.execute("SET TimeZone='UTC'")
+        return db
+
+    def publish(self, target):
+        """Publish a completed index from a temporary directory on the same filesystem."""
+        with self.lock:
+            self.db.close()
+            self.closed = True
+            self.path.chmod(0o600)
+            self.path.replace(target)
+            self.temporary.cleanup()
+            self.temporary = None
+            self.path = Path(target)
+            self.root = self.path.parent
+            self.db = self._connect()
+            self.closed = False
 
     def close(self):
         with self.lock:
             if not self.closed:
                 self.db.close()
                 self.closed = True
+            if self.temporary is not None:
                 self.temporary.cleanup()
+                self.temporary = None
 
     def interrupt(self):
         if self.reader:

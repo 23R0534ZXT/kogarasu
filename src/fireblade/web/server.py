@@ -2216,6 +2216,7 @@ def create_app(
         sort: str = "date",
         descending: bool = False,
         rows_only: bool = False,
+        reuse_only: bool = False,
     ):
         options = None
         if dates:
@@ -2247,6 +2248,7 @@ def create_app(
                 sort=sort,
                 descending=descending,
                 rows_only=rows_only,
+                reuse_only=reuse_only,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

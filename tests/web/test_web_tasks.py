@@ -8,6 +8,8 @@ number, a result the caller can use, and a refusal that is a sentence.
 
 import csv
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
@@ -130,6 +132,41 @@ def test_a_cancelled_task_is_reported_as_cancelled(service):
     assert payload["status"] in ("cancelled", "done")
     if payload["status"] == "cancelled":
         assert payload["result"] is None
+
+
+def test_lineage_can_start_and_stop_while_its_case_is_opening_a_grid(service, monkeypatch):
+    library, identifier = service
+    opening, release = Event(), Event()
+    original = library._open_grid
+
+    def slow_open(*args, **kwargs):
+        opening.set()
+        assert release.wait(timeout=10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(library, "_open_grid", slow_open)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        grid = pool.submit(library.columns, identifier, 0)
+        try:
+            assert opening.wait(timeout=2)
+            started = pool.submit(
+                library.start_task, identifier, "process-lineage", {"analysis": 0, "row_id": 1}
+            ).result(timeout=2)
+            job = started["job"]
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                if library.task(job)["progress"].get("phase") == "waiting":
+                    break
+                time.sleep(0.01)
+            assert library.task(job)["message"] == "Waiting for another action in this case…"
+            assert library.cancel_task(job)["cancelled"] is True
+            task = _wait(library, job, seconds=2)
+            assert task["status"] == "cancelled"
+            assert task["result"] is None
+            assert not grid.done()
+        finally:
+            release.set()
+        assert "User" in grid.result(timeout=2)
 
 
 def test_layout_task_reports_counts_and_finishes(service, tmp_path):

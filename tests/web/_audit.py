@@ -33,7 +33,11 @@ def command(page, act, *, menu=None):
             f"document.querySelector('.menu [data-act=\"{act}\"]').closest('.menu').dataset.for"
         )
     page.click(f'[data-menu="{menu}"]')
-    page.click(f'.menu.show [data-act="{act}"]')
+    item = page.locator(f'.menu.show [data-act="{act}"]')
+    submenu = item.locator("xpath=ancestor::details[1]/summary")
+    if submenu.count():
+        submenu.click()
+    item.click()
 
 
 def pick_import_source(page, action, *, entry=".toolbar"):

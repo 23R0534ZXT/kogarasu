@@ -150,6 +150,24 @@ def json_value(value):
     return str(value)
 
 
+@contextmanager
+def _progress_case_gate(gate, progress):
+    waiting = not gate.acquire(blocking=False)
+    if waiting:
+        progress("Waiting for another action in this case…", phase="waiting")
+        while not gate.acquire(timeout=0.1):
+            if job_cancelled():
+                raise OperationCancelled("stopped")
+    try:
+        if job_cancelled():
+            raise OperationCancelled("stopped")
+        if waiting:
+            progress("Running the command…", phase="work")
+        yield
+    finally:
+        gate.release()
+
+
 def _case_operation(method=None, *, grid_read=False):
     """Keep a case's handle alive through grid rendering and lifecycle changes.
 
@@ -172,9 +190,18 @@ def _case_operation(method=None, *, grid_read=False):
             ):
                 raise ServiceError("The service is shutting down.")
             gate = self._case_operations.setdefault(identifier, threading.RLock())
-        with self._published_grid_read(identifier, gate) if grid_read else gate:
+        progress = getattr(self._local, "task_progress", None) if not depth else None
+        if grid_read:
+            gate = self._published_grid_read(identifier, gate)
+        elif progress is not None:
+            gate = _progress_case_gate(gate, progress)
+        with gate:
             if self._closed:
                 raise ServiceError("The service is closed.")
+            if progress is not None:
+                # A lifecycle change may already have held the case when the
+                # job registered. Validate it again after that change.
+                self._require_live_case(identifier, allow_shutting_down=True)
             self._local.operation_depth = depth + 1
             with self._lock:
                 self._inflight += 1
@@ -502,6 +529,7 @@ class Library:
         data = self.library.read(identifier)
         summary = self._summary(data)
         summary["hide_empty_columns"] = data.get("hide_empty_columns")
+        summary["empty_column_revision"] = data.get("empty_column_revision", 0)
         summary["hidden_columns"] = data.get("hidden_columns", [])
         summary["analyses"] = self._analyses(data)
         # What the Artifacts tree groups by: the collection an analysis came from and its family.
@@ -2181,14 +2209,23 @@ class Library:
         if restored:
             clean["restore_id"] = restored["restore_id"]
             clean["session_view"] = True
-        with case.lock:
-            case.save_view(self.DISPLAY_VIEW, View(header_state=json.dumps(clean)))
+        self._save_presentation_view(
+            identifier, case, self.DISPLAY_VIEW, View(header_state=json.dumps(clean))
+        )
         return clean
+
+    def _save_presentation_view(self, identifier, case, name, view):
+        # A view writes to the analysis database without changing the indexed events.
+        before = self._timeline_stamps_before(identifier)
+        with case.lock:
+            case.save_view(name, view)
+        self._refresh_timeline_stamps(identifier, before, {str(case.path)})
 
     @staticmethod
     def _display_fields(layout: dict) -> dict:
         hidden = [int(value) for value in layout.get("hidden") or [] if int(value) >= 0]
         empty = {int(value) for value in layout.get("hidden_empty") or [] if int(value) > 0}
+        empty_column_revision = layout.get("empty_column_revision", 0)
         return {
             "widths": {
                 str(key): int(value)
@@ -2198,6 +2235,11 @@ class Library:
             "hidden": hidden,
             "hidden_empty": [column for column in hidden if column in empty],
             "hide_empty": bool(layout.get("hide_empty", empty)),
+            "empty_column_revision": (
+                empty_column_revision
+                if type(empty_column_revision) is int and empty_column_revision >= 0
+                else 0
+            ),
             **(
                 {"hide_empty_override": layout["hide_empty_override"]}
                 if type(layout.get("hide_empty_override")) is bool
@@ -2238,8 +2280,7 @@ class Library:
             raise ServiceError("Invalid view name (1 to 120 characters).")
         case = self._recorded_case(identifier, index, (view or {}).get("recorded_path"))
         saved = self._grid_view(case, view or {})
-        with case.lock:
-            case.save_view(clean, saved)
+        self._save_presentation_view(identifier, case, clean, saved)
         return {"name": clean}
 
     def _grid_view(self, case, fields: dict) -> View:
@@ -2743,17 +2784,22 @@ class Library:
             cleaned.append(self._format_rule(item, column, item.get("target")))
         case = self._recorded_case(identifier, index, recorded_path)
         view = View(format_rules=cleaned)
-        with case.lock:
-            case.save_view(self.RULES_VIEW, view)
+        self._save_presentation_view(identifier, case, self.RULES_VIEW, view)
         return {"rules": rules, "saved": len(cleaned)}
 
     # -- process pivot -----------------------------------------------------
 
     @_case_operation
-    def process_lineage(self, identifier: str, *, progress, **options) -> dict:
+    def process_lineage(
+        self, identifier: str, *, progress, analysis=None, recorded_path=None, **options
+    ) -> dict:
         from fireblade.web import process_lineage
 
-        return process_lineage.build(self, identifier, progress=progress, **options)
+        if recorded_path is not None:
+            self._assert_recorded_path(identifier, analysis, recorded_path)
+        return process_lineage.build(
+            self, identifier, progress=progress, analysis=analysis, **options
+        )
 
     @_case_operation
     def pivot(self, identifier: str, index: int, row_id: int, *, recorded_path=None) -> dict:
@@ -4203,7 +4249,10 @@ class Library:
         if not fields:
             raise ServiceError("Nothing to change.")
         data = self.library.update(identifier, **fields)
-        return self._summary(data)
+        summary = self._summary(data)
+        if hide_empty_columns is not None:
+            summary["empty_column_revision"] = data["empty_column_revision"]
+        return summary
 
     @_case_operation
     def destroy(
@@ -5129,12 +5178,17 @@ class Library:
 
     @_case_operation
     def _release(self, identifier: str) -> None:
+        before = self._timeline_stamps_before(identifier)
+        paths = set()
         with self._lock:
             for open_key in [item for item in self._open if item[0] == identifier]:
                 try:
-                    self._open.pop(open_key).close()
+                    case = self._open.pop(open_key)
+                    paths.add(str(case.path))
+                    case.close()
                 except Exception:
                     pass
+        self._refresh_timeline_stamps(identifier, before, paths)
         self._invalidate_timelines(identifier)
 
     def _invalidate_timelines(self, identifier: str) -> None:
@@ -5813,6 +5867,7 @@ class Library:
         sort: str = "date",
         descending: bool = False,
         rows_only: bool = False,
+        reuse_only: bool = False,
     ) -> dict:
         """Counts the case's rows over time with the desktop's own TimelineStore.
 
@@ -5830,7 +5885,10 @@ class Library:
             progress=progress,
             live=live,
             rebuild=rebuild,
+            reuse_only=reuse_only,
         )
+        if store is None:
+            return {"needs_build": True}
         groups, group_path = groups or [], group_path or []
         filters = {
             "include_undated": bool(include_undated),
@@ -5914,6 +5972,7 @@ class Library:
         progress=None,
         live: dict | None = None,
         rebuild: bool = False,
+        reuse_only: bool = False,
     ):
         """The built index for this case and these date readings, cached (``rebuild`` reads it again)."""
         if dates is not None and not isinstance(dates, dict):
@@ -5935,6 +5994,19 @@ class Library:
         entries = self._timeline_entries(data, active_grids=bool(dates))
         if not entries:
             raise ServiceError("This case holds no analysis.")
+        cache = folder / "timeline-index.duckdb" if not dates and not respect_filters else None
+        if cache is not None and (
+            cache.is_symlink() or cache.with_suffix(".duckdb.wal").is_symlink()
+        ):
+            cache = None
+        if cache is not None and not rebuild:
+            store = self._reuse_timeline_index(
+                key, entries, cache, data.get("display_timezone", "UTC")
+            )
+            if store is not None:
+                return store
+        if reuse_only:
+            return None
         chosen = {}
         for number, entry in enumerate(entries):
             stored = saved.get(
@@ -5966,7 +6038,13 @@ class Library:
             )
             for entry in entries
         ]
-        store = TimelineStore(self._timeline_dir)
+        if cache is not None:
+            try:
+                store = TimelineStore(folder)
+            except (OSError, duckdb.IOException):
+                cache = None
+        if cache is None:
+            store = TimelineStore(self._timeline_dir)
         try:
             reader = WorkspaceReader(snapshots, settings=self._settings(), shared_read=True)
             store.build(
@@ -6018,11 +6096,76 @@ class Library:
             store.display_labels = [
                 source["name"] or str(source["id"]) for source in store.host_sources
             ]
+            store.host_cache = cache
+            store.host_choices = choices
+            if cache is not None:
+                timeline_views.save_index(store)
+            for old, previous in list(self._timelines.items()):
+                if old[0] == identifier and bool(previous.host_cache) == bool(cache):
+                    self._timelines.pop(old).close()
+            if cache is not None:
+                # Recover any WAL left by an interrupted Host before replacing its index.
+                if cache.with_suffix(".duckdb.wal").exists():
+                    try:
+                        with closing(TimelineStore(existing=cache)):
+                            pass
+                    except (duckdb.Error, OSError):
+                        store.host_cache = None
+                if store.host_cache is not None:
+                    store.publish(cache)
+                    store.set_display_timezone(data.get("display_timezone", "UTC"))
         except BaseException:
             store.close()
             raise
-        for old in [old for old in self._timelines if old[0] == identifier]:
-            self._timelines.pop(old).close()
+        self._timelines[key] = store
+        return store
+
+    def _reuse_timeline_index(self, key, entries, cache, zone):
+        identifier, _, choices, *_ = key
+        paths = {entry["path"]: entry for entry in entries}
+        files = tuple(
+            sorted({entry[field] for entry in entries for field in ("path", "grid_path")})
+        )
+        identity = {timeline_views.input_identity(entry) for entry in entries}
+        stamps = timeline_views.file_stamps(files)
+        current = next(
+            (
+                (old, store)
+                for old, store in self._timelines.items()
+                if old[0] == identifier and store.host_cache == cache
+            ),
+            None,
+        )
+        if current:
+            old, store = current
+            if (
+                store.host_choices != choices
+                or store.host_identity != identity
+                or store.host_files != files
+                or store.host_stamps != stamps
+            ):
+                return None
+            self._timelines.pop(old)
+        elif cache.is_file():
+            store = None
+            try:
+                store = TimelineStore(existing=cache)
+                if not timeline_views.load_index(store, entries, choices):
+                    store.close()
+                    return None
+            except (duckdb.Error, OSError, ValueError, TypeError, KeyError):
+                if store is not None:
+                    store.close()
+                return None
+        else:
+            return None
+        self._bind_timeline(store, [paths[source["path"]] for source in store.sources])
+        store.host_stamps = stamps
+        store.host_cache = cache
+        store.display_labels = [
+            source["name"] or str(source["id"]) for source in store.host_sources
+        ]
+        store.set_display_timezone(zone)
         self._timelines[key] = store
         return store
 
@@ -6753,6 +6896,8 @@ class Library:
                                 store, [by_path[source["path"]] for source in store.sources]
                             )
                             store.host_stamps = timeline_views.file_stamps(store.host_files)
+                            if store.host_cache is not None:
+                                timeline_views.save_index(store)
                             self._timelines[(identifier, current["revision"], *key[2:])] = kept.pop(
                                 key
                             )
@@ -8933,7 +9078,6 @@ class Library:
 
     STEP = re.compile(r"(\d+)\s*/\s*(\d+)")
 
-    @_case_operation
     def start_task(self, identifier: str, kind: str, payload: dict | None = None) -> dict:
         """Run a long command in the background, with the percentage the window shows.
 
@@ -8978,6 +9122,8 @@ class Library:
         def note(text, **stats):
             text = english.english_text(str(text or "").strip())
             with self._lock:
+                if job["stop_requested"] or job["cancel"].is_set():
+                    raise OperationCancelled("stopped")
                 if text:
                     job["message"] = text[:300]
                     job["progress"]["message"] = text[:300]
@@ -8993,9 +9139,6 @@ class Library:
                         job["progress"]["done"] = done
                         job["progress"]["total"] = total
                         job["progress"]["percent"] = round(min(99.0, 100.0 * done / total), 1)
-                stopped = job["stop_requested"] or job["cancel"].is_set()
-            if stopped:
-                raise OperationCancelled("stopped")
 
         def publish_layout_preview(sample):
             with self._lock:
@@ -9010,6 +9153,7 @@ class Library:
 
         def run():
             started = clock.monotonic()
+            self._local.task_progress = note
             try:
                 with cancellation_scope(job["cancel"]):
                     job["result"] = work(note)
@@ -9034,6 +9178,7 @@ class Library:
                     job["error"] = f"{type(exc).__name__}: {exc}"
                     job["message"] = job["error"]
             finally:
+                del self._local.task_progress
                 with self._lock:
                     job.pop("layout_preview", None)
                     job["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
@@ -9049,6 +9194,12 @@ class Library:
             from fireblade.web.process_lineage import request_options
 
             options = request_options(payload)
+            index = options.get("analysis")
+            if index is not None:
+                fields = self._assert_recorded_path(identifier, index, payload.get("recorded_path"))
+                if not fields:
+                    raise ServiceError("This analysis is unavailable.")
+                options["recorded_path"] = fields["recorded_path"]
             return lambda note: self.process_lineage(identifier, progress=note, **options)
         if kind == "reorganize":
             return lambda note: self.reorganize(identifier, payload.get("mode"), progress=note)
@@ -9530,11 +9681,16 @@ class Library:
         source = entry if entry is not None else fields
         if not source:
             raise ServiceError("This analysis does not exist in the case.")
+        if entry is None:
+            entry = self._grid_entry(identifier, fields)
         key = (identifier, index)
+        handles = getattr(self._local, "layout_handles", None)
+        path = Path(entry["path"])
+        previous = path.stat() if entry["found"] else None
+        if handles is not None and previous is not None:
+            case = self._open_grid(identifier, entry, path, previous, read_only=True)
+            return handles.enter_context(closing(case))
         with self._lock:
-            if entry is None:
-                entry = self._grid_entry(identifier, fields)
-            handles = getattr(self._local, "layout_handles", None)
             existing = self._open.get(key) if handles is None else None
             if not entry["found"]:
                 if existing is not None:
@@ -9548,11 +9704,6 @@ class Library:
                     "The analysis file is missing from the case "
                     f"(recorded path: {entry['recorded_path']})."
                 )
-            path = Path(entry["path"])
-            previous = path.stat()
-            if handles is not None:
-                case = self._open_grid(identifier, entry, path, previous, read_only=True)
-                return handles.enter_context(closing(case))
             if existing is not None:
                 if (
                     existing.review_recorded_path == source["recorded_path"]
@@ -9595,12 +9746,12 @@ class Library:
                     finally:
                         gate.release()
                     break
-            # Writable: the analyst books rows and writes notes from the grid, and
-            # DuckDB refuses two connections with different configurations on the
-            # same file, so one handle serves reads and writes.
-            case = self._open_grid(identifier, entry, path, previous, read_only=False)
+        # The case gate protects opening its handle. Keep storage I/O out of the
+        # service lock so other work can start, report progress, and accept Stop.
+        case = self._open_grid(identifier, entry, path, previous, read_only=False)
+        with self._lock:
             self._open[key] = case
-            return case
+        return case
 
     def _open_grid(self, identifier, entry, path, previous, *, read_only):
         case = Case(path, settings=self._settings(), read_only=read_only)
@@ -9661,15 +9812,26 @@ class Library:
                 if not gate.acquire(timeout=max(0, deadline - clock.monotonic())):
                     raise ServiceError("A case is still busy; its handles have been kept.")
                 acquired.append(gate)
+            before = {
+                identifier: self._timeline_stamps_before(identifier)
+                for identifier in {key[0] for key in self._timelines}
+            }
+            paths = {}
             with self._lock:
                 self._closed = True
-                for case in self._open.values():
+                for (identifier, _), case in self._open.items():
                     with suppress(Exception):
+                        paths.setdefault(identifier, set()).add(str(case.path))
                         case.close()
                 self._open.clear()
                 self._collection_tree_cache.clear()
                 self._collection_tree_bytes = 0
             with self._timeline_lock:
+                for identifier, stamps in before.items():
+                    with suppress(duckdb.Error, OSError):
+                        self._refresh_timeline_stamps(
+                            identifier, stamps, paths.get(identifier, set())
+                        )
                 for store in self._timelines.values():
                     with suppress(Exception):
                         store.close()
@@ -10586,12 +10748,32 @@ class Library:
         return result
 
     def _timeline_stamps_before(self, identifier):
+        if not any(key[0] == identifier for key in self._timelines.copy()):
+            return {}
         with self._timeline_lock:
             return {
                 key: timeline_views.file_stamps(store.host_files)
                 for key, store in self._timelines.items()
                 if key[0] == identifier
             }
+
+    def _refresh_timeline_stamps(self, identifier, before, written_paths):
+        if not before:
+            return
+        with self._timeline_lock:
+            for key, store in self._timelines.items():
+                if key[0] != identifier or before.get(key) != store.host_stamps:
+                    continue
+                stamps = timeline_views.file_stamps(store.host_files)
+                if all(
+                    path in written_paths
+                    or stamps[i * 2 : i * 2 + 2] == store.host_stamps[i * 2 : i * 2 + 2]
+                    for i, path in enumerate(store.host_files)
+                ):
+                    store.host_stamps = stamps
+                    if store.host_cache is not None:
+                        with suppress(duckdb.Error, OSError):
+                            timeline_views.save_index(store)
 
     def _update_timeline_bookmarks(self, identifier, index, case, row_ids, before):
         with self._timeline_lock:
@@ -10627,6 +10809,8 @@ class Library:
                                 },
                             )
                         store.host_stamps = stamps
+                        if store.host_cache is not None:
+                            timeline_views.save_index(store)
                         continue
                     except duckdb.Error:
                         pass  # Rebuild an unavailable derived index on the next read.

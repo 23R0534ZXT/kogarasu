@@ -157,15 +157,14 @@ def test_hide_empty_tracks_filters_and_group_scope_without_unhiding_manual_colum
         scan = f"{server[0]}/api/cases/{identifier}/analyses/0/empty-columns"
         held = []
         page.route(scan, lambda route: held.append(route), times=1)
-        page.click("#grid-tools")
         with page.expect_request(scan):
-            page.click("#grid-hide-empty")
+            command(page, "hide-grid-empty-columns")
         kind = page.get_by_role("textbox", name="Filter Kind", exact=True)
         kind.click()
         # The initial scan redraws the headers between focusing the field and typing.
         route = held.pop()
         route.fulfill(response=route.fetch())
-        expect(page.locator("#grid-hide-empty")).to_be_enabled()
+        expect(page.locator('[data-act="hide-grid-empty-columns"]')).to_be_enabled()
         page.keyboard.insert_text("a")
         expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_have_count(
             0, timeout=3000
@@ -191,15 +190,14 @@ def test_a_superseded_empty_column_scan_cannot_disable_the_current_filtered_view
         scan = f"{server[0]}/api/cases/{identifier}/analyses/0/empty-columns"
         held = []
         page.route(scan, lambda route: held.append(route), times=1)
-        page.click("#grid-tools")
         with page.expect_request(scan):
-            page.click("#grid-hide-empty")
+            command(page, "hide-grid-empty-columns")
         kind = page.get_by_role("textbox", name="Filter Kind", exact=True)
         kind.fill("a")
         expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_have_count(0)
         # Only the original, unfiltered request fails after the current scan succeeds.
         held.pop().fulfill(status=503, json={"detail": "Earlier scan unavailable"})
-        expect(page.locator("#grid-hide-empty")).to_be_enabled()
+        expect(page.locator('[data-act="hide-grid-empty-columns"]')).to_be_enabled()
         kind.fill("b")
         expect(page.get_by_role("button", name="Sort by Early", exact=True)).to_have_count(0)
         expect(page.get_by_role("button", name="Sort by Late", exact=True)).to_be_visible()

@@ -198,6 +198,47 @@ def test_family_layout_reuses_clock_index_and_maps_notes_to_current_grid(tmp_pat
         lib.close()
 
 
+def test_timeline_reuses_its_index_after_grid_settings_and_a_host_restart(tmp_path, monkeypatch):
+    from fireblade.core.timeline import TimelineStore
+    from fireblade.web.service import Library
+
+    root = tmp_path / "cases"
+    source = tmp_path / "events.csv"
+    source.write_text("Timestamp,Description\n2026-07-02T00:00:00Z,Event\n")
+    builds = []
+    build = TimelineStore.build
+
+    def measured(store, *args, **kwargs):
+        builds.append(store)
+        return build(store, *args, **kwargs)
+
+    monkeypatch.setattr(TimelineStore, "build", measured)
+    lib = Library(root)
+    try:
+        case = lib.create_case("Reusable timeline")["id"]
+        lib.import_source(case, source)
+        assert lib.timeline(case, reuse_only=True) == {"needs_build": True}
+        assert lib.timeline(case)["count"] == 1
+        lib.update_case(case, hide_empty_columns=True)
+        lib.save_display(case, 0, {"hidden": [2]})
+        lib.bookmark(case, 0, 1, "Reviewed on first open")
+        timeline = lib.timeline(case)
+        assert timeline["rows"][0][5] == "Reviewed on first open"
+        assert len(builds) == 1
+    finally:
+        lib.close()
+
+    reopened = Library(root)
+    try:
+        timeline = reopened.timeline(case, reuse_only=True)
+        assert timeline["rows"][0][5] == "Reviewed on first open"
+        assert len(builds) == 1
+        assert reopened.timeline(case, rebuild=True)["count"] == 1
+        assert len(builds) == 2
+    finally:
+        reopened.close()
+
+
 def test_tracking_source_and_manual_times_have_distinct_assumptions_and_export_offsets(tmp_path):
     from io import BytesIO
 

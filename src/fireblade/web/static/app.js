@@ -532,12 +532,13 @@ function paletteEntries() {
   for (const menu of menus) {
     const trigger = document.querySelector(`[data-menu="${menu.dataset.for}"]`);
     const context = (trigger.getAttribute("aria-label") || trigger.textContent).trim();
-    for (const item of menuItems(menu)) {
+    for (const item of menuItems(menu, { includeCollapsed: true })) {
       if (!item.hasAttribute("data-act") || item.matches("[aria-disabled=true]") || item.dataset.act === "palette") continue;
       const key = item.dataset.act;
       const shortcut = item.querySelector(".key")?.textContent || "";
-      const label = shortcut ? item.textContent.slice(0, -shortcut.length) : item.textContent;
-      add(views[key] ? "view-" + views[key] : key, item, label, context, shortcut);
+      const label = item.closest("details") ? item.getAttribute("aria-label") : null;
+      const text = shortcut ? item.textContent.slice(0, -shortcut.length) : item.textContent;
+      add(views[key] ? "view-" + views[key] : key, item, label || text, context, shortcut);
     }
   }
   for (const node of document.querySelectorAll(".app button[data-act], .app button[id]")) {
@@ -941,6 +942,7 @@ function defaultWidth(name, index) {
    Without a count the bar slides — a fake number is worse than no number. */
 const activeOperations = new Map();
 const pendingLayoutChanges = new Set();
+const JOB_REQUEST_TIMEOUT = 15000;
 let operationCounter = 0;
 let displayedOperation = null;
 let modalDismissRevision = 0;
@@ -1107,29 +1109,47 @@ async function runTask(kind, params, title, caseId = state.openCase?.id, context
   if (!caseId) { say("Open a case first", true); return null; }
   const operation = createOperation("task", title, caseId, context.show !== false, kind);
   context.operation = operation;
-  if (kind === "family-layout" || kind === "reorganize") {
+  const layout = kind === "family-layout" || kind === "reorganize";
+  if (layout) {
     operation.note = "Large cases can take several minutes or longer. "
       + "Progress follows completed layout stages and records, not a timer. "
       + "The original evidence stays intact. Stop ends the operation at the next checkpoint.";
     if (operationVisible(operation)) $("import-progress-note").textContent = operation.note;
     updateOperation(operation, {message: "Preparing analysis grids", progress: {percent: null}});
-  }
+  } else updateOperation(operation, { message: "Waiting for the service to start this job…" });
   try {
-    const started = await apiPost(`/api/cases/${caseId}/tasks`, { kind, params: params || {} });
+    const signal = AbortSignal.timeout(JOB_REQUEST_TIMEOUT);
+    let started;
+    try {
+      started = await apiPost(`/api/cases/${caseId}/tasks`, { kind, params: params || {} }, signal);
+    } catch (error) {
+      if (signal.aborted || error.status === 0) {
+        throw new Error("The service could not confirm that the job started.", { cause: error });
+      }
+      throw error;
+    }
+    if (typeof started?.job !== "string" || !started.job) {
+      throw new Error("The service did not return a job ID.");
+    }
     operation.job = started.job;
-    if (operationVisible(operation)) $("import-progress-stop").disabled = false;
+    updateOperation(operation, {
+      ...operation.payload, message: layout ? operation.payload.message : "Waiting for job progress…",
+    });
     for (;;) {
       await new Promise(resolve => setTimeout(resolve, 500));
       let payload;
       try {
-        payload = await api(`/api/tasks/${started.job}`);
+        payload = await api(`/api/tasks/${operation.job}`, {
+          cache: "no-store", signal: AbortSignal.timeout(JOB_REQUEST_TIMEOUT),
+        });
       } catch (error) {
         if (error.status === 404) throw error;
         // A connection failure does not terminate a server-side job.
-        updateOperation(operation, {message: `Progress unavailable — retrying: ${error.message}`});
+        updateOperation(operation, { ...operation.payload, message: `Progress unavailable — retrying: ${error.message}` });
         await new Promise(resolve => setTimeout(resolve, 1500));
         continue;
       }
+      if (payload.status === "cancelling") operation.stopRequested = true;
       updateOperation(operation, payload);
       if (payload.status === "done") {
         finishOperation(operation, `${title}: completed`);
@@ -2022,17 +2042,20 @@ async function followImportJob(job, operation) {
   for (;;) {
     let payload;
     try {
-      payload = await api(`/api/import-jobs/${job}`);
+      payload = await api(`/api/import-jobs/${job}`, {
+        cache: "no-store", signal: AbortSignal.timeout(JOB_REQUEST_TIMEOUT),
+      });
     } catch (error) {
       if (error.status === 404) {
         const outcome = { status: "error", error: error.message };
         if (own) finishOperation(operation, error.message, true);
         return outcome;
       }
-      updateOperation(operation, { message: `Import progress unavailable — retrying: ${error.message}` });
+      updateOperation(operation, { ...operation.payload, message: `Import progress unavailable — retrying: ${error.message}` });
       await new Promise(resolve => setTimeout(resolve, 1500));
       continue;
     }
+    if (payload.status === "cancelling") operation.stopRequested = true;
     updateOperation(operation, payload);
     if (payload.password_request && !operation.stopRequested) {
       const request = payload.password_request;
@@ -2083,13 +2106,14 @@ async function stopImportJob() {
   $("import-progress-message").textContent = "Stopping at the next checkpoint…";
   try {
     const root = operation.kind === "task" ? "tasks" : "import-jobs";
-    const result = await apiPost(`/api/${root}/${job}/cancel`, {});
+    const result = await apiPost(`/api/${root}/${job}/cancel`, {}, AbortSignal.timeout(JOB_REQUEST_TIMEOUT));
     if (operation.job !== job) return;
-    operation.stopRequested = operation.kind === "task" ? result.stop_requested !== false : result.cancelled !== false;
+    operation.stopRequested = result.cancelled !== false || result.status === "cancelling";
     if (operationVisible(operation) && !operation.stopRequested)
       $("import-progress-message").textContent = "Finishing this operation…";
   } catch (error) {
-    if (operationVisible(operation) && operation.job === job) say(error.message, true);
+    if (!activeOperations.has(operation.token) || operation.job !== job || operation.stopRequested) return;
+    if (operationVisible(operation)) say(error.message, true);
     else rememberMessage(`${operation.caseName}: Stop failed — ${error.message}`, true);
   } finally {
     operation.stopping = false;
@@ -2926,11 +2950,12 @@ function restoreHiddenColumns(layout) {
   const hidden = layout.hidden || [];
   const automatic = new Set(layout.hidden_empty || []);
   state.hidden = new Set(hidden.filter(index => !automatic.has(index)));
-  state.gridHideEmpty = layout.hide_empty ?? (automatic.size > 0);
-  state.gridEmptyOverride = layout.hide_empty_override ?? null;
+  const current = (layout.empty_column_revision ?? 0) === (state.openCase?.empty_column_revision ?? 0);
+  state.gridHideEmpty = current && (layout.hide_empty ?? (automatic.size > 0));
+  state.gridEmptyOverride = current ? layout.hide_empty_override ?? null : null;
   state.branchEmptyModes = state.branchEmptyModes.filter(mode => mode.key === branchVisibilityKey(mode.depth));
   state.hideEmpty = state.branchEmptyModes.at(-1)?.enabled ?? gridHidesEmptyColumns();
-  state.shownEmpty = new Set(layout.shown_empty || []);
+  state.shownEmpty = new Set(current ? layout.shown_empty : []);
   state.hiddenEmpty = new Set();
 }
 
@@ -2972,6 +2997,7 @@ function currentDisplay() {
   const automatic = state.path.length ? [] : [...state.hiddenEmpty];
   return {
     widths: { ...state.widths }, hidden: [...new Set([...state.hidden, ...automatic])], hidden_empty: automatic,
+    empty_column_revision: state.openCase?.empty_column_revision ?? 0,
     hide_empty: state.gridHideEmpty, shown_empty: [...state.shownEmpty], pinned: [...state.pinned],
     ...(state.gridEmptyOverride === null ? {} : {hide_empty_override: state.gridEmptyOverride}),
     pinned_right: [...state.pinnedRight], order: [...state.colOrder],
@@ -3142,6 +3168,7 @@ async function importLayout(file) {
     // Keep the current view unchanged until the validated display was actually stored.
     await flushLayouts();
     if (!current()) return;
+    layout.display.empty_column_revision = state.openCase.empty_column_revision ?? 0;
     await apiPost(`${path}/display`, { ...layout.display, recorded_path: recordedPath });
     if (!current()) return;
     state.layoutConfigured = true;
@@ -8449,8 +8476,7 @@ async function loadTimeline(reset, force, background = false, viewport = null) {
     clearTimeout(timelineFilterTimer);
     timelineFilterTimer = 0;
   }
-  // The first read and a rebuild use the service task with progress reporting.
-  const heavy = Boolean(force) || (!timelineState.payload && !background);
+  const probe = !force && !timelineState.payload && !background;
   const bins = Math.max(1, Math.min(120, Math.floor((($("timeline-hist").clientWidth || 800) - 6) / 25)));
   const offset = viewport?.offset ?? (reset ? 0 : timelineState.offset);
   const options = { ...timelineQuery(), offset, bins };
@@ -8463,10 +8489,13 @@ async function loadTimeline(reset, force, background = false, viewport = null) {
   timelineState.loading = true;
   let rendered = false;
   try {
-    const payload = heavy
-      ? await runTask("timeline", { ...options, rebuild: Boolean(force) }, "Timeline")
+    let payload = force
+      ? await runTask("timeline", { ...options, rebuild: true }, "Timeline")
       : await apiAbortable(`/api/cases/${caseId}/timeline?${timelineParams(
-        sliding ? { ...options, rows_only: true } : options)}`, controller.signal);
+        { ...options, rows_only: Boolean(sliding), reuse_only: probe })}`, controller.signal);
+    if (payload?.needs_build && mine === timelineState.seq) {
+      payload = await runTask("timeline", options, "Timeline");
+    }
     if (!payload || mine !== timelineState.seq) return;
     if (offset > 0 && !(payload.groups ?? payload.rows).length) {
       return await loadTimeline(true, false, background);
@@ -10997,7 +11026,7 @@ function showTab(name) {
     if (document.querySelector('[data-sub="tracking"]').classList.contains("active")) refreshTracking();
   }
   syncArtifacts();
-  if ((name === "timeline" || (split && !timelineState.payload)) && state.openCase) {
+  if ((name === "timeline" || (split && !timelineState.payload)) && state.openCase && !timelineState.loading) {
     loadTimeline(!timelineState.payload, false, Boolean(split));
   }
 }
@@ -11333,7 +11362,7 @@ async function scanEmptyColumns(signal) {
   return true;
 }
 
-async function hideEmptyColumns(scope = "view", caseEnabled = !state.openCase?.hide_empty_columns) {
+async function hideEmptyColumns(scope = "view", requested) {
   if (!state.openCase || !currentAnalysis()) return;
   const path = activeAnalysisPath();
   const id = state.openCase.id;
@@ -11341,7 +11370,8 @@ async function hideEmptyColumns(scope = "view", caseEnabled = !state.openCase?.h
   const caseWide = scope === "case";
   const branchOnly = scope === "view" && branch !== null;
   const option = $("case-hide-empty");
-  const buttons = [option, $("hide-empty-columns"), $("grid-hide-empty"), $("grid-case-hide-empty"), $("grid-inherit-hide-empty")];
+  const buttons = [option, $("hide-empty-columns"), $("grid-inherit-hide-empty"),
+    ...$("grid-menu").querySelectorAll("details button")];
   const previous = {
     hideEmpty: state.hideEmpty, gridHideEmpty: state.gridHideEmpty, branchEmptyModes: state.branchEmptyModes,
     gridEmptyOverride: state.gridEmptyOverride,
@@ -11351,25 +11381,24 @@ async function hideEmptyColumns(scope = "view", caseEnabled = !state.openCase?.h
   buttons.forEach(button => { button.disabled = true; });
   try {
     if (caseWide) {
-      await apiPatch(`/api/cases/${id}`, { hide_empty_columns: caseEnabled });
+      const {empty_column_revision} = await apiPatch(`/api/cases/${id}`, { hide_empty_columns: requested });
       if (state.openCase?.id !== id) return;
-      state.openCase.hide_empty_columns = caseEnabled;
+      state.openCase.hide_empty_columns = requested;
+      state.openCase.empty_column_revision = empty_column_revision;
       savedForCase = true;
+      state.gridEmptyOverride = null;
+      state.gridHideEmpty = false;
+      state.shownEmpty = new Set();
+      state.branchEmptyModes = [];
       if (activeAnalysisPath() !== path || branch !== branchVisibilityKey()) {
         await loadRows(false, true);
         return;
       }
-      if (state.gridEmptyOverride !== null) {
-        updateGridPager();
-        say("Case setting saved. This grid keeps its own setting.");
-        return;
-      }
-      state.branchEmptyModes = [];
     } else if (branchOnly) {
       state.branchEmptyModes = state.branchEmptyModes.filter(mode => mode.key !== branch);
       state.branchEmptyModes.push({ key: branch, depth: state.path.length, enabled: !state.hideEmpty, shown: new Set() });
     } else {
-      state.gridEmptyOverride = scope === "inherit" ? null : !gridHidesEmptyColumns();
+      state.gridEmptyOverride = scope === "inherit" ? null : requested ?? !gridHidesEmptyColumns();
       if (scope === "inherit") state.gridHideEmpty = false;
       state.branchEmptyModes = [];
     }
@@ -11380,14 +11409,14 @@ async function hideEmptyColumns(scope = "view", caseEnabled = !state.openCase?.h
     state.hiddenEmpty = new Set();
     state.emptyScan = null;
     cancelEmptyColumnScan();
-    if (!branchOnly) saveLayoutSoon();
+    if (!branchOnly && !caseWide) saveLayoutSoon();
     if (enabled) {
       say("Checking this view for empty columns…");
       if (!await scanEmptyColumns()) return;
     }
     renderGrid();
     if ($("columns-modal").classList.contains("show")) openColumnManager();
-    if (!branchOnly) saveLayoutSoon();
+    if (!branchOnly && !caseWide) saveLayoutSoon();
     say(enabled ? (state.hiddenEmpty.size ? `${state.hiddenEmpty.size} empty column(s) hidden` : "No visible empty columns")
       : `${previouslyHidden} empty column(s) shown`);
   } catch (error) {
@@ -11640,6 +11669,7 @@ function placePopup(popup, x, y) {
 }
 
 function closeMenus() {
+  $("grid-menu").querySelectorAll("details[open]").forEach(section => { section.open = false; });
   document.querySelectorAll(".menu.show").forEach((menu) => menu.classList.remove("show"));
   document.querySelectorAll("[data-menu].open").forEach((cell) => {
     cell.classList.remove("open");
@@ -11680,8 +11710,9 @@ function openMenu(name) {
   return menu;
 }
 
-function menuItems(menu) {
-  return [...menu.querySelectorAll(".item:not(.disabled, :disabled, [hidden])")];
+function menuItems(menu, { includeCollapsed = false } = {}) {
+  return [...menu.querySelectorAll(".item:not(.disabled, :disabled, [hidden])")]
+    .filter(item => includeCollapsed || item.matches("summary") || !item.closest("details:not([open])"));
 }
 
 function moveMenuFocus(event) {
@@ -11763,6 +11794,26 @@ function wire() {
   checklistEvidence.wire();
   wireDialogAccessibility();
   keyboardShortcuts.wire();
+  const gridMenu = $("grid-menu");
+  gridMenu.querySelectorAll("details").forEach(section => {
+    const summary = section.querySelector("summary");
+    section.addEventListener("toggle", () => {
+      if (!section.open || !gridMenu.classList.contains("show")) return;
+      const anchor = $("grid-tools").getBoundingClientRect();
+      placePopup(gridMenu, anchor.left, anchor.bottom);
+    });
+    section.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" && event.target === summary) {
+        section.open = true;
+        section.querySelector("button.item:not(:disabled)")?.focus();
+      } else if (section.open && ["ArrowLeft", "Escape"].includes(event.key)) {
+        section.open = false;
+        summary.focus();
+      } else return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+  });
   window.addEventListener("resize", syncArtifacts);
   document.querySelectorAll("[data-menu]").forEach((node) => {
     if (!node.matches("button")) {
@@ -13511,8 +13562,10 @@ async function act(name, node) {
     case "derived": openDerivedDialog(); break;
     case "derived-add": await addDerived(); break;
     case "hide-empty-columns": await hideEmptyColumns(); break;
-    case "hide-grid-empty-columns": await hideEmptyColumns("grid"); break;
-    case "hide-case-empty-columns": await hideEmptyColumns("case"); break;
+    case "hide-grid-empty-columns":
+    case "show-grid-empty-columns": await hideEmptyColumns("grid", name === "hide-grid-empty-columns"); break;
+    case "hide-case-empty-columns":
+    case "show-case-empty-columns": await hideEmptyColumns("case", name === "hide-case-empty-columns"); break;
     case "inherit-case-empty-columns": await hideEmptyColumns("inherit"); break;
     case "columns-reset": resetHiddenColumns(); renderGrid(); openColumnManager(); saveLayoutSoon(); break;
     case "group-apply": applyGrouping(); break;

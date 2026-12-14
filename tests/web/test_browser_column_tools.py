@@ -3,7 +3,7 @@
 import re
 
 import httpx
-from _audit import import_more
+from _audit import command, import_more
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
@@ -202,40 +202,39 @@ def test_failed_empty_scan_can_be_retried_from_the_same_column_command(server):
             lambda route: route.fulfill(status=503, json={"detail": "Scan unavailable"}),
             times=1,
         )
-        page.click("#grid-tools")
-        page.click("#grid-hide-empty")
+        command(page, "hide-grid-empty-columns")
         expect(page.locator("#status")).to_contain_text("Scan unavailable")
-        page.click("#grid-tools")
-        expect(page.locator("#grid-hide-empty")).to_have_text("Hide empty columns in this grid")
-        page.click("#grid-hide-empty")
+        command(page, "hide-grid-empty-columns")
         expect(page.get_by_role("button", name="Sort by Blank")).to_have_count(0, timeout=1500)
 
 
-def test_grid_menu_can_switch_case_default_and_keep_a_grid_exception(server):
+def test_case_empty_column_action_applies_even_after_grid_exceptions(server):
     name = "Automatic column visibility scopes"
-    identifier = make_case(server, name, "Data,Blank\nvisible,\n")
+    identifier = make_case(server, name, "Data,Blank,Private\nvisible,,manual\n")
     endpoint = f"{server[0]}/api/cases/{identifier}"
     with browser_page(server[0], name) as page:
         import_more(page, server, "second.csv", "Blank,Other\n,shown\n")
+        # A layout saved in 0.16.7-r5 has no case preference revision.
+        httpx.post(
+            f"{endpoint}/analyses/1/display",
+            json={"hide_empty_override": False, "shown_empty": [1]},
+        ).raise_for_status()
         page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
-        page.click("#grid-tools")
-        page.get_by_role("button", name="Hide empty columns in this case", exact=True).click(
-            timeout=1500
-        )
+        page.get_by_role("button", name="Sort by Private", exact=True).click(button="right")
+        with page.expect_response(
+            lambda response: response.url == f"{endpoint}/analyses/0/display"
+            and response.request.method == "POST"
+        ) as saved:
+            page.get_by_role("button", name="Hide column in this grid", exact=True).click()
+        assert saved.value.json()["hidden"] == [3]
+        command(page, "hide-case-empty-columns")
         blank = page.get_by_role("button", name="Sort by Blank", exact=True)
         expect(blank).to_have_count(0)
-        page.click("#grid-tools")
-        page.get_by_role("button", name="Show empty columns in this grid", exact=True).click()
+        command(page, "show-grid-empty-columns")
         expect(blank).to_be_visible()
         assert httpx.get(endpoint).json()["hide_empty_columns"] is True
-        page.click("#grid-tools")
-        page.get_by_role("button", name="Show empty columns in this case", exact=True).click()
-        expect(page.locator("#status")).to_contain_text("This grid keeps its own setting")
-        expect(blank).to_be_visible()
-        page.click("#grid-tools")
-        page.get_by_role("button", name="Hide empty columns in this case", exact=True).click()
-        expect(page.locator("#status")).to_contain_text("This grid keeps its own setting")
-        expect(blank).to_be_visible()
+        command(page, "hide-case-empty-columns")
+        expect(blank).to_have_count(0)
         page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
         expect(page.get_by_role("button", name="Sort by Other", exact=True)).to_be_visible()
         expect(blank).to_have_count(0)
@@ -244,13 +243,10 @@ def test_grid_menu_can_switch_case_default_and_keep_a_grid_exception(server):
         page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
         expect(page.get_by_role("button", name="Sort by Data", exact=True)).to_be_visible()
         blank = page.get_by_role("button", name="Sort by Blank", exact=True)
-        expect(blank).to_be_visible()
-        page.click("#grid-tools")
-        page.get_by_role("button", name="Use case setting for this grid", exact=True).click()
         expect(blank).to_have_count(0)
-        page.click("#grid-tools")
-        page.get_by_role("button", name="Show empty columns in this case", exact=True).click()
+        command(page, "show-case-empty-columns")
         expect(blank).to_be_visible()
+        expect(page.get_by_role("button", name="Sort by Private", exact=True)).to_have_count(0)
         page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
         expect(page.get_by_role("button", name="Sort by Other", exact=True)).to_be_visible()
         expect(blank).to_be_visible()
@@ -258,14 +254,17 @@ def test_grid_menu_can_switch_case_default_and_keep_a_grid_exception(server):
         page.get_by_role("button", name="Sort by Other", exact=True).click(button="right")
         page.get_by_role("button", name="Group by this column", exact=True).click()
         page.get_by_role("button", name="Focus shown", exact=True).click()
-        page.click("#grid-tools")
-        page.get_by_role("button", name="Hide empty columns in this grid", exact=True).click()
+        command(page, "hide-grid-empty-columns")
         expect(blank).to_have_count(0)
         page.click("#group-clear")
         expect(page.get_by_role("button", name="Sort by Other", exact=True)).to_be_visible()
         expect(blank).to_have_count(0)
         page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
         expect(page.get_by_role("button", name="Sort by Data", exact=True)).to_be_visible()
+        expect(blank).to_be_visible()
+        command(page, "show-case-empty-columns")
+        page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
+        expect(page.get_by_role("button", name="Sort by Other", exact=True)).to_be_visible()
         expect(blank).to_be_visible()
 
 
@@ -315,8 +314,7 @@ def test_empty_column_visibility_follows_expanded_groups_and_restores_ungrouped_
         "1033,Example,,false,C:\\Program Files\\Example\n",
     )
     with browser_page(server[0], name) as page:
-        page.click("#grid-tools")
-        page.click("#grid-hide-empty")
+        command(page, "hide-grid-empty-columns")
         page.get_by_role("button", name="Sort by Language", exact=True).click(button="right")
         page.get_by_role("button", name="Group by this column", exact=True).click()
         page.get_by_role("button", name="Expand 65535", exact=True).click()

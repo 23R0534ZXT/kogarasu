@@ -227,8 +227,16 @@
   <div class="menu" data-for="grid" id="grid-menu">
     <div class="item" data-act="group-column">Group by…</div>
     <div class="item" data-act="columns">Grid preferences…</div>
-    <button type="button" class="item" id="grid-hide-empty" data-act="hide-grid-empty-columns">Hide empty columns in this grid</button>
-    <button type="button" class="item" id="grid-case-hide-empty" data-act="hide-case-empty-columns">Hide empty columns in this case</button>
+    <details name="grid-empty-columns">
+      <summary class="item" id="grid-hide-empty">Hide empty columns</summary>
+      <button type="button" class="item" data-act="hide-grid-empty-columns" aria-label="Hide empty columns in this grid">In this grid</button>
+      <button type="button" class="item" data-act="hide-case-empty-columns" aria-label="Hide empty columns in this case">In this case</button>
+    </details>
+    <details name="grid-empty-columns">
+      <summary class="item" id="grid-show-empty">Show empty columns</summary>
+      <button type="button" class="item" data-act="show-grid-empty-columns" aria-label="Show empty columns in this grid">In this grid</button>
+      <button type="button" class="item" data-act="show-case-empty-columns" aria-label="Show empty columns in this case">In this case</button>
+    </details>
     <button type="button" class="item" id="grid-inherit-hide-empty" data-act="inherit-case-empty-columns" hidden>Use case setting for this grid</button>
     <button type="button" class="item" data-act="pin-active-left">Pin left</button>
     <button type="button" class="item" data-act="pin-active-right">Pin right</button>
