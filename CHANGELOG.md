@@ -9,6 +9,11 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [0.16.6] — 2026-12-10
 
+### Container revision 0.16.6-r4
+
+- Open a directory coverage tree after file, archive and folder imports. View
+  read and review counts by folder and expand the branches inside archives.
+
 ### Container revision 0.16.6-r3
 
 - Write small native CSV analyses with the staged compact writer. Folder

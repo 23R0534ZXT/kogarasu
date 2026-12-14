@@ -2845,6 +2845,30 @@ class Library:
 
     # -- import history ----------------------------------------------------
 
+    def import_directory_tree(self, identifier, collections):
+        from fireblade.web.import_tree import directory_tree
+
+        if (
+            not isinstance(collections, list)
+            or not 1 <= len(collections) <= 1000
+            or any(not isinstance(key, str) or not key or len(key) > 250 for key in collections)
+        ):
+            raise ServiceError("Choose one or more imports in this case.")
+        folder = self.library.folder(identifier)
+        trees = []
+        for key in dict.fromkeys(collections):
+            _, report = self._collection_report(folder, key)
+            files = (
+                entry
+                for entry in report.get("files", [])
+                if isinstance(entry, dict)
+                and isinstance(entry.get("path"), str)
+                and entry["path"]
+                and not self._generated_import_file(entry)
+            )
+            trees.append({"nodes": directory_tree(report, files, self._archive_members)})
+        return {"trees": trees}
+
     @staticmethod
     def _archive_members(item):
         for run in item.get("runs") or ():

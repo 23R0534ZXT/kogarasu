@@ -414,6 +414,24 @@ body:has(#report-drafts-modal.show) #ask-modal{z-index:102}
 .import-capacity .note{max-width:none}
 .import-space{margin-top:4px;overflow-wrap:anywhere}
 .import-space.space-warning{font-weight:600}
+#import-directory-window{position:fixed;right:12px;bottom:32px;z-index:90;width:min(420px,calc(100% - 24px));max-height:52vh;display:flex;flex-direction:column;background:var(--window);border:1px solid var(--menu-border);border-radius:5px;box-shadow:0 10px 32px rgba(0,0,0,.26);font-size:12px}
+#import-directory-window[hidden]{display:none}
+#import-directory-window>header{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--header);border-bottom:1px solid var(--border)}
+#import-directory-title{font-size:13px;font-weight:650;margin:0}
+#import-directory-close{min-width:26px;font-size:16px}
+.import-directory-controls{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--border-soft)}
+.import-directory-controls label{display:flex;align-items:center;gap:4px}
+#import-directory-body{min-height:0;overflow:auto;padding:6px 10px}
+#import-directory-body ul{list-style:none;padding:0;margin:0}
+#import-directory-body ul ul{border-left:1px solid var(--border);margin-left:8px;padding-left:9px}
+#import-directory-body li{position:relative;margin:3px 0}
+#import-directory-body ul ul>li::before{content:"";position:absolute;left:-9px;top:11px;width:8px;border-top:1px solid var(--border)}
+.import-directory-row{padding:3px 4px;overflow-wrap:anywhere}
+summary.import-directory-row{cursor:pointer}
+.import-directory-row strong{font-weight:600}
+.import-directory-row small,.import-directory-row span{display:block;margin-left:12px;color:var(--disabled);font-size:11px;line-height:1.4}
+.import-directory-row.has-review small{color:inherit;font-weight:600}
+#import-directory-note{padding:6px 10px;border-top:1px solid var(--border-soft);max-height:5em;overflow:auto;overflow-wrap:anywhere;color:var(--disabled)}
 .import-capacity input[type=range]{
   appearance:none;flex:1;min-width:116px;height:8px;border:0;border-radius:4px;
   background:linear-gradient(90deg,#2f985f,#d4ab32 58%,#c44945);margin:8px 0

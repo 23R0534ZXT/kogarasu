@@ -1,5 +1,12 @@
 # Kogarasu 0.16.6 — Faster collection imports and wide grids
 
+## Container revision 0.16.6-r4
+
+After **Import a file** or **Parse a folder**, Host opens a directory tree with
+one branch per folder, including directories inside nested archives. Each
+branch totals the files read, the entries to review and any known gaps in the
+inventory. The tree can be reopened from **Imports → Directory tree**.
+
 ## Container revision 0.16.6-r3
 
 Small native CSV files now go to the compact analysis writer that other small

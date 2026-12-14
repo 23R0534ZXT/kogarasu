@@ -700,3 +700,47 @@ def test_folder_and_disk_show_space_estimates_before_parsing(empty_page, tmp_pat
     assert "Based on the full logical image size" in page.locator("#disk-space").inner_text()
     assert "Below the recommendation" in page.locator("#disk-space").inner_text()
     assert requests[-1] == {"kind": "image", "source": "/images/evidence.E01"}
+
+
+@pytest.mark.parametrize("archive", [False, True])
+def test_completed_import_opens_a_tree_of_folders(empty_page, tmp_path, archive):
+    from zipfile import ZipFile
+
+    page = empty_page
+    data = "Computer,Event\nPC,Login\n"
+    folder = tmp_path / "Capture"
+    (folder / "Logs" / "Empty").mkdir(parents=True)
+    (folder / "Logs" / "test.csv").write_text(data)
+    if archive:
+        source = tmp_path / "Capture.zip"
+        with ZipFile(source, "w") as bundle:
+            bundle.writestr("Logs/Empty/", "")
+            bundle.writestr("Logs/test.csv", data)
+            bundle.writestr("../refused.csv", data)
+    else:
+        source = folder
+    pick_import_source(page, "import-file" if archive else "import-folder")
+    if archive:
+        page.set_input_files("#preview-input", str(source))
+    else:
+        page.fill("#preview-server", str(source))
+        page.click('[data-act="preview-path"]')
+    page.click("#preview-import")
+
+    panel = page.get_by_role("dialog", name="Import directory tree")
+    panel.wait_for(state="visible")
+    if archive:
+        panel.get_by_text("Capture.zip", exact=True).click()
+    panel.get_by_text("Logs", exact=True).click()
+    panel.get_by_text("Empty", exact=True).wait_for(state="visible")
+    assert "test.csv" not in panel.inner_text()
+    assert "1 read" in panel.inner_text()
+    if archive:
+        panel.get_by_label("Branches to review").check()
+        assert "1 to review" in panel.inner_text()
+        assert panel.get_by_text("Logs", exact=True).count() == 0
+    panel.get_by_role("button", name="Close directory tree").click()
+    assert panel.is_hidden()
+    page.click("#tab-imports")
+    page.get_by_role("button", name="Directory tree…").click()
+    panel.wait_for(state="visible")

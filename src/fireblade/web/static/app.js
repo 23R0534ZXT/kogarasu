@@ -2030,6 +2030,7 @@ async function confirmImport() {
   let interruption = "";
   let notice = "";
   const failures = [];
+  const collectionKeys = [];
   const finishedMessage = () => interruption || (stopped ? importStoppedMessage(imported, kept)
     : failures.length ? `${imported ? `Import finished with errors — ${imported} file(s) imported` : "Import failed"} — ${failures.join(" · ")}`
     : `${imported} file(s) imported${notice ? " — " + notice : ""}`);
@@ -2052,6 +2053,7 @@ async function confirmImport() {
       const refreshed = await openCase(caseId);
       if (refreshed && state.openCase?.id === caseId && caseOpenRevision === refreshRevision) {
         say(message, stopped || failures.length > 0);
+        if (collectionKeys.length) importDirectory.open(caseId, collectionKeys, stopped || failures.length ? message : "");
         return;
       }
     }
@@ -2091,6 +2093,7 @@ async function confirmImport() {
         grouped ? "" : item.sheet || item.payload.sheet || "",
         batch.some(entry => entry.payload.kind === "folder") ? parsingThreads : null);
       const outcome = await followImportJob(job, operation);
+      if (outcome.result?.collection) collectionKeys.push(importDirectory.key(outcome.result.collection));
       // A folder is one source holding several files: say how many were read, not "1".
       if (["complete", "complete_with_warnings"].includes(outcome.status) && outcome.result?.analyses) {
         notice = outcome.result.notice || notice;
@@ -2686,6 +2689,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       resetGraph(!changedCase);
     }
     if (changedCase) {
+      importDirectory.close();
       if (displayedOperation) closeModals();
       $("retry-modal").classList.remove("show");
       $("analyses-modal").classList.remove("show");
@@ -7157,6 +7161,7 @@ function renderImports() {
     + (parked ? `, ${parked} parked` : "")
     + (generated ? `, ${generated} generated reader output(s)` : "");
   $("imports-members").disabled = !selectedCollectedFile()?.file.member_count;
+  $("import-directory-open").disabled = !importState.collections.length;
   if ($("imports-view").style.display !== "none") say($("imports-summary").textContent);
 }
 
@@ -7175,6 +7180,7 @@ async function resumeCollection(name, button, activeJob) {
     if (operation.foreground && state.openCase?.id === id && caseOpenRevision === revision) {
       if (await refreshBackgroundImport(id)) {
         say(message, error);
+        if (outcome.result?.collection) importDirectory.open(id, [importDirectory.key(outcome.result.collection)], error ? message : "");
         return;
       }
     } else {
@@ -12981,6 +12987,12 @@ async function act(name, node) {
     case "global-search": openReviewSearch("case"); break;
     case "global-run": await runGlobalSearch(); break;
     case "new-case": openCaseDialog("create"); break;
+    case "import-directory-open": {
+      const selected = selectedCollectedFile();
+      const keys = selected ? [selected.collection.name] : importState.collections.map(collection => collection.name);
+      if (state.openCase && keys.length) importDirectory.open(state.openCase.id, keys);
+      break;
+    }
     case "open-selected-case":
       if (state.selectedCase) await openCase(state.selectedCase);
       else say("Select a case first", true);

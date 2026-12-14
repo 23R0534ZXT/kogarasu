@@ -1925,6 +1925,11 @@ class Collection:
     def inventorize(self, on_error):
         """Every selected file and folder, one row each, in the examiner's order."""
         pending = []
+        directories = (
+            self.report.setdefault("directories", []) if "disk" not in self.report else None
+        )
+        if directories is not None:
+            directories.clear()
         for source in self.sources:
             check_cancel()
             try:
@@ -1938,8 +1943,16 @@ class Collection:
                 entry = dict(path=str(source), status="pending", tools=[], origin="file")
                 self.report["files"].append(entry)
                 pending.append((source, entry))
-        for walker in self.walk_roots(on_error):
+
+        def folder_error(error):
+            if directories is not None and getattr(error, "filename", None):
+                directories.append(str(error.filename))
+            on_error(error)
+
+        for walker in self.walk_roots(folder_error):
             for directory, dirs, names in walker:
+                if directories is not None:
+                    directories.append(str(directory))
                 # Preserve merged row positions across filesystems and worker counts.
                 dirs.sort()
                 for name in list(dirs):
@@ -1954,6 +1967,7 @@ class Collection:
                         entry = dict(
                             path=str(path),
                             status="skipped",
+                            kind="directory",
                             error="Lien de dossier non suivi",
                             tools=[],
                         )
@@ -2000,6 +2014,7 @@ class Collection:
             _remember_evidence_times(source, entry)
             entry.setdefault("size", before.st_size)
         member_times = {}
+        directories = []
         try:
             digest = sha256(source)
             if expected_digest and digest != expected_digest:
@@ -2027,9 +2042,12 @@ class Collection:
                 label=label,
                 request_password=self.request_archive_password,
                 member_times=member_times,
+                directories=directories,
                 progress=progress,
                 workers=self.workers(),
             )
+            if directories:
+                entry["archive_directories"] = directories
             return files, problems, member_times
         finally:
             try:
@@ -2051,6 +2069,7 @@ class Collection:
             except OSError:
                 unchanged = False
             if not unchanged:
+                entry.pop("archive_directories", None)
                 if expected_digest:
                     entry["sha256"] = expected_digest
                 else:
@@ -2210,6 +2229,13 @@ class Collection:
             refused = [
                 problem for problem in problems if not isinstance(problem, archives.ArchiveCaution)
             ]
+            member_problems = [
+                {"path": problem.name, "reason": str(problem)}
+                for problem in refused
+                if isinstance(problem, archives.ArchiveMemberProblem)
+            ]
+            if member_problems:
+                entry["archive_member_problems"] = member_problems
             entry.update(
                 status="complete" if not refused else "attention",
                 tools=[],
@@ -2227,13 +2253,14 @@ class Collection:
                 # Reopened receipts and pre-existing folders remain individual reads.
                 self._fresh_archive_roots[where] = (str(source), frozenset(files))
             for member in sorted(files):
-                inner = str(member.relative_to(where)).replace("\\", "/")
+                inner = member.relative_to(where).as_posix()
                 extracted[str(member)] = f"{label}!/{inner}"
                 child = dict(
                     path=str(member),
                     status="pending",
                     tools=[],
                     container=str(source),
+                    archive_member=inner,
                     label=f"{label}!/{inner}",
                     archive_depth=depth + 1,
                     collected=datetime.now(UTC).isoformat(),
@@ -3494,7 +3521,7 @@ class Collection:
             def walk_error(error):
                 message = str(error)
                 entry = dict(
-                    path=str(getattr(error, "filename", self.root)),
+                    path=str(getattr(error, "filename", None) or self.root),
                     status="error",
                     error=message,
                     reason=message,

@@ -692,6 +692,7 @@
         <div class="filterbar">
           <button class="btn" id="retry-open" title="A file that could not be read: try another reader">Read again with a reader…</button>
           <button class="btn" id="coverage-open" data-act="coverage-open" title="Reopen every analysis and check what could not be attested">Full report</button>
+          <button class="btn" id="import-directory-open" data-act="import-directory-open" disabled>Directory tree…</button>
           <button class="btn" data-act="case-history">History…</button>
           <div class="grow"></div>
           <span class="info" id="imports-summary"></span>
@@ -1411,6 +1412,19 @@
     <div class="foot"><button class="btn" data-act="settings-close" data-initial-focus>Close</button></div>
   </div>
 </div>
+
+<aside id="import-directory-window" role="dialog" aria-labelledby="import-directory-title" hidden>
+  <header>
+    <h3 id="import-directory-title">Import directory tree</h3>
+    <button class="btn" type="button" id="import-directory-close" aria-label="Close directory tree">×</button>
+  </header>
+  <div class="import-directory-controls">
+    <div id="import-directory-summary" role="status"></div>
+    <label><input id="import-directory-review" type="checkbox"> Branches to review</label>
+  </div>
+  <div id="import-directory-body" aria-label="Imported directories"></div>
+  <div id="import-directory-note" class="note">Coverage reflects the entries available to this import.</div>
+</aside>
 
 <div class="modal" id="import-members-modal">
   <div class="dialog" style="width:min(1100px,94vw)" role="dialog" aria-modal="true" aria-labelledby="import-members-title">
@@ -3103,6 +3117,7 @@
 <script src="static/shortcuts.js"></script>
 <script src="static/case-time.js"></script>
 <script src="static/app.js"></script>
+<script src="static/import-directory.js"></script>
 <script src="static/feature-directory.js"></script>
 <script src="static/graph-correlations.js"></script>
 <script src="static/case-information.js"></script>

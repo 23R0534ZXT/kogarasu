@@ -349,6 +349,15 @@ class ArchiveCaution(str):
     """A nonfatal integrity caveat, never an unread or refused member."""
 
 
+class ArchiveMemberProblem(str):
+    """Keep the diagnostic text and the location of the affected member."""
+
+    def __new__(cls, name, message):
+        problem = super().__new__(cls, message)
+        problem.name = name
+        return problem
+
+
 @dataclass
 class ExtractionBudget:
     members: int = 0
@@ -633,6 +642,7 @@ def extract(
     request_password=None,
     label=None,
     member_times=None,
+    directories=None,
     progress=None,
     workers=1,
 ):
@@ -676,15 +686,25 @@ def extract(
         if budget.members > MAX_MEMBERS or size > MAX_BYTES - budget.bytes:
             problems.append("Archive extraction limit reached: the rest was not unpacked")
             return False
-        if directory:
-            return True
         target = _safe(name)
+        if directory:
+            if directories is not None and target is not None:
+                directories.append(target.as_posix())
+            elif directories is not None and PurePosixPath(name.replace("\\", "/")).parts:
+                problems.append(
+                    ArchiveMemberProblem(name, f"Unsafe directory name refused: {name}")
+                )
+            return True
         if target is None or not regular or size < 0:
-            problems.append(f"Unsafe name, link or special file refused: {name}")
+            problems.append(
+                ArchiveMemberProblem(name, f"Unsafe name, link or special file refused: {name}")
+            )
             return True
         out = destination / target
         if not resolved_directory_inside(out.resolve().parent, destination.resolve()):
-            problems.append(f"Path outside the extraction folder refused: {name}")
+            problems.append(
+                ArchiveMemberProblem(name, f"Path outside the extraction folder refused: {name}")
+            )
             return True
         # Reserve even a corrupt member's declared size: repeated failed copies
         # must not reset the decompression budget.
@@ -725,7 +745,7 @@ def extract(
         ) as exc:
             if created:
                 out.unlink(missing_ok=True)
-            problems.append(f"{name}: {exc}")
+            problems.append(ArchiveMemberProblem(name, f"{name}: {exc}"))
         return True
 
     kind = archive_kind(archive)

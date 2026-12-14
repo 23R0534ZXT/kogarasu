@@ -1022,6 +1022,13 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/cases/{identifier}/import-directory-tree")
+    def import_directory_tree(identifier: str, payload: dict):
+        try:
+            return library.import_directory_tree(identifier, payload.get("collections"))
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
     @app.get("/api/plugins")
     def plugins():
         """The presentation plugins this instance loads, with their errors."""
