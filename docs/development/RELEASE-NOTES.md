@@ -17,12 +17,15 @@ four parsing workers, importing and combining 1,200 CSVs took 21.4 seconds
 instead of 30.4. The 672,000-row collection took 17.6 seconds instead of
 21.1. The checks matched rows, column values and source fingerprints.
 
-## Container revision 0.16.7-r1
+## Container revision 0.16.7-r2
 
 The Linux/amd64 build uses the reader bundle from the qualified 0.16.6-r5
 image, pinned by digest. It compares the toolchain manifests before copying
 the bundle. The upstream EvtxECmd download no longer matches the pinned
 archive checksum.
+
+Offline qualification verifies the selected bind mount and checks the imported
+evidence with the same account that runs Host.
 
 # Kogarasu 0.16.6 — Faster collection imports and wide grids
 

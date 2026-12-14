@@ -16,10 +16,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Reduce repeated text parsing, CSV detection and index writes when combining
   collections.
 
-### Container revision 0.16.7-r1
+### Container revision 0.16.7-r2
 
 - Reuse the qualified amd64 readers from 0.16.6-r5 when the pinned toolchain
   manifest matches. This restores builds when an upstream archive changes.
+- Check the offline installer's bind mount and verify the imported files as the
+  service user, which has access to the protected evidence directory.
 
 ## [0.16.6] — 2026-12-10
 

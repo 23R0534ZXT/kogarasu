@@ -26,6 +26,19 @@ cleanup() {
     docker rm -f "$name-relay" "$name" "$name-previous" >/dev/null 2>&1 || true
     docker volume rm "$name-cases" "$name-plugins" >/dev/null 2>&1 || true
     docker network rm "$name-network" "$name-ingress" >/dev/null 2>&1 || true
+    if [[ -n ${offline_image:-} ]] && docker image inspect "$offline_image" >/dev/null 2>&1; then
+        docker run --rm --network none --pull=never --user 10001 --entrypoint python \
+            --mount "type=bind,source=$destination,target=/test-destination" "$offline_image" -c '
+from pathlib import Path
+import shutil
+
+for path in Path("/test-destination").iterdir():
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+' >/dev/null
+    fi
     rm -rf -- "$work" "$evidence"
 }
 trap cleanup EXIT
@@ -36,6 +49,7 @@ json_value() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
 tar -xzf "$archive" -C "$work"
 cd "$work/${asset%.tar.gz}"
 version=$(cat version)
+offline_image="kogarasu-offline:$version"
 # A corrupted internal file must fail before starting anything.
 cp version "$work/version"
 printf 'tampered\n' > version
@@ -58,6 +72,7 @@ bash install.sh --name "$name" --port "$port" --evidence "$evidence" --destinati
 [[ $(docker inspect -f '{{len .Mounts}}' "$name-relay") == 0 ]]
 [[ $(docker port "$name-relay" 8080/tcp) == "127.0.0.1:$port" ]]
 [[ $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/evidence"}}{{.RW}}{{end}}{{end}}' "$name") == false ]]
+[[ $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data/import-destinations/Qualification"}}{{.Source}} {{.RW}}{{end}}{{end}}' "$name") == "$destination true" ]]
 docker exec -i "$name" python - <<'PY'
 import socket
 
@@ -122,8 +137,14 @@ http "$base/api/cases/$extra_case/import-destinations" | python3 -c 'import json
 http -F 'file=@demo.csv' "$base/api/cases/$extra_case/upload?destination=Qualification" > "$work/extra-import.json"
 extra_rows="$base/api/cases/$extra_case/analyses/0/rows"
 [[ $(http "$extra_rows" | json_value '["total"]') == 80 ]]
-[[ -n $(find "$destination/$extra_case/collections" -name collection.json -print -quit) ]]
-[[ -n $(find "$destination/$extra_case/evidence" -name demo.csv -print -quit) ]]
+docker exec -i --user 10001 "$name" python - "$extra_case" <<'PY'
+from pathlib import Path
+import sys
+
+destination = Path("/data/import-destinations/Qualification") / sys.argv[1]
+assert any((destination / "collections").glob("*/collection.json"))
+assert any((destination / "evidence").glob("*/demo.csv"))
+PY
 
 # Real forensic parsing, with the repository's licensed reference hive already on disk.
 hive_case=$(http -H 'Content-Type: application/json' -d '{"name":"Offline reference hive"}' "$base/api/cases" | json_value '["id"]')
