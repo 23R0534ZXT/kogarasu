@@ -635,18 +635,18 @@ class Case:
                                     + ", ".join(projections + extras)
                                 ).create("events")
                             else:
-                                # Release the original reader's sample buffers before the
-                                # bounded queries. Explicit IDs preserve source order.
-                                del relation
-                                if not separator:
-                                    separator = self._csv_separator(scan_path, options["skiprows"])
-                                    options["delimiter"] = separator
-                                # One pass over the file is three times faster than one import
-                                # per temporary chunk; a file past the transaction threshold
-                                # keeps the chunked path, which is what keeps memory flat.
-                                if clean_single_column or not self._import_single_pass(
-                                    scan_path, headers, options, size, progress, extras
-                                ):
+                                # The bound relation already has the dialect and schema.
+                                # Only the chunked reader needs a separate separator lookup.
+                                imported = not clean_single_column and self._import_single_pass(
+                                    lambda: relation, projections + extras, size, progress
+                                )
+                                relation = None
+                                if not imported:
+                                    if not separator:
+                                        separator = self._csv_separator(
+                                            scan_path, options["skiprows"]
+                                        )
+                                        options["delimiter"] = separator
                                     self._import_chunks(
                                         input_path,
                                         headers,
@@ -783,30 +783,16 @@ class Case:
         """
         return self.huge_threshold()
 
-    def _import_single_pass(self, scan_path, headers, options, size, progress, extras=()):
-        """Read the whole file once, with the columns named by position.
-
-        DuckDB names them c0..cN when ``names`` is given, which is the addressing every
-        query in the application uses, and row_number() keeps the source order.
-        Measured on 3.65 GB: 69 s against 148 s for one temporary chunk every few
-        megabytes (59 s replayed warm). A file past the transaction threshold returns
-        False untouched: only
-        the chunked path commits as it goes, and that is what keeps memory flat.
-        """
+    def _import_single_pass(self, read, projections, size, progress):
+        """Create one ordered table when the source fits a single transaction."""
         if size > self.single_pass_limit():
             return False
-        values = [f"c{index}" for index in range(len(headers))]
         self.check_cancelled()
         progress("Écriture des enregistrements sur disque…")
         try:
-            relation = self.db.read_csv(scan_path, **dict(options, names=values))
-            try:
-                relation.project(
-                    'row_number() OVER () AS "__row_id", '
-                    + ", ".join([f'"{value}"' for value in values] + list(extras))
-                ).create("events")
-            finally:
-                del relation
+            read().project('row_number() OVER () AS "__row_id", ' + ", ".join(projections)).create(
+                "events"
+            )
             self.single_pass_used = True
             return True
         except duckdb.InterruptException as exc:
@@ -842,8 +828,12 @@ class Case:
         try:
             self.db.execute(f"SET memory_limit='{budget}MB'")
             self.db.execute("SET threads=1")
-            return bool(
-                self._import_single_pass(scan_path, headers, options, size, progress, extras)
+            names = [f"c{index}" for index in range(len(headers))]
+            return self._import_single_pass(
+                lambda: self.db.read_csv(scan_path, **dict(options, names=names)),
+                [f'"{name}"' for name in names] + list(extras),
+                size,
+                progress,
             )
         except (duckdb.OutOfMemoryException, MemoryError):
             return False

@@ -333,9 +333,9 @@ class FamilyReader:
     def copy(self, run, offset):
         from fireblade.core.collection import check_cancel
         from fireblade.core.collection_organization import (
-            MERGE_BATCH_BYTES,
             MERGE_BATCH_ROWS,
             _insert_stream,
+            _merge_batch_bytes,
             _register_case,
             _verify_range,
         )
@@ -368,7 +368,7 @@ class FamilyReader:
         count = sum(doc["source"]["rows"] for doc, _origin in run.members)
         if not count:
             return
-        limit = min(MERGE_BATCH_BYTES, source.settings.memory_mb * 1024**2 // 4)
+        limit = _merge_batch_bytes(source.settings.memory_mb)
         batch = min(
             MERGE_BATCH_ROWS,
             max(1, limit * source.info["rows"] // max(1, source.path.stat().st_size)),

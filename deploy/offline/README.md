@@ -100,6 +100,18 @@ ou collectes accessibles par chemin local, lancer dès la première installation
 service (UID 10001 dans le conteneur).
 En production, copier les preuves selon les procédures de chaîne de conservation.
 
+Pour proposer une deuxième partition ou un disque externe dans **Destination**,
+monter le disque et créer un dossier d'import accessible en écriture au service
+(UID 10001). Ajouter ce dossier au démarrage du conteneur offline.
+
+~~~bash
+bash install.sh --destination Invest /mnt/invest/kogarasu-imports
+~~~
+
+Choisir **Invest** avant de sélectionner un fichier ou un dossier. Les résultats
+restent associés au dossier d'enquête ouvert. Conserver les mêmes options
+`--destination` lors d'une mise à jour et sauvegarder également ces répertoires.
+
 ### Isolation et fonctionnement
 
 Le service d'analyse possède **uniquement** une interface sur le réseau dédié
@@ -170,7 +182,7 @@ La procédure ne modifie pas une installation Host connectée existante.
    docker rm kogarasu-offline-relay  # relais sans données
    docker rename kogarasu-offline kogarasu-offline-previous
    cd /chemin/vers/nouveau-package
-   bash install.sh  # mêmes --name, --port et --evidence qu'auparavant
+   bash install.sh  # mêmes --name, --port, --evidence et --destination qu'auparavant
    ```
 
    Le nouveau conteneur réutilise les volumes nommés de l'ancienne instance.

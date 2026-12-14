@@ -357,11 +357,18 @@ def destroy_case(
     images = _attachment_images(attachments, root)
     paths = _outside_files(extras)
     extra_entries = []
-    if paths:
-        plan_root = Path(os.path.commonpath([str(Path(path).resolve()) for path in paths]))
+    by_drive = {}
+    for path in paths:
+        resolved = Path(path).resolve()
+        by_drive.setdefault(resolved.anchor, []).append(path)
+    for group in by_drive.values():
+        plan_root = Path(os.path.commonpath([str(Path(path).resolve()) for path in group]))
         if not plan_root.is_dir():
             plan_root = plan_root.parent
-        extra_entries = basis.plan(paths, plan_root, limit=MAX_CASE_FILES, method=method)
+        remaining = MAX_CASE_FILES - len(extra_entries)
+        if not remaining:
+            raise ValueError(f"At most {MAX_CASE_FILES} outside files can be destroyed")
+        extra_entries.extend(basis.plan(group, plan_root, limit=remaining, method=method))
 
     if certificate_path.exists() and not certificate_path.is_file():
         raise ValueError("The certificate destination is not a regular file")

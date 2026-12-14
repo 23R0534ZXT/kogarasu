@@ -407,6 +407,17 @@ def _w3c_fields(line):
     return fields if prefix.casefold() == "#fields" and 2 <= len(fields) <= MAX_FIELDS else ()
 
 
+def _sample_record(lines, start, style, records):
+    if start not in records:
+        row, end = _table_fields(lines, start, style)
+        # A row outside the supported widths still counts as a sampled record,
+        # but cannot provide column names or align with a candidate header.
+        fields = [field.strip() for field in row] if 2 <= len(row) <= MAX_FIELDS else []
+        types = [bool(TYPED_VALUE.fullmatch(field)) for field in fields]
+        records[start] = fields, end, types
+    return records[start]
+
+
 def _table_layout(lines, forced):
     sample = lines[:LAYOUT_LINES]
     indexes = [index for index, line in enumerate(sample) if line.strip()]
@@ -421,20 +432,19 @@ def _table_layout(lines, forced):
     preferred = forced or (directive[1] if directive and directive[1] in DELIMITERS else None)
     candidates = (preferred,) if preferred else (*DELIMITERS, None)
     best, layout = None, TextLayout()
+    following_lines = dict(zip(indexes, (*indexes[1:], len(sample)), strict=True))
     header_candidates = [index for index in indexes if not sample[index].lstrip().startswith("#")]
     for separator in candidates:
+        if separator in DELIMITERS and not any(separator in line for line in sample):
+            continue
+        # Candidates with the same separator and formatting share their record
+        # boundaries, including quoted records spanning several physical lines.
+        parsed = {}
         for index in header_candidates[:12]:
             line = sample[index]
             if directive and index == first:
                 continue
-            following = next(
-                (
-                    position
-                    for position in range(index + 1, len(sample))
-                    if sample[position].strip()
-                ),
-                len(sample),
-            )
+            following = following_lines[index]
             next_line = sample[following] if following < len(sample) else ""
             markdown = (
                 separator == "|"
@@ -453,10 +463,11 @@ def _table_layout(lines, forced):
                 positions=positions,
                 markdown=markdown,
             )
-            fields, end = _table_fields(sample, index, style)
-            fields = [field.strip() for field in fields]
+            records = parsed.setdefault((positions, markdown), {})
+
+            fields, end, field_types = _sample_record(sample, index, style, records)
             width = len(fields)
-            if not 2 <= width <= MAX_FIELDS or not any(fields):
+            if not any(fields):
                 continue
             other, formatted = [], markdown or ruled
             while end < len(sample):
@@ -464,26 +475,27 @@ def _table_layout(lines, forced):
                 if not value.strip() or _formatting_line(value, markdown=markdown):
                     end += 1
                     continue
-                row, end = _table_fields(sample, end, style)
-                other.append(row)
+                _row, end, row_types = _sample_record(sample, end, style, records)
+                other.append(row_types)
             aligned = [row for row in other if len(row) == width]
             if not aligned and not formatted:
                 continue
             if other and len(aligned) * 4 < len(other) * 3 and not (formatted or preferred):
                 continue
-            labels = all(not value or HEADER_NAME.fullmatch(value) for value in fields)
-            heading = any(COMMON_HEADING.search(value.replace("_", " ")) for value in fields)
-            typed = any(
-                TYPED_VALUE.fullmatch(value.strip()) for row in (fields, *aligned) for value in row
+            header = (
+                formatted
+                or all(not value or HEADER_NAME.fullmatch(value) for value in fields)
+                and (
+                    bool(directive)
+                    or any(COMMON_HEADING.search(value.replace("_", " ")) for value in fields)
+                    or any(
+                        name
+                        and not field_types[column]
+                        and sum(row[column] for row in aligned) * 2 > len(aligned)
+                        for column, name in enumerate(fields)
+                    )
+                )
             )
-            numeric_transition = any(
-                name
-                and not TYPED_VALUE.fullmatch(name)
-                and sum(bool(TYPED_VALUE.fullmatch(row[column].strip())) for row in aligned) * 2
-                > len(aligned)
-                for column, name in enumerate(fields)
-            )
-            header = formatted or labels and (heading or numeric_transition or bool(directive))
             log = (
                 LEADING_DATE.match(line)
                 or SYSLOG_DATE.match(line)
@@ -504,7 +516,8 @@ def _table_layout(lines, forced):
                 header
                 or preferred
                 or formatted
-                or typed
+                or any(field_types)
+                or any(map(any, aligned))
                 or separator in {"\t", "|", ";"}
                 and len(aligned) >= 2
             ):
@@ -645,6 +658,11 @@ def text_table(
         in {"timestamp", "datetime", "date/time", "eventtime", "event time", "horodatage"}
     ]
 
+    def compact_records():
+        for index, line in enumerate(lines, 1):
+            table.count = index
+            yield index, line
+
     def records():
         index = 0
         active_w3c = layout.names
@@ -674,7 +692,7 @@ def text_table(
                 data = _line_fields(line, stamp)
                 values = [data.get(key, "") for key in extra]
             raw = line if end == index + 1 else "\n".join(lines[index:end])
-            if stamp is None:
+            if stamp is None and timestamp_columns:
                 stamp = next(
                     (
                         match
@@ -685,15 +703,13 @@ def text_table(
                 )
             table.count += 1
             provenance = (source, index + 1, stamp.group("stamp") if stamp else "", raw, "")
-            if compact:
-                yield index + 1, raw
-            elif fields_first:
+            if fields_first:
                 yield *values, *provenance
             else:
                 yield *provenance, *values
             index = end
 
-    table.rows = records()
+    table.rows = compact_records() if compact else records()
     return table
 
 

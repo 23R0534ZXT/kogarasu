@@ -21,6 +21,7 @@ ENVIRONMENTS = {
 }
 STATUSES = {"open": "En cours", "closed": "Terminé", "archived": "Archivé"}
 HISTORY_LIMIT = 10
+IMPORT_DESTINATIONS_RECORD = ".import-destinations.json"
 
 
 _LAST_STAMP = [None]

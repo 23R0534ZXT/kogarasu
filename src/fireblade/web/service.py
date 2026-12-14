@@ -237,6 +237,9 @@ class Library:
         # which a container must mount or lose on the next run.
         self.plugins_root = Path(plugins_root).resolve() if plugins_root else None
         self.library = InvestigationLibrary(self.root)
+        from fireblade.web.import_storage import ImportStorage
+
+        self.import_storage = ImportStorage(self.library)
         self._open: dict[tuple[str, int], Case] = {}
         self._timelines: dict[tuple, TimelineStore] = {}
         # One request at a time reads or replaces a timeline store: a build closes the stores it
@@ -786,6 +789,7 @@ class Library:
         entries = []
         relocated = None
         parents = {}
+        unavailable = self._unavailable_collections(folder, data)
 
         def candidates(name):
             # A moved Windows case can have thousands of now-absolute foreign
@@ -813,8 +817,13 @@ class Library:
                 continue
             source = document.get("source") or {}
             recorded = str(document["path"])
-            resolved = self._resolve_analysis(
-                folder, recorded, source, candidates=candidates, parents=parents
+            offline = self._unavailable_analysis(Path(recorded), unavailable)
+            resolved = (
+                None
+                if offline
+                else self._resolve_analysis(
+                    folder, recorded, source, candidates=candidates, parents=parents
+                )
             )
             entries.append(
                 {
@@ -830,6 +839,8 @@ class Library:
                     "active": index == active,
                 }
             )
+            if offline:
+                entries[-1]["unavailable_destination"] = offline
             if include_header:
                 entries[-1]["header"] = document.get("header", "")
         self._tell_apart(entries)
@@ -1284,12 +1295,8 @@ class Library:
         if not path:
             return None
         want = str(Path(str(path)))
-        data = self.library.read(identifier)
-        session = data.get("session")
-        if not session:
-            return None
         try:
-            snapshots, _active = read_session(self.library.folder(identifier) / session)
+            snapshots, _active = self._session_snapshots(identifier)
         except (OSError, ValueError):
             return None
         for position, snapshot in enumerate(snapshots):
@@ -1563,7 +1570,12 @@ class Library:
 
     def detection_sources(self, identifier: str, collection: str) -> Path:
         """The alert CSV a detection run wrote, for the analyst to take away."""
-        folder = self.library.folder(identifier) / "collections" / Path(str(collection)).name
+        root = self.library.folder(identifier)
+        collection = Path(str(collection)).name
+        try:
+            folder = self._collection_directory(root, collection)
+        except ServiceError:
+            folder = root / "collections" / collection
         if not folder.is_dir():
             raise ServiceError("This collection does not exist in the case.")
         report = folder / "collection.json"
@@ -1596,10 +1608,29 @@ class Library:
         from fireblade.core.case_storage import archive_and_release
 
         self._require_idle_case(identifier)
+        folder = self.library.folder(identifier)
+        external = self.import_storage.attached(folder, required=True)
+        extra_collections = []
+        if external:
+            reports, _ = self._recorded_import_reports(folder, include_legacy=False)
+            extra_collections = [
+                {"path": str(path), "name": self._collection_key(folder, path)}
+                for path, report in reports
+                if not path.is_relative_to(folder)
+                and report.get("format") == "fireblade-collection"
+                and report.get("version") == 1
+            ]
         target = case_output_path(self.root, identifier, "archive")
         target.parent.mkdir(parents=True, exist_ok=True)
         self.close_case(identifier)
-        result = archive_and_release(self.library, identifier, target)
+        result = archive_and_release(
+            self.library,
+            identifier,
+            target,
+            external_folders=tuple(external.items()),
+            extra_collections=extra_collections,
+        )
+        self.import_storage.release(external.values())
         return {
             "archive": str(target),
             "bytes": target.stat().st_size,
@@ -1906,6 +1937,7 @@ class Library:
             progress("Portable case · fingerprints of the analyses")
         data = self.library.read(identifier)
         folder = self.library.folder(identifier)
+        external = self.import_storage.attached(folder, required=True)
         # Earlier report-only imports also have durable case-local reports.
         # Include those receipts in the portable manifest, not only in its
         # extra files, without rewriting the original case on export.
@@ -1950,6 +1982,7 @@ class Library:
             include_case_files=True,
             closed_documents=closed,
             max_bytes=4 * 1024**4,
+            external_folders=tuple(external.items()),
         )
         return {
             "name": target.name,
@@ -2965,15 +2998,25 @@ class Library:
             "limit": limit,
         }
 
-    @staticmethod
-    def _collection_key(folder, directory):
+    def _collection_key(self, folder, directory):
         """A unique, case-local key for ordinary and disk collection receipts."""
         directory = Path(directory)
         try:
-            relative = directory.absolute().relative_to(Path(folder).absolute())
+            absolute = directory.absolute()
+            root = Path(folder).absolute()
+            if not absolute.is_relative_to(root):
+                root = next(
+                    (
+                        area
+                        for area in self.import_storage.attached(root).values()
+                        if absolute.is_relative_to(area)
+                    ),
+                    root,
+                )
+            relative = absolute.relative_to(root)
             if (
                 directory.is_symlink()
-                or directory.resolve().relative_to(Path(folder).resolve()) != relative
+                or directory.resolve().relative_to(root.resolve()) != relative
             ):
                 return ""
         except (OSError, ValueError):
@@ -3001,6 +3044,11 @@ class Library:
             for path in sorted((folder / directory).glob(pattern)):
                 if self._collection_key(folder, path) and (path / "collection.json").is_file():
                     yield path
+        for area in self.import_storage.attached(folder).values():
+            for pattern in ("import-*", "table-*"):
+                for path in sorted((area / "collections").glob(pattern)):
+                    if self._collection_key(folder, path) and (path / "collection.json").is_file():
+                        yield path
 
     def _collection_directory(self, folder, key):
         key = str(key)
@@ -3013,12 +3061,25 @@ class Library:
             candidates.append(folder / "Collectes" / key.removeprefix("desktop-collection-"))
         if key.startswith("desktop-disk-"):
             candidates.append(folder / "Disques" / key.removeprefix("desktop-disk-") / "collection")
+        candidates.extend(
+            area / "collections" / key for area in self.import_storage.attached(folder).values()
+        )
         for directory in candidates:
             if (
                 self._collection_key(folder, directory) == key
                 and (directory / "collection.json").is_file()
             ):
                 return directory
+        # A registered import may still be in the catalogue while its drive is away.
+        recorded = self.library.read(folder.name).get("collections", ())
+        if any(
+            item.get("name") == key and not (folder / item["path"]).is_relative_to(folder)
+            for item in recorded
+        ):
+            try:
+                self.import_storage.attached(folder, required=True)
+            except (OSError, ValueError) as exc:
+                raise ServiceError(str(exc)) from exc
         raise ServiceError("This collection is not in the case.")
 
     def _recorded_import_reports(self, folder, selected="", *, include_legacy=True):
@@ -3324,6 +3385,7 @@ class Library:
         *,
         identifier: str | None = None,
         sheet: str = "",
+        destination: str = "",
     ) -> dict:
         """What reading this file would produce, before anything is written.
 
@@ -3398,7 +3460,9 @@ class Library:
                 "note": "Folders and nested archives are explored recursively. Protected ZIPs ask for a password during import.",
             }
             if identifier is not None:
-                preview["space"] = self._estimate_import_space(identifier, size, total, "folder")
+                preview["space"] = self._estimate_import_space(
+                    identifier, size, total, "folder", destination=destination
+                )
             return preview
 
         size = path.stat().st_size
@@ -4156,6 +4220,7 @@ class Library:
             raise ServiceError("The confirmation must repeat the case name exactly.")
         self._require_idle_case(identifier)
         folder = self.library.folder(identifier)
+        external = self.import_storage.attached(folder, required=True)
         if (certificate_folder or "").strip():
             certificates = Path(certificate_folder.strip()).expanduser()
             if not certificates.is_absolute():
@@ -4189,7 +4254,9 @@ class Library:
         )
         self.close_case(identifier)
         # A portable package or an archive of this case is the case: it goes too.
-        extras = [str(path) for path in outside_entries(self.root, identifier)]
+        extras = [
+            str(path) for path in (*outside_entries(self.root, identifier), *external.values())
+        ]
         record = destroy_case(
             folder,
             method,
@@ -4204,6 +4271,8 @@ class Library:
             on_certificate=write_word,
             on_progress=on_progress,
         )
+        if record.get("folder_removed"):
+            self.import_storage.release(external.values())
         certificate_written = certificate.is_file() and not record.get("certificate_error")
         if certificate_written:
             _in_english(certificate)
@@ -4234,8 +4303,9 @@ class Library:
         from fireblade.core.case_destruction import outside_entries
 
         self.library.read(identifier)
+        external = self.import_storage.attached(self.library.folder(identifier), required=True)
         items = []
-        for path in outside_entries(self.root, identifier):
+        for path in (*outside_entries(self.root, identifier), *external.values()):
             if path.is_dir():
                 files = [item for item in path.rglob("*") if item.is_file()]
             else:
@@ -6132,6 +6202,32 @@ class Library:
 
     # -- importing ---------------------------------------------------------
 
+    def _unavailable_collections(self, folder, data):
+        unavailable = self.import_storage.unavailable(folder)
+        if not unavailable:
+            return {}
+        return {
+            path: unavailable[path.parent]
+            for entry in data.get("collections") or ()
+            if (path := folder / entry["path"]).parent in unavailable
+        }
+
+    @staticmethod
+    def _unavailable_analysis(path, collections):
+        if path.parent.name == "analyses" and path.suffix.casefold() in (".timeline", ".duckdb"):
+            return collections.get(path.parent.parent, "")
+        return ""
+
+    def _read_case_session(self, folder, data, *, with_closed=False):
+        unavailable = self._unavailable_collections(folder, data)
+        return read_session(
+            folder / data["session"],
+            with_closed=with_closed,
+            retain_unavailable=(lambda target: self._unavailable_analysis(target, unavailable))
+            if unavailable
+            else None,
+        )
+
     @_case_operation
     def _merge_session(
         self,
@@ -6159,8 +6255,8 @@ class Library:
         previous = data.get("session")
         if previous:
             try:
-                earlier, _earlier_active, earlier_closed = read_session(
-                    folder / previous, with_closed=True
+                earlier, _earlier_active, earlier_closed = self._read_case_session(
+                    folder, data, with_closed=True
                 )
             except (OSError, ValueError) as exc:
                 raise ServiceError(
@@ -6783,6 +6879,7 @@ class Library:
         before_publish=None,
         *,
         on_progress=None,
+        destination="",
     ) -> dict:
         """One table opened as an analysis: an Excel sheet, read by the core.
 
@@ -6796,19 +6893,22 @@ class Library:
 
         if on_progress:
             on_progress("opening")
-        folder = self.library.folder(identifier)
         path = Path(source).resolve()
         if not path.is_file():
             raise ServiceError("The workbook to import is missing.")
         if before_publish is None:
-            self.check_room(identifier, path)
+            self.check_room(identifier, path, destination=destination)
         sheets = self.excel_sheets(path)["sheets"]
         chosen = sheet or sheets[0]
         chosen = next((name for name in sheets if name == chosen), None)
         if chosen is None:
             raise ServiceError(f"No sheet is named {sheet!r} in {path.name}.")
         display_label = label or f"{path.stem} — {chosen}"
-        output = folder / "collections" / ("table-" + uuid.uuid4().hex)
+        output = (
+            self.import_storage.folder(identifier, destination, create=True)
+            / "collections"
+            / ("table-" + uuid.uuid4().hex)
+        )
         analysis = output / "analyses" / (uuid.uuid4().hex + ".duckdb")
         analysis.parent.mkdir(parents=True, exist_ok=True)
         ready = False
@@ -6949,8 +7049,8 @@ class Library:
             value /= 1024
         return f"{value:.1f} TB"
 
-    def _estimate_import_space(self, identifier, size, files, basis):
-        folder = self.library.folder(identifier)
+    def _estimate_import_space(self, identifier, size, files, basis, *, destination=""):
+        folder = self.import_storage.folder(identifier, destination)
         try:
             free = shutil.disk_usage(folder).free
         except OSError:
@@ -6966,7 +7066,7 @@ class Library:
             )
             if free is not None:
                 floor = staging + int(size * self.SPACE_REFUSE) + self.SPACE_MARGIN
-                if basis in ("folder", "upload") and free < floor:
+                if basis in ("file", "folder", "upload") and free < floor:
                     status = "insufficient"
                 else:
                     status = "tight" if free < recommended else "ok"
@@ -6986,12 +7086,13 @@ class Library:
         source: str | None = None,
         size: int | None = None,
         files: int | None = None,
+        destination: str = "",
     ) -> dict:
         """Estimate working space without copying files or starting an import."""
         if not self.library.folder(identifier).is_dir():
             raise ServiceError("The case does not exist on the Host.")
-        if kind not in ("folder", "mounted", "image", "physical"):
-            raise ServiceError("Choose a folder, mounted volume, image or physical disk.")
+        if kind not in ("file", "folder", "mounted", "image", "physical"):
+            raise ServiceError("Choose a file, folder, mounted volume, image or physical disk.")
         if source is not None and (not isinstance(source, str) or "\0" in source):
             raise ServiceError("The source must be a valid path.")
         for value in (size, files):
@@ -6999,25 +7100,36 @@ class Library:
                 raise ServiceError("The estimate needs nonnegative whole byte and file counts.")
         if size is None and files is not None:
             raise ServiceError("Supply the total size with the file count.")
-        if kind != "folder" and size is not None:
-            raise ServiceError("Browser file sizes apply only to a folder upload.")
+        if kind not in ("file", "folder") and size is not None:
+            raise ServiceError("Browser file sizes apply only to file and folder uploads.")
 
         if kind == "physical":
-            return self._estimate_import_space(identifier, None, None, "physical-unknown")
+            return self._estimate_import_space(
+                identifier, None, None, "physical-unknown", destination=destination
+            )
         if not source:
             basis = "upload" if size is not None else "image-segments" if kind == "image" else kind
-            return self._estimate_import_space(identifier, size, files, basis)
+            return self._estimate_import_space(
+                identifier, size, files, basis, destination=destination
+            )
 
         path = Path(source).expanduser().resolve()
         if kind in ("folder", "mounted"):
             if not path.is_dir():
                 raise ServiceError("The source folder does not exist on the Host.")
             size, files = self._estimate_folder(path, mounted=kind == "mounted")
-            return self._estimate_import_space(identifier, size, files, kind)
+            return self._estimate_import_space(
+                identifier, size, files, kind, destination=destination
+            )
         if not path.is_file():
-            raise ServiceError("The image file does not exist on the Host.")
+            raise ServiceError("The source file does not exist on the Host.")
+        if kind == "file":
+            members = [item.stat().st_size for item in self._source_members(path) if item.is_file()]
+            return self._estimate_import_space(
+                identifier, sum(members), len(members), kind, destination=destination
+            )
         size, basis = self._estimate_image(path)
-        return self._estimate_import_space(identifier, size, None, basis)
+        return self._estimate_import_space(identifier, size, None, basis, destination=destination)
 
     @staticmethod
     def _estimate_folder(path, *, mounted):
@@ -7063,14 +7175,14 @@ class Library:
         except (OSError, ValueError, DiskError, EWFError, AttributeError):
             return size, "image-segments"
 
-    def check_room(self, identifier: str, source: str | Path | list) -> dict:
+    def check_room(self, identifier: str, source: str | Path | list, *, destination="") -> dict:
         """Refuse an import that cannot fit, before it writes anything.
 
         The case folder is where the analyses go: its free space is compared with the size of
         the source. Below the floor the import is refused with the figures; below the comfort
         level it starts, and says in its log that it may stop for lack of room.
         """
-        folder = self.library.folder(identifier)
+        folder = self.import_storage.folder(identifier, destination)
         paths = normalise_sources(source)
         paths = [path.expanduser() for path in paths]
         if not all(path.exists() for path in paths):
@@ -7132,6 +7244,8 @@ class Library:
         parsing_threads: int | None = None,
         output: Path | None = None,
         begin_publication=None,
+        *,
+        destination="",
     ) -> dict:
         """Read a file or a folder into the case, the way the desktop does it.
 
@@ -7141,7 +7255,6 @@ class Library:
         that file becomes the case session — so an import done here opens in the
         desktop edition unchanged.
         """
-        folder = self.library.folder(identifier)
         if delimiter and delimiter not in self.CSV_DELIMITERS:
             raise ServiceError("Choose a supported CSV delimiter.")
         if encoding and encoding not in self.CSV_ENCODINGS:
@@ -7155,7 +7268,8 @@ class Library:
         settings = self._import_settings(parsing_threads)
         checkpointed = output is not None
         if output is None:
-            self.check_room(identifier, source)
+            self.check_room(identifier, source, destination=destination)
+            folder = self.import_storage.folder(identifier, destination, create=True)
             output = folder / "collections" / ("import-" + uuid.uuid4().hex)
         output.parent.mkdir(parents=True, exist_ok=True)
         pack = (
@@ -7546,10 +7660,10 @@ class Library:
         self._assert_recorded_path(identifier, index, recorded_path)
         data = self.library.read(identifier)
         folder = self.library.folder(identifier)
-        snapshots, active = ([], -1)
+        snapshots, active, closed_now = ([], -1, [])
         session = data.get("session")
         if session:
-            snapshots, active = read_session(folder / session)
+            snapshots, active, closed_now = self._read_case_session(folder, data, with_closed=True)
         if not 0 <= index < len(snapshots):
             raise ServiceError("This analysis does not exist in the case.")
         remaining = [item for position, item in enumerate(snapshots) if position != index]
@@ -7569,7 +7683,6 @@ class Library:
         ]
         # A closed tab is not a deleted analysis: it moves to the session's own
         # "closed" list, where the desktop keeps it so it can be opened again.
-        _open_now, _active_now, closed_now = self._session_snapshots(identifier, with_closed=True)
         closed = list(closed_now) + [snapshots[index]]
         # Indexes shift: no cached handle may survive the rewrite.
         self.close_case(identifier)
@@ -7590,7 +7703,7 @@ class Library:
         session = data.get("session")
         if not session or not (folder / session).is_file():
             return ([], -1, []) if with_closed else ([], -1)
-        return read_session(folder / session, with_closed=with_closed)
+        return self._read_case_session(folder, data, with_closed=with_closed)
 
     def closed_analyses(self, identifier: str) -> dict:
         """The analyses closed and kept by the session, as the tree lists them."""
@@ -7615,6 +7728,10 @@ class Library:
             raise ServiceError("This closed analysis does not exist in the case.")
         moved = closed[position]
         entries = self._analyses(data, closed=True)
+        if destination := entries[position].get("unavailable_destination"):
+            raise ServiceError(
+                f"Reconnect import destination '{destination}' to reopen this analysis."
+            )
         if recorded_path is not None and recorded_path not in {
             str(moved.path),
             entries[position]["recorded_path"],
@@ -7688,7 +7805,7 @@ class Library:
         session = data.get("session")
         if not session:
             raise ServiceError("This case holds no analysis.")
-        snapshots, active, closed = read_session(folder / session, with_closed=True)
+        snapshots, active, closed = self._read_case_session(folder, data, with_closed=True)
         if not 0 <= index < len(snapshots):
             raise ServiceError("This analysis does not exist in the case.")
         case = self._recorded_case(identifier, index, recorded_path)
@@ -8037,10 +8154,10 @@ class Library:
         # A synchronous reader has a case activity, not a background job ID.
         # Do not reopen its live checkpoint or race another case publication.
         self._require_idle_case(identifier, imports_only=True)
+        output = self._collection_directory(self.library.folder(identifier), name)
         try:
-            output = self._collection_directory(self.library.folder(identifier), name)
             settings = json.loads((output / "collection.json").read_text(encoding="utf-8"))
-        except (ServiceError, OSError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             raise ServiceError("This collection cannot be resumed.") from exc
         if self._append_publication_pending(settings):
             return self.start_import_job(
@@ -8173,6 +8290,7 @@ class Library:
         *,
         resume_output: Path | None = None,
         publication_only=False,
+        destination="",
     ) -> dict:
         """Run an import in the background, so the window stays usable and the run
         can be stopped: a collection of a few hundred files takes minutes."""
@@ -8194,7 +8312,9 @@ class Library:
                 raise ServiceError("An import thread override is available for folders only.")
             self._import_settings(parsing_threads)
         room = (
-            self.check_room(identifier, paths[0] if len(paths) == 1 else paths)
+            self.check_room(
+                identifier, paths[0] if len(paths) == 1 else paths, destination=destination
+            )
             if resume_output is None
             else {}
         )
@@ -8207,9 +8327,10 @@ class Library:
         workbook = (
             resume_output is None and not isinstance(source, list) and self._is_workbook(source)
         )
-        output = resume_output or self.library.folder(identifier) / "collections" / (
-            "import-" + job_id
-        )
+        output = resume_output
+        if output is None:
+            folder = self.import_storage.folder(identifier, destination, create=True)
+            output = folder / "collections" / ("import-" + job_id)
         cancel = threading.Event()
         from fireblade.web.archive_password import ArchivePasswordPrompt
 
@@ -8328,6 +8449,7 @@ class Library:
                             sheet=sheet,
                             before_publish=before_publish,
                             on_progress=workbook_progress,
+                            destination=destination,
                         )
                     elif resume_output is not None:
                         result = self._resume_collection(
@@ -9100,7 +9222,7 @@ class Library:
             entry["recorded_path"] for entry in self._analyses(data)
         ]:
             raise ServiceError("The source analyses changed. Refresh the order before saving.")
-        snapshots, active, closed = read_session(folder / session, with_closed=True)
+        snapshots, active, closed = self._read_case_session(folder, data, with_closed=True)
         seen, ordered = set(), []
         for position in order or []:
             try:
@@ -9330,8 +9452,10 @@ class Library:
         if not fields:
             return None
         recorded = fields["recorded_path"]
-        path = self._resolve_analysis(
-            self.library.folder(identifier), recorded, fields.get("source_info")
+        folder = self.library.folder(identifier)
+        offline = self.import_storage.unavailable_for(folder, Path(recorded))
+        path = (
+            None if offline else self._resolve_analysis(folder, recorded, fields.get("source_info"))
         )
         return {
             "recorded_path": recorded,
@@ -9339,6 +9463,7 @@ class Library:
             "found": path is not None,
             "view": {"timestamp_columns": fields["timestamps"]},
             "source_info": fields.get("source_info", {}),
+            "unavailable_destination": offline,
         }
 
     def _recorded_case(self, identifier: str, index: int, recorded_path: str | None):
@@ -9400,6 +9525,10 @@ class Library:
                 if existing is not None:
                     self._open.pop(key).close()
                     self._search_cache.invalidate_case(identifier)
+                if destination := entry.get("unavailable_destination"):
+                    raise ServiceError(
+                        f"Reconnect import destination '{destination}' to read this analysis."
+                    )
                 raise ServiceError(
                     "The analysis file is missing from the case "
                     f"(recorded path: {entry['recorded_path']})."

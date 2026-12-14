@@ -55,7 +55,40 @@ Open <http://localhost:8080>. The health check is `/health`; the API documents i
 
 ## Storage for imports
 
-The import dialogs compare free space on the case filesystem with a planning estimate.
+**Import a file** and **Parse a folder** show a **Destination** selector next to the
+source picker. Choose a destination before uploading a file or folder from the
+browser. Uploaded evidence, extraction results, and analysis databases for that
+import are written to the selected destination. The import belongs to the case
+you have open.
+
+To offer another partition or an external disk, mount it on the machine that runs
+Docker, create a dedicated writable directory for Kogarasu, and add this option
+to the Host container's configuration.
+
+~~~bash
+--mount "type=bind,source=/mnt/invest/kogarasu-imports,target=/data/import-destinations/Invest"
+~~~
+
+In PowerShell with Docker Desktop, the equivalent option for a second partition is
+`--mount "type=bind,source=D:\Kogarasu\Imports,target=/data/import-destinations/Invest"`.
+Keep the existing case and plug-in volumes when recreating the Host container.
+The directory must be writable by the Host service (UID 10001 in the container).
+Mount additional disks under different names. For a native Host process, set
+`FIREBLADE_IMPORT_STORAGE` to a directory containing the named destinations.
+Reconnect a drive under the same name to reopen or resume its imports. Include
+the mounted destinations when backing up the case library.
+
+Each import can use a different destination in the same case. If a destination
+is disconnected, its imports become available again when the original drive is
+mounted under the same destination name. Expose a replacement or a new drive
+under its own name. Before swapping a bind-mounted drive, close its analyses and
+stop the Host container. Mount the drive on the Docker host and recreate the
+container with the corresponding mount option and the same case volume.
+
+**Server path** points to the source files as seen by Kogarasu. A source disk
+mounted read-only can be used with a separate writable destination.
+
+The file and folder import dialogs compare free space on the selected filesystem with a planning estimate.
 The recommended working space is three times the source size plus 256 MiB and an
 additional 1 MiB per known input or extraction candidate. The browser folder estimate
 also includes the copy staged for upload. When the copy is in the case filesystem,

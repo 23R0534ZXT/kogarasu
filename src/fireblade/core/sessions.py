@@ -168,13 +168,21 @@ def read_session_payload(path, *, max_bytes=None):
     return json.loads(raw)
 
 
-def read_session(path, with_closed=False):
+def read_session(path, with_closed=False, *, retain_unavailable=None):
     path = Path(path)
     payload = read_session_payload(path)
-    return snapshots_from_payload(path, payload, with_closed=with_closed, copy_values=False)
+    return snapshots_from_payload(
+        path,
+        payload,
+        with_closed=with_closed,
+        copy_values=False,
+        retain_unavailable=retain_unavailable,
+    )
 
 
-def snapshots_from_payload(path, payload, *, with_closed=False, copy_values=True):
+def snapshots_from_payload(
+    path, payload, *, with_closed=False, copy_values=True, retain_unavailable=None
+):
     """Validate a decoded session from a committed, byte-bounded receipt.
 
     Publication may already hold the data that just produced a session file.
@@ -193,13 +201,17 @@ def snapshots_from_payload(path, payload, *, with_closed=False, copy_values=True
     documents = payload.get("documents")
     if not isinstance(documents, list):
         raise ValueError("Liste des analyses invalide")
-    snapshots, seen = _snapshots(path, documents, set(), copy_values=copy_values)
+    snapshots, seen = _snapshots(
+        path, documents, set(), copy_values=copy_values, retain_unavailable=retain_unavailable
+    )
     closed = []
     if with_closed or not snapshots:
         entries = payload.get("closed") or []
         if not isinstance(entries, list):
             raise ValueError("Liste des analyses fermées invalide")
-        closed, _ = _snapshots(path, entries, seen, copy_values=copy_values)
+        closed, _ = _snapshots(
+            path, entries, seen, copy_values=copy_values, retain_unavailable=retain_unavailable
+        )
     if not snapshots and not closed:
         raise ValueError("Une session doit contenir au moins une analyse")
     active = payload.get("active", 0)
@@ -210,14 +222,16 @@ def snapshots_from_payload(path, payload, *, with_closed=False, copy_values=True
     return (snapshots, active, closed) if with_closed else (snapshots, active)
 
 
-def _snapshots(path, documents, seen, *, copy_values=True):
+def _snapshots(path, documents, seen, *, copy_values=True, retain_unavailable=None):
     """Session entries to snapshots, refusing a missing or repeated analysis."""
     snapshots = []
     parents = {}
     for doc in documents:
-        target = Path(doc["path"])
-        target = resolve_analysis_path(path.parent / target, parents)
-        if not target.is_file() or target in seen:
+        target = path.parent / Path(doc["path"])
+        unavailable = retain_unavailable is not None and retain_unavailable(target)
+        if not unavailable:
+            target = resolve_analysis_path(target, parents)
+        if (not unavailable and not target.is_file()) or target in seen:
             raise ValueError(f"Analyse absente ou dupliquée : {target}")
         seen.add(target)
         view = View.from_dict(doc["view"], copy_values=copy_values)

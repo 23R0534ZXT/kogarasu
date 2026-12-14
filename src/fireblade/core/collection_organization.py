@@ -79,7 +79,12 @@ MAX_COLUMNS = 3000
 MAX_SPLIT_GRIDS = 400
 MAX_INLINE_REFERENCE_BYTES = 8 * 1024**2
 MERGE_BATCH_ROWS = 65_536
-MERGE_BATCH_BYTES = 16 * 1024**2
+
+
+def _merge_batch_bytes(memory_mb):
+    """Reduce repeated scans when memory allows a wider range of rows."""
+    budget = memory_mb * 1024**2
+    return min(64 * 1024**2, max(16 * 1024**2, budget // 16), budget // 4)
 
 
 def _union_width(sources):
@@ -257,7 +262,7 @@ def _source_ranges(source):
     if count == 0:
         return [(1, 0)]
     size = max(1, source.path.stat().st_size, int(source.info.get("size") or 0))
-    batch_bytes = min(MERGE_BATCH_BYTES, source.settings.memory_mb * 1024**2 // 4)
+    batch_bytes = _merge_batch_bytes(source.settings.memory_mb)
     batch = min(MERGE_BATCH_ROWS, max(1, batch_bytes * count // size))
     if count <= batch:
         return [(1, count)]
@@ -476,9 +481,9 @@ class _SmallUnionBatch:
     batches have completed and the exact final cardinality is checked.
     """
 
-    def __init__(self, collection, case, *, mix_dense=False):
+    def __init__(self, collection, case, *, mix_dense=False, mix_limits=(64, 16)):
         self.collection, self.case = collection, case
-        self.mix_dense = mix_dense
+        self.mix_limits = mix_limits if mix_dense else (0, 0)
         self.groups = {}
         self.mix_eligible = True
         self.rows = self.cells = self.bytes = 0
@@ -497,11 +502,12 @@ class _SmallUnionBatch:
 
         sparse = values is None
         schema = (sparse, None if sparse else tuple(values), len(rows[0]))
-        # Prefetch alternates a detail and a timeline table for every file.
-        # Keep each small projection in its native vectors until the single
-        # ordered INSERT. Wider/larger inputs retain the single-shape path.
-        can_mix = self.mix_dense and not sparse and len(values) <= 64 and len(rows) <= 16
-        cells = len(rows) * (len(rows[0]) + 3)
+        # Alternate schemas can share one ordered write. Bound the full projected
+        # table as well as the Python input so the sort stays small.
+        max_fields, max_rows = self.mix_limits
+        can_mix = not sparse and len(values) <= max_fields and len(rows) <= max_rows
+        width = len(values) + 1 if can_mix else len(rows[0])
+        cells = len(rows) * (width + 3)
         size = sum(self._value_bytes(value) for row in rows for value in row)
         size += len(rows) * sum(self._value_bytes(value) for value in origin)
         if self.rows and (
@@ -675,7 +681,12 @@ def _materialize_dense_grid(collection, title, sources, folder, mode, *, use_fam
     enable_preview(collection, case, mode, headers, expected)
     completed = False
     state = getattr(collection, "progress_state", None)
-    small = _SmallUnionBatch(collection, case, mix_dense=mode == "artifacts")
+    small = _SmallUnionBatch(
+        collection,
+        case,
+        mix_dense=mode in ("artifacts", "combined"),
+        mix_limits=(128, 512) if mode == "combined" else (64, 16),
+    )
     reader = FamilyReader(collection, case, dense_width=len(headers))
     base_clocks = True
 

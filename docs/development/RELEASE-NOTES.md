@@ -1,3 +1,22 @@
+# Kogarasu 0.16.7 — Import destinations and faster collections
+
+**Destination** is available next to the source picker in **Import a file**
+and **Parse a folder**. Host checks free space on the selected volume and
+writes the uploaded evidence, extracted files and analysis databases there.
+Imports on different drives can belong to the same case.
+
+Host marks a disconnected destination as unavailable. You can import to
+another destination and work with the analyses on connected drives. Reconnect
+the original drive under the same name to reopen its analyses or resume an
+import from its recorded checkpoint. [Configure import destinations](https://github.com/23R0534ZXT/kogarasu/blob/v0.16.7/deploy/host/README.md#storage-for-imports)
+
+Text detection reuses parsed samples. The indexing pipeline checkpoints small
+analyses at commit, batches writes for combined grids and streams larger
+bounded ranges when the memory budget allows. On paired synthetic tests with
+four parsing workers, importing and combining 1,200 CSVs took 21.4 seconds
+instead of 30.4. The 672,000-row collection took 17.6 seconds instead of
+21.1. The checks matched rows, column values and source fingerprints.
+
 # Kogarasu 0.16.6 — Faster collection imports and wide grids
 
 ## Container revision 0.16.6-r5

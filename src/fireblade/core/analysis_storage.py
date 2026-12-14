@@ -55,7 +55,11 @@ def new_small_database(target: Path, threads: int):
         staged = Path(directory) / "new.timeline"
         # This filename is newly allocated inside a private directory. No received
         # database, catalog or SQL is ever opened with external access enabled.
-        config = dict(CONFIG, default_block_size=16384, threads=threads)
+        # Checkpoint the small import at commit. Closing an already checkpointed
+        # file avoids a separate WAL write followed by a checkpoint on close.
+        config = dict(
+            CONFIG, default_block_size=16384, threads=threads, checkpoint_threshold="0 bytes"
+        )
         with closing(duckdb.connect(str(staged), config=config)) as connection:
             yield staged, connection
         if os.path.lexists(str(staged) + ".wal"):

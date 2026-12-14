@@ -700,10 +700,12 @@ td.noted .notemark{position:absolute;top:2px;right:2px;width:0;height:0;
 .preview-facts{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:11px;color:var(--text)}
 .preview-files{font-size:11px;color:var(--text);max-height:120px;overflow:auto}
 #import-space,#preview-note{max-width:none}
+#import-destination{max-width:min(100%,26rem)}
 @media (max-width:700px){
-  #import-modal .import-source-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
-  #import-modal .import-source-row label{min-width:0}
-  #preview-choose{grid-column:2/-1;justify-self:start}
+  #import-modal .import-source-row{display:grid;grid-template-columns:auto minmax(0,1fr)}
+  #import-modal .import-path-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+  #import-modal .import-source-row label,#import-modal .import-path-row label{min-width:0}
+  #preview-choose,#import-destination{justify-self:start}
   #import-modal #preview-server{min-width:0;width:100%}
 }
 #preview-server{height:22px;border:1px solid var(--border);background:var(--base);font-family:inherit;font-size:12px;padding:0 5px;outline:none}

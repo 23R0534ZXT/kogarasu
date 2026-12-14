@@ -12,6 +12,8 @@ port=${OFFLINE_TEST_PORT:-18765}
 base="http://127.0.0.1:$port"
 work=$(mktemp -d)
 evidence=$(mktemp -d)
+destination="$work/import-destination"
+mkdir -m 0777 "$destination"
 chmod 0755 "$evidence"
 gzip -dc "$root/tests/fixtures/browser-artifacts/UsrClass.dat.gz" > "$evidence/UsrClass.dat"
 chmod 0644 "$evidence/UsrClass.dat"
@@ -47,7 +49,7 @@ fi
 if DOCKER_HOST=tcp://example.invalid:2375 DOCKER_CONTEXT= bash install.sh --name "$name" --port "$port"; then
     echo "Remote Docker context was accepted" >&2; exit 1
 fi
-bash install.sh --name "$name" --port "$port" --evidence "$evidence"
+bash install.sh --name "$name" --port "$port" --evidence "$evidence" --destination Qualification "$destination"
 
 # The actual production configuration has exactly one internal bridge and no default route.
 [[ $(docker network inspect -f '{{.Internal}}' "$name-network") == true ]]
@@ -114,6 +116,15 @@ http "$base/api/cases/$case_id/analyses/$index/export" > "$work/export.csv"
 python3 -c 'import csv,sys; assert len(list(csv.reader(open(sys.argv[1], encoding="utf-8-sig"))))==81' "$work/export.csv"
 http "$base/api/cases/$case_id/tracking/rewrite" | python3 -c 'import json,sys; assert json.load(sys.stdin)=={"enabled": False}'
 
+# The released installer mounts a writable destination and the selected case keeps its grid.
+extra_case=$(http -H 'Content-Type: application/json' -d '{"name":"Offline import destination"}' "$base/api/cases" | json_value '["id"]')
+http "$base/api/cases/$extra_case/import-destinations" | python3 -c 'import json,sys; assert any(row["id"]=="Qualification" and row["available"] for row in json.load(sys.stdin))'
+http -F 'file=@demo.csv' "$base/api/cases/$extra_case/upload?destination=Qualification" > "$work/extra-import.json"
+extra_rows="$base/api/cases/$extra_case/analyses/0/rows"
+[[ $(http "$extra_rows" | json_value '["total"]') == 80 ]]
+[[ -n $(find "$destination/$extra_case/collections" -name collection.json -print -quit) ]]
+[[ -n $(find "$destination/$extra_case/evidence" -name demo.csv -print -quit) ]]
+
 # Real forensic parsing, with the repository's licensed reference hive already on disk.
 hive_case=$(http -H 'Content-Type: application/json' -d '{"name":"Offline reference hive"}' "$base/api/cases" | json_value '["id"]')
 http -H 'Content-Type: application/json' -d '{"source":"/evidence/UsrClass.dat","organization":"artifacts"}' "$base/api/cases/$hive_case/import" > "$work/hive-import.json"
@@ -136,8 +147,9 @@ docker rename "$name" "$name-previous"
 # VFS-based test machines can require multiple GiB of extra storage per stopped
 # container. Keeping the image and tar backups is sufficient for their rollback.
 if [[ ${OFFLINE_TEST_LOW_DISK:-0} == 1 ]]; then docker rm "$name-previous" >/dev/null; fi
-bash install.sh --name "$name" --port "$port" --evidence "$evidence"
+bash install.sh --name "$name" --port "$port" --evidence "$evidence" --destination Qualification "$destination"
 docker exec --user 10001 "$name" python -c 'from pathlib import Path; assert Path("/data/plugins/offline-qualification.marker").read_text()=="persistent"'
 [[ $(http "$rows" | json_value '["total"]') == 80 ]]
+[[ $(http "$extra_rows" | json_value '["total"]') == 80 ]]
 http "$base/api/cases/$hive_case" | python3 -c 'import json,sys; assert json.load(sys.stdin)["analyses"]'
 echo "Offline package qualification passed: SHA-256, install, isolated network, readers, investigation, export and persistence."

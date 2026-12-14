@@ -6,13 +6,24 @@ die() { echo "Kogarasu offline: $*" >&2; exit 1; }
 name=kogarasu-offline
 port=8080
 evidence=
+destinations=()
+declare -A destination_names=()
 while (($#)); do
     case "$1" in
         --name) (($# >= 2)) || die "--name needs a value"; name=$2; shift 2 ;;
         --port) (($# >= 2)) || die "--port needs a value"; port=$2; shift 2 ;;
         --evidence) (($# >= 2)) || die "--evidence needs a directory"; evidence=$2; shift 2 ;;
+        --destination)
+            (($# >= 3)) || die "--destination needs a name and a directory"
+            [[ $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$ ]] || die "Invalid destination name"
+            [[ ! ${destination_names[$2]+configured} ]] || die "Duplicate destination name: $2"
+            destination_names[$2]=1
+            destination=$(realpath -e -- "$3") || die "The destination directory does not exist."
+            [[ -d $destination && $destination != *,* ]] || die "Invalid destination directory"
+            destinations+=(--mount "type=bind,source=$destination,target=/data/import-destinations/$2")
+            shift 3 ;;
         --help|-h)
-            echo "Usage: bash install.sh [--name kogarasu-offline] [--port 8080] [--evidence DIRECTORY]"
+            echo "Usage: bash install.sh [--name kogarasu-offline] [--port 8080] [--evidence DIRECTORY] [--destination NAME DIRECTORY]..."
             echo "For updates, see README.md; existing containers are never removed."
             exit 0 ;;
         *) die "Unknown option: $1" ;;
@@ -94,7 +105,7 @@ docker run --detach --pull=never --name "$name" --restart unless-stopped \
     --network "$network" --dns 127.0.0.1 \
     --mount "type=volume,source=$name-cases,target=/data/cases" \
     --mount "type=volume,source=$name-plugins,target=/data/plugins" \
-    "${mounts[@]}" \
+    "${mounts[@]}" "${destinations[@]}" \
     --env FIREBLADE_OFFLINE=1 --env FIREBLADE_UPDATE_CHECK=off \
     --env DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     --env HTTP_PROXY= --env HTTPS_PROXY= --env ALL_PROXY= \

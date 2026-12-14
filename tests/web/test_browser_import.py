@@ -5,6 +5,7 @@ Skipped without Playwright and a Chromium; never failed for lack of them.
 """
 
 import re
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -224,6 +225,74 @@ def test_a_folder_sent_from_the_browser_is_rebuilt_in_the_case_and_imported(empt
     assert (Path(second) / "logs" / "b.csv").read_bytes() == (
         folder / "logs" / "b.csv"
     ).read_bytes()
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_import_destination_holds_upload_and_analysis(empty_page, server, tmp_path, folder):
+    page = empty_page
+    _, cases, _ = server
+    identifier = page.evaluate("state.openCase.id")
+    destination = cases / ".import-storage" / "Invest-Drive"
+    destination.mkdir(parents=True, exist_ok=True)
+    if folder:
+        source = tmp_path / "Collection"
+        (source / "Logs").mkdir(parents=True)
+        (source / "Logs" / "sample.csv").write_text("Name,Value\nAlice,001\n", encoding="utf-8")
+    else:
+        source = tmp_path / "Collection.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("Collection/Logs/sample.csv", "Name,Value\nAlice,001\n")
+
+    pick_import_source(page, "import-folder" if folder else "import-file")
+    page.select_option("#import-destination", "Invest-Drive")
+    page.wait_for_function(
+        "document.getElementById('import-space').textContent.includes('Available destination:')"
+    )
+    page.set_input_files("#folder-input" if folder else "#preview-input", str(source))
+    page.wait_for_selector("#preview-import:enabled")
+    staged = Path(page.evaluate("previewState.items[0].payload.path"))
+    assert staged.is_relative_to(destination / identifier / "evidence")
+    page.click("#preview-import")
+    page.wait_for_function("document.getElementById('status').innerText.includes('imported')")
+    page.wait_for_selector("#body tr[data-row]")
+    assert rows(page) == 1
+    [grid] = page.evaluate("state.openCase.analyses.map(item => item.path)")
+    assert Path(grid).is_relative_to(destination / identifier / "collections")
+    assert not (cases / identifier / "collections").exists()
+
+    if folder:
+        detached = cases / f"offline-{identifier}"
+        destination.rename(detached)
+        (destination.parent / "Spare-Drive").mkdir(exist_ok=True)
+        try:
+            page.evaluate("openCase(state.openCase.id)")
+            pick_import_source(page, "import-file")
+            page.wait_for_selector(
+                "#import-destination option[value='Invest-Drive']", state="attached"
+            )
+            assert page.locator("#import-destination option[value='Invest-Drive']").is_disabled()
+            page.select_option("#import-destination", "Spare-Drive")
+            page.set_input_files(
+                "#preview-input",
+                {
+                    "name": "new-collection.csv",
+                    "mimeType": "text/csv",
+                    "buffer": b"Name,Value\nBob,002\n",
+                },
+            )
+            page.click("#preview-import")
+            page.wait_for_function(
+                "state.openCase.analyses.length === 2 && state.openCase.analyses[1].found"
+            )
+            assert (
+                page.evaluate("state.openCase.analyses[0].unavailable_destination")
+                == "Invest-Drive"
+            )
+            page.locator("#body").get_by_text("Bob", exact=True).wait_for()
+        finally:
+            detached.rename(destination)
+        page.evaluate("openCase(state.openCase.id)")
+        assert page.evaluate("state.openCase.analyses.every(item => item.found)")
 
 
 def test_large_folder_member_streams_from_browser_and_preserves_bytes(empty_page, tmp_path):

@@ -18,6 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src \
     FIREBLADE_CASES=/data/cases \
+    FIREBLADE_IMPORT_STORAGE=/data/import-destinations \
     LOCALAPPDATA=/data/plugins/.state
 
 WORKDIR /app
@@ -58,7 +59,7 @@ COPY src/fireblade/runtime ./src/fireblade/runtime
 COPY src/fireblade/web ./src/fireblade/web
 
 RUN useradd --create-home --uid 10001 fireblade \
-    && mkdir -p /data/cases \
+    && mkdir -p /data/cases /data/import-destinations \
     && chown -R fireblade:fireblade /data
 # A local checkout can have a restrictive umask. The application stays root-owned,
 # and the runtime user needs to read the Python package and the browser assets.

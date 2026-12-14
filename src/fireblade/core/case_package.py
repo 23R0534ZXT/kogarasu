@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from fireblade.core.analysis_storage import connect_analysis
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, job_cancelled
+from fireblade.core.investigations import IMPORT_DESTINATIONS_RECORD
 from fireblade.core.models import AnalysisSnapshot, View
 from fireblade.core.paths import ensure_export_destination, protected_destination
 from fireblade.core.sessions import MAX_SESSION_BYTES, compact_view, encoded_session_json
@@ -66,15 +67,26 @@ def _upload_evidence(relative):
     return False
 
 
-def _upload_member(path, case_folder):
-    if not path.is_relative_to(case_folder) or ".." in path.parts:
+def _upload_member(path, case_folder, external_folders=()):
+    if ".." in path.parts:
         return None
-    relative = path.relative_to(case_folder)
-    if not _upload_evidence(relative):
-        return None
+    if path.is_relative_to(case_folder):
+        relative = path.relative_to(case_folder)
+        if not _upload_evidence(relative):
+            return None
+        member = "case-extra/" + relative.as_posix()
+    else:
+        for label, folder in external_folders:
+            evidence = folder / "evidence"
+            if path.is_relative_to(evidence):
+                relative = path.relative_to(evidence)
+                member = f"case-extra/evidence/.destinations/{label}/{relative.as_posix()}"
+                break
+        else:
+            return None
     if path.resolve() != path or path.is_symlink():
         raise ValueError("A registered upload must be inside the case evidence directory")
-    return "case-extra/" + relative.as_posix()
+    return member.removesuffix("/.")
 
 
 def _collection_inputs(report):
@@ -88,7 +100,7 @@ def _collection_inputs(report):
         yield from (entry.get("companions") or {}).items()
 
 
-def _pending_external_inputs(collections, case_folder):
+def _pending_external_inputs(collections, case_folder, external_folders=()):
     """Keep the recorded selection available to an offline Host resume."""
     roots = {}
     for collection in collections:
@@ -129,7 +141,7 @@ def _pending_external_inputs(collections, case_folder):
                 if Path(value).parent == path.parent
             )
         for path, digest, root in inputs:
-            if _upload_member(path, case_folder) is not None:
+            if _upload_member(path, case_folder, external_folders) is not None:
                 continue  # Case uploads retain their existing portable locations.
             if (
                 not path.is_absolute()
@@ -427,6 +439,7 @@ def export_package(
     include_unregistered_evidence=False,
     required_sources=None,
     max_bytes=None,
+    external_folders=(),
 ):
     documents = list(documents)
     open_count = len(documents)
@@ -500,7 +513,7 @@ def export_package(
                 # Pack these first so open grids and their pending siblings
                 # share the same source directory after the transfer.
                 for path, expected, member in _pending_external_inputs(
-                    data["collections"], case_folder
+                    data["collections"], case_folder, external_folders
                 ):
                     if member is not None and path.is_dir():
                         source_directories[path] = member
@@ -608,7 +621,8 @@ def export_package(
                         add(
                             archive,
                             source,
-                            _upload_member(source, case_folder) or source_member(number, source),
+                            _upload_member(source, case_folder, external_folders)
+                            or source_member(number, source),
                             document.source_info.get("sha256"),
                         )
                 else:
@@ -625,9 +639,9 @@ def export_package(
                         parent_member = PurePosixPath(
                             mapping.get(source_key, source_member(number, source))
                         ).parent
-                        member = _upload_member(companion, case_folder) or safe_member(
-                            (parent_member / companion.name).as_posix()
-                        )
+                        member = _upload_member(
+                            companion, case_folder, external_folders
+                        ) or safe_member((parent_member / companion.name).as_posix())
                         if resolved not in mapping:
                             add(archive, companion, member, expected)
                         elif (
@@ -656,7 +670,7 @@ def export_package(
                             add(
                                 archive,
                                 working,
-                                _upload_member(working, case_folder)
+                                _upload_member(working, case_folder, external_folders)
                                 or "working/" + f"{number:04}/" + working.name,
                             )
                     missing.append(working_path)
@@ -682,7 +696,7 @@ def export_package(
                         if not isinstance(value, str) or not value:
                             continue
                         path = Path(value)
-                        member = _upload_member(path, case_folder)
+                        member = _upload_member(path, case_folder, external_folders)
                         if member is None:
                             continue
                         if path.is_dir():
@@ -820,6 +834,7 @@ def export_package(
                         "case.json",
                         "case.lock",
                         "case.active.lock",
+                        IMPORT_DESTINATIONS_RECORD,
                     ):
                         continue
                     if resolved in already or any(
@@ -836,6 +851,22 @@ def export_package(
                         continue
                     if str(resolved) not in mapping:
                         add(archive, extra, "case-extra/" + relative.as_posix())
+                if include_unregistered_evidence:
+                    for _label, storage in external_folders:
+                        evidence = storage / "evidence"
+                        if evidence.is_symlink():
+                            raise ValueError(
+                                "Link in the case evidence directory: " + str(evidence)
+                            )
+                        for item in evidence.rglob("*"):
+                            check_cancelled()
+                            if item.is_symlink():
+                                raise ValueError(
+                                    "Link in the case evidence directory: " + str(item)
+                                )
+                            if item.is_file() and str(item) not in mapping:
+                                member = _upload_member(item, case_folder, external_folders)
+                                add(archive, item, member)
             by_member = {item["path"]: item for item in files}
             for source, expected in (required_sources or {}).items():
                 member = mapping.get(str(Path(source).resolve()))

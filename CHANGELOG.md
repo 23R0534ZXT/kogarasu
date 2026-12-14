@@ -7,6 +7,15 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.16.7] — 2026-12-14
+
+- Choose the destination for file and folder imports. Store different imports
+  from the same case on different partitions or drives.
+- Reconnect a registered drive to reopen its analyses or resume an import.
+  Keep working on available destinations while a drive is disconnected.
+- Reduce repeated text parsing, CSV detection and index writes when combining
+  collections.
+
 ## [0.16.6] — 2026-12-10
 
 ### Container revision 0.16.6-r5
@@ -644,7 +653,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.6...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.7...HEAD
+[0.16.7]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.6...v0.16.7
 [0.16.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.3...v0.16.4

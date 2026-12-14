@@ -1368,11 +1368,18 @@
         <label id="preview-source-label">Files</label>
         <button class="btn" id="preview-choose" data-act="preview-choose" data-initial-focus>Choose a file…</button>
         <input type="file" id="preview-input" multiple hidden>
+        <label for="import-destination">Destination</label>
+        <select class="select" id="import-destination" aria-describedby="import-space" disabled>
+          <option value="">Case storage</option>
+        </select>
+      </div>
+      <div class="row import-path-row">
         <label for="preview-server">Server path</label>
         <input id="preview-server" placeholder="/data/cases/…" style="flex:1">
         <button class="btn" data-act="preview-path">Preview the path</button>
       </div>
       <div id="folder-path-hint" class="note" hidden>For long Windows paths, enter the folder’s full path on Host under Server path. The browser picker can omit files in deep folders.</div>
+      <div id="import-space" class="note import-space" role="status" hidden></div>
       <div class="row">
         <label>CSV options</label>
         <select class="select" id="preview-delimiter" aria-label="CSV delimiter"></select>
@@ -1387,7 +1394,6 @@
           <output id="import-thread-count" for="import-threads" aria-live="polite"></output>
         </div>
         <div id="import-capacity-info" class="note" role="status"></div>
-        <div id="import-space" class="note import-space" role="status" hidden></div>
       </div>
       <div id="preview-sheet-row" style="display:none">
         <div id="preview-sheets"></div>

@@ -17,10 +17,13 @@ from fireblade.core.layout import write_json
 from fireblade.core.sessions import read_session
 
 
-def archive_and_release(library, identifier, target, settings=None):
+def archive_and_release(
+    library, identifier, target, settings=None, *, external_folders=(), extra_collections=()
+):
     folder = library.folder(identifier).resolve()
+    local_folders = (folder, *(path for _label, path in external_folders))
     target = Path(target).resolve()
-    if target.is_relative_to(folder):
+    if any(target.is_relative_to(path) for path in local_folders):
         raise ValueError("Choisissez une archive hors du dossier du case.")
     from fireblade.core.paths import same_file
 
@@ -34,6 +37,14 @@ def archive_and_release(library, identifier, target, settings=None):
         data = library.read(identifier)
         if data.get("storage_archive"):
             raise ValueError("Ce case est déjà conservé en archive.")
+        if extra_collections:
+            registered = {Path(entry["path"]).resolve() for entry in data["collections"]}
+            data["collections"].extend(
+                entry
+                for entry in extra_collections
+                if Path(entry["path"]).resolve() not in registered
+            )
+            library.validate(data)
         # Original acquisitions outside a case are left alone. Only the
         # explicitly managed evidence directory is eligible for local source
         # release, and its recorded files must all travel in the verified archive.
@@ -58,13 +69,16 @@ def archive_and_release(library, identifier, target, settings=None):
                 return
             path = Path(value)
             resolved = path.resolve()
-            if not path.is_relative_to(folder) and not resolved.is_relative_to(folder):
+            if not any(
+                path.is_relative_to(local) or resolved.is_relative_to(local)
+                for local in local_folders
+            ):
                 return
             member = (
                 resolved.relative_to(folder).as_posix() if resolved.is_relative_to(folder) else ""
             )
             portable_hash = verified_members.get(member)
-            managed = _upload_member(path, folder) or (
+            managed = _upload_member(path, folder, external_folders) or (
                 portable_hash and path == resolved and not path.is_symlink()
             )
             if not (managed or any(resolved.is_relative_to(root) for root in generated)):
@@ -114,8 +128,13 @@ def archive_and_release(library, identifier, target, settings=None):
             include_unregistered_evidence=True,
             required_sources=required_sources,
             max_bytes=4 * 1024**4,
+            external_folders=external_folders,
         )
-        if any(Path(path).resolve().is_relative_to(folder) for path in result["missing_sources"]):
+        if any(
+            Path(path).resolve().is_relative_to(local)
+            for path in result["missing_sources"]
+            for local in local_folders
+        ):
             raise ValueError(
                 "L’archive ne contient pas toutes les sources locales ; espace conservé."
             )
@@ -145,6 +164,11 @@ def archive_and_release(library, identifier, target, settings=None):
         check_cancelled()
         library.validate(stub)
         write_json(folder / "case.json", stub)
+        for _label, storage in external_folders:
+            removed += sum(
+                p.stat().st_size for p in storage.rglob("*") if p.is_file() and not p.is_symlink()
+            )
+            shutil.rmtree(storage)
         for path in folder.iterdir():
             if path.name in ("case.json", "case.active.lock"):
                 continue

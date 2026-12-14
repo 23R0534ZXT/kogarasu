@@ -180,14 +180,32 @@ def _publish_upload(incoming: Path, target: Path) -> None:
         incoming.replace(target)
 
 
-def _store_upload(folder: Path, file: UploadFile, relative: str = "") -> Path:
+def _store_upload(
+    folder: Path, file: UploadFile, relative: str = "", *, evidence_location=None
+) -> Path:
     def write(stream):
         shutil.copyfileobj(file.file, stream, length=1024 * 1024)
 
-    return _stage_upload(folder, file.filename, relative, getattr(file, "size", None), write)
+    return _stage_upload(
+        folder,
+        file.filename,
+        relative,
+        getattr(file, "size", None),
+        write,
+        evidence_location=evidence_location,
+    )
 
 
-def _stage_upload(folder, filename, relative, expected, write) -> Path:
+def _upload_evidence(folder: Path) -> tuple[Path, Path]:
+    evidence = folder / "evidence"
+    root = evidence.resolve()
+    if evidence.is_symlink() or not root.is_relative_to(folder.resolve()):
+        raise HTTPException(status_code=400, detail="Invalid evidence directory.")
+    evidence.mkdir(parents=True, exist_ok=True)
+    return evidence, root
+
+
+def _stage_upload(folder, filename, relative, expected, write, *, evidence_location=None) -> Path:
     """Publish complete evidence, preserving its original name and relative path.
 
     A retry of the same folder member is idempotent when the bytes match.
@@ -195,11 +213,7 @@ def _stage_upload(folder, filename, relative, expected, write) -> Path:
     standalone transfer gets a distinct upload directory: another acquisition's
     companion cannot silently attach to it.
     """
-    evidence = folder / "evidence"
-    evidence_root = evidence.resolve()
-    if evidence.is_symlink() or not evidence_root.is_relative_to(folder.resolve()):
-        raise HTTPException(status_code=400, detail="Invalid evidence directory.")
-    evidence.mkdir(parents=True, exist_ok=True)
+    evidence, evidence_root = evidence_location or _upload_evidence(folder)
     raw = Path(relative.replace("\\", "/")).parts if relative else ()
     if any(part == ".." for part in raw):
         raise HTTPException(status_code=400, detail="Invalid relative path.")
@@ -522,6 +536,7 @@ def create_app(
         if not source:
             raise HTTPException(status_code=400, detail="A 'source' field is required.")
         try:
+            destination = payload.get("destination", "")
             # A workbook is a table, not an artefact: the desktop asks which sheet
             # and reads it directly, and so does this route.
             if isinstance(source, str) and library._is_workbook(source):
@@ -530,6 +545,7 @@ def create_app(
                     str(source),
                     sheet=(payload or {}).get("sheet") or "",
                     label=(payload or {}).get("label") or "",
+                    destination=destination,
                 )
             return library.import_source(
                 identifier,
@@ -538,6 +554,7 @@ def create_app(
                 organization=(payload or {}).get("organization"),
                 delimiter=(payload or {}).get("delimiter") or None,
                 encoding=(payload or {}).get("encoding") or None,
+                destination=destination,
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -575,6 +592,7 @@ def create_app(
                 encoding=(payload or {}).get("encoding") or None,
                 identifier=identifier,
                 sheet=(payload or {}).get("sheet") or "",
+                destination=payload.get("destination", ""),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -586,6 +604,7 @@ def create_app(
         delimiter: str | None = Form(None),
         encoding: str | None = Form(None),
         sheet: str = Form(""),
+        destination: str = Query(""),
     ):
         """The browser hands the file over, the preview reads it, nothing is imported.
 
@@ -594,7 +613,7 @@ def create_app(
         """
         try:
             with library.case_activity(identifier):
-                folder = library.library.folder(identifier)
+                folder = library.import_storage.folder(identifier, destination, create=True)
                 return library.preview_source(
                     _store_upload(folder, file), delimiter=delimiter, encoding=encoding, sheet=sheet
                 )
@@ -608,10 +627,10 @@ def create_app(
         return parts
 
     @contextmanager
-    def upload_destination(identifier, batch):
+    def upload_destination(identifier, batch, destination):
         try:
             with library.case_activity(identifier):
-                folder = library.library.folder(identifier)
+                folder = library.import_storage.folder(identifier, destination, create=True)
                 evidence = folder / "evidence"
                 if evidence.is_symlink():
                     raise HTTPException(status_code=400, detail="Invalid evidence directory.")
@@ -633,9 +652,9 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    def store_folder_member(identifier, relative, batch, store):
+    def store_folder_member(identifier, relative, batch, destination, store):
         parts = relative_parts(relative)
-        with upload_destination(identifier, batch) as (folder, directory, batch):
+        with upload_destination(identifier, batch, destination) as (folder, directory, batch):
             target = store(folder, str(Path(batch, *parts)))
             return {"path": str(target), "root": str(directory / parts[0]), "batch": batch}
 
@@ -645,15 +664,17 @@ def create_app(
         file: UploadFile = File(...),
         relative: str = Form(...),
         batch: str = Form(""),
+        destination: str = Query(""),
     ):
         return store_folder_member(
             identifier,
             relative,
             batch,
+            destination,
             lambda folder, path: _store_upload(folder, file, relative=path),
         )
 
-    def store_small_members(identifier, form):
+    def store_small_members(identifier, form, destination):
         files = form.getlist("files")
         relatives = form.getlist("relatives")
         batch = form.get("batch")
@@ -674,13 +695,19 @@ def create_app(
         roots = {path.parts[0] for path in paths}
         if len(roots) != 1 or len(set(paths)) != len(paths) or any(len(p.parts) < 2 for p in paths):
             raise HTTPException(status_code=400, detail="Use distinct paths within one folder.")
-        with upload_destination(identifier, batch) as (folder, directory, batch):
+        with upload_destination(identifier, batch, destination) as (folder, directory, batch):
+            evidence_location = _upload_evidence(folder)
             for path, file in zip(paths, files, strict=True):
-                _store_upload(folder, file, relative=str(Path(batch) / path))
+                _store_upload(
+                    folder,
+                    file,
+                    relative=str(Path(batch) / path),
+                    evidence_location=evidence_location,
+                )
             return {"batch": batch, "root": str(directory / paths[0].parts[0]), "count": len(files)}
 
     @app.post("/api/cases/{identifier}/upload-folder-batch")
-    async def upload_folder_batch(identifier: str, request: Request):
+    async def upload_folder_batch(identifier: str, request: Request, destination: str = Query("")):
         """Bound the whole multipart body, including uploads without Content-Length."""
         if (
             request.headers.get("content-type", "").split(";", 1)[0].lower()
@@ -707,13 +734,17 @@ def create_app(
         except (MultiPartException, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         try:
-            return await run_in_threadpool(store_small_members, identifier, form)
+            return await run_in_threadpool(store_small_members, identifier, form, destination)
         finally:
             await form.close()
 
     @app.post("/api/cases/{identifier}/upload-folder-stream")
     def upload_folder_stream(
-        identifier: str, request: Request, batch: str, size: int = Query(ge=0)
+        identifier: str,
+        request: Request,
+        batch: str,
+        size: int = Query(ge=0),
+        destination: str = Query(""),
     ):
         """Stream a large member directly to case staging, without a multipart spool."""
         try:
@@ -744,6 +775,7 @@ def create_app(
                 identifier,
                 relative,
                 batch,
+                destination,
                 lambda folder, path: _stage_upload(folder, None, path, size, write),
             )
         except ClientDisconnect as exc:
@@ -757,15 +789,18 @@ def create_app(
         delimiter: str | None = Form(None),
         encoding: str | None = Form(None),
         sheet: str = Form(""),
+        destination: str = Query(""),
     ):
         """The browser cannot hand over a server path: the file is sent, stored in
         the case's own evidence folder, then read by the same collection."""
         try:
             with library.case_activity(identifier):
-                folder = library.library.folder(identifier)
+                folder = library.import_storage.folder(identifier, destination, create=True)
                 target = _store_upload(folder, file)
                 if library._is_workbook(target):
-                    return library.import_table(identifier, target, sheet=sheet)
+                    return library.import_table(
+                        identifier, target, sheet=sheet, destination=destination
+                    )
                 return library.import_source(
                     identifier,
                     target,
@@ -773,6 +808,7 @@ def create_app(
                     organization=organization,
                     delimiter=delimiter,
                     encoding=encoding,
+                    destination=destination,
                 )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1574,6 +1610,14 @@ def create_app(
     def import_capacity():
         return library.import_capacity()
 
+    @app.get("/api/cases/{identifier}/import-destinations")
+    def import_destinations(identifier: str):
+        try:
+            library.library.read(identifier)
+            return library.import_storage.options(identifier)
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/api/cases/{identifier}/import-space")
     def import_space(identifier: str, payload: dict):
         try:
@@ -1583,6 +1627,7 @@ def create_app(
                 source=payload.get("source"),
                 size=payload.get("size"),
                 files=payload.get("files"),
+                destination=payload.get("destination", ""),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1598,6 +1643,7 @@ def create_app(
         sources: list[str] = Form([]),
         parsing_threads: str | None = Form(None),
         file: UploadFile | None = File(None),
+        destination: str = Form(""),
     ):
         """Start an import in the background; the caller polls it and can stop it.
 
@@ -1612,7 +1658,8 @@ def create_app(
                 if file is not None:
                     if workers is not None:
                         raise ValueError("An import thread override is available for folders only.")
-                    target = _store_upload(library.library.folder(identifier), file)
+                    folder = library.import_storage.folder(identifier, destination, create=True)
+                    target = _store_upload(folder, file)
                 elif sources:
                     target = sources
                 elif source:
@@ -1627,6 +1674,7 @@ def create_app(
                     encoding=encoding,
                     sheet=sheet,
                     parsing_threads=workers,
+                    destination=destination,
                 )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

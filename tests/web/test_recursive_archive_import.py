@@ -113,6 +113,7 @@ def test_folder_nested_archives_ask_only_for_distinct_passwords(empty_page, tmp_
     answer(page, "01-first.zip", "demo-one")
     answer(page, "03-other.zip", "demo-two")
     finish_without_another_password(page)
+    page.locator("#tree-expand").click()
     page.wait_for_function("document.querySelectorAll('#tree .node.child').length === 4")
 
 
@@ -279,4 +280,5 @@ def test_same_nested_encrypted_tree_imports_from_file_or_folder(empty_page, tmp_
     answer(page, "01-wrapper.blob", "first-password")
     answer(page, "renamed.payload", "second-password")
     finish_without_another_password(page)
+    page.locator("#tree-expand").click()
     page.wait_for_function("document.querySelectorAll('#tree .node.child').length === 3")

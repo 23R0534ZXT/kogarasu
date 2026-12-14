@@ -1147,7 +1147,8 @@ async function runTask(kind, params, title, caseId = state.openCase?.id, context
 
 /* ---------- import preview ---------- */
 
-const previewState = { items: [], capacity: null, folder: false, reading: null };
+const previewState = { items: [], capacity: null, folder: false, reading: null,
+  destinationLocked: false, destinationRequest: null, spaceFields: null };
 
 function currentPreview(caseId, items) {
   return state.openCase?.id === caseId && previewState.items === items &&
@@ -1262,12 +1263,49 @@ function openImportSourceChooser() {
   chooser.classList.add("show");
 }
 
+function importDestinationQuery(endpoint, destination) {
+  if (!destination) return endpoint;
+  return endpoint + (endpoint.includes("?") ? "&" : "?") + "destination=" + encodeURIComponent(destination);
+}
+
+function importDestinationFields(fields, destination = $("import-destination").value) {
+  return destination ? {...fields, destination} : fields;
+}
+
+async function loadImportDestinations(caseId) {
+  const select = $("import-destination");
+  const request = previewState.destinationRequest = {};
+  const current = () => previewState.destinationRequest === request && state.openCase?.id === caseId
+    && $("import-modal").classList.contains("show");
+  try {
+    const destinations = await api(`/api/cases/${caseId}/import-destinations`);
+    if (!current()) return;
+    const value = select.value;
+    select.replaceChildren(...destinations.map(({id, name, path, available}) => {
+      const option = new Option(available ? name : `${name} (unavailable)`, id);
+      option.disabled = !available;
+      option.title = path;
+      return option;
+    }));
+    select.value = destinations.some(item => item.id === value && item.available) ? value : "";
+    select.title = select.selectedOptions[0]?.title || "";
+    renderPreview();
+  } catch (error) {
+    if (current()) say(`Import destinations unavailable. ${error.message}`, true);
+  }
+}
+
 function openImportDialog(folder = false) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   previewState.items = [];
   cancelPreviewReading();
   previewState.capacity = null;
   previewState.folder = folder;
+  previewState.destinationLocked = false;
+  previewState.spaceFields = null;
+  const destination = $("import-destination");
+  destination.replaceChildren(new Option("Case storage", ""));
+  destination.title = "";
   $("import-title").textContent = folder ? "Parse a folder" : "Import a file";
   $("preview-source-label").textContent = folder ? "Folder" : "Files";
   $("preview-choose").textContent = folder ? "Choose a folder…" : "Choose a file…";
@@ -1287,7 +1325,8 @@ function openImportDialog(folder = false) {
   $("import-modal").classList.add("show");
   importSpaceRequests.import = null;
   $("import-space").hidden = true;
-  if (folder) refreshImportSpace("import", { kind: "folder" });
+  loadImportDestinations(state.openCase.id);
+  refreshImportSpace("import", { kind: folder ? "folder" : "file" });
 }
 
 const importSpaceRequests = { import: null, disk: null };
@@ -1307,12 +1346,13 @@ function showImportSpace(id, space, checking = false, prompt = "") {
   panel.hidden = false;
   const warning = space?.status === "tight" || space?.status === "insufficient";
   panel.classList.toggle("space-warning", warning);
+  const location = id === "import" && $("import-destination").value ? "destination" : "case storage";
   if (checking) {
-    panel.textContent = "Checking available case storage…";
+    panel.textContent = `Checking available ${location}…`;
     return;
   }
   const available = Number.isFinite(space?.free) ? storageSize(space.free) : "unavailable";
-  const details = [`Available case storage: ${available}`];
+  const details = [`Available ${location}: ${available}`];
   if (Number.isFinite(space?.recommended)) {
     details.push(`Recommended free space: ${storageSize(space.recommended)}`);
   }
@@ -1333,6 +1373,10 @@ function showImportSpace(id, space, checking = false, prompt = "") {
 async function refreshImportSpace(id, fields, debounce = 0) {
   const caseId = state.openCase?.id;
   if (!caseId) return;
+  if (id === "import") {
+    previewState.spaceFields = fields;
+    fields = importDestinationFields(fields);
+  }
   const request = {};
   const modal = $(`${id}-modal`);
   importSpaceRequests[id] = request;
@@ -1369,6 +1413,7 @@ function diskSourceEdited() {
 
 function showFolderPreviewSpace(payload) {
   if (payload?.kind !== "folder") return;
+  previewState.spaceFields = { kind: "folder", source: payload.path };
   importSpaceRequests.import = null;
   if (payload.space) showImportSpace("import", payload.space, false,
     `Estimate for ${payload.name}; additional selected sources may require more space`);
@@ -1513,6 +1558,7 @@ async function importFolder(files, retry = null) {
   const slot = retry ? items.findIndex(item => item.folderTransfer === retry) : 0;
   if (slot < 0) return;
   const transfer = retry || { files, root: "", batch: newUploadBatch(), sent: new Set() };
+  const destination = $("import-destination").value;
   const pending = files.filter(file => !transfer.sent.has(file));
   const reading = previewReading(items);
   const controller = reading.controller = new AbortController();
@@ -1536,6 +1582,7 @@ async function importFolder(files, retry = null) {
   await refreshImportSpace("import", { kind: "folder", size, files: files.length });
   if (!current()) return;
   if (!files.length) { finishPreviewReading(reading, identifier, items); return; }
+  previewState.destinationLocked = true;
   // The first request establishes the destination batch. Don't serialize the
   // potentially largest file before parallel uploads can begin. Send a small
   // member first, then schedule the longest transfers before the remaining ones.
@@ -1562,7 +1609,7 @@ async function importFolder(files, retry = null) {
     const endpoint = multiple ? `/api/cases/${identifier}/upload-folder-batch` : stream
       ? `/api/cases/${identifier}/upload-folder-stream?batch=${transfer.batch}&size=${file.size}`
       : `/api/cases/${identifier}/upload-folder`;
-    const response = await fetch(url(endpoint), {
+    const response = await fetch(url(importDestinationQuery(endpoint, destination)), {
       method: "POST", signal: controller.signal,
       body: multiple ? folderBatchBody(group, transfer.batch) : stream ? file : memberUploadBody(file, transfer.batch),
       headers: stream ? {
@@ -1619,7 +1666,8 @@ async function importFolder(files, retry = null) {
   }
   note.textContent = `${files.length} file(s) sent — reading the folder…`;
   try {
-    const payload = await apiAbortable(`/api/cases/${identifier}/preview`, controller.signal, { source: transfer.root, ...csvOptions() });
+    const payload = await apiAbortable(`/api/cases/${identifier}/preview`, controller.signal,
+      importDestinationFields({ source: transfer.root, ...csvOptions() }, destination));
     if (!current()) return;
     items.splice(slot, 1, { name: payload.name || transfer.root, payload });
     showFolderPreviewSpace(payload);
@@ -1659,6 +1707,7 @@ async function previewFiles(files) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   $("import-modal").classList.add("show");
   const identifier = state.openCase.id;
+  const destination = $("import-destination").value;
   const items = previewState.items;
   const reading = previewReading(items);
   if (!reading) return;
@@ -1683,6 +1732,10 @@ async function previewFiles(files) {
   }
   const staged = [];
   const failedBatches = new Set();
+  previewState.destinationLocked = true;
+  renderPreview();
+  const size = files.reduce((total, file) => total + file.size, 0);
+  await refreshImportSpace("import", { kind: "file", size, files: files.length });
   for (const [index, file] of files.entries()) {
     if (!currentPreview(identifier, items)) return;
     const key = (file.webkitRelativePath || file.name).toLowerCase();
@@ -1714,7 +1767,7 @@ async function previewFiles(files) {
         $("preview-note").textContent = percent === 100
           ? `Upload complete · checking ${file.name}…`
           : `${label} · ${percent}% (${storageSize(event.loaded)} / ${storageSize(event.total)})`;
-      }, endpoint, stream ? relative : "");
+      }, importDestinationQuery(endpoint, destination), stream ? relative : "");
       if (!currentPreview(identifier, items)) return;
       if (!payload.path || (batch && payload.batch !== batch))
         throw new Error("The server did not return the selected upload.");
@@ -1737,7 +1790,8 @@ async function previewFiles(files) {
     }
     $("preview-note").textContent = `Reading the preview for ${item.name}…`;
     try {
-      const payload = await apiPost(`/api/cases/${identifier}/preview`, {source: path, ...options});
+      const payload = await apiPost(`/api/cases/${identifier}/preview`,
+        importDestinationFields({ source: path, ...options }, destination));
       if (!currentPreview(identifier, items)) return;
       if (!payload.path) throw new Error("The server did not return a readable file preview.");
       Object.assign(item, {payload, sheet: payload.sheet || ""});
@@ -1764,13 +1818,15 @@ async function previewServerPath() {
   const controller = reading.controller = new AbortController();
   $("preview-note").textContent = "Reading the preview…";
   try {
-    const payload = await apiAbortable(`/api/cases/${identifier}/preview`, controller.signal, { source, ...csvOptions() });
+    const payload = await apiAbortable(`/api/cases/${identifier}/preview`, controller.signal,
+      importDestinationFields({ source, ...csvOptions() }));
     if (!currentPreview(identifier, items)) return;
     const replacement = { name: payload.name, payload, sheet: payload.sheet || "" };
     const failed = payload.kind === "folder" ? items.findIndex(item => item.useServerPath) : -1;
     if (failed >= 0) items.splice(failed, 1, replacement);
     else items.push(replacement);
-    showFolderPreviewSpace(payload);
+    if (payload.kind === "folder") showFolderPreviewSpace(payload);
+    else refreshImportSpace("import", { kind: "file", source: payload.path });
     $("preview-note").textContent = payload.importable === false
       ? "This source cannot be imported with the chosen options. Choose another sheet or source."
       : "Preview ready. Nothing has been read into the case yet.";
@@ -1792,6 +1848,8 @@ function renderPreview() {
   const box = $("preview-body");
   renderFolderCapacity();
   const busy = Boolean(previewState.reading);
+  const destination = $("import-destination");
+  destination.disabled = busy || previewState.destinationLocked || destination.options.length < 2;
   for (const id of ["preview-choose", "preview-delimiter", "preview-encoding", "preview-server"])
     $(id).disabled = busy;
   document.querySelector('[data-act="preview-path"]').disabled = busy;
@@ -1876,7 +1934,8 @@ async function refreshPreviews(changedItems) {
       if (!source) continue;
       try {
         const sheet = item.sheet || item.payload.sheet;
-        const payload = await apiPost(`/api/cases/${identifier}/preview`, { source, ...options, sheet });
+        const payload = await apiPost(`/api/cases/${identifier}/preview`,
+          importDestinationFields({ source, ...options, sheet }));
         if (!currentPreview(identifier, items)) return;
         if (sheet && payload.sheet !== sheet) throw new Error("The preview did not read the chosen sheet.");
         item.payload = payload;
@@ -1899,9 +1958,10 @@ async function refreshPreviews(changedItems) {
 
 /* An import runs on the server, in the background: the window stays usable, the
    progress is visible, and the run can be stopped without losing what was read. */
-async function startImportJob(caseId, source, layout, options, sheet, parsingThreads) {
+async function startImportJob(caseId, source, layout, options, sheet, parsingThreads, destination) {
   const body = new FormData();
   body.append("organization", layout);
+  if (destination) body.append("destination", destination);
   if (Array.isArray(source)) source.forEach((item) => body.append("sources", item));
   else body.append("source", source);
   if (options.delimiter) body.append("delimiter", options.delimiter);
@@ -2023,6 +2083,7 @@ async function confirmImport() {
   const revision = caseOpenRevision;
   const parsingThreads = previewState.capacity?.available ? $("import-threads").valueAsNumber : null;
   const layout = $("import-layout").value || "artifacts";
+  const destination = $("import-destination").value;
   const options = csvOptions();
   let imported = 0;
   let kept = 0;
@@ -2091,7 +2152,7 @@ async function confirmImport() {
     try {
       const job = await startImportJob(caseId, source, layout, options,
         grouped ? "" : item.sheet || item.payload.sheet || "",
-        batch.some(entry => entry.payload.kind === "folder") ? parsingThreads : null);
+        batch.some(entry => entry.payload.kind === "folder") ? parsingThreads : null, destination);
       const outcome = await followImportJob(job, operation);
       if (outcome.result?.collection) collectionKeys.push(importDirectory.key(outcome.result.collection));
       // A folder is one source holding several files: say how many were read, not "1".
@@ -2587,10 +2648,11 @@ function updateCaseSummary(detail) {
 }
 
 function initialCaseAnalysis(detail) {
-  const first = detail.analyses[0];
+  const available = detail.analyses.filter(item => !item.unavailable_destination);
+  const first = available[0];
   // Supporting-file unions may precede the artifact grids in the saved session.
   return mergedSupportingGrid(first)
-    ? detail.analyses.find(item => !["Supporting files", "Files inventory"].includes(item.family)) || first
+    ? available.find(item => !["Supporting files", "Files inventory"].includes(item.family)) || first
     : first;
 }
 
@@ -2713,9 +2775,11 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       // A layout rebuild can assign different grid indices to the same case.
       resetScenario();
     }
-    const analysis = detail.analyses.find(item => item.index === analysisIndex || item.recorded_path === analysisIndex)
+    const analysis = detail.analyses.find(item => !item.unavailable_destination
+      && (item.index === analysisIndex || item.recorded_path === analysisIndex))
       || (changedCase && lastInvestigationAnalysis(detail))
-      || detail.analyses.find(item => item.active && item.session_view) || initialCaseAnalysis(detail);
+      || detail.analyses.find(item => item.active && item.session_view && !item.unavailable_destination)
+      || initialCaseAnalysis(detail);
     state.analysis = analysis?.index ?? 0;
     resetAnalysisQuery();
     if (analysis?.session_view) applyViewFields(analysis.session_view);
@@ -2731,9 +2795,10 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       detail.closed = closed;
       renderTree();
     }).catch(() => {});
-    if (!detail.analyses.length) {
+    if (!analysis) {
       renderEmptyCaseGrid();
-      say("Case opened");
+      const offline = [...new Set(detail.analyses.map(item => item.unavailable_destination).filter(Boolean))];
+      say(offline.length ? `Reconnect import storage: ${offline.join(", ")}` : "Case opened", offline.length > 0);
       return true;
     }
     const loaded = await loadRows(true);
@@ -9179,7 +9244,9 @@ function treeLeaf(item, depth, label = item.tree_label || item.label, controls =
   // copying every path into an invisible DOM tooltip for a collection grid.
   const sources = item.tree_sources || [];
   const title = [item.label, ...sources.slice(0, 6), sources.length > 6 ? `… ${sources.length - 6} more sources` : "",
-    item.source || item.path].filter(Boolean).join("\n");
+    item.source || item.path,
+    item.unavailable_destination ? `Reconnect import destination: ${item.unavailable_destination}` : ""]
+    .filter(Boolean).join("\n");
   return `<div class="node child ${item.index === state.analysis ? "sel" : ""}" data-analysis="${item.index}"
        style="padding-left:${20 + depth * 12}px" title="${escapeHtml(title)}">
       <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${controls ? familyLayoutButton(item) : ""}</div>`
@@ -11513,6 +11580,11 @@ function wire() {
     if (event.key === "Enter") refreshDiskSpace();
   });
   $("disk-kind").addEventListener("change", () => { updateDiskKeyField(); refreshDiskSpace(); });
+  $("import-destination").addEventListener("change", () => {
+    const select = $("import-destination");
+    select.title = select.selectedOptions[0]?.title || "";
+    refreshImportSpace("import", previewState.spaceFields || { kind: previewState.folder ? "folder" : "file" });
+  });
   $("import-progress-stop").addEventListener("click", stopImportJob);
   $("import-preview-panel").addEventListener("toggle", () => paintProgressPreview(displayedOperation));
   $("background-jobs").addEventListener("click", () => {
