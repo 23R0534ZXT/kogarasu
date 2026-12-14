@@ -3,13 +3,67 @@
 from pathlib import Path
 
 from fireblade.core.collection_annotations import source_ranges
+from fireblade.core.encodings import filesystem_display
+from fireblade.web.import_tree import _member_parts, _path
+
+
+def tree_folders(report):
+    """Recorded source folders for grids and evidence, independent of extraction paths."""
+    base = _path(str(report.get("source") or "."))
+
+    def relative(path):
+        path = _path(path)
+        if type(path) is type(base) and path.is_relative_to(base):
+            return path.relative_to(base).parts
+        return path.parts
+
+    all_folders = set()
+    file_parts, outputs = {}, {}
+    disk = {
+        item.get("extracted"): (item.get("partition"), item.get("relative"))
+        for item in (report.get("disk") or {}).get("artifacts", [])
+    }
+    for path in report.get("directories", []):
+        if isinstance(path, str) and path:
+            all_folders.add(relative(path))
+    for entry in report.get("files", []):
+        path = entry.get("path")
+        if not isinstance(path, str) or not path or entry.get("generated"):
+            continue
+        if path in disk:
+            partition, name = disk[path]
+            parts = (partition or "Volume", *_member_parts(name or ""))
+        elif entry.get("container") and entry.get("label"):
+            parent = file_parts.get(entry["container"])
+            label = str(entry["label"])
+            if parent:
+                member = entry.get("archive_member") or label.rsplit("!/", 1)[-1]
+                parts = (*parent, *_member_parts(member))
+            else:
+                parts = _member_parts(label.replace("!/", "/")) or relative(path)
+        else:
+            parts = relative(path)
+        file_parts[path] = parts
+        if entry.get("kind") == "directory":
+            all_folders.add(parts)
+        for directory in entry.get("archive_directories", []):
+            all_folders.add((*parts, *_member_parts(directory)))
+        for run in entry.get("runs", []):
+            for output in run.get("outputs", []):
+                if output.get("analysis"):
+                    outputs[output["analysis"]] = tuple(map(filesystem_display, parts[:-1]))
+    return (
+        [list(map(filesystem_display, parts)) for parts in sorted(all_folders) if parts],
+        outputs,
+        {path: tuple(map(filesystem_display, parts)) for path, parts in file_parts.items()},
+    )
 
 
 def raw_documents(report):
     return {entry["path"]: entry for entry in report.get("raw_documents") or []}
 
 
-def tree_sources(report):
+def tree_sources(report, paths=None):
     """Original file identities for each merged grid without opening its DuckDB file."""
     raw = raw_documents(report)
     if not raw:
@@ -35,9 +89,17 @@ def tree_sources(report):
             if not entry or not entry.get("path"):
                 continue
             path = entry["path"]
+            parts = (paths or {}).get(path, ())
             item = files.setdefault(
                 path,
-                {"path": path, "label": entry.get("label") or path, "rows": 0, "first_rows": []},
+                {
+                    "path": path,
+                    "label": entry.get("label") or path,
+                    "rows": 0,
+                    "first_rows": [],
+                    "folders": parts[:-1],
+                    "name": parts[-1] if parts else _path(path).name,
+                },
             )
             item["rows"] += ref["rows"]
             if ref["rows"]:

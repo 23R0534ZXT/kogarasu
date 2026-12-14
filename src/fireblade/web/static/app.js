@@ -9055,18 +9055,17 @@ function timelineDrag(box, hist) {
 
 /* ---------- artifacts tree ---------- */
 
-/* The Artifacts tree, as the desktop groups it: the collections, then (by family) what each analysis is.
-   "families": Collection → artifact family → analyses; "flat": Collection → analyses;
-   "folders": Collection → partition → folders, for the evidence that carries its origin. */
+/* Browse a collection by original folders, artifact family, or analysis. */
 const TREE_PAGE_SIZE = 250;
 const TREE_FILE_PAGE_SIZE = 100;
 const TREE_GROUP_PAGE_SIZE = 30;
 const TREE_LEAF_BUDGET = 1500;
+const treeFolderNames = new Intl.Collator(undefined, {numeric: true});
 let treeSearchTimer = null;
 const treeState = {
-  mode: "families", collapsed: new Set(), initialized: new Set(), caseId: null,
+  mode: "folders", collapsed: new Set(), initialized: new Set(), caseId: null,
   pages: new Map(), renderedCase: null, term: "", analyses: null,
-  filtered: null, grouped: null, fileMatches: new WeakMap(),
+  filtered: null, grouped: null, fileMatches: new WeakMap(), selectedSource: null,
 };
 
 function treeOffset(key, total, size) {
@@ -9093,7 +9092,7 @@ function treePageControls(key, total, depth, size = TREE_PAGE_SIZE) {
 }
 
 function treeMatchesFile(file, term) {
-  return [file.path, file.label].some(value => String(value || "").toLowerCase().includes(term));
+  return [file.path, file.label, file.folders?.join("/")].some(value => String(value || "").toLowerCase().includes(term));
 }
 
 function mergedSupportingGrid(item) {
@@ -9162,10 +9161,10 @@ async function changeFamilyLayout(index) {
   }
 }
 
-function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true, fileSize = TREE_FILE_PAGE_SIZE) {
+function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true, fileSize = TREE_FILE_PAGE_SIZE, matchFiles = true) {
   const term = treeState.term;
   const fileKey = `sources|${item.index}`;
-  const matches = treeFileMatches(item);
+  const matches = matchFiles ? treeFileMatches(item) : [];
   if (matches.length) {
     // A reassembled grid can contain hundreds of sources. A filename search exposes only the
     // matching original files, opening the merged grid with its exact source-file filter.
@@ -9224,6 +9223,83 @@ function treeCollections(analyses) {
   return indexed;
 }
 
+function treeFolderIndex(owner) {
+  if (owner.folderTree) return owner.folderTree;
+  const root = {key: `d|${owner.key}`, children: new Map(), leaves: [], analyses: new Set()};
+  owner.folderTree = root;
+  const recorded = treeState.term ? [] : state.openCase.collections?.find(collection => collection.name === owner.key)?.folders || [];
+  if (!recorded.length && !owner.members.some(item => item.tree_folders?.length ||
+      (item.tree_source_files || []).some(file => file.folders?.length))) return root;
+  function branch(parts, index) {
+    let node = root;
+    for (const name of parts) {
+      if (!node.children.has(name)) {
+        const key = `${node.key}/${JSON.stringify(name)}`;
+        node.children.set(name, {key, name, children: new Map(), leaves: [], analyses: new Set()});
+      }
+      node = node.children.get(name);
+      if (index != null) node.analyses.add(index);
+    }
+    return node;
+  }
+  for (const folders of recorded) branch(folders);
+  for (const item of owner.members) {
+    const files = item.tree_source_files || [];
+    for (const file of treeState.term ? treeFileMatches(item) : files) {
+      branch(file.folders || [], item.index).leaves.push({item, file});
+    }
+    if (!treeState.term || !treeFileMatches(item).length) {
+      branch(item.tree_folders || [], item.index).leaves.push({item});
+    }
+  }
+  return root;
+}
+
+function treeSelectedSource() {
+  const selected = treeState.selectedSource;
+  return selected && selected.caseId === state.openCase?.id && selected.index === state.analysis &&
+    state.filters.some(filter => filter.column === 1 && filter.operator === "one_of" && filter.value === selected.value)
+    ? selected : null;
+}
+
+function treeFolderHtml(folder, depth, budget, active) {
+  const children = folder.sortedChildren ||= [...folder.children.values()].sort((a, b) => treeFolderNames.compare(a.name, b.name));
+  const size = Math.max(1, Math.min(TREE_GROUP_PAGE_SIZE, Math.floor(budget / 2)));
+  const branches = treePage(children, folder.key, size, children.find(child => child.analyses.has(active?.index)));
+  const leafSize = Math.max(1, Math.min(TREE_PAGE_SIZE, Math.floor(budget / (branches.length + 1))));
+  const html = [];
+  for (const child of branches) {
+    if (!treeState.initialized.has(child.key)) {
+      treeState.initialized.add(child.key);
+      if (!child.analyses.has(active?.index) && (depth > 2 || children.length > 8)) treeState.collapsed.add(child.key);
+    }
+    const open = Boolean(treeState.term) || !treeState.collapsed.has(child.key);
+    html.push(treeGroup(child.key, child.name, depth, open, child.analyses.has(active?.index)));
+    if (open) html.push(treeFolderHtml(child, depth + 1, leafSize, active));
+  }
+  html.push(treePageControls(folder.key, children.length, depth, size));
+  const leafKey = `grids|${folder.key}`;
+  const leafName = leaf => leaf.file?.name || leaf.item.tree_label || leaf.item.label;
+  const leaves = folder.sortedLeaves ||= folder.leaves.sort((a, b) => treeFolderNames.compare(leafName(a), leafName(b)));
+  const grid = leaves.find(leaf => !leaf.file && leaf.item === active);
+  const selected = treeSelectedSource();
+  const selectedLeaf = selected && leaves.find(leaf => leaf.item.index === selected.index && leaf.file?.path === selected.path);
+  for (const {item, file} of treePage(leaves, leafKey, leafSize, selectedLeaf || grid)) {
+    if (file) {
+      const name = file.name || file.label.split(/[\\/]/).at(-1);
+      const current = item.index === selected?.index && file.path === selected.path;
+      html.push(`<button type="button" class="node child tree-source${current ? " sel" : ""}" data-tree-match="${escapeHtml(file.path)}"
+        data-tree-match-index="${item.index}" style="padding-left:${20 + depth * 12}px"
+        title="${escapeHtml(`${file.label}\n${item.label}`)}"><span class="nlabel">${escapeHtml(name)}</span>
+        <small>${Number(file.rows).toLocaleString()}</small></button>`);
+    } else {
+      html.push(treeLeaf(item, depth, undefined, true, TREE_FILE_PAGE_SIZE, false));
+    }
+  }
+  html.push(treePageControls(leafKey, leaves.length, depth, leafSize));
+  return html.join("");
+}
+
 function treeHtml(analyses) {
   const collections = treeCollections(analyses);
   const html = [];
@@ -9252,7 +9328,14 @@ function treeHtml(analyses) {
     html.push(treeGroup(rootKey, `${owner.name} (${owner.members.length})`, 0, open,
       rootActive));
     if (!open) continue;
-    if (treeState.mode === "flat" || treeState.mode === "folders") {
+    if (treeState.mode === "folders") {
+      const folders = treeFolderIndex(owner);
+      if (folders.children.size) {
+        html.push(treeFolderHtml(folders, 1, rootBudget, rootActive ? active : null));
+        continue;
+      }
+    }
+    if (treeState.mode === "flat") {
       html.push(treeGridLeaves(owner.members, `grids|${rootKey}`, 1, true,
         Math.min(TREE_PAGE_SIZE, rootBudget), rootActive ? active : null, fileSize));
       continue;
@@ -9311,6 +9394,7 @@ function renderTree() {
     treeState.collapsed.clear();
     treeState.initialized.clear();
     treeState.pages.clear();
+    treeState.selectedSource = null;
   }
   const term = ($("tree-search").value || "").trim().toLowerCase();
   if (treeState.term !== term || treeState.renderedCase !== state.openCase
@@ -9323,7 +9407,7 @@ function renderTree() {
   treeState.renderedCase = state.openCase;
   treeState.analyses = state.openCase.analyses;
   const analyses = !term ? treeState.analyses : treeState.filtered ||= treeState.analyses.filter((item) =>
-    [item.label, item.tree_label, item.family, item.source]
+    [item.label, item.tree_label, item.family, item.source, item.tree_folders?.join("/")]
       .some((value) => String(value || "").toLowerCase().includes(term))
       || (item.tree_sources || []).some(value => String(value || "").toLowerCase().includes(term))
       || treeFileMatches(item).length);
@@ -9359,7 +9443,9 @@ function renderTreeSelection() {
   if (treeState.renderedCase !== state.openCase || !item) { renderTree(); return; }
   // Clicking a grid need only change selection, not recreate thousands of
   // siblings, discard scrolling and rebuild their metadata/tooltips.
-  const leaf = tree.querySelector(`[data-analysis="${item.index}"]`);
+  const selected = treeSelectedSource();
+  const sourceLeaf = selected && tree.querySelector(`[data-tree-match-index="${item.index}"][data-tree-match="${CSS.escape(selected.path)}"]`);
+  const leaf = sourceLeaf || (!selected && tree.querySelector(`[data-analysis="${item.index}"]`));
   const collection = item.collection?.key || "";
   const groups = [`c|${collection}`, `f|${collection}|${item.family || "Other artifacts"}`]
     .map(key => tree.querySelector(`[data-group-key="${CSS.escape(key)}"][aria-expanded="false"]`))
@@ -9394,8 +9480,9 @@ async function selectTreeSource(index, path, revision) {
     }
     if (!current()) return;
     showTab("analyses");
-    await selectReviewAnalysis(index, { column: 1, operator: "one_of",
-      value: JSON.stringify(values.size ? [...values] : [path]) });
+    const value = JSON.stringify(values.size ? [...values] : [path]);
+    treeState.selectedSource = {caseId, index, path, value};
+    await selectReviewAnalysis(index, { column: 1, operator: "one_of", value });
   } catch (error) { if (current()) say(error.message, true); }
 }
 
@@ -9403,6 +9490,16 @@ async function selectTreeSource(index, path, revision) {
 function treeExpandAll(open) {
   treeState.collapsed.clear();
   if (state.openCase) {
+    if (treeState.mode === "folders") {
+      const pending = treeCollections(treeState.term ? treeState.filtered || [] : state.openCase.analyses)
+        .flatMap(owner => [...treeFolderIndex(owner).children.values()]);
+      while (pending.length) {
+        const folder = pending.pop();
+        treeState.initialized.add(folder.key);
+        if (!open) treeState.collapsed.add(folder.key);
+        for (const child of folder.children.values()) pending.push(child);
+      }
+    }
     for (const item of state.openCase.analyses) {
       const owner = item.collection || { key: "" };
       for (const key of [`c|${owner.key}`, `f|${owner.key}|${item.family || "Other artifacts"}`]) {

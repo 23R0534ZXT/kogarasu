@@ -744,3 +744,45 @@ def test_completed_import_opens_a_tree_of_folders(empty_page, tmp_path, archive)
     page.click("#tab-imports")
     page.get_by_role("button", name="Directory tree…").click()
     panel.wait_for(state="visible")
+
+
+def test_artifacts_use_original_folders_and_filter_a_merged_grid(empty_page, tmp_path):
+    from zipfile import ZipFile
+
+    folder = tmp_path / "Collection"
+    accounts = folder / "Workstation A" / "Users"
+    accounts.mkdir(parents=True)
+    (accounts / "results.csv").write_text("Computer,Event\nHostA,Login\n")
+    other = folder / "Workstation B"
+    other.mkdir()
+    with ZipFile(other / "Capture.zip", "w") as archive:
+        archive.writestr("Logs/results.csv", "Computer,Event\nHostB,Logoff\n")
+
+    page = empty_page
+    pick_import_source(page, "import-folder")
+    page.fill("#preview-server", str(folder))
+    page.click('[data-act="preview-path"]')
+    page.click("#preview-import")
+    page.get_by_role("dialog", name="Import directory tree").get_by_role(
+        "button", name="Close directory tree"
+    ).click()
+    tree = page.locator("#tree")
+    assert page.locator("#tree-mode").input_value() == "folders"
+    assert tree.get_by_text("Workstation A", exact=True).is_visible()
+    assert tree.get_by_text("Users", exact=True).is_visible()
+    assert tree.get_by_text("Workstation B", exact=True).is_visible()
+    assert tree.get_by_text("Capture.zip", exact=True).is_visible()
+    logs = tree.get_by_text("Logs", exact=True)
+    if not logs.is_visible():
+        tree.get_by_text("Capture.zip", exact=True).click()
+    logs.wait_for(state="visible")
+    archived = tree.locator('[data-tree-match*="/extracted/"][data-tree-match$="/results.csv"]')
+    if not archived.is_visible():
+        logs.click()
+    archived.click()
+    page.wait_for_function(
+        "state.total === 1 && rowsRequest === null && state.filters.some(filter => filter.operator === 'one_of')"
+    )
+    page.locator("#body").get_by_text("HostB", exact=True).wait_for(state="visible")
+    assert page.locator("#body").get_by_text("HostA", exact=True).count() == 0
+    assert archived.evaluate("node => node.classList.contains('sel')")

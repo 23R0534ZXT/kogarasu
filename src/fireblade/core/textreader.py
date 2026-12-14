@@ -27,11 +27,29 @@ from fireblade.core.encodings import filesystem_display
 
 HEADERS = ("Source", "Ligne", "Horodatage", "Texte", "Lien")
 HOST_HEADERS = ("Source", "Line", "Timestamp", "Text", "Link")
-STRUCTURED_SUFFIXES = {".txt", ".text"}
+STRUCTURED_SUFFIXES = {".txt", ".text", ".log", ".out", ".lst", ".psv", ".md", ".conf", ".ini"}
 DELIMITERS = ("\t", ";", "|", ",")
-LAYOUT_LINES = 32
-MAX_FIELDS = 64
+LAYOUT_LINES = 64
+MAX_FIELDS = 256
 MAX_STRUCTURED_LINE = 64 * 1024
+MAX_QUOTED_LINES = 64
+
+HEADER_NAME = re.compile(r"^[^\W\d][\w .:/()%+#@-]{0,79}$", re.UNICODE)
+COMMON_HEADING = re.compile(
+    r"\b(?:account|action|address|adresse|category|chemin|code|computer|compte|count|date|description|duration|event|file|fichier|heure|host|hôte|id|ip|level|message|name|nom|ordinateur|owner|path|pid|port|process|result|size|source|state|status|statut|time|timestamp|type|user|utilisateur|valeur|value)\b",
+    re.I,
+)
+TYPED_VALUE = re.compile(
+    r"^(?:[+-]?\d+(?:[.,]\d+)?(?:e[+-]?\d+)?|(?:0x)?[0-9a-f]{16,}|(?:\d{1,3}\.){3}\d{1,3}|true|false|null|\d{4}-\d{2}-\d{2}(?:[ T].*)?)$",
+    re.I,
+)
+RULER = re.compile(r"^\s*[-=]{2,}(?:\s+[-=]{2,})*\s*$")
+MARKDOWN_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+FIXED_GAPS = re.compile(r" {2,}")
+SYSLOG_DATE = re.compile(
+    r"^\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+",
+    re.I,
+)
 
 TEXT_SUFFIXES = (
     ".txt",
@@ -290,11 +308,15 @@ def xml_encoding(data):
     return declaration[1].decode("ascii") if declaration else None
 
 
-def read_text(path, encoding=None, limit_bytes=None, limit_lines=None, *, force_encoding=False):
+def read_text(
+    path, encoding=None, limit_bytes=None, limit_lines=None, *, force_encoding=False, data=None
+):
     """Bound bytes and physical lines before materializing the decoded evidence."""
     byte_cap = LIMIT_BYTES if limit_bytes is None else limit_bytes
-    with Path(path).open("rb") as stream:
-        raw = stream.read(byte_cap + 1)
+    if data is None:
+        with Path(path).open("rb") as stream:
+            data = stream.read(byte_cap + 1)
+    raw = data[: byte_cap + 1]
     partial = len(raw) > byte_cap
     raw = raw[:byte_cap]
     text, used = decode_bytes(
@@ -317,30 +339,201 @@ def _fields(line, delimiter):
         return []
 
 
+@dataclass(frozen=True)
+class TextLayout:
+    kind: str = "text"
+    start: int = 0
+    header: int | None = None
+    names: tuple = ()
+    delimiter: str | None = None
+    positions: tuple = ()
+    markdown: bool = False
+
+
+def _delimited_row(lines, start, delimiter):
+    """Use a complete quoted record when one begins on this physical line."""
+    line = lines[start]
+    if len(line) > MAX_STRUCTURED_LINE:
+        return [], start + 1
+    try:
+        return next(csv.reader([line], delimiter=delimiter, strict=True)), start + 1
+    except csv.Error as error:
+        if "unexpected end of data" not in str(error):
+            return [], start + 1
+    incoming = csv.reader(
+        (f"{physical}\n" for physical in lines[start : start + MAX_QUOTED_LINES]),
+        delimiter=delimiter,
+        strict=True,
+    )
+    try:
+        row = next(incoming)
+    except csv.Error:
+        return [], start + 1
+    return row, start + incoming.line_num
+
+
+def _fixed_fields(line, positions):
+    if len(line) > MAX_STRUCTURED_LINE:
+        return []
+    if positions:
+        ends = (*positions[1:], None)
+        return [line[start:end].strip() for start, end in zip(positions, ends, strict=True)]
+    return FIXED_GAPS.split(line.strip())
+
+
+def _table_fields(lines, start, layout):
+    line = lines[start]
+    if layout.kind == "w3c":
+        return line.split(), start + 1
+    if layout.kind == "fixed-width":
+        return _fixed_fields(line, layout.positions), start + 1
+    if layout.markdown:
+        content = line.strip().removeprefix("|")
+        if content.endswith("|") and not content.endswith(r"\|"):
+            content = content[:-1]
+        return [
+            field.strip().replace(r"\|", "|") for field in re.split(r"(?<!\\)\|", content)
+        ], start + 1
+    return _delimited_row(lines, start, layout.delimiter)
+
+
+def _formatting_line(line, *, markdown=False):
+    return bool(MARKDOWN_RULE.fullmatch(line) if markdown else RULER.fullmatch(line))
+
+
+def _w3c_fields(line):
+    prefix, _, values = line.lstrip().partition(":")
+    fields = tuple(values.split())
+    return fields if prefix.casefold() == "#fields" and 2 <= len(fields) <= MAX_FIELDS else ()
+
+
 def _table_layout(lines, forced):
-    sample = [(i, line) for i, line in enumerate(lines[:LAYOUT_LINES]) if line.strip()]
-    if len(sample) < 2:
-        return None, None, []
-    header_line, first = sample[0]
-    if LEADING_DATE.match(first) or KEY_VALUE.match(first):
-        return None, None, []
-    best, layout = (0, 0), (None, None, [])
-    for delimiter in (forced,) if forced in DELIMITERS else DELIMITERS:
-        names = [name.strip() for name in _fields(first, delimiter)]
-        if not 2 <= len(names) <= MAX_FIELDS or any(
-            not name or len(name) > 80 or not any(ch.isalpha() for ch in name) for name in names
-        ):
-            continue
-        matches = sum(len(_fields(line, delimiter)) == len(names) for _, line in sample[1:])
-        if matches * 2 >= len(sample) - 1 and (matches, len(names)) > best:
-            best, layout = (matches, len(names)), (header_line, delimiter, names)
+    sample = lines[:LAYOUT_LINES]
+    indexes = [index for index, line in enumerate(sample) if line.strip()]
+    if not indexes:
+        return TextLayout()
+    for index in indexes:
+        if names := _w3c_fields(sample[index]):
+            return TextLayout("w3c", index, index, names)
+
+    first = indexes[0]
+    directive = re.fullmatch(r"\s*sep=(.)\s*", sample[first], re.I)
+    preferred = forced or (directive[1] if directive and directive[1] in DELIMITERS else None)
+    candidates = (preferred,) if preferred else (*DELIMITERS, None)
+    best, layout = None, TextLayout()
+    header_candidates = [index for index in indexes if not sample[index].lstrip().startswith("#")]
+    for separator in candidates:
+        for index in header_candidates[:12]:
+            line = sample[index]
+            if directive and index == first:
+                continue
+            following = next(
+                (
+                    position
+                    for position in range(index + 1, len(sample))
+                    if sample[position].strip()
+                ),
+                len(sample),
+            )
+            next_line = sample[following] if following < len(sample) else ""
+            markdown = (
+                separator == "|"
+                and line.strip().startswith("|")
+                and bool(MARKDOWN_RULE.fullmatch(next_line))
+            )
+            ruled = separator is None and bool(RULER.fullmatch(next_line))
+            positions = (
+                tuple(match.start() for match in re.finditer(r"[-=]{2,}", next_line))
+                if ruled
+                else ()
+            )
+            style = TextLayout(
+                "delimited" if separator else "fixed-width",
+                delimiter=separator,
+                positions=positions,
+                markdown=markdown,
+            )
+            fields, end = _table_fields(sample, index, style)
+            fields = [field.strip() for field in fields]
+            width = len(fields)
+            if not 2 <= width <= MAX_FIELDS or not any(fields):
+                continue
+            other, formatted = [], markdown or ruled
+            while end < len(sample):
+                value = sample[end]
+                if not value.strip() or _formatting_line(value, markdown=markdown):
+                    end += 1
+                    continue
+                row, end = _table_fields(sample, end, style)
+                other.append(row)
+            aligned = [row for row in other if len(row) == width]
+            if not aligned and not formatted:
+                continue
+            if other and len(aligned) * 4 < len(other) * 3 and not (formatted or preferred):
+                continue
+            labels = all(not value or HEADER_NAME.fullmatch(value) for value in fields)
+            heading = any(COMMON_HEADING.search(value.replace("_", " ")) for value in fields)
+            typed = any(
+                TYPED_VALUE.fullmatch(value.strip()) for row in (fields, *aligned) for value in row
+            )
+            numeric_transition = any(
+                name
+                and not TYPED_VALUE.fullmatch(name)
+                and sum(bool(TYPED_VALUE.fullmatch(row[column].strip())) for row in aligned) * 2
+                > len(aligned)
+                for column, name in enumerate(fields)
+            )
+            header = formatted or labels and (heading or numeric_transition or bool(directive))
+            log = (
+                LEADING_DATE.match(line)
+                or SYSLOG_DATE.match(line)
+                or LOG_LEVEL.match(line)
+                or KEY_VALUE.match(line)
+            )
+            if log and not (
+                formatted
+                or preferred
+                or separator
+                and len(aligned) >= 2
+                and not KEY_VALUE.match(line)
+            ):
+                continue
+            # Commas and spaces occur in ordinary prose. A bare two-field sample
+            # needs a recognizable heading, a typed value, or an explicit delimiter.
+            if not (
+                header
+                or preferred
+                or formatted
+                or typed
+                or separator in {"\t", "|", ";"}
+                and len(aligned) >= 2
+            ):
+                continue
+            if not header and not formatted and len(aligned) < 2 and not preferred:
+                continue
+            names = tuple(
+                fields if header else (f"Column {number}" for number in range(1, width + 1))
+            )
+            score = (len(aligned) + int(header), int(formatted), int(header), -index, width)
+            if best is None or score > best:
+                best = score
+                layout = TextLayout(
+                    style.kind,
+                    index,
+                    index if header else None,
+                    names,
+                    separator,
+                    positions,
+                    markdown,
+                )
     return layout
 
 
 def _column_names(names, reserved):
     used = {name.casefold() for name in reserved}
     result = []
-    for name in names:
+    for position, name in enumerate(names, 1):
+        name = name or f"Column {position}"
         label = name
         number = 1
         while label.casefold() in used:
@@ -359,6 +552,9 @@ class TextTable:
     delimiter: str | None
     count: int
     truncated: bool
+    layout: str = "text"
+    unmapped: int = 0
+    field_count: int = 0
 
 
 def _line_fields(line, stamp):
@@ -370,6 +566,11 @@ def _line_fields(line, stamp):
             return {"Level": level[1], "Message": level[2]}
         if event := SYSLOG_MESSAGE.match(message):
             return event.groupdict(default="")
+    elif prefix := SYSLOG_DATE.match(line):
+        if event := SYSLOG_MESSAGE.match(line[prefix.end() :]):
+            return event.groupdict(default="")
+    elif level := LOG_LEVEL.match(line):
+        return {"Level": level[1], "Message": level[2]}
     elif pair := KEY_VALUE.match(line):
         return {"Key": pair[1], "Value": pair[2]}
     return {}
@@ -384,18 +585,31 @@ def text_table(
     delimiter=None,
     encoding=None,
     force_encoding=False,
+    source_bytes=None,
+    compact_plain=False,
+    structured_first=False,
 ):
     """Keep the original physical line next to fields derived from its contents."""
     path = Path(path)
     line_cap = LIMIT_LINES if limit_lines is None else limit_lines
     lines, used, read = read_text(
-        path, encoding, limit_bytes, line_cap + 1, force_encoding=force_encoding
+        path, encoding, limit_bytes, line_cap + 1, force_encoding=force_encoding, data=source_bytes
     )
     truncated = path.stat().st_size > read or len(lines) > line_cap
     del lines[line_cap:]
-    header_line, delimiter, names = _table_layout(lines, delimiter)
-    if names:
-        extra = _column_names(names, headers)
+    layout = _table_layout(lines, delimiter)
+    columns = layout.names
+    if layout.kind == "w3c":
+        columns = tuple(
+            dict.fromkeys(
+                name
+                for line in lines
+                if line.lstrip().startswith("#")
+                for name in _w3c_fields(line)
+            )
+        )[:MAX_FIELDS]
+    if columns:
+        extra = _column_names(columns, headers)
     else:
         observed = set()
         for line in lines[:LAYOUT_LINES]:
@@ -408,28 +622,79 @@ def text_table(
 
     source = filesystem_display(path)
     blanks = ("",) * len(extra)
+    compact = (
+        compact_plain
+        and not extra
+        and not any(LEADING_DATE.match(line) for line in lines[:LAYOUT_LINES])
+    )
+    fields_first = structured_first and bool(extra)
+    table = TextTable(
+        ("Line", "Text") if compact else (*extra, *headers) if fields_first else (*headers, *extra),
+        iter(()),
+        used,
+        layout.delimiter,
+        0,
+        truncated,
+        layout.kind if layout.names else "records" if extra else "text",
+        field_count=len(extra),
+    )
+    timestamp_columns = [
+        position
+        for position, field in enumerate(columns)
+        if field.casefold()
+        in {"timestamp", "datetime", "date/time", "eventtime", "event time", "horodatage"}
+    ]
 
     def records():
-        for index, line in enumerate(lines):
+        index = 0
+        active_w3c = layout.names
+        while index < len(lines):
+            line = lines[index]
+            end = index + 1
             stamp = LEADING_DATE.match(line)
             values = blanks
-            if names and index > header_line:
-                record = _fields(line, delimiter)
-                if len(record) == len(names):
-                    values = record
-            elif extra and not names:
+            if layout.names and index >= layout.start and index != layout.header and line.strip():
+                if layout.kind == "w3c" and line.lstrip().startswith("#"):
+                    if fields := _w3c_fields(line):
+                        active_w3c = fields
+                elif not _formatting_line(line, markdown=layout.markdown):
+                    record, end = _table_fields(lines, index, layout)
+                    if layout.kind == "w3c" and len(record) == len(active_w3c):
+                        by_name = dict(zip(active_w3c, record, strict=True))
+                        values = [by_name.get(name, "") for name in columns]
+                        if set(active_w3c) - set(columns):
+                            table.unmapped += 1
+                    elif layout.kind != "w3c" and 1 < len(record) <= len(extra):
+                        values = (*record, *blanks[len(record) :])
+                        if len(record) != len(extra):
+                            table.unmapped += 1
+                    else:
+                        table.unmapped += 1
+            elif extra and not layout.names:
                 data = _line_fields(line, stamp)
                 values = [data.get(key, "") for key in extra]
-            yield (
-                source,
-                index + 1,
-                stamp.group("stamp") if stamp else "",
-                line,
-                "",
-                *values,
-            )
+            raw = line if end == index + 1 else "\n".join(lines[index:end])
+            if stamp is None:
+                stamp = next(
+                    (
+                        match
+                        for position in timestamp_columns
+                        if (match := LEADING_DATE.fullmatch(values[position].strip()))
+                    ),
+                    None,
+                )
+            table.count += 1
+            provenance = (source, index + 1, stamp.group("stamp") if stamp else "", raw, "")
+            if compact:
+                yield index + 1, raw
+            elif fields_first:
+                yield *values, *provenance
+            else:
+                yield *provenance, *values
+            index = end
 
-    return TextTable((*headers, *extra), records(), used, delimiter, len(lines), truncated)
+    table.rows = records()
+    return table
 
 
 def _saved_page(path, data):
@@ -508,13 +773,9 @@ def write_csv(path, target, kind=None, *, encoding=None):
     size = Path(path).stat().st_size
     if resolved == "text" and Path(path).suffix.casefold() in STRUCTURED_SUFFIXES:
         table = text_table(path, encoding=encoding, force_encoding=bool(encoding))
-        headers, produced, count, truncated = (
-            table.headers,
-            table.rows,
-            table.count,
-            table.truncated,
-        )
+        headers, produced, truncated = table.headers, table.rows, table.truncated
     else:
+        table = None
         headers = HEADERS
         produced, truncated = _rows_with_status(path, resolved, LIMIT_LINES, encoding)
         count = len(produced)
@@ -524,7 +785,7 @@ def write_csv(path, target, kind=None, *, encoding=None):
         writer.writerow(headers)
         writer.writerows(produced)
     return {
-        "rows": count,
+        "rows": table.count if table else count,
         "csv": str(target),
         "kind": resolved,
         "size": size,

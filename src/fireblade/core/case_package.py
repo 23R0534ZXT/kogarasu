@@ -184,6 +184,8 @@ def relocate(value, mapping, key=None):
         "log",
         "documents",
         "sources",
+        "directories",
+        "container",
         "extracted",
     ):
         if value in mapping:

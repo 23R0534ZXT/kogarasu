@@ -534,6 +534,8 @@ class Library:
                 continue
             metadata = self._collection_tree_info(directory, key=key)
             collection_cache[key] = metadata
+            if metadata["folders"]:
+                entry["folders"] = metadata["folders"]
             owners.update(dict.fromkeys(metadata["documents"], key))
         for item in summary["analyses"]:
             if (item.get("web_display") or {}).get("session_view"):
@@ -551,6 +553,8 @@ class Library:
                 else {"key": "", "name": "Analyses outside a collection"}
             )
             item["family"] = self._family_of(item, family_profiles)
+            if folders := owner.get("grid_folders", {}).get(item["recorded_path"]):
+                item["tree_folders"] = folders
             action = owner.get("family_controls", {}).get(item["recorded_path"])
             if action:
                 item["family_layout"] = dict(action)
@@ -605,6 +609,8 @@ class Library:
         supporting = {}
         family_controls = {}
         tree_sources = {}
+        folders = []
+        grid_folders = {}
         documents = []
         dependencies = None
         try:
@@ -632,7 +638,8 @@ class Library:
             }
             dependencies = tuple((path, self._metadata_stamp(path)) for path in manifests)
             family_controls = family_layout.controls(metadata, key)
-            tree_sources = family_layout.tree_sources(metadata)
+            folders, grid_folders, paths = family_layout.tree_folders(metadata)
+            tree_sources = family_layout.tree_sources(metadata, paths)
             if layout not in ("files", "artifacts", "combined", "schemas"):
                 layout = None
             if metadata.get("organization_failures"):
@@ -649,6 +656,8 @@ class Library:
             "supporting": supporting,
             "family_controls": family_controls,
             "tree_sources": tree_sources,
+            "folders": folders,
+            "grid_folders": grid_folders,
             "documents": documents,
         }
         if (
@@ -3402,6 +3411,12 @@ class Library:
             return self._preview_workbook(path, size, sheet)
         try:
             tools = identify(path)
+            if (
+                not kind
+                and tools == ["LinuxLogs"]
+                and generic_files.tabular_log(path, size, delimiter=delimiter, encoding=encoding)
+            ):
+                tools = []
         except (OSError, ValueError) as exc:
             raise ServiceError(f"The file could not be identified: {exc}") from exc
         preview = {
@@ -3427,11 +3442,7 @@ class Library:
                 note=note,
             )
             return preview
-        if (
-            not tools
-            and path.suffix.casefold() in textreader.STRUCTURED_SUFFIXES
-            and generic_files.classify(path) == "text"
-        ):
+        if not tools and generic_files.classify(path) == "text":
             from itertools import islice
 
             table = textreader.text_table(
@@ -3441,7 +3452,19 @@ class Library:
                 limit_lines=textreader.LAYOUT_LINES,
                 delimiter=delimiter,
                 encoding=encoding if encoding in self.CSV_ENCODINGS else None,
+                force_encoding=bool(encoding and encoding != "auto"),
+                compact_plain=path.suffix.casefold() not in textreader.STRUCTURED_SUFFIXES,
+                structured_first=True,
             )
+            sample = list(table.rows)
+            records = [row for row in sample if any(row[: table.field_count])]
+            descriptions = {
+                "delimited": "Delimited columns detected.",
+                "fixed-width": "Aligned columns detected.",
+                "w3c": "Columns from the W3C Fields directive.",
+                "records": "Log or key/value fields detected.",
+                "text": "Plain text.",
+            }
             preview.update(
                 kind="table",
                 readers=["Files"],
@@ -3453,9 +3476,9 @@ class Library:
                 ],
                 rows=[
                     [str(cell)[:400] for cell in row]
-                    for row in islice(table.rows, self.PREVIEW_ROWS)
+                    for row in islice(records or sample, self.PREVIEW_ROWS)
                 ],
-                note="Each row keeps the source path, line number and original text.",
+                note=f"{descriptions[table.layout]} Each row keeps its original text and starting line number.",
             )
             return preview
         if not tools:

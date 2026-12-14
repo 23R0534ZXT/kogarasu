@@ -157,3 +157,88 @@ def test_explicit_html_decoding_accepts_valid_prefix_at_byte_limit(tmp_path, mon
     monkeypatch.setattr(textreader, "LIMIT_PAGE_BYTES", len(b"<p>Retained</p><p>") + 2)
     result = textreader.write_csv(path, tmp_path / "page.csv", kind="html", encoding="utf-8")
     assert result["rows"] and result["truncated"]
+
+
+def test_text_tables_recognize_preambles_quotes_and_logical_rows(tmp_path):
+    path = tmp_path / "capture.txt"
+    path.write_text(
+        'Export généré\n\nFILE;Account;Result\npc01;"Renée; admin\n(offline)";Success\npc02;Bob;Denied\n'
+    )
+    table = textreader.text_table(path)
+    rows = list(table.rows)
+    assert table.headers[-3:] == ("FILE", "Account", "Result")
+    assert rows[3][1] == 4 and rows[4][1] == 6
+    assert rows[3][-3:] == ("pc01", "Renée; admin\n(offline)", "Success")
+    assert rows[3][3] == 'pc01;"Renée; admin\n(offline)";Success'
+    assert table.unmapped == 0
+
+
+def test_text_tables_handle_headerless_and_aligned_records(tmp_path):
+    records = {
+        "traffic.psv": (
+            "10.0.0.1|443|TLS\n10.0.0.2|80|HTTP\n10.0.0.3|445|SMB\n",
+            ("Column 1", "Column 2", "Column 3"),
+            ("10.0.0.3", "445", "SMB"),
+        ),
+        "processes.out": (
+            "Name      Id   Status\n----      --   ------\nProcessA  71   Running\nProcessB  19   Stopped\n",
+            ("Name", "Id", "Status"),
+            ("ProcessB", "19", "Stopped"),
+        ),
+        "table.md": (
+            "| Computer | Action |\n| --- | --- |\n| PC | allow \\| check |\n",
+            ("Computer", "Action"),
+            ("PC", "allow | check"),
+        ),
+    }
+    for name, (content, headers, expected) in records.items():
+        path = tmp_path / name
+        path.write_text(content)
+        table = textreader.text_table(path)
+        assert table.headers[-len(headers) :] == headers
+        assert list(table.rows)[-1][-len(expected) :] == expected
+
+
+def test_w3c_fields_follow_schema_changes_and_keep_raw_records(tmp_path):
+    path = tmp_path / "requests.log"
+    path.write_text(
+        "#Software: Microsoft IIS\n#Fields: date time c-ip sc-status\n"
+        "2026-12-11 13:15:00 10.1.1.1 200\n#Fields: date time cs-method c-ip\n"
+        "2026-12-11 13:16:00 GET 10.1.1.2\n"
+    )
+    table = textreader.text_table(path)
+    rows = list(table.rows)
+    assert table.headers[-5:] == ("date", "time", "c-ip", "sc-status", "cs-method")
+    assert rows[2][-3:] == ("10.1.1.1", "200", "")
+    assert rows[4][-3:] == ("10.1.1.2", "", "GET")
+    assert rows[4][2] == "2026-12-11 13:16:00"
+    assert table.unmapped == 0
+
+
+def test_text_and_logs_with_commas_keep_their_own_shape(tmp_path):
+    prose = tmp_path / "notes.txt"
+    prose.write_text(
+        "We retried, after logging the error.\nThe operation succeeded, as expected.\n"
+    )
+    assert textreader.text_table(prose).headers == textreader.HEADERS
+    log = tmp_path / "trace.log"
+    log.write_text(
+        "2026-12-14 08:31:00 WARN Something, then this\n2026-12-14 08:32:12 INFO Other, details\n"
+    )
+    table = textreader.text_table(log)
+    assert table.headers[-2:] == ("Level", "Message")
+    assert list(table.rows)[0][-2:] == ("WARN", "Something, then this")
+
+
+def test_ragged_table_preserves_short_and_unmatched_records(tmp_path):
+    path = tmp_path / "ragged.txt"
+    path.write_text(
+        "Host|Status|Count\nPC01|OK\nUnexpected line\nPC02|Error|12\nPC03|OK|7|Overflow\n"
+    )
+    table = textreader.text_table(path, delimiter="|")
+    rows = list(table.rows)
+    assert rows[1][-3:] == ("PC01", "OK", "")
+    assert rows[2][3] == "Unexpected line" and rows[2][-3:] == ("", "", "")
+    assert rows[3][-3:] == ("PC02", "Error", "12")
+    assert rows[4][3] == "PC03|OK|7|Overflow" and rows[4][-3:] == ("", "", "")
+    assert table.unmapped == 3

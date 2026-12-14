@@ -89,8 +89,10 @@ def classify(path, *, head=None, pe_header=None):
     if head[:2] == b"MZ" and (pe_header if pe_header is not None else pe_fields(path, head=head)):
         return "pe"
     suffix = path.suffix.casefold()
-    textish = suffix in (*textreader.TEXT_SUFFIXES, *textreader.HTML_SUFFIXES) or (
-        suffix in JSON_SUFFIXES
+    textish = (
+        suffix in (*textreader.TEXT_SUFFIXES, *textreader.HTML_SUFFIXES)
+        or suffix in textreader.STRUCTURED_SUFFIXES
+        or suffix in JSON_SUFFIXES
     )
     encoding = textreader.bom_encoding(head) or (
         textreader.unicode_without_bom(head) if textish else None
@@ -118,6 +120,26 @@ def classify(path, *, head=None, pe_header=None):
     ):
         return "json"
     return "text"
+
+
+def tabular_log(path, size, *, delimiter=None, encoding=None):
+    """Use text columns for an ordinary export named like a log file."""
+    if size > TEXT_BYTES or path.suffix.casefold() not in textreader.STRUCTURED_SUFFIXES:
+        return False
+    limit = 64 * 1024
+    with path.open("rb") as stream:
+        sample = stream.read(limit + 1)
+    if classify(path, head=sample[:4096]) != "text":
+        return False
+    table = textreader.text_table(
+        path,
+        limit_bytes=limit,
+        limit_lines=textreader.LAYOUT_LINES,
+        delimiter=delimiter,
+        encoding=encoding,
+        source_bytes=sample,
+    )
+    return table.layout in {"delimited", "fixed-width"}
 
 
 def _text(raw, encoding=None, *, partial=False):
@@ -734,7 +756,7 @@ def parse(
             ([record.get(key, "") for key in header] for record in flat),
         )
         outputs.append(dict(csv=str(target), rows=count, table=name))
-    elif kind == "text" and source.suffix.casefold() in textreader.STRUCTURED_SUFFIXES:
+    elif kind == "text":
         table = textreader.text_table(
             source,
             headers=textreader.HOST_HEADERS,
@@ -742,27 +764,17 @@ def parse(
             delimiter=delimiter,
             encoding=encoding,
             force_encoding=bool(encoding and encoding != "auto"),
+            source_bytes=source_bytes,
+            compact_plain=source.suffix.casefold() not in textreader.STRUCTURED_SUFFIXES,
+            structured_first=True,
         )
         target = output / "lines.csv"
         count = _write_rows(target, table.headers, table.rows)
         if table.truncated:
             warnings.append(f"Text read in part: {count} lines within the {TEXT_BYTES}-byte limit.")
-        outputs.append(dict(csv=str(target), rows=count, table=name))
-    elif kind == "text":
-        if source_bytes is not None:
-            raw = source_bytes
-        else:
-            with source.open("rb") as stream:
-                raw = stream.read(TEXT_BYTES + 1)
-        if len(raw) > TEXT_BYTES:
-            warnings.append(f"read the first {TEXT_BYTES} bytes of a larger file")
-        text = _text(raw[:TEXT_BYTES], encoding, partial=len(raw) > TEXT_BYTES)
-        target = output / "lines.csv"
-        with io.StringIO(text, newline=None) as lines:
-            count = _write_rows(
-                target,
-                ["Line", "Text"],
-                ((number, line.removesuffix("\n")) for number, line in enumerate(lines, 1)),
+        if table.unmapped:
+            warnings.append(
+                f"{table.unmapped} record(s) did not fit the detected columns. Their original text is available."
             )
         outputs.append(dict(csv=str(target), rows=count, table=name))
     else:

@@ -454,8 +454,8 @@ def _identify_header(path, magic):
         return ["WebCache"]
     if name.endswith(".pf"):
         return ["PECmd"]
-    if name.endswith(("$mft", "$j", "$boot", "$i30", "$sds", "$logfile")) or magic.startswith(
-        b"FILE"
+    if name.endswith(("$mft", "$j", "$boot", "$i30", "$sds", "$logfile")) or (
+        magic.startswith(b"FILE") and b"\x00" in magic
     ):
         return ["MFTECmd"]
     if magic.startswith(b"\x4c\x00\x00\x00\x01\x14\x02\x00") or name.endswith(".lnk"):
@@ -2650,6 +2650,13 @@ class Collection:
                             raise ValueError("Source modifiée pendant le traitement")
             else:
                 tools = identify(source)
+            if self.read_everything and tools == ["LinuxLogs"]:
+                from fireblade.core.generic_files import tabular_log
+
+                if tabular_log(
+                    source, observed.st_size, delimiter=self.delimiter, encoding=self.encoding
+                ):
+                    tools = ["Files"]
             if not tools and self.read_everything:
                 tools = ["Files"]
             entry["tools"] = tools
@@ -2717,8 +2724,10 @@ class Collection:
                     source, head=snapshot[:4096] if snapshot is not None else None
                 )
                 kind = generic_kind
-                if kind == "text" and source.suffix.casefold() in STRUCTURED_SUFFIXES:
-                    kind = "structured-text"
+                if kind == "text":
+                    entry["reader_settings"]["text_layout_version"] = 2
+                    if source.suffix.casefold() in STRUCTURED_SUFFIXES:
+                        kind = "structured-text"
                 elif kind == "json":
                     # One physical JSON Lines value can itself be an array.
                     kind = "json-lines" if source.suffix.casefold() == ".jsonl" else "json-document"

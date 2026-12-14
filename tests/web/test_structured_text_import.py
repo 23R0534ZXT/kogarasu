@@ -63,3 +63,26 @@ def test_uploading_structured_text_shows_quoted_fields_in_preview_and_analysis(e
     page.locator("#body").get_by_role("cell", name="Renée; admin", exact=True).first.wait_for(
         timeout=30000
     )
+
+
+def test_preview_and_import_recognize_columns_in_a_delimited_log(tmp_path):
+    from fireblade.web.service import Library
+
+    root = tmp_path / "cases"
+    identifier = InvestigationLibrary(root).create("Delimiters")["id"]
+    source = tmp_path / "transfer.log"
+    source.write_text(
+        "Report generated on workstation\nFILE|Method|Status\naccount.txt|GET|200\nnotes.txt|POST|201\n"
+    )
+    service = Library(root)
+    try:
+        preview = service.preview_source(source)
+        assert preview["kind"] == "table"
+        assert [column["name"] for column in preview["columns"][:3]] == ["FILE", "Method", "Status"]
+        assert preview["rows"][0][:3] == ["account.txt", "GET", "200"]
+        service.import_source(identifier, source, organization="files")
+        grid = service.rows(identifier, 0)
+        status = grid["columns"].index("Status")
+        assert any(row[status] == "200" for row in grid["rows"])
+    finally:
+        service.close()
