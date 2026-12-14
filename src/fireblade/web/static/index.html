@@ -609,6 +609,11 @@
         </div>
         <div class="filterbar" id="finding-severity">
           <span class="info" id="finding-counts"></span>
+          <span id="finding-pager" hidden>
+            <button type="button" class="btn" id="finding-prev" aria-label="Previous findings page">←</button>
+            <span id="finding-range" role="status"></span>
+            <button type="button" class="btn" id="finding-next" aria-label="Next findings page">→</button>
+          </span>
         </div>
       </div>
 
@@ -1369,10 +1374,12 @@
         <button class="btn" id="preview-choose" data-act="preview-choose" data-initial-focus>Choose a file…</button>
         <input type="file" id="preview-input" multiple hidden>
         <label for="import-destination">Destination</label>
-        <select class="select" id="import-destination" aria-describedby="import-space" disabled>
+        <select class="select" id="import-destination" aria-describedby="import-destination-note import-space" disabled>
           <option value="">Case storage</option>
         </select>
+        <button type="button" class="btn" id="import-destination-refresh">Refresh destinations</button>
       </div>
+      <div class="note" id="import-destination-note" role="status" hidden></div>
       <div class="row import-path-row">
         <label for="preview-server">Server path</label>
         <input id="preview-server" placeholder="/data/cases/…" style="flex:1">
@@ -1668,7 +1675,7 @@
 </div>
 
 <div class="modal" id="import-progress-modal">
-  <div class="dialog" style="--dialog-width:600px">
+  <div class="dialog progress-dialog">
     <h3 id="import-progress-title">Importing</h3>
     <div class="body">
       <p class="note" id="import-progress-case"></p>
@@ -1677,13 +1684,14 @@
       </div>
       <div class="info" id="import-progress-info">Starting…</div>
       <div class="note" id="import-progress-message">Starting…</div>
-      <div class="columns-list" id="import-progress-log" style="max-height:200px"></div>
-      <details id="import-preview-panel" hidden>
-        <summary>Preview verified rows</summary>
-        <div id="import-preview-rows"></div>
-      </details>
-      <div class="note" id="import-progress-note">Stopping an import keeps what was already written in the case: nothing is deleted,
-        the half-read file stays visible in the collection report.</div>
+      <div class="progress-details">
+        <div class="columns-list" id="import-progress-log"></div>
+        <details id="import-preview-panel" hidden>
+          <summary>Preview verified rows</summary>
+          <div id="import-preview-rows"></div>
+        </details>
+        <div class="note" id="import-progress-note">Stop ends this import at the next checkpoint. Completed analysis grids stay in the case.</div>
+      </div>
     </div>
     <div class="foot">
       <button class="btn" id="import-progress-stop">Stop</button>

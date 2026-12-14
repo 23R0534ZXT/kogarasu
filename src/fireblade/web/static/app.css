@@ -475,6 +475,7 @@ body.dropping{outline:2px dashed var(--accent);outline-offset:-6px}
 .timeline-legend .chip,#finding-counts .chip{display:flex;align-items:center;gap:5px}
 .timeline-legend .swatch,#finding-counts .swatch{width:10px;height:10px;border:1px solid #999;display:inline-block}
 #finding-counts{display:flex;align-items:center;gap:14px;flex:1}
+#finding-pager:not([hidden]){display:flex;align-items:center;gap:6px;white-space:nowrap}
 #finding-map-box{min-height:0}
 #finding-map{display:block}
 .timeline-hist{display:flex;align-items:flex-end;gap:1px;height:66px;margin:2px 6px 4px;
@@ -789,6 +790,22 @@ tbody tr[data-group] td{height:var(--group-height,22px)}
 .progress { height: 10px; background: #e3e8ee; border-radius: 5px; overflow: hidden; margin: 8px 0 4px; }
 .progress .bar { height: 100%; width: 0%; background: #2f6fb0; transition: width .25s ease; }
 .progress .bar.indeterminate { width: 35%; background: #7aa7d4; animation: fb-slide 1.3s ease-in-out infinite; }
+.dialog.progress-dialog {
+  box-sizing: border-box;
+  width: min(600px, calc(100% - 16px)); min-width: 0;
+  height: min(420px, calc(100dvh - 16px));
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.progress-dialog > :is(h3, .foot) { flex: none; }
+.progress-dialog > .body { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; gap: 7px; }
+.progress-dialog .body > :not(.progress-details) { flex: none; }
+.progress-dialog .note { max-width: none; }
+.progress-dialog .progress { margin: 0; }
+.progress-details { flex: 1 1 100px; min-height: 60px; overflow: auto; display: grid; align-content: start; gap: 8px; }
+#import-progress-case { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#import-progress-message { height: 3em; overflow: auto; }
+#import-progress-log { max-height: 120px; padding: 3px 6px; }
+#import-progress-log:empty { display: none; }
 @keyframes fb-slide { 0% { margin-left: 0; } 50% { margin-left: 65%; } 100% { margin-left: 0; } }
 
 td.activecell{outline:1px solid var(--accent);outline-offset:-1px}

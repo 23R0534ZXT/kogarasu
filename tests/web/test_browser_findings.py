@@ -123,6 +123,38 @@ def _rows(page):
     return page.locator("#hayabusa-rows tr")
 
 
+def test_large_findings_table_pages_rows_but_searches_and_groups_all(server):
+    from _browser import browser_page
+    from playwright.sync_api import expect
+
+    size = 260
+    name = "Large findings"
+    lines = [
+        f"2026-11-02T10:00:00Z,Rule {i:03d},high,PC-{i:03d},Security,4624,Access,T1003,Details"
+        for i in range(size)
+    ]
+    make_case(server, name, HEADER + "\n".join(lines) + "\n")
+    with browser_page(server[0], name) as page:
+        command(page, "show-hayabusa", menu="findings")
+        expect(page.locator("#finding-summary")).to_contain_text("260 finding(s)")
+        rows = _rows(page)
+        assert 0 < rows.count() < size
+        assert rows.filter(has_text="Rule 259").count() == 0
+        page.get_by_role("button", name="Next findings page").click()
+        expect(rows.first).not_to_contain_text("Rule 000")
+        page.fill("#finding-search", "Rule 259")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("PC-259")
+        page.fill("#finding-search", "")
+        page.click("#finding-table-group")
+        page.locator("#table-group-levels input[value='1']").check()
+        page.click("#table-group-apply")
+        group = page.locator("#hayabusa-rows button").filter(has_text="Severity · high (260)")
+        group.click()
+        assert 0 < rows.count() < size
+        expect(page.locator("#finding-summary")).to_contain_text("260 finding(s)")
+
+
 def test_the_table_lists_one_finding_per_rule_and_host_with_its_counts(findings):
     page = findings
     assert _rows(page).count() == GROUPS
@@ -298,9 +330,11 @@ def test_parser_error_remains_visible_with_the_previous_findings(findings):
             }
         ),
     )
-    page.get_by_role("button", name="Run Hayabusa").click()
+    with page.expect_response(f"**/api/cases/{page.identifier}?include_headers=false"):
+        page.get_by_role("button", name="Run Hayabusa").click()
     expect(page.locator("#hayabusa-summary")).to_contain_text("Hayabusa did not write a CSV")
     expect(page.locator("#status")).to_have_text("Hayabusa: 1 collection(s) failed")
+    expect(page.get_by_role("tabpanel", name="Hayabusa findings")).to_be_visible()
     assert _rows(page).count() == GROUPS
 
 

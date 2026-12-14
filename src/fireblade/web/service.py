@@ -1177,7 +1177,9 @@ class Library:
         return chainsaw.run(self, identifier, progress)
 
     @_case_operation
-    def detect(self, identifier: str, min_level: str = "low", progress=None) -> dict:
+    def detect(
+        self, identifier: str, min_level: str = "low", progress=None, *, summary_only=False
+    ) -> dict:
         """Run the detection engine over the case's verified EVTX copies.
 
         `Collection.reopen` restores the import record — the files, their hashes
@@ -1233,32 +1235,36 @@ class Library:
             rows = []
             total = 0
             outputs = self._detection_csvs(entry, detection)
-            for path in outputs:
-                with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
-                    for record in csv.DictReader(stream):
-                        # One output row is one rule hit. Distinct records can
-                        # have identical timestamps, titles, hosts and EventIDs.
-                        total += 1
-                        if len(rows) < 2000:
-                            rows.append(
-                                {
-                                    key: record.get(key, "")
-                                    for key in (
-                                        "Timestamp",
-                                        "RuleTitle",
-                                        "Level",
-                                        "Computer",
-                                        "Channel",
-                                        "EventID",
-                                        "RecordID",
-                                        "RuleID",
-                                        "RuleFile",
-                                        "MitreTactics",
-                                        "MitreTags",
-                                        "Details",
-                                    )
-                                }
-                            )
+            recorded_count = detection.get("alerts")
+            if summary_only and outputs and type(recorded_count) is int and recorded_count >= 0:
+                # The reader counts every validated CSV row while writing the alert analysis.
+                total = recorded_count
+            else:
+                for path in outputs:
+                    with path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
+                        for record in csv.DictReader(stream):
+                            # Distinct rule hits can have identical timestamps and EventIDs.
+                            total += 1
+                            if not summary_only and len(rows) < 2000:
+                                rows.append(
+                                    {
+                                        key: record.get(key, "")
+                                        for key in (
+                                            "Timestamp",
+                                            "RuleTitle",
+                                            "Level",
+                                            "Computer",
+                                            "Channel",
+                                            "EventID",
+                                            "RecordID",
+                                            "RuleID",
+                                            "RuleFile",
+                                            "MitreTactics",
+                                            "MitreTags",
+                                            "Details",
+                                        )
+                                    }
+                                )
             results.append(
                 {
                     "collection": entry.name,
@@ -9106,7 +9112,10 @@ class Library:
             return lambda note: self.run_chainsaw(identifier, progress=note)
         if kind == "detect":
             return lambda note: self.detect(
-                identifier, payload.get("min_level") or "low", progress=note
+                identifier,
+                payload.get("min_level") or "low",
+                progress=note,
+                summary_only=payload.get("summary_only") is True,
             )
         if kind == "report":
             if payload.get("client"):

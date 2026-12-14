@@ -229,6 +229,46 @@ def test_inspect_sources_then_split_and_reassemble_from_tree(browser_page, host)
     page.wait_for_function("state.openCase?.analyses.length === 2")
 
 
+def test_splitting_an_inactive_family_reveals_its_source_folders(browser_page, host):
+    from contextlib import closing
+
+    from fireblade.web.service import Library
+
+    _, tmp = host
+    root = tmp / "Evidence"
+    deep = root / "Acquisition" / "Windows" / "Inventory"
+    for machine in ("Client A", "Client B"):
+        folder = deep / machine
+        folder.mkdir(parents=True)
+        (folder / f"amcache-{machine}.csv").write_text(f"Host,User\n{machine},Alice\n")
+    (root / "prefetch.csv").write_text("Host,User\nControl,Bob\n")
+    with closing(Library(tmp / "cases")) as library:
+        identifier = next(
+            c["id"] for c in library.cases()["cases"] if c["name"] == "Layout artifacts"
+        )
+        library.import_source(identifier, root, organization="artifacts")
+
+    page = browser_page
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Layout artifacts")) td >> nth=0')
+    tree = page.locator("#tree")
+    tree.locator("[data-analysis]").filter(has_text="Prefetch").click()
+    tree.get_by_role("button", name="Split Amcache into 2 grids").click()
+    page.wait_for_function("state.openCase?.analyses.length === 3")
+    for machine in ("Client A", "Client B"):
+        branch = tree.locator("[data-group-key]").filter(has=page.get_by_text(machine, exact=True))
+        assert branch.get_attribute("aria-expanded") == "true"
+    assert tree.get_by_role("button", name="Reassemble Amcache").count() == 2
+    assert (
+        tree.locator("[data-analysis].sel")
+        .get_by_role("button", name="Reassemble Amcache")
+        .is_visible()
+    )
+    tree.get_by_role("button", name="Reassemble Amcache").first.click()
+    page.wait_for_function("state.openCase?.analyses.length === 2")
+    assert tree.get_by_role("button", name="Split Amcache into 2 grids").is_visible()
+
+
 def test_layout_failure_refreshes_published_grids_before_retry(browser_page, host, monkeypatch):
     from fireblade.web.service import Library
 

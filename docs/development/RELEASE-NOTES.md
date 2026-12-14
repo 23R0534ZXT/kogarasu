@@ -17,6 +17,20 @@ four parsing workers, importing and combining 1,200 CSVs took 21.4 seconds
 instead of 30.4. The 672,000-row collection took 17.6 seconds instead of
 21.1. The checks matched rows, column values and source fingerprints.
 
+## Container revision 0.16.7-r3
+
+Refresh the import destination list after connecting a disk. Each mounted
+partition can have its own destination. Dropping files into a pending import
+keeps the selected destination.
+
+Timeline builds defer the source clock controls and reduce the number of chart
+elements. Hayabusa findings display 100 rows per page, with search and grouping
+over the full result. The progress dialog keeps a stable size and splitting an
+artifact family reveals its source folders.
+
+The README's **Update** command checks the running Host's image against the
+latest stable image and reuses its case, plug-in and import destination mounts.
+
 ## Container revision 0.16.7-r2
 
 The Linux/amd64 build uses the reader bundle from the qualified 0.16.6-r5

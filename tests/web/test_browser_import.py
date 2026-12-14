@@ -227,6 +227,86 @@ def test_a_folder_sent_from_the_browser_is_rebuilt_in_the_case_and_imported(empt
     ).read_bytes()
 
 
+@pytest.mark.parametrize("drop", [False, True])
+def test_destination_explains_case_storage_and_can_refresh_new_drive(empty_page, server, drop):
+    from playwright.sync_api import expect
+
+    page = empty_page
+    case_id = page.evaluate("state.openCase.id")
+    drive = server[1] / ".import-storage" / f"Invest-{case_id}"
+    endpoint = f"**/api/cases/{case_id}/import-destinations"
+    pending = []
+    page.route(endpoint, lambda route: pending.append(route), times=1)
+    with page.expect_request(endpoint):
+        pick_import_source(page, "import-file")
+    expect(page.locator("#preview-choose")).to_be_disabled()
+    expect(page.get_by_role("dialog", name="Import a file")).to_be_focused(timeout=1000)
+    [request] = pending
+    request.continue_()
+    select = page.get_by_label("Destination", exact=True)
+    expect(select).to_be_enabled(timeout=2000)
+    expect(page.locator("#import-destination-note")).to_contain_text("only destination")
+
+    drive.mkdir(parents=True, exist_ok=True)
+    disconnected = drive.parent.parent / f"{drive.name}-disconnected"
+    try:
+        page.get_by_role("button", name="Refresh destinations").click()
+        select.select_option(drive.name)
+        drive.rename(disconnected)
+        page.get_by_role("button", name="Refresh destinations").click()
+        expect(page.locator("#import-destination-note")).to_contain_text(
+            "This destination is unavailable"
+        )
+        expect(select).to_have_value(drive.name)
+        expect(page.locator("#preview-choose")).to_be_disabled()
+        disconnected.rename(drive)
+        page.get_by_role("button", name="Refresh destinations").click()
+        expect(page.locator("#preview-choose")).to_be_enabled()
+        if drop:
+            transfer = page.evaluate_handle(
+                r"""() => {
+                    const transfer = new DataTransfer();
+                    transfer.items.add(new File(["Name,Value\nA,1\n"], "disk.csv", {type: "text/csv"}));
+                    return transfer;
+                }"""
+            )
+            page.dispatch_event("#import-modal", "drop", {"dataTransfer": transfer})
+        else:
+            page.set_input_files(
+                "#preview-input",
+                {"name": "disk.csv", "mimeType": "text/csv", "buffer": b"Name,Value\nA,1\n"},
+            )
+        expect(page.locator("#preview-import")).to_be_enabled()
+        assert Path(page.evaluate("previewState.items[0].payload.path")).is_relative_to(drive)
+        expect(page.locator("#import-destination-note")).to_contain_text("staged")
+    finally:
+        # This list fixture is shared with the module's other import dialogs.
+        from shutil import rmtree
+
+        rmtree(drive, ignore_errors=True)
+        rmtree(disconnected, ignore_errors=True)
+
+
+@pytest.mark.parametrize("viewport", [(1400, 850), (500, 360)])
+def test_progress_dialog_keeps_its_size_as_log_lines_arrive(empty_page, viewport):
+    page = empty_page
+    page.set_viewport_size(dict(zip(("width", "height"), viewport)))
+    page.evaluate("void createOperation('task', 'Timeline', state.openCase.id)")
+    dialog = page.get_by_role("dialog", name="Timeline")
+    initial = dialog.bounding_box()
+    page.evaluate(
+        """() => updateOperation(displayedOperation, {
+            message: "Saving the timeline index: " + "/very-long-path".repeat(180),
+            log: Array.from({length: 12}, (_, number) => `Stage ${number} — ${"detail ".repeat(150)}`),
+            progress: {percent: 82, done: 8200, total: 10000, unit: "events"},
+        })"""
+    )
+    assert dialog.bounding_box() == initial
+    assert page.get_by_role("progressbar").get_attribute("aria-valuenow") == "82"
+    dialog.get_by_role("button", name="Keep running in background").click()
+    assert not dialog.is_visible()
+
+
 @pytest.mark.parametrize("folder", [False, True])
 def test_import_destination_holds_upload_and_analysis(empty_page, server, tmp_path, folder):
     page = empty_page

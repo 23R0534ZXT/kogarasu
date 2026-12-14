@@ -73,8 +73,10 @@ In PowerShell with Docker Desktop, the equivalent option for a second partition 
 `--mount "type=bind,source=D:\Kogarasu\Imports,target=/data/import-destinations/Invest"`.
 Keep the existing case and plug-in volumes when recreating the Host container.
 The directory must be writable by the Host service (UID 10001 in the container).
-Mount additional disks under different names. For a native Host process, set
-`FIREBLADE_IMPORT_STORAGE` to a directory containing the named destinations.
+Give each partition or external volume its own destination name, including when
+two partitions are on the same physical disk. Add one `--mount` per destination.
+For a native Host process, set `FIREBLADE_IMPORT_STORAGE` to a directory
+containing the named destinations.
 Reconnect a drive under the same name to reopen or resume its imports. Include
 the mounted destinations when backing up the case library.
 
@@ -151,7 +153,11 @@ Case containers use the published case image selected by `FIREBLADE_TAG`.
 
 ## Upgrade to a new release
 
-For a single Host container, follow the [container operations](../../README.md#operate-the-container).
+For a single Host container installed with Quick start, use the
+[update command](../../README.md#operate-the-container). If you start Host with custom
+`docker run` options, pull the new image first, stop and rename the old container,
+then run your original command with the new image and the same options and mounts.
+You can remove the renamed container after verifying the new Host at `/health`.
 For the driver, select the new release in `FIREBLADE_TAG`, keep the existing volume and
 certificate paths, and repeat the pull and Compose commands above.
 

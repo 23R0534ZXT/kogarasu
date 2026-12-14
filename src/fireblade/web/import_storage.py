@@ -80,18 +80,23 @@ class ImportStorage:
         volumes = self._volumes()
         for label in sorted(volumes.keys() | registered.keys()):
             volume = volumes.get(label)
-            available = volume is not None and os.access(volume, os.W_OK)
-            if available and label in registered:
+            reason = ""
+            if volume is None:
+                reason = "disconnected"
+            elif not os.access(volume, os.W_OK | os.X_OK):
+                reason = "no write access"
+            elif label in registered:
                 try:
                     self._attached(folder, label, volume, registered[label])
                 except (OSError, ValueError):
-                    available = False
+                    reason = "reconnect the original drive"
             choices.append(
                 {
                     "id": label,
                     "name": label,
                     "path": str(self.root / label / identifier),
-                    "available": available,
+                    "available": not reason,
+                    "reason": reason,
                 }
             )
         return choices
@@ -105,8 +110,8 @@ class ImportStorage:
         volume = self._volumes().get(label)
         if volume is None:
             raise ValueError(f"Import destination '{label}' is unavailable. Reconnect its drive.")
-        if not os.access(volume, os.W_OK):
-            raise ValueError(f"Import destination '{label}' is read-only.")
+        if not os.access(volume, os.W_OK | os.X_OK):
+            raise ValueError(f"Import destination '{label}' lacks write or directory access.")
         registered = self._registered(folder)
         if label in registered:
             return self._attached(folder, label, volume, registered[label])

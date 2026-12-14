@@ -104,7 +104,7 @@ def test_a_hayabusa_finding_opens_and_marks_its_alerts():
     assert "/bookmark-finding" in js
     assert "/detection/" in js and "/sources" in js
     # The run adds its alert analysis to the case: the client must not leave the tab.
-    assert "const detail = await api(`/api/cases/${id}`);" in js
+    assert "const detail = await api(`/api/cases/${id}?include_headers=false`);" in js
     assert "await loadFindings(true);" in js
 
 

@@ -16,6 +16,15 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Reduce repeated text parsing, CSV detection and index writes when combining
   collections.
 
+### Container revision 0.16.7-r3
+
+- Refresh import destinations, report unavailable volumes and keep the selected
+  partition when files are dropped into the import dialog.
+- Keep task progress dialogs at a stable size and reduce the browser rendering
+  work when a large timeline or Hayabusa run finishes.
+- Reveal the original source folders when splitting a family in Artifacts.
+- Add one-command updates for a standalone Host installed with Quick start.
+
 ### Container revision 0.16.7-r2
 
 - Reuse the qualified amd64 readers from 0.16.6-r5 when the pinned toolchain

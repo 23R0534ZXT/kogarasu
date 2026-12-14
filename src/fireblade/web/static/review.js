@@ -1402,7 +1402,7 @@ document.addEventListener("DOMContentLoaded", () => {
     iocPage(-iocState.offset);
   });
   const tables = {
-    "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique", 7: "Channel" }],
+    "hayabusa-rows": [ "finding-table-group", { 1: "Severity", 2: "Rule", 3: "Computer", 5: "Event ID", 6: "Technique", 7: "Channel" }, firstFindingPage],
     "imports-rows": [null, { 0: "Status", 1: "File", 2: "Reader", 3: "Reason" }, firstImportPage],
     "tracking-rows": [null, { 1: "Interest level", 3: "Information source", 4: "Impacted machine", tags: "Tags", confidence: "Confidence", verdict: "Verdict" }],
     "action-rows": [null, { 1: "Status", 2: "Priority", 3: "Owner" }],

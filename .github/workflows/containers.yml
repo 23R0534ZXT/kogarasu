@@ -367,6 +367,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Promote the built Host and Driver digests
+        id: promote
         env:
           HOST_DIGEST: ${{ needs.host.outputs.digest }}
           DRIVER_DIGEST: ${{ needs.driver.outputs.digest }}
@@ -406,6 +407,9 @@ jobs:
             echo "Release $current_release is current; the revision is available by its pinned tag."
             exit 0
           fi
+          previous=$(docker buildx imagetools inspect "$registry/kogarasu:latest" | awk '$1 == "Digest:" {print $2}')
+          [[ "$previous" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
           for image in kogarasu-driver kagarasu-driver; do
             docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
           done
@@ -423,3 +427,36 @@ jobs:
             fi
             docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$HOST_DIGEST"
           done
+      - name: Verify the README update command from GitHub
+        if: steps.promote.outputs.previous != '' && github.repository == '23R0534ZXT/kogarasu'
+        env:
+          PREVIOUS: ${{ steps.promote.outputs.previous }}
+          EXPECTED: ${{ needs.host.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ghcr.io/23r0534zxt/kogarasu:latest
+          repository=${image%:*}
+          work=$(mktemp -d)
+          cd "$work"
+          mkdir cases imports
+          chmod 0777 imports
+          previous="$repository@$PREVIOUS"
+          docker pull --platform linux/amd64 "$previous"
+          docker tag "$previous" "$image"
+          docker run --pull never -d --name kogarasu --restart unless-stopped \
+            -p 127.0.0.1:18880:8080 -v "$work/cases:/data/cases" \
+            -v kogarasu-update-test-plugins:/data/plugins \
+            --mount "type=bind,source=$work/imports,target=/data/import-destinations/Invest" "$image"
+          old=$(docker inspect --format '{{.Id}}' kogarasu)
+          docker exec kogarasu python -c 'from pathlib import Path; Path("/data/import-destinations/Invest/update-check").write_text("preserved")'
+          curl -fsSLo kogarasu-update.sh --retry 5 --retry-all-errors \
+            https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh
+          bash kogarasu-update.sh
+          updated=$(docker inspect --format '{{.Id}}' kogarasu)
+          if [[ "$PREVIOUS" != "$EXPECTED" ]]; then [[ "$updated" != "$old" ]]; fi
+          [[ $(docker inspect --format '{{.Image}}' kogarasu) == "$(docker image inspect --format '{{.Id}}' "$repository@$EXPECTED")" ]]
+          docker exec kogarasu python -c 'from pathlib import Path; assert Path("/data/import-destinations/Invest/update-check").read_text() == "preserved"'
+          curl -fsS --retry 8 --retry-all-errors http://127.0.0.1:18880/health | jq -e '.status == "ok"'
+          curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
+          [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$updated" ]]

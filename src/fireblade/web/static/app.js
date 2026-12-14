@@ -1148,7 +1148,7 @@ async function runTask(kind, params, title, caseId = state.openCase?.id, context
 /* ---------- import preview ---------- */
 
 const previewState = { items: [], capacity: null, folder: false, reading: null,
-  destinationLocked: false, destinationRequest: null, spaceFields: null };
+  destinationLocked: false, destinationRequest: null, destinationError: "", spaceFields: null };
 
 function currentPreview(caseId, items) {
   return state.openCase?.id === caseId && previewState.items === items &&
@@ -1274,31 +1274,53 @@ function importDestinationFields(fields, destination = $("import-destination").v
 
 async function loadImportDestinations(caseId) {
   const select = $("import-destination");
-  const request = previewState.destinationRequest = {};
+  const request = previewState.destinationRequest = new AbortController();
+  const timeout = setTimeout(() => request.abort(new DOMException("Destination check timed out.", "TimeoutError")), 8000);
+  previewState.destinationError = "";
   const current = () => previewState.destinationRequest === request && state.openCase?.id === caseId
     && $("import-modal").classList.contains("show");
+  renderPreview();
   try {
-    const destinations = await api(`/api/cases/${caseId}/import-destinations`);
+    const destinations = await apiAbortable(`/api/cases/${caseId}/import-destinations`, request.signal);
     if (!current()) return;
-    const value = select.value;
-    select.replaceChildren(...destinations.map(({id, name, path, available}) => {
-      const option = new Option(available ? name : `${name} (unavailable)`, id);
+    const previous = select.selectedOptions[0];
+    const value = previous?.value || "";
+    const options = destinations.map(({id, name, path, available, reason}) => {
+      const option = new Option(available ? name : `${name} (${reason || "unavailable"})`, id);
       option.disabled = !available;
       option.title = path;
       return option;
-    }));
-    select.value = destinations.some(item => item.id === value && item.available) ? value : "";
+    });
+    if (value && !destinations.some(item => item.id === value)) {
+      const missing = new Option(`${value} (disconnected)`, value);
+      missing.disabled = true;
+      missing.title = previous.title;
+      options.push(missing);
+    }
+    select.replaceChildren(...options);
+    select.value = value;
     select.title = select.selectedOptions[0]?.title || "";
-    renderPreview();
   } catch (error) {
-    if (current()) say(`Import destinations unavailable. ${error.message}`, true);
+    if (current()) previewState.destinationError = error.message;
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      previewState.destinationRequest = null;
+      renderPreview();
+    }
   }
+}
+
+function cancelImportDestinations() {
+  previewState.destinationRequest?.abort();
+  previewState.destinationRequest = null;
 }
 
 function openImportDialog(folder = false) {
   if (!state.openCase) { say("Open a case before importing", true); return; }
   previewState.items = [];
   cancelPreviewReading();
+  cancelImportDestinations();
   previewState.capacity = null;
   previewState.folder = folder;
   previewState.destinationLocked = false;
@@ -1849,12 +1871,25 @@ function renderPreview() {
   renderFolderCapacity();
   const busy = Boolean(previewState.reading);
   const destination = $("import-destination");
-  destination.disabled = busy || previewState.destinationLocked || destination.options.length < 2;
-  for (const id of ["preview-choose", "preview-delimiter", "preview-encoding", "preview-server"])
-    $(id).disabled = busy;
-  document.querySelector('[data-act="preview-path"]').disabled = busy;
+  const loadingDestination = Boolean(previewState.destinationRequest);
+  const unavailable = Boolean(destination.selectedOptions[0]?.disabled);
+  const sourceBlocked = busy || loadingDestination || unavailable;
+  destination.disabled = busy || loadingDestination || previewState.destinationLocked;
+  $("import-destination-refresh").disabled = busy || loadingDestination;
+  const destinationNote = $("import-destination-note");
+  const message = loadingDestination ? "Checking the destinations visible to Host…"
+    : unavailable ? "This destination is unavailable. Reconnect its drive or choose another destination."
+    : previewState.destinationError ? `Could not check the destinations. ${previewState.destinationError}`
+    : previewState.destinationLocked ? "Browser files are staged here. Reopen the import to choose a different destination."
+    : [...destination.options].some(option => option.value && !option.disabled) ? ""
+    : "Case storage is the only destination available. Mount a writable folder on Host to add a disk.";
+  destinationNote.hidden = !message;
+  destinationNote.textContent = message;
+  for (const id of ["preview-delimiter", "preview-encoding"]) $(id).disabled = busy;
+  for (const id of ["preview-choose", "preview-server"]) $(id).disabled = sourceBlocked;
+  document.querySelector('[data-act="preview-path"]').disabled = sourceBlocked;
   renderPreviewSheets();
-  $("preview-import").disabled = busy || previewState.capacity?.loading ||
+  $("preview-import").disabled = sourceBlocked || previewState.capacity?.loading ||
     !previewState.items.some(previewImportable);
   if (!previewState.items.length) { box.innerHTML = ""; return; }
   box.innerHTML = previewState.items.map((item, index) => {
@@ -2763,6 +2798,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       $("coverage-plan-modal").classList.remove("show");
       previewState.items = [];
       cancelPreviewReading();
+      cancelImportDestinations();
       $("import-modal").classList.remove("show");
       resetExportTemplate("tracking-template", detail.id);
       resetExportTemplate("tracking-report-template", detail.id);
@@ -2781,6 +2817,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       || detail.analyses.find(item => item.active && item.session_view && !item.unavailable_destination)
       || initialCaseAnalysis(detail);
     state.analysis = analysis?.index ?? 0;
+    if (familyLayout && analysis?.family_layout) revealFamilyTree(detail, analysis);
     resetAnalysisQuery();
     if (analysis?.session_view) applyViewFields(analysis.session_view);
     syncCaseLayout(detail, changedCase);
@@ -2788,6 +2825,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     $("resume-investigation").hidden = false;
     showTab(timelineVisible ? "timeline" : workspaceTab || "analyses");
     renderTree();
+    if (familyLayout) $("tree").querySelector("[data-analysis].sel")?.scrollIntoView({block: "nearest"});
     renderCases();
     // Closed analyses populate a secondary tree section after the active grid can open.
     api(`/api/cases/${identifier}/closed`).then(({ closed }) => {
@@ -2831,6 +2869,7 @@ function closeCase({ discardConfirmed = false } = {}) {
   $("coverage-plan-modal").classList.remove("show");
   previewState.items = [];
   cancelPreviewReading();
+  cancelImportDestinations();
   $("import-modal").classList.remove("show");
   searchResults.setCase(null);
   if (searchVisible) showTab("analyses");
@@ -3949,12 +3988,13 @@ function showHelp(name) {
 
 const LEVEL_COLOURS = { critical: "#8b1c1c", high: "#c05621", medium: "#b7791f",
                         low: "#2b6cb0", informational: "#4a5568" };
-const findingState = { groups: [], incidents: [], source: "", analysis: null, shown: [], loaded: false };
+const FINDINGS_PAGE_SIZE = 100;
+const findingState = { groups: [], incidents: [], source: "", analysis: null, shown: [], loaded: false, offset: 0 };
 let findingReadRevision = 0;
 
 function resetFindings() {
   findingReadRevision += 1;
-  Object.assign(findingState, { groups: [], incidents: [], source: "", analysis: null, shown: [], loaded: false });
+  Object.assign(findingState, { groups: [], incidents: [], source: "", analysis: null, shown: [], loaded: false, offset: 0 });
   $("finding-search").value = "";
   $("hayabusa-summary").textContent = "No detection run yet.";
   renderFindingView();
@@ -3983,6 +4023,7 @@ async function loadFindings(force) {
     findingState.source = payload.source || "";
     findingState.analysis = payload.analysis === undefined ? null : payload.analysis;
     findingState.loaded = true;
+    findingState.offset = 0;
     if (payload.error) say(payload.error, true);
     renderFindingView();
   } catch (error) {
@@ -4018,7 +4059,10 @@ function renderFindingView() {
   const groups = shownFindings();
   renderFindingSeverity(groups);
   if (view === "table") renderFindingTable(groups);
-  else drawFindingMap(view, groups);
+  else {
+    $("finding-pager").hidden = true;
+    drawFindingMap(view, groups);
+  }
 }
 
 /* The findings on screen: the filter reads the rule, the host and the event ids,
@@ -4037,10 +4081,53 @@ function shownFindings() {
      group.techniques, group.level].join(" ").toLowerCase().includes(term));
 }
 
-function renderFindingTable(groups) {
-  findingState.shown = groups;
-  $("hayabusa-rows").innerHTML = groups.length
-    ? groups.map((group, position) => `<tr>
+function findingTableValue(finding, field) {
+  switch (String(field)) {
+    case "1": return finding.level || "";
+    case "2": return [finding.title, finding.rule_id || finding.rule_file].filter(Boolean).join(" ");
+    case "3": return finding.host || "";
+    case "5": return (finding.event_ids || []).join(", ");
+    case "6": return finding.techniques || "";
+    case "7": return finding.channel || "(none)";
+    default: return "";
+  }
+}
+
+function firstFindingPage() {
+  findingState.offset = 0;
+  renderFindingView();
+}
+
+function renderFindingTable(findings) {
+  const body = $("hayabusa-rows");
+  const group = tableGroups.get(body);
+  const field = group?.levels[group.path.length];
+  const matches = group?.path.length ? findings.filter(finding =>
+    group.path.every((value, i) => findingTableValue(finding, group.levels[i]) === value)) : findings;
+  let groups = null;
+  if (field !== undefined) {
+    groups = new Map();
+    for (const finding of matches) {
+      const key = findingTableValue(finding, field);
+      groups.set(key, (groups.get(key) || 0) + 1);
+    }
+  }
+  const total = groups?.size ?? matches.length;
+  const start = findingState.offset = Math.max(0,
+    Math.min(findingState.offset, Math.floor((total - 1) / FINDINGS_PAGE_SIZE) * FINDINGS_PAGE_SIZE));
+  const end = Math.min(start + FINDINGS_PAGE_SIZE, total);
+  $("finding-pager").hidden = total <= FINDINGS_PAGE_SIZE;
+  $("finding-prev").disabled = start === 0;
+  $("finding-next").disabled = end === total;
+  $("finding-range").textContent = `${total ? start + 1 : 0}–${end} of ${total} ${groups ? "groups" : "findings"}`;
+  if (group) paintTableGroupTrail(group);
+  findingState.shown = groups ? [] : matches.slice(start, end);
+  if (groups?.size) {
+    body.replaceChildren(tableGroupRows(group, field, [...groups].slice(start, end), 9));
+    return;
+  }
+  body.innerHTML = findingState.shown.length
+    ? findingState.shown.map((group, position) => `<tr>
         <td>${escapeHtml(caseTime(group.start) || "(undated)")}${group.end && group.end !== group.start
           ? `<br><small>to ${escapeHtml(caseTime(group.end))}</small>` : ""}</td>
         <td>${escapeHtml(group.level || "")}</td>
@@ -5825,12 +5912,14 @@ const hayabusaState = { runs: [] };
 async function runHayabusa() {
   if (!state.openCase) { say("Open a case first", true); return; }
   const { id } = state.openCase;
+  const revision = caseOpenRevision;
+  const current = () => state.openCase?.id === id && caseOpenRevision === revision;
   const level = $("hayabusa-level").value;
   $("hayabusa-summary").textContent = "Running the detection engine — this can take a minute…";
   say("Hayabusa: running…");
   try {
-    const payload = await runTask("detect", { min_level: level }, "Hayabusa");
-    if (state.openCase?.id !== id) return;
+    const payload = await runTask("detect", { min_level: level, summary_only: true }, "Hayabusa");
+    if (!current()) return;
     const stopped = payload?.runs?.some((run) => run.status === "cancelled")
       || (!payload && $("status").textContent === "Hayabusa: stopped");
     if (stopped) {
@@ -5853,16 +5942,18 @@ async function runHayabusa() {
     $("hayabusa-summary").innerHTML = `${payload.total} finding(s) — ${runs}`;
     // The run adds its alert analysis to the case: refresh the tree without
     // leaving the findings the analyst just asked for.
-    const detail = await api(`/api/cases/${id}`);
-    if (state.openCase?.id !== id) return;
+    say("Hayabusa: loading findings…");
+    const detail = await api(`/api/cases/${id}?include_headers=false`);
+    if (!current()) return;
+    detail.closed = state.openCase.closed;
     state.openCase = detail;
     renderTree();
     await loadFindings(true);
-    if (state.openCase?.id !== id) return;
+    if (!current()) return;
     say(failed.length ? `Hayabusa: ${failed.length} collection(s) failed` :
       `Hayabusa: ${payload.total} finding(s) at level ${level}+`, failed.length > 0);
   } catch (error) {
-    if (state.openCase?.id !== id) return;
+    if (!current()) return;
     $("hayabusa-summary").textContent = error.message;
     say(error.message, true);
   }
@@ -8006,7 +8097,7 @@ const timelineState = { offset: 0, text: "", kind: "text", payload: null, dates:
                        row: null, source: null, rangeRecords: false,
                        window: null, history: [], hidden: new Set(), start: null, end: null, seq: 0,
                        columnFilters: {}, sort: "date", descending: false, request: null, loading: false,
-                       selectedEvent: null, selectedColumn: 3 };
+                       selectedEvent: null, selectedColumn: 3, clockSource: null };
 let timelineNoteDraft = null;
 let timelineBookmarkWrite = false;
 /* The window is a pair of bucket indices, the selection a pair of times: the chart
@@ -8025,7 +8116,7 @@ function resetTimeline() {
     offset: 0, text: "", kind: "text", payload: null, dates: {},
     row: null, source: null, window: null, history: [], start: null, end: null, rangeRecords: false,
     columnFilters: {}, sort: "date", descending: false, request: null, loading: false,
-    selectedEvent: null, selectedColumn: 3,
+    selectedEvent: null, selectedColumn: 3, clockSource: null,
   });
   timelineNoteDraft = null;
   timelineState.seq++;
@@ -8077,7 +8168,6 @@ async function migrateSourceClocks(detail) {
 }
 
 function renderTimelineDates(payload) {
-  const box = $("timeline-dates");
   const zone = state.openCase?.display_timezone || "UTC";
   const dateLabel = `Date ${zone}`;
   TIMELINE_RECORD_COLUMNS[0] = dateLabel;
@@ -8089,8 +8179,19 @@ function renderTimelineDates(payload) {
   $("timeline-column-filters").querySelector('[data-timeline-column="date"]').setAttribute("aria-label", "Filter " + dateLabel);
   $("timeline-chart-title").querySelector("small").textContent = zone;
   $("timeline-axis").setAttribute("aria-label", zone + " time axis");
-  const sources = payload.sources || [];
-  const items = sources.map((source) => {
+  renderTimelineClocks(payload);
+}
+
+function renderTimelineClocks(payload) {
+  const box = $("timeline-dates");
+  if (!box.parentElement.open) { box.replaceChildren(); return; }
+  const sources = payload?.sources || [];
+  const chooseSource = sources.length > 12;
+  const current = sources.find(item => item.id === timelineState.clockSource) || sources[0];
+  const sourcePicker = chooseSource ? `<label>Source <select class="select" id="timeline-clock-source">
+    ${sources.map(source => `<option value="${source.id}" ${source === current ? "selected" : ""}>${escapeHtml(source.name)}</option>`).join("")}
+    </select></label>` : "";
+  const items = (chooseSource ? [current] : sources).map((source) => {
     const analysis = source.id;
     const chosen = source.chosen || "auto";
     const zone = source.timezone || "UTC";
@@ -8128,7 +8229,7 @@ function renderTimelineDates(payload) {
         title="IANA time zone for dates without a source offset"></label>
       <span class="tdates-description" title="${escapeHtml(alternatives || counts)}">${escapeHtml([help || counts, alternatives && `${fields.length} clock fields`, assumption].filter(Boolean).join(" · "))}</span>${preview}</div>`;
   }).join("");
-  box.innerHTML = items || '<p class="note">Build the timeline to see its source clocks.</p>';
+  box.innerHTML = sourcePicker + (items || '<p class="note">Build the timeline to see its source clocks.</p>');
 }
 
 async function applyTimelineDates(event) {
@@ -8858,34 +8959,42 @@ function timelineRange(hist) {
 
 function timelineBars(hist, shown) {
   const totals = new Map();
-  const visible = new Set(shown.map(({ source }) => source.id));
+  const visible = new Map(shown.map(({ source }) => [source.id, source.name]));
   for (const [sourceIndex, bucket, count] of hist.rows) {
-    // A hidden source keeps its colour slot but stops feeding the bars.
-    if (timelineState.hidden.has(sourceIndex)) continue;
     if (!visible.has(sourceIndex)) continue;
-    if (!totals.has(bucket)) totals.set(bucket, []);
-    totals.get(bucket).push([sourceIndex, count]);
+    if (!totals.has(bucket)) totals.set(bucket, { count: 0, segments: [] });
+    const total = totals.get(bucket);
+    total.count += count;
+    total.segments.push([sourceIndex, count]);
   }
   const { start, end } = timelineRange(hist);
-  const peak = Math.max(1, ...[...totals.entries()]
-    .filter(([bucket]) => bucket >= start && bucket <= end)
-    .map(([, segments]) => segments.reduce((sum, seg) => sum + seg[1], 0)));
+  let peak = 1;
+  for (let bucket = start; bucket <= end; bucket += 1) peak = Math.max(peak, totals.get(bucket)?.count || 0);
   const bars = [];
   const chartHeight = Math.max(24, $("timeline-hist").clientHeight - 6);
   for (let bucket = start; bucket <= end; bucket += 1) {
-    const segments = totals.get(bucket) || [];
-    const height = segments.reduce((sum, seg) => sum + seg[1], 0);
+    const total = totals.get(bucket);
+    if (!total?.count) {
+      bars.push(`<span class="bar empty-bin" data-bucket="${bucket}" aria-hidden="true"></span>`);
+      continue;
+    }
+    const { count, segments } = total;
     const [from, to] = bucketBounds(hist, bucket);
-    const details = segments.map(([id, count]) =>
-      `${shown.find(item => item.source.id === id)?.source.name}: ${count}`).join(", ");
-    const label = `${instantLabel(from)} to ${instantLabel(to)} · ${height} event(s) · ${details}`;
-    const inner = segments.map(([sourceIndex, count]) =>
-      `<span class="seg" style="height:${Math.max(1, count / peak * chartHeight)}px;`
-      + `background:${TIMELINE_COLORS[sourceIndex % TIMELINE_COLORS.length]}"></span>`).join("");
-    bars.push(height
-      ? `<button type="button" class="bar" data-bucket="${bucket}" title="${escapeHtml(label)}"
-           aria-label="${escapeHtml(label)}" aria-controls="timeline-rows">${inner}</button>`
-      : `<span class="bar empty-bin" data-bucket="${bucket}" aria-hidden="true"></span>`);
+    const details = segments.slice(0, 6).map(([id, rows]) => `${visible.get(id)}: ${rows}`).join(", ");
+    const other = segments.length > 6 ? ` and ${segments.length - 6} more sources` : "";
+    const label = escapeHtml(`${instantLabel(from)} to ${instantLabel(to)} · ${count} event(s) · ${details}${other}`);
+    // One stack per bucket keeps the DOM bounded even when thousands of sources overlap.
+    let rows = 0;
+    const stops = segments.map(([id, amount]) => {
+      const top = 100 * rows / count;
+      rows += amount;
+      return `${TIMELINE_COLORS[id % TIMELINE_COLORS.length]} ${top}% ${100 * rows / count}%`;
+    });
+    const colour = segments.length === 1 ? TIMELINE_COLORS[segments[0][0] % TIMELINE_COLORS.length]
+      : `linear-gradient(to bottom, ${stops.join(",")})`;
+    bars.push(`<button type="button" class="bar" data-bucket="${bucket}" title="${label}"
+        aria-label="${label}" aria-controls="timeline-rows"><span class="seg"
+        style="height:${Math.max(1, count / peak * chartHeight)}px;background:${colour}"></span></button>`);
   }
   return bars.join("");
 }
@@ -9211,11 +9320,9 @@ async function changeFamilyLayout(index) {
     const result = await runTask("family-layout", { family, split },
       split ? `Splitting ${item.family}` : `Reassembling ${item.family}`, caseId);
     if (!result || !current()) return;
-    const active = currentAnalysis();
-    const destination = active?.family_layout?.grid === family.grid ? result.first_path : active?.recorded_path;
     resetIoc();
     sourceTree.clear();
-    if (await openCase(caseId, destination, true, undefined, true)
+    if (await openCase(caseId, result.first_path, true, undefined, true)
         && state.openCase?.id === caseId && caseOpenRevision === revision + 1)
       say(`${item.family} · ${result.grids} grids · ${result.rows} rows`);
   } catch (error) {
@@ -9290,6 +9397,28 @@ function treeCollections(analyses) {
   return indexed;
 }
 
+function treeFolderKey(parent, name) {
+  return `${parent}/${JSON.stringify(name)}`;
+}
+
+function revealFamilyTree(detail, analysis) {
+  const collection = analysis.collection?.key || "";
+  const family = analysis.family_layout.grid;
+  const branches = new Set([`c|${collection}`, `f|${collection}|${analysis.family || "Other artifacts"}`]);
+  for (const member of detail.analyses) {
+    if (member.family_layout?.grid !== family || member.collection?.key !== collection) continue;
+    let key = `d|${collection}`;
+    for (const name of member.tree_folders || []) {
+      key = treeFolderKey(key, name);
+      branches.add(key);
+    }
+  }
+  for (const key of branches) {
+    treeState.initialized.add(key);
+    treeState.collapsed.delete(key);
+  }
+}
+
 function treeFolderIndex(owner) {
   if (owner.folderTree) return owner.folderTree;
   const root = {key: `d|${owner.key}`, children: new Map(), leaves: [], analyses: new Set()};
@@ -9301,7 +9430,7 @@ function treeFolderIndex(owner) {
     let node = root;
     for (const name of parts) {
       if (!node.children.has(name)) {
-        const key = `${node.key}/${JSON.stringify(name)}`;
+        const key = treeFolderKey(node.key, name);
         node.children.set(name, {key, name, children: new Map(), leaves: [], analyses: new Set()});
       }
       node = node.children.get(name);
@@ -11461,7 +11590,7 @@ function wireDialogAccessibility() {
     const current = open.at(-1);
     if (current === previous) return;
     if (current && !current.dialog.contains(document.activeElement)) {
-      const first = current.dialog.querySelector("[data-initial-focus]") || current.dialog;
+      const first = current.dialog.querySelector("[data-initial-focus]:not(:disabled)") || current.dialog;
       first.focus({ preventScroll: true });
     } else if (!current && (document.activeElement === document.body ||
         previous?.dialog.contains(document.activeElement))) {
@@ -11583,7 +11712,11 @@ function wire() {
   $("import-destination").addEventListener("change", () => {
     const select = $("import-destination");
     select.title = select.selectedOptions[0]?.title || "";
+    renderPreview();
     refreshImportSpace("import", previewState.spaceFields || { kind: previewState.folder ? "folder" : "file" });
+  });
+  $("import-destination-refresh").addEventListener("click", () => {
+    if (state.openCase) loadImportDestinations(state.openCase.id);
   });
   $("import-progress-stop").addEventListener("click", stopImportJob);
   $("import-preview-panel").addEventListener("toggle", () => paintProgressPreview(displayedOperation));
@@ -12251,7 +12384,9 @@ function wire() {
     if (!state.openCase || !event.dataTransfer?.files?.length) return;
     event.preventDefault();
     document.body.classList.remove("dropping");
-    openImportDialog();
+    if ($("import-modal").classList.contains("show")) {
+      if ($("preview-choose").disabled) return;
+    } else openImportDialog();
     previewFiles([...event.dataTransfer.files]);
   });
 
@@ -12340,10 +12475,17 @@ function wire() {
     if (file) await importLayout(file);
     event.target.value = "";
   });
-  $("finding-search").addEventListener("input", renderFindingView);
+  $("finding-search").addEventListener("input", firstFindingPage);
   $("finding-view").addEventListener("change", renderFindingView);
   $("finding-group").addEventListener("change", renderFindingView);
-  $("finding-level").addEventListener("change", renderFindingView);
+  $("finding-level").addEventListener("change", firstFindingPage);
+  for (const [direction, steps] of [["prev", -1], ["next", 1]]) {
+    $(`finding-${direction}`).addEventListener("click", () => {
+      findingState.offset += steps * FINDINGS_PAGE_SIZE;
+      $("finding-table").querySelector(".gridbody").scrollTop = 0;
+      renderFindingView();
+    });
+  }
   $("coverage-plan").addEventListener("click", openCoveragePlan);
   $("coverage-plan-apply").addEventListener("click", applyCoveragePlan);
   $("coverage-profile").addEventListener("change", () => { coverageTools = null; });
@@ -12538,7 +12680,13 @@ function wire() {
   $("action-delete").addEventListener("click", () => removeActionRow(selectedAction()));
   const zones = ["UTC", ...(Intl.supportedValuesOf?.("timeZone") || ["Europe/Paris", "America/New_York", "Asia/Tokyo"])];
   $("timeline-zones").replaceChildren(...zones.map(zone => new Option(zone)));
-  $("timeline-dates").addEventListener("change", applyTimelineDates);
+  $("timeline-dates").parentElement.addEventListener("toggle", () => renderTimelineClocks(timelineState.payload));
+  $("timeline-dates").addEventListener("change", event => {
+    if (event.target.id !== "timeline-clock-source") { applyTimelineDates(event); return; }
+    timelineState.clockSource = Number(event.target.value);
+    renderTimelineClocks(timelineState.payload);
+    $("timeline-clock-source").focus();
+  });
   $("timeline-lane").addEventListener("change", (event) => {
     const selected = event.target.value;
     const sources = timelineState.payload?.sources || [];
@@ -12725,7 +12873,10 @@ function closeModals({ progressTransition = false } = {}) {
   displayedOperation = null;
   $("disk-recovery-key").value = "";
   if (askState.resolve) answerAsk(null);
-  if ($("import-modal").classList.contains("show")) cancelPreviewReading();
+  if ($("import-modal").classList.contains("show")) {
+    cancelPreviewReading();
+    cancelImportDestinations();
+  }
   document.querySelectorAll(".modal").forEach((node) => node.classList.remove("show"));
   closeMenus();
 }

@@ -122,7 +122,7 @@ echo "Kogarasu is starting at http://localhost:8080"
 ```
 
 This command is for Ubuntu/Debian with APT, sudo and systemd. It does not remove an
-existing Kogarasu container; for an upgrade, use the instructions in
+existing Kogarasu container. To update it, use the instructions in
 [Operate the container](#operate-the-container).
 
 ### Other platforms / Docker already configured
@@ -173,12 +173,24 @@ and [raw artifact pack](https://github.com/23R0534ZXT/kogarasu/releases/download
 | --- | --- |
 | Check startup | Run `docker logs kogarasu` and check the version reported by `/health`. |
 | Stop or resume | Run `docker stop kogarasu` or `docker start kogarasu`. |
-| Upgrade | Pull the new image, stop and remove your existing container, then repeat the quick start using its case directory and plug-in volume. See the [rename migration](deploy/host/README.md#upgrading-from-kagarasu) for deployments created before 0.15.1. |
+| Update | Run the command below to check for and install the latest stable Host image. |
 | Select a version | The `:latest` tag follows stable releases and their qualified corrections. For a repeatable deployment, use the pinned image tag in the release notes. The `:edge` tag follows `main`. |
 | Work offline | Use the [air-gapped release package](deploy/offline/README.md): transfer, verify, extract and install without a pull. |
 
+For the online Host installed with **Quick start**, run this command in Bash.
+
+```bash
+curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
+```
+
+Use `sudo bash kogarasu-update.sh` in place of `bash kogarasu-update.sh` if your Docker commands require `sudo`.
+From a repository checkout, the same command is `bash deploy/host/update.sh`.
+The script compares Docker image IDs, so it detects corrections published under the same version number.
+If an update is needed, it reuses the case, plug-in and import destination mounts.
+An already stopped Host stays stopped. For the Driver, offline installations and custom `docker run` options, see the [deployment guide](deploy/host/README.md#upgrade-to-a-new-release).
+
 The optional update notice checks GitHub's public releases API and caches the result for
-six hours. The release notes identify the changes to review before an upgrade. [Published releases](https://github.com/23R0534ZXT/kogarasu/releases)
+six hours. Review changes in the [published release notes](https://github.com/23R0534ZXT/kogarasu/releases).
 
 ## One container per case
 

@@ -391,7 +391,10 @@ def test_detection_refuses_with_a_readable_reason(service):
 
 
 @pytest.mark.parametrize(("level", "events"), [("high", ["104"]), ("critical", [])])
-def test_detection_reports_and_exports_only_the_current_run(service, monkeypatch, level, events):
+@pytest.mark.parametrize("summary_only", [False, True])
+def test_detection_reports_and_exports_only_the_current_run(
+    service, monkeypatch, level, events, summary_only
+):
     from types import SimpleNamespace
 
     from fireblade.core.collection import Collection
@@ -416,17 +419,34 @@ def test_detection_reports_and_exports_only_the_current_run(service, monkeypatch
         text = header + (high if min_level == "high" else "")
         (latest / "hayabusa.csv").write_text(text, encoding="utf-8")
         output.write_text(text, encoding="utf-8")
-        report["detection"] = {"outputs": [{"csv": str(output)}], "status": "complete"}
+        report["detection"] = {
+            "outputs": [{"csv": str(output)}],
+            "status": "complete",
+            "alerts": len(events),
+        }
         report_path.write_text(json.dumps(report), encoding="utf-8")
 
     monkeypatch.setattr(
         Collection, "reopen", lambda *_: SimpleNamespace(report=report, analyze=analyze)
     )
-    result = library.detect(identifier, level)
+    if summary_only:
+        import time
+
+        job = library.start_task(identifier, "detect", {"min_level": level, "summary_only": True})[
+            "job"
+        ]
+        deadline = time.monotonic() + 10
+        while (task := library.task(job))["status"] == "running" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert task["status"] == "done", task
+        result = task["result"]
+        assert result["findings"] == result["runs"][0]["findings"] == []
+    else:
+        result = library.detect(identifier, level)
+        assert [row["EventID"] for row in result["findings"]] == events
     source = library.detection_sources(identifier, collection.name)
     with source.open(encoding="utf-8", newline="") as stream:
         exported_events = [row["EventID"] for row in csv.DictReader(stream)]
-    assert [row["EventID"] for row in result["findings"]] == events
     assert result["total"] == len(events)
     assert exported_events == events
     assert library.graph(identifier).get("groups", 0) == len(events)

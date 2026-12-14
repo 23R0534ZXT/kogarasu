@@ -460,6 +460,7 @@ def test_each_analysis_can_be_read_with_another_date_column_or_none_at_all(timel
     page = timeline
     page.get_by_text("Source clocks", exact=True).click()
     first = page.locator("#timeline-dates select[data-source]").first
+    first.wait_for()
     options = first.locator("option").evaluate_all("els => els.map(e => e.value)")
     assert options[:2] == ["auto", "none"] and "Time" in options, options
     assert "702 dated" in _info(page)
@@ -472,6 +473,33 @@ def test_each_analysis_can_be_read_with_another_date_column_or_none_at_all(timel
     page.wait_for_function(
         "document.getElementById('timeline-info').innerText.includes('— 702 dated')", timeout=30000
     )
+
+
+def test_timeline_mounts_clock_settings_only_when_opened(timeline):
+    from playwright.sync_api import expect
+
+    page = timeline
+    clocks = page.get_by_text("Source clocks", exact=True)
+    controls = page.locator("#timeline-dates select[data-source]")
+    expect(controls).to_have_count(0, timeout=1000)
+    clocks.click()
+    expect(controls).to_have_count(3)
+    expect(controls.first.locator('option[value="Time"]')).to_have_count(1)
+    clocks.click()
+    expect(controls).to_have_count(0)
+
+
+def test_chart_uses_one_stack_per_bucket_and_keeps_source_counts(timeline):
+    chart = timeline.locator("#timeline-hist")
+    stacks = chart.locator("button.bar .seg")
+    assert stacks.count() == chart.locator("button.bar").count()
+    combined = chart.get_by_role(
+        "button", name=re.compile(r"events\.csv: .*proxy\.csv:|proxy\.csv: .*events\.csv:")
+    )
+    assert combined.count() > 0
+    combined.first.click()
+    timeline.wait_for_function("!timelineState.loading && timelineState.rangeRecords")
+    assert _count(timeline) < 704
 
 
 def test_the_overview_and_the_chart_answer_the_mouse(timeline):

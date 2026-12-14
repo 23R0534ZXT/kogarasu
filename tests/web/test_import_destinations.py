@@ -30,13 +30,22 @@ def test_upload_and_parse_destination_is_per_import(tmp_path, monkeypatch):
     storage = tmp_path / "volumes"
     drive = storage / "Invest"
     drive.mkdir(parents=True)
+    archive_partition = storage / "Archives"
+    archive_partition.mkdir()
     monkeypatch.setenv("FIREBLADE_IMPORT_STORAGE", str(storage))
     disk_usage = service.shutil.disk_usage
     measured = []
 
     def usage(path):
-        measured.append(Path(path))
-        return disk_usage(path)
+        path = Path(path)
+        measured.append(path)
+        result = disk_usage(path)
+        # Two mounted partitions can share a physical disk and have different free space.
+        if path.is_relative_to(archive_partition):
+            return result._replace(free=2 * 1024**3)
+        if path.is_relative_to(drive):
+            return result._replace(free=5 * 1024**3)
+        return result
 
     monkeypatch.setattr(service.shutil, "disk_usage", usage)
     with TestClient(create_app(cases)) as client:
@@ -44,15 +53,25 @@ def test_upload_and_parse_destination_is_per_import(tmp_path, monkeypatch):
         case = f"/api/cases/{identifier}"
         area = drive / identifier
         choices = client.get(f"{case}/import-destinations").raise_for_status().json()
-        assert [option["id"] for option in choices] == ["", "Invest"]
-        assert Path(choices[1]["path"]) == area
+        assert [(option["id"], option["available"]) for option in choices] == [
+            ("", True),
+            ("Archives", True),
+            ("Invest", True),
+        ]
+        assert Path(choices[1]["path"]) == archive_partition / identifier
+        assert Path(choices[2]["path"]) == area
         estimate = client.post(
             f"{case}/import-space",
             json={"kind": "folder", "size": 20, "files": 2, "destination": "Invest"},
         )
-        assert estimate.raise_for_status().json()["free"] > 0
+        assert estimate.raise_for_status().json()["free"] == 5 * 1024**3
         assert measured[-1] == drive
         assert not area.exists()
+        archive_estimate = client.post(
+            f"{case}/import-space", json={"kind": "file", "destination": "Archives"}
+        )
+        assert archive_estimate.raise_for_status().json()["free"] == 2 * 1024**3
+        assert measured[-1] == archive_partition
 
         data = b"Name,Value\nAlice,001\n"
         upload = (
@@ -89,9 +108,18 @@ def test_upload_and_parse_destination_is_per_import(tmp_path, monkeypatch):
 
         source = tmp_path / "server.csv"
         source.write_bytes(b"Name,Value\nBob,002\n")
+        result = _finished(
+            client,
+            client.post(
+                f"{case}/import-jobs", data={"source": str(source), "destination": "Archives"}
+            ),
+        )
+        assert Path(result["collection"]).is_relative_to(
+            archive_partition / identifier / "collections"
+        )
         result = _finished(client, client.post(f"{case}/import-jobs", data={"source": str(source)}))
         assert Path(result["collection"]).is_relative_to(cases / identifier / "collections")
-        assert len(client.get(case).json()["analyses"]) == 2
+        assert len(client.get(case).json()["analyses"]) == 3
         refused = client.post(
             f"{case}/import-jobs", data={"source": str(source), "destination": "../cases"}
         )
@@ -134,6 +162,7 @@ def test_archive_keeps_sources_from_external_import_and_requires_matching_volume
             ("", True),
             ("External", False),
         ]
+        assert destinations[1]["reason"] == "reconnect the original drive"
         replaced = client.post(
             f"{case}/preview-upload",
             params={"destination": "External"},
