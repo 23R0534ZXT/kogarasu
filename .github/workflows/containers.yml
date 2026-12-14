@@ -366,7 +366,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Point latest at the built Host and Driver digests
+      - name: Promote the built Host and Driver digests
         env:
           HOST_DIGEST: ${{ needs.host.outputs.digest }}
           DRIVER_DIGEST: ${{ needs.driver.outputs.digest }}
@@ -410,5 +410,16 @@ jobs:
             docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
           done
           for image in kogarasu kogarasu-host kagarasu kagarasu-host; do
+            # A qualified revision can fill a version tag left missing by a failed build.
+            version_ref="$registry/$image:$expected"
+            if output=$(docker buildx imagetools inspect "$version_ref" 2>&1); then
+              echo "$version_ref is already published."
+            elif [[ "$output" == *"$version_ref: not found"* ]]; then
+              docker buildx imagetools create --prefer-index=false \
+                -t "$version_ref" -t "$registry/$image:${expected%.*}" "$registry/$image@$HOST_DIGEST"
+            else
+              echo "$output" >&2
+              exit 1
+            fi
             docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$HOST_DIGEST"
           done

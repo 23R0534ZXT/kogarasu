@@ -1,6 +1,10 @@
 # Fireblade Host — the Windows edition's core, served over HTTP, without Qt.
 # The cases live in a mounted folder and keep the desktop's on-disk format.
 
+# The qualified 0.16.6-r5 image preserves the manifest-pinned reader bundle
+# when a mutable upstream download no longer provides those exact bytes.
+FROM --platform=linux/amd64 ghcr.io/23r0534zxt/kogarasu@sha256:b58fb1a1febc47cc4be49f9b15a6e7e9f892a2eac33355c18a711d470747fb5e AS qualified_readers
+
 # Fireblade's own Shellbags reader is managed .NET like the other readers. It is published here,
 # once, and only its dll files travel to the image below: the SDK stays in this stage. The target
 # is win-x64 because that is what the pinned lock file records; the assemblies are portable and
@@ -46,9 +50,16 @@ RUN ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet
 # One folder per tool, plus the RECmd batch and the toolchain manifest.
 COPY config/forensic-toolchain.json ./config/forensic-toolchain.json
 COPY scripts/fetch_readers.py ./scripts/fetch_readers.py
+ARG TARGETARCH
 RUN --mount=type=cache,target=/var/cache/kogarasu/readers,sharing=locked \
-    KOGARASU_READER_CACHE=/var/cache/kogarasu/readers python scripts/fetch_readers.py --dest /opt/fireblade/tools \
-        --manifest config/forensic-toolchain.json --hayabusa --chainsaw
+    --mount=from=qualified_readers,source=/app/config,target=/mnt/qualified-config \
+    --mount=from=qualified_readers,source=/opt/fireblade/tools,target=/mnt/qualified-readers \
+    if [ "$TARGETARCH" = amd64 ] && cmp -s config/forensic-toolchain.json /mnt/qualified-config/forensic-toolchain.json; then \
+        mkdir -p /opt/fireblade/tools && cp -a /mnt/qualified-readers/. /opt/fireblade/tools/; \
+    else \
+        KOGARASU_READER_CACHE=/var/cache/kogarasu/readers python scripts/fetch_readers.py --dest /opt/fireblade/tools \
+            --manifest config/forensic-toolchain.json --hayabusa --chainsaw; \
+    fi
 COPY --from=shellbags /out/Shellbags /opt/fireblade/tools/Shellbags
 
 COPY pyproject.toml README.md ./
