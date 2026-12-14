@@ -127,6 +127,8 @@ def test_mixed_7z_rar_gpg_nested_file_and_folder(empty_page, tmp_path, entrypoin
         "state.openCase?.layout === 'files' && !document.getElementById('import-layout').disabled",
         timeout=30000,
     )
+    # Source folders can keep nested archive branches collapsed on entry.
+    page.locator("#tree-expand").click()
     assert page.locator("#tree .node.child").count() >= 3
 
 
