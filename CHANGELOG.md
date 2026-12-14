@@ -16,6 +16,13 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Reduce repeated text parsing, CSV detection and index writes when combining
   collections.
 
+### Container revision 0.16.7-r4
+
+- Keep a named split-family group in Artifacts so its grids stay accessible when
+  their source folders are on a different page.
+- Add `--add-destination` to the Host script to connect a mounted Linux partition
+  while retaining the existing case and plug-in volumes.
+
 ### Container revision 0.16.7-r3
 
 - Refresh import destinations, report unavailable volumes and keep the selected

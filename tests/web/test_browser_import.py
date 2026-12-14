@@ -242,10 +242,13 @@ def test_destination_explains_case_storage_and_can_refresh_new_drive(empty_page,
     expect(page.locator("#preview-choose")).to_be_disabled()
     expect(page.get_by_role("dialog", name="Import a file")).to_be_focused(timeout=1000)
     [request] = pending
-    request.continue_()
+    response = request.fetch()
+    # This first response represents a Host before any external mount is exposed.
+    request.fulfill(response=response, json=[item for item in response.json() if not item["id"]])
     select = page.get_by_label("Destination", exact=True)
     expect(select).to_be_enabled(timeout=2000)
     expect(page.locator("#import-destination-note")).to_contain_text("only destination")
+    expect(page.get_by_role("link", name="Add a disk or partition")).to_be_visible()
 
     drive.mkdir(parents=True, exist_ok=True)
     disconnected = drive.parent.parent / f"{drive.name}-disconnected"

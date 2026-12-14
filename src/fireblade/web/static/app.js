@@ -1882,9 +1882,10 @@ function renderPreview() {
     : previewState.destinationError ? `Could not check the destinations. ${previewState.destinationError}`
     : previewState.destinationLocked ? "Browser files are staged here. Reopen the import to choose a different destination."
     : [...destination.options].some(option => option.value && !option.disabled) ? ""
-    : "Case storage is the only destination available. Mount a writable folder on Host to add a disk.";
+    : "Case storage is the only destination available. Add a writable disk or partition to the Host deployment, then refresh destinations.";
   destinationNote.hidden = !message;
   destinationNote.textContent = message;
+  $("import-destination-guide").hidden = state.offline;
   for (const id of ["preview-delimiter", "preview-encoding"]) $(id).disabled = busy;
   for (const id of ["preview-choose", "preview-server"]) $(id).disabled = sourceBlocked;
   document.querySelector('[data-act="preview-path"]').disabled = sourceBlocked;
@@ -2825,7 +2826,11 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     $("resume-investigation").hidden = false;
     showTab(timelineVisible ? "timeline" : workspaceTab || "analyses");
     renderTree();
-    if (familyLayout) $("tree").querySelector("[data-analysis].sel")?.scrollIntoView({block: "nearest"});
+    if (familyLayout) {
+      const tree = $("tree");
+      const selected = tree.querySelector("[data-split-analysis].sel") || tree.querySelector("[data-analysis].sel");
+      selected?.scrollIntoView({block: "nearest"});
+    }
     renderCases();
     // Closed analyses populate a secondary tree section after the active grid can open.
     api(`/api/cases/${identifier}/closed`).then(({ closed }) => {
@@ -9354,9 +9359,11 @@ function treeLeaf(item, depth, label = item.tree_label || item.label, controls =
     item.source || item.path,
     item.unavailable_destination ? `Reconnect import destination: ${item.unavailable_destination}` : ""]
     .filter(Boolean).join("\n");
+  const action = controls && !(treeState.mode === "flat" && item.family_layout?.split)
+    ? familyLayoutButton(item) : "";
   return `<div class="node child ${item.index === state.analysis ? "sel" : ""}" data-analysis="${item.index}"
        style="padding-left:${20 + depth * 12}px" title="${escapeHtml(title)}">
-      <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${controls ? familyLayoutButton(item) : ""}</div>`
+      <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${action}</div>`
     + (term ? "" : treeSourceChildren(item, depth + 1));
 }
 
@@ -9377,12 +9384,18 @@ function treeCollections(analyses) {
   const collections = new Map();
   for (const item of analyses) {
     const owner = item.collection || { key: "", name: "Analyses outside a collection" };
-    if (!collections.has(owner.key)) collections.set(owner.key, { key: owner.key, name: owner.name, members: [], families: new Map() });
+    if (!collections.has(owner.key)) collections.set(owner.key, { key: owner.key, name: owner.name,
+      members: [], families: new Map(), splitFamilies: new Map() });
     const entry = collections.get(owner.key);
     entry.members.push(item);
     const family = item.family || "Other artifacts";
     if (!entry.families.has(family)) entry.families.set(family, { family, members: [] });
     entry.families.get(family).members.push(item);
+    if (item.family_layout?.split) {
+      const key = splitFamilyTreeKey(item);
+      if (!entry.splitFamilies.has(key)) entry.splitFamilies.set(key, {key, members: []});
+      entry.splitFamilies.get(key).members.push(item);
+    }
   }
   const rank = family => family === "Supporting files" ? 2 : family === "Files inventory" ? 1 : 0;
   const indexed = [...collections.values()];
@@ -9401,10 +9414,15 @@ function treeFolderKey(parent, name) {
   return `${parent}/${JSON.stringify(name)}`;
 }
 
+function splitFamilyTreeKey(item) {
+  return `split|${item.collection?.key || ""}|${item.family_layout.grid}`;
+}
+
 function revealFamilyTree(detail, analysis) {
   const collection = analysis.collection?.key || "";
   const family = analysis.family_layout.grid;
   const branches = new Set([`c|${collection}`, `f|${collection}|${analysis.family || "Other artifacts"}`]);
+  if (analysis.family_layout.split) branches.add(splitFamilyTreeKey(analysis));
   for (const member of detail.analyses) {
     if (member.family_layout?.grid !== family || member.collection?.key !== collection) continue;
     let key = `d|${collection}`;
@@ -9458,6 +9476,29 @@ function treeSelectedSource() {
     ? selected : null;
 }
 
+function treeSplitFamilies(owner, active, budget) {
+  if (!owner.splitFamilies.size) return "";
+  const groups = [...owner.splitFamilies.values()];
+  const pageKey = `split-families|${owner.key}`;
+  const current = active?.family_layout?.split ? owner.splitFamilies.get(splitFamilyTreeKey(active)) : null;
+  const page = treePage(groups, pageKey, TREE_GROUP_PAGE_SIZE, current);
+  const size = Math.max(1, Math.min(TREE_FILE_PAGE_SIZE, Math.floor(budget / Math.max(1, page.length))));
+  return page.map(group => {
+    const {key, members} = group;
+    const first = members[0];
+    const selected = members.includes(active) ? active : null;
+    const open = !treeState.collapsed.has(key);
+    const heading = treeGroup(key, `${first.family} (${first.family_layout.files})`, 1,
+      open, Boolean(selected), familyLayoutButton(first));
+    if (!open) return heading;
+    return heading + treePage(members, key, size, selected).map(item =>
+      `<button type="button" class="node child tree-source${item === selected ? " sel" : ""}"
+        data-split-analysis="${item.index}" style="padding-left:44px"
+        title="${escapeHtml(item.source || item.path)}"><span class="nlabel">${escapeHtml(item.tree_label || item.label)}</span></button>`
+    ).join("") + treePageControls(key, members.length, 2, size);
+  }).join("") + treePageControls(pageKey, groups.length, 1, TREE_GROUP_PAGE_SIZE);
+}
+
 function treeFolderHtml(folder, depth, budget, active) {
   const children = folder.sortedChildren ||= [...folder.children.values()].sort((a, b) => treeFolderNames.compare(a.name, b.name));
   const size = Math.max(1, Math.min(TREE_GROUP_PAGE_SIZE, Math.floor(budget / 2)));
@@ -9489,7 +9530,7 @@ function treeFolderHtml(folder, depth, budget, active) {
         title="${escapeHtml(`${file.label}\n${item.label}`)}"><span class="nlabel">${escapeHtml(name)}</span>
         <small>${Number(file.rows).toLocaleString()}</small></button>`);
     } else {
-      html.push(treeLeaf(item, depth, undefined, true, TREE_FILE_PAGE_SIZE, false));
+      html.push(treeLeaf(item, depth, undefined, !item.family_layout?.split, TREE_FILE_PAGE_SIZE, false));
     }
   }
   html.push(treePageControls(leafKey, leaves.length, depth, leafSize));
@@ -9527,11 +9568,13 @@ function treeHtml(analyses) {
     if (treeState.mode === "folders") {
       const folders = treeFolderIndex(owner);
       if (folders.children.size) {
+        html.push(treeSplitFamilies(owner, rootActive ? active : null, Math.min(TREE_PAGE_SIZE, rootBudget)));
         html.push(treeFolderHtml(folders, 1, rootBudget, rootActive ? active : null));
         continue;
       }
     }
     if (treeState.mode === "flat") {
+      html.push(treeSplitFamilies(owner, rootActive ? active : null, Math.min(TREE_PAGE_SIZE, rootBudget)));
       html.push(treeGridLeaves(owner.members, `grids|${rootKey}`, 1, true,
         Math.min(TREE_PAGE_SIZE, rootBudget), rootActive ? active : null, fileSize));
       continue;
@@ -9603,7 +9646,7 @@ function renderTree() {
   treeState.renderedCase = state.openCase;
   treeState.analyses = state.openCase.analyses;
   const analyses = !term ? treeState.analyses : treeState.filtered ||= treeState.analyses.filter((item) =>
-    [item.label, item.tree_label, item.family, item.source, item.tree_folders?.join("/")]
+    [item.label, item.tree_label, item.family, item.family_layout?.label, item.source, item.tree_folders?.join("/")]
       .some((value) => String(value || "").toLowerCase().includes(term))
       || (item.tree_sources || []).some(value => String(value || "").toLowerCase().includes(term))
       || treeFileMatches(item).length);
@@ -9642,14 +9685,18 @@ function renderTreeSelection() {
   const selected = treeSelectedSource();
   const sourceLeaf = selected && tree.querySelector(`[data-tree-match-index="${item.index}"][data-tree-match="${CSS.escape(selected.path)}"]`);
   const leaf = sourceLeaf || (!selected && tree.querySelector(`[data-analysis="${item.index}"]`));
+  const shortcut = tree.querySelector(`[data-split-analysis="${item.index}"]`);
   const collection = item.collection?.key || "";
-  const groups = [`c|${collection}`, `f|${collection}|${item.family || "Other artifacts"}`]
+  const keys = [`c|${collection}`, `f|${collection}|${item.family || "Other artifacts"}`];
+  if (item.family_layout?.split) keys.push(splitFamilyTreeKey(item));
+  const groups = keys
     .map(key => tree.querySelector(`[data-group-key="${CSS.escape(key)}"][aria-expanded="false"]`))
     .filter(Boolean);
   if (!leaf && !groups.length && !treeState.term) { renderTree(); return; }
   tree.querySelectorAll(".node.sel, .node.contains-active").forEach(node => node.classList.remove("sel", "contains-active"));
   if (leaf) leaf.classList.add("sel");
   else groups.forEach(group => group.classList.add("contains-active"));
+  if (shortcut) shortcut.classList.add("sel");
 }
 
 let treeNavigationRevision = 0;
@@ -9698,7 +9745,9 @@ function treeExpandAll(open) {
     }
     for (const item of state.openCase.analyses) {
       const owner = item.collection || { key: "" };
-      for (const key of [`c|${owner.key}`, `f|${owner.key}|${item.family || "Other artifacts"}`]) {
+      const keys = [`c|${owner.key}`, `f|${owner.key}|${item.family || "Other artifacts"}`];
+      if (item.family_layout?.split) keys.push(splitFamilyTreeKey(item));
+      for (const key of keys) {
         treeState.initialized.add(key);
         if (!open) treeState.collapsed.add(key);
       }
@@ -11847,10 +11896,10 @@ function wire() {
       renderTree();
       return;
     }
-    const node = event.target.closest("[data-analysis]");
+    const node = event.target.closest("[data-analysis], [data-split-analysis]");
     if (!node) return;
     showTab("analyses");
-    selectReviewAnalysis(Number(node.dataset.analysis));
+    selectReviewAnalysis(Number(node.dataset.analysis ?? node.dataset.splitAnalysis));
   });
   $("tree-search").addEventListener("input", scheduleTreeSearch);
   $("tree-mode").value = treeState.mode;

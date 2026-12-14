@@ -17,6 +17,15 @@ four parsing workers, importing and combining 1,200 CSVs took 21.4 seconds
 instead of 30.4. The 672,000-row collection took 17.6 seconds instead of
 21.1. The checks matched rows, column values and source fingerprints.
 
+## Container revision 0.16.7-r4
+
+A split artifact family keeps a named group in the folder and flat trees. Its
+grids can be opened from this group across source folder pages.
+
+The Host updater can list mounted Linux data partitions and attach the chosen
+one as a writable import destination. It retains the existing case and plug-in
+mounts. [Storage setup guide](https://github.com/23R0534ZXT/kogarasu/blob/main/deploy/host/README.md#storage-for-imports)
+
 ## Container revision 0.16.7-r3
 
 Refresh the import destination list after connecting a disk. Each mounted

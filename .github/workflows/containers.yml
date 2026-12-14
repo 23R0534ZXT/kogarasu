@@ -460,3 +460,16 @@ jobs:
           curl -fsS --retry 8 --retry-all-errors http://127.0.0.1:18880/health | jq -e '.status == "ok"'
           curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
           [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$updated" ]]
+
+          # A disposable Linux filesystem exercises findmnt and Docker with an actual mount.
+          truncate -s 512M "$work/partition.img"
+          mkfs.ext4 -q -F "$work/partition.img"
+          mkdir "$work/partition"
+          sudo mount -o loop "$work/partition.img" "$work/partition"
+          trap 'docker rm -f kogarasu >/dev/null 2>&1 || true; sudo umount "$work/partition"' EXIT
+          bash kogarasu-update.sh --add-destination Partition "$work/partition"
+          case_id=$(curl -fsS -H 'Content-Type: application/json' -d '{"name":"Mounted partition check"}' http://127.0.0.1:18880/api/cases | jq -er .id)
+          curl -fsS "http://127.0.0.1:18880/api/cases/$case_id/import-destinations" | jq -e 'any(.[]; .id == "Partition" and .available)'
+          printf 'Name,Value\nPartition,1\n' > "$work/evidence.csv"
+          curl -fsS -F "file=@$work/evidence.csv" "http://127.0.0.1:18880/api/cases/$case_id/upload?destination=Partition" >/dev/null
+          docker exec --user 10001 kogarasu python -c 'from pathlib import Path; import sys; root=Path("/data/import-destinations") / "Partition" / sys.argv[1]; assert any((root / "collections").glob("*/collection.json")); assert any((root / "evidence").glob("*/evidence.csv")); assert (root.parent.parent / "Invest" / "update-check").read_text() == "preserved"' "$case_id"

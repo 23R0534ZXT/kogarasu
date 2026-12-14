@@ -258,15 +258,53 @@ def test_splitting_an_inactive_family_reveals_its_source_folders(browser_page, h
     for machine in ("Client A", "Client B"):
         branch = tree.locator("[data-group-key]").filter(has=page.get_by_text(machine, exact=True))
         assert branch.get_attribute("aria-expanded") == "true"
-    assert tree.get_by_role("button", name="Reassemble Amcache").count() == 2
-    assert (
-        tree.locator("[data-analysis].sel")
-        .get_by_role("button", name="Reassemble Amcache")
-        .is_visible()
-    )
+    assert tree.get_by_role("button", name="Reassemble Amcache").count() == 1
+    assert tree.locator("[data-analysis].sel").filter(has_text="amcache-").is_visible()
     tree.get_by_role("button", name="Reassemble Amcache").first.click()
     page.wait_for_function("state.openCase?.analyses.length === 2")
     assert tree.get_by_role("button", name="Split Amcache into 2 grids").is_visible()
+
+
+@pytest.mark.parametrize("mode", ["folders", "flat"])
+def test_split_family_stays_at_collection_level_across_folder_pages(browser_page, host, mode):
+    from contextlib import closing
+
+    from fireblade.web.service import Library
+
+    _, tmp = host
+    root = tmp / "Evidence"
+    roots = [root / f"Workstation {number:02d}" for number in range(33)]
+    for folder in roots:
+        folder.mkdir(parents=True)
+    for folder in roots[-2:]:
+        (folder / "amcache.csv").write_text(f"Host,User\n{folder.name},Alice\n")
+    with closing(Library(tmp / "cases")) as library:
+        identifier = next(
+            c["id"] for c in library.cases()["cases"] if c["name"] == "Layout artifacts"
+        )
+        library.import_source(identifier, root, organization="artifacts")
+
+    page = browser_page
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Layout artifacts")) td >> nth=0')
+    page.select_option("#tree-mode", mode)
+    tree = page.locator("#tree")
+    tree.get_by_role("button", name="Split Amcache into 2 grids").click()
+    page.wait_for_function("state.openCase?.analyses.length === 2")
+    family = tree.locator("[data-group-key]").filter(
+        has=page.get_by_text("Amcache (2)", exact=True)
+    )
+    assert family.is_visible()
+    assert family.get_attribute("aria-expanded") == "true"
+    shortcut = tree.locator("[data-split-analysis]").filter(has_text="Workstation 32")
+    shortcut.click()
+    page.locator("#body").get_by_text("Workstation 32", exact=True).wait_for()
+
+    page.reload()
+    page.click('.tabs .tab:text-is("Cases")')
+    page.dblclick('tr:has(td:text-is("Layout artifacts")) td >> nth=0')
+    family.get_by_role("button", name="Reassemble Amcache").click()
+    tree.get_by_role("button", name="Split Amcache into 2 grids").wait_for()
 
 
 def test_layout_failure_refreshes_published_grids_before_retry(browser_page, host, monkeypatch):

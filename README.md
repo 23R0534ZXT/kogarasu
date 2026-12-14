@@ -174,6 +174,7 @@ and [raw artifact pack](https://github.com/23R0534ZXT/kogarasu/releases/download
 | Check startup | Run `docker logs kogarasu` and check the version reported by `/health`. |
 | Stop or resume | Run `docker stop kogarasu` or `docker start kogarasu`. |
 | Update | Run the command below to check for and install the latest stable Host image. |
+| Add a disk or partition | On Linux, run `bash kogarasu-update.sh --add-destination` after downloading the script below. [Storage setup guide](deploy/host/README.md#add-a-mounted-partition-on-linux) |
 | Select a version | The `:latest` tag follows stable releases and their qualified corrections. For a repeatable deployment, use the pinned image tag in the release notes. The `:edge` tag follows `main`. |
 | Work offline | Use the [air-gapped release package](deploy/offline/README.md): transfer, verify, extract and install without a pull. |
 
