@@ -50,6 +50,10 @@ EXTRACT = {
     },
 }
 ADDRESS_PARAMETERS = frozenset({"address", "inode", "physaddr", "virtaddr", "offset"})
+SYSCALL_DETECTORS = frozenset({"DirectSystemCalls", "IndirectSystemCalls"})
+SYSCALL_UNUSED_OPTIONS = frozenset(
+    {"insensitive", "wide", "yara_string", "yara_file", "yara_compiled_file", "max_size"}
+)
 EXTRA_ANALYSIS = {
     "windows": {PREFIX + "windows.handles.Handles": "Processes"},
     "linux": {},
@@ -100,6 +104,12 @@ def implementation_id(identifier):
 def parameter_schema(plugin, *, extract=False):
     from volatility3.framework.configuration import requirements
 
+    ignored = {"dump"}
+    if not extract:
+        ignored.update(("create-bodyfile", "record-config"))
+    if plugin.__name__ in SYSCALL_DETECTORS:
+        # Both pinned detectors always scan using their built-in signatures.
+        ignored.update(SYSCALL_UNUSED_OPTIONS)
     scalar_types = {
         requirements.BooleanRequirement: "boolean",
         requirements.IntRequirement: "integer",
@@ -109,7 +119,7 @@ def parameter_schema(plugin, *, extract=False):
     parameters = {}
     for requirement in plugin.get_requirements():
         key = requirement.name
-        if key == "dump" or (not extract and key in {"create-bodyfile", "record-config"}):
+        if key in ignored:
             continue
         if type(requirement) is requirements.ListRequirement:
             element_type = {str: "string", int: "integer", bool: "boolean"}.get(

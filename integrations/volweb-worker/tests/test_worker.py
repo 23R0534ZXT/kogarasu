@@ -36,6 +36,35 @@ def test_catalog_exposes_installed_typed_analysis_plugins():
     assert not any(entry["available"] and entry["id"].endswith(".Hashdump") for entry in entries)
 
 
+def test_native_syscall_detectors_reject_unused_yara_options_for_both_aliases():
+    from kogarasu_volweb_worker.__main__ import checked_parameters
+    from kogarasu_volweb_worker.catalog import catalog, implementation_id, runtime_plugin
+
+    entries = {entry["id"]: entry for entry in catalog("windows")}
+    options = {
+        "yara_string": "irrelevant",
+        "yara_file": "file:///outside/request",
+        "yara_compiled_file": "file:///outside/request",
+        "insensitive": True,
+        "wide": True,
+        "max_size": 100,
+    }
+    for package in ("", "malware."):
+        for module, name in (
+            ("direct_system_calls", "DirectSystemCalls"),
+            ("indirect_system_calls", "IndirectSystemCalls"),
+        ):
+            identifier = f"volatility3.plugins.windows.{package}{module}.{name}"
+            entry = entries[identifier]
+            assert entry["available"] is True
+            assert options.keys().isdisjoint(entry["parameters"])
+            plugin = runtime_plugin(implementation_id(identifier))
+            assert checked_parameters(plugin, {}) == {}
+            for key, value in options.items():
+                with pytest.raises(ValueError, match=f"Unsupported parameters: {key}"):
+                    checked_parameters(plugin, {key: value})
+
+
 def test_bad_request_does_not_publish_manifest(tmp_path):
     request = tmp_path / "request.json"
     request.write_text('{"version": 2}', encoding="utf-8")
