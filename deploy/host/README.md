@@ -100,9 +100,23 @@ the mounted destinations when backing up the case library.
 Each import can use a different destination in the same case. If a destination
 is disconnected, its imports become available again when the original drive is
 mounted under the same destination name. Expose a replacement or a new drive
-under its own name. Before swapping a bind-mounted drive, close its analyses and
-stop the Host container. Mount the drive on the Docker host and recreate the
-container with the corresponding mount option and the same case volume.
+under its own name.
+
+If a drive was unexpectedly disconnected while Host was running, mount the original
+drive at the same Linux path, run `docker restart kogarasu`, then click **Refresh
+destinations**. Docker may still be holding the previous filesystem until the
+container restarts.
+
+The online update script can also reconnect the existing destination:
+`bash kogarasu-update.sh --add-destination Invest /mnt/invest`.
+Use the destination's original name and mount point. The script recreates Host
+with the current mounts even when its image is already up to date. Case and plug-in
+volumes, import files and destination identities are retained. Reconnection refuses
+a mounted disk that lacks the original `kogarasu-imports` directory.
+
+Before a planned drive change, close its analyses and stop the Host container.
+Mount the drive on the Docker host and recreate the container with the corresponding
+mount option and the same case volume.
 
 **Server path** points to the source files as seen by Kogarasu. A source disk
 mounted read-only can be used with a separate writable destination.
