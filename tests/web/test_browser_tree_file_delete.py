@@ -30,6 +30,12 @@ def test_tree_delete_confirms_the_clicked_file_and_preserves_siblings(server, la
     sibling = next(item for item in inventory if item["path"].endswith("sibling.csv"))
     sibling_bytes = Path(sibling["path"]).read_bytes()
     with browser_page(base, name) as page:
+        page.fill("#tree-search", "sibling.csv")
+        page.locator("#tree [data-tree-match], #tree [data-analysis]").filter(
+            has_text="sibling.csv"
+        ).first.click()
+        expect(page.locator("#body")).to_contain_text("Sibling")
+        active = page.evaluate("currentAnalysis().recorded_path")
         page.fill("#tree-search", "chosen.csv")
         target = (
             page.locator("#tree [data-tree-match], #tree [data-analysis]")
@@ -63,3 +69,10 @@ def test_tree_delete_confirms_the_clicked_file_and_preserves_siblings(server, la
         expect(page.locator("#status")).to_contain_text("Deleted: chosen.csv")
         assert not Path(chosen["path"]).exists()
         assert Path(sibling["path"]).read_bytes() == sibling_bytes
+        assert page.evaluate("currentAnalysis().recorded_path") == active
+        summary = httpx.get(f"{base}/api/cases/{case}").json()
+        assert len(summary["analyses"]) == 1
+        if layout == "files":
+            assert summary["analyses"][0]["label"] == "sibling.csv"
+        else:
+            assert any(item.get("deleted") for item in summary["analyses"][0]["tree_source_files"])

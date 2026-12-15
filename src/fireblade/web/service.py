@@ -8211,7 +8211,9 @@ class Library:
         return {"path": str(path), "ignored": bool(ignored)}
 
     @_case_operation
-    def remove_collection_file(self, identifier: str, collection: str, path: str) -> dict:
+    def remove_collection_file(
+        self, identifier: str, collection: str, path: str, *, retire_analyses: bool = False
+    ) -> dict:
         """Delete a collected file after proving it is the one that was collected.
 
         The core's `remove_source` refuses when the hash changed: the evidence tree is
@@ -8242,14 +8244,69 @@ class Library:
                 "This file is an original outside the case: Kogarasu never deletes it. "
                 "Set it aside from the report instead."
             )
+        retirement = (
+            self._prepare_source_retirement(identifier, located) if retire_analyses else None
+        )
         record = report_actions.remove_source(entry)
         entry.update(record)
         self._write_collection_report(file, payload)
-        return {
+        result = {
             "path": str(path),
             "status": record.get("status", "deleted"),
             "sha256": record.get("sha256", ""),
         }
+        if retire_analyses:
+            result["closed_analyses"] = 0
+            if retirement:
+                try:
+                    result["closed_analyses"] = retirement()
+                except (ServiceError, OSError, ValueError, KeyError) as error:
+                    result["warning"] = (
+                        f"The copy was deleted, but its parsed views could not be closed: {error}"
+                    )
+        return result
+
+    def _prepare_source_retirement(self, identifier, source):
+        summary = self.case(identifier, include_headers=False)
+        indices = set()
+        for item in summary["analyses"]:
+            paths = [file["path"] for file in item.get("tree_source_files", [])]
+            if not paths:
+                paths = [item.get("source_info", {}).get("path") or item.get("source")]
+            resolved = {Path(path).resolve() for path in paths if isinstance(path, str) and path}
+            if resolved == {source}:
+                indices.add(item["index"])
+        if not indices:
+            return None
+        data = self.library.read(identifier)
+        folder = self.library.folder(identifier)
+        snapshots, active, closed = self._read_case_session(folder, data, with_closed=True)
+        if max(indices) >= len(snapshots):
+            raise ServiceError("The source analyses changed. Refresh the case before deleting.")
+        remaining = [entry for index, entry in enumerate(snapshots) if index not in indices]
+        new_active = (
+            -1
+            if not remaining
+            else 0
+            if active in indices
+            else sum(index < active for index in range(len(snapshots)) if index not in indices)
+        )
+        archived = [*closed, *(entry for index, entry in enumerate(snapshots) if index in indices)]
+
+        def commit():
+            self.close_case(identifier)
+            self.library.save(
+                identifier,
+                remaining,
+                new_active,
+                data.get("collections", []),
+                data.get("active_collection"),
+                data.get("revision"),
+                closed=archived,
+            )
+            return len(indices)
+
+        return commit
 
     @_case_operation
     def retry_file(

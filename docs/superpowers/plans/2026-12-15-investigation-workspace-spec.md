@@ -10,6 +10,8 @@ receipt remain. Only a case-owned copy, including one on an attached registered
 import destination, may be removed. Originals outside case storage remain protected.
 Changed files are refused; cancellation and errors leave the workspace intact.
 Deleting one file must not delete its siblings or an entire artifact family.
+Exclusive active views move to the session's closed analyses; shared grids remain
+open and hide the deleted source leaf. Parsed files remain available for provenance.
 
 ## Investigation spreadsheet
 

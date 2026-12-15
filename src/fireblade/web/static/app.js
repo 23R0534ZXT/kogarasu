@@ -289,18 +289,20 @@ async function setFileAside(collection, path, ignored, caseId = state.openCase?.
   }
 }
 
-async function removeCollectedFile(collection, path, caseId = state.openCase?.id) {
+async function removeCollectedFile(collection, path, caseId = state.openCase?.id, retireAnalyses = false) {
   if (!caseId || state.openCase?.id !== caseId) return null;
   const name = path.split(/[\\/]/).pop();
-  if (!window.confirm(`Delete the imported copy of ${name} from case storage? Parsed results and its `
-    + `recorded hash stay in the case. Deletion is refused if the file changed since collection.`)) return null;
+  if (!window.confirm(`Delete the imported copy of ${name} from case storage? `
+    + (retireAnalyses ? "Its exclusive analysis views will be closed; shared grids are kept. " : "")
+    + `Parsed results and its recorded hash stay in the case. Deletion is refused if the file changed since collection.`)) return null;
   try {
     const payload = await apiPost(`/api/cases/${caseId}/collection-files/remove`,
-      { collection, path });
+      { collection, path, ...(retireAnalyses ? {retire_analyses: true} : {}) });
     if (state.openCase?.id !== caseId) return null;
     if ($("retry-modal").classList.contains("show") && retryState.caseId === caseId) await loadReports();
     if (state.openCase?.id !== caseId) return null;
-    return { text: `Deleted: ${name} (${payload.status}, ${String(payload.sha256).slice(0, 12)}…)` };
+    return { text: `Deleted: ${name} (${payload.status}, ${String(payload.sha256).slice(0, 12)}…)`
+      + (payload.warning ? ` — ${payload.warning}` : ""), warning: payload.warning };
   } catch (error) {
     return { text: error.message, error: true };
   }
@@ -3617,14 +3619,14 @@ function treeDeleteCandidate(node) {
 
 async function deleteTreeFile(candidate, caseId) {
   if (!candidate || state.openCase?.id !== caseId) return;
-  const outcome = await removeCollectedFile(candidate.collection, candidate.path, caseId);
+  const outcome = await removeCollectedFile(candidate.collection, candidate.path, caseId, true);
   if (!outcome || state.openCase?.id !== caseId) return;
   if (!outcome.error) {
-    const active = currentAnalysis()?.path;
+    const active = currentAnalysis()?.recorded_path;
     sourceTree.clear();
     await openCase(caseId, active);
   }
-  if (state.openCase?.id === caseId) say(outcome.text, Boolean(outcome.error));
+  if (state.openCase?.id === caseId) say(outcome.text, Boolean(outcome.error || outcome.warning));
 }
 
 function openEncodingChooser(candidates) {

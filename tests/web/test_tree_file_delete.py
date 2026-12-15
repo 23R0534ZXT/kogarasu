@@ -68,3 +68,25 @@ def test_unregistered_original_remains_protected(imported_case, tmp_path):
     result = client.post(base + "/collection-files/remove", json=chosen)
     assert result.status_code == 400
     assert original.read_bytes() == b"Name,Value\nOutside,008\n"
+
+
+@pytest.mark.parametrize("last_analysis", [False, True])
+def test_tree_delete_retires_exclusive_views_and_keeps_parsed_results(imported_case, last_analysis):
+    client, library, case, base, inventory = imported_case
+    chosen = next(item for item in inventory if item["path"].endswith("chosen.csv"))
+    sibling = next(item for item in inventory if item["path"].endswith("sibling.csv"))
+    if last_analysis:
+        library.close_analysis(case, 1)
+    result = client.post(
+        base + "/collection-files/remove", json={**chosen, "retire_analyses": True}
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["closed_analyses"] == 1
+    active = client.get(base).json()["analyses"]
+    assert len(active) == (0 if last_analysis else 1)
+    assert all(item["label"] != "chosen.csv" for item in active)
+    closed = library.closed_analyses(case)["closed"]
+    saved = next(item for item in closed if item["label"] == "chosen.csv")
+    assert Path(saved["path"]).is_file()
+    assert not Path(chosen["path"]).exists()
+    assert Path(sibling["path"]).is_file()
