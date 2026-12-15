@@ -35,6 +35,11 @@ on:
         required: false
         type: string
         default: ''
+      promote_revision:
+        description: 'Point version tags at an already qualified revision, e.g. 0.16.7-r9'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -45,8 +50,70 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  promote-version:
+    name: Promote qualified revision to version tags
+    if: github.event_name == 'workflow_dispatch' && inputs.promote_revision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      REVISION: ${{ inputs.promote_revision }}
+      OFFLINE_RELEASE: ${{ inputs.offline_release }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the current, successfully qualified revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -z "$OFFLINE_RELEASE" ]]
+          python -m scripts.host_release "container/v$REVISION" --container
+          expected="${REVISION%-r*}"
+          [[ $(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName) == "v$expected" ]]
+          git fetch --depth=1 origin "refs/tags/container/v$REVISION"
+          source_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/containers.yml/runs" \
+            -f branch="container/v$REVISION" -f event=push -f status=success \
+            | jq -e --arg sha "$source_commit" '.workflow_runs | any(.head_sha == $sha)'
+          echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote and verify the exact qualified manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          expected="${REVISION%-r*}"
+          images=(kogarasu kogarasu-host kagarasu kagarasu-host kogarasu-driver kagarasu-driver)
+          digests=()
+          # Validate every source before changing any version tag.
+          for image in "${images[@]}"; do
+            source="$registry/$image:$REVISION"
+            revision=$(docker buildx imagetools inspect "$source" --format '{{json .Image}}' | jq -er '.config.Labels["org.opencontainers.image.revision"]')
+            [[ "$revision" == "$SOURCE_COMMIT" ]]
+            digest=$(docker buildx imagetools inspect "$source" | awk '$1 == "Digest:" {print $2}')
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            digests+=("$digest")
+          done
+          for index in "${!images[@]}"; do
+            image="${images[$index]}"
+            digest="${digests[$index]}"
+            target="$registry/$image:$expected"
+            docker buildx imagetools create --prefer-index=false -t "$target" "$registry/$image@$digest"
+            actual=$(docker buildx imagetools inspect "$target" | awk '$1 == "Digest:" {print $2}')
+            [[ "$actual" == "$digest" ]]
+            printf '%s -> %s\n' "$target" "$actual"
+          done
+
   host:
-    if: github.event_name != 'workflow_dispatch' || inputs.offline_release == ''
+    if: github.event_name != 'workflow_dispatch' || (inputs.offline_release == '' && inputs.promote_revision == '')
     name: Host image
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -94,7 +161,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=host
 
   driver:
-    if: github.event_name != 'workflow_dispatch' || inputs.offline_release == ''
+    if: github.event_name != 'workflow_dispatch' || (inputs.offline_release == '' && inputs.promote_revision == '')
     name: Driver image
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -283,7 +350,7 @@ jobs:
 
   offline-backfill:
     name: Backfill an existing release with a qualified offline package
-    if: github.event_name == 'workflow_dispatch' && inputs.offline_release != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.offline_release != '' && inputs.promote_revision == ''
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -412,21 +479,12 @@ jobs:
           [[ "$previous" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           for image in kogarasu-driver kagarasu-driver; do
-            docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
+            docker buildx imagetools create --prefer-index=false \
+              -t "$registry/$image:$expected" -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
           done
           for image in kogarasu kogarasu-host kagarasu kagarasu-host; do
-            # A qualified revision can fill a version tag left missing by a failed build.
-            version_ref="$registry/$image:$expected"
-            if output=$(docker buildx imagetools inspect "$version_ref" 2>&1); then
-              echo "$version_ref is already published."
-            elif [[ "$output" == *"$version_ref: not found"* ]]; then
-              docker buildx imagetools create --prefer-index=false \
-                -t "$version_ref" -t "$registry/$image:${expected%.*}" "$registry/$image@$HOST_DIGEST"
-            else
-              echo "$output" >&2
-              exit 1
-            fi
-            docker buildx imagetools create --prefer-index=false -t "$registry/$image:latest" "$registry/$image@$HOST_DIGEST"
+            docker buildx imagetools create --prefer-index=false \
+              -t "$registry/$image:$expected" -t "$registry/$image:latest" "$registry/$image@$HOST_DIGEST"
           done
       - name: Verify the README update command from GitHub
         if: steps.promote.outputs.previous != '' && github.repository == '23R0534ZXT/kogarasu'
