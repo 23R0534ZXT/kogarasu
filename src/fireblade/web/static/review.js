@@ -779,6 +779,7 @@ function treeSourceChildren(item, depth) {
   const entry = sourceTree.get(key);
   if (!entry?.open) return "";
   const files = entry.values.map(([file, count], index) =>
+    item.tree_source_files?.some(source => source.path === file && source.deleted) ? "" :
     `<button type="button" class="node tree-source" style="padding-left:${20 + depth * 12}px" data-source-index="${item.index}"
       data-source-file="${index}" title="${escapeHtml(file)}"><span class="nlabel">${escapeHtml(file.split(/[\\/]/).at(-1) || "(source unavailable)")}</span>
       <small>${count.toLocaleString()}</small></button>`).join("");
@@ -1336,15 +1337,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
   $("tree").addEventListener("contextmenu", event => {
-    const node = event.target.closest("[data-analysis], [data-group-key], [data-tree-match]");
+    const node = event.target.closest("[data-analysis], [data-group-key], [data-tree-match], [data-source-file]");
     if (!node) return;
     event.preventDefault();
     treeMenuTarget = node;
     const button = $("tree-expose-sources");
     const key = treeSourceKey(node.dataset.analysis);
-    button.hidden = node.hasAttribute("data-tree-match");
+    button.hidden = node.hasAttribute("data-tree-match") || node.hasAttribute("data-source-file");
     button.textContent = sourceTree.get(key)?.open ? "Hide source files" : "Show source files";
     $("tree-encoding").hidden = !treeEncodingCandidates(node).length;
+    $("tree-delete-file").hidden = !treeDeleteCandidate(node);
     $("tree-menu").hidden = false;
     placePopup($("tree-menu"), event.clientX, event.clientY);
   });
@@ -1364,6 +1366,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const candidates = treeEncodingCandidates(treeMenuTarget);
     treeMenuTarget = null;
     openEncodingChooser(candidates);
+  };
+  $("tree-delete-file").onclick = () => {
+    $("tree-menu").hidden = true;
+    const node = treeMenuTarget, caseId = state.openCase?.id;
+    treeMenuTarget = null;
+    if (!node?.isConnected) return;
+    deleteTreeFile(treeDeleteCandidate(node), caseId).catch(error => {
+      if (state.openCase?.id === caseId) say(error.message, true);
+    });
   };
   document.addEventListener("click", event => {
     if (!event.target.closest("#tree-menu")) $("tree-menu").hidden = true;

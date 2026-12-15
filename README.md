@@ -282,6 +282,10 @@ flowchart LR
 <details>
 <summary>Investigation controls and evidence handling</summary>
 
+- Right-click a file in the artifact tree and choose **Delete imported file…** to
+  remove its case-owned copy, including copies on attached import disks. Confirm
+  the filename first. Parsed analyses and the recorded hash stay in the case;
+  originals outside case storage and files changed since import are protected.
 - Click a square to the left of **Note** to cycle High, Medium, Low and False positive. Ctrl-click squares to select individual rows, or Shift-click another square to select a range. Click one selected square to apply or clear a quick tag for the whole selection. Alt-click toggles a bookmark. Customize quick tags with the star in the grid header.
 - **Tagged rows** in Graph scope filters observations and links successive tagged rows on the same machine within 30 minutes. These associations are leads, not conclusions. Export the displayed page as PNG. Process, file and network correlations use recorded process identity on the same host and disclose scan limits.
 - Save sessions to retain tabs, filters and column display. **What launched this process?** opens recorded lineage and supporting rows. Under **Hypotheses…**, link observations for and against a question and track pending checks.

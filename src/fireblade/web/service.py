@@ -579,6 +579,9 @@ class Library:
                 if key not in collection_cache:
                     collection_cache[key] = self._collection_tree_info(folder / "collections" / key)
             owner = collection_cache.get(key, {})
+            deleted_sources = owner.get("deleted_sources", {})
+            if deleted_sources.get(item.get("source_info", {}).get("path") or item.get("source")):
+                item["source_deleted"] = True
             item["collection"] = (
                 {field: owner[field] for field in ("key", "name", "layout")}
                 if owner
@@ -596,10 +599,17 @@ class Library:
                 self._supporting_tree_name(item, collection_cache)
             if files := owner.get("tree_sources", {}).get(item["recorded_path"]):
                 item["tree_source_files"] = [
-                    {**file, "first_rows": list(file["first_rows"])} for file in files
+                    {
+                        **file,
+                        "first_rows": list(file["first_rows"]),
+                        **({"deleted": True} if deleted_sources.get(file["path"]) else {}),
+                    }
+                    for file in files
                 ]
                 # Retain the human-facing source names for ordinary tree searches too.
-                item["tree_sources"] = [file["label"] for file in files]
+                item["tree_sources"] = [
+                    file["label"] for file in files if not deleted_sources.get(file["path"])
+                ]
             if not include_headers:
                 # The grid gets its column labels with its first page of rows.
                 item["source_info"] = {
@@ -644,9 +654,15 @@ class Library:
         folders = []
         grid_folders = {}
         documents = []
+        deleted_sources = {}
         dependencies = None
         try:
             metadata = json.loads(report.read_text(encoding="utf-8"))
+            deleted_sources = {
+                str(item.get("path")): True
+                for item in metadata.get("files", [])
+                if isinstance(item, dict) and item.get("status") == "deleted"
+            }
             documents = [doc["path"] for doc in metadata.get("documents") or []]
             for document in metadata.get("raw_documents") or metadata.get("documents") or []:
                 info = document.get("source") or {}
@@ -691,6 +707,7 @@ class Library:
             "folders": folders,
             "grid_folders": grid_folders,
             "documents": documents,
+            "deleted_sources": deleted_sources,
         }
         if (
             stamp
@@ -8219,7 +8236,8 @@ class Library:
         # browser, or copied into its evidence folder) can be deleted from the evidence tree. An
         # original that was read where it stands is left alone; it can be set aside instead.
         located = Path(str(entry.get("path", ""))).resolve()
-        if folder.resolve() not in located.parents:
+        owned = [folder, *self.import_storage.attached(folder).values()]
+        if not any(root.resolve() in located.parents for root in owned):
             raise ServiceError(
                 "This file is an original outside the case: Kogarasu never deletes it. "
                 "Set it aside from the report instead."
