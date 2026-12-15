@@ -203,3 +203,96 @@ def test_stale_columns_are_refused_and_deleting_a_column_can_be_undone(journal):
     assert key not in ws.load(folder)["evidence_events"][0].get("sheet_values", {})
     client.patch(base + "/sheet", json=removed["inverse"]).raise_for_status()
     assert ws.load(folder)["evidence_events"][0]["sheet_values"][key] == "Keep me"
+
+
+def test_column_removal_refuses_an_inverse_larger_than_the_transaction_limit(journal, monkeypatch):
+    from fireblade.web import tracking_sheet
+
+    client, base, folder, events, _source = journal
+    initial = sheet(client, base)
+    key = "custom_" + "c" * 32
+    columns = initial["columns"] + [
+        {"key": key, "label": "Decision", "width": 200, "hidden": False, "frozen": False}
+    ]
+    added = (
+        client.patch(
+            base + "/sheet",
+            json={
+                "expected_layout": initial["revision"],
+                "columns": columns,
+                "cells": [cell(event, key, "Keep me") for event in events],
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+    before = ws.path_of(folder).read_bytes()
+    monkeypatch.setattr(tracking_sheet, "MAX_CELLS", 1)
+    result = client.patch(
+        base + "/sheet",
+        json={
+            "expected_layout": added["sheet"]["revision"],
+            "columns": initial["columns"],
+        },
+    )
+    assert result.status_code == 400, result.text
+    assert ws.path_of(folder).read_bytes() == before
+
+
+def test_custom_export_headings_do_not_shadow_standard_columns_or_template_aliases(journal):
+    from fireblade.web import tracking
+
+    client, base, folder, events, _source = journal
+    initial = sheet(client, base)
+    columns = initial["columns"] + [
+        {
+            "key": "custom_" + character * 32,
+            "label": label,
+            "width": 200,
+            "hidden": False,
+            "frozen": False,
+        }
+        for character, label in [("d", "Commentaires"), ("e", "Event")]
+    ]
+    client.patch(
+        base + "/sheet",
+        json={
+            "expected_layout": initial["revision"],
+            "columns": columns,
+            "cells": [
+                cell(events[0], columns[-2]["key"], "Custom comment"),
+                cell(events[0], columns[-1]["key"], "Custom event"),
+            ],
+        },
+    ).raise_for_status()
+    data = ws.load(folder)
+    timeline = next(
+        section
+        for section in tracking.tables(data, data["evidence_events"], [])
+        if section[0] == "Chronologie"
+    )
+    headings = timeline[1]
+    assert len(set(headings)) == len(headings)
+    assert headings[-1] != "Event"  # Alias of the standard Description in XLSX templates.
+    assert timeline[2][0][-2:] == ("Custom comment", "Custom event")
+
+
+def test_custom_column_formula_like_heading_exports_as_literal_text(journal):
+    client, base, _folder, _events, _source = journal
+    initial = sheet(client, base)
+    label = '=HYPERLINK("https://example.test")'
+    columns = initial["columns"] + [
+        {
+            "key": "custom_" + "f" * 32,
+            "label": label,
+            "width": 200,
+            "hidden": False,
+            "frozen": False,
+        }
+    ]
+    client.patch(
+        base + "/sheet", json={"expected_layout": initial["revision"], "columns": columns}
+    ).raise_for_status()
+    book = load_workbook(BytesIO(client.get(base + "/export/xlsx").raise_for_status().content))
+    exported = next(cell for cell in book["Chronologie"][1] if cell.value == label)
+    assert exported.data_type == "s"

@@ -184,6 +184,11 @@ def apply(folder, payload, timezone="UTC"):
                 event["updated"] = ws.stamp()
                 updated.append(event)
         inverse = {"cells": inverse_cells}
+        if len(inverse_cells) > MAX_CELLS:
+            raise ValueError(
+                "This change would exceed the 10,000-cell undo limit. "
+                "Clear custom values in smaller batches before removing the column."
+            )
         if columns != previous["columns"]:
             data["tracking_sheet"] = {"columns": columns, "revision": ws.identifier()}
             inverse["columns"] = previous["columns"]

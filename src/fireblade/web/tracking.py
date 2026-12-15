@@ -398,6 +398,29 @@ def tables(data, events, evidence, *, display_timezone=None):
     from fireblade.web.tracking_sheet import custom_columns, value
 
     extra_columns = custom_columns(data)
+    # Custom labels must not shadow a standard heading or one of its template
+    # aliases, otherwise template matching can put the wrong values in a column.
+    reserved = {
+        _label_key(label)
+        for heading in (
+            "Date/Heure",
+            "Niveau d’intérêt",
+            "Niveau de confiance",
+            "Description",
+            "Source de l’information",
+            "Machine impactée",
+            "Commentaires",
+        )
+        for label in (heading, *_HEADING_ALIASES.get(heading, ()))
+    }
+    extra_headings = []
+    for column in extra_columns:
+        label, suffix = column["label"], 1
+        while _label_key(label) in reserved:
+            label = f"{column['label']} (custom{f' {suffix}' if suffix > 1 else ''})"
+            suffix += 1
+        reserved.add(_label_key(label))
+        extra_headings.append(label)
     from fireblade.core.timestamps import case_time
 
     def when(value):
@@ -429,7 +452,7 @@ def tables(data, events, evidence, *, display_timezone=None):
                 "Source de l’information",
                 "Machine impactée",
                 "Commentaires",
-                *(column["label"] for column in extra_columns),
+                *extra_headings,
             ),
             [
                 (
@@ -837,7 +860,7 @@ def _write_tracking_sheet(
             _set_text(cell, _known_label(source.value, labels) or heading)
             _copy_cell_style(source, cell, styles)
         else:
-            cell.value = heading
+            _set_text(cell, heading)
             cell.font = Font(color="FFFFFF", bold=True)
             cell.fill = PatternFill("solid", fgColor="31364C")
             sheet.column_dimensions[cell.column_letter].width = 25 if column <= 3 else 32
