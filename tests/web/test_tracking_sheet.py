@@ -195,7 +195,11 @@ def test_stale_columns_are_refused_and_deleting_a_column_can_be_undone(journal):
     removed = (
         client.patch(
             base + "/sheet",
-            json={"expected_layout": added["sheet"]["revision"], "columns": initial["columns"]},
+            json={
+                "expected_layout": added["sheet"]["revision"],
+                "columns": initial["columns"],
+                "expected_removed": added["sheet"]["column_revisions"],
+            },
         )
         .raise_for_status()
         .json()
@@ -233,9 +237,11 @@ def test_column_removal_refuses_an_inverse_larger_than_the_transaction_limit(jou
         json={
             "expected_layout": added["sheet"]["revision"],
             "columns": initial["columns"],
+            "expected_removed": added["sheet"]["column_revisions"],
         },
     )
     assert result.status_code == 400, result.text
+    assert "undo limit" in result.text
     assert ws.path_of(folder).read_bytes() == before
 
 
@@ -296,3 +302,158 @@ def test_custom_column_formula_like_heading_exports_as_literal_text(journal):
     book = load_workbook(BytesIO(client.get(base + "/export/xlsx").raise_for_status().content))
     exported = next(cell for cell in book["Chronologie"][1] if cell.value == label)
     assert exported.data_type == "s"
+
+
+def quick_observation(client, base, events):
+    client.delete(base + "/events/" + events[0]["id"]).raise_for_status()
+    library = client.app.state.library
+    case = base.split("/")[3]
+    library.row_mark(case, 0, 1, "H", "High", "")
+    return next(event for event in client.get(base).json()["events"] if "H" in event["tags"])
+
+
+def test_undo_restores_provenance_and_quick_mark_and_redo_repeats_edit(journal):
+    client, base, folder, events, _source = journal
+    event = quick_observation(client, base, events)
+    original = deepcopy(ws.load(folder))
+    edited = (
+        client.patch(
+            base + "/sheet",
+            json={
+                "expected_layout": sheet(client, base)["revision"],
+                "cells": [
+                    cell(event, "description", "Manual description"),
+                    cell(event, "tags", []),
+                ],
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert ws.load(folder)["row_marks"] == {}
+    undone = client.patch(base + "/sheet", json=edited["inverse"]).raise_for_status().json()
+    saved = next(item for item in ws.load(folder)["evidence_events"] if item["id"] == event["id"])
+    for field in ("field_sources", "quick_only", "manual_fields", "origin"):
+        assert saved.get(field) == event.get(field), field
+    assert ws.load(folder)["row_marks"] == original["row_marks"]
+    client.patch(base + "/sheet", json=undone["inverse"]).raise_for_status()
+    assert ws.load(folder)["row_marks"] == {}
+
+
+def test_custom_edit_retains_quick_observation_after_removing_the_tag(journal):
+    client, base, folder, events, _source = journal
+    event = quick_observation(client, base, events)
+    initial = sheet(client, base)
+    key = "custom_" + "1" * 32
+    columns = initial["columns"] + [
+        {"key": key, "label": "Decision", "width": 200, "hidden": False, "frozen": False}
+    ]
+    client.patch(
+        base + "/sheet",
+        json={
+            "expected_layout": initial["revision"],
+            "columns": columns,
+            "cells": [cell(event, key, "Analyst work")],
+        },
+    ).raise_for_status()
+    client.app.state.library.row_mark(base.split("/")[3], 0, 1, "", "", "H")
+    saved = next(item for item in ws.load(folder)["evidence_events"] if item["id"] == event["id"])
+    assert saved["sheet_values"][key] == "Analyst work"
+
+
+def test_undo_column_addition_refuses_values_saved_by_another_writer(journal):
+    client, base, folder, events, _source = journal
+    initial = sheet(client, base)
+    key = "custom_" + "2" * 32
+    columns = initial["columns"] + [
+        {"key": key, "label": "Decision", "width": 200, "hidden": False, "frozen": False}
+    ]
+    added = (
+        client.patch(
+            base + "/sheet", json={"expected_layout": initial["revision"], "columns": columns}
+        )
+        .raise_for_status()
+        .json()
+    )
+    client.patch(
+        base + "/sheet",
+        json={
+            "expected_layout": added["sheet"]["revision"],
+            "cells": [cell(events[0], key, "Another writer")],
+        },
+    ).raise_for_status()
+    before = ws.path_of(folder).read_bytes()
+    result = client.patch(base + "/sheet", json=added["inverse"])
+    assert result.status_code == 409, result.text
+    assert ws.path_of(folder).read_bytes() == before
+
+
+@pytest.mark.parametrize("tamper", [False, True, "cells"])
+def test_undo_refuses_changed_metadata_and_tampered_provenance(journal, tamper):
+    client, base, folder, events, _source = journal
+    event = quick_observation(client, base, events)
+    edited = (
+        client.patch(
+            base + "/sheet",
+            json={
+                "expected_layout": sheet(client, base)["revision"],
+                "cells": [cell(event, "description", "Manual description")],
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+    inverse = edited["inverse"]
+    if tamper == "cells":
+        inverse["cells"] = []
+    elif tamper:
+        inverse["restore"]["records"][0]["value"]["field_sources"] = {}
+    else:
+        client.app.state.library.row_mark(base.split("/")[3], 0, 1, "L", "Low", "H")
+    before = ws.path_of(folder).read_bytes()
+    result = client.patch(base + "/sheet", json=inverse)
+    assert result.status_code == (400 if tamper else 409), result.text
+    assert ws.path_of(folder).read_bytes() == before
+
+
+def test_undo_cannot_restore_quick_only_over_another_writers_custom_work(journal):
+    client, base, folder, events, _source = journal
+    event = quick_observation(client, base, events)
+    initial = sheet(client, base)
+    first, second = "custom_" + "3" * 32, "custom_" + "4" * 32
+    columns = initial["columns"] + [
+        {"key": key, "label": label, "width": 200, "hidden": False, "frozen": False}
+        for key, label in [(first, "First decision"), (second, "Second decision")]
+    ]
+    added = (
+        client.patch(
+            base + "/sheet", json={"expected_layout": initial["revision"], "columns": columns}
+        )
+        .raise_for_status()
+        .json()
+    )
+    edited = (
+        client.patch(
+            base + "/sheet",
+            json={
+                "expected_layout": added["sheet"]["revision"],
+                "cells": [cell(event, first, "First writer")],
+            },
+        )
+        .raise_for_status()
+        .json()
+    )
+    client.patch(
+        base + "/sheet",
+        json={
+            "expected_layout": added["sheet"]["revision"],
+            "cells": [cell(event, second, "Second writer")],
+        },
+    ).raise_for_status()
+    before = ws.path_of(folder).read_bytes()
+    result = client.patch(base + "/sheet", json=edited["inverse"])
+    assert result.status_code == 409, result.text
+    assert ws.path_of(folder).read_bytes() == before
+    client.app.state.library.row_mark(base.split("/")[3], 0, 1, "", "", "H")
+    saved = next(item for item in ws.load(folder)["evidence_events"] if item["id"] == event["id"])
+    assert saved["sheet_values"][second] == "Second writer"

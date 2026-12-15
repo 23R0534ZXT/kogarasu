@@ -2,7 +2,7 @@
 const investigationSheet = (() => {
   const sheet = {active: false, layout: null, selected: new Set(), focus: null, anchor: null,
     filters: new Map(), sorts: [], undo: [], redo: [], busy: false, editor: null,
-    epoch: 0, status: "Ready", error: false, draft: null, dragged: null};
+    epoch: 0, status: "Ready", error: false, draft: null, draftLayout: null, valueEdit: null, dragged: null};
   const choices = {level: ["low", "medium", "high", "critical"], confidence: ["low", "medium", "high", "confirmed"],
     verdict: ["open", "confirmed", "false_positive"], kind: ["observation", "connection", "file_creation", "process", "authentication"],
     direction: ["inbound", "outbound", "unknown"]};
@@ -50,7 +50,7 @@ const investigationSheet = (() => {
     clearTimeout(filterTimer);
     sheet.epoch++; sheet.layout = null; sheet.selected.clear(); sheet.focus = sheet.anchor = null;
     sheet.filters.clear(); sheet.sorts = []; sheet.undo = []; sheet.redo = [];
-    sheet.busy = false; sheet.editor = null; sheet.draft = null;
+    sheet.busy = false; sheet.editor = null; sheet.draft = null; sheet.draftLayout = null; sheet.valueEdit = null;
     sheet.dragged = null;
     $("tracking-sheet-value").value = "";
     $("tracking-sheet-value").disabled = true;
@@ -78,7 +78,10 @@ const investigationSheet = (() => {
     const row = sheet.focus && displayedEvents.get(sheet.focus.id), column = sheet.focus && visible.findIndex(item => item.key === sheet.focus.field);
     $("tracking-sheet-address").textContent = row && column >= 0 ? `${letters(column)}${ordered.findIndex(item => item.id === row.id) + 1}` : "—";
     $("tracking-sheet-value").disabled = !row || sheet.focus.field === "source" || sheet.busy;
-    if (document.activeElement !== $("tracking-sheet-value")) $("tracking-sheet-value").value = row ? text(row, sheet.focus.field) : "";
+    if (document.activeElement !== $("tracking-sheet-value")) {
+      $("tracking-sheet-value").value = row ? text(row, sheet.focus.field) : "";
+      sheet.valueEdit = null;
+    }
     $("tracking-sheet-selection").textContent = `${sheet.selected.size.toLocaleString()} cell(s) selected`;
     controls();
   }
@@ -168,11 +171,11 @@ const investigationSheet = (() => {
     }
     return value;
   }
-  function changes(assignments) {
+  function changes(assignments, baseline) {
     const result = [];
     for (const {id, field, value} of assignments) {
-      const event = displayedEvents.get(id);
-      if (!event) throw new Error("This observation is no longer in the investigation log. Keep the draft and refresh.");
+      if (!displayedEvents.has(id)) throw new Error("This observation is no longer in the investigation log. Keep the draft and refresh.");
+      const event = baseline?.get(id) || displayedEvents.get(id);
       if (field === "source") continue;
       if (value === text(event, field)) continue;
       const next = normalize(field, value), expected = raw(event, field);
@@ -187,12 +190,17 @@ const investigationSheet = (() => {
     const id = state.openCase.id, epoch = sheet.epoch;
     sheet.busy = true; status("Saving…"); controls();
     try {
+      if (transaction.columns && !Object.hasOwn(transaction, "expected_removed")) {
+        const kept = new Set(transaction.columns.map(column => column.key));
+        transaction.expected_removed = Object.fromEntries(sheet.layout.columns.filter(column => !kept.has(column.key))
+          .map(column => [column.key, sheet.layout.column_revisions[column.key]]));
+      }
       const result = await apiPatch(`/api/cases/${id}/tracking/sheet`, {expected_layout: sheet.layout.revision, ...transaction});
       if (state.openCase?.id !== id || sheet.epoch !== epoch) return false;
       sheet.layout = result.sheet;
       for (const event of result.events) displayedEvents.set(event.id, event);
       const inverse = {...result.inverse, expectedColumns: JSON.parse(JSON.stringify(result.sheet.columns))};
-      const changed = Boolean(result.inverse.columns || result.inverse.cells.length);
+      const changed = Boolean(result.inverse.columns || result.inverse.cells.length || result.inverse.restore);
       if (mode === "undo") { sheet.undo.pop(); if (changed) sheet.redo.push(inverse); }
       else if (mode === "redo") { sheet.redo.pop(); if (changed) sheet.undo.push(inverse); }
       else if (changed) { sheet.undo.push(inverse); sheet.redo = []; if (sheet.undo.length > 100) sheet.undo.shift(); }
@@ -251,7 +259,8 @@ const investigationSheet = (() => {
     else { input.rows = 2; input.maxLength = field === "comment" ? 2000 : field === "machine" ? 200 : 4000; }
     input.value = initial === undefined ? text(displayedEvents.get(id), field) : initial;
     cell.replaceChildren(input); cell.classList.add("sheet-editing");
-    const editor = sheet.editor = {id, field, cell, input, pending: null, epoch: sheet.epoch};
+    const editor = sheet.editor = {id, field, cell, input, pending: null, epoch: sheet.epoch,
+      baseline: new Map([[id, structuredClone(displayedEvents.get(id))]]), layoutRevision: sheet.layout.revision};
     input.addEventListener("keydown", event => {
       event.stopPropagation();
       if (event.key === "Escape") { event.preventDefault(); closeEditor(); render(); grid().focus(); }
@@ -267,10 +276,10 @@ const investigationSheet = (() => {
     if (!editor) return Promise.resolve(true);
     if (editor.pending) return editor.pending;
     let cells;
-    try { cells = changes([{id: editor.id, field: editor.field, value: editor.input.value}]); }
+    try { cells = changes([{id: editor.id, field: editor.field, value: editor.input.value}], editor.baseline); }
     catch (error) { status(error.message, true); return Promise.resolve(false); }
     editor.input.disabled = true;
-    editor.pending = save({cells}).then(saved => {
+    editor.pending = save({cells, expected_layout: editor.layoutRevision}).then(saved => {
       if (sheet.editor !== editor || editor.epoch !== sheet.epoch) return saved;
       editor.pending = null;
       if (saved) {
@@ -413,6 +422,7 @@ const investigationSheet = (() => {
   async function openColumns() {
     if (!await commitEditor() || sheet.busy || !sheet.layout) return;
     sheet.draft = sheet.layout.columns.map(column => ({...column}));
+    sheet.draftLayout = structuredClone(sheet.layout);
     $("tracking-sheet-column-error").textContent = "";
     renderColumns(); $("tracking-sheet-columns-modal").classList.add("show");
   }
@@ -451,12 +461,18 @@ const investigationSheet = (() => {
       try { await paste(await navigator.clipboard.readText()); } catch (error) { status(error.message, true); }
     };
     $("tracking-sheet-export").onclick = () => downloadCsv("investigation-sheet.csv", [columns().map(column => column.label), ...rows().map(event => columns().map(column => text(event, column.key)))]);
+    $("tracking-sheet-value").addEventListener("focus", () => {
+      if (sheet.focus && displayedEvents.has(sheet.focus.id)) sheet.valueEdit = {
+        baseline: new Map([[sheet.focus.id, structuredClone(displayedEvents.get(sheet.focus.id))]]),
+        layoutRevision: sheet.layout.revision};
+    });
     $("tracking-sheet-value").addEventListener("keydown", async event => {
       if (event.key === "Escape") { event.preventDefault(); event.target.value = sheet.focus ? text(displayedEvents.get(sheet.focus.id), sheet.focus.field) : ""; grid().focus(); }
       if (event.key === "Enter" && !event.shiftKey && sheet.focus) {
         event.preventDefault(); event.stopPropagation();
         const focus = {...sheet.focus};
-        try { if (await save({cells: changes([{...focus, value: event.target.value}])})) { render(); grid().focus(); } }
+        try { if (await save({cells: changes([{...focus, value: event.target.value}], sheet.valueEdit?.baseline),
+          expected_layout: sheet.valueEdit ? sheet.valueEdit.layoutRevision : sheet.layout.revision})) { render(); grid().focus(); } }
         catch (error) { status(error.message, true); }
       }
     });
@@ -473,7 +489,10 @@ const investigationSheet = (() => {
     };
     $("tracking-sheet-apply-columns").onclick = async () => {
       readDraft();
-      if (await save({columns: sheet.draft})) { $("tracking-sheet-columns-modal").classList.remove("show"); render(); }
+      const kept = new Set(sheet.draft.map(column => column.key));
+      const expected_removed = Object.fromEntries(sheet.draftLayout.columns.filter(column => !kept.has(column.key))
+        .map(column => [column.key, sheet.draftLayout.column_revisions[column.key]]));
+      if (await save({columns: sheet.draft, expected_layout: sheet.draftLayout.revision, expected_removed})) { $("tracking-sheet-columns-modal").classList.remove("show"); render(); }
       else $("tracking-sheet-column-error").textContent = sheet.status;
     };
     grid().addEventListener("click", async event => {

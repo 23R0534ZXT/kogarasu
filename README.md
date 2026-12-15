@@ -307,6 +307,8 @@ Choose **Spreadsheet** in **Investigation log** to edit the same observations in
 grid; **Log** keeps the detailed journal available. Double-click a cell or press
 **F2**, then **Enter** to save, **Shift+Enter** for a new line or **Escape** to cancel.
 Use the value bar to edit a selected cell and press **Enter** to save it.
+**Wrap text** is on by default: long text wraps and rows grow to fit. Turn it off
+for single-line cells with an ellipsis, or drag a column's right edge to widen it.
 
 - **Shift-click** selects a rectangular range; **Ctrl-click** (**Cmd-click** on macOS)
   adds cells. Row numbers and column letters select whole rows or columns across
@@ -314,7 +316,7 @@ Use the value bar to edit a selected cell and press **Enter** to save it.
 - **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste tab-separated data, including
   quoted multiline cells. Pasting one value into a selection fills its editable
   cells. **Delete** clears cells and **Ctrl+D** fills down from the top row.
-  **Ctrl+Z / Ctrl+Shift+Z** undo and redo sheet edits in the current case session.
+  **Ctrl+Z / Ctrl+Shift+Z** undo and redo sheet edits in the current browser/Host session.
   On macOS, use **Cmd** instead of **Ctrl**. A rejected paste saves no cells.
 - Click a column name to sort; **Shift-click** adds another sort. The boxes below
   the headers filter individual columns. **Columns…** renames, reorders, hides,

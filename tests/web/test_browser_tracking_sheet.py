@@ -131,6 +131,37 @@ def test_concurrent_change_preserves_server_value_and_keeps_unsaved_editor(journ
     assert saved["comment"] == "Other window"
 
 
+@pytest.mark.parametrize("editor_kind", ["cell", "bar"])
+def test_refresh_during_edit_does_not_replace_the_original_cell_expectation(
+    journal_page, editor_kind
+):
+    page, base, case = journal_page
+    event = first_ids(page)[0]
+    sheet_cell(page, event, "comment").click()
+    if editor_kind == "cell":
+        sheet_cell(page, event, "comment").dblclick()
+    editor = page.locator(
+        "#tracking-sheet-editor" if editor_kind == "cell" else "#tracking-sheet-value"
+    )
+    editor.fill("My unsaved draft")
+    layout = httpx.get(f"{base}/api/cases/{case}/tracking/sheet").json()
+    httpx.patch(
+        f"{base}/api/cases/{case}/tracking/sheet",
+        json={
+            "expected_layout": layout["revision"],
+            "cells": [{"id": event, "field": "comment", "value": "Other window", "expected": ""}],
+        },
+    ).raise_for_status()
+    page.evaluate("refreshTracking()")
+    editor.press("Enter")
+    expect(page.locator("#tracking-sheet-status")).to_contain_text("changed in another window")
+    expect(editor).to_have_value("My unsaved draft")
+    assert (
+        httpx.get(f"{base}/api/cases/{case}/tracking/events/{event}").json()["comment"]
+        == "Other window"
+    )
+
+
 def test_undo_crosses_column_changes_without_losing_earlier_cell_history(journal_page):
     page, _base, _case = journal_page
     event = first_ids(page)[0]
@@ -307,3 +338,24 @@ def test_cut_copies_literal_values_then_clears_and_can_be_undone(journal_page):
     assert page.evaluate("navigator.clipboard.readText()") == '"Two\n""quoted"" lines"'
     page.keyboard.press("Control+z")
     expect(cell).to_have_text('Two\n"quoted" lines')
+
+
+def test_long_text_wraps_and_can_be_collapsed_without_losing_its_content(journal_page):
+    page, _base, _case = journal_page
+    event = first_ids(page)[0]
+    cell = sheet_cell(page, event, "comment")
+    long_text = "Long analyst observation with supporting context. " * 12
+    cell.dblclick()
+    page.locator("#tracking-sheet-editor").fill(long_text)
+    page.locator("#tracking-sheet-editor").press("Enter")
+    expect(cell).to_have_text(long_text)
+    expect(page.get_by_label("Wrap text", exact=True)).to_be_checked()
+    wrapped = cell.evaluate("cell => cell.getBoundingClientRect().height")
+    assert wrapped > 60
+    page.get_by_label("Wrap text", exact=True).uncheck()
+    assert cell.evaluate("cell => cell.getBoundingClientRect().height") < wrapped
+    assert cell.evaluate("cell => cell.scrollWidth > cell.clientWidth")
+    cell.click()
+    expect(page.locator("#tracking-sheet-value")).to_have_value(long_text.strip())
+    page.get_by_label("Wrap text", exact=True).check()
+    assert cell.evaluate("cell => cell.getBoundingClientRect().height") == wrapped
