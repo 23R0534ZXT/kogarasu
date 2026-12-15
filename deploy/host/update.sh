@@ -157,6 +157,7 @@ fi
 
 create_options=(--pull never --platform linux/amd64 --restart unless-stopped
     --publish "$publish" --volumes-from "$old")
+reconnect_flags=()
 if [[ -n ${destinations[0]:-} ]]; then
     sources=$(inspect '{{range .Mounts}}{{println .Source}}{{end}}' "$old")
 fi
@@ -164,9 +165,16 @@ for index in "${!destinations[@]}"; do
     partition=${partitions[index]}
     destination=${destinations[index]}
     target="/data/import-destinations/$destination"
-    if grep -Fxq -- "$target" <<< "$mounts"; then die "Destination $destination is already configured. Choose a different name."; fi
     source="$partition/kogarasu-imports"
-    if grep -Fxq -- "$source" <<< "$sources"; then die "This import folder is already mounted in Kogarasu."; fi
+    reconnecting=false
+    if grep -Fxq -- "$target" <<< "$mounts"; then
+        configured_source=$(inspect "{{range .Mounts}}{{if eq .Destination \"$target\"}}{{.Source}}{{end}}{{end}}" "$old")
+        [[ "$configured_source" == "$source" ]] || die "Destination $destination is configured on a different path. Reconnect its original partition at $configured_source."
+        reconnecting=true
+    elif grep -Fxq -- "$source" <<< "$sources"; then
+        die "This import folder is already mounted in Kogarasu. Reconnect it using its existing destination name."
+    fi
+    reconnect_flags+=("$reconnecting")
     [[ $(findmnt --mountpoint "$partition" --raw --noheadings --output SOURCE,OPTIONS,ID) == "${partition_records[index]}" ]] ||
         die "The selected partition changed. Mount it again before retrying."
     # Create or verify only the dedicated folder, using the Docker UID mapping of Host.
@@ -174,10 +182,13 @@ for index in "${!destinations[@]}"; do
         --mount "type=bind,\"source=${partition//\"/\"\"}\",target=/partition" "$latest" -c '
 import os
 import pwd
+import sys
 from pathlib import Path
 
 folder = Path("/partition/kogarasu-imports")
 user = pwd.getpwnam("fireblade")
+if sys.argv[1] == "true" and not folder.exists():
+    raise SystemExit("The original kogarasu-imports folder is missing. Reconnect the original drive.")
 try:
     folder.mkdir(mode=0o700)
 except FileExistsError:
@@ -196,8 +207,10 @@ os.setgid(user.pw_gid)
 os.setuid(user.pw_uid)
 if not os.access(".", os.W_OK | os.X_OK):
     raise SystemExit("The Host service needs write access to kogarasu-imports on this partition.")
-'
-    create_options+=(--mount "type=bind,\"source=${source//\"/\"\"}\",target=$target")
+' "$reconnecting"
+    if [[ "$reconnecting" == false ]]; then
+        create_options+=(--mount "type=bind,\"source=${source//\"/\"\"}\",target=$target")
+    fi
 done
 for index in "${!partitions[@]}"; do
     partition=${partitions[index]}
@@ -236,7 +249,11 @@ docker rm "$old" >/dev/null
 if [[ "$current" != "$latest" ]]; then echo "Kogarasu has been updated."; fi
 if [[ -n ${destinations[0]:-} ]]; then
     for index in "${!destinations[@]}"; do
-        printf 'Added destination %s on %s.\n' "${destinations[index]}" "${partitions[index]}"
+        if [[ "${reconnect_flags[index]}" == true ]]; then
+            printf 'Reconnected destination %s on %s.\n' "${destinations[index]}" "${partitions[index]}"
+        else
+            printf 'Added destination %s on %s.\n' "${destinations[index]}" "${partitions[index]}"
+        fi
     done
     if [[ "$running" == false ]]; then echo "Run docker start kogarasu to use it."; fi
 fi
