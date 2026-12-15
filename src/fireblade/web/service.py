@@ -3992,22 +3992,27 @@ class Library:
             writer.writerow(row)
         return buffer.getvalue()
 
-    def workspace(self, identifier: str) -> dict:
+    def workspace(self, identifier: str, *, actions_only: bool = False) -> dict:
         """The operational record of the case: actions, entities, noted indicators."""
         from fireblade.core.artifact_checklist import checklist
         from fireblade.core.case_workspace import load
 
         folder = self.library.folder(identifier)
         data = load(folder)
-        return {
+        payload = {
             "revision": data.get("revision"),
             "client": {"name": data["client"].get("name") or ""},
             "action_columns": list(self.ACTION_COLUMNS),
-            "checklist": checklist(data),
             "actions": [
-                {key: item.get(key) for key in self.ACTION_COLUMNS}
+                {key: item.get(key) for key in (*self.ACTION_COLUMNS, "observation")}
                 for item in data.get("actions", [])
             ],
+        }
+        if actions_only:
+            return payload
+        return {
+            **payload,
+            "checklist": checklist(data),
             "entities": [
                 {
                     key: item.get(key)
@@ -4018,7 +4023,7 @@ class Library:
             "iocs": [
                 {
                     key: item.get(key)
-                    for key in ("id", "value", "kind", "label", "status", "observations")
+                    for key in ("id", "value", "kind", "label", "status", "source", "observations")
                 }
                 for item in data.get("iocs", [])
             ],
@@ -4156,6 +4161,20 @@ class Library:
         remove_ioc(self.library.folder(identifier), str(ioc_id))
         return {"removed": str(ioc_id)}
 
+    def update_indicator_status(self, identifier: str, ioc_id: str, status: str) -> dict:
+        from fireblade.core import case_workspace
+
+        status = case_workspace._choice(status, "Indicator status", case_workspace.IOC_STATUSES)
+
+        def change(data):
+            entry = next((item for item in data["iocs"] if item["id"] == ioc_id), None)
+            if entry is None:
+                raise ValueError("This indicator is no longer tracked in this case.")
+            entry["status"] = status
+
+        case_workspace.mutate(self.library.folder(identifier), change)
+        return {"id": ioc_id, "status": status}
+
     def add_action(self, identifier: str, fields: dict) -> dict:
         from fireblade.core.case_workspace import add_action
 
@@ -4177,6 +4196,7 @@ class Library:
                 "due",
                 "machine",
                 "reference",
+                "observation",
                 "tags",
             )
             and value not in (None, "")
@@ -9884,6 +9904,14 @@ class Library:
         return grid_review.save_mark(
             self, identifier, index, folder, case, row, code, label, expected
         )
+
+    @_case_operation
+    def row_marks(self, identifier, index, rows, code, label, *, recorded_path):
+        if not recorded_path:
+            raise ValueError("The original source identity is unavailable. Refresh the case.")
+        case = self._recorded_case(identifier, index, recorded_path)
+        folder = self.library.folder(identifier)
+        return grid_review.save_marks(self, identifier, index, folder, case, rows, code, label)
 
     def _evidence_reference(self, identifier, case, row):
         try:

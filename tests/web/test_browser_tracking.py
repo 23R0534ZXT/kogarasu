@@ -163,13 +163,14 @@ def test_a_late_all_cases_request_cannot_replace_the_current_scope(page, server)
     other = make_case(server, "Delayed investigation")
     remote = f"{server[0]}/api/cases/{other}"
     httpx.post(f"{remote}/actions", json={"title": "Delayed action"}).raise_for_status()
-    old_payload = httpx.get(f"{remote}/workspace").raise_for_status().json()
+    queue_url = f"{remote}/workspace?actions_only=true"
+    old_payload = httpx.get(queue_url).raise_for_status().json()
     page.evaluate("loadCases()")
     _tab(page, "actions")
     _new_action(page, "Current action")
     held = []
-    page.route(f"{remote}/workspace", lambda route: held.append(route))
-    with page.expect_request(f"{remote}/workspace"):
+    page.route(queue_url, lambda route: held.append(route))
+    with page.expect_request(queue_url):
         page.select_option("#action-scope", "all")
     current = page.evaluate("state.openCase.id")
     with page.expect_response(f"**/api/cases/{current}/workspace") as fresh:
@@ -177,7 +178,7 @@ def test_a_late_all_cases_request_cannot_replace_the_current_scope(page, server)
     fresh.value.finished()
     _row(page, "Current action").wait_for()
 
-    with page.expect_response(f"{remote}/workspace") as stale:
+    with page.expect_response(queue_url) as stale:
         held[0].fulfill(json=old_payload)
     stale.value.finished()
     page.evaluate(
@@ -416,3 +417,67 @@ def test_review_artifact_progress_and_filter_the_action_queue(page):
     page.get_by_role("checkbox", name="Owner", exact=True).check()
     page.get_by_role("button", name="Apply grouping").click()
     expect(page.locator("#action-rows")).to_contain_text("Owner · Client")
+
+
+def test_machine_pivots_to_filtered_log_and_linked_action_with_a_ticket(page, server):
+    import httpx
+    from playwright.sync_api import expect
+
+    case = page.evaluate("state.openCase.id")
+    base = f"{server[0]}/api/cases/{case}"
+    for row, machine in ((1, "PC01"), (2, "PC010")):
+        httpx.post(
+            f"{base}/tracking/events",
+            json={
+                "analysis": 0,
+                "row": row,
+                "machine": machine,
+                "description": f"Reviewed {machine}",
+            },
+        ).raise_for_status()
+    httpx.post(
+        f"{base}/entities", json={"label": "Workstation", "hostname": "PC01"}
+    ).raise_for_status()
+    _tab(page, "entities")
+    page.fill("#entity-search", "workstation")
+    page.get_by_role("button", name="Observations", exact=True).click()
+    expect(page.locator("#tracking-machine-filter")).to_have_value("PC01")
+    expect(page.locator("#tracking-count")).to_have_text("1–1 of 1 observations")
+    expect(page.locator("#tracking-rows a")).to_have_count(1)
+    expect(page.locator("#tracking-rows")).not_to_contain_text("PC010")
+    page.get_by_role("button", name="Reviewed PC01", exact=True).click()
+    page.click("#tracking-create-action")
+    expect(page.locator("#ae-machine")).to_have_value("PC01")
+    expect(page.locator("#ae-detail")).to_have_value("Reviewed PC01")
+    page.fill("#ae-title", "Acquire logs from PC01")
+    page.fill("#ae-reference", "IR-123")
+    page.click("#ae-save")
+    page.click("#subtab-actions")
+    _row(page, "Acquire logs from PC01").dblclick()
+    expect(page.locator("#ae-reference")).to_have_value("IR-123")
+    page.click("#ae-open-observation")
+    expect(page.locator("#track-description")).to_have_value("Reviewed PC01")
+
+
+def test_indicator_search_preserves_evidence_when_annotating_and_hunting(page, server):
+    import httpx
+    from playwright.sync_api import expect
+
+    case = page.evaluate("state.openCase.id")
+    base = f"{server[0]}/api/cases/{case}"
+    httpx.post(
+        f"{base}/tracking/indicator", json={"analysis": 0, "row": 2, "column": 5, "declare": True}
+    ).raise_for_status()
+    httpx.post(f"{base}/iocs", json={"values": "example.org"}).raise_for_status()
+    _tab(page, "indicators")
+    page.fill("#indicator-search", "10.0.0.1")
+    indicators = page.locator("#indicator-rows tr[data-indicator]")
+    expect(indicators).to_have_count(1)
+    expect(indicators.locator("a")).to_have_count(1)
+    indicators.click()
+    page.select_option("#indicator-status", "confirmed")
+    expect(indicators).to_contain_text("confirmed")
+    expect(indicators.locator("a")).to_have_count(1)
+    page.click("#indicator-hunt")
+    expect(page.locator("#ioc-input")).to_have_value("10.0.0.1")
+    expect(page.locator("#ioc-status")).to_have_text("1–12 / 12 details", timeout=60000)

@@ -464,9 +464,10 @@ jobs:
           docker exec --user 10001 kogarasu python -c 'from pathlib import Path; assert Path("/data/import-destinations/Invest/update-check").read_text() == "preserved"; assert Path("/data/plugins/update-check").read_text() == "preserved"'
           # Verify the upgraded server serves the interface from the release checkout.
           curl -fsS http://127.0.0.1:18880/ | cmp "$GITHUB_WORKSPACE/src/fireblade/web/static/index.html" -
-          for file in app.js review.js app.css; do
+          for file in app.js review.js investigation.js app.css; do
             curl -fsS "http://127.0.0.1:18880/static/$file" | cmp "$GITHUB_WORKSPACE/src/fireblade/web/static/$file" -
           done
+          docker exec kogarasu python -c 'from fireblade.web.observation_context import columns, description; assert description(columns({"Channel": "Microsoft-Windows-PowerShell/Operational", "EventID": "4104"}), {}).startswith("PowerShell script block")'
           curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
           [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$updated" ]]
 

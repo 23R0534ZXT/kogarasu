@@ -1121,9 +1121,9 @@ def create_app(
         )
 
     @app.get("/api/cases/{identifier}/workspace")
-    def workspace(identifier: str):
+    def workspace(identifier: str, actions_only: bool = False):
         try:
-            return library.workspace(identifier)
+            return library.workspace(identifier, actions_only=actions_only)
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1252,6 +1252,13 @@ def create_app(
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.patch("/api/cases/{identifier}/iocs/{ioc_id}")
+    def update_indicator_status(identifier: str, ioc_id: str, payload: dict):
+        try:
+            return library.update_indicator_status(identifier, ioc_id, payload["status"])
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
 
     @app.delete("/api/cases/{identifier}/iocs/{ioc_id}")
     def remove_indicator(identifier: str, ioc_id: str):
@@ -2375,6 +2382,20 @@ def create_app(
                 payload.get("code", ""),
                 payload.get("label", ""),
                 payload.get("expected", ""),
+                recorded_path=payload.get("recorded_path"),
+            )
+        except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=_english(exc)) from exc
+
+    @app.post("/api/cases/{identifier}/analyses/{index}/row-marks")
+    def row_marks(identifier: str, index: int, payload: dict):
+        try:
+            return library.row_marks(
+                identifier,
+                index,
+                payload["rows"],
+                payload.get("code", ""),
+                payload.get("label", ""),
                 recorded_path=payload.get("recorded_path"),
             )
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:

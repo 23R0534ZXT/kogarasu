@@ -442,33 +442,78 @@ def marks(library, folder, case, row_ids):
 
 
 def save_mark(library, identifier, index, folder, case, row, code, label, expected):
-    from fireblade.web import row_tags, tracking
+    result = save_marks(
+        library,
+        identifier,
+        index,
+        folder,
+        case,
+        [{"row": row, "expected": expected}],
+        code,
+        label,
+        require_match=False,
+    )
+    return result[row]
+
+
+def save_marks(library, identifier, index, folder, case, rows, code, label, *, require_match=True):
+    from fireblade.web import observation_context, row_tags, tracking
     from fireblade.web.investigation import source_record
 
-    if type(row) is not int or not 1 <= row <= case.info.get("rows", 0):
-        raise ValueError("Choose an evidence row.")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= case.settings.page_size:
+        raise ValueError(f"Select between 1 and {case.settings.page_size} evidence rows.")
+    expected_by_row = {}
+    for item in rows:
+        row = item.get("row") if isinstance(item, dict) else None
+        if type(row) is not int or not 1 <= row <= case.info.get("rows", 0):
+            raise ValueError("Choose an evidence row.")
+        if row in expected_by_row:
+            raise ValueError("Select each evidence row once.")
+        expected_by_row[row] = item.get("expected", "")
     code = ws._text(code, "Mark code", 8, allow_empty=True)
     label = ws._text(label, "Mark label", 80, allow_empty=True)
-    keys = record_keys(library, folder, case, [row])
-    if row not in keys:
+    keys = record_keys(library, folder, case, expected_by_row)
+    if keys.keys() != expected_by_row.keys():
         raise ValueError("The original record could not be located.")
-    record, line = keys[row]
-    origin, values, info = source_record(library, identifier, index, row, case=case)
-    fields, sources = (
-        row_tags.evidence_fields(library, identifier, origin, values, info) if code else ({}, {})
-    )
-    origin["machine"] = fields.get("machine", "")
+    edits, seeds = {}, []
+    for row, key in keys.items():
+        if key in edits:
+            continue
+        origin, values, info = source_record(library, identifier, index, row, case=case)
+        fields, sources = (
+            row_tags.evidence_fields(library, identifier, origin, values, info)
+            if code
+            else ({}, {})
+        )
+        origin["machine"] = fields.get("machine", "")
+        edits[key] = origin, fields, sources
+        if code:
+            seeds.append((origin, values, info))
+    contexts = observation_context.enrich(library, identifier, seeds)
+    for (record, line), context in contexts.items():
+        _, fields, sources = edits[(record, line)]
+        observation_context.suggest_description(fields, sources, context)
 
     def change(data):
-        bucket = data.setdefault("row_marks", {})
-        current = bucket.get(record, {}).get(str(line), {})
-        if current.get("code", "") != expected:
-            return
+        bucket = data.get("row_marks", {})
+        current = {
+            (record, line): bucket.get(record, {}).get(str(line), {}) for record, line in edits
+        }
+        if any(current[key].get("code", "") != expected_by_row[row] for row, key in keys.items()):
+            if require_match:
+                raise ValueError(
+                    "A selected quick tag changed. Review the refreshed rows and try again."
+                )
+            return  # The single-row endpoint returns the current mark on a stale edit.
         tracking.restore_observation_rows(folder, data)
-        row_tags.update_mark(data, origin, fields, sources, current, code, label)
+        for key, (origin, fields, sources) in edits.items():
+            if code or current[key]:
+                row_tags.update_mark(
+                    data, origin, fields, sources, current[key], code, label, contexts.get(key)
+                )
 
-    saved = ws.mutate(folder, change)
-    return saved.get("row_marks", {}).get(record, {}).get(str(line), {})
+    saved = ws.mutate(folder, change).get("row_marks", {})
+    return {row: saved.get(record, {}).get(str(line), {}) for row, (record, line) in keys.items()}
 
 
 def column_stats(case, column, where, args):

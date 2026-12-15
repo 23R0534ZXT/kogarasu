@@ -517,6 +517,8 @@ def validate(data):
         _date(entry.get("due"), "Action due date")
         for field, maximum in (("case", 32), ("machine", 200), ("reference", 120), ("closed", 50)):
             _text(entry.get(field, "") or "", "Action " + field, maximum, allow_empty=True)
+        if "observation" in entry:
+            _key({"id": entry["observation"]})
         _tags(entry.get("tags"))
         iocs = entry.get("iocs", [])
         if not isinstance(iocs, list) or len(iocs) > 500:
@@ -705,6 +707,7 @@ def action_entry(title, **fields):
         "due",
         "machine",
         "reference",
+        "observation",
         "case",
         "tags",
         "iocs",
@@ -732,6 +735,10 @@ def add_action(folder, title, **fields):
     def change(data):
         if len(data["actions"]) >= LIMITS["actions"]:
             raise ValueError("Too many actions in this case")
+        if "observation" in entry and not any(
+            event["id"] == entry["observation"] for event in data.get("evidence_events", [])
+        ):
+            raise ValueError("The linked observation is unavailable in this case.")
         data["actions"].append(entry)
 
     mutate(folder, change)

@@ -47,6 +47,18 @@ def test_mark_modifiers_select_rows_without_marking_the_range(page):
     expect(page.locator("#body .quick-mark")).to_have_count(1)
     expect(page.locator("#body .cb.marked")).to_have_count(0)
 
+    marks.nth(3).click()
+    dialog = page.get_by_role("dialog", name="Tag 3 selected rows")
+    dialog.get_by_role("button", name="M · Medium").click()
+    expect(page.locator("#body tr.sel .quick-mark")).to_have_text(["M", "M", "M"])
+    expect(marks.nth(1)).to_have_text("")
+    expect(page.locator("#body .cb.marked")).to_have_count(0)
+
+    marks.nth(0).click()
+    dialog.get_by_role("button", name="Clear quick tag").click()
+    expect(page.locator("#body .quick-mark")).to_have_count(0)
+    expect(page.locator("#body tr.sel")).to_have_count(3)
+
 
 def test_full_cell_remains_available_in_collapsed_detail_strip(page):
     path = cell(page, 3, 4)

@@ -26,6 +26,7 @@ from fireblade.web import (
     case_information,
     grid_review,
     incident_documents,
+    observation_context,
     row_tags,
     scenario,
     timeline_views,
@@ -248,15 +249,23 @@ def register(app, library):
         tag: Annotated[list[str] | None, Query()] = None,
         fp: bool = False,
         minutes: int = 30,
+        machine: Annotated[str, Query(max_length=200)] = "",
+        q: Annotated[str, Query(max_length=500)] = "",
     ):
         data = row_tags.load_tracking(library, identifier)
-        events = tracking.selected_events(data, tag or (), fp)
+        events = tracking.selected_events(data, tag or (), fp, machine=machine, query=q)
+        all_events = data.get("evidence_events", [])
+        machines = {
+            event["machine"].casefold(): event["machine"]
+            for event in all_events
+            if event["machine"]
+        }
         return {
             "events": events,
             "tags": sorted(
-                {tag for event in data.get("evidence_events", []) for tag in event["tags"]},
-                key=str.casefold,
+                {tag for event in all_events for tag in event["tags"]}, key=str.casefold
             ),
+            "machines": [machines[key] for key in sorted(machines)],
             "connections": tracking.relationships(events, minutes),
         }
 
@@ -333,10 +342,12 @@ def register(app, library):
         fp: bool = False,
         language: str = "fr",
         template_token: str = "",
+        machine: Annotated[str, Query(max_length=200)] = "",
+        q: Annotated[str, Query(max_length=500)] = "",
     ):
         folder = library.library.folder(identifier)
         data = row_tags.load_tracking(library, identifier)
-        events = tracking.selected_events(data, tag or (), fp)
+        events = tracking.selected_events(data, tag or (), fp, machine=machine, query=q)
         evidence = [*tracking.inventory(folder), *data.get("disk_files", [])]
         if format == "xlsx":
             body = tracking.workbook(
@@ -417,6 +428,10 @@ def register(app, library):
             case=case,
         )
         suggested, sources = row_tags.evidence_fields(library, identifier, origin, values, info)
+        context = observation_context.enrich(library, identifier, [(origin, values, info)])[
+            (origin["record"], origin["line"])
+        ]
+        observation_context.suggest_description(suggested, sources, context)
         fields.update({key: value for key, value in suggested.items() if key not in payload})
         origin["machine"] = fields["machine"]
         fields["description"] = fields["description"] or origin.get("value", "")
@@ -436,6 +451,8 @@ def register(app, library):
                 entry = {"id": ws.identifier(), "added": ws.stamp()}
                 events.append(entry)
             entry.update(origin=origin, field_sources=sources)
+            if context.get("summary") or context.get("limited"):
+                entry["context"] = context
             row_tags.edit_event(data, entry, fields)
             return entry
 
@@ -454,18 +471,33 @@ def register(app, library):
             ).fetchall()
         if len(marks) > 500:
             raise ValueError("This grid has more than 500 bookmarks. Tag selected rows instead.")
-        new_events = []
+        prepared, seeds = [], []
         for row, note in marks:
             origin, values, info = source_record(library, identifier, index, row, case=case)
+            prepared.append((origin, note, values, info))
+            seeds.append((origin, values, info))
+        contexts = observation_context.enrich(library, identifier, seeds)
+        new_events = []
+        for origin, note, values, info in prepared:
+            context = contexts[(origin["record"], origin["line"])]
+            suggestions, sources = row_tags.local_fields(origin, values, info)
+            observation_context.suggest_description(suggestions, sources, context)
+            if note and note != "bookmarked":
+                suggestions["description"] = note[:4000]
+                sources.pop("description", None)
             fields = tracking.event_fields(
                 {
-                    "description": (note or "")[:4000] if note != "bookmarked" else "",
                     "machine": origin["machine"],
-                    "time": info["observation_clock"][0],
+                    **suggestions,
                     "tags": ["Bookmark"],
                 }
             )
-            new_events.append(dict(fields, id=ws.identifier(), added=ws.stamp(), origin=origin))
+            event = dict(
+                fields, id=ws.identifier(), added=ws.stamp(), origin=origin, field_sources=sources
+            )
+            if context.get("summary") or context.get("limited"):
+                event["context"] = context
+            new_events.append(event)
 
         def save(data):
             tracking.restore_observation_rows(folder, data)
@@ -516,6 +548,10 @@ def register(app, library):
             None,
         )
         suggestions, sources = row_tags.evidence_fields(library, identifier, origin, values, info)
+        context = observation_context.enrich(library, identifier, [(origin, values, info)])[
+            (origin["record"], origin["line"])
+        ]
+        observation_context.suggest_description(suggestions, sources, context)
         return {
             "origin": origin,
             "time": suggestions.get("time"),
@@ -523,6 +559,7 @@ def register(app, library):
             "selection": origin.get("value") or "",
             "suggestions": suggestions,
             "field_sources": sources,
+            "context": context if context.get("summary") or context.get("limited") else None,
         }
 
     @app.get(base + "/tracking/source")
@@ -533,13 +570,45 @@ def register(app, library):
     @app.get(base + "/tracking/events/{event_id}")
     @operation
     def get_event(library, identifier: str, event_id: str):
-        data = ws.load(library.library.folder(identifier))
+        data = row_tags.load_tracking(library, identifier)
         entry = next(
             (item for item in data.get("evidence_events", []) if item["id"] == event_id), None
         )
         if entry is None:
             raise ValueError("This observation is no longer in the investigation log.")
         return entry
+
+    @app.post(base + "/tracking/events/{event_id}/context")
+    @operation
+    def refresh_observation_context(library, identifier: str, event_id: str):
+        folder = library.library.folder(identifier)
+        data = row_tags.load_tracking(library, identifier)
+        tracking.restore_observation_rows(folder, data)
+        entry = next(
+            (event for event in data.get("evidence_events", []) if event["id"] == event_id), None
+        )
+        identity = tracking.observation_record(entry) if entry else None
+        if not identity:
+            raise ValueError("The original evidence for this observation is unavailable.")
+
+        def read(index, row, case, _label):
+            return source_record(library, identifier, index, row, case=case)
+
+        seed = row_tags.read_reference(library, identifier, *identity, read)
+        context = observation_context.enrich(library, identifier, [seed])[identity]
+
+        def save(data):
+            tracking.restore_observation_rows(folder, data)
+            current = next(
+                (event for event in data.get("evidence_events", []) if event["id"] == event_id),
+                None,
+            )
+            if not current or tracking.observation_record(current) != identity:
+                raise ValueError("The original evidence link changed. Reopen the observation.")
+            current["context"] = context
+            return context
+
+        return update_workspace(folder, save)
 
     @app.delete(base + "/tracking/events/{event_id}")
     @operation

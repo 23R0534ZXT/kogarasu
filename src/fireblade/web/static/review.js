@@ -874,7 +874,7 @@ const defaultQuickMarks = [
   { code: "L", label: "Low" }, { code: "FP", label: "False positive" },
 ];
 const markRequests = new Set();
-const ROW_MARK_HELP = "Click to cycle quick observation tags. Alt-click to bookmark (Shift-click the same square also works). Ctrl-click toggles row selection; Shift-click another square selects a range.";
+const ROW_MARK_HELP = "Click to cycle quick observation tags. Ctrl-click toggles selection; Shift-click another square selects a range. Click a selected square to tag multiple selected rows. Alt-click to bookmark.";
 const BOOKMARK_HELP = "Click to toggle the bookmark for this row. Ctrl-click toggles row selection; Shift-click another square selects a range.";
 const defaultTagColours = { row: "#ffeb8a", letter: "#252011" };
 
@@ -942,30 +942,79 @@ function openQuickMarks() {
 }
 
 async function cycleRowMark(id, bookmark) {
-  const marks = quickMarks(), quick = state.payload?.row_marks?.[id];
+  const marks = quickMarks();
   if (bookmark || !marks.length) {
     await markSelection(!state.bookmarks.has(String(id)), [id]);
     return;
   }
-  const caseId = state.openCase?.id, analysis = state.analysis;
-  const source = gridSourceKey(), recordedPath = currentAnalysis()?.recorded_path;
-  const key = `${source}/${id}`;
-  if (!caseId || markRequests.has(key)) return;
-  markRequests.add(key);
-  const current = quick?.code || "";
-  const next = marks[marks.findIndex(item => item.code === current) + 1] || {};
+  const row = quickMarkEdit(id);
+  const next = marks[marks.findIndex(item => item.code === row.expected) + 1] || {};
+  await saveQuickMark(capturedGrid(), [row], next);
+}
+
+function quickMarkEdit(id) {
+  return { row: Number(id), expected: state.payload?.row_marks?.[id]?.code || "" };
+}
+
+function openSelectionQuickTags(ids) {
+  const dialog = $("selection-quick-tags-modal");
+  const grid = capturedGrid(), rows = ids.map(quickMarkEdit);
+  $("selection-quick-tags-title").textContent = `Tag ${rows.length} selected rows`;
+  const buttons = [...quickMarks(), {code: "", label: "Clear quick tag"}].map(mark => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn";
+    button.textContent = mark.code && mark.code !== mark.label ? `${mark.code} · ${mark.label}` : mark.label;
+    button.onclick = async () => {
+      dialog.classList.remove("show");
+      if (!grid.current()) return;
+      try {
+        await saveQuickMark(grid, rows, mark);
+      } catch (error) {
+        if (grid.current()) await loadRows(false, true);
+        say(error.message, true);
+      }
+    };
+    return button;
+  });
+  $("selection-quick-tags").replaceChildren(...buttons);
+  dialog.classList.add("show");
+  buttons[0]?.focus();
+}
+
+async function saveQuickMark(grid, rows, mark) {
+  if (!grid.caseId) return;
+  const source = gridSourceKey();
+  const keys = rows.map(({row}) => `${source}/${row}`);
+  const multiple = rows.length > 1;
+  if (keys.some(key => markRequests.has(key))) {
+    if (multiple) say("A selected quick tag is still saving. Try again when it finishes.", true);
+    return;
+  }
+  keys.forEach(key => markRequests.add(key));
+  if (multiple) say(`Saving quick tags for ${rows.length} rows…`);
   try {
-    const result = await apiPost(`/api/cases/${caseId}/analyses/${analysis}/row-mark`, {
-      row: Number(id), code: next.code || "", label: next.label || "", expected: current, recorded_path: recordedPath,
+    const response = await apiPost(`${grid.path}/${multiple ? "row-marks" : "row-mark"}`, {
+      ...(multiple ? {rows} : rows[0]), code: mark.code || "", label: mark.label || "",
+      recorded_path: grid.recordedPath,
     });
-    if (gridSourceKey() !== source) return;
     annotationRevision++;
-    if (!state.payload || !state.rows.some(row => String(row[0]) === String(id))) return;
+    if (gridSourceKey() !== source || !state.payload) return;
+    const result = multiple ? response : {[rows[0].row]: response};
     const stored = state.payload.row_marks ||= {};
-    if (result.code) stored[id] = result; else delete stored[id];
+    const visible = new Set(state.rows.map(row => String(row[0])));
+    for (const [id, value] of Object.entries(result)) {
+      if (!visible.has(id)) continue;
+      if (value.code) stored[id] = value; else delete stored[id];
+    }
     renderGrid();
-    if (!result.code || state.groups.includes(TAG_GROUP_COLUMN)) await loadRows(false);
-  } finally { markRequests.delete(key); }
+    if (Object.values(result).some(value => !value.code) || state.groups.includes(TAG_GROUP_COLUMN)) {
+      await loadRows(false, true);
+    }
+    if (multiple && grid.current()) {
+      say(mark.code ? `${mark.code} applied to ${rows.length} rows` : `Quick tags cleared from ${rows.length} rows`);
+    }
+  } finally { keys.forEach(key => markRequests.delete(key)); }
 }
 
 const TIMELINE_GROUP_LABELS = {

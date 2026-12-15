@@ -277,7 +277,7 @@ def lookup(data, record, line):
     )
 
 
-def update_mark(data, origin, fields, sources, current, code, label):
+def update_mark(data, origin, fields, sources, current, code, label, context=None):
     record, line = origin["record"], str(origin["line"])
     bucket = data.setdefault("row_marks", {})
     events = data.setdefault("evidence_events", [])
@@ -288,6 +288,8 @@ def update_mark(data, origin, fields, sources, current, code, label):
         if event is None:
             event = dict(id=ws.identifier(), added=ws.stamp(), tags=[], quick_only=True)
             events.append(event)
+        if context and (context.get("summary") or context.get("limited")):
+            event["context"] = context
         if "quick_only" in event:
             overrides = set(event.get("manual_fields", ()))
             automatic = tracking.event_fields(dict(fields, tags=event["tags"]))

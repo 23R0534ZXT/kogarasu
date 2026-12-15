@@ -69,6 +69,35 @@ def test_mark_is_a_counted_group_and_source_backed_observation(evidence):
         assert lib.rows(case, index, groups=[-3])["rows"][0] == ["Investigate", 1]
 
 
+def test_bulk_quick_tags_are_atomic_and_keep_source_links(evidence):
+    root, lib, case, index = evidence
+    lib.row_mark(case, index, 2, "L", "Low", "")
+    recorded = lib._grid_session(case, index)["recorded_path"]
+    targets = [{"row": 1, "expected": ""}, {"row": 2, "expected": "L"}]
+    path = f"/api/cases/{case}/analyses/{index}/row-marks"
+    payload = dict(rows=targets, code="H", label="High", recorded_path=recorded)
+    with TestClient(create_app(root)) as client:
+        invalid = dict(payload, rows=[targets[0], {"row": 3, "expected": ""}])
+        stale = dict(payload, rows=[targets[0], {"row": 2, "expected": ""}])
+        for attempt in (invalid, stale, dict(payload, recorded_path="some-other.csv")):
+            assert client.post(path, json=attempt).status_code == 400
+            marks = lib.rows(case, index)["row_marks"]
+            assert {row: mark["code"] for row, mark in marks.items()} == {2: "L"}
+
+        applied = client.post(path, json=payload).raise_for_status().json()
+        assert {row: mark["code"] for row, mark in applied.items()} == {"1": "H", "2": "H"}
+        assert lib.rows(case, index, groups=[-3])["rows"] == [["H", 2]]
+        events = client.get(f"/api/cases/{case}/tracking").json()["events"]
+        assert {event["origin"]["line"]: event["tags"] for event in events} == {1: ["H"], 2: ["H"]}
+        assert next(e for e in events if e["origin"]["line"] == 1)["machine"] == "WK-14"
+
+        clear = dict(
+            payload, rows=[{"row": row, "expected": "H"} for row in (1, 2)], code="", label=""
+        )
+        assert client.post(path, json=clear).raise_for_status().json() == {"1": {}, "2": {}}
+        assert lib.rows(case, index)["row_marks"] == {}
+
+
 def test_pages_share_validated_tag_index_until_the_workspace_is_replaced(evidence, monkeypatch):
     import os
 

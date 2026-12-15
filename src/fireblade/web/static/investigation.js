@@ -4,15 +4,23 @@ let trackingRevision = 0;
 let scenarioRevision = 0;
 let editedObservation = null;
 let displayedEvents = new Map();
+const trackingPageSize = 100;
+let trackingOffset = 0;
+let visibleConnections = [];
+let trackingFilterTimer;
 
 function resetTracking() {
   trackingRevision++;
   editedObservation = null;
+  clearTrackingFilters();
   $("tracking-tags").replaceChildren();
+  $("tracking-observed-machines").replaceChildren();
   $("tracking-rows").replaceChildren();
   $("tracking-network").replaceChildren();
   $("tracking-sequences").replaceChildren();
   displayedEvents.clear();
+  visibleConnections = [];
+  $("tracking-count").textContent = "";
   resetScenario();
 }
 
@@ -27,12 +35,29 @@ function trackingParams() {
   const params = new URLSearchParams();
   for (const choice of $("tracking-tags").selectedOptions) params.append("tag", choice.value);
   if ($("tracking-fp").checked) params.set("fp", "true");
+  if ($("tracking-machine-filter").value.trim()) params.set("machine", $("tracking-machine-filter").value.trim());
+  if ($("tracking-search").value.trim()) params.set("q", $("tracking-search").value.trim());
   return params;
+}
+
+function clearTrackingFilters() {
+  clearTimeout(trackingFilterTimer);
+  $("tracking-search").value = $("tracking-machine-filter").value = "";
+  $("tracking-fp").checked = false;
+  for (const option of $("tracking-tags").options) option.selected = false;
+  trackingOffset = 0;
 }
 
 function observationSource(origin) {
   return [origin.file, origin.artifact, origin.line && `row ${origin.line}`, origin.column]
     .filter(Boolean).join(" · ");
+}
+
+function trackingSourceLink(caseId, origin, label) {
+  const text = escapeHtml(label);
+  if (!caseId || !origin.record || !origin.line || origin.record_resolution === "ambiguous" || origin.unavailable) return text;
+  const ref = origin.column && !origin.columns ? {...origin, columns: [origin.column]} : origin;
+  return `<a href="${escapeHtml(evidenceHref(caseId, ref))}" target="_blank" rel="noopener">${text}</a>`;
 }
 
 function observationTagText(tags) {
@@ -49,28 +74,53 @@ function observationTags(text) {
 }
 
 async function refreshTracking() {
+  clearTimeout(trackingFilterTimer);
   const id = state.openCase?.id;
   if (!id) return;
   const revision = ++trackingRevision;
   const params = trackingParams();
   params.set("minutes", $("tracking-minutes").value);
   try {
-    const { events, tags, connections } = await api(`/api/cases/${id}/tracking?${params}`);
+    const { events, tags, machines, connections } = await api(`/api/cases/${id}/tracking?${params}`);
     if (state.openCase?.id !== id || revision !== trackingRevision) return;
     const selected = new Set(params.getAll("tag"));
     $("tracking-tags").replaceChildren(...tags.map(tag => new Option(tag, tag, false, selected.has(tag))));
+    $("tracking-observed-machines").replaceChildren(...machines.map(name => new Option(name, name)));
     displayedEvents = new Map(events.map(event => [event.id, event]));
-    $("tracking-rows").innerHTML = events.length ? events.map(event =>
+    visibleConnections = connections;
+    renderTrackingPage();
+    renderTrackingRelationships();
+  } catch (error) {
+    if (revision === trackingRevision) say(error.message, true);
+  }
+}
+
+function renderTrackingPage() {
+  const id = state.openCase?.id, total = displayedEvents.size;
+  trackingOffset = Math.min(trackingOffset, Math.floor(Math.max(0, total - 1) / trackingPageSize) * trackingPageSize);
+  const end = Math.min(trackingOffset + trackingPageSize, total);
+  const events = [...displayedEvents.values()].slice(trackingOffset, end);
+  const filtered = [...trackingParams().keys()].some(key => key !== "fp");
+  const empty = filtered ? "No observations match the filters." : "Tag an analysis row to add an observation here.";
+  $("tracking-prev").disabled = trackingOffset === 0;
+  $("tracking-next").disabled = end >= total;
+  $("tracking-count").textContent = total ? `${trackingOffset + 1}–${end} of ${total} observations` : "0 observations";
+  $("tracking-rows").innerHTML = events.length ? events.map(event =>
       `<tr data-tags="${escapeHtml(event.tags.join(", "))}" data-confidence="${escapeHtml(event.confidence)}" data-verdict="${escapeHtml(event.verdict)}">
         <td>${escapeHtml(caseTime(event.time) || "Undated")}</td>
         <td>${escapeHtml(event.level)}</td>
         <td><button class="btn" data-edit-observation="${escapeHtml(event.id)}" title="${escapeHtml([...event.tags, event.confidence, event.verdict].join(" · "))}">${escapeHtml(event.description || event.kind)}</button>
-          ${event.tags.length ? `<div class="note">${escapeHtml(event.tags.join(", "))}</div>` : ""}</td>
-        <td>${escapeHtml(observationSource(event.origin))}</td>
+          ${event.tags.length ? `<div class="note">${escapeHtml(event.tags.join(", "))}</div>` : ""}
+          ${event.context?.summary && !event.description.includes(event.context.summary) ? `<div class="note">${escapeHtml(event.context.summary)}</div>` : ""}</td>
+        <td>${trackingSourceLink(id, event.origin, observationSource(event.origin))}</td>
         <td>${escapeHtml(event.machine)}</td><td>${escapeHtml(event.comment)}</td></tr>`
-    ).join("") : '<tr><td colspan="6">Right-click an analysis row to tag an observation.</td></tr>';
+  ).join("") : `<tr><td colspan="6">${empty}</td></tr>`;
+}
+
+function renderTrackingRelationships() {
+  if ($("tracking-sequences-panel").open) {
     const hostEvents = new Map();
-    for (const event of events) {
+    for (const event of displayedEvents.values()) {
       if (!event.machine || !event.time) continue;
       const key = event.machine.toLowerCase();
       if (!hostEvents.has(key)) hostEvents.set(key, []);
@@ -83,21 +133,23 @@ async function refreshTracking() {
       return `<div class="observation-sequence"><b>${escapeHtml(items[0].machine)}</b>
         <div>${nodes.join('<span aria-hidden="true">→</span>')}</div></div>`;
     }).join("") : "<p>No dated observations with a machine in this selection.</p>";
-    $("tracking-network").innerHTML = connections.length ? connections.map(connection => {
+  }
+  if ($("tracking-network-panel").open) {
+    $("tracking-network").innerHTML = visibleConnections.length ? visibleConnections.map(connection => {
       const related = connection.followed_by.map(key => displayedEvents.get(key))
+        .filter(Boolean)
         .map(event => `<button class="btn" data-edit-observation="${escapeHtml(event.id)}">${escapeHtml(event.file || event.description || event.kind)}</button>`);
       return `<div class="connection-edge"><button class="btn" data-edit-observation="${escapeHtml(connection.event)}">
         ${escapeHtml(connection.source)} → ${escapeHtml(connection.destination)} (${escapeHtml(connection.direction)})</button>
         ${related.length ? `<span>Later on the same machine → </span>${related.join(" ")}` : ""}</div>`;
     }).join("") : "<p>No tagged network connections in this selection.</p>";
-  } catch (error) {
-    if (revision === trackingRevision) say(error.message, true);
   }
 }
 
 function showObservation(context, record) {
   const event = record.event || {};
-  editedObservation = { ...context, id: event.id };
+  editedObservation = { ...context, id: event.id, savedEvent: event.id ? event : null };
+  $("tracking-create-action").hidden = !event.id || context.caseId !== state.openCase?.id;
   const fields = $("tracking-form").elements;
   for (const [name, fallback] of Object.entries({
     time: record.time || "", machine: record.origin.machine || "", tags: [],
@@ -131,8 +183,12 @@ function showObservation(context, record) {
     link.dataset.value = input.value;
     input.after(link);
   }
-  $("tracking-origin").textContent = observationSource(record.origin);
-  $("tracking-delete").hidden = !event.id;
+  $("tracking-origin").innerHTML = trackingSourceLink(context.caseId, record.origin, observationSource(record.origin));
+  renderObservationContext(context.caseId, event.context || record.context);
+  const canEdit = context.caseId === state.openCase?.id;
+  $("tracking-delete").hidden = !event.id || !canEdit;
+  $("tracking-refresh-context").hidden = !event.id || !canEdit || !record.origin.record || !record.origin.line || record.origin.record_resolution === "ambiguous";
+  $("tracking-form").querySelector('[type="submit"]').disabled = !canEdit;
   showObservationFields();
   $("tracking-modal").classList.add("show");
   $("track-rewrite").hidden = true;
@@ -150,6 +206,39 @@ function showObservation(context, record) {
   api(`/api/cases/${current.caseId}/tracking/rewrite`).then(settings => {
     if (editedObservation === current) $("track-rewrite").hidden = !settings.enabled;
   }).catch(() => {});
+}
+
+function renderObservationContext(caseId, context) {
+  const panel = $("track-context");
+  panel.hidden = !context || (!context.summary && !context.limited);
+  panel.replaceChildren();
+  if (panel.hidden) return;
+  const summary = document.createElement("p");
+  summary.textContent = context.summary || "Case correlations";
+  const sources = document.createElement("ul");
+  for (const match of context.matches || []) {
+    const item = document.createElement("li");
+    const label = [match.reason, match.detail].filter(Boolean).join(" · ");
+    item.innerHTML = `${escapeHtml(label)} · ${trackingSourceLink(caseId, match, observationSource(match))}`;
+    sources.append(item);
+  }
+  panel.append(summary, sources);
+  if (context.limited) {
+    const limit = document.createElement("p");
+    limit.className = "note";
+    limit.textContent = "Correlation coverage was limited by unavailable sources or the match limit.";
+    panel.append(limit);
+  }
+}
+
+async function openLinkedObservation(action) {
+  if (!action?.observation) return;
+  try {
+    const event = await api(`/api/cases/${action._caseId}/tracking/events/${encodeURIComponent(action.observation)}`);
+    if (editingAction !== action || !$("action-modal").classList.contains("show")) return;
+    closeModals();
+    showObservation({caseId: action._caseId}, {event, origin: event.origin});
+  } catch (error) { say(error.message, true); }
 }
 
 function showObservationFields() {
@@ -483,7 +572,44 @@ document.addEventListener("DOMContentLoaded", () => {
     if (link?.matches(".track-proof")) link.hidden = event.target.value !== link.dataset.value;
   });
   wireHypotheses();
-  for (const id of ["tracking-tags", "tracking-fp", "tracking-minutes"]) $(id).addEventListener("change", refreshTracking);
+  for (const id of ["tracking-tags", "tracking-fp", "tracking-minutes"]) $(id).addEventListener("change", () => {
+    trackingOffset = 0;
+    refreshTracking();
+  });
+  for (const id of ["tracking-search", "tracking-machine-filter"]) $(id).addEventListener("input", () => {
+    trackingOffset = 0;
+    trackingRevision++;
+    clearTimeout(trackingFilterTimer);
+    trackingFilterTimer = setTimeout(refreshTracking, 180);
+  });
+  $("tracking-clear").addEventListener("click", () => { clearTrackingFilters(); refreshTracking(); });
+  for (const [direction, steps] of [["prev", -1], ["next", 1]]) $(`tracking-${direction}`).addEventListener("click", () => {
+    trackingOffset += steps * trackingPageSize;
+    renderTrackingPage();
+    $("tracking-rows").closest(".gridbody").scrollTop = 0;
+  });
+  for (const panel of ["tracking-network-panel", "tracking-sequences-panel"]) $(panel).addEventListener("toggle", renderTrackingRelationships);
+  $("tracking-create-action").addEventListener("click", () => {
+    const context = editedObservation;
+    if (!context?.savedEvent || context.caseId !== state.openCase?.id) return;
+    closeModals();
+    newActionWithDetails(context.savedEvent);
+  });
+  $("tracking-refresh-context").addEventListener("click", async () => {
+    const current = editedObservation;
+    if (!current?.id || current.caseId !== state.openCase?.id) return;
+    const button = $("tracking-refresh-context");
+    button.disabled = true;
+    say("Matching the original evidence against this case…");
+    try {
+      const context = await apiPost(`/api/cases/${current.caseId}/tracking/events/${current.id}/context`, {});
+      if (editedObservation !== current || !$("tracking-modal").classList.contains("show")) return;
+      renderObservationContext(current.caseId, context);
+      refreshTracking();
+      say(context.summary ? "Case correlations refreshed" : "No case correlations found for this record");
+    } catch (error) { say(error.message, true); }
+    finally { button.disabled = false; }
+  });
   $("tracking-graph").addEventListener("click", () => {
     $("graph-scope").value = "tagged";
     showTab("graph");
@@ -550,7 +676,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!context || state.openCase?.id !== context.caseId) return;
     const fields = Object.fromEntries(new FormData(event.target));
     fields.tags = observationTags(fields.tags);
-    const { caseId, recordedPath, current, ...record } = context;
+    const { caseId, recordedPath, current, savedEvent, ...record } = context;
     if (!record.id && (!recordedPath || (current && !current()))) {
       say("The source analysis changed. Reopen the source record before saving.", true);
       return;

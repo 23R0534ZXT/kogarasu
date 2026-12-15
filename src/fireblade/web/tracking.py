@@ -149,13 +149,17 @@ def time_precision(value):
     return int(fraction.group(1)[6:9].ljust(3, "0")) if fraction else 0
 
 
-def selected_events(data, tags=(), include_fp=False):
+def selected_events(data, tags=(), include_fp=False, *, machine="", query=""):
     wanted = {tag.casefold() for tag in tags}
+    machine = machine.strip().casefold()
+    query = query.strip().casefold()
     events = [
         e
         for e in data.get("evidence_events", [])
         if (include_fp or e["verdict"] != "false_positive")
         and (not wanted or wanted.intersection(tag.casefold() for tag in e["tags"]))
+        and (not machine or e["machine"].strip().casefold() == machine)
+        and (not query or query in observation_search_text(e))
     ]
 
     def key(entry):
@@ -168,6 +172,19 @@ def selected_events(data, tags=(), include_fp=False):
         )
 
     return sorted(events, key=key)
+
+
+def observation_search_text(event):
+    fields = ("description", "comment", "machine", "source_ip", "destination_ip", "file", "kind")
+    origin = event["origin"]
+    return " ".join(
+        [
+            *(event.get(key) or "" for key in fields),
+            *event["tags"],
+            *(origin.get(key) or "" for key in ("file", "artifact", "column")),
+            event.get("context", {}).get("summary", ""),
+        ]
+    ).casefold()
 
 
 def saved_tags(data):

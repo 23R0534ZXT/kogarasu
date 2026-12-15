@@ -333,7 +333,7 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 .dialog .row{display:flex;align-items:center;gap:10px;font-size:12px}
 #ask-profile-row[hidden],#ask-identity-row[hidden]{display:none}
 #palette-colours[hidden]{display:none}
-#recmd-modal .row{flex-wrap:wrap}
+#recmd-modal .row,#selection-quick-tags{flex-wrap:wrap}
 .dialog .row label{min-width:120px}
 .export-template{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;min-width:0}
 .export-template-name{max-width:min(26ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -932,6 +932,12 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .investigation-view > .gridwrap { flex: 1; min-height: 12rem; }
 .investigation-view details { padding: .65rem; max-height: 35%; overflow: auto; }
 .investigation-view .filterbar { flex-wrap: wrap; }
+#tracking-rows [data-edit-observation] {white-space:normal;text-align:start;overflow-wrap:anywhere;}
+#tracking-rows td:nth-child(3) {white-space:normal;}
+.observation-context {border:1px solid var(--border-soft);padding:5px 8px;overflow-wrap:anywhere;}
+.observation-context p,.observation-context ul {margin:4px 0;}
+.observation-context ul:empty,#ae-observation-row[hidden] {display:none;}
+#sub-entities table,#sub-indicators table {min-width:720px;}
 #tracking-minutes { width: 5em; }
 #tracking-tags { min-width: 9em; }
 #tracking-form { display: flex; min-height: 0; flex-direction: column; }

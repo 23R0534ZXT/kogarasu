@@ -261,12 +261,23 @@ flowchart LR
 <details>
 <summary>Investigation controls and evidence handling</summary>
 
-- Click the row control to cycle High, Medium, Low and False positive; Shift-click toggles a bookmark. Customize tags and highlights with the star in the column header. Quick and custom tags appear in the Investigation log; enable **False positives** to review FP tags. Open **Source** to inspect supporting evidence.
+- Click a square to the left of **Note** to cycle High, Medium, Low and False positive. Ctrl-click squares to select individual rows, or Shift-click another square to select a range. Click one selected square to apply or clear a quick tag for the whole selection. Alt-click toggles a bookmark. Customize quick tags with the star in the grid header.
 - **Tagged rows** in Graph scope filters observations and links successive tagged rows on the same machine within 30 minutes. These associations are leads, not conclusions. Export the displayed page as PNG. Process, file and network correlations use recorded process identity on the same host and disclose scan limits.
 - Save sessions to retain tabs, filters and column display. **What launched this process?** opens recorded lineage and supporting rows. Under **Hypotheses…**, link observations for and against a question and track pending checks.
 - **Close case** preserves the library entry. **Quick erase** removes files; DoD modes overwrite and verify the last pass. Certificates (HTML and Word) remain outside the case. Snapshots, SSDs and growing virtual disks may retain copies; see [erasure limits](docs/host/STATUS.md).
 
 </details>
+
+### Actions & tracking
+
+| Tab | Workflow |
+| --- | --- |
+| **Actions** | Use **Add action** to capture the next task, or **New action with details…** to set the assignee, due date, machine and ticket immediately. Use **Open only** or **Overdue** to review the queue. Choose **Same client** to include cases with the same recorded client name. |
+| **Indicators** | Paste one IP, domain, URL or hash per line. To keep evidence provenance, right-click the original grid cell and choose **Add as indicator**. Select an IOC to update its status or use **Hunt selected** to scan the open case. Use the source links to review where the value was observed. |
+| **Machines & accounts** | Record the hostname as it appears in the evidence and add the IP, OS and supporting notes. Use **Compromised** for reviewed findings and **Observations** to open the log filtered to the recorded hostname. |
+| **Investigation log** | Quick tags, tagged rows and imported bookmarks create observations. Review the suggested description, original record and correlation links before setting the confidence and verdict. **Create follow-up action…** links a new task back to that observation. The search, machine, tag and false-positive filters also apply to Word and XLSX exports. |
+
+Description suggestions use local event fields and exact case-wide matches, including available closed analyses. PowerShell, Sysmon, Windows authentication and persistence, network, DNS, HTTP, endpoint and Linux activity have rules that explain the evidence in a short sentence. Process, parent, script-block and logon references require a matching recorded host. Repeated IPs, domains, URLs and hashes identify shared values. A detection with a command-and-control label remains a lead to verify. Use **Refresh case correlations** after importing additional evidence to update the context alongside the saved description.
 
 ## Investigation layouts
 

@@ -283,7 +283,10 @@ def portable_row_relocations(folder):
 def rebind_observation_rows(data, relocations, uncertain=()):
     changed = False
     for event in data.get("evidence_events", []):
-        for ref in event.get("field_sources", {}).values():
+        for ref in [
+            *event.get("field_sources", {}).values(),
+            *event.get("context", {}).get("matches", []),
+        ]:
             path = ref.get("record")
             resolution = ref.get("record_resolution")
             if resolution == "ambiguous":

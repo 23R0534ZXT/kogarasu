@@ -7487,6 +7487,9 @@ function resetWorkspace() {
   Object.assign(actionState, { items: [], shown: [], selected: null, columns: [], scope: null,
     failedCases: 0, revision: actionState.revision + 1 });
   Object.assign(workspaceState, { entities: [], indicators: [], checklist: [], selected: null });
+  for (const id of ["entity-search", "indicator-search", "indicator-values", "indicator-label"]) $(id).value = "";
+  $("entity-compromised-only").checked = false;
+  $("case-machine-names").replaceChildren();
   artifactChecklist.reset();
   clearActionFilters();
   stopEditingEntity();
@@ -7495,15 +7498,23 @@ function resetWorkspace() {
   renderIndicators();
 }
 
-async function loadActions() {
+async function loadActions(includeQueue = $("subtab-actions").getAttribute("aria-selected") === "true") {
   if (!state.openCase) return;
   const { id, name } = state.openCase;
   const scope = $("action-scope").value;
   const revision = ++actionState.revision;
-  actionState.scope = null;
+  if (includeQueue) actionState.scope = null;
   try {
     const payload = await api(`/api/cases/${id}/workspace`);
     if (actionState.revision !== revision) return;
+    workspaceState.entities = payload.entities || [];
+    workspaceState.indicators = payload.iocs || [];
+    const machines = new Set(workspaceState.entities.filter(item => item.kind === "machine")
+      .map(item => item.hostname || item.label));
+    $("case-machine-names").replaceChildren(...[...machines].map(name => new Option(name, name)));
+    renderEntities();
+    renderIndicators();
+    if (!includeQueue) return;
     const withCase = (workspace, caseId, caseName, zone) => (workspace.actions || []).map(action => ({
       ...action, _caseId: caseId, _caseName: caseName, _clientName: workspace.client?.name || "", _zone: zone || "UTC",
     }));
@@ -7513,7 +7524,7 @@ async function loadActions() {
     if (scope === "all" || (scope === "client" && clientName)) {
       const others = state.cases.filter((item) => item.id !== id && !item.storage_archive);
       const lists = await Promise.allSettled(others.map(async (item) => {
-        const other = await api(`/api/cases/${item.id}/workspace`);
+        const other = await api(`/api/cases/${item.id}/workspace?actions_only=true`);
         if (scope === "client" && (other.client?.name || "").trim().toLowerCase() !== clientName) {
           return [];
         }
@@ -7525,11 +7536,7 @@ async function loadActions() {
       items = items.concat(...loaded.map(result => result.value));
     }
     Object.assign(actionState, { items, columns: payload.action_columns, scope, failedCases });
-    workspaceState.entities = payload.entities || [];
-    workspaceState.indicators = payload.iocs || [];
     renderActions();
-    renderEntities();
-    renderIndicators();
   } catch (error) {
     if (actionState.revision === revision) say(error.message, true);
   }
@@ -7549,53 +7556,78 @@ function showWorkspaceSub(name) {
     $(tab.getAttribute("aria-controls")).style.display = active ? "flex" : "none";
   }
   if (name === "tracking") refreshTracking();
+  else if (state.openCase) loadActions(name === "actions");
 }
 
 function renderEntities() {
-  $("entity-rows").innerHTML = workspaceState.entities.length
-    ? workspaceState.entities.map((item) => `<tr data-entity="${escapeHtml(item.id)}">
+  const search = $("entity-search").value.trim().toLowerCase();
+  const compromised = item => (item.tags || []).some(tag => tag.toLowerCase() === "compromised");
+  const items = workspaceState.entities.filter(item => (!$("entity-compromised-only").checked || compromised(item))
+    && (!search || [item.label, item.hostname, item.ip, item.os, item.kind, item.notes].join(" ").toLowerCase().includes(search)));
+  $("entity-rows").innerHTML = items.length
+    ? items.map((item) => `<tr data-entity="${escapeHtml(item.id)}">
         <td>${escapeHtml(item.kind || "")}</td>
-        <td title="${escapeHtml(item.notes || "")}">${escapeHtml(item.label || "")}${(item.tags || []).some(tag => tag.toLowerCase() === "compromised") ? " · Compromised" : ""}</td>
+        <td title="${escapeHtml(item.notes || "")}">${escapeHtml(item.label || "")}${compromised(item) ? " · Compromised" : ""}</td>
         <td>${escapeHtml(item.hostname || "")}</td>
         <td>${escapeHtml(item.ip || "")}</td>
         <td>${escapeHtml(item.os || "")}</td>
-        <td><button class="btn" data-entity-edit="${escapeHtml(item.id)}">Edit</button>
+        <td>${item.kind === "machine" ? `<button class="btn" data-entity-log="${escapeHtml(item.hostname || item.label)}">Observations</button>` : ""}
+          <button class="btn" data-entity-edit="${escapeHtml(item.id)}">Edit</button>
           <button class="btn" data-entity-remove="${escapeHtml(item.id)}">Remove</button></td></tr>`).join("")
-    : '<tr><td colspan="6" class="cellnull">No machine or account declared in this case.</td></tr>';
-  $("entity-rows").querySelectorAll("[data-entity-edit]").forEach((button) => {
-    button.addEventListener("click", () => loadEntityForEdit(button.dataset.entityEdit));
-  });
-  $("entity-rows").querySelectorAll("[data-entity-remove]").forEach((button) => {
-    button.addEventListener("click", () => removeEntity(button.dataset.entityRemove));
-  });
+    : `<tr><td colspan="6" class="cellnull">${workspaceState.entities.length ? "No matching entries." : "No machine or account declared in this case."}</td></tr>`;
   const hosts = workspaceState.entities.filter((item) => item.kind === "machine").length;
   const accounts = workspaceState.entities.filter((item) => item.kind === "account").length;
   const total = workspaceState.entities.length;
   $("entity-summary").textContent = `${total} entr${total === 1 ? "y" : "ies"} — `
-    + `${hosts} machine(s), ${accounts} account(s)`;
+    + `${hosts} machine(s), ${accounts} account(s)` + (items.length < total ? ` · ${items.length} shown` : "");
 }
 
 function renderIndicators() {
-  $("indicator-rows").innerHTML = workspaceState.indicators.length
-    ? workspaceState.indicators.map((item) => `<tr data-indicator="${escapeHtml(item.id)}"
+  const search = $("indicator-search").value.trim().toLowerCase();
+  const id = state.openCase?.id;
+  const items = workspaceState.indicators.filter(item => !search || [item.kind, item.value, item.label, item.status, item.source,
+    ...(item.observations || []).flatMap(origin => [origin.machine, origin.file])].join(" ").toLowerCase().includes(search));
+  const selected = items.find(item => item.id === workspaceState.selected);
+  if (!selected) workspaceState.selected = null;
+  $("indicator-rows").innerHTML = items.length
+    ? items.map((item) => `<tr data-indicator="${escapeHtml(item.id)}" tabindex="0"
         class="${workspaceState.selected === item.id ? "sel" : ""}">
         <td>${escapeHtml(item.kind || "")}</td>
         <td title="${escapeHtml(item.value || "")}">${escapeHtml(item.value || "")}</td>
         <td>${escapeHtml(item.label || "")}</td>
         <td>${escapeHtml(item.status || "")}</td>
-        <td>${(item.observations || []).map(origin =>
-          `<div>${escapeHtml([origin.machine, observationSource(origin)].filter(Boolean).join(" · "))}</div>`
-        ).join("")}</td></tr>`).join("")
-    : '<tr><td colspan="5" class="cellnull">No indicator tracked in this case.</td></tr>';
-  $("indicator-remove").disabled = !workspaceState.selected;
-  $("indicator-summary").textContent = `${workspaceState.indicators.length} indicator(s) tracked`;
-  $("indicator-rows").querySelectorAll("tr[data-indicator]").forEach((row) => {
-    row.addEventListener("click", () => {
-      workspaceState.selected = (workspaceState.selected === row.dataset.indicator)
-        ? null : row.dataset.indicator;
-      renderIndicators();
-    });
-  });
+        <td>${(item.observations || []).map(origin => {
+          const label = [origin.machine, observationSource(origin)].filter(Boolean).join(" · ");
+          return `<div title="${escapeHtml(label)}">${trackingSourceLink(id, origin, label)}</div>`;
+        }).join("") || escapeHtml(item.source || "")}</td></tr>`).join("")
+    : `<tr><td colspan="5" class="cellnull">${workspaceState.indicators.length ? "No matching indicators." : "No indicator tracked in this case."}</td></tr>`;
+  for (const control of ["indicator-remove", "indicator-hunt", "indicator-status"]) $(control).disabled = !selected;
+  $("indicator-status").value = selected?.status || "new";
+  const total = workspaceState.indicators.length;
+  $("indicator-summary").textContent = `${total} indicator(s) tracked` + (items.length < total ? ` · ${items.length} shown` : "");
+}
+
+async function setIndicatorStatus() {
+  const caseId = state.openCase?.id, item = workspaceState.indicators.find(item => item.id === workspaceState.selected);
+  if (!caseId || !item) return;
+  const field = $("indicator-status"), status = field.value;
+  field.disabled = true;
+  try {
+    await apiPatch(`/api/cases/${caseId}/iocs/${encodeURIComponent(item.id)}`, {status});
+    if (state.openCase?.id === caseId) await loadActions(false);
+  } catch (error) {
+    if (state.openCase?.id === caseId) { renderIndicators(); say(error.message, true); }
+  }
+}
+
+async function huntSelectedIndicator() {
+  const indicator = workspaceState.indicators.find(item => item.id === workspaceState.selected);
+  if (!indicator || !state.openCase) return;
+  showTab("ioc");
+  $("ioc-input").value = indicator.value;
+  $("ioc-all").checked = true;
+  $("ioc-filters").checked = false;
+  await runIocScan();
 }
 
 /* The same form adds and changes: `editing` holds the id while a row is being
@@ -7859,7 +7891,7 @@ let editingAction = null;
 function openActionEditor(item) {
   if (!item) { say("Select an action first", true); return; }
   editingAction = item;
-  $("action-modal-title").textContent = `Action — ${item.title || ""}`;
+  $("action-modal-title").textContent = item.id ? `Action — ${item.title}` : "New action";
   $("ae-title").value = item.title || "";
   $("ae-status").value = item.status || "todo";
   $("ae-priority").value = item.priority || "medium";
@@ -7871,7 +7903,22 @@ function openActionEditor(item) {
   $("ae-due").value = item.due || "";
   $("ae-reference").value = item.reference || "";
   $("ae-detail").value = item.detail || "";
+  $("ae-observation-row").hidden = !item.observation;
+  $("ae-observation-label").textContent = item.id ? "Linked observation" : "Links to the observation you opened";
+  $("ae-open-observation").hidden = !item.id;
   $("action-modal").classList.add("show");
+  $("ae-title").focus();
+}
+
+function newActionWithDetails(observation = null) {
+  if (!state.openCase) { say("Open a case first", true); return; }
+  openActionEditor({
+    _caseId: state.openCase.id, title: observation ? "" : $("action-title").value.trim(),
+    owner: observation ? "us" : $("action-owner").value,
+    priority: observation ? "medium" : $("action-priority").value,
+    type: observation ? "analysis" : $("action-type").value,
+    machine: observation?.machine, detail: observation?.description, observation: observation?.id,
+  });
 }
 
 async function saveActionEditor() {
@@ -7888,14 +7935,23 @@ async function saveActionEditor() {
   // A title-only edit should not resend an independently updated date or field.
   const changed = Object.fromEntries(Object.entries(fields)
     .filter(([key, value]) => value !== (target[key] ?? "")));
+  const submit = $("ae-save");
+  if (submit.disabled) return;
+  submit.disabled = true;
   try {
-    if (Object.keys(changed).length) await apiPatch(`/api/cases/${target._caseId}/actions/${target.id}`, changed);
+    const path = `/api/cases/${target._caseId}/actions`;
+    if (!target.id) {
+      await apiPost(path, { ...fields, observation: target.observation });
+    } else if (Object.keys(changed).length) {
+      await apiPatch(`${path}/${target.id}`, changed);
+    }
+    if (editingAction !== target || !$("action-modal").classList.contains("show")) return;
     closeModals();
     await loadActions();
-    say(`Action saved: ${title}`);
+    say(target.id ? `Action saved: ${title}` : `Action added: ${title}`);
   } catch (error) {
     say(error.message, true);
-  }
+  } finally { submit.disabled = false; }
 }
 
 async function toggleAction(item) {
@@ -12406,10 +12462,19 @@ function wire() {
       if (event.ctrlKey || event.metaKey || range) {
         selectRow(tr, event);
       } else {
+        const bookmark = event.shiftKey || event.altKey;
+        if (!bookmark && rowSelected(id) && state.selection.size > 1 && quickMarks().length) {
+          const visible = new Set(state.rows.map(row => String(row[0])));
+          const ids = selectedIds().filter(key => visible.has(key));
+          if (ids.length > 1) {
+            openSelectionQuickTags(ids);
+            return;
+          }
+        }
         // Keep the existing single-square bookmark gesture. From an anchored
         // square, Shift to a different row selects a range; Alt always bookmarks.
         selectRow(tr, {});
-        cycleRowMark(id, event.shiftKey || event.altKey).catch((error) => say(error.message, true));
+        cycleRowMark(id, bookmark).catch((error) => say(error.message, true));
       }
       return;
     }
@@ -12806,6 +12871,8 @@ function wire() {
   $("import-members-prev").addEventListener("click", () => loadImportMembers(importMembersState.offset - importMembersState.limit));
   $("import-members-next").addEventListener("click", () => loadImportMembers(importMembersState.offset + importMembersState.limit));
   $("action-add").addEventListener("click", addAction);
+  $("action-new-details").addEventListener("click", () => newActionWithDetails());
+  $("ae-open-observation").addEventListener("click", () => openLinkedObservation(editingAction));
   $("action-title").addEventListener("keydown", event => { if (event.key === "Enter") addAction(); });
   for (const kind of ["owner", "status"]) {
     for (const [value, label] of Object.entries(ACTION_TEXT[kind])) {
@@ -12845,14 +12912,39 @@ function wire() {
     });
   });
   $("entity-add").addEventListener("click", addEntity);
+  $("entity-search").addEventListener("input", renderEntities);
+  $("entity-compromised-only").addEventListener("change", renderEntities);
+  $("entity-rows").addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.entityEdit) loadEntityForEdit(button.dataset.entityEdit);
+    if (button.dataset.entityRemove) removeEntity(button.dataset.entityRemove);
+    if (button.dataset.entityLog) {
+      clearTrackingFilters();
+      $("tracking-machine-filter").value = button.dataset.entityLog;
+      showWorkspaceSub("tracking");
+    }
+  });
   $("indicator-add").addEventListener("click", addIndicators);
   $("indicator-remove").addEventListener("click", removeIndicator);
+  $("indicator-search").addEventListener("input", renderIndicators);
+  $("indicator-status").addEventListener("change", setIndicatorStatus);
+  $("indicator-hunt").addEventListener("click", huntSelectedIndicator);
+  for (const gesture of ["click", "keydown"]) $("indicator-rows").addEventListener(gesture, event => {
+    const row = event.target.closest("tr[data-indicator]");
+    if (!row || event.target.closest("a") || (gesture === "keydown" && !["Enter", " "].includes(event.key))) return;
+    event.preventDefault();
+    const id = row.dataset.indicator;
+    workspaceState.selected = workspaceState.selected === id ? null : id;
+    renderIndicators();
+    if (gesture === "keydown") $("indicator-rows").querySelector(`[data-indicator="${CSS.escape(id)}"]`)?.focus();
+  });
   $("client-open").addEventListener("click", openClientDialog);
   $("client-save").addEventListener("click", saveClientDialog);
   $("action-export").addEventListener("click", exportActions);
   $("action-search").addEventListener("input", renderActions);
   $("action-open-only").addEventListener("change", renderActions);
-  $("action-scope").addEventListener("change", loadActions);
+  $("action-scope").addEventListener("change", () => loadActions());
   $("action-edit").addEventListener("click", () => openActionEditor(selectedAction()));
   $("action-refresh").addEventListener("click", () => loadActions());
   $("action-delete").addEventListener("click", () => removeActionRow(selectedAction()));

@@ -767,8 +767,12 @@
         <div class="subview investigation-view" id="sub-tracking" role="tabpanel" aria-labelledby="subtab-tracking" style="display:none">
           <div class="tracking-toolbar">
             <fieldset><legend>Filter observations</legend>
+            <input id="tracking-search" type="search" placeholder="Search observations or sources" aria-label="Search observations" maxlength="500">
+            <input id="tracking-machine-filter" type="search" list="tracking-observed-machines" placeholder="Machine (exact name)" aria-label="Filter observations by machine" maxlength="200">
+            <datalist id="tracking-observed-machines"></datalist>
             <label>Tags <select id="tracking-tags" multiple size="2" aria-label="Filter by tags"></select></label>
             <label><input type="checkbox" id="tracking-fp"> False positives</label>
+            <button type="button" class="btn" id="tracking-clear">Clear filters</button>
             <label>Correlation window <input type="number" id="tracking-minutes" min="1" max="1440" value="30"> min</label>
             </fieldset><fieldset><legend>Review evidence</legend>
             <button class="btn" id="hypotheses-open">Hypotheses…</button>
@@ -793,8 +797,13 @@
           <details id="scenario-panel"><summary>Correlate process, network and file records</summary>
             <p id="scenario-status" role="status"></p><div id="scenario-edges"></div>
           </details>
-          <details open><summary>Connection graph</summary><div id="tracking-network"></div></details>
-          <details><summary>Observed sequence by machine</summary><div id="tracking-sequences"></div></details>
+          <div class="pager" aria-label="Observation pages">
+            <button type="button" class="btn" id="tracking-prev">Previous</button>
+            <button type="button" class="btn" id="tracking-next">Next</button>
+            <span class="info" id="tracking-count" role="status"></span>
+          </div>
+          <details id="tracking-network-panel"><summary>Connection graph</summary><div id="tracking-network"></div></details>
+          <details id="tracking-sequences-panel"><summary>Observed sequence by machine</summary><div id="tracking-sequences"></div></details>
         </div>
         <div class="subview" id="sub-actions" role="tabpanel" aria-labelledby="subtab-actions" style="display:flex;flex-direction:column;flex:1;min-height:0">
           <div class="actions-heading">
@@ -849,6 +858,7 @@
               <option value="other">Other</option>
             </select>
             <button class="btn" id="action-add">Add action</button>
+            <button type="button" class="btn" id="action-new-details">New action with details…</button>
           </div>
           <div class="filterbar action-management" role="group" aria-label="Manage actions">
             <button class="btn" id="action-refresh">Refresh</button>
@@ -875,6 +885,14 @@
               placeholder="One indicator, or a pasted list — one per line"></textarea>
             <input id="indicator-label" placeholder="label (optional)">
             <button class="btn" id="indicator-add">Track</button>
+          </div>
+          <div class="filterbar">
+            <input id="indicator-search" type="search" placeholder="Search indicators" aria-label="Search indicators">
+            <label>Status for selected <select id="indicator-status" disabled>
+              <option value="new">New</option><option value="confirmed">Confirmed</option>
+              <option value="benign">Benign</option><option value="unknown">Unknown</option>
+            </select></label>
+            <button class="btn" id="indicator-hunt" disabled>Hunt selected</button>
             <button class="btn" id="indicator-remove" disabled>Remove selected</button>
             <div class="grow"></div>
             <div class="info" id="indicator-summary"></div>
@@ -907,19 +925,24 @@
             <label><input type="checkbox" id="entity-compromised"> Compromised</label>
             <button class="btn" id="entity-add">Add</button>
             <button class="btn" id="entity-cancel" style="display:none">Cancel</button>
+          </div>
+          <div class="filterbar">
+            <input id="entity-search" type="search" placeholder="Search names, IPs or notes" aria-label="Search machines and accounts">
+            <label><input type="checkbox" id="entity-compromised-only"> Compromised only</label>
             <div class="grow"></div>
             <div class="info" id="entity-summary"></div>
           </div>
           <div class="gridwrap" style="flex:1">
             <div class="gridbody">
               <table>
-                <colgroup><col style="width:90px"><col><col style="width:150px"><col style="width:130px"><col style="width:90px"><col style="width:150px"></colgroup>
-                <thead><tr><th>Kind</th><th>Name</th><th>Hostname</th><th>IP</th><th>OS</th><th></th></tr></thead>
+                <colgroup><col style="width:90px"><col><col style="width:150px"><col style="width:130px"><col style="width:90px"><col></colgroup>
+                <thead><tr><th>Kind</th><th>Name</th><th>Hostname</th><th>IP</th><th>OS</th><th>Actions</th></tr></thead>
                 <tbody id="entity-rows"></tbody>
               </table>
             </div>
           </div>
         </div>
+        <datalist id="case-machine-names"></datalist>
       </div>
 
       <div id="ioc-view" role="tabpanel" aria-labelledby="tab-findings" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
@@ -1648,12 +1671,14 @@
       <div class="body">
         <p class="note" id="tracking-origin"></p>
         <div class="row"><label for="track-time">Event time (ISO 8601)</label><input name="time" id="track-time" placeholder="2026-11-27T15:00:00Z"></div>
-        <div class="row"><label for="track-machine">Machine</label><input name="machine" id="track-machine" maxlength="200"></div>
+        <div class="row"><label for="track-machine">Machine</label><input name="machine" id="track-machine" list="case-machine-names" maxlength="200"></div>
         <div class="row"><label for="track-tags">Tags (comma separated)</label><input name="tags" id="track-tags" aria-description="Observation tags are used in groups and the investigation graph." placeholder="e.g. Initial access, Needs review"></div>
         <div class="row"><label for="track-existing-tag">Reuse a case tag</label>
           <select id="track-existing-tag" disabled><option value="">Choose a saved tag…</option></select></div>
         <div class="row"><label for="track-description">Description</label><textarea name="description" id="track-description" rows="3" maxlength="4000"></textarea>
           <button class="btn" type="button" id="track-rewrite" hidden>Suggest rewrite</button></div>
+        <div id="track-context" class="observation-context" hidden></div>
+        <div><button class="btn" type="button" id="tracking-refresh-context" hidden>Refresh case correlations</button></div>
         <div id="track-suggestion-row" hidden>
           <div class="row"><label for="track-suggestion">Suggested description</label>
             <textarea id="track-suggestion" readonly rows="3"></textarea>
@@ -1679,6 +1704,7 @@
         <div class="row"><label for="track-comment">Comments</label><textarea name="comment" id="track-comment" rows="2" maxlength="2000"></textarea></div>
       </div>
       <div class="foot"><button class="btn" id="tracking-delete" type="button" hidden>Remove</button>
+        <button class="btn" id="tracking-create-action" type="button" hidden>Create follow-up action…</button>
         <button class="btn" type="submit">Save observation</button>
         <button class="btn" type="button" data-act="settings-close">Cancel</button></div>
     </form>
@@ -2576,11 +2602,15 @@
           <option value="unassigned">Unassigned</option></select>
       </div>
       <div class="row"><label for="ae-person">Person</label><input id="ae-person" placeholder="Who does it">
-        <label for="ae-machine">Machine</label><input id="ae-machine" placeholder="Optional"></div>
+        <label for="ae-machine">Machine</label><input id="ae-machine" list="case-machine-names" maxlength="200" placeholder="Optional"></div>
       <div class="row"><label for="ae-date">Date</label><input id="ae-date" placeholder="YYYY-MM-DD or ISO timestamp">
         <label for="ae-due">Due</label><input id="ae-due" placeholder="YYYY-MM-DD or ISO timestamp">
         <label for="ae-reference">Reference</label><input id="ae-reference" placeholder="Ticket, mail…"></div>
       <div class="row"><label for="ae-detail">Details</label><textarea id="ae-detail" rows="4" style="flex:1"></textarea></div>
+      <div class="row" id="ae-observation-row" hidden>
+        <span id="ae-observation-label"></span>
+        <button class="btn" id="ae-open-observation" type="button">Open linked observation</button>
+      </div>
     </div>
     <div class="foot">
       <button class="btn" data-act="action-save" id="ae-save">Save</button>
@@ -3053,6 +3083,14 @@
       <div class="row" id="recmd-filters" aria-label="Filter RECmd results"></div>
     </div>
     <div class="foot"><button class="btn" data-act="settings-close">Close</button></div>
+  </div>
+</div>
+
+<div class="modal" id="selection-quick-tags-modal">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="selection-quick-tags-title" style="--dialog-width:380px">
+    <h3 id="selection-quick-tags-title">Tag selected rows</h3>
+    <div class="body"><div class="row" id="selection-quick-tags"></div></div>
+    <div class="foot"><button class="btn" data-act="settings-close">Cancel</button></div>
   </div>
 </div>
 
