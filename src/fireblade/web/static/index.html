@@ -790,10 +790,39 @@
             </div>
             </fieldset>
           </div>
-          <div class="gridwrap"><div class="gridbody">
+          <div class="tracking-view-switch" role="group" aria-label="Investigation log view">
+            <button type="button" class="btn" id="tracking-log-view" aria-pressed="true">Log</button>
+            <button type="button" class="btn" id="tracking-sheet-view" aria-pressed="false">Spreadsheet</button>
+          </div>
+          <div class="gridwrap" id="tracking-log-table"><div class="gridbody">
             <table><thead><tr><th>Date/Time</th><th>Interest level</th><th>Description</th><th>Information source</th><th>Impacted machine</th><th>Comments</th></tr></thead>
             <tbody id="tracking-rows"></tbody></table>
           </div></div>
+          <div id="tracking-sheet" hidden>
+            <div class="sheet-toolbar" role="toolbar" aria-label="Investigation spreadsheet tools">
+              <button type="button" class="btn" id="tracking-sheet-undo" title="Ctrl+Z">Undo</button>
+              <button type="button" class="btn" id="tracking-sheet-redo" title="Ctrl+Shift+Z or Ctrl+Y">Redo</button>
+              <button type="button" class="btn" id="tracking-sheet-copy">Copy</button>
+              <button type="button" class="btn" id="tracking-sheet-cut">Cut</button>
+              <button type="button" class="btn" id="tracking-sheet-paste">Paste</button>
+              <button type="button" class="btn" id="tracking-sheet-clear">Clear cells</button>
+              <button type="button" class="btn" id="tracking-sheet-fill" title="Ctrl+D">Fill down</button>
+              <button type="button" class="btn" id="tracking-sheet-add-column">Add column…</button>
+              <button type="button" class="btn" id="tracking-sheet-columns">Columns…</button>
+              <button type="button" class="btn" id="tracking-sheet-details">Observation details…</button>
+              <button type="button" class="btn" id="tracking-sheet-refresh">Refresh</button>
+              <button type="button" class="btn" id="tracking-sheet-export">Export sheet CSV</button>
+              <label><input type="checkbox" id="tracking-sheet-wrap" checked> Wrap text</label>
+              <span id="tracking-sheet-status" role="status">Ready</span>
+            </div>
+            <div class="sheet-valuebar">
+              <output id="tracking-sheet-address" aria-label="Selected cell address">—</output>
+              <textarea id="tracking-sheet-value" rows="1" aria-label="Cell value" placeholder="Select a cell" disabled></textarea>
+              <span id="tracking-sheet-selection" role="status"></span>
+            </div>
+            <div class="gridbody sheet-scroll"><table id="tracking-sheet-grid" role="grid" tabindex="0" aria-label="Investigation spreadsheet" aria-multiselectable="true"><colgroup></colgroup><thead></thead><tbody></tbody></table></div>
+            <div class="note sheet-help">Double-click or F2 to edit. Enter saves; Shift+Enter adds a line; Escape cancels. Shift-click selects a range; Ctrl-click adds cells. Copy and paste tabular data with Ctrl+C / Ctrl+V. Source links open the original record.</div>
+          </div>
           <details id="scenario-panel"><summary>Correlate process, network and file records</summary>
             <p id="scenario-status" role="status"></p><div id="scenario-edges"></div>
           </details>
@@ -3121,6 +3150,21 @@
   </div>
 </div>
 
+<div class="modal" id="tracking-sheet-columns-modal">
+  <div class="dialog">
+    <h3>Investigation spreadsheet columns</h3>
+    <div class="body">
+      <p class="note">Rename, resize, move, hide or freeze columns. Changes are saved with Apply columns. Standard fields can be hidden; custom columns can also be removed with their values.</p>
+      <div id="tracking-sheet-column-list"></div>
+      <p id="tracking-sheet-column-error" role="alert"></p>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="tracking-sheet-apply-columns">Apply columns</button>
+      <button type="button" class="btn" data-act="settings-close">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <div class="row-menu" id="tree-menu" hidden>
   <button class="item" id="tree-expose-sources">Show source files</button>
   <button class="item" id="tree-encoding">Change text encoding…</button>
@@ -3195,6 +3239,7 @@
 <script src="static/artifact-checklist.js"></script>
 <script src="static/windows.js"></script>
 <script src="static/investigation.js"></script>
+<script src="static/tracking-sheet.js"></script>
 <script src="static/report-drafts.js"></script>
 <script src="static/report-studio.js"></script>
 <script src="static/disk-explorer.js"></script>

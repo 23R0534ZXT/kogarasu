@@ -1,6 +1,6 @@
 # Investigation spreadsheet Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Add a persistent, editable spreadsheet view to the investigation log.
 **Architecture:** Optional case workspace metadata stores column configuration and
@@ -36,12 +36,12 @@ Test `tests/web/test_tracking_sheet.py`.
 layout and `{id, field, value, expected}` cell changes, returning updated events,
 layout and an inverse transaction. Routes: GET/PATCH `/tracking/sheet`.
 
-- [ ] Write and run failing API tests for persistence, atomic rejection, conflicts,
+- [x] Write and run failing API tests for persistence, atomic rejection, conflicts,
   provenance, custom columns, inverse transactions and XLSX values.
-- [ ] Implement bounded schema validation and workspace mutations using existing
+- [x] Implement bounded schema validation and workspace mutations using existing
   `tracking.event_fields` and `row_tags.edit_event`.
-- [ ] Include custom fields in tracking XLSX exports; verify case restart persistence.
-- [ ] Run focused tracking/export regressions and commit.
+- [x] Include custom fields in tracking XLSX exports; verify case restart persistence.
+- [x] Run focused tracking/export regressions and commit.
 
 ### Task 2: Spreadsheet interface
 
@@ -53,14 +53,14 @@ layout and an inverse transaction. Routes: GET/PATCH `/tracking/sheet`.
 `renderTrackingSheet()` reads displayed observations and current filters;
 sheet transactions call GET/PATCH `/tracking/sheet` and update shared observations.
 
-- [ ] Add failing browser journeys for editing and keyboard navigation, rectangular
+- [x] Add failing browser journeys for editing and keyboard navigation, rectangular
   paste, undo/redo, custom column persistence and case-switch isolation.
-- [ ] Add view toggle, sheet toolbar, accessible grid, selection and formula-style
+- [x] Add view toggle, sheet toolbar, accessible grid, selection and formula-style
   value bar; wire direct editing and literal clipboard operations.
-- [ ] Add column controls, sorting/filtering, CSV export and links to source/details.
-- [ ] Implement save state, inverse history and conflict messages; preserve old log.
-- [ ] Run new browser tests and existing investigation journeys; inspect screenshots.
-- [ ] Document keyboard gestures, persistence and source protection; commit.
+- [x] Add column controls, sorting/filtering, CSV export and links to source/details.
+- [x] Implement save state, inverse history and conflict messages; preserve old log.
+- [x] Run new browser tests and existing investigation journeys; inspect screenshots.
+- [x] Document keyboard gestures, persistence and source protection; commit.
 
 ### Task 3: Integrated qualification
 

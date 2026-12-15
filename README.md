@@ -284,7 +284,8 @@ flowchart LR
 
 - Right-click a file in the artifact tree and choose **Delete imported file…** to
   remove its case-owned copy, including copies on attached import disks. Confirm
-  the filename first. Parsed analyses and the recorded hash stay in the case;
+  the filename first. Views that only use this file close; shared grids stay open.
+  Parsed analyses and the recorded hash stay in the case;
   originals outside case storage and files changed since import are protected.
 - Click a square to the left of **Note** to cycle High, Medium, Low and False positive. Ctrl-click squares to select individual rows, or Shift-click another square to select a range. Click one selected square to apply or clear a quick tag for the whole selection. Alt-click toggles a bookmark. Customize quick tags with the star in the grid header.
 - **Tagged rows** in Graph scope filters observations and links successive tagged rows on the same machine within 30 minutes. These associations are leads, not conclusions. Export the displayed page as PNG. Process, file and network correlations use recorded process identity on the same host and disclose scan limits.
@@ -301,6 +302,30 @@ flowchart LR
 | **Indicators** | Paste one IP, domain, URL or hash per line. To keep evidence provenance, right-click the original grid cell and choose **Add as indicator**. Select an IOC to update its status or use **Hunt selected** to scan the open case. Use the source links to review where the value was observed. |
 | **Machines & accounts** | Record the hostname as it appears in the evidence and add the IP, OS and supporting notes. Use **Compromised** for reviewed findings and **Observations** to open the log filtered to the recorded hostname. |
 | **Investigation log** | Quick tags, tagged rows and imported bookmarks create observations. Review the suggested description, original record and correlation links before setting the confidence and verdict. **Create follow-up action…** links a new task back to that observation. The search, machine, tag and false-positive filters also apply to Word and XLSX exports. |
+
+Choose **Spreadsheet** in **Investigation log** to edit the same observations in a
+grid; **Log** keeps the detailed journal available. Double-click a cell or press
+**F2**, then **Enter** to save, **Shift+Enter** for a new line or **Escape** to cancel.
+Use the value bar to edit a selected cell and press **Enter** to save it.
+
+- **Shift-click** selects a rectangular range; **Ctrl-click** (**Cmd-click** on macOS)
+  adds cells. Row numbers and column letters select whole rows or columns across
+  the current filters. Arrow keys navigate; **Tab** continues on the next row.
+- **Ctrl+C / Ctrl+X / Ctrl+V** copy, cut and paste tab-separated data, including
+  quoted multiline cells. Pasting one value into a selection fills its editable
+  cells. **Delete** clears cells and **Ctrl+D** fills down from the top row.
+  **Ctrl+Z / Ctrl+Shift+Z** undo and redo sheet edits in the current case session.
+  On macOS, use **Cmd** instead of **Ctrl**. A rejected paste saves no cells.
+- Click a column name to sort; **Shift-click** adds another sort. The boxes below
+  the headers filter individual columns. **Columns…** renames, reorders, hides,
+  freezes and resizes columns; drag headers or their right edges for quick changes.
+  **Add column…** creates a saved custom text column, up to 32 per case.
+- Cell values and column settings save in the case. **Saved** confirms a write;
+  concurrent changes are refused with a message. **Observation details…** opens
+  the existing full editor. Source links are read-only and open the original record.
+  Custom values are included in **Follow-up XLSX**; **Export sheet CSV** exports
+  the visible columns and filtered, sorted rows. Text remains literal; the sheet
+  does not evaluate formulas or connect to Google.
 
 Description suggestions use local event fields and exact case-wide matches, including available closed analyses. PowerShell, Sysmon, Windows authentication and persistence, network, DNS, HTTP, endpoint and Linux activity have rules that explain the evidence in a short sentence. Process, parent, script-block and logon references require a matching recorded host. Repeated IPs, domains, URLs and hashes identify shared values. A detection with a command-and-control label remains a lead to verify. Use **Refresh case correlations** after importing additional evidence to update the context alongside the saved description. **Use case summary as description** copies the suggestion into the editor for review before saving.
 
