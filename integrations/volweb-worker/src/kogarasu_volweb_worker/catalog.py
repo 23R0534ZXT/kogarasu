@@ -1,6 +1,7 @@
 """VolWeb catalog data and the pinned Volatility runtime registry."""
 
 import json
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,15 +13,40 @@ PROCESS_YARA = {
     "linux": PREFIX + "linux.vmayarascan.VmaYaraScan",
     "windows": PREFIX + "windows.vadyarascan.VadYaraScan",
 }
+INODE_PAGES = PREFIX + "linux.pagecache.InodePages"
+DUMP_FILES = PREFIX + "windows.dumpfiles.DumpFiles"
+RECOVER_FILESYSTEM = PREFIX + "linux.pagecache.RecoverFs"
+
+
+@dataclass(frozen=True)
+class Extraction:
+    required: tuple[str, ...]
+    dump: bool = True
+    optional: tuple[str, ...] = ()
+    implementation_id: str | None = None
+    title: str | None = None
+
+
 EXTRACT = {
     "windows": {
-        PREFIX + "windows.pslist.PsList": (("pid",), "dump"),
-        PREFIX + "windows.dumpfiles.DumpFiles": (("virtaddr",), None),
+        PREFIX + "windows.pslist.PsList": Extraction(("pid",), optional=("physical",)),
+        DUMP_FILES: Extraction(("virtaddr",), dump=False),
+        DUMP_FILES + "Physical": Extraction(
+            ("physaddr",),
+            dump=False,
+            implementation_id=DUMP_FILES,
+            title="File by physical address",
+        ),
     },
     "linux": {
-        PREFIX + "linux.pslist.PsList": (("pid",), "dump"),
-        PREFIX + "linux.proc.Maps": (("pid", "address"), "dump"),
-        PREFIX + "linux.pagecache.InodePages": (("inode",), "dump"),
+        PREFIX + "linux.pslist.PsList": Extraction(("pid",)),
+        PREFIX + "linux.proc.Maps": Extraction(("pid", "address"), optional=("maxsize",)),
+        INODE_PAGES: Extraction(("inode",)),
+        INODE_PAGES + "ByPath": Extraction(
+            ("find",),
+            implementation_id=INODE_PAGES,
+            title="Cached file by exact path",
+        ),
     },
 }
 ADDRESS_PARAMETERS = frozenset({"address", "inode", "physaddr", "virtaddr", "offset"})
@@ -113,6 +139,14 @@ def parameter_schema(plugin, *, extract=False):
     return parameters
 
 
+def extraction_parameter_schema(plugin, policy):
+    fields = parameter_schema(plugin, extract=True)
+    return {
+        name: {**fields[name], "required": name in policy.required}
+        for name in (*policy.required, *policy.optional)
+    }
+
+
 def catalog(operating_system):
     entries = []
     analysis_entries = source_entries(operating_system)
@@ -120,17 +154,18 @@ def catalog(operating_system):
     all_entries = {identifier: {"category": "Extraction"} for identifier in extraction_entries}
     all_entries.update(analysis_entries)
     for identifier, details in all_entries.items():
-        title = identifier.rsplit(".", 1)[-1]
-        installed_id = implementation_id(identifier)
+        policy = extraction_entries.get(identifier)
+        title = policy.title if policy and policy.title else identifier.rsplit(".", 1)[-1]
+        native_id = policy.implementation_id if policy else None
+        installed_id = implementation_id(native_id or identifier)
         plugin = runtime_plugin(installed_id)
         withheld = title in EXCLUDED
         extraction = None
-        if plugin and identifier in extraction_entries and not withheld:
-            required, _ = extraction_entries[identifier]
-            schema = parameter_schema(plugin, extract=True)
-            for name in required:
-                schema[name]["required"] = True
-            extraction = {"parameters": schema, "required": list(required)}
+        if plugin and policy and not withheld:
+            extraction = {
+                "parameters": extraction_parameter_schema(plugin, policy),
+                "required": list(policy.required),
+            }
         available = plugin is not None and not withheld
         analysis_available = available and identifier in analysis_entries
         entries.append(
@@ -144,7 +179,9 @@ def catalog(operating_system):
                 "extraction": extraction,
                 "implementation_id": installed_id,
                 "reason": (
-                    "Outside defensive worker scope"
+                    "Bulk recovery is unavailable. Use a single cached file by inode or exact path."
+                    if identifier == RECOVER_FILESYSTEM
+                    else "Outside defensive worker scope"
                     if withheld
                     else "Unavailable in pinned runtime"
                     if plugin is None

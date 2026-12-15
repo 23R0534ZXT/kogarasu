@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import catalog as inventory
 
@@ -146,8 +146,9 @@ def checked_address(value, key):
     return value
 
 
-def checked_parameters(plugin, inputs, *, extract=False):
-    schema = inventory.parameter_schema(plugin, extract=extract)
+def checked_parameters(plugin, inputs, *, schema=None):
+    if schema is None:
+        schema = inventory.parameter_schema(plugin)
     if unknown := inputs.keys() - schema.keys():
         raise ValueError(f"Unsupported parameters: {', '.join(sorted(unknown))}")
 
@@ -173,6 +174,31 @@ def checked_parameters(plugin, inputs, *, extract=False):
             raise ValueError(f"Invalid value for {key}")
         checked[key] = value
     return checked
+
+
+def check_cached_file_path(value):
+    if not isinstance(value, str) or not value:
+        raise ValueError("Extraction requires an exact normalized path in the captured filesystem")
+    path = PurePosixPath(value)
+    if (
+        not path.is_absolute()
+        or path.anchor != "/"
+        or len(path.parts) < 2
+        or str(path) != value
+        or ".." in path.parts
+        or len(value.encode("utf-8")) > 4096
+        or not value.isprintable()
+        or any(character in value for character in "*?[]")
+    ):
+        raise ValueError("Extraction requires an exact normalized path in the captured filesystem")
+    credential_locations = {"/etc/shadow", "/etc/gshadow", "/etc/krb5.keytab"}
+    credential_directories = {".ssh", ".gnupg", ".aws", ".kube", ".docker"}
+    if (
+        value in credential_locations
+        or path.is_relative_to("/etc/ssh")
+        or credential_directories.intersection(path.parts)
+    ):
+        raise ValueError("Cached file extraction cannot target a credential location")
 
 
 def resolve_analysis(operating_system, identifier):
@@ -303,7 +329,20 @@ def extraction_handler(output, plugin_id, files, budget, tag, scratch=None):
             if exc_type is None:
                 self.close()
             else:
-                self._stream.close()
+                self._discard()
+
+        def __del__(self):
+            # Some native dump producers return without closing after a read
+            # failure. IOBase finalization must never commit a partial file.
+            try:
+                self._discard()
+            except OSError:
+                pass
+
+        def _discard(self):
+            stream = getattr(self, "_stream", None)
+            if stream is not None and not stream.closed:
+                stream.close()
                 self._temporary.unlink(missing_ok=True)
 
         def close(self):
@@ -320,6 +359,7 @@ def extraction_handler(output, plugin_id, files, budget, tag, scratch=None):
                 if self._written > remaining:
                     raise ResultLimitError("Extraction exceeds the byte limit")
                 target = output / self.name
+                digest = sha256_file(self._temporary)
                 os.replace(self._temporary, target)
                 files.append(
                     {
@@ -327,7 +367,7 @@ def extraction_handler(output, plugin_id, files, budget, tag, scratch=None):
                         "file": target.name,
                         "title": self.title,
                         "size": self._written,
-                        "sha256": sha256_file(target),
+                        "sha256": digest,
                     }
                 )
                 remaining -= self._written
@@ -363,13 +403,15 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
 
     selected_timeline = []
     if timeline_sources is not None:
-        selected_timeline = [
-            cls
-            for key in timeline_sources
-            if issubclass(
-                cls := resolve_analysis(request.operating_system, key), TimeLinerInterface
-            )
-        ]
+        requested_parameters = dict(request.plugins)
+        for key in timeline_sources:
+            source = resolve_analysis(request.operating_system, key)
+            if not issubclass(source, TimeLinerInterface):
+                continue
+            selected_timeline.append(source)
+            source_parameters = checked_parameters(source, requested_parameters.get(key, {}))
+            for name, value in source_parameters.items():
+                context.config[f"plugins.{plugin.__name__}.{source.__name__}.{name}"] = value
         if not selected_timeline:
             raise ValueError("No timeline-capable plugins in the selection")
         # Timeliner can otherwise report an empty result for an unreadable image.
@@ -423,17 +465,21 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
             policy = inventory.EXTRACT[request.operating_system].get(identifier)
             if policy is None:
                 raise ValueError("Extraction requires an approved extraction plugin")
-            plugin = inventory.runtime_plugin(identifier)
-            parameters = checked_parameters(plugin, parameters, extract=True)
-            selectors, flag = policy
-            for selector in selectors:
+            plugin = inventory.runtime_plugin(policy.implementation_id or identifier)
+            parameters = checked_parameters(
+                plugin, parameters, schema=inventory.extraction_parameter_schema(plugin, policy)
+            )
+            for selector in policy.required:
                 selected = parameters.get(selector)
+                if selector == "find":
+                    check_cached_file_path(selected)
+                    continue
                 if isinstance(selected, list):
                     selected = selected[0] if len(selected) == 1 else None
                 if type(selected) is not int or selected <= 0:
                     raise ValueError(f"Extraction requires one positive {selector}")
-            if flag:
-                parameters[flag] = True
+            if policy.dump:
+                parameters["dump"] = True
             used = sum(file["size"] for file in files)
             handler = extraction_handler(
                 output, identifier, local_files, size - used, index, scratch=cache

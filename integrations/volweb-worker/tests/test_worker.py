@@ -334,3 +334,27 @@ def test_timeline_worker_publishes_the_volweb_graph_alongside_original_events(
     ]
     assert graph["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert primary["sha256"] == hashlib.sha256((output / primary["file"]).read_bytes()).hexdigest()
+
+
+def test_timeline_applies_pid_to_the_native_child_plugin_config(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from kogarasu_volweb_worker import __main__ as worker
+    from kogarasu_volweb_worker.catalog import TIMELINER, runtime_plugin
+    from volatility3.framework import plugins
+
+    worker.configure_runtime(tmp_path)
+    request = worker.Request(
+        tmp_path / "capture.raw", "windows", [(PSLIST, {"pid": [42]})], (), "timeline", {}
+    )
+
+    def construct_without_capture(context, automagics, plugin, *_):
+        return SimpleNamespace(
+            run=lambda: context.config.get("plugins.Timeliner.PsList.pid"),
+        )
+
+    monkeypatch.setattr(plugins, "construct_plugin", construct_without_capture)
+    result = worker.build_grid(
+        request, runtime_plugin(TIMELINER), TIMELINER, {}, worker.denied_file_handler(), [PSLIST]
+    )
+    assert result == [42]
