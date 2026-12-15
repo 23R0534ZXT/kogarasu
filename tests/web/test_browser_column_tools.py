@@ -275,13 +275,21 @@ def test_hidden_columns_can_apply_to_one_grid_or_the_whole_case(server):
     with browser_page(server[0], name) as page:
         import_more(page, server, "second.csv", "SHA1,ApplicationName,Language\ndef,Other,1036\n")
         page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
+        expect(page.locator("#body tr[data-row]")).to_contain_text(["1033"])
         for field, scope in [("SHA1", "this grid"), ("ApplicationName", "this case")]:
             page.get_by_role("button", name=f"Sort by {field}", exact=True).click(button="right")
-            page.get_by_role("button", name=f"Hide column in {scope}", exact=True).click(
-                timeout=1500
-            )
+            suffix = "/display" if scope == "this grid" else "/column-visibility"
+            with page.expect_response(
+                lambda response, suffix=suffix: response.url.endswith(suffix)
+                and response.request.method in {"POST", "PATCH"}
+            ) as saved:
+                page.get_by_role("button", name=f"Hide column in {scope}", exact=True).click(
+                    timeout=1500
+                )
+            assert saved.value.ok
             expect(page.get_by_role("button", name=f"Sort by {field}", exact=True)).to_have_count(0)
         page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
+        expect(page.locator("#body tr[data-row]")).to_contain_text(["1036"])
         expect(page.get_by_role("button", name="Sort by SHA1", exact=True)).to_be_visible()
         expect(
             page.get_by_role("button", name="Sort by ApplicationName", exact=True)
@@ -294,10 +302,12 @@ def test_hidden_columns_can_apply_to_one_grid_or_the_whole_case(server):
 
     with browser_page(server[0], name) as page:
         page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
+        expect(page.locator("#body tr[data-row]")).to_contain_text(["1036"])
         page.get_by_role("button", name="Hidden columns (1)", exact=True).click()
         page.get_by_role("checkbox", name="Show ApplicationName", exact=True).check()
         page.locator("#columns-modal").get_by_role("button", name="Close", exact=True).click()
         page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
+        expect(page.locator("#body tr[data-row]")).to_contain_text(["1033"])
         expect(
             page.get_by_role("button", name="Sort by ApplicationName", exact=True)
         ).to_be_visible()
