@@ -24,5 +24,12 @@ Wait for both workflows. Check the release notes on GitHub and pull the exact ve
 of both images. The case service's `/health` endpoint should return the same version.
 The per-case driver and the case containers should use matching tags.
 
+For a qualified container revision such as `0.16.7-r9`, promotion updates both
+the Host and Driver version tags (`0.16.7`) as well as `latest`. The revision tag
+keeps the qualified image pinned. To repair version tags for an already qualified
+current release without rebuilding its images, dispatch the containers workflow:
+`gh workflow run containers.yml -f promote_revision=0.16.7-r9`.
+This verifies the successful revision workflow and source commit before changing tags.
+
 An operator can also dispatch the release workflow manually on `main` with the new tag
 as input. That workflow creates the release and dispatches the image builds.
