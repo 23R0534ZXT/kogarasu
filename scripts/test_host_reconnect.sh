@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 mount_disk() {
     local name=$1
-    truncate -s 128M "$work/$name.img"
+    truncate -s 512M "$work/$name.img"
     mkfs.ext4 -q -F "$work/$name.img"
     sudo mount -o loop "$work/$name.img" "$work/Data"
 }
