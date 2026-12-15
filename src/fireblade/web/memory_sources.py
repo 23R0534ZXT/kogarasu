@@ -148,8 +148,30 @@ def _validate_hash(value: str) -> None:
         raise ValueError("A SHA-256 fingerprint is required.")
 
 
-def _record_id(kind: str, name: str, os_family: str, digest: str, destination: str) -> str:
-    identity = json.dumps([kind, name, os_family, digest, destination], separators=(",", ":"))
+def _archive_provenance(value) -> dict:
+    if not isinstance(value, dict) or set(value) != {"id", "sha256", "member", "index", "format"}:
+        raise ValueError("Invalid memory archive provenance.")
+    _validate_hash(value["id"])
+    _validate_hash(value["sha256"])
+    member = value["member"]
+    if (
+        not isinstance(member, str)
+        or not 1 <= len(member.encode("utf-8", errors="surrogatepass")) <= 768
+        or type(value["index"]) is not int
+        or value["index"] < 0
+        or value["format"] not in ("zip", "tar", "tar.gz", "gzip")
+    ):
+        raise ValueError("Invalid memory archive provenance.")
+    return dict(value)
+
+
+def _record_id(
+    kind: str, name: str, os_family: str, digest: str, destination: str, archive: dict | None = None
+) -> str:
+    fields = [kind, name, os_family, digest, destination]
+    if archive is not None:
+        fields.append(archive)
+    identity = json.dumps(fields, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(identity.encode("ascii")).hexdigest()
 
 
@@ -221,7 +243,10 @@ class MemorySources:
 
     @staticmethod
     def _public(record: dict) -> dict:
-        return {key: record[key] for key in PUBLIC_FIELDS}
+        public = {key: record[key] for key in PUBLIC_FIELDS}
+        if "archive" in record:
+            public["archive"] = record["archive"]
+        return public
 
     def _read_receipt(self, base: Path, kind: str, identifier: str) -> dict:
         record = _read_record(self._receipts(base, kind) / (identifier + ".json"))
@@ -239,10 +264,12 @@ class MemorySources:
             raise ValueError("Invalid memory source receipt size.")
         _validate_size(record["size"], MAX_SYMBOL_BYTES if kind == "symbols" else MAX_SOURCE_BYTES)
         _validate_hash(digest)
+        archive = _archive_provenance(record["archive"]) if "archive" in record else None
         if (
             not isinstance(destination, str)
             or (destination and (kind == "symbols" or not LABEL.fullmatch(destination)))
-            or _record_id(kind, name, os_family, digest, destination) != identifier
+            or (archive is not None and kind != "sources")
+            or _record_id(kind, name, os_family, digest, destination, archive) != identifier
         ):
             raise ValueError("Invalid memory source receipt identity.")
         return record
@@ -285,19 +312,21 @@ class MemorySources:
         return base / "evidence" / ".destinations" / destination / "memory" / name
 
     @staticmethod
-    def _verify(path: Path, record: dict, verify: bool = True) -> None:
-        with _open_file(path) as stream:
-            before = _fingerprint(stream)
-            if (
-                before[2] == record["size"]
-                and (
-                    not verify
-                    or hashlib.file_digest(stream, "sha256").hexdigest() == record["sha256"]
-                )
-                and _fingerprint(stream) == before
-            ):
-                return
+    def _verify_open_file(stream, record: dict, verify: bool = True) -> tuple:
+        before = _fingerprint(stream)
+        if (
+            before[2] == record["size"]
+            and (
+                not verify or hashlib.file_digest(stream, "sha256").hexdigest() == record["sha256"]
+            )
+            and _fingerprint(stream) == before
+        ):
+            return before
         raise ValueError("The memory file changed after it was acquired.")
+
+    def _verify(self, path: Path, record: dict, verify: bool = True) -> None:
+        with _open_file(path) as stream:
+            self._verify_open_file(stream, record, verify)
 
     def _write_receipt(self, kind: str, record: dict) -> None:
         with (
@@ -341,7 +370,10 @@ class MemorySources:
         expected_size: int | None,
         expected_sha256: str | None,
         destination: str = "",
+        archive: dict | None = None,
     ) -> dict:
+        if archive is not None:
+            archive = _archive_provenance(archive)
         _validate_name(name, os_family)
         if kind == "symbols":
             _symbol_suffix(name)
@@ -375,13 +407,15 @@ class MemorySources:
             os.fsync(stream.fileno())
             record = {
                 "version": 1,
-                "id": _record_id(kind, name, os_family, sha256, destination),
+                "id": _record_id(kind, name, os_family, sha256, destination, archive),
                 "name": name,
                 "size": size,
                 "sha256": sha256,
                 "os": os_family,
                 "destination": destination,
             }
+            if archive is not None:
+                record["archive"] = archive
             return self._publish(kind, area, record, staging, filename)
 
     def add_source(
@@ -393,6 +427,7 @@ class MemorySources:
         expected_size: int | None = None,
         expected_sha256: str | None = None,
         destination: str = "",
+        archive: dict | None = None,
     ) -> dict:
         return self._add(
             "sources",
@@ -402,6 +437,7 @@ class MemorySources:
             expected_size=expected_size,
             expected_sha256=expected_sha256,
             destination=destination,
+            archive=archive,
         )
 
     def add_path(
@@ -467,6 +503,15 @@ class MemorySources:
 
     def get_symbols(self, identifier: str) -> dict:
         return self._public(self._find("symbols", identifier)[1])
+
+    @contextmanager
+    def open_source(self, identifier: str, *, verify: bool = True):
+        """Use a single verified file handle for archive inspection and member extraction."""
+        base, record = self._find("sources", identifier)
+        with _open_file(self._record_path(base, "sources", record)) as stream:
+            fingerprint = self._verify_open_file(stream, record, verify)
+            stream.seek(0)
+            yield stream, fingerprint
 
     def source_path(self, identifier: str, *, verify: bool = True) -> Path:
         base, record = self._find("sources", identifier)

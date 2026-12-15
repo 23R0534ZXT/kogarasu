@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="static/analyst-graphs.css">
 <link rel="stylesheet" href="static/report-studio.css">
 <link rel="stylesheet" href="static/process-lineage.css">
+<link rel="stylesheet" href="static/memory-explore.css">
 </head>
 <body>
 <div id="grid-hide-drop" role="region" aria-label="Hide column" aria-live="polite" hidden>
@@ -254,6 +255,7 @@
           <label for="memory-source">Image</label><select class="select" id="memory-source"></select>
           <label for="memory-run">Run</label><select class="select" id="memory-run"></select>
           <button type="button" class="btn" id="memory-add">Add image…</button>
+          <button type="button" class="btn" id="memory-archive-open">Browse archive…</button>
           <button type="button" class="btn" id="memory-run-open">Run analysis…</button>
           <button type="button" class="btn" id="memory-symbols-open">Symbols…</button>
           <button type="button" class="btn" id="memory-yara-library-open">YARA library…</button>
@@ -268,17 +270,47 @@
           <span class="info" id="memory-run-progress"></span>
           <button type="button" class="btn" id="memory-pause" hidden>Pause</button>
           <button type="button" class="btn" id="memory-resume" hidden>Resume</button>
+          <button type="button" class="btn" id="memory-add-matching-symbols" hidden>Add matching symbols…</button>
           <button type="button" class="btn" id="memory-cancel" hidden>Cancel run</button>
           <button type="button" class="btn" id="memory-explore" aria-expanded="false">Explore</button>
           <button type="button" class="btn" id="memory-rerun">Run again…</button>
         </div>
-        <div id="memory-explore-view" class="gridwrap" hidden>
-          <p class="note" id="memory-explore-status" role="status"></p>
-          <div class="gridbody"><table aria-label="Memory processes">
-            <thead><tr><th>Process</th><th>PID</th><th>Recorded parent</th><th>Offset</th><th>Created</th></tr></thead>
-            <tbody id="memory-explore-rows"></tbody>
-          </table></div>
-        </div>
+        <section id="memory-explore-view" aria-label="Memory exploration" hidden>
+          <div class="filterbar">
+            <input id="memory-explore-filter" class="search" type="search" aria-label="Filter processes" placeholder="Name, PID, address…">
+            <select id="memory-explore-kind" class="select" aria-label="Graph record type" hidden></select>
+            <button type="button" class="btn" id="memory-explore-neighborhood" aria-pressed="false" disabled>Show related</button>
+            <label id="memory-explore-depth-label" hidden>Depth <select id="memory-explore-depth" class="select" aria-label="Relationship depth">
+              <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+            </select></label>
+            <button type="button" class="btn" id="memory-explore-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+            <output id="memory-explore-zoom" aria-label="Zoom level">100%</output>
+            <button type="button" class="btn" id="memory-explore-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <button type="button" class="btn" id="memory-explore-fit">Fit graph</button>
+            <button type="button" class="btn" id="memory-explore-reset">Reset view</button>
+          </div>
+          <div class="memory-explore-summary">
+            <p class="note" id="memory-explore-status" role="status"></p>
+            <span class="memory-explore-key" id="memory-explore-lineage-key" hidden>Recorded parent</span>
+            <span class="memory-explore-key" id="memory-explore-artifact-key" hidden>Linked artifact</span>
+          </div>
+          <div class="memory-explore-workspace">
+            <div class="memory-explore-canvas" id="memory-explore-canvas" role="region" aria-label="Process graph canvas" tabindex="0"
+              title="Drag the background to pan. Use + or − to zoom. Arrow keys move between nodes.">
+              <div id="memory-explore-world"><div id="memory-explore-stage">
+                <svg id="memory-explore-edges" aria-hidden="true"><defs><marker id="memory-edge-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L6 3 L0 6 Z"/></marker></defs><g></g></svg>
+                <div id="memory-explore-nodes"></div>
+              </div></div>
+            </div>
+            <div class="memory-explore-sidebar">
+              <aside id="memory-explore-detail" aria-label="Selected process"></aside>
+              <div class="gridwrap memory-explore-list"><div class="gridbody"><table aria-label="Memory graph records">
+                <thead><tr><th>Record</th><th>PID</th><th>Recorded parent</th><th>Offset</th></tr></thead>
+                <tbody id="memory-explore-rows"></tbody>
+              </table></div></div>
+            </div>
+          </div>
+        </section>
         <details id="memory-files" hidden>
           <summary>Extracted files</summary>
           <div class="gridwrap"><div class="gridbody"><table aria-label="Extracted files">
@@ -1656,6 +1688,7 @@
           <div class="row"><label for="memory-remote-key">Object key</label><input id="memory-remote-key" maxlength="1024"></div>
           <div class="row"><label for="memory-remote-version">Object version</label><input id="memory-remote-version" maxlength="1024" placeholder="Optional"></div>
         </div>
+        <label><input type="checkbox" id="memory-image-browse-archive"> Browse as archive</label>
         <div class="row"><label for="memory-image-os">Image operating system</label>
           <select id="memory-image-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
         <div class="row"><label for="memory-image-destination">Memory storage destination</label><select id="memory-image-destination"><option value="">Case storage</option></select></div>
@@ -1663,6 +1696,27 @@
         <p class="note" id="memory-image-note" role="status">Choose a local file or a path Host can read.</p>
       </div>
       <div class="foot"><button type="submit" class="btn" id="memory-image-submit">Add image</button><button type="button" class="btn" data-act="settings-close">Close</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="memory-archive-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-archive-title" aria-modal="true" style="--dialog-width:620px">
+    <h3 id="memory-archive-title" tabindex="-1">Choose a memory image from archive</h3>
+    <form id="memory-archive-form">
+      <div class="body">
+        <p class="note" id="memory-archive-origin"></p>
+        <p class="note">The original archive remains in the case. Import creates a separate verified image.</p>
+        <div class="row"><label for="memory-archive-member">Archive member</label>
+          <select id="memory-archive-member" aria-describedby="memory-archive-member-size" required disabled></select></div>
+        <p class="note" id="memory-archive-member-size"></p>
+        <div class="row"><label for="memory-archive-os">Image operating system</label>
+          <select id="memory-archive-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
+        <div class="row"><label for="memory-archive-destination">Image storage destination</label>
+          <select id="memory-archive-destination"><option value="">Case storage</option></select></div>
+        <p class="note" id="memory-archive-status" role="status"></p>
+      </div>
+      <div class="foot"><button type="submit" class="btn" id="memory-archive-submit" disabled>Import selected image</button><button type="button" class="btn" id="memory-archive-close">Close</button></div>
     </form>
   </div>
 </div>
@@ -1675,7 +1729,7 @@
         <p class="note">Choose symbols that match the operating system and kernel of the memory image.</p>
         <div class="row"><label for="memory-symbol-os">Operating system</label>
           <select id="memory-symbol-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
-        <div class="row"><label for="memory-symbol-file">Symbol file</label><input id="memory-symbol-file" type="file" accept=".json,.xz,.gz,.bz2,.zip"></div>
+        <div class="row"><label for="memory-symbol-file">Symbol file</label><input id="memory-symbol-file" type="file" accept=".json,.xz,.gz,.bz2"></div>
         <p class="note" id="memory-symbol-status" role="status"></p>
         <div class="gridwrap"><div class="gridbody"><table aria-label="Case memory symbols">
           <thead><tr><th>File</th><th>Operating system</th><th>SHA-256</th></tr></thead><tbody id="memory-symbol-rows"></tbody>
@@ -3381,6 +3435,8 @@
 <script src="static/report-drafts.js"></script>
 <script src="static/report-studio.js"></script>
 <script src="static/disk-explorer.js"></script>
+<script src="static/memory-explore.js"></script>
+<script src="static/memory-archive.js"></script>
 <script src="static/memory.js"></script>
 <script src="static/review.js"></script>
 <script src="static/search-results.js"></script>

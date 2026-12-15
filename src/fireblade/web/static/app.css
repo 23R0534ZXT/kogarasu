@@ -153,6 +153,10 @@ body{
 #memory-run-tools[hidden],#memory-plugin-filter-row[hidden],#memory-plugin-catalog[hidden],#memory-yara-options[hidden]{display:none}
 #memory-remote-row[hidden],#memory-remote-fields[hidden]{display:none}
 #memory-remote-fields .row+.row{margin-top:5px}
+#memory-archive-modal .row select{flex:1;min-width:0}
+#memory-archive-modal .note{max-width:none;overflow-wrap:anywhere;margin:0}
+#memory-archive-modal .note:empty{display:none}
+#memory-source-meta{overflow-wrap:anywhere}
 #memory-progress{height:12px;width:132px;accent-color:var(--accent-dark)}
 #memory-plugin-catalog{border:1px solid var(--border);max-height:min(42vh,360px);overflow:auto;background:var(--base);padding:3px 6px}
 #memory-plugin-catalog:empty{display:none}

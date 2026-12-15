@@ -15,7 +15,7 @@ from starlette.requests import ClientDisconnect
 
 from fireblade.core import case_workspace
 from fireblade.core.investigations import UnknownCase
-from fireblade.web import memory_artifacts
+from fireblade.web import memory_archives, memory_artifacts
 from fireblade.web.memory_jobs import MemoryConflict, MemoryRuns, MemoryUnavailable
 from fireblade.web.memory_remote import MemoryRemote, RemoteMemoryChanged, RemoteMemoryUnavailable
 from fireblade.web.memory_sources import UploadOffsetConflict
@@ -39,6 +39,12 @@ class Upload(Input):
     os: OsFamily
     size: int = Field(gt=0)
     sha256: str | None = None
+    destination: str = Field(default="", max_length=64)
+
+
+class ArchiveMember(Input):
+    member_id: str = Field(min_length=1, max_length=128)
+    os: OsFamily
     destination: str = Field(default="", max_length=64)
 
 
@@ -172,6 +178,28 @@ def memory_router(library, command=None):
                 )
 
         return _invoke(add)
+
+    @router.get("/sources/{source_id}/members")
+    def list_archive_members(identifier: str, source_id: str):
+        def list_members():
+            with library.case_activity(identifier):
+                return memory_archives.list_members(service.sources(identifier), source_id)
+
+        return _invoke(list_members)
+
+    @router.post("/sources/{source_id}/members", status_code=201)
+    def extract_archive_member(identifier: str, source_id: str, payload: ArchiveMember):
+        def extract():
+            with library.case_activity(identifier):
+                return memory_archives.import_member(
+                    service.sources(identifier, payload.destination),
+                    source_id,
+                    payload.member_id,
+                    payload.os,
+                    destination=payload.destination,
+                )
+
+        return _invoke(extract)
 
     @router.get("/remote-connectors")
     def remote_connectors(identifier: str):
@@ -329,20 +357,23 @@ def memory_router(library, command=None):
     @router.get("/runs/{run_id}/explore")
     def explore(identifier: str, run_id: str):
         def graph():
-            run = service.get(identifier, run_id, resolve=False)
-            for name in ("pstree", "pslist"):
-                for entry in run["results"]:
-                    if name in entry["plugin_id"].lower().split(".") and entry["status"] in {
-                        "complete",
-                        "empty",
-                    }:
-                        return memory_artifacts.process_graph(
-                            service.output_path(identifier, run_id, entry),
-                            run["source_id"],
-                            run_id=run_id,
-                            plugin=entry["plugin_id"],
-                        )
-            return {"nodes": [], "edges": []}
+            run = service.get(identifier, run_id)
+            results = (
+                memory_artifacts.ExploreResult(
+                    entry["plugin_id"],
+                    lambda entry=entry: service.output_path(identifier, run_id, entry),
+                    attempt=entry.get("attempt"),
+                    recorded_path=entry.get("recorded_path"),
+                    analysis_index=entry.get("analysis_index"),
+                )
+                for entry in run["results"]
+                if entry["status"] in {"complete", "empty"}
+                and entry.get("storage")
+                and memory_artifacts.explore_category(entry["plugin_id"])
+            )
+            return memory_artifacts.explore_graph(
+                results, run["source_id"], case_id=identifier, run_id=run_id
+            )
 
         return _invoke(graph)
 

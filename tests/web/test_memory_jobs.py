@@ -7,6 +7,7 @@ import time
 
 from fastapi.testclient import TestClient
 
+from fireblade.web.memory_sources import MemorySources
 from fireblade.web.server import create_app
 
 WORKER = r"""
@@ -108,9 +109,17 @@ def test_native_memory_result_survives_restart_and_request_replay(tmp_path):
         rows = client.get(grid_url, params={"search": "explorer"}).raise_for_status().json()
         assert rows["total"] == 1
         assert "explorer.exe" in str(rows["rows"])
+        graph = client.get(f"{url}/runs/{run['id']}/explore").raise_for_status().json()
+        explorer = next(node for node in graph["nodes"] if node["pid"] == 8)
+        assert any(
+            row["row_id"] == 2 and row["recorded_path"] == first["recorded_path"]
+            for row in explorer["rows"]
+        )
         assert client.get(f"/api/cases/{another}/memory/runs/{run['id']}").status_code == 404
 
-    with TestClient(create_app(root, memory_worker=worker)) as client:
+    # A portable dossier can retain the result and receipt without the raw capture.
+    MemorySources(root / case_id).source_path(spec["source_id"]).unlink()
+    with TestClient(create_app(root, memory_worker=[str(tmp_path / "missing")])) as client:
         replay = client.post(f"{url}/runs", json=spec).raise_for_status().json()
         assert replay["id"] == run["id"]
         assert replay["status"] == "complete"

@@ -7,10 +7,25 @@ const memoryWorkspace = (() => {
   const uploadReceipts = new WeakMap();
   const binaryHeaders = { "Content-Type": "application/octet-stream" };
   const pending = new Set(["queued", "running", "pausing", "publishing", "cancelling"]);
-  const resumable = new Set(["paused", "interrupted"]);
+  const resumable = new Set(["paused", "interrupted", "needs_symbols"]);
   const active = () => $("tab-memory").getAttribute("aria-selected") === "true";
   const endpoint = (id = caseId) => `/api/cases/${encodeURIComponent(id)}/memory`;
   const currentSource = () => snapshot?.sources?.find(source => source.id === sourceId);
+  const archiveIds = new Set();
+  const isArchive = source => archiveIds.has(source?.id) || looksLikeMemoryArchive(source);
+  const archiveWorkflow = createMemoryArchiveWorkflow({
+    endpoint,
+    currentCaseId: () => state.openCase?.id,
+    onCatalog: id => {
+      archiveIds.add(id);
+      if (currentSource()?.id === id) render();
+    },
+    onImported: source => {
+      sourceId = source.id;
+      runId = openedResult = exploreRequest = undefined;
+      showTab("memory");
+    },
+  });
   const runs = () => (snapshot?.runs || []).filter(run => run.source_id === sourceId);
   const currentRun = () => runs().find(run => run.id === runId);
   const hasAnalysis = result => Number.isInteger(result.analysis_index) || Boolean(result.recorded_path);
@@ -54,7 +69,8 @@ const memoryWorkspace = (() => {
       .filter(Boolean).join(" · "), "No runs");
     const source = currentSource();
     $("memory-source-meta").textContent = source && !gridVisible() ? [source.os, `${source.size.toLocaleString()} bytes`,
-      source.sha256 && `SHA-256 ${source.sha256}`].filter(Boolean).join(" · ") : "";
+      source.sha256 && `SHA-256 ${source.sha256}`, source.archive && `Archive member ${source.archive.member}`,
+      source.archive?.sha256 && `Archive SHA-256 ${source.archive.sha256}`].filter(Boolean).join(" · ") : "";
     const results = currentRun()?.results || [];
     const rows = $("memory-result-rows");
     rows.replaceChildren();
@@ -81,13 +97,15 @@ const memoryWorkspace = (() => {
     $("memory-add").disabled = !caseId;
     $("memory-symbols-open").disabled = !caseId;
     $("memory-yara-library-open").disabled = !caseId;
-    $("memory-run-open").disabled = !sourceId || snapshot?.available !== true;
+    $("memory-archive-open").disabled = !source || Boolean(source.archive);
+    $("memory-run-open").disabled = !sourceId || isArchive(source) || snapshot?.available !== true;
     const run = currentRun();
     const busy = pending.has(run?.status);
     const paused = resumable.has(run?.status);
     $("memory-run-tools").hidden = !run;
     $("memory-pause").hidden = !["queued", "running"].includes(run?.status);
     $("memory-resume").hidden = !paused;
+    $("memory-add-matching-symbols").hidden = run?.status !== "needs_symbols";
     $("memory-cancel").hidden = !(busy || paused) || ["publishing", "cancelling"].includes(run?.status);
     for (const action of ["pause", "resume", "cancel"]) $("memory-" + action).disabled = Boolean(transition);
     $("memory-progress").hidden = !busy;
@@ -96,7 +114,8 @@ const memoryWorkspace = (() => {
     else if (progress?.total && Number.isFinite(progress.completed)) $("memory-progress").value = 100 * progress.completed / progress.total;
     else $("memory-progress").removeAttribute("value");
     $("memory-run-progress").textContent = [run?.progress?.message || run?.message || run?.reason || run?.status,
-      progress?.total && `${progress.completed}/${progress.total} plugins`, progress?.plugin].filter(Boolean).join(" · ");
+      progress?.total && `${progress.completed}/${progress.total} plugins`, progress?.plugin,
+      run?.symbol_resolution?.message].filter(Boolean).join(" · ");
     $("memory-rerun").disabled = !run || busy || snapshot?.available !== true;
     $("memory-explore").disabled = !run;
     $("memory-explore").setAttribute("aria-expanded", String(Boolean(exploreRequest)));
@@ -104,6 +123,7 @@ const memoryWorkspace = (() => {
     renderFiles(run);
     $("memory-status").textContent = !caseId ? "Open a case to analyse a memory image."
       : !snapshot ? "Loading memory analyses…"
+      : isArchive(source) ? "Choose a memory image from this archive."
       : snapshot.available === false ? "The memory analysis engine is unavailable."
       : !sourceId ? "No memory image in this case."
       : !runId ? "This image has no runs."
@@ -115,6 +135,8 @@ const memoryWorkspace = (() => {
     caseId = id;
     snapshot = undefined;
     sourceId = runId = openedResult = undefined;
+    archiveIds.clear();
+    archiveWorkflow.reset();
     revision++;
     opening++;
     clearTimeout(poll);
@@ -195,30 +217,52 @@ const memoryWorkspace = (() => {
     const run = currentRun();
     if (!run) return;
     if (exploreRequest) { exploreRequest = undefined; render(); return; }
-    const request = exploreRequest = { runId: run.id };
+    const request = exploreRequest = { caseId, runId: run.id, sourceId };
+    const current = () => exploreRequest === request && state.openCase?.id === request.caseId
+      && runId === request.runId && sourceId === request.sourceId;
     openedResult = undefined;
     render();
-    const rows = $("memory-explore-rows"), status = $("memory-explore-status");
-    status.textContent = "Reading process relationships…";
-    rows.replaceChildren();
+    memoryExplore.clear("Reading process relationships…");
     try {
-      const { nodes, edges } = await api(`${endpoint()}/runs/${encodeURIComponent(run.id)}/explore`);
-      if (exploreRequest !== request) return;
-      const processes = new Map(nodes.map(node => [node.id, node]));
-      const parents = new Map(edges.filter(edge => edge.type === "parent").map(edge => [edge.target, processes.get(edge.source)]));
-      for (const node of nodes) {
-        const row = rows.insertRow();
-        const name = row.insertCell();
-        name.textContent = node.name || "Unknown process";
-        const parent = parents.get(node.id);
-        for (const value of [node.pid, parent ? `${parent.name} (${parent.pid})` : node.parent_status || "", node.offset, node.created_at]) {
-          row.insertCell().textContent = value ?? "";
-        }
-      }
-      status.textContent = nodes.length ? `${nodes.length} processes · ${parents.size} recorded links`
-        : "This run has no process list or tree to explore.";
+      const graph = await api(`${endpoint(request.caseId)}/runs/${encodeURIComponent(run.id)}/explore`);
+      if (!current()) return;
+      memoryExplore.show(graph, reference => exploreReference(request, reference),
+        target => openExploreSource(request, target, current));
     } catch (error) {
-      if (exploreRequest === request) status.textContent = error.message;
+      if (current()) memoryExplore.clear(error.message);
+    }
+  }
+
+  function exploreReference(scope, reference) {
+    if (reference.run_id !== scope.runId || (reference.case_id && reference.case_id !== scope.caseId)
+      || (reference.source_id && reference.source_id !== scope.sourceId)) return null;
+    const rowId = reference.row_id ?? (Number.isSafeInteger(reference.row) ? reference.row + 1 : null);
+    if (!Number.isSafeInteger(rowId) || rowId < 1) return null;
+    const candidates = currentRun()?.results?.filter(item => item.plugin_id === reference.plugin && item.recorded_path
+      && (reference.attempt == null || item.attempt === reference.attempt)
+      && (!reference.recorded_path || item.recorded_path === reference.recorded_path)
+      && (!Number.isSafeInteger(item.row_count) || rowId <= item.row_count));
+    if (candidates?.length === 1) return { recordedPath: candidates[0].recorded_path, rowId, plugin: reference.plugin };
+    // A verified graph may expose a source published since the last listing refresh.
+    if (reference.recorded_path && reference.case_id === scope.caseId && reference.source_id === scope.sourceId)
+      return { recordedPath: reference.recorded_path, rowId, plugin: reference.plugin };
+    return null;
+  }
+
+  async function openExploreSource(scope, target, current) {
+    if (!active() || !current()) return;
+    const find = () => state.openCase?.analyses.find(item => item.recorded_path === target.recordedPath && !item.unavailable_destination);
+    try {
+      if (!find()) await openCase(scope.caseId, target.recordedPath, false, undefined, true);
+      if (!current() || !active()) return;
+      const analysis = find();
+      if (!analysis) throw new Error("This process source no longer has a published grid in the case.");
+      const proof = verifiedSource(scope.caseId, analysis.index, target.rowId, target.recordedPath);
+      await openGridRecord(analysis.index, target.rowId, "Memory Explore", {
+        ...proof, current: () => current() && proof.current(),
+      });
+    } catch (error) {
+      if (current()) say(error.message, true);
     }
   }
 
@@ -259,6 +303,7 @@ const memoryWorkspace = (() => {
     $("memory-image-path").value = source;
     $("memory-image-digest").value = "";
     $("memory-image-digest").disabled = Boolean(source);
+    $("memory-image-browse-archive").checked = false;
     $("memory-remote-row").hidden = true;
     $("memory-remote-fields").hidden = true;
     $("memory-remote-key").value = $("memory-remote-version").value = "";
@@ -343,6 +388,7 @@ const memoryWorkspace = (() => {
     const source = $("memory-image-path").value.trim();
     const os = $("memory-image-os").value;
     const destination = $("memory-image-destination").value;
+    const browseArchive = $("memory-image-browse-archive").checked;
     const sha256 = $("memory-image-digest").value.trim().toLowerCase();
     const connector = $("memory-remote-connector").value;
     const key = $("memory-remote-key").value;
@@ -378,9 +424,12 @@ const memoryWorkspace = (() => {
       setCase(request.id);
       sourceId = result.id;
       runId = openedResult = undefined;
+      const browse = browseArchive || isArchive(result);
+      if (browse) archiveIds.add(result.id);
       if (dialog.classList.contains("show")) {
         dialog.classList.remove("show");
         showTab("memory");
+        if (browse) archiveWorkflow.open(request.id, result, { os, storage: destination });
       } else refresh();
     } catch (error) {
       if (imageRequest === request) note.textContent = error.message;
@@ -427,7 +476,8 @@ const memoryWorkspace = (() => {
       });
       if (symbolRequest !== request) return;
       $("memory-symbol-file").value = "";
-      note.textContent = "Symbols added. Start a new run to use them.";
+      note.textContent = currentRun()?.status === "needs_symbols"
+        ? "Symbols added. Resume this run to use them." : "Symbols added. Start a new run to use them.";
       await refresh();
     } catch (error) {
       if (symbolRequest === request) note.textContent = error.message;
@@ -498,8 +548,8 @@ const memoryWorkspace = (() => {
   }
 
   async function openConfiguration(repeat) {
-    if (!currentSource()) return;
     const source = currentSource();
+    if (!source || isArchive(source)) return;
     const request = configuration = { caseId, source, entries: [], busy: false };
     $("memory-run-operation").value = repeat?.operation || "plugins";
     $("memory-plugin-filter").value = "";
@@ -772,6 +822,10 @@ const memoryWorkspace = (() => {
   });
   $("memory-refresh").addEventListener("click", refresh);
   $("memory-add").addEventListener("click", () => openAdd());
+  $("memory-archive-open").addEventListener("click", () => {
+    const source = currentSource();
+    if (source && !source.archive) archiveWorkflow.open(caseId, source);
+  });
   $("memory-image-form").addEventListener("submit", addImage);
   $("memory-image-file").addEventListener("change", () => {
     $("memory-image-path").value = "";
@@ -799,6 +853,7 @@ const memoryWorkspace = (() => {
   $("memory-run-operation").addEventListener("change", () => configureOperation());
   $("memory-explore").addEventListener("click", explore);
   $("memory-symbols-open").addEventListener("click", openSymbols);
+  $("memory-add-matching-symbols").addEventListener("click", openSymbols);
   $("memory-symbol-form").addEventListener("submit", addSymbols);
   $("memory-yara-library-open").addEventListener("click", openLibrary);
   $("memory-yara-library-form").addEventListener("submit", saveLibrary);

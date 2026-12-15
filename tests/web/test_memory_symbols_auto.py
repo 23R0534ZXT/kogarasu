@@ -1,0 +1,291 @@
+"""Automatic memory symbols obey exact image identity and Host network policy."""
+
+import base64
+import hashlib
+import json
+import lzma
+
+import httpx
+import pytest
+
+from fireblade.web import memory_symbols
+from fireblade.web.memory_sources import MemorySources
+
+BANNER = b"Linux version 6.1.0-42-amd64 (debian-kernel@lists.debian.org) #1 SMP\n\x00"
+HINT_LINUX = {"kind": "linux-banner", "banner_b64": base64.b64encode(BANNER).decode()}
+WIN = {"kind": "windows-pdb", "database": "ntkrnlmp.pdb", "guid": "A" * 32, "age": 1}
+ASSET = (
+    "https://github.com/Abyss-W4tcher/volatility3-symbols/releases/download/"
+    "isf-Debian-amd64/kernel.json.xz"
+)
+
+
+def isf(banner):
+    body = {
+        "metadata": {"format": "6.2.0"},
+        "symbols": {
+            "linux_banner": {"address": 0, "constant_data": base64.b64encode(banner).decode()},
+        },
+    }
+    return lzma.compress(json.dumps(body).encode())
+
+
+def resolver(transport):
+    return memory_symbols.MemorySymbolResolver(
+        client_factory=lambda: httpx.Client(transport=transport, follow_redirects=False)
+    )
+
+
+def workspace(tmp_path):
+    case = tmp_path / "case"
+    case.mkdir()
+    scratch = tmp_path / "symbol-scratch"
+    scratch.mkdir()
+    return MemorySources(case), scratch
+
+
+def test_linux_fetch_validates_exact_banner_before_publishing(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, scratch = workspace(tmp_path)
+    payload = isf(BANNER)
+    visited = []
+
+    def fetch(request):
+        url = str(request.url)
+        visited.append(url)
+        if url == memory_symbols.LINUX_INDEX:
+            return httpx.Response(200, json={BANNER.rstrip(b"\n\0").decode(): [ASSET]})
+        assert url == ASSET
+        return httpx.Response(200, content=payload)
+
+    result = resolver(httpx.MockTransport(fetch)).resolve([HINT_LINUX], store, scratch)
+    assert result["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert store.symbol_path(result["id"]).read_bytes() == payload
+    assert visited == [memory_symbols.LINUX_INDEX, ASSET]
+
+
+def test_similar_linux_release_never_publishes_a_different_banner(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, scratch = workspace(tmp_path)
+
+    def fetch(request):
+        if str(request.url) == memory_symbols.LINUX_INDEX:
+            return httpx.Response(200, json={BANNER.rstrip(b"\n\0").decode(): [ASSET]})
+        return httpx.Response(200, content=isf(BANNER.replace(b"#1", b"#2")))
+
+    with pytest.raises(memory_symbols.SymbolLookupError, match="exact"):
+        resolver(httpx.MockTransport(fetch)).resolve([HINT_LINUX], store, scratch)
+    assert store.list_symbols() == []
+
+
+@pytest.mark.parametrize("age, symbol_key", [(1, "1"), (26, "1A")])
+def test_windows_pdb_uses_an_exact_bounded_microsoft_url(tmp_path, monkeypatch, age, symbol_key):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, scratch = workspace(tmp_path)
+    pdb = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00fixture"
+    windows = WIN | {"age": age}
+
+    def fetch(request):
+        assert str(request.url) == (
+            "https://msdl.microsoft.com/download/symbols/ntkrnlmp.pdb/"
+            + "A" * 32
+            + f"{symbol_key}/ntkrnlmp.pdb"
+        )
+        return httpx.Response(200, content=pdb)
+
+    def convert(source, hint):
+        assert source.read_bytes() == pdb
+        assert hint == windows
+        target = scratch / "converted.json"
+        target.write_text(
+            json.dumps(
+                {
+                    "metadata": {
+                        "windows": {
+                            "pdb": {
+                                "GUID": WIN["guid"],
+                                "age": age,
+                                "database": WIN["database"],
+                            }
+                        }
+                    }
+                }
+            )
+        )
+        return target
+
+    result = resolver(httpx.MockTransport(fetch)).resolve(
+        [windows], store, scratch, convert_pdb=convert
+    )
+    assert result["os"] == "windows"
+    assert result["name"] == "ntkrnlmp-" + "A" * 32 + f"-{age}.json"
+
+
+@pytest.mark.parametrize(
+    "redirect",
+    [
+        "http://msdl.microsoft.com/download/symbols/test",
+        "https://example.test/ntkrnlmp.pdb",
+        "https://127.0.0.1/ntkrnlmp.pdb",
+    ],
+)
+def test_unapproved_symbol_redirect_is_never_followed(tmp_path, monkeypatch, redirect):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, scratch = workspace(tmp_path)
+    visited = []
+
+    def fetch(request):
+        visited.append(request.url.host)
+        return httpx.Response(302, headers={"Location": redirect})
+
+    with pytest.raises(memory_symbols.SymbolLookupError, match="approved"):
+        resolver(httpx.MockTransport(fetch)).resolve(
+            [WIN], store, scratch, convert_pdb=lambda *_: None
+        )
+    assert visited == ["msdl.microsoft.com"]
+
+
+def test_offline_symbol_resolution_never_opens_a_transport(tmp_path, monkeypatch):
+    monkeypatch.setenv("FIREBLADE_OFFLINE", "1")
+    store, scratch = workspace(tmp_path)
+
+    def no_client():
+        pytest.fail("Offline Host tried to start symbol networking")
+
+    with pytest.raises(memory_symbols.SymbolLookupError, match="offline"):
+        memory_symbols.MemorySymbolResolver(client_factory=no_client).resolve(
+            [HINT_LINUX], store, scratch
+        )
+
+
+FAKE_WORKER = r"""
+import hashlib
+import json
+import lzma
+import sys
+from pathlib import Path
+
+if sys.argv[1] == "catalog":
+    print(json.dumps([{"id":"linux.pslist.PsList", "title":"Processes", "category":"Processes"}]))
+    raise SystemExit(0)
+
+args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+request = json.loads(Path(args["--request"]).read_text())
+output = Path(args["--output"])
+if sys.argv[1] == "probe":
+    import base64
+    metadata = {
+        "version": 1, "os": "linux", "status": "identified",
+        "hints": [{"kind":"linux-banner", "banner_b64": base64.b64encode(
+            b"Linux version 6.1.0-42-amd64 (debian-kernel@lists.debian.org) #1 SMP\n\x00"
+        ).decode()}],
+    }
+else:
+    entry = {"plugin_id":"linux.pslist.PsList", "title":"Processes", "row_count":0}
+    tables = [table for path in request["symbol_paths"]
+              for table in Path(path, "linux").glob("*.isf.json.xz")]
+    preferred = Path(request.get("preferred_symbol", ""))
+    if len(tables) == 3 and preferred in tables and b"validated.fixture" in lzma.decompress(
+        preferred.read_bytes()
+    ):
+        data = b"PID,PPID,COMM\n1,0,init\n"
+        (output / "processes.csv").write_bytes(data)
+        entry.update(status="complete", row_count=1, file="processes.csv",
+                     sha256=hashlib.sha256(data).hexdigest())
+    else:
+        entry.update(status="error", requires_symbols=True, error="Exact Linux symbols required.")
+    metadata = {"version":1, "files":[], "results":[entry]}
+(output / "manifest.json").write_text(json.dumps(metadata))
+"""
+
+
+def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
+    from sys import executable
+    from time import monotonic, sleep
+
+    from fastapi.testclient import TestClient
+
+    from fireblade.web import memory_jobs
+    from fireblade.web.server import create_app
+
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    document = json.loads(lzma.decompress(isf(BANNER)))
+    document["metadata"]["source"] = "validated.fixture"
+    payload = lzma.compress(json.dumps(document).encode())
+
+    def fetch(request):
+        if str(request.url) == memory_symbols.LINUX_INDEX:
+            return httpx.Response(200, json={BANNER.rstrip(b"\n\0").decode(): [ASSET]})
+        assert str(request.url) == ASSET
+        return httpx.Response(200, content=payload)
+
+    monkeypatch.setattr(
+        memory_jobs,
+        "MemorySymbolResolver",
+        lambda: resolver(httpx.MockTransport(fetch)),
+        raising=False,
+    )
+    script = tmp_path / "memory_worker.py"
+    script.write_text(FAKE_WORKER)
+    with TestClient(
+        create_app(tmp_path / "cases", memory_worker=[executable, str(script)])
+    ) as client:
+        case = (
+            client.post("/api/cases", json={"name": "Symbol retry"}).raise_for_status().json()["id"]
+        )
+        prefix = f"/api/cases/{case}/memory"
+        for name, banner in (("existing", BANNER), ("other-kernel", BANNER.replace(b"#1", b"#2"))):
+            client.post(
+                f"{prefix}/symbols",
+                params={"name": f"{name}.json.xz", "os": "linux"},
+                content=isf(banner),
+                headers={"content-type": "application/octet-stream"},
+            ).raise_for_status()
+        source = (
+            client.post(
+                f"{prefix}/sources",
+                params={"name": "kernel.raw", "os": "linux"},
+                content=b"test kernel capture",
+                headers={"content-type": "application/octet-stream"},
+            )
+            .raise_for_status()
+            .json()
+        )
+        response = (
+            client.post(
+                f"{prefix}/runs",
+                json={
+                    "source_id": source["id"],
+                    "plugins": [{"id": "linux.pslist.PsList"}],
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
+        deadline = monotonic() + 8
+        while monotonic() < deadline:
+            run = client.get(f"{prefix}/runs/{response['id']}").raise_for_status().json()
+            if run["status"] in {"complete", "failed", "needs_symbols"}:
+                break
+            sleep(0.05)
+        assert run["status"] == "complete", run
+        assert run["symbol_resolution"]["status"] == "resolved"
+        assert run["symbol_resolution"]["sha256"] == hashlib.sha256(payload).hexdigest()
+        assert len(run["results"]) == 1
+        assert run["results"][0]["row_count"] == 1
+
+
+def test_linux_symbols_accept_the_escaped_debian_release_asset(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, scratch = workspace(tmp_path)
+    asset = ASSET.replace("kernel.json.xz", "kernel-deb7u2%2Bamd64.json.xz")
+    payload = isf(BANNER)
+
+    def fetch(request):
+        if str(request.url) == memory_symbols.LINUX_INDEX:
+            return httpx.Response(200, json={BANNER.rstrip(b"\n\0").decode(): [asset]})
+        assert str(request.url) == asset
+        return httpx.Response(200, content=payload)
+
+    item = resolver(httpx.MockTransport(fetch)).resolve([HINT_LINUX], store, scratch)
+    assert item["name"] == "kernel-deb7u2+amd64.json.xz"

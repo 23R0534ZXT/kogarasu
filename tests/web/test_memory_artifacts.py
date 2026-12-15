@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import json
 import sys
@@ -207,6 +208,314 @@ def test_explore_uses_treegrid_parent_path_and_distinguishes_layers(tmp_path, ar
         {"source": nodes["parent-kernel"]["id"], "target": nodes["child"]["id"], "type": "parent"}
     ]
     assert nodes["cross-layer"]["parent_status"] == "missing"
+
+
+def _result(module, folder, plugin, contents, *, attempt=1, index=2):
+    filename = folder / f"result-{index}-{attempt}.csv"
+    filename.write_text(contents, encoding="utf-8")
+    return module.ExploreResult(
+        plugin,
+        filename,
+        attempt=attempt,
+        recorded_path=f"analyses/{filename.name}",
+        analysis_index=index,
+    )
+
+
+def test_explore_windows_uses_lifetime_and_source_pivots_for_socket_relationships(
+    tmp_path, artifacts_module
+):
+    windows = "volatility3.plugins.windows."
+    results = [
+        _result(
+            artifacts_module,
+            tmp_path,
+            windows + "pslist.PsList",
+            (
+                "PID,PPID,ImageFileName,Offset(V),CreateTime,ExitTime,__path,__parent_path\n"
+                "41,0,reused.exe,0x100,2024-01-02T00:00:00Z,2024-01-02T01:00:00Z,0,\n"
+                "41,0,reused.exe,0x200,2024-01-02T03:00:00Z,,1,\n"
+            ),
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            windows + "pstree.PsTree",
+            (
+                "PID,PPID,ImageFileName,Offset(V),CreateTime,ExitTime,__path,__parent_path\n"
+                "41,0,reused.exe,0x200,2024-01-02T03:00:00Z,,0,\n"
+                "42,41,child.exe,0x300,2024-01-02T04:00:00Z,,0|0,0\n"
+            ),
+            index=3,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            windows + "netscan.NetScan",
+            (
+                "Offset,Proto,LocalAddr,LocalPort,ForeignAddr,ForeignPort,State,PID,Owner,Created,__path\n"
+                "0x100,TCPv4,192.0.2.1,443,198.51.100.31,5000,ESTABLISHED,41,reused.exe,2024-01-02T00:45:00Z,4\n"
+                "0x500,TCPv4,192.0.2.1,443,198.51.100.32,5000,ESTABLISHED,41,reused.exe,,5\n"
+            ),
+            attempt=2,
+            index=4,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            windows + "dlllist.DllList",
+            (
+                "PID,Process,Base,Name,Path,LoadTime,__path\n"
+                "42,child.exe,0x100,library.dll,C:\\Test\\library.dll,,6\n"
+                "41,reused.exe,0x101,reused.dll,C:\\Test\\reused.dll,2024-01-02T03:30:00Z,7\n"
+            ),
+            index=5,
+        ),
+    ]
+    graph = artifacts_module.explore_graph(results, "capture", case_id="case-1", run_id="run-1")
+    nodes = {item["offset"]: item for item in graph["nodes"]}
+    socket_a, socket_b = [item for item in graph["entities"] if item["kind"] == "socket"]
+    module, reused_module = [item for item in graph["entities"] if item["kind"] == "module"]
+    assert len(nodes) == 3
+    assert len(nodes["0x200"]["rows"]) == 2
+    assert graph["edges"] == [
+        {"source": nodes["0x200"]["id"], "target": nodes["0x300"]["id"], "type": "parent"}
+    ]
+    assert {item["target"]: item for item in graph["relationships"]} == {
+        socket_a["id"]: {
+            "source": nodes["0x100"]["id"],
+            "target": socket_a["id"],
+            "type": "owns",
+            "basis": "pid-name-and-time",
+        },
+        module["id"]: {
+            "source": nodes["0x300"]["id"],
+            "target": module["id"],
+            "type": "loads",
+            "basis": "pid-and-name",
+        },
+        reused_module["id"]: {
+            "source": nodes["0x200"]["id"],
+            "target": reused_module["id"],
+            "type": "loads",
+            "basis": "pid-name-and-time",
+        },
+    }
+    assert socket_b["process_status"] == "ambiguous"
+    assert socket_a["rows"] == [
+        {
+            "case_id": "case-1",
+            "source_id": "capture",
+            "run_id": "run-1",
+            "plugin": windows + "netscan.NetScan",
+            "attempt": 2,
+            "recorded_path": "analyses/result-4-2.csv",
+            "analysis_index": 4,
+            "row": 0,
+            "row_id": 1,
+            "path": "4",
+        }
+    ]
+    assert graph["categories"] == {"process": 3, "socket": 2, "module": 2, "file": 0, "context": 0}
+
+
+def test_explore_linux_shows_files_libraries_and_process_context(tmp_path, artifacts_module):
+    linux = "volatility3.plugins.linux."
+    results = [
+        _result(
+            artifacts_module,
+            tmp_path,
+            linux + "pslist.PsList",
+            ("OFFSET (V),PID,PPID,COMM,__path\n0x100,15,0,sample,0\n"),
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            linux + "lsof.Lsof",
+            (
+                "PID,TID,Process,FD,Path,Changed,__path\n15,15,sample,2,/tmp/report.log,2001-01-01T00:00:00Z,0\n"
+            ),
+            index=3,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            linux + "library_list.LibraryList",
+            ("Name,Pid,LoadAddress,Path,__path\nsample,15,0x100,/usr/lib/sample.so,0\n"),
+            index=4,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            linux + "sockstat.Sockstat",
+            (
+                "NetNS,Process Name,PID,Sock Offset,Source Addr,Source Port,Destination Addr,Destination Port,__path\n"
+                "1,sample,15,0x100,192.0.2.1,5000,198.51.100.1,80,0\n"
+            ),
+            index=5,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            linux + "psaux.PsAux",
+            ("PID,PPID,COMM,ARGS,__path\n15,0,sample,/usr/bin/sample --readonly,0\n"),
+            index=6,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            linux + "capabilities.Capabilities",
+            ("PID,Capability,__path\n15,CAP_CHOWN,0\n"),
+            index=7,
+        ),
+    ]
+    graph = artifacts_module.explore_graph(results, "capture", case_id="case-1", run_id="run-1")
+    items = {item["rows"][0]["plugin"].split(".")[-2]: item for item in graph["entities"]}
+    assert items["lsof"]["fields"]["Path"] == "/tmp/report.log"
+    assert items["library_list"]["fields"]["Path"] == "/usr/lib/sample.so"
+    assert items["sockstat"]["fields"]["Destination Addr"] == "198.51.100.1"
+    assert items["psaux"]["fields"]["ARGS"] == "/usr/bin/sample --readonly"
+    assert items["capabilities"]["process_status"] == "unverified"
+    assert {edge["target"] for edge in graph["relationships"]} == {
+        item["id"] for item in items.values() if item["process_status"] == "linked"
+    }
+    assert len(graph["relationships"]) == 4
+
+
+def test_explore_bounded_response_keeps_original_row_pivots(
+    tmp_path, artifacts_module, monkeypatch
+):
+    monkeypatch.setattr(artifacts_module, "MAX_EXPLORE_RESPONSE_BYTES", 1500)
+    result = _result(
+        artifacts_module,
+        tmp_path,
+        "windows.filescan.FileScan",
+        (
+            "Offset,Name,__path\n"
+            + "".join(f"{idx},C:\\Report-{idx:03d}.txt,{idx}\n" for idx in range(50))
+        ),
+    )
+    graph = artifacts_module.explore_graph([result], "capture", case_id="case-1", run_id="run-1")
+    assert graph["truncated"] is True
+    assert 0 < len(graph["entities"]) < 50
+    assert len(json.dumps(graph, separators=(",", ":")).encode()) <= 1500
+    assert graph["entities"][0]["rows"][0]["row_id"] == 1
+
+
+def test_explore_previews_large_cells_from_published_csv(tmp_path, artifacts_module):
+    result = _result(
+        artifacts_module,
+        tmp_path,
+        "windows.cmdline.CmdLine",
+        ("PID,Process,Args,__path\n42,sample," + "x" * (200 * 1024) + ",0\n"),
+    )
+    previous_limit = csv.field_size_limit(128 * 1024)
+    try:
+        graph = artifacts_module.explore_graph(
+            [result], "capture", case_id="case-1", run_id="run-1"
+        )
+    finally:
+        csv.field_size_limit(previous_limit)
+    assert graph["entities"][0]["fields"]["Args"] == "x" * 256
+    assert graph["entities"][0]["rows"][0]["row_id"] == 1
+
+
+def test_explore_does_not_count_linux_tasks_as_separate_processes(tmp_path, artifacts_module):
+    result = _result(
+        artifacts_module,
+        tmp_path,
+        "linux.pslist.PsList",
+        ("OFFSET (V),PID,TID,PPID,COMM,__path\n0x100,15,15,0,sample,0\n0x200,15,16,15,worker,1\n"),
+    )
+    graph = artifacts_module.explore_graph([result], "capture", case_id="case-1", run_id="run-1")
+    assert [node["name"] for node in graph["nodes"]] == ["sample"]
+    assert graph["edges"] == []
+
+
+def test_explore_keeps_same_offset_in_different_layers_distinct(tmp_path, artifacts_module):
+    results = [
+        _result(
+            artifacts_module,
+            tmp_path,
+            "windows.pslist.PsList",
+            "PID,ImageFileName,Offset(V)\n42,sample,0x100\n",
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            "windows.psscan.PsScan",
+            "PID,ImageFileName,Offset(P)\n42,sample,0x100\n",
+            index=3,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            "windows.handles.Handles",
+            (
+                "PID,Process,Process Offset(P),Offset,Type,Name\n"
+                "42,sample,0x100,0x200,File,sample.txt\n"
+                "42,sample,,0x300,Key,Registry object\n"
+            ),
+            index=4,
+        ),
+    ]
+    graph = artifacts_module.explore_graph(results, "capture", case_id="case-1", run_id="run-1")
+    nodes = {node["layer"]: node for node in graph["nodes"]}
+    file_entry, registry_entry = graph["entities"]
+    assert nodes.keys() == {"virtual", "physical"}
+    assert file_entry["kind"] == "file"
+    assert registry_entry["kind"] == "context"
+    assert registry_entry["process_status"] == "ambiguous"
+    assert graph["relationships"] == [
+        {
+            "source": nodes["physical"]["id"],
+            "target": file_entry["id"],
+            "type": "references",
+            "basis": "process-offset",
+        }
+    ]
+
+
+def test_explore_keeps_physical_and_virtual_addresses_in_a_shared_named_layer_distinct(
+    tmp_path, artifacts_module
+):
+    results = [
+        _result(
+            artifacts_module,
+            tmp_path,
+            "windows.pslist.PsList",
+            "PID,ImageFileName,Offset(V),Layer\n42,sample,0x100,kernel\n",
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            "windows.psscan.PsScan",
+            "PID,ImageFileName,Offset(P),Layer\n42,sample,0x100,kernel\n",
+            index=3,
+        ),
+        _result(
+            artifacts_module,
+            tmp_path,
+            "windows.handles.Handles",
+            (
+                "PID,Process,Process Offset(P),Process Layer,Type,Name\n"
+                "42,sample,0x100,kernel,File,sample.txt\n"
+            ),
+            index=4,
+        ),
+    ]
+    graph = artifacts_module.explore_graph(results, "capture", case_id="case-1", run_id="run-1")
+    nodes = {node["address_space"]: node for node in graph["nodes"]}
+    item = graph["entities"][0]
+    assert nodes.keys() == {"virtual", "physical"}
+    assert graph["relationships"] == [
+        {
+            "source": nodes["physical"]["id"],
+            "target": item["id"],
+            "type": "references",
+            "basis": "process-offset",
+        }
+    ]
 
 
 def test_stix_bundle_reuses_tracked_ioc_identifiers_and_carries_case_reference(

@@ -18,8 +18,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from fireblade.core.layout import write_json
-from fireblade.web import memory_results
+from fireblade.web import memory_archives, memory_results, offline
 from fireblade.web.memory_sources import MemorySources
+from fireblade.web.memory_symbols import MemorySymbolResolver, SymbolLookupError
 from fireblade.web.service import ServiceError
 
 WORKER = ("/opt/kogarasu/volweb-worker/bin/python", "-m", "kogarasu_volweb_worker")
@@ -39,6 +40,10 @@ class MemoryUnavailable(ServiceError):
 
 
 class _Stopped(Exception):
+    pass
+
+
+class _NeedsSymbols(Exception):
     pass
 
 
@@ -105,6 +110,7 @@ class MemoryRuns:
         self._slot = threading.Semaphore(1)
         self._catalogs = {}
         self._catalog_lock = threading.Lock()
+        self._symbol_resolver = MemorySymbolResolver()
 
     @property
     def available(self):
@@ -231,7 +237,12 @@ class MemoryRuns:
         }
 
     def _check_request(self, case_id, request):
-        source = self.sources(case_id).get_source(request["source_id"])
+        storage = self.sources(case_id)
+        source = storage.get_source(request["source_id"])
+        if memory_archives.looks_like_archive(storage, source["id"]):
+            raise ValueError(
+                "Select and extract a memory image from this archive before running an analysis."
+            )
         available = [item for item in self.catalog(source["os"]) if item.get("available", True)]
         if request["operation"] == "extract":
             names = {item["id"] for item in available if item.get("extraction")}
@@ -251,22 +262,29 @@ class MemoryRuns:
             raise ValueError("Choose a timeout between 1 and 3600 seconds.")
         return source
 
+    def _existing_request(self, path, request):
+        if not path.exists():
+            return None
+        old = self._read(path)
+        if old["request"] != request:
+            raise MemoryConflict("That request ID already belongs to a different memory run.")
+        return self._public(old)
+
     def start(self, case_id, request_id, request):
-        self._need_worker()
         run_id = (
             hashlib.sha256(request_id.encode()).hexdigest()[:32] if request_id else uuid.uuid4().hex
         )
         with self.library.case_activity(case_id):
-            source = self._check_request(case_id, request)
-            path = self._run_directory(case_id, run_id, create=True) / "run.json"
+            path = self._record_path(case_id, run_id)
             with self.library._lock:
-                if path.exists():
-                    old = self._read(path)
-                    if old["request"] != request:
-                        raise MemoryConflict(
-                            "That request ID already belongs to a different memory run."
-                        )
-                    return self._public(old)
+                if existing := self._existing_request(path, request):
+                    return existing
+            self._need_worker()
+            source = self._check_request(case_id, request)
+            with self.library._lock:
+                if existing := self._existing_request(path, request):
+                    return existing
+                self._run_directory(case_id, run_id, create=True)
                 record = {
                     "version": 1,
                     "id": run_id,
@@ -324,19 +342,28 @@ class MemoryRuns:
             record = self._read(path)
             job = self.library._jobs.get(_job_id(case_id, run_id))
             status = record["status"]
-            if action == "resume" and status in {"paused", "interrupted"}:
+            if action == "resume" and status in {"paused", "interrupted", "needs_symbols"}:
                 self._need_worker()
                 if status == "interrupted" and not (
                     record.get("pending") or record.get("retry_pending")
                 ):
                     record["attempt"] += 1
+                elif status == "needs_symbols":
+                    record["attempt"] += 1
+                    record["symbols"] = self.sources(case_id).list_symbols()
+                    record.pop("symbol_resolution", None)
                 record.update(status="queued", error=None)
                 _save_record(path, record)
                 self._launch(case_id, path, record)
             elif action == "pause" and status in {"queued", "running", "publishing"}:
                 record["status"] = "pausing"
                 _save_record(path, record)
-            elif action == "cancel" and status in {*ACTIVE, "paused", "interrupted"}:
+            elif action == "cancel" and status in {
+                *ACTIVE,
+                "paused",
+                "interrupted",
+                "needs_symbols",
+            }:
                 if job and job.get("committing"):
                     raise MemoryConflict("The current memory result is being published.")
                 if status in ACTIVE and job and not job.get("finished"):
@@ -374,6 +401,8 @@ class MemoryRuns:
                 self._slot.release()
         except _Stopped:
             self._terminal(path, "interrupted" if self.library._closing else "cancelled")
+        except _NeedsSymbols as exc:
+            self._terminal(path, "needs_symbols", str(exc))
         except Exception as exc:
             self._terminal(path, "failed", (str(exc) or type(exc).__name__)[:500])
         finally:
@@ -391,7 +420,11 @@ class MemoryRuns:
     def _terminal(self, path, status, error=None):
         with self.library._lock:
             record = self._read(path, recover=False)
-            if record["status"] == "cancelling" and status in {"complete", "failed"}:
+            if record["status"] == "cancelling" and status in {
+                "complete",
+                "failed",
+                "needs_symbols",
+            }:
                 status, error = "cancelled", None
             record.update(status=status, error=error)
             _save_record(path, record)
@@ -482,6 +515,29 @@ class MemoryRuns:
                     manifest = self._prepare_unit(
                         work, output, record, source_path, storage, plugins, cancel
                     )
+                    if self._needs_symbols(manifest):
+                        if (record.get("symbol_resolution") or {}).get("status") in {
+                            "resolved",
+                            "manual",
+                        }:
+                            raise _NeedsSymbols(
+                                "The worker still needs exact kernel symbols. Import them and resume."
+                            )
+                        record = self._resolve_symbols(
+                            path, work, record, storage, source_path, cancel, job
+                        )
+                        previous = work
+                        work = Path(tempfile.mkdtemp(prefix="worker-", dir=unit))
+                        output = work / "output"
+                        manifest_path = output / "manifest.json"
+                        shutil.rmtree(previous, ignore_errors=True)
+                        manifest = self._prepare_unit(
+                            work, output, record, source_path, storage, plugins, cancel
+                        )
+                        if self._needs_symbols(manifest):
+                            raise _NeedsSymbols(
+                                "The downloaded symbols did not satisfy the worker. Import exact kernel symbols and resume."
+                            )
                 if record["operation"] in {"plugins", "extract"} and [
                     item.get("plugin_id") for item in manifest.get("results", [])
                 ] != [plugin["id"] for plugin in plugins]:
@@ -536,7 +592,7 @@ class MemoryRuns:
                 ],
                 "files": [],
             }
-        except _Stopped:
+        except (_Stopped, _NeedsSymbols):
             if not pending:
                 shutil.rmtree(work, ignore_errors=True)
             raise
@@ -546,16 +602,119 @@ class MemoryRuns:
             item["id"] = f"{attempt}-{record['progress']['completed']}-{index}"
         return report, work
 
+    @staticmethod
+    def _needs_symbols(manifest):
+        return any(
+            isinstance(entry, dict) and entry.get("requires_symbols") is True
+            for entry in manifest.get("results", ())
+        )
+
+    def _resolve_symbols(self, path, work, record, storage, source_path, cancel, job):
+        family = record["source"]["os"]
+
+        def check_cancel():
+            if cancel.is_set():
+                raise _Stopped
+
+        def resolve_with(scratch):
+            probe, _ = self._aux_worker(
+                scratch,
+                "probe",
+                {
+                    "version": 1,
+                    "source_path": str(source_path),
+                    "os": family,
+                    "options": {"timeout": 180},
+                },
+                cancel,
+            )
+            if probe.get("status") != "identified" or probe.get("os") != family:
+                raise SymbolLookupError(
+                    "The worker could not identify one exact kernel. Verify the capture and its "
+                    "selected operating system or import known matching symbols."
+                )
+
+            def convert_pdb(pdb, hint):
+                result, output = self._aux_worker(
+                    scratch,
+                    "convert-pdb",
+                    {
+                        "version": 1,
+                        "source_path": str(pdb),
+                        "hint": hint,
+                        "options": {"timeout": 180},
+                    },
+                    cancel,
+                )
+                name = result.get("file")
+                if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9._-]+\.json", name):
+                    raise SymbolLookupError("The Windows PDB converter did not return an ISF.")
+                target = output / name
+                with target.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != result.get("sha256"):
+                        raise SymbolLookupError("The converted Windows ISF has changed.")
+                return target
+
+            return self._symbol_resolver.resolve(
+                probe.get("hints"), storage, scratch, convert_pdb=convert_pdb, check=check_cancel
+            )
+
+        try:
+            if offline.enabled():
+                raise SymbolLookupError(
+                    "This Host is offline. Import the exact kernel symbols and resume."
+                )
+            with self.library._lock:
+                job["message"] = "Resolving the exact kernel symbols…"
+                current = self._read(path, recover=False)
+                current["symbol_resolution"] = {"status": "resolving"}
+                _save_record(path, current)
+            with tempfile.TemporaryDirectory(prefix="symbol-resolution-", dir=work) as directory:
+                symbol = resolve_with(Path(directory))
+        except (OSError, ValueError, TimeoutError, ServiceError) as exc:
+            with self.library._lock:
+                current = self._read(path, recover=False)
+                current["symbol_resolution"] = {"status": "manual", "message": str(exc)[:500]}
+                _save_record(path, current)
+            raise _NeedsSymbols(
+                str(exc)[:500] or "Import exact kernel symbols and resume."
+            ) from exc
+        with self.library._lock:
+            current = self._read(path, recover=False)
+            current["symbols"] = storage.list_symbols()
+            current["symbol_resolution"] = {
+                "status": "resolved",
+                "id": symbol["id"],
+                "name": symbol["name"],
+                "sha256": symbol["sha256"],
+            }
+            _save_record(path, current)
+            return current
+
+    def _aux_worker(self, scratch, verb, request, cancel):
+        work = scratch / verb
+        output = work / "output"
+        output.mkdir(parents=True)
+        (work / "cache").mkdir()
+        return self._worker(work, output, request, cancel, verb=verb), output
+
     def _prepare_unit(self, work, output, record, source_path, storage, plugins, cancel):
         output.mkdir()
         (work / "cache").mkdir()
         symbol_root = work / "symbols"
         family = record["source"]["os"]
         (symbol_root / family).mkdir(parents=True)
+        resolution = record.get("symbol_resolution") or {}
+        preferred_id = resolution.get("id") if resolution.get("status") == "resolved" else None
+        preferred = {}
         for symbol in record.get("symbols", []):
-            if symbol["os"] == family:
-                candidate = storage.symbol_path(symbol["id"])
-                shutil.copyfile(candidate, symbol_root / family / candidate.name)
+            if symbol["os"] != family:
+                continue
+            candidate = storage.symbol_path(symbol["id"])
+            target = symbol_root / family / candidate.name
+            shutil.copyfile(candidate, target)
+            if symbol["id"] == preferred_id:
+                preferred["preferred_symbol"] = str(target)
         request = record["request"]
         return self._worker(
             work,
@@ -568,18 +727,18 @@ class MemoryRuns:
                 "symbol_paths": [str(symbol_root)],
                 "operation": request["operation"],
                 "options": request["options"],
-            },
+            } | preferred,
             cancel,
         )
 
-    def _worker(self, work, output, request, cancel):
+    def _worker(self, work, output, request, cancel, *, verb="run"):
         request_path = work / "request.json"
         write_json(request_path, request, max_bytes=MAX_RECORD)
         log_path = work / "worker.log"
         deadline = time.monotonic() + request["options"].get("timeout", 180)
         with log_path.open("wb") as log:
             process = subprocess.Popen(
-                [*self.command, "run", "--request", str(request_path), "--output", str(output)],
+                [*self.command, verb, "--request", str(request_path), "--output", str(output)],
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,

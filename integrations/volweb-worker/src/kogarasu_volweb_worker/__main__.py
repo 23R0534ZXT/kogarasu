@@ -21,6 +21,7 @@ class Request:
     symbols: tuple
     operation: str
     options: dict
+    preferred_symbol: Path | None = None
 
 
 def verified_path(value, description, file_kind):
@@ -34,7 +35,7 @@ def verified_path(value, description, file_kind):
     return path
 
 
-def load_request(path):
+def load_document(path):
     if path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("Worker request exceeds the 8 MiB limit")
     with path.open(encoding="utf-8") as stream:
@@ -45,6 +46,11 @@ def load_request(path):
         or request["version"] != 1
     ):
         raise ValueError("Unsupported worker request version")
+    return request
+
+
+def load_request(path):
+    request = load_document(path)
     operating_system = request.get("os")
     if operating_system not in ("windows", "linux"):
         raise ValueError("os must be windows or linux")
@@ -76,6 +82,12 @@ def load_request(path):
     raw_symbols = request.get("symbol_paths", [])
     if not isinstance(raw_symbols, list) or len(raw_symbols) > 64:
         raise ValueError("symbol_paths must be a list of at most 64 directories")
+    symbols = tuple(verified_path(path, "symbol path", "is_dir") for path in raw_symbols)
+    preferred = request.get("preferred_symbol")
+    if preferred is not None:
+        preferred = verified_path(preferred, "preferred_symbol", "is_file")
+        if not any(preferred.is_relative_to(path) for path in symbols):
+            raise ValueError("preferred_symbol must be inside one of the symbol_paths")
     options = request.get("options", {})
     if not isinstance(options, dict):
         raise ValueError("options must be an object")
@@ -83,9 +95,10 @@ def load_request(path):
         verified_path(request.get("source_path"), "source_path", "is_file"),
         operating_system,
         plugins,
-        tuple(verified_path(path, "symbol path", "is_dir") for path in raw_symbols),
+        symbols,
         operation,
         options,
+        preferred,
     )
 
 
@@ -341,6 +354,12 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
     for name, value in parameters.items():
         context.config[f"plugins.{plugin.__name__}.{name}"] = value
     callback = progress_emitter(identifier)
+    if request.preferred_symbol is not None:
+        from .symbols import prefer_symbol_in_automagics
+
+        selected_automagics = prefer_symbol_in_automagics(
+            context, selected_automagics, reference, request, callback
+        )
 
     selected_timeline = []
     if timeline_sources is not None:
@@ -362,10 +381,13 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
     )
     if timeline_sources is not None:
         constructed.usable_plugins = list(dict.fromkeys(selected_timeline))
+        if request.preferred_symbol is not None:
+            constructed.automagics = selected_automagics
     return constructed.run()
 
 
 def run_item(request, identifier, parameters, output, cache, index, limits, files):
+    from volatility3.framework.configuration.requirements import SymbolTableRequirement
     from volatility3.framework.exceptions import UnsatisfiedException
 
     from .render import write_grid
@@ -427,10 +449,23 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
     except TimeoutError as exc:
         result.update(status="timeout", error=str(exc))
     except UnsatisfiedException as exc:
-        requirements = ", ".join(sorted(exc.unsatisfied))
+        missing = sorted(exc.unsatisfied)
+        requires_symbols = any(
+            isinstance(requirement, SymbolTableRequirement)
+            or key.rsplit(".", 1)[-1] in {"symbol_table_name", "symbol_table"}
+            for key, requirement in exc.unsatisfied.items()
+        )
+        requirements = ", ".join(missing)
+        guidance = (
+            "Use the symbol probe to identify the exact Linux banner or Windows PDB."
+            if requires_symbols
+            else "Verify that the capture contains readable memory for the chosen OS."
+        )
         result.update(
             status="error",
-            error=f"Volatility requirements unavailable ({requirements}). Verify capture and exact symbols.",
+            error=f"Volatility requirements unavailable ({requirements}). {guidance}",
+            requirements=missing,
+            requires_symbols=requires_symbols,
         )
     except Exception as exc:
         result.update(status="error", error=f"{type(exc).__name__}: {exc}"[:1000])
@@ -501,6 +536,18 @@ def run_plugins(request, output, cache, limits):
     write_manifest(output / "manifest.json", {"version": 1, "results": results, "files": files})
 
 
+def prepare_output(source, output):
+    output = output.absolute()
+    if output != output.resolve():
+        raise ValueError("Worker output must not contain symbolic links or parent references")
+    output.mkdir(parents=True, exist_ok=True)
+    if any(output.iterdir()):
+        raise ValueError("Worker output directory must be empty")
+    if source.is_relative_to(output):
+        raise ValueError("Source must not be in the worker output directory")
+    return output
+
+
 def run(request, output):
     limits = (
         integer_option(request.options, "timeout", 0, maximum=3600),
@@ -513,14 +560,7 @@ def run(request, output):
             maximum=8 * 1024**3,
         ),
     )
-    output = output.absolute()
-    if output != output.resolve():
-        raise ValueError("Worker output must not contain symbolic links or parent references")
-    output.mkdir(parents=True, exist_ok=True)
-    if any(output.iterdir()):
-        raise ValueError("Worker output directory must be empty")
-    if request.source.is_relative_to(output):
-        raise ValueError("Source must not be in the worker output directory")
+    output = prepare_output(request.source, output)
 
     with tempfile.TemporaryDirectory(prefix=".worker-", dir=output) as location:
         cache = Path(location)
@@ -532,14 +572,57 @@ def run(request, output):
         run_plugins(request, output, cache, limits)
 
 
+def run_symbol_operation(command, request, output):
+    from .symbols import convert_pdb, pdb_hint, probe_symbols
+
+    source = verified_path(request.get("source_path"), "source_path", "is_file")
+    options = request.get("options", {})
+    if not isinstance(options, dict):
+        raise ValueError("options must be an object")
+    timeout = integer_option(options, "timeout", 90, minimum=1, maximum=300)
+    if command == "probe":
+        os_name = request.get("os")
+        if os_name not in ("windows", "linux"):
+            raise ValueError("os must be windows or linux")
+        max_scan_bytes = integer_option(
+            options, "max_scan_bytes", 8 * 1024**3, minimum=1, maximum=64 * 1024**3
+        )
+    else:
+        hint = pdb_hint(request.get("hint"))
+
+    output = prepare_output(source, output)
+
+    def timed_out(_signum, _frame):
+        raise TimeoutError("Symbol operation exceeded its time limit")
+
+    with tempfile.TemporaryDirectory(prefix=".worker-", dir=output) as location:
+        configure_runtime(Path(location))
+        from .render import write_manifest
+        from .sandbox import restrict
+
+        restrict(source, output, ())
+        previous_handler = signal.signal(signal.SIGALRM, timed_out)
+        signal.alarm(timeout)
+        try:
+            if command == "probe":
+                result = probe_symbols(source, os_name, max_scan_bytes)
+            else:
+                result = convert_pdb(source, hint, output)
+            write_manifest(output / "manifest.json", result)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous_handler)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     catalog_parser = commands.add_parser("catalog")
     catalog_parser.add_argument("--os", choices=("linux", "windows"), required=True)
-    run_parser = commands.add_parser("run")
-    run_parser.add_argument("--request", type=Path, required=True)
-    run_parser.add_argument("--output", type=Path, required=True)
+    for command in ("run", "probe", "convert-pdb"):
+        operation = commands.add_parser(command)
+        operation.add_argument("--request", type=Path, required=True)
+        operation.add_argument("--output", type=Path, required=True)
     commands.add_parser("validate-yara")
     args = parser.parse_args()
     try:
@@ -562,8 +645,10 @@ def main():
                 compiled_rules(data.decode("utf-8"), compiler=yara)
             finally:
                 signal.alarm(0)
-        else:
+        elif args.command == "run":
             run(load_request(args.request), args.output)
+        else:
+            run_symbol_operation(args.command, load_document(args.request), args.output)
     except (ImportError, OSError, RuntimeError, ValueError) as exc:
         print(str(exc)[:1000], file=sys.stderr)
         if args.command == "validate-yara" and not isinstance(exc, ValueError):

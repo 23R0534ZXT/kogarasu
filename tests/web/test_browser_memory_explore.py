@@ -1,0 +1,174 @@
+"""The memory process graph follows its recorded edges and opens native evidence rows."""
+
+import httpx
+from _browser import browser_page
+from conftest import make_case
+from playwright.sync_api import expect
+
+
+def memory_case(server, name):
+    identifier = make_case(
+        server, name, "PID,PPID,Image\n1600,0,explorer.exe\n3448,1600,inventory.exe\n4890,0,unrelated.exe\n"
+    )
+    case = f"{server[0]}/api/cases/{identifier}"
+    analysis = httpx.get(case).raise_for_status().json()["analyses"][0]
+    result = {"plugin_id": "windows.pstree", "status": "complete", "attempt": 1,
+              "analysis_index": analysis["index"], "recorded_path": analysis["recorded_path"], "row_count": 3}
+    run = {"id": "run", "source_id": "dump", "status": "complete", "operation": "plugins",
+           "results": [result], "files": [], "error": "", "progress": {}}
+    state = {"available": True, "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows",
+                                            "size": 8, "sha256": "a" * 64}], "runs": [run], "symbols": []}
+    graph = {
+        "nodes": [
+            {"id": "parent", "pid": 1600, "ppid": 0, "name": "explorer.exe", "offset": "0xff10",
+             "rows": [{"run_id": "run", "plugin": "windows.pstree", "row": 0}]},
+            {"id": "child", "pid": 3448, "ppid": 1600, "name": "inventory.exe", "offset": "0xff30",
+             "rows": [{"run_id": "run", "plugin": "windows.pstree", "row": 1}]},
+            {"id": "outside", "pid": 4890, "ppid": 0, "name": "unrelated.exe", "offset": "0xaa30",
+             "parent_status": "ambiguous"},
+        ],
+        "edges": [{"source": "parent", "target": "child", "type": "parent"}],
+    }
+    return f"{case}/memory", state, graph
+
+
+def open_explore(page):
+    page.get_by_role("tab", name="Memory", exact=True).click()
+    page.get_by_role("button", name="Explore", exact=True).click()
+    return page.get_by_role("region", name="Process graph canvas")
+
+
+def test_explore_follows_recorded_neighbors_and_opens_the_exact_native_row(server):
+    name = "Memory graph evidence"
+    endpoint, memory, graph = memory_case(server, name)
+    with browser_page(server[0], name, width=1280) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
+        page.evaluate("window.nativeMemoryEvidenceGrid = document.querySelector('#analysis-view')")
+        canvas = open_explore(page)
+        child = canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True)
+        child.click(timeout=1500)
+        details = page.get_by_role("complementary", name="Selected process")
+        expect(details).to_contain_text("0xff30")
+        expect(details.get_by_role("button", name="explorer.exe · PID 1600", exact=True)).to_be_visible()
+        child.press("ArrowLeft")
+        expect(canvas.get_by_role("button", name="explorer.exe · PID 1600", exact=True)).to_be_focused()
+        expect(details.get_by_role("button", name="inventory.exe · PID 3448", exact=True)).to_be_visible()
+        details.get_by_role("button", name="inventory.exe · PID 3448", exact=True).click()
+        details.get_by_role("button", name="Open source row 2", exact=True).click()
+        expect(page.get_by_role("tab", name="Analyses", exact=True)).to_have_attribute("aria-selected", "true")
+        expect(page.locator('#body tr[data-row="2"]')).to_be_focused()
+        expect(page.locator('#body tr[data-row="2"]')).to_contain_text("inventory.exe")
+        assert page.evaluate("document.querySelector('#analysis-view') === window.nativeMemoryEvidenceGrid")
+
+
+def test_explore_filters_and_resets_the_canvas_without_crossing_run_scope(server):
+    name = "Memory graph filters"
+    endpoint, memory, graph = memory_case(server, name)
+    first = memory["runs"][0]
+    memory["runs"].append({**first, "id": "second", "operation": "timeline"})
+    entered = []
+
+    with browser_page(server[0], name, width=1280) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
+        page.route(f"{endpoint}/runs/second/explore", lambda route: entered.append(route))
+        canvas = open_explore(page)
+        anchor = canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True)
+        expect(anchor).to_be_visible(timeout=1500)
+        before = anchor.bounding_box()["width"]
+        page.get_by_role("button", name="Zoom in", exact=True).click()
+        assert anchor.bounding_box()["width"] > before
+        page.get_by_role("searchbox", name="Filter processes", exact=True).fill("3448")
+        expect(canvas.get_by_role("button", name="unrelated.exe · PID 4890", exact=True)).to_have_count(0)
+        page.get_by_role("button", name="Reset view", exact=True).click()
+        expect(page.get_by_role("searchbox", name="Filter processes", exact=True)).to_have_value("")
+        expect(canvas.get_by_role("button", name="unrelated.exe · PID 4890", exact=True)).to_be_visible()
+        assert anchor.bounding_box()["width"] == before
+
+        page.get_by_role("combobox", name="Run", exact=True).select_option("second")
+        with page.expect_request(f"{endpoint}/runs/second/explore"):
+            page.get_by_role("button", name="Explore", exact=True).click()
+        page.get_by_role("combobox", name="Run", exact=True).select_option("run")
+        entered[0].fulfill(json={"nodes": [{"id": "stale", "name": "wrong-run", "pid": 1}], "edges": []})
+        page.get_by_role("button", name="Explore", exact=True).click()
+        expect(anchor).to_be_visible()
+        expect(canvas.get_by_text("wrong-run", exact=True)).to_have_count(0)
+
+        page.set_viewport_size({"width": 470, "height": 844})
+        expect(canvas).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_explore_pans_and_navigates_to_linked_artifacts_without_inventing_a_pid_match(server):
+    name = "Memory graph related artifacts"
+    endpoint, memory, graph = memory_case(server, name)
+    published = memory["runs"][0]["results"][0]
+    case = endpoint.split("/")[-2]
+    graph["entities"] = [
+        {"id": "connection", "name": "192.0.2.44:443", "kind": "socket", "pid": 3448,
+         "fields": {"State": "ESTABLISHED"}, "process_status": "linked",
+         "rows": [{"case_id": case, "source_id": "dump", "run_id": "run", "plugin": "windows.pstree",
+                   "attempt": 1, "row_id": 2, "recorded_path": published["recorded_path"]}]},
+        {"id": "pid-only", "name": "192.0.2.55:443", "kind": "socket", "pid": 3448,
+         "fields": {"State": "CLOSED"}, "process_status": "unverified"},
+    ]
+    graph["relationships"] = [{"source": "child", "target": "connection", "type": "owns", "basis": "pid-and-time"}]
+    with browser_page(server[0], name, width=1280) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
+        canvas = open_explore(page)
+        child = canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True)
+        entity = canvas.get_by_role("button", name="192.0.2.44:443", exact=True)
+        child.click()
+        child.press("ArrowRight")
+        expect(entity).to_be_focused(timeout=1500)
+        properties = page.get_by_role("complementary", name="Selected artifact")
+        expect(properties).to_contain_text("Matching PID and time")
+        expect(properties.get_by_role("button", name="Open source row 2", exact=True)).to_be_visible()
+        entity.press("ArrowLeft")
+        expect(child).to_be_focused()
+        page.get_by_role("button", name="Show related", exact=True).click()
+        page.get_by_role("combobox", name="Relationship depth", exact=True).select_option("1")
+        expect(entity).to_be_visible()
+        expect(canvas.get_by_role("button", name="192.0.2.55:443", exact=True)).to_have_count(0)
+        page.get_by_role("button", name="Reset view", exact=True).click()
+        canvas.get_by_role("button", name="192.0.2.55:443", exact=True).click()
+        expect(properties).to_contain_text("PID only")
+        expect(properties.get_by_role("button", name="inventory.exe · PID 3448", exact=True)).to_have_count(0)
+        for _ in range(4):
+            page.get_by_role("button", name="Zoom in", exact=True).click()
+        canvas.evaluate("element => element.scrollTo(0, 0)")
+        bounds = canvas.bounding_box()
+        x, y = bounds["x"] + 300, bounds["y"] + bounds["height"] - 34
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 100, y, steps=4)
+        page.mouse.up()
+        assert canvas.evaluate("element => element.scrollLeft") >= 90
+
+
+def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
+    name = "Memory symbol resolution"
+    endpoint, memory, _ = memory_case(server, name)
+    run = memory["runs"][0]
+    run.update(status="needs_symbols", error="Verify the correct kernel version.",
+               symbol_resolution={"status": "manual", "message": "Import the exact symbol table."})
+
+    def resume(route):
+        assert route.request.method == "POST"
+        run.update(status="running", error=None, symbol_resolution={"status": "resolved", "message": "Symbols loaded."})
+        route.fulfill(json=run)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/resume", resume)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        expect(page.get_by_text("Import the exact symbol table.", exact=False)).to_be_visible(timeout=1500)
+        page.get_by_role("button", name="Add matching symbols…", exact=True).click()
+        symbols = page.get_by_role("dialog", name="Memory symbols")
+        expect(symbols).to_be_visible()
+        symbols.get_by_role("button", name="Close", exact=True).click()
+        page.get_by_role("button", name="Resume", exact=True).click()
+        expect(page.get_by_text("Symbols loaded.", exact=False)).to_be_visible()
+        expect(page.get_by_role("combobox", name="Run", exact=True)).to_have_value("run")

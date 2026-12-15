@@ -7,10 +7,12 @@ import os
 import re
 import subprocess
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
+from itertools import islice
 from pathlib import Path
 from threading import RLock
 from uuid import UUID, uuid4
@@ -21,6 +23,61 @@ from fireblade.web.memory_sources import _directory, _open_file
 MAX_RULE_BYTES = 256 * 1024
 MAX_LIBRARY_BYTES = 16 * 1024**2
 MAX_PROCESS_ROWS = 10000
+MAX_EXPLORE_RESPONSE_BYTES = 2 * 1024**2
+MAX_EXPLORE_RESULTS = 64
+MAX_EXPLORE_PROCESS_ROWS = 2000
+MAX_EXPLORE_ARTIFACT_ROWS = 300
+_EXPLORE_PLUGINS = {
+    "process": {"pstree", "pslist", "psscan", "psxview", "pidhashtable"},
+    "socket": {"netscan", "netstat", "sockstat"},
+    "module": {
+        "dlllist",
+        "ldrmodules",
+        "librarylist",
+        "modules",
+        "modscan",
+        "modxview",
+        "lsmod",
+        "hiddenmodules",
+        "unloadedmodules",
+    },
+    "file": {"elfs", "files", "filescan", "handles", "lsof", "maps", "recoverfs", "vadinfo"},
+    "context": {
+        "bash",
+        "capabilities",
+        "cmdline",
+        "cmdscan",
+        "consoles",
+        "debugregisters",
+        "envars",
+        "getservicesids",
+        "getsids",
+        "hollowprocesses",
+        "iat",
+        "info",
+        "joblinks",
+        "kthreads",
+        "malfind",
+        "mutantscan",
+        "perfevents",
+        "privileges",
+        "privs",
+        "processghosting",
+        "psaux",
+        "pscallstack",
+        "ptrace",
+        "sessions",
+        "suspendedthreads",
+        "suspiciousthreads",
+        "svclist",
+        "svcscan",
+        "svcdiff",
+        "threads",
+        "thrdscan",
+        "timeliner",
+    },
+}
+_EXPLORE_LINKS = {"socket": "owns", "module": "loads", "file": "references", "context": "context"}
 _RULES_LOCK = RLock()
 _YARA_TOKENS = re.compile(
     r'/\*.*?\*/|//[^\r\n]*|"(?:\\.|[^"\\])*"|/(?:\\.|[^/\\\r\n])+/|(?P<include>\binclude)\s*(?=")',
@@ -343,7 +400,11 @@ def _time(value):
 
 
 def _process_candidate(parent, child):
-    if parent["id"] == child["id"] or parent["layer"] != child["layer"]:
+    if (
+        parent["id"] == child["id"]
+        or parent["layer"] != child["layer"]
+        or parent["address_space"] != child["address_space"]
+    ):
         return False
     if child["ppid"] is not None and child["ppid"] != parent["pid"]:
         return False
@@ -355,7 +416,16 @@ def _process_candidate(parent, child):
     return (start is None or start <= created) and (end is None or end >= created)
 
 
-def process_graph(path, source_id, *, layer=None, run_id=None, plugin=None):
+def process_graph(
+    path,
+    source_id,
+    *,
+    layer=None,
+    run_id=None,
+    plugin=None,
+    _row_limit=MAX_PROCESS_ROWS,
+    _truncated=None,
+):
     """Read a verified process result and resolve parent relationships in its capture."""
     nodes = {}
     paths = {}
@@ -368,7 +438,10 @@ def process_graph(path, source_id, *, layer=None, run_id=None, plugin=None):
         if not (columns.keys() & {"pid", "processid", "tgid"}):
             raise ValueError("The memory result does not contain a process identifier column")
         for row_number, original in enumerate(csv_rows):
-            if row_number >= MAX_PROCESS_ROWS:
+            if row_number >= _row_limit:
+                if _truncated is not None:
+                    _truncated.append(True)
+                    break
                 raise ValueError("The process graph exceeds its row limit")
             row = {key: (original[column] or "").strip() for key, column in columns.items()}
             address = _integer(
@@ -382,13 +455,19 @@ def process_graph(path, source_id, *, layer=None, run_id=None, plugin=None):
             memory_layer = (
                 _row_value(row, "layer", "layername", "memorylayer") or layer or address_kind
             )
+            if address_kind == "unknown" and memory_layer.casefold() in {"virtual", "physical"}:
+                address_kind = memory_layer.casefold()
             offset = None if address is None else hex(address)
             pid = _integer(_row_value(row, "pid", "processid", "tgid"))
+            tid = _integer(_row_value(row, "tid", "threadid"))
+            if pid is not None and tid is not None and tid != pid:
+                # Linux PsList/PsTree can include every thread under the same process PID.
+                continue
             if pid is None and offset is None:
                 continue
             row_path = original.get("__path") or ""
             if offset is not None:
-                identity = [source_id, memory_layer, offset]
+                identity = [source_id, memory_layer, address_kind, offset]
             else:
                 identity = [source_id, memory_layer, run_id, plugin or path.name, row_number]
             identifier = _digest(json.dumps(identity, separators=(",", ":")))
@@ -402,6 +481,7 @@ def process_graph(path, source_id, *, layer=None, run_id=None, plugin=None):
                 "id": identifier,
                 "source_id": source_id,
                 "layer": memory_layer,
+                "address_space": address_kind,
                 "offset": offset,
                 "pid": pid,
                 "ppid": _integer(_row_value(row, "ppid", "parentpid", "parentprocessid")),
@@ -425,11 +505,16 @@ def process_graph(path, source_id, *, layer=None, run_id=None, plugin=None):
         if path_parent is not None and _process_candidate(path_parent, child):
             candidates = [path_parent]
         elif ppid is not None:
-            candidates = [
-                parent
-                for parent in processes[(child["layer"], ppid)]
-                if _process_candidate(parent, child)
-            ]
+            candidates = list(
+                islice(
+                    (
+                        parent
+                        for parent in processes[(child["layer"], ppid)]
+                        if _process_candidate(parent, child)
+                    ),
+                    2,
+                )
+            )
         else:
             candidates = []
         if len(candidates) == 1:
@@ -440,6 +525,360 @@ def process_graph(path, source_id, *, layer=None, run_id=None, plugin=None):
         elif parents[identifier] or ppid not in (0, None):
             child["parent_status"] = "missing"
     return {"nodes": list(nodes.values()), "edges": edges}
+
+
+@dataclass(frozen=True)
+class ExploreResult:
+    """One published CSV with a verified path and its exact grid provenance."""
+
+    plugin_id: str
+    path: Path | str | Callable[[], Path]
+    attempt: int | None = field(default=None, kw_only=True)
+    recorded_path: str | None = field(default=None, kw_only=True)
+    analysis_index: int | None = field(default=None, kw_only=True)
+
+
+def explore_category(plugin_id):
+    """Identify the Explore-compatible result types in the public catalogs."""
+    plugin = _column_key(plugin_id.rsplit(".", 1)[-1])
+    return next((kind for kind, known in _EXPLORE_PLUGINS.items() if plugin in known), None)
+
+
+def _explore_reference(result, case_id, source_id, run_id, row, path):
+    return {
+        "case_id": case_id,
+        "source_id": source_id,
+        "run_id": run_id,
+        "plugin": result.plugin_id,
+        "attempt": result.attempt,
+        "recorded_path": result.recorded_path,
+        "analysis_index": result.analysis_index,
+        "row": row,
+        "row_id": row + 1,
+        "path": path,
+    }
+
+
+def _compatible_lifetime(node, observed):
+    start = _time(node["created_at"])
+    end = _time(node["exited_at"])
+    if start is not None and observed < start or end is not None and observed > end:
+        return False
+    return True if start is not None else None
+
+
+def _match_process(row, kind, plugin, processes, addresses):
+    pid = _integer(_row_value(row, "pid", "processid", "tgid", "ownerpid"))
+    scope = _row_value(row, "processlayer", "layername", "layer")
+    address_space = ""
+    if _row_value(row, "processoffsetv", "eprocess", "taskstruct"):
+        address_space = "virtual"
+    elif row.get("processoffsetp"):
+        address_space = "physical"
+    address = _integer(
+        _row_value(
+            row, "processoffsetv", "processoffsetp", "processoffset", "eprocess", "taskstruct"
+        )
+    )
+    label = _row_value(row, "processname", "process", "comm", "imagefilename", "owner")
+    if not label and plugin == "librarylist":
+        label = row.get("name", "")
+    if label.casefold() in {"-", "?", "n/a", "none", "unknown", "not available"}:
+        label = ""
+    observed = _time(_row_value(row, "eventtime", "observedat", "connectiontime", "socketcreated"))
+    if observed is None and kind == "socket":
+        observed = _time(_row_value(row, "created", "createtime"))
+    elif observed is None and plugin == "dlllist":
+        observed = _time(row.get("loadtime"))
+
+    if address is not None:
+        candidates = addresses.get(hex(address), ())
+    elif pid is not None:
+        candidates = processes.get(pid, ())
+    else:
+        return pid, "none", None, None
+
+    matches = []
+    for node in candidates:
+        if (
+            pid is not None
+            and pid != node["pid"]
+            or scope
+            and scope.casefold() != node["layer"].casefold()
+            or address_space
+            and address_space != node["address_space"]
+        ):
+            continue
+        if label and node["name"] and label.casefold() != node["name"].casefold():
+            continue
+        lifetime = _compatible_lifetime(node, observed) if observed is not None else None
+        if lifetime is False:
+            continue
+        name_match = bool(label and node["name"])
+        matches.append((node, name_match, lifetime is True))
+        if len(matches) > 1:
+            return pid, "ambiguous", None, None
+
+    if not matches:
+        return pid, "unmatched", None, None
+    node, name_match, time_match = matches[0]
+    if address is not None and (scope or address_space):
+        basis = "process-offset"
+    elif pid is not None and name_match and time_match:
+        basis = "pid-name-and-time"
+    elif pid is not None and name_match:
+        basis = "pid-and-name"
+    elif pid is not None and time_match:
+        basis = "pid-and-time"
+    else:
+        return pid, "unverified", None, None
+    return pid, "linked", node["id"], basis
+
+
+def _explore_label(kind, row, raw):
+    if kind == "socket":
+        local = _row_value(row, "localaddr", "sourceaddr")
+        remote = _row_value(row, "foreignaddr", "destinationaddr", "remoteaddr")
+        if local or remote:
+            return " → ".join(address for address in (local, remote) if address)
+    return (
+        _row_value(
+            row, "path", "filename", "name", "process", "processname", "comm", "variable", "key"
+        )
+        or raw
+    )
+
+
+def _explore_size(value):
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
+
+
+def _explore_processes(published, graph, source_id, case_id, run_id, budget, incomplete):
+    nodes = {}
+    parent_ids = defaultdict(set)
+    for category, result in published:
+        if category != "process":
+            break
+        path = result.path() if callable(result.path) else result.path
+        try:
+            partial = process_graph(
+                path,
+                source_id,
+                run_id=run_id,
+                plugin=result.plugin_id,
+                _row_limit=MAX_EXPLORE_PROCESS_ROWS,
+                _truncated=incomplete,
+            )
+        except csv.Error as error:
+            raise ValueError("The process result cannot be read as CSV.") from error
+        local_ids = {}
+        for node in partial["nodes"]:
+            identifier = node["id"]
+            identity = [case_id, identifier]
+            if node["offset"] is None:
+                identity.extend((result.attempt, result.recorded_path))
+            key = _digest(json.dumps(identity))
+            current = nodes.get(key)
+            if current is not None and (
+                current["pid"] != node["pid"]
+                or current["created_at"]
+                and node["created_at"]
+                and _time(current["created_at"]) != _time(node["created_at"])
+            ):
+                key = _digest(json.dumps([*identity, node["pid"], node["created_at"]]))
+                current = nodes.get(key)
+            local_ids[identifier] = key
+            refs = [
+                _explore_reference(result, case_id, source_id, run_id, item["row"], item["path"])
+                for item in node["rows"][:6]
+            ]
+            if len(node["rows"]) > len(refs):
+                incomplete.append(True)
+            if current is not None:
+                for reference in refs:
+                    size = _explore_size(reference)
+                    if len(current["rows"]) >= 8 or size > budget:
+                        incomplete.append(True)
+                        break
+                    current["rows"].append(reference)
+                    budget -= size
+                for name in ("created_at", "exited_at"):
+                    if not current[name] and node[name] and _explore_size(node[name]) <= budget:
+                        current[name] = node[name]
+                        budget -= _explore_size(node[name])
+                continue
+            node["id"] = key
+            node["name"] = node["name"][:256]
+            node["rows"] = refs
+            size = _explore_size(node) + 10
+            if size > budget:
+                incomplete.append(True)
+                break
+            nodes[key] = node
+            budget -= size
+        for edge in partial["edges"]:
+            parent = local_ids.get(edge["source"])
+            child = local_ids.get(edge["target"])
+            if parent in nodes and child in nodes:
+                parent_ids[child].add(parent)
+
+    processes = defaultdict(list)
+    addresses = defaultdict(list)
+    for node in nodes.values():
+        if node["pid"] is not None:
+            processes[node["pid"]].append(node)
+        if node["offset"] is not None:
+            addresses[node["offset"]].append(node)
+    graph["nodes"] = list(nodes.values())
+    graph["categories"]["process"] = len(nodes)
+    for key, node in nodes.items():
+        candidates = parent_ids.get(key, set())
+        if not candidates and node["ppid"] not in (0, None):
+            candidates = set(
+                islice(
+                    (
+                        parent["id"]
+                        for parent in processes[node["ppid"]]
+                        if _process_candidate(parent, node)
+                    ),
+                    2,
+                )
+            )
+        if len(candidates) > 1:
+            node["parent_status"] = "ambiguous"
+        elif candidates:
+            edge = {"source": next(iter(candidates)), "target": key, "type": "parent"}
+            size = _explore_size(edge)
+            if size <= budget:
+                graph["edges"].append(edge)
+                node["parent_status"] = "linked"
+                budget -= size
+            else:
+                node["parent_status"] = "omitted"
+                incomplete.append(True)
+        elif node["parent_status"] == "linked":
+            node["parent_status"] = "missing"
+
+    return processes, addresses, budget
+
+
+def _explore_entities(
+    published, graph, source_id, case_id, run_id, processes, addresses, budget, incomplete
+):
+    for kind, result in published:
+        if kind == "process":
+            continue
+        if budget < 250:
+            incomplete.append(True)
+            break
+        path = result.path() if callable(result.path) else result.path
+        plugin = _column_key(result.plugin_id.rsplit(".", 1)[-1])
+        try:
+            with Path(path).open(newline="", encoding="utf-8-sig") as file:
+                for index, original in enumerate(csv.DictReader(file)):
+                    if index >= MAX_EXPLORE_ARTIFACT_ROWS:
+                        incomplete.append(True)
+                        break
+                    fields = {
+                        column: value.strip()
+                        for column, value in original.items()
+                        if column and value and not column.startswith("__")
+                    }
+                    row = {_column_key(column): value for column, value in fields.items()}
+                    if not row:
+                        continue
+                    entity_kind = (
+                        "context"
+                        if plugin == "handles" and row.get("type", "").casefold() != "file"
+                        else kind
+                    )
+                    pid, status, process, basis = _match_process(
+                        row, entity_kind, plugin, processes, addresses
+                    )
+                    identifier = _digest(
+                        json.dumps(
+                            [
+                                case_id,
+                                source_id,
+                                run_id,
+                                result.plugin_id,
+                                result.attempt,
+                                result.recorded_path,
+                                index,
+                            ]
+                        )
+                    )
+                    reference = _explore_reference(
+                        result, case_id, source_id, run_id, index, original.get("__path") or ""
+                    )
+                    entity = {
+                        "id": identifier,
+                        "kind": entity_kind,
+                        "name": _explore_label(entity_kind, row, result.plugin_id)[:256],
+                        "pid": pid,
+                        "process_status": status,
+                        "fields": {
+                            column[:128]: value[:256] for column, value in list(fields.items())[:20]
+                        },
+                        "rows": [reference],
+                    }
+                    edge = (
+                        {
+                            "source": process,
+                            "target": identifier,
+                            "type": _EXPLORE_LINKS[entity_kind],
+                            "basis": basis,
+                        }
+                        if process
+                        else None
+                    )
+                    size = _explore_size(entity) + (_explore_size(edge) if edge else 0)
+                    if size > budget:
+                        incomplete.append(True)
+                        break
+                    graph["entities"].append(entity)
+                    graph["categories"][entity_kind] += 1
+                    if edge:
+                        graph["relationships"].append(edge)
+                    budget -= size
+        except csv.Error as error:
+            raise ValueError("The memory result cannot be read as CSV.") from error
+
+
+def explore_graph(results, source_id, *, case_id, run_id):
+    """Stream published result rows into a bounded process graph and contextual pivots."""
+    # Match the Host's CSV importer. Explore previews only bounded excerpts of large cells.
+    csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024**2))
+    graph = {
+        "nodes": [],
+        "edges": [],
+        "entities": [],
+        "relationships": [],
+        "categories": dict.fromkeys(_EXPLORE_PLUGINS, 0),
+        "truncated": False,
+    }
+    budget = MAX_EXPLORE_RESPONSE_BYTES - _explore_size(graph) - 48
+    incomplete = []
+    published = []
+    for result in results:
+        category = explore_category(result.plugin_id)
+        if category is not None:
+            if len(published) >= MAX_EXPLORE_RESULTS:
+                incomplete.append(True)
+                break
+            published.append((category, result))
+    process_order = {"pstree": 0, "pslist": 1, "psscan": 2, "psxview": 3, "pidhashtable": 4}
+    published.sort(
+        key=lambda pair: process_order.get(_column_key(pair[1].plugin_id.rsplit(".", 1)[-1]), 5)
+    )
+    processes, addresses, budget = _explore_processes(
+        published, graph, source_id, case_id, run_id, budget, incomplete
+    )
+    _explore_entities(
+        published, graph, source_id, case_id, run_id, processes, addresses, budget, incomplete
+    )
+    graph["truncated"] = bool(incomplete)
+    return graph
 
 
 def _stix_literal(value):

@@ -15,4 +15,8 @@ See LICENSE.
 The Volatility 3 dependency is the forensicxlab fork, commit
 b114a82bea153648c9f9614fdfce78c2a5ee09cc, at:
 https://github.com/forensicxlab/volatility3/tree/b114a82bea153648c9f9614fdfce78c2a5ee09cc
+The offline symbol worker uses the pinned Volatility scanners and local PdbReader.
+The Linux banner probe follows VolWeb's extraction of Volatility banner metadata
+on main (5438b1f0a9b5ad7db1f1db9950f435964e39acf4, engine.py:324–335),
+retaining exact matching bytes independently of the displayed banner.
 The Kogarasu Host is provided under its own license.

@@ -1,0 +1,72 @@
+#memory-explore-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 0 6px 6px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  background: var(--window);
+}
+#memory-explore-view [hidden] { display: none; }
+#memory-explore-view > .filterbar { border-bottom: 1px solid var(--border-soft); }
+#memory-explore-view .search { min-width: 120px; }
+#memory-explore-zoom { font-variant-numeric: tabular-nums; min-width: 4em; text-align: center; }
+#memory-explore-neighborhood[aria-pressed="true"] { background: var(--sel); color: var(--sel-text); }
+.memory-explore-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-right: 8px; }
+#memory-explore-status { flex: 1 1 190px; }
+.memory-explore-key { color: var(--muted); white-space: nowrap; }
+.memory-explore-key::before { content: ""; display: inline-block; width: 15px; margin-right: 4px; vertical-align: middle; border-top: 2px solid var(--accent-dark); }
+#memory-explore-artifact-key::before { border-top-style: dashed; }
+.memory-explore-workspace {
+  flex: 1; min-height: 0; min-width: 0; display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(215px, 30%, 355px);
+  border-top: 1px solid var(--border);
+}
+.memory-explore-canvas {
+  min-height: 0; min-width: 0; overflow: auto; overscroll-behavior: contain;
+  background: radial-gradient(var(--border-soft) 1px, transparent 1px) var(--base) 0 0 / 18px 18px;
+  cursor: grab; touch-action: pan-x pan-y;
+}
+.memory-explore-canvas.is-panning { cursor: grabbing; }
+#memory-explore-world { position: relative; overflow: hidden; }
+#memory-explore-stage { position: absolute; transform-origin: top left; }
+#memory-explore-edges, #memory-explore-nodes { position: absolute; inset: 0; }
+#memory-explore-edges { height: 100%; width: 100%; color: var(--accent-dark); pointer-events: none; }
+#memory-edge-arrow path { fill: currentColor; }
+#memory-explore-edges g path { fill: none; stroke: currentColor; stroke-width: 1.4; marker-end: url(#memory-edge-arrow); }
+#memory-explore-edges g path[data-related="true"] { stroke-width: 2.4; }
+#memory-explore-edges g path[data-relation="entity"] { stroke-dasharray: 4 2; }
+.memory-explore-node {
+  position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  padding: 3px 6px; border: 1px solid var(--border); border-radius: 0;
+  color: var(--text); background: var(--window); font: inherit; text-align: left; cursor: pointer;
+}
+.memory-explore-node span, .memory-explore-node strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.memory-explore-node span { font-size: 11px; color: var(--muted); }
+.memory-explore-node:hover { border-color: var(--accent-dark); background: var(--row-hover); }
+.memory-explore-node[aria-pressed="true"] { background: var(--sel); border-color: var(--accent-dark); color: var(--sel-text); }
+.memory-explore-sidebar {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  overflow: auto; border-left: 1px solid var(--border);
+}
+#memory-explore-detail { padding: 7px; background: var(--window); }
+#memory-explore-detail h3 { margin: 0 0 5px; font-size: 13px; overflow-wrap: anywhere; }
+#memory-explore-detail h4 { margin: 7px 0 3px; font-size: 11px; }
+#memory-explore-detail dl { display: grid; grid-template-columns: minmax(68px, auto) minmax(0, 1fr); gap: 2px 6px; margin: 4px 0; }
+#memory-explore-detail dt { color: var(--muted); }
+#memory-explore-detail dd { margin: 0; overflow-wrap: anywhere; }
+.memory-explore-links { display: flex; flex-wrap: wrap; gap: 3px; }
+.memory-explore-links .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.memory-explore-list { flex: 1 0 120px; margin: 0 5px 5px; }
+.memory-explore-list table { min-width: 305px; }
+.memory-explore-list :is(td, th):nth-child(2) { width: 44px; }
+.memory-explore-list :is(td, th):nth-child(3) { width: 126px; }
+.memory-explore-list :is(td, th):nth-child(4) { width: 64px; }
+.memory-explore-list .btn { width: 100%; height: auto; justify-content: flex-start; padding: 0 2px; }
+@media (max-width: 700px) {
+  .memory-explore-workspace { display: flex; flex-direction: column; flex: 1 0 auto; }
+  .memory-explore-canvas { height: min(45vh, 360px); min-height: 160px; }
+  .memory-explore-sidebar { max-height: 320px; border-left: 0; border-top: 1px solid var(--border); }
+}

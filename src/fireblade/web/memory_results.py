@@ -295,7 +295,10 @@ def _publish(library, identifier, run_id, attempt, source, output_dir, raw_manif
         raise ValueError("Invalid memory run identifier.")
     if type(attempt) is not int or attempt < 1:
         raise ValueError("Invalid memory attempt number.")
-    source = {key: source[key] for key in ("id", "name", "sha256", "size", "os")}
+    original = source
+    source = {key: original[key] for key in ("id", "name", "sha256", "size", "os")}
+    if "archive" in original:
+        source["archive"] = original["archive"]
     _digest(source["sha256"])
     identity = {"run_id": run_id, "attempt": attempt, "source": source}
     results, files = _manifest(raw_manifest, attempt)
