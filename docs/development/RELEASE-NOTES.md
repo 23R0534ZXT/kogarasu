@@ -17,6 +17,25 @@ four parsing workers, importing and combining 1,200 CSVs took 21.4 seconds
 instead of 30.4. The 672,000-row collection took 17.6 seconds instead of
 21.1. The checks matched rows, column values and source fingerprints.
 
+## Container revision 0.16.7-r10
+
+**Actions & tracking → Investigation log → Spreadsheet** opens an editable grid
+over the existing observations. Edit cells directly, paste multiline ranges, fill
+down, undo and redo changes, sort and filter columns. Add custom columns and save
+their names, order, widths, visibility and frozen state in the case. Custom values
+are included in the follow-up XLSX; the sheet also exports its visible CSV columns.
+Source references stay read-only and open the original record. Conflicting or
+invalid multi-cell edits are refused together; text and formula-like input remain
+literal. The existing detailed **Log** view remains available.
+
+Right-click a file in the artifact tree and choose **Delete imported file…**.
+The confirmation names the case-owned copy, including copies on registered import
+disks. Host checks its recorded hash before deletion. Its exclusive views close;
+shared grids, parsed results and the recorded fingerprint remain. External original
+files and copies changed since import are protected.
+
+[Qualification scope](../validation/reports/0.16.7-r10.md)
+
 ## Container revision 0.16.7-r9
 
 This maintenance revision keeps version **0.16.7** and the existing case format.
