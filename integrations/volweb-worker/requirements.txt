@@ -1,0 +1,6 @@
+# The Volatility fork is installed from its independently verified source archive.
+capstone==5.0.7
+pefile==2024.8.26
+pillow==10.4.0
+pycryptodome==3.23.0
+yara-python==4.5.4

@@ -336,7 +336,7 @@ class Library:
                 or any(
                     job.get("identifier") == identifier
                     and not job.get("finished")
-                    and (not imports_only or job.get("kind") in ("import", "disk"))
+                    and (not imports_only or job.get("kind") in ("import", "disk", "memory"))
                     for job in self._jobs.values()
                 )
                 or (not imports_only and identifier in self._downloads.values())
@@ -3205,7 +3205,7 @@ class Library:
             active_import = bool(self._activities.get(identifier)) or any(
                 job.get("identifier") == identifier
                 and not job.get("finished")
-                and job.get("kind") in ("import", "disk")
+                and job.get("kind") in ("import", "disk", "memory")
                 for job in self._jobs.values()
             )
         reports, receipts = self._recorded_import_reports(folder)

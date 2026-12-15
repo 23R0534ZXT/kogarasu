@@ -1,0 +1,18 @@
+The JSON files under src/kogarasu_volweb_worker/catalogs are VolWeb catalog data
+distributed under the GNU GPL version 3. See licenses/VolWeb-GPL-3.0.txt.
+VolWeb upstream: https://github.com/k1nd0ne/VolWeb
+stable.json and misc.json: v3.16.0, 83cc22cc6952d0f9972d650f22836b3a0371fdfc
+main.json: 5438b1f0a9b5ad7db1f1db9950f435964e39acf4
+
+The GPLv3 Python module src/kogarasu_volweb_worker/volweb_timeline.py
+adapts the VolWeb contributors' build_timeline from the v3.16.0 source:
+https://github.com/k1nd0ne/VolWeb/blob/83cc22cc6952d0f9972d650f22836b3a0371fdfc/backend/volatility_engine/utils.py#L151-L170
+The adaptation preserves chronological grouping by Created Date, corrects the
+first and last bucket counts, and skips absent dates without changing the events.
+
+The other worker source is provided under the Volatility Software License 1.0.
+See LICENSE.
+The Volatility 3 dependency is the forensicxlab fork, commit
+b114a82bea153648c9f9614fdfce78c2a5ee09cc, at:
+https://github.com/forensicxlab/volatility3/tree/b114a82bea153648c9f9614fdfce78c2a5ee09cc
+The Kogarasu Host is provided under its own license.

@@ -29,3 +29,5 @@ uvicorn[standard]>=0.32,<1
 python-multipart>=0.0.9,<1
 pyzipper==0.4.0
 Pillow==13.0.0
+# Host-managed memory evidence connectors. The memory worker never gets these clients.
+boto3==1.45.1

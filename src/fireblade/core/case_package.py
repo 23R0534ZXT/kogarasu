@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from fireblade.core.analysis_storage import connect_analysis
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, job_cancelled
-from fireblade.core.investigations import IMPORT_DESTINATIONS_RECORD
+from fireblade.core.investigations import IMPORT_DESTINATIONS_RECORD, now
 from fireblade.core.models import AnalysisSnapshot, View
 from fireblade.core.paths import ensure_export_destination, protected_destination
 from fireblade.core.sessions import MAX_SESSION_BYTES, compact_view, encoded_session_json
@@ -426,6 +426,142 @@ def _rebind_assistant_scopes(destination, mapping, original_infos):
     write_json(path, rebound, max_bytes=MAX_MANIFEST)
 
 
+def _memory_parts(relative):
+    parts = relative.parts
+    while parts and parts[0] == "case-extra":
+        parts = parts[1:]
+    return parts
+
+
+def _memory_evidence(relative):
+    parts = _memory_parts(relative)
+    if parts[:2] == ("evidence", "memory"):
+        suffix = parts[2:]
+    elif len(parts) >= 4 and parts[:2] == ("evidence", ".destinations") and parts[3] == "memory":
+        suffix = parts[4:]
+    else:
+        return False
+    return bool(suffix and (suffix[0] == "runs" or re.fullmatch(r"[0-9a-f]{64}\.data", suffix[0])))
+
+
+def _memory_run_work(relative):
+    parts = _memory_parts(relative)
+    return len(parts) >= 4 and parts[:2] == ("memory", "runs") and parts[3].startswith("attempt-")
+
+
+def _restore_memory_directories(destination):
+    extra = destination / "case-extra"
+    memory = extra / "memory"
+    if not memory.is_dir():
+        return False
+    memory.rename(destination / "memory")
+    evidence = extra / "evidence" / "memory"
+    if evidence.is_dir():
+        target = destination / "evidence" / "memory"
+        target.parent.mkdir(exist_ok=True)
+        evidence.rename(target)
+        for path in target.glob("*.data"):
+            if re.fullmatch(r"[0-9a-f]{64}", path.stem):
+                path.chmod(0o400 if os.name != "nt" else stat.S_IWRITE | stat.S_IREAD)
+    return True
+
+
+def _memory_collection_paths(original_collections, portable_collections):
+    paths = {}
+    for original, received in zip(original_collections, portable_collections, strict=True):
+        old = PurePosixPath(original["path"].replace("\\", "/")).parts[-2:]
+        if len(old) == 2 and old[0] == "collections":
+            paths[old] = PurePosixPath(safe_member(received["path"]))
+    return paths
+
+
+def _rebind_memory_storage(record, keys, paths, member_hashes):
+    for key in keys:
+        for entry in record.get(key, []):
+            stored = entry.get("storage")
+            if stored is None:
+                continue
+            parts = PurePosixPath(safe_member(stored)).parts
+            collection = paths.get(parts[:2])
+            if collection is None or len(parts) < 3:
+                raise ValueError("A memory output must be stored in a transported collection.")
+            member = collection.joinpath(*parts[2:]).as_posix()
+            digest = entry.get("sha256")
+            if digest is None or member_hashes.get(member) != digest:
+                raise ValueError("A memory output does not match the transported collection.")
+            entry["storage"] = member
+
+
+def _recover_memory_publication(run, collection):
+    pending = run.pop("pending", None)
+    if pending is None:
+        return
+    progress = run["progress"]
+    unit = progress["completed"]
+    run.update(
+        status="interrupted",
+        error="The package omitted the worker staging. Resume the memory analysis.",
+        retry_pending=True,
+    )
+    # Scratch is intentionally excluded. An already committed collection is
+    # the durable counterpart of the pending result, and survives the import.
+    if (
+        not isinstance(pending, dict)
+        or pending.get("unit") != unit
+        or collection is None
+        or collection["memory"].get("source") != run.get("source")
+        or not 0 <= unit < progress["total"]
+    ):
+        return
+    request = run["request"]
+    results = collection["memory_results"]
+    if request["operation"] in {"plugins", "extract"}:
+        if unit >= len(request["plugins"]):
+            return
+        expected = request["plugins"][unit]["id"]
+        results = [result for result in results if result.get("plugin_id") == expected]
+    if len(results) != 1 or results[0].get("attempt") != run["attempt"]:
+        return
+    result = results[0]
+    status = result.get("status")
+    if status not in {"complete", "empty", "error", "timeout"}:
+        return
+    plugin = result["plugin_id"]
+    if any(item.get("plugin_id") == plugin for item in run["results"]):
+        return
+    recovered = [item for item in collection["memory_files"] if item.get("plugin_id") == plugin]
+    run["results"].append(result)
+    run["files"].extend(
+        {**item, "id": f"{run['attempt']}-{unit}-{position}"}
+        for position, item in enumerate(recovered)
+    )
+    progress["completed"] = unit + 1
+    run["events"].append(
+        {"sequence": len(run["events"]) + 1, "plugin_id": plugin, "time": now(), "status": status}
+    )
+    run.pop("retry_pending")
+    if progress["completed"] < progress["total"]:
+        run["error"] = "Published memory results were recovered. Resume the remaining analysis."
+    elif all(item["status"] in {"error", "timeout"} for item in run["results"]):
+        run.update(status="failed", error=run["results"][0].get("error") or "No plug-in completed.")
+    else:
+        run.update(status="complete", error=None)
+
+
+def _restore_memory_runs(destination, relocation, storage_paths, member_hashes, publications):
+    from fireblade.core.layout import write_json
+
+    for receipt in (destination / "memory" / "runs").glob("*/run.json"):
+        if receipt.stat().st_size > MAX_MANIFEST:
+            raise ValueError("The memory run receipt exceeds its size limit.")
+        run = relocate(json.loads(receipt.read_bytes()), relocation)
+        _rebind_memory_storage(run, ("results", "files"), storage_paths, member_hashes)
+        if "pending" in run:
+            publication = publications.get((run["id"], run["attempt"]))
+            _recover_memory_publication(run, publication)
+        write_json(receipt, run)
+
+
 def export_package(
     library,
     data,
@@ -790,6 +926,23 @@ def export_package(
                 add(archive, state, "timeline-state.json")
             if include_case_files or include_extra_files:
                 folder = library.folder(data["id"])
+                if include_sources and (folder / "memory").exists():
+                    # Host memory receipts live outside evidence, and raw images remain optional.
+                    from fireblade.web.memory_sources import MemorySources
+
+                    store = MemorySources(folder, destinations=dict(external_folders))
+                    for source in store.list_sources():
+                        try:
+                            path = store.source_path(source["id"], verify=False)
+                        except FileNotFoundError:
+                            missing.append(f"Memory evidence: {source['name']} ({source['id']})")
+                            continue
+                        add(
+                            archive,
+                            path,
+                            f"case-extra/evidence/memory/{source['id']}.data",
+                            source["sha256"],
+                        )
                 from fireblade.core.case_workspace import FILENAME, path_of
 
                 workspace = path_of(folder)
@@ -815,8 +968,12 @@ def export_package(
                 for extra in folder.rglob("*"):
                     check_cancelled()
                     relative = extra.relative_to(folder)
-                    if relative.parts[0] == ".upload-staging":
-                        continue  # Incomplete transport work, not acquired evidence.
+                    if (
+                        relative.parts[0] == ".upload-staging"
+                        or _memory_run_work(relative)
+                        or _memory_evidence(relative)
+                    ):
+                        continue  # Package memory evidence only via its verified source receipt.
                     upload = _upload_evidence(relative)
                     if relative.parts[0] == ".export-templates" or (
                         upload and not include_unregistered_evidence
@@ -863,6 +1020,8 @@ def export_package(
                             )
                         for item in evidence.rglob("*"):
                             check_cancelled()
+                            if _memory_evidence(item.relative_to(storage)):
+                                continue
                             if item.is_symlink():
                                 raise ValueError(
                                     "Link in the case evidence directory: " + str(item)
@@ -1054,6 +1213,12 @@ def import_package(library, source, *, max_bytes=None):
                 mapping[old] = str(destination / member)
             for child in staging.iterdir():
                 shutil.move(str(child), destination / child.name)
+            memory_paths = None
+            memory_publications = {}
+            if _restore_memory_directories(destination):
+                memory_paths = _memory_collection_paths(
+                    original["collections"], manifest["collections"]
+                )
             # Rebind each copied database, including inactive collection outputs.
             original_infos = {}
             for path in destination.rglob("*.timeline"):
@@ -1090,6 +1255,23 @@ def import_package(library, source, *, max_bytes=None):
                     original_report = json.loads(path.read_text(encoding="utf-8"))
                     rebound = relocate(original_report, mapping)
                     if path.name == "collection.json":
+                        if memory_paths is not None and rebound.get("kind") == "memory":
+                            _rebind_memory_storage(
+                                rebound,
+                                ("memory_results", "memory_files"),
+                                memory_paths,
+                                member_hashes,
+                            )
+                            identity = rebound.get("memory")
+                            if path in collection_receipts and isinstance(identity, dict):
+                                run_id, attempt = identity.get("run_id"), identity.get("attempt")
+                                if isinstance(run_id, str) and type(attempt) is int:
+                                    key = (run_id, attempt)
+                                    if key in memory_publications:
+                                        raise ValueError(
+                                            "Duplicate memory publication in the package."
+                                        )
+                                    memory_publications[key] = rebound
                         # Unpublished worksheet grids travel in their collection under
                         # their original .duckdb name, before becoming open case tabs.
                         if (
@@ -1124,6 +1306,10 @@ def import_package(library, source, *, max_bytes=None):
                             original_report, mapping, member_hashes, manifest["relocation"]
                         )
                     write_json(path, rebound)
+            if memory_paths is not None:
+                _restore_memory_runs(
+                    destination, mapping, memory_paths, member_hashes, memory_publications
+                )
             coverage_state = destination / "coverage-state.json"
             if coverage_state.exists():
                 from fireblade.core.coverage import load_state, save_state

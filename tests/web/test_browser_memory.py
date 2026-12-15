@@ -1,0 +1,330 @@
+"""Memory outputs use the case's existing investigation grid."""
+
+from hashlib import sha256
+
+import httpx
+from _browser import browser_page
+from conftest import make_case
+from playwright.sync_api import expect
+
+
+def test_memory_result_uses_the_native_analysis_grid(server):
+    name = "Memory grid triage"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    base = f"{server[0]}/api/cases/{identifier}"
+    httpx.post(
+        f"{base}/upload",
+        files={"file": ("processes.csv", "PID,Image\n4,System\n3448,inventory.exe\n", "text/csv")},
+    ).raise_for_status()
+    analyses = httpx.get(base).raise_for_status().json()["analyses"]
+    output = next(item for item in analyses if item["label"] == "processes.csv")
+
+    with browser_page(server[0], name) as page:
+        page.evaluate("window.originalAnalysisPanel = document.querySelector('#analysis-view')")
+        page.route(
+            f"{base}/memory",
+            lambda route: route.fulfill(
+                json={
+                    "available": True,
+                    "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows", "size": 4096,
+                                 "sha256": "a" * 64}],
+                    "runs": [{"id": "run", "source_id": "dump", "status": "complete",
+                              "operation": "plugins", "plugins": [{"id": "windows.pslist", "parameters": {}}],
+                              "results": [{"plugin_id": "windows.pslist", "title": "Process list",
+                                           "status": "complete", "analysis_index": output["index"],
+                                           "recorded_path": output["recorded_path"], "row_count": 2}],
+                              "files": [], "progress": {}, "error": ""}],
+                    "symbols": [],
+                }
+            ),
+        )
+        page.get_by_role("tab", name="Memory", exact=True).click(timeout=1500)
+        page.get_by_role("button", name="Open Process list", exact=True).click()
+        expect(page.get_by_role("tab", name="Memory", exact=True)).to_have_attribute("aria-selected", "true")
+        expect(page.locator("#body")).to_contain_text("inventory.exe")
+        assert page.evaluate("document.querySelector('#analysis-view') === window.originalAnalysisPanel")
+        page.get_by_role("button", name="Grid", exact=True).click()
+        expect(page.locator("#grid-menu").get_by_role("button", name="Group by…", exact=True)).to_be_visible()
+        expect(page.locator("#grid-menu").get_by_role("button", name="Grid preferences…", exact=True)).to_be_visible()
+        page.keyboard.press("Escape")
+
+        page.get_by_role("button", name="Filter comparison for Image: Contains").click()
+        page.locator('#filter-operators [data-fop-choose="contains"]').click()
+        page.get_by_role("textbox", name="Filter Image", exact=True).fill("inventory")
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        expect(page.locator("#body")).to_contain_text("inventory.exe")
+        expect(page.get_by_role("button", name="Bookmarks", exact=True)).to_be_visible()
+
+        page.get_by_role("tab", name="Analyses", exact=True).click()
+        page.locator("#tree").get_by_text("events.csv", exact=True).click()
+        expect(page.locator("#body")).to_contain_text("analyst")
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        expect(page.locator("#body")).to_contain_text("inventory.exe")
+        expect(page.locator("#body")).not_to_contain_text("analyst")
+
+
+def test_import_evidence_registers_a_memory_image(server):
+    name = "Memory image import"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+
+    with browser_page(server[0], name) as page:
+        page.get_by_role("button", name="Import evidence", exact=True).click()
+        page.get_by_role("button", name="Analyse a memory image…", exact=True).click(timeout=1500)
+        dialog = page.get_by_role("dialog", name="Add memory image")
+        dialog.get_by_label("Memory image file").set_input_files({
+            "name": "WK-03.raw", "mimeType": "application/octet-stream", "buffer": b"dummyRAM",
+        })
+        dialog.get_by_role("button", name="Add image", exact=True).click()
+        expect(page.get_by_role("tab", name="Memory", exact=True)).to_have_attribute("aria-selected", "true")
+        expect(page.get_by_label("Image", exact=True).locator("option:checked")).to_have_text("WK-03.raw")
+        evidence = httpx.get(endpoint).raise_for_status().json()["sources"]
+        assert [(source["name"], source["sha256"]) for source in evidence] == [("WK-03.raw", sha256(b"dummyRAM").hexdigest())]
+
+
+def test_memory_run_saves_plugin_parameters_and_supports_pause_resume(server):
+    name = "Memory plugin run"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    run = {"id": "run", "source_id": "dump", "status": "running", "operation": "plugins",
+           "plugins": [{"id": "windows.pslist", "parameters": {"pid": 3448}}],
+           "results": [], "files": [], "progress": {}, "error": ""}
+    runs = []
+
+    def create_run(route):
+        fields = route.request.post_data_json
+        assert fields["source_id"] == "dump"
+        assert fields["operation"] == "plugins"
+        assert fields["plugins"] == [{"id": "windows.pslist", "parameters": {"pid": 3448}}]
+        assert fields["request_id"]
+        runs.append(run)
+        route.fulfill(json=run)
+
+    def transition(route):
+        action = route.request.url.rsplit("/", 1)[-1]
+        run["status"] = {"pause": "paused", "resume": "running", "cancel": "cancelled"}[action]
+        route.fulfill(json=run)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True,
+            "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows", "size": 8, "sha256": "a" * 64}],
+            "runs": runs, "symbols": [],
+        }))
+        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={
+            "plugins": [{"id": "windows.pslist", "title": "Process list", "category": "Processes",
+                         "parameters": {"pid": {"type": "integer", "title": "PID"}}}],
+        }))
+        page.route(f"{endpoint}/runs", create_run)
+        page.route(f"{endpoint}/runs/run/*", transition)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Run analysis…", exact=True).click(timeout=1500)
+        dialog = page.get_by_role("dialog", name="Run memory analysis")
+        dialog.get_by_role("checkbox", name="Process list", exact=True).check()
+        dialog.get_by_role("spinbutton", name="PID", exact=True).fill("3448")
+        dialog.get_by_role("button", name="Start analysis", exact=True).click()
+        memory = page.get_by_role("tabpanel", name="Memory", exact=True)
+        memory.get_by_role("button", name="Pause", exact=True).click()
+        memory.get_by_role("button", name="Resume", exact=True).click()
+        memory.get_by_role("button", name="Cancel run", exact=True).click()
+        expect(memory.get_by_label("Run", exact=True).locator("option:checked")).to_contain_text("cancelled")
+
+
+def test_memory_explore_uses_recorded_parent_links(server):
+    name = "Memory process lineage"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True,
+            "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows", "size": 8, "sha256": "a" * 64}],
+            "runs": [{"id": "run", "source_id": "dump", "status": "complete", "operation": "plugins",
+                      "results": [], "files": [], "error": "", "progress": {}}],
+            "symbols": [],
+        }))
+        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json={
+            "nodes": [{"id": "parent", "pid": 1600, "name": "explorer.exe", "offset": "0xff10"},
+                      {"id": "child", "pid": 3448, "name": "inventory.exe", "offset": "0xff30"}],
+            "edges": [{"source": "parent", "target": "child", "type": "parent"}],
+        }))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Explore", exact=True).click(timeout=1500)
+        row = page.get_by_role("row").filter(has_text="inventory.exe")
+        expect(row).to_contain_text("explorer.exe (1600)")
+        expect(row).to_contain_text("0xff30")
+
+
+def test_missing_memory_symbols_guide_the_analyst_to_import(server):
+    name = "Memory symbols"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    symbols = []
+
+    def store_symbols(route):
+        assert route.request.post_data_buffer == b"synthetic symbol bundle"
+        item = {"id": "symbols", "name": "kernel.json", "os": "linux", "size": 23, "sha256": "b" * 64}
+        symbols.append(item)
+        route.fulfill(json=item)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True,
+            "sources": [{"id": "dump", "name": "WK-03.raw", "os": "linux", "size": 8, "sha256": "a" * 64}],
+            "runs": [{"id": "run", "source_id": "dump", "status": "failed", "operation": "plugins",
+                      "results": [], "files": [], "error": "The memory image needs exact symbols.", "progress": {}}],
+            "symbols": symbols,
+        }))
+        page.route(f"{endpoint}/symbols?**", store_symbols)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        expect(page.get_by_text("The memory image needs exact symbols.", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Symbols…", exact=True).click(timeout=1500)
+        dialog = page.get_by_role("dialog", name="Memory symbols")
+        dialog.get_by_label("Symbol file").set_input_files({
+            "name": "kernel.json", "mimeType": "application/octet-stream", "buffer": b"synthetic symbol bundle",
+        })
+        dialog.get_by_role("button", name="Add symbols", exact=True).click()
+        expect(dialog.get_by_text("kernel.json", exact=True)).to_be_visible()
+
+
+def test_large_memory_upload_resumes_at_the_confirmed_offset(server):
+    name = "Memory large upload"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    chunk_size = 16 * 1024**2
+    source = {"id": "dump", "name": "WK-03.raw", "os": "windows", "size": chunk_size + 1, "sha256": "a" * 64}
+    receipt = {"id": "upload", "name": source["name"], "os": "windows", "size": source["size"], "offset": 0}
+    sources = []
+
+    def write_chunk(route):
+        assert route.request.method == "PUT"
+        assert int(route.request.url.rsplit("/", 1)[-1]) == receipt["offset"]
+        if receipt["offset"] == 0:
+            receipt["offset"] = chunk_size
+            route.fulfill(status=503, json={"detail": "The first acknowledgement was lost"})
+        else:
+            receipt["offset"] = source["size"]
+            route.fulfill(json=receipt)
+
+    def complete(route):
+        assert receipt["offset"] == source["size"]
+        sources.append(source)
+        route.fulfill(json=source)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True, "sources": sources, "runs": [], "symbols": [],
+        }))
+        page.route(f"{endpoint}/uploads", lambda route: route.fulfill(json=receipt))
+        page.route(f"{endpoint}/uploads/upload", lambda route: route.fulfill(json=receipt))
+        page.route(f"{endpoint}/uploads/upload/chunks/*", write_chunk)
+        page.route(f"{endpoint}/uploads/upload/complete", complete)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Add image…", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Add memory image")
+        dialog.get_by_label("Memory image file").evaluate("""(input, size) => {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([new Uint8Array(size)], 'WK-03.raw'));
+            input.files = transfer.files;
+        }""", source["size"])
+        dialog.get_by_role("button", name="Add image", exact=True).click()
+        expect(page.get_by_label("Image", exact=True)).to_have_value("dump")
+
+
+def test_memory_yara_run_references_selected_rule_revisions(server):
+    name = "Memory YARA scope"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    runs = []
+
+    def scan(route):
+        fields = route.request.post_data_json
+        assert fields["operation"] == "yara"
+        assert fields["plugins"] == []
+        assert fields["options"] == {"scope": "process", "rule_ids": ["training-rule"]}
+        run = {"id": "scan", "source_id": "dump", "status": "queued", "operation": "yara",
+               "results": [], "files": [], "progress": {}, "error": ""}
+        runs.append(run)
+        route.fulfill(json=run)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True,
+            "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows", "size": 8, "sha256": "a" * 64}],
+            "runs": runs, "symbols": [],
+        }))
+        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": []}))
+        page.route(f"{endpoint}/yara-rules", lambda route: route.fulfill(json={
+            "rules": [{"id": "training-rule", "name": "Training marker", "enabled": True}], "sets": [],
+        }))
+        page.route(f"{endpoint}/runs", scan)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Run analysis…", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Run memory analysis")
+        dialog.get_by_label("Operation", exact=True).select_option("yara")
+        dialog.get_by_label("YARA scope", exact=True).select_option("process", timeout=1500)
+        dialog.get_by_label("Saved rules", exact=True).select_option("training-rule")
+        dialog.get_by_role("button", name="Start analysis", exact=True).click()
+        expect(page.get_by_label("Run", exact=True).locator("option:checked")).to_have_text("yara · queued")
+
+
+def test_memory_image_can_be_attached_from_a_configured_connector(server):
+    name = "Memory remote evidence"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    source = {"id": "remote", "name": "kernel.raw", "os": "windows", "size": 8, "sha256": "a" * 64}
+    sources = []
+
+    def attach(route):
+        fields = route.request.post_data_json
+        assert fields == {"connector_id": "lab", "key": "images/kernel.raw", "os": "windows", "destination": ""}
+        sources.append(source)
+        route.fulfill(json=source)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True, "sources": sources, "runs": [], "symbols": [],
+        }))
+        page.route(f"{endpoint}/remote-connectors", lambda route: route.fulfill(json={"connectors": [{"id": "lab"}]}))
+        page.route(f"{endpoint}/sources/remote", attach)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Add image…", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Add memory image")
+        dialog.get_by_label("Remote connector", exact=True).select_option("lab", timeout=1500)
+        dialog.get_by_label("Object key", exact=True).fill("images/kernel.raw")
+        dialog.get_by_role("button", name="Add image", exact=True).click()
+        expect(page.get_by_label("Image", exact=True)).to_have_value("remote")
+
+
+def test_memory_yara_library_saves_a_reusable_rule(server):
+    name = "Memory YARA library"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    rules = []
+
+    def library(route):
+        if route.request.method == "GET":
+            route.fulfill(json={"rules": rules, "sets": []})
+        else:
+            fields = route.request.post_data_json
+            assert fields == {"name": "Training rule", "text": 'rule Lab { condition: true }', "enabled": True}
+            rule = {"id": "training", "validation": "compiled", **fields}
+            rules.append(rule)
+            route.fulfill(json=rule)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True, "sources": [], "runs": [], "symbols": [],
+        }))
+        page.route(f"{endpoint}/yara-rules", library)
+        page.route(f"{endpoint}/yara-rules/training/download", lambda route: route.fulfill(
+            content_type="text/plain", body=rules[0]["text"],
+        ))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="YARA library…", exact=True).click(timeout=1500)
+        dialog = page.get_by_role("dialog", name="YARA library")
+        dialog.get_by_label("YARA name", exact=True).fill("Training rule")
+        dialog.get_by_label("Rule source", exact=True).fill("rule Lab { condition: true }")
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(dialog.get_by_label("Saved item", exact=True).locator("option:checked")).to_have_text("Training rule")
+        expect(dialog.get_by_label("Rule source", exact=True)).to_have_value("rule Lab { condition: true }")
+        expect(dialog.get_by_role("status")).to_contain_text("saved")

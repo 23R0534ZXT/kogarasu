@@ -5,6 +5,29 @@
 # when a mutable upstream download no longer provides those exact bytes.
 FROM --platform=linux/amd64 ghcr.io/23r0534zxt/kogarasu@sha256:b58fb1a1febc47cc4be49f9b15a6e7e9f892a2eac33355c18a711d470747fb5e AS qualified_readers
 
+# Memory analysis shares the Host container and has a separate Python environment.
+FROM python:3.12-slim AS memory_worker
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY config/memory-toolchain.json scripts/fetch_memory_worker.py /tmp/memory-build/
+COPY integrations/volweb-worker/requirements.txt /tmp/memory-build/requirements.txt
+RUN python /tmp/memory-build/fetch_memory_worker.py \
+        --manifest /tmp/memory-build/memory-toolchain.json \
+        --requirements /tmp/memory-build/requirements.txt --dest /tmp/memory-upstream \
+    && python -m venv /opt/kogarasu/volweb-worker \
+    && /opt/kogarasu/volweb-worker/bin/pip install --no-cache-dir 'setuptools==80.9.0' \
+    && /opt/kogarasu/volweb-worker/bin/pip install --no-cache-dir --only-binary=:all: \
+        -r /tmp/memory-build/requirements.txt \
+    && /opt/kogarasu/volweb-worker/bin/pip install --no-cache-dir --no-build-isolation --no-deps \
+        /tmp/memory-upstream/volatility \
+    && cp -a /tmp/memory-upstream/sources /opt/kogarasu/volweb-worker/upstream
+COPY integrations/volweb-worker /tmp/memory-worker/
+RUN /opt/kogarasu/volweb-worker/bin/pip install --no-cache-dir --no-build-isolation --no-deps \
+        /tmp/memory-worker \
+    && /opt/kogarasu/volweb-worker/bin/pip check \
+    && tar -C /tmp/memory-worker --exclude=__pycache__ --exclude='*.egg-info' --exclude=build \
+        -czf /opt/kogarasu/volweb-worker/upstream/kogarasu-volweb-worker.tar.gz . \
+    && chmod -R a+rX,go-w /opt/kogarasu/volweb-worker
+
 # Fireblade's own Shellbags reader is managed .NET like the other readers. It is published here,
 # once, and only its dll files travel to the image below: the SDK stays in this stage. The target
 # is win-x64 because that is what the pinned lock file records; the assemblies are portable and
@@ -30,7 +53,7 @@ WORKDIR /app
 # The .NET runtime needs ICU. Writer's Unicode report fallback also needs
 # fonts with real coverage beyond the Latin glyphs in Liberation.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libicu76 libarchive-tools libreoffice-writer fonts-liberation fonts-noto-core fonts-noto-cjk gnupg openssl \
+    && apt-get install -y --no-install-recommends libicu76 libarchive-tools libseccomp2 libreoffice-writer fonts-liberation fonts-noto-core fonts-noto-cjk gnupg openssl \
     && rm -rf /var/lib/apt/lists/*
 
 # The core requirements only: no PySide6, no Windows-only parser.
@@ -61,6 +84,7 @@ RUN --mount=type=cache,target=/var/cache/kogarasu/readers,sharing=locked \
             --manifest config/forensic-toolchain.json --hayabusa --chainsaw; \
     fi
 COPY --from=shellbags /out/Shellbags /opt/fireblade/tools/Shellbags
+COPY --from=memory_worker /opt/kogarasu/volweb-worker /opt/kogarasu/volweb-worker
 
 COPY pyproject.toml README.md ./
 # Only what the service imports. plugin_host (129 MB) and ui (Qt) stay out.

@@ -139,6 +139,35 @@ body{
 .pane{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--window)}
 .analysis-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--border)}
 .analysis-bar[hidden]{display:none}
+#memory-view{flex:1;min-width:0;min-height:0;flex-direction:column}
+#memory-view[data-grid-visible="true"]{flex:0 0 auto}
+#memory-view>.filterbar{border-bottom:1px solid var(--border)}
+#memory-view .select{max-width:min(36vw,30em)}
+#memory-status,#memory-source-meta,#memory-explore-status{margin:5px 8px}
+#memory-status:empty,#memory-source-meta:empty,#memory-explore-status:empty,#memory-results[hidden],#memory-explore-view[hidden],#memory-files[hidden]{display:none}
+#memory-results td:nth-child(3){font-variant-numeric:tabular-nums}
+#memory-files{margin:4px 6px;max-height:24vh;overflow:auto}
+#memory-files>summary{cursor:pointer;padding:3px 4px}
+#memory-files .gridwrap,#memory-symbol-modal .gridwrap{min-height:45px;max-height:24vh}
+#memory-symbol-modal .gridwrap{margin:0}
+#memory-run-tools[hidden],#memory-plugin-filter-row[hidden],#memory-plugin-catalog[hidden],#memory-yara-options[hidden]{display:none}
+#memory-remote-row[hidden],#memory-remote-fields[hidden]{display:none}
+#memory-remote-fields .row+.row{margin-top:5px}
+#memory-progress{height:12px;width:132px;accent-color:var(--accent-dark)}
+#memory-plugin-catalog{border:1px solid var(--border);max-height:min(42vh,360px);overflow:auto;background:var(--base);padding:3px 6px}
+#memory-plugin-catalog:empty{display:none}
+.memory-plugin{padding:3px 5px}
+.memory-plugin:nth-child(even){background:var(--alt)}
+.memory-plugin>label{display:flex;align-items:center;gap:6px;min-width:0}
+.memory-plugin>label span{color:var(--muted);margin-left:auto}
+.memory-plugin-parameters{padding:3px 0 3px 24px}
+.memory-plugin-parameters[hidden],.memory-plugin[hidden]{display:none}
+#memory-yara-options{margin:0;min-width:0;border:1px solid var(--border-soft)}
+#memory-yara-options .row+.row{margin-top:5px}
+#memory-yara-options textarea{width:100%;font-family:monospace}
+#memory-yara-library-modal .row[hidden]{display:none}
+#memory-yara-source{width:100%;font-family:monospace}
+.memory-plugin-parameters .row label{display:flex;align-items:center;gap:8px}
 .analysis-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 6px}
 .analysis-tools .select{max-width:100%;margin:0}
 #grid-tools{gap:4px}

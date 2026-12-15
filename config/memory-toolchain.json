@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "worker_protocol": 1,
+  "platform": "linux/amd64",
+  "symbols": "local-verified-packs",
+  "requirements_sha256": "58335a30819bc1ce03d966de8a313360c116815e8a936e0ec87644987334d49d",
+  "volweb_stable": {
+    "repository": "k1nd0ne/VolWeb",
+    "version": "v3.16.0",
+    "commit": "83cc22cc6952d0f9972d650f22836b3a0371fdfc",
+    "sha256": "2034b378202e14c78175652681031ced25e68190c75be308b326771993f1c565",
+    "license_path": "LICENCE"
+  },
+  "volweb_main": {
+    "repository": "k1nd0ne/VolWeb",
+    "version": "main-5438b1f0",
+    "commit": "5438b1f0a9b5ad7db1f1db9950f435964e39acf4",
+    "sha256": "e4946a2ef9dfe49f217b1810e0dcdaf9eb8c63ebc22aaafa4e39d42b1e6cac83",
+    "license_path": "LICENCE"
+  },
+  "volatility": {
+    "repository": "forensicxlab/volatility3",
+    "version": "2.28.0",
+    "commit": "b114a82bea153648c9f9614fdfce78c2a5ee09cc",
+    "sha256": "1d61cc1d38298bf0fbcd224c137116053ed39c974daedf744503cf70f96f04c6",
+    "license_path": "LICENSE.txt"
+  }
+}

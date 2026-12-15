@@ -179,7 +179,7 @@
     <button type="button" class="tb" id="workspace-back" title="Return to the previous workspace view (Alt+Left)" disabled>← Back</button>
     <button type="button" class="casecombo" id="casecombo" data-act="cases-list" aria-label="Open case list"
       aria-describedby="casecombo-label"><span id="casecombo-label">No case open</span><span class="arrow" aria-hidden="true">›</span></button>
-    <button type="button" class="tb" data-act="import-evidence" title="Import a file, folder or disk">
+    <button type="button" class="tb" data-act="import-evidence" title="Import a file, folder, disk or memory image">
       <svg class="ico" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
         <path d="M1.5 4.5h5l1.2 1.5h6.8v7.5H1.5z" fill="none" stroke="#3a3a3a" stroke-width="1.2"/>
         <path d="M1.5 4.5V3h4l1.2 1.5" fill="none" stroke="#3a3a3a" stroke-width="1.2"/>
@@ -195,6 +195,7 @@
       <button type="button" class="tab" data-tab="cases" id="tab-cases" role="tab" aria-controls="cases-view" aria-selected="false" tabindex="-1">Cases</button>
       <button type="button" class="tab" data-tab="imports" id="tab-imports" role="tab" aria-controls="imports-view" aria-selected="false" tabindex="-1">Imports</button>
       <button type="button" class="tab" data-tab="disks" id="tab-disks" role="tab" aria-controls="disks-view" aria-selected="false" tabindex="-1">Disk explorer</button>
+      <button type="button" class="tab" data-tab="memory" id="tab-memory" role="tab" aria-controls="memory-view" aria-selected="false" tabindex="-1">Memory</button>
     </div>
     <div class="tab-group" role="presentation">
       <button type="button" class="tab active" data-tab="analyses" id="tab-analyses" role="tab" aria-controls="analysis-view" aria-selected="true" tabindex="0">Analyses</button>
@@ -248,6 +249,51 @@
 
   <div class="work">
     <div class="pane">
+      <section id="memory-view" role="tabpanel" aria-labelledby="tab-memory" tabindex="0" style="display:none">
+        <div class="filterbar">
+          <label for="memory-source">Image</label><select class="select" id="memory-source"></select>
+          <label for="memory-run">Run</label><select class="select" id="memory-run"></select>
+          <button type="button" class="btn" id="memory-add">Add image…</button>
+          <button type="button" class="btn" id="memory-run-open">Run analysis…</button>
+          <button type="button" class="btn" id="memory-symbols-open">Symbols…</button>
+          <button type="button" class="btn" id="memory-yara-library-open">YARA library…</button>
+          <button type="button" class="btn" id="memory-refresh">Refresh</button>
+          <button type="button" class="btn" id="memory-back-results" hidden>Results</button>
+          <span class="info" id="memory-active-result"></span>
+        </div>
+        <p class="note" id="memory-source-meta"></p>
+        <p class="note" id="memory-status" role="status">Open a case to analyse a memory image.</p>
+        <div class="filterbar" id="memory-run-tools" hidden>
+          <progress id="memory-progress" aria-label="Memory analysis progress" max="100" hidden></progress>
+          <span class="info" id="memory-run-progress"></span>
+          <button type="button" class="btn" id="memory-pause" hidden>Pause</button>
+          <button type="button" class="btn" id="memory-resume" hidden>Resume</button>
+          <button type="button" class="btn" id="memory-cancel" hidden>Cancel run</button>
+          <button type="button" class="btn" id="memory-explore" aria-expanded="false">Explore</button>
+          <button type="button" class="btn" id="memory-rerun">Run again…</button>
+        </div>
+        <div id="memory-explore-view" class="gridwrap" hidden>
+          <p class="note" id="memory-explore-status" role="status"></p>
+          <div class="gridbody"><table aria-label="Memory processes">
+            <thead><tr><th>Process</th><th>PID</th><th>Recorded parent</th><th>Offset</th><th>Created</th></tr></thead>
+            <tbody id="memory-explore-rows"></tbody>
+          </table></div>
+        </div>
+        <details id="memory-files" hidden>
+          <summary>Extracted files</summary>
+          <div class="gridwrap"><div class="gridbody"><table aria-label="Extracted files">
+            <thead><tr><th>File</th><th>Bytes</th><th>SHA-256</th></tr></thead><tbody id="memory-file-rows"></tbody>
+          </table></div></div>
+        </details>
+        <div class="gridwrap" id="memory-results" hidden>
+          <div class="gridbody">
+            <table aria-label="Memory results">
+              <thead><tr><th>Plugin</th><th>Status</th><th>Rows</th><th>Details</th></tr></thead>
+              <tbody id="memory-result-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
       <div class="analysis-bar" id="analysis-bar">
         <div class="pane-tabs" id="pane-tabs"></div>
         <div class="analysis-tools">
@@ -734,6 +780,7 @@
         </div>
         <div class="filterbar">
           <button class="btn" data-act="import-view-file">View file</button>
+          <button class="btn" data-act="memory-import-recorded">Analyse as memory image…</button>
           <button class="btn" id="imports-members" disabled>Archive members…</button>
           <button class="btn" id="imports-encoding" title="Re-read a collected text file without altering its original bytes">Change text encoding…</button>
           <button class="btn" data-act="import-copy-unread">Copy unprocessed files…</button>
@@ -1422,6 +1469,7 @@
       <button type="button" class="btn" data-act="import-file" data-initial-focus>Import a file…<span class="key">Ctrl+O</span></button>
       <button type="button" class="btn" data-act="import-folder">Parse a folder…<span class="key">Ctrl+Shift+I</span></button>
       <button type="button" class="btn" data-act="disk-open">Analyse a disk or image…</button>
+      <button type="button" class="btn" data-act="memory-import">Analyse a memory image…</button>
     </div>
     <div class="foot"><button class="btn" data-act="settings-close">Cancel</button></div>
   </div>
@@ -1593,6 +1641,96 @@
       <button type="button" class="btn" id="copy-evidence-link" disabled>Copy evidence link</button>
       <button class="btn" data-act="settings-close">Close</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="memory-image-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-image-title" aria-modal="true" style="--dialog-width:620px">
+    <h3 id="memory-image-title">Add memory image</h3>
+    <form id="memory-image-form">
+      <div class="body">
+        <div class="row"><label for="memory-image-file">Memory image file</label><input id="memory-image-file" type="file"></div>
+        <div class="row"><label for="memory-image-path">Path on Host</label><input id="memory-image-path" placeholder="/data/cases/…/evidence/image.raw"></div>
+        <div class="row" id="memory-remote-row" hidden><label for="memory-remote-connector">Remote connector</label><select id="memory-remote-connector"></select></div>
+        <div id="memory-remote-fields" hidden>
+          <div class="row"><label for="memory-remote-key">Object key</label><input id="memory-remote-key" maxlength="1024"></div>
+          <div class="row"><label for="memory-remote-version">Object version</label><input id="memory-remote-version" maxlength="1024" placeholder="Optional"></div>
+        </div>
+        <div class="row"><label for="memory-image-os">Image operating system</label>
+          <select id="memory-image-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
+        <div class="row"><label for="memory-image-destination">Memory storage destination</label><select id="memory-image-destination"><option value="">Case storage</option></select></div>
+        <div class="row"><label for="memory-image-digest">Expected file SHA-256</label><input id="memory-image-digest" size="50" maxlength="64" pattern="[0-9a-fA-F]{64}" placeholder="Optional for a local file · enables verified resume"></div>
+        <p class="note" id="memory-image-note" role="status">Choose a local file or a path Host can read.</p>
+      </div>
+      <div class="foot"><button type="submit" class="btn" id="memory-image-submit">Add image</button><button type="button" class="btn" data-act="settings-close">Close</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="memory-symbol-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-symbol-title" aria-modal="true" style="--dialog-width:650px">
+    <h3 id="memory-symbol-title">Memory symbols</h3>
+    <form id="memory-symbol-form">
+      <div class="body">
+        <p class="note">Choose symbols that match the operating system and kernel of the memory image.</p>
+        <div class="row"><label for="memory-symbol-os">Operating system</label>
+          <select id="memory-symbol-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
+        <div class="row"><label for="memory-symbol-file">Symbol file</label><input id="memory-symbol-file" type="file" accept=".json,.xz,.gz,.bz2,.zip"></div>
+        <p class="note" id="memory-symbol-status" role="status"></p>
+        <div class="gridwrap"><div class="gridbody"><table aria-label="Case memory symbols">
+          <thead><tr><th>File</th><th>Operating system</th><th>SHA-256</th></tr></thead><tbody id="memory-symbol-rows"></tbody>
+        </table></div></div>
+      </div>
+      <div class="foot"><button type="submit" class="btn" id="memory-symbol-submit">Add symbols</button><button type="button" class="btn" data-act="settings-close">Close</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="memory-run-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-run-title" aria-modal="true" style="--dialog-width:680px">
+    <h3 id="memory-run-title">Run memory analysis</h3>
+    <form id="memory-run-form">
+      <div class="body">
+        <div class="row"><label for="memory-run-operation">Operation</label><select id="memory-run-operation">
+          <option value="plugins">Artifact plugins</option><option value="timeline">Timeline</option>
+          <option value="yara">YARA scan</option><option value="extract">File extraction</option>
+        </select></div>
+        <div class="row" id="memory-plugin-filter-row"><label for="memory-plugin-filter">Find a plugin</label><input id="memory-plugin-filter" type="search"></div>
+        <div id="memory-plugin-catalog"></div>
+        <fieldset id="memory-yara-options" hidden><legend>YARA rules</legend>
+          <div class="row"><label for="memory-yara-scope">YARA scope</label><select id="memory-yara-scope"><option value="kernel">Kernel</option><option value="process">Process memory</option></select></div>
+          <div class="row"><label for="memory-yara-ids">Saved rules</label><select id="memory-yara-ids" multiple size="3"></select></div>
+          <div class="row"><label for="memory-yara-sets">Saved rule sets</label><select id="memory-yara-sets" multiple size="3"></select></div>
+          <div class="row"><label for="memory-yara-text">Rule text (optional)</label><textarea id="memory-yara-text" rows="4"></textarea></div>
+        </fieldset>
+        <p id="memory-config-status" class="note" role="status"></p>
+      </div>
+      <div class="foot"><button type="submit" class="btn" id="memory-run-submit">Start analysis</button><button type="button" class="btn" data-act="settings-close">Close</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="memory-yara-library-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-yara-library-title" aria-modal="true" style="--dialog-width:650px">
+    <h3 id="memory-yara-library-title">YARA library</h3>
+    <form id="memory-yara-library-form">
+      <div class="body">
+        <div class="row"><label for="memory-yara-kind">Library</label><select id="memory-yara-kind"><option value="rules">Rules</option><option value="sets">Rule sets</option></select></div>
+        <div class="row"><label for="memory-yara-item">Saved item</label><select id="memory-yara-item"><option value="">New item</option></select></div>
+        <div class="row"><label for="memory-yara-name">YARA name</label><input id="memory-yara-name" maxlength="255" required></div>
+        <div class="row"><label for="memory-yara-enabled">Enabled in YARA library</label><input id="memory-yara-enabled" type="checkbox" checked></div>
+        <div class="row" id="memory-yara-source-row"><label for="memory-yara-source">Rule source</label><textarea id="memory-yara-source" rows="9" spellcheck="false" required></textarea></div>
+        <div class="row" id="memory-yara-import-row"><label for="memory-yara-import">Load a rule file</label><input id="memory-yara-import" type="file" accept=".yar,.yara"></div>
+        <div class="row" id="memory-yara-members-row" hidden><label for="memory-yara-members">Rules in set</label><select id="memory-yara-members" size="6" multiple></select></div>
+        <p class="note" id="memory-yara-library-status" role="status"></p>
+      </div>
+      <div class="foot">
+        <button type="submit" class="btn" id="memory-yara-save">Save</button>
+        <button type="button" class="btn" id="memory-yara-download" disabled>Download rule</button>
+        <button type="button" class="btn" id="memory-yara-delete" disabled>Remove…</button>
+        <button type="button" class="btn" data-act="settings-close">Close</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -3243,6 +3381,7 @@
 <script src="static/report-drafts.js"></script>
 <script src="static/report-studio.js"></script>
 <script src="static/disk-explorer.js"></script>
+<script src="static/memory.js"></script>
 <script src="static/review.js"></script>
 <script src="static/search-results.js"></script>
 </body>

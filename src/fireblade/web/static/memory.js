@@ -1,0 +1,819 @@
+/* Memory result navigation in the existing case workspace. */
+const memoryWorkspace = (() => {
+  let caseId, snapshot, sourceId, runId, openedResult, revision = 0;
+  let poll, opening = 0, imageRequest, configuration, transition;
+  let exploreRequest, symbolRequest, ruleLibrary;
+  const chunkSize = 16 * 1024 ** 2;
+  const uploadReceipts = new WeakMap();
+  const binaryHeaders = { "Content-Type": "application/octet-stream" };
+  const pending = new Set(["queued", "running", "pausing", "publishing", "cancelling"]);
+  const resumable = new Set(["paused", "interrupted"]);
+  const active = () => $("tab-memory").getAttribute("aria-selected") === "true";
+  const endpoint = (id = caseId) => `/api/cases/${encodeURIComponent(id)}/memory`;
+  const currentSource = () => snapshot?.sources?.find(source => source.id === sourceId);
+  const runs = () => (snapshot?.runs || []).filter(run => run.source_id === sourceId);
+  const currentRun = () => runs().find(run => run.id === runId);
+  const hasAnalysis = result => Number.isInteger(result.analysis_index) || Boolean(result.recorded_path);
+  function matchesAnalysis(result, analysis) {
+    return Boolean(analysis && (result.recorded_path
+      ? analysis.recorded_path === result.recorded_path : analysis.index === result.analysis_index));
+  }
+
+  function gridVisible() {
+    return active() && Boolean(openedResult) && caseId === state.openCase?.id
+      && matchesAnalysis(openedResult, currentAnalysis());
+  }
+
+  function syncGrid() {
+    const show = gridVisible();
+    $("memory-view").dataset.gridVisible = String(show);
+    $("memory-back-results").hidden = !show;
+    $("memory-active-result").textContent = show ? openedResult.title || openedResult.plugin_id : "";
+    const grid = $("analysis-view");
+    grid.setAttribute("aria-labelledby", show ? "tab-memory" : "tab-analyses");
+    if (show) $("memory-view").setAttribute("aria-owns", "analysis-bar analysis-view");
+    else $("memory-view").removeAttribute("aria-owns");
+    if (active()) {
+      $("analysis-bar").hidden = !show;
+      grid.style.display = show ? "flex" : "none";
+    }
+  }
+
+  function selectOptions(control, items, value, label, empty) {
+    control.replaceChildren(...(items.length
+      ? items.map(item => new Option(label(item), item.id))
+      : [new Option(empty, "")]));
+    if (items.some(item => item.id === value)) control.value = value;
+    control.disabled = !items.length;
+    return control.value;
+  }
+
+  function render() {
+    sourceId = selectOptions($("memory-source"), snapshot?.sources || [], sourceId, item => item.name, "No image");
+    runId = selectOptions($("memory-run"), runs(), runId, item => [item.operation, item.status, item.created]
+      .filter(Boolean).join(" · "), "No runs");
+    const source = currentSource();
+    $("memory-source-meta").textContent = source && !gridVisible() ? [source.os, `${source.size.toLocaleString()} bytes`,
+      source.sha256 && `SHA-256 ${source.sha256}`].filter(Boolean).join(" · ") : "";
+    const results = currentRun()?.results || [];
+    const rows = $("memory-result-rows");
+    rows.replaceChildren();
+    for (const result of results) {
+      const { plugin_id: plugin, title, status, row_count: count, error } = result;
+      const row = rows.insertRow();
+      const output = row.insertCell();
+      if (hasAnalysis(result)) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn";
+        button.textContent = title || plugin;
+        button.setAttribute("aria-label", `Open ${button.textContent}`);
+        button.addEventListener("click", () => openResult(result));
+        output.append(button);
+      } else output.textContent = title || plugin;
+      row.insertCell().textContent = status || "";
+      row.insertCell().textContent = count ?? "";
+      row.insertCell().textContent = error || "";
+    }
+    syncGrid();
+    $("memory-results").hidden = gridVisible() || !results.length || Boolean(exploreRequest);
+    $("memory-refresh").disabled = !caseId;
+    $("memory-add").disabled = !caseId;
+    $("memory-symbols-open").disabled = !caseId;
+    $("memory-yara-library-open").disabled = !caseId;
+    $("memory-run-open").disabled = !sourceId || snapshot?.available !== true;
+    const run = currentRun();
+    const busy = pending.has(run?.status);
+    const paused = resumable.has(run?.status);
+    $("memory-run-tools").hidden = !run;
+    $("memory-pause").hidden = !["queued", "running"].includes(run?.status);
+    $("memory-resume").hidden = !paused;
+    $("memory-cancel").hidden = !(busy || paused) || ["publishing", "cancelling"].includes(run?.status);
+    for (const action of ["pause", "resume", "cancel"]) $("memory-" + action).disabled = Boolean(transition);
+    $("memory-progress").hidden = !busy;
+    const progress = run?.progress;
+    if (Number.isFinite(progress?.percent)) $("memory-progress").value = progress.percent;
+    else if (progress?.total && Number.isFinite(progress.completed)) $("memory-progress").value = 100 * progress.completed / progress.total;
+    else $("memory-progress").removeAttribute("value");
+    $("memory-run-progress").textContent = [run?.progress?.message || run?.message || run?.reason || run?.status,
+      progress?.total && `${progress.completed}/${progress.total} plugins`, progress?.plugin].filter(Boolean).join(" · ");
+    $("memory-rerun").disabled = !run || busy || snapshot?.available !== true;
+    $("memory-explore").disabled = !run;
+    $("memory-explore").setAttribute("aria-expanded", String(Boolean(exploreRequest)));
+    $("memory-explore-view").hidden = !exploreRequest || gridVisible();
+    renderFiles(run);
+    $("memory-status").textContent = !caseId ? "Open a case to analyse a memory image."
+      : !snapshot ? "Loading memory analyses…"
+      : snapshot.available === false ? "The memory analysis engine is unavailable."
+      : !sourceId ? "No memory image in this case."
+      : !runId ? "This image has no runs."
+      : currentRun()?.error || "";
+  }
+
+  function setCase(id) {
+    if (caseId === id) return;
+    caseId = id;
+    snapshot = undefined;
+    sourceId = runId = openedResult = undefined;
+    revision++;
+    opening++;
+    clearTimeout(poll);
+    $("memory-image-modal").classList.remove("show");
+    $("memory-run-modal").classList.remove("show");
+    $("memory-symbol-modal").classList.remove("show");
+    $("memory-yara-library-modal").classList.remove("show");
+    configuration = exploreRequest = symbolRequest = ruleLibrary = undefined;
+    render();
+    renderActiveOperations();
+  }
+
+  async function refresh() {
+    if (!caseId) return;
+    clearTimeout(poll);
+    const request = ++revision;
+    try {
+      const details = await api(endpoint());
+      if (request !== revision || caseId !== state.openCase?.id) return;
+      snapshot = details;
+      render();
+      if (symbolRequest) renderSymbols();
+      renderActiveOperations();
+    } catch (error) {
+      if (request === revision && caseId === state.openCase?.id) $("memory-status").textContent = error.message;
+    } finally {
+      if (request === revision && snapshot?.runs?.some(run => pending.has(run.status))) poll = setTimeout(refresh, 1200);
+    }
+  }
+
+  function enter(id) {
+    setCase(id);
+    if (openedResult && !gridVisible()) openResult(openedResult);
+    refresh();
+  }
+
+  async function openResult(result) {
+    const owner = caseId;
+    const request = ++opening;
+    const current = () => active() && request === opening && owner === state.openCase?.id && owner === caseId;
+    const findAnalysis = () => state.openCase?.analyses.find(item => !item.unavailable_destination && matchesAnalysis(result, item));
+    try {
+      let analysis = findAnalysis();
+      if (!analysis) {
+        await openCase(owner, result.recorded_path || result.analysis_index, false, undefined, true);
+        analysis = findAnalysis();
+      }
+      if (!current()) return;
+      if (!analysis) throw new Error("This result's analysis is unavailable in the case.");
+      if (!await selectReviewAnalysis(analysis.index) || !current()) return;
+      openedResult = result;
+      exploreRequest = undefined;
+      render();
+      $("analysis-view").focus();
+    } catch (error) {
+      if (current()) $("memory-status").textContent = error.message;
+    }
+  }
+
+  function renderFiles(run) {
+    const files = run?.files || [];
+    $("memory-files").hidden = !files.length || gridVisible();
+    const rows = $("memory-file-rows");
+    rows.replaceChildren();
+    for (const file of files) {
+      const row = rows.insertRow();
+      const name = file.name || String(file.file || "").split("/").at(-1);
+      const link = document.createElement("a");
+      link.textContent = name;
+      link.href = url(`${endpoint()}/runs/${encodeURIComponent(run.id)}/files/${encodeURIComponent(file.id)}`);
+      row.insertCell().append(link);
+      row.insertCell().textContent = file.size ?? "";
+      row.insertCell().textContent = file.sha256 || "";
+    }
+  }
+
+  async function explore() {
+    const run = currentRun();
+    if (!run) return;
+    if (exploreRequest) { exploreRequest = undefined; render(); return; }
+    const request = exploreRequest = { runId: run.id };
+    openedResult = undefined;
+    render();
+    const rows = $("memory-explore-rows"), status = $("memory-explore-status");
+    status.textContent = "Reading process relationships…";
+    rows.replaceChildren();
+    try {
+      const { nodes, edges } = await api(`${endpoint()}/runs/${encodeURIComponent(run.id)}/explore`);
+      if (exploreRequest !== request) return;
+      const processes = new Map(nodes.map(node => [node.id, node]));
+      const parents = new Map(edges.filter(edge => edge.type === "parent").map(edge => [edge.target, processes.get(edge.source)]));
+      for (const node of nodes) {
+        const row = rows.insertRow();
+        const name = row.insertCell();
+        name.textContent = node.name || "Unknown process";
+        const parent = parents.get(node.id);
+        for (const value of [node.pid, parent ? `${parent.name} (${parent.pid})` : node.parent_status || "", node.offset, node.created_at]) {
+          row.insertCell().textContent = value ?? "";
+        }
+      }
+      status.textContent = nodes.length ? `${nodes.length} processes · ${parents.size} recorded links`
+        : "This run has no process list or tree to explore.";
+    } catch (error) {
+      if (exploreRequest === request) status.textContent = error.message;
+    }
+  }
+
+  function renderJobs(list) {
+    const jobs = (snapshot?.runs || []).filter(run => pending.has(run.status) || resumable.has(run.status));
+    const mounted = new Map([...list.querySelectorAll("[data-memory-job]")].map(node => [node.dataset.memoryJob, node]));
+    for (const run of jobs) {
+      let button = mounted.get(run.id);
+      if (!button) {
+        button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn";
+        button.dataset.memoryJob = run.id;
+        button.addEventListener("click", () => {
+          closeModals();
+          sourceId = run.source_id;
+          runId = run.id;
+          openedResult = undefined;
+          render();
+          showTab("memory");
+        });
+        list.append(button);
+      }
+      const source = snapshot.sources?.find(item => item.id === run.source_id);
+      button.textContent = `${state.openCase?.name || "Case"} — Memory: ${source?.name || run.operation} · ${run.status}`;
+      mounted.delete(run.id);
+    }
+    mounted.forEach(button => button.remove());
+    return jobs.length;
+  }
+
+  async function openAdd(source = "") {
+    const id = state.openCase?.id;
+    if (!id) { say("Open a case before importing", true); return; }
+    const dialog = $("memory-image-modal");
+    const request = imageRequest = { id, busy: false };
+    $("memory-image-file").value = "";
+    $("memory-image-path").value = source;
+    $("memory-image-digest").value = "";
+    $("memory-image-digest").disabled = Boolean(source);
+    $("memory-remote-row").hidden = true;
+    $("memory-remote-fields").hidden = true;
+    $("memory-remote-key").value = $("memory-remote-version").value = "";
+    $("memory-remote-connector").replaceChildren(new Option("Choose a connector…", ""));
+    $("memory-image-os").value = state.openCase.os === "linux" ? "linux" : "windows";
+    $("memory-image-submit").disabled = false;
+    $("memory-image-note").textContent = "Choose a local file or a path Host can read.";
+    const destination = $("memory-image-destination");
+    destination.replaceChildren(new Option("Case storage", ""));
+    dialog.classList.add("show");
+    try {
+      const [storage, remote] = await Promise.allSettled([
+        api(`/api/cases/${id}/import-destinations`), api(`${endpoint(id)}/remote-connectors`),
+      ]);
+      if (imageRequest !== request || !dialog.classList.contains("show")) return;
+      const connectors = remote.value?.connectors || [];
+      if (connectors.length) {
+        $("memory-remote-connector").append(...connectors.map(connector => new Option(connector.id, connector.id)));
+        $("memory-remote-row").hidden = false;
+      }
+      if (storage.status === "rejected") throw storage.reason;
+      const destinations = storage.value;
+      if (destinations.length) destination.replaceChildren(...destinations.map(item => {
+        const option = new Option(item.available ? item.name : `${item.name} (${item.reason || "unavailable"})`, item.id);
+        option.disabled = !item.available;
+        option.title = item.path;
+        return option;
+      }));
+    } catch (error) {
+      if (imageRequest === request) $("memory-image-note").textContent = error.message;
+    }
+  }
+
+  async function sendChunks(file, path, { os, destination, sha256 }, progress) {
+    const key = JSON.stringify([path, os, destination, file.name, file.size, sha256]);
+    const storageKey = `fireblade.memory-upload:${key}`;
+    const receipts = uploadReceipts.get(file) || new Map();
+    uploadReceipts.set(file, receipts);
+    const savedId = receipts.get(key) || (sha256 && browserPreferences.getItem(storageKey));
+    let upload;
+    if (savedId) {
+      try { upload = await api(`${path}/uploads/${encodeURIComponent(savedId)}`); }
+      catch (error) { if (error.status !== 404) throw error; }
+    }
+    if (!upload) {
+      upload = await apiPost(`${path}/uploads`, {
+        name: file.name, size: file.size, os, destination, ...(sha256 ? { sha256 } : {}),
+      });
+      receipts.set(key, upload.id);
+      if (sha256) browserPreferences.setItem(storageKey, upload.id);
+    }
+    const uploadPath = `${path}/uploads/${encodeURIComponent(upload.id)}`;
+    for (let retries = 0; upload.offset < file.size;) {
+      const offset = upload.offset;
+      const end = Math.min(file.size, offset + chunkSize);
+      progress(Math.floor(100 * offset / file.size));
+      try {
+        upload = await api(`${uploadPath}/chunks/${offset}`, {
+          method: "PUT", headers: binaryHeaders, body: file.slice(offset, end),
+        });
+        if (upload.offset !== end) throw new Error("Host returned an unexpected upload offset.");
+        retries = 0;
+      } catch (error) {
+        if (retries++ || (error.status && error.status !== 409 && error.status < 500)) throw error;
+        upload = await api(uploadPath);
+        if (upload.offset < offset || upload.offset > file.size) throw error;
+      }
+    }
+    progress(100);
+    const source = upload.source || await apiPost(`${uploadPath}/complete`, {});
+    receipts.delete(key);
+    if (sha256) browserPreferences.removeItem(storageKey);
+    return source;
+  }
+
+  async function addImage(event) {
+    event.preventDefault();
+    const request = imageRequest;
+    const dialog = $("memory-image-modal");
+    if (!request || request.busy) return;
+    const file = $("memory-image-file").files[0];
+    const source = $("memory-image-path").value.trim();
+    const os = $("memory-image-os").value;
+    const destination = $("memory-image-destination").value;
+    const sha256 = $("memory-image-digest").value.trim().toLowerCase();
+    const connector = $("memory-remote-connector").value;
+    const key = $("memory-remote-key").value;
+    const version = $("memory-remote-version").value.trim();
+    const note = $("memory-image-note");
+    if (connector && !key.trim()) { note.textContent = "Enter the object key for the remote image."; return; }
+    if (!file && !source && !connector) { note.textContent = "Choose a memory image first."; return; }
+    request.busy = true;
+    $("memory-image-submit").disabled = true;
+    note.textContent = "Adding and verifying the image…";
+    const path = endpoint(request.id);
+    try {
+      let result;
+      if (file && (file.size > chunkSize || sha256)) {
+        result = await sendChunks(file, path, { os, destination, sha256 }, percent => {
+          if (imageRequest === request) note.textContent = percent === 100 ? "Verifying the complete image…" : `Uploading image · ${percent}%`;
+        });
+      } else if (file) {
+        result = await api(`${path}/sources?${new URLSearchParams({ name: file.name, os, destination })}`, {
+          method: "POST", headers: binaryHeaders, body: file,
+        });
+      } else if (connector) {
+        result = await apiPost(`${path}/sources/remote`, {
+          connector_id: connector, key, os, destination, ...(version ? { version_id: version } : {}),
+        });
+      } else {
+        result = await apiPost(`${path}/sources/attach`, { source, os, destination });
+      }
+      if (imageRequest !== request || state.openCase?.id !== request.id) {
+        rememberMessage(`Memory image ${result.name || ""} added to its case.`);
+        return;
+      }
+      setCase(request.id);
+      sourceId = result.id;
+      runId = openedResult = undefined;
+      if (dialog.classList.contains("show")) {
+        dialog.classList.remove("show");
+        showTab("memory");
+      } else refresh();
+    } catch (error) {
+      if (imageRequest === request) note.textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (imageRequest === request) $("memory-image-submit").disabled = false;
+    }
+  }
+
+  function renderSymbols() {
+    const rows = $("memory-symbol-rows");
+    rows.replaceChildren();
+    for (const symbol of snapshot?.symbols || []) {
+      const row = rows.insertRow();
+      for (const value of [symbol.name, symbol.os, symbol.sha256]) row.insertCell().textContent = value || "";
+    }
+  }
+
+  function openSymbols() {
+    if (!caseId) return;
+    symbolRequest = { caseId, busy: false };
+    $("memory-symbol-os").value = currentSource()?.os || "windows";
+    $("memory-symbol-file").value = "";
+    $("memory-symbol-submit").disabled = false;
+    $("memory-symbol-status").textContent = "";
+    renderSymbols();
+    $("memory-symbol-modal").classList.add("show");
+  }
+
+  async function addSymbols(event) {
+    event.preventDefault();
+    const request = symbolRequest;
+    if (!request || request.busy) return;
+    const note = $("memory-symbol-status");
+    const file = $("memory-symbol-file").files[0];
+    if (!file) { note.textContent = "Choose a symbol file first."; return; }
+    request.busy = true;
+    $("memory-symbol-submit").disabled = true;
+    note.textContent = "Adding symbols…";
+    try {
+      const params = new URLSearchParams({ name: file.name, os: $("memory-symbol-os").value });
+      await api(`${endpoint(request.caseId)}/symbols?${params}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+      });
+      if (symbolRequest !== request) return;
+      $("memory-symbol-file").value = "";
+      note.textContent = "Symbols added. Start a new run to use them.";
+      await refresh();
+    } catch (error) {
+      if (symbolRequest === request) note.textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (symbolRequest === request) $("memory-symbol-submit").disabled = false;
+    }
+  }
+
+  function parameterField(key, schema, value) {
+    const label = document.createElement("label");
+    const row = document.createElement("div");
+    row.className = "row";
+    const choices = Array.isArray(schema.enum) ? schema.enum : null;
+    const input = document.createElement(choices ? "select" : "input");
+    if (choices) input.append(new Option("Default", ""), ...choices.map(choice => new Option(choice, choice)));
+    else input.type = { boolean: "checkbox", integer: "number", number: "number" }[schema.type] || "text";
+    if (schema.type === "array") input.placeholder = "Separate values with commas";
+    if (schema.type === "number") input.step = "any";
+    if (schema.description) input.title = schema.description;
+    if (input.type === "checkbox") input.checked = value ?? schema.default ?? false;
+    else input.value = Array.isArray(value) ? value.join(", ") : value ?? "";
+    input.disabled = true;
+    input.required = schema.required === true && input.type !== "checkbox";
+    label.textContent = schema.title || key;
+    label.append(input);
+    row.append(label);
+    return { row, input };
+  }
+
+  function renderCatalog(plugins, configured = []) {
+    const container = $("memory-plugin-catalog");
+    container.replaceChildren();
+    configuration.entries = [];
+    for (const plugin of plugins) {
+      const item = document.createElement("div");
+      item.className = "memory-plugin";
+      item.dataset.search = `${plugin.title} ${plugin.id} ${plugin.category}`.toLowerCase();
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.disabled = plugin.available === false;
+      if (plugin.description || plugin.reason) item.title = plugin.reason || plugin.description;
+      checkbox.setAttribute("aria-label", plugin.title || plugin.id);
+      const values = configured.find(entry => entry.id === plugin.id)?.parameters;
+      checkbox.checked = Boolean(values) && !checkbox.disabled;
+      const category = document.createElement("span");
+      category.textContent = plugin.category || "";
+      label.append(checkbox, plugin.title || plugin.id, category);
+      item.append(label);
+      const fields = document.createElement("div");
+      fields.className = "memory-plugin-parameters";
+      const parameters = Object.entries(plugin.parameters || {}).map(([key, schema]) => {
+        const { row, input } = parameterField(key, schema, values?.[key]);
+        fields.append(row);
+        return { key, schema, input };
+      });
+      const toggle = () => {
+        fields.hidden = !checkbox.checked || !parameters.length;
+        for (const parameter of parameters) parameter.input.disabled = !checkbox.checked;
+      };
+      checkbox.addEventListener("change", toggle);
+      toggle();
+      item.append(fields);
+      container.append(item);
+      configuration.entries.push({ plugin, checkbox, parameters });
+    }
+  }
+
+  async function openConfiguration(repeat) {
+    if (!currentSource()) return;
+    const source = currentSource();
+    const request = configuration = { caseId, source, entries: [], busy: false };
+    $("memory-run-operation").value = repeat?.operation || "plugins";
+    $("memory-plugin-filter").value = "";
+    $("memory-yara-scope").value = "kernel";
+    $("memory-yara-text").value = "";
+    $("memory-yara-ids").replaceChildren();
+    $("memory-yara-sets").replaceChildren();
+    $("memory-plugin-catalog").replaceChildren();
+    $("memory-run-submit").disabled = true;
+    $("memory-config-status").textContent = "Loading plugins…";
+    $("memory-run-modal").classList.add("show");
+    $("memory-yara-options").hidden = !repeat || repeat.operation !== "yara";
+    try {
+      const os = source.os || "unknown";
+      const response = await api(`${endpoint(request.caseId)}/catalog?${new URLSearchParams({ os })}`);
+      if (configuration !== request) return;
+      request.plugins = response.plugins || [];
+      await configureOperation(repeat?.plugins);
+    } catch (error) {
+      if (configuration === request) $("memory-config-status").textContent = error.message;
+    }
+  }
+
+  async function configureOperation(previous) {
+    const request = configuration;
+    if (!request) return;
+    const operation = $("memory-run-operation").value;
+    const yara = operation === "yara";
+    const extract = operation === "extract";
+    $("memory-yara-options").hidden = !yara;
+    $("memory-plugin-filter-row").hidden = $("memory-plugin-catalog").hidden = yara;
+    if (!request.plugins) return;
+    const choices = extract ? request.plugins.filter(plugin => plugin.extraction).map(plugin => {
+      const { parameters, required_parameter: mandatory } = plugin.extraction;
+      return { ...plugin, parameters: Object.fromEntries(Object.entries(parameters).map(([key, schema]) => [
+        key, key === mandatory ? { ...schema, required: true } : schema,
+      ])) };
+    }) : request.plugins.filter(plugin => plugin.analysis_available !== false || plugin.available === false);
+    renderCatalog(yara ? [] : choices, previous);
+    $("memory-plugin-filter").value = "";
+    $("memory-config-status").textContent = operation === "timeline" ? "Choose timeline sources or run all available sources."
+      : yara || choices.length ? "" : "No plugins available for this operation.";
+    $("memory-run-submit").disabled = !(yara || operation === "timeline" || choices.length);
+    if (!yara || request.yaraLoaded) return;
+    try {
+      const { rules, sets } = await api(`${endpoint(request.caseId)}/yara-rules`);
+      if (configuration !== request) return;
+      for (const [control, items] of [["memory-yara-ids", rules], ["memory-yara-sets", sets]]) {
+        $(control).replaceChildren(...(items || []).filter(item => item.enabled !== false).map(item => new Option(item.name, item.id)));
+      }
+      request.yaraLoaded = true;
+    } catch (error) {
+      if (configuration === request && $("memory-run-operation").value === "yara") $("memory-config-status").textContent = error.message;
+    }
+  }
+
+  function yaraOptions() {
+    const selections = id => [...$(id).selectedOptions].map(option => option.value);
+    const ruleIds = selections("memory-yara-ids"), setIds = selections("memory-yara-sets");
+    const rulesText = $("memory-yara-text").value.trim();
+    const scope = $("memory-yara-scope").value;
+    if (rulesText && (ruleIds.length || setIds.length)) throw new Error("Use rule text or saved rules for this scan.");
+    if (rulesText) return { scope, rules_text: rulesText };
+    if (ruleIds.length || setIds.length) return { scope, ...(ruleIds.length ? { rule_ids: ruleIds } : {}), ...(setIds.length ? { set_ids: setIds } : {}) };
+    throw new Error("Choose saved rules or provide rule text for the scan.");
+  }
+
+  const libraryStatus = () => $("memory-yara-library-status");
+  const libraryKind = () => $("memory-yara-kind").value;
+  const libraryPath = id => `${endpoint(id)}/yara-${libraryKind()}`;
+
+  async function loadLibrary(id = "", message = "") {
+    const request = ruleLibrary;
+    try {
+      request.data = await api(`${endpoint(request.caseId)}/yara-rules`);
+      if (ruleLibrary !== request) return;
+      if (configuration) configuration.yaraLoaded = false;
+      await selectLibraryItem(id);
+      if (ruleLibrary === request) libraryStatus().textContent = message;
+    } catch (error) {
+      if (ruleLibrary === request) libraryStatus().textContent = error.message;
+    }
+  }
+
+  async function selectLibraryItem(id = "") {
+    const request = ruleLibrary;
+    if (!request) return;
+    const kind = libraryKind(), rules = kind === "rules";
+    const items = request.data[kind] || [];
+    const select = $("memory-yara-item");
+    select.replaceChildren(new Option("New item", ""), ...items.map(item => new Option(item.name, item.id)));
+    const item = items.find(entry => entry.id === id);
+    select.value = item?.id || "";
+    $("memory-yara-source-row").hidden = $("memory-yara-import-row").hidden = !rules;
+    $("memory-yara-members-row").hidden = rules;
+    const textarea = $("memory-yara-source");
+    textarea.value = "";
+    textarea.required = rules;
+    $("memory-yara-name").value = item?.name || "";
+    $("memory-yara-enabled").checked = item?.enabled !== false;
+    $("memory-yara-download").disabled = !(rules && item);
+    $("memory-yara-delete").disabled = !item;
+    $("memory-yara-members").replaceChildren(...(request.data.rules || []).filter(entry => entry.enabled !== false)
+      .map(entry => new Option(entry.name, entry.id, false, item?.rules?.some(member => member.id === entry.id))));
+    if (!item || !rules) return;
+    try {
+      const response = await hostFetch(`${libraryPath(request.caseId)}/${encodeURIComponent(id)}/download`);
+      if (!response.ok) await apiJson(response);
+      const source = await response.text();
+      if (ruleLibrary === request && libraryKind() === kind && select.value === id) textarea.value = source;
+    } catch (error) {
+      if (ruleLibrary === request && select.value === id) libraryStatus().textContent = error.message;
+    }
+  }
+
+  function openLibrary() {
+    if (!caseId) return;
+    ruleLibrary = { caseId, data: {}, busy: false };
+    $("memory-yara-kind").value = "rules";
+    $("memory-yara-import").value = "";
+    $("memory-yara-save").disabled = false;
+    libraryStatus().textContent = "Loading rules…";
+    selectLibraryItem();
+    $("memory-yara-library-modal").classList.add("show");
+    loadLibrary();
+  }
+
+  async function saveLibrary(event) {
+    event.preventDefault();
+    const request = ruleLibrary;
+    if (!request || request.busy) return;
+    const id = $("memory-yara-item").value;
+    const name = $("memory-yara-name").value.trim();
+    const enabled = $("memory-yara-enabled").checked;
+    const rules = libraryKind() === "rules";
+    const fields = rules ? { text: $("memory-yara-source").value }
+      : { rule_ids: [...$("memory-yara-members").selectedOptions].map(option => option.value) };
+    request.busy = true;
+    $("memory-yara-save").disabled = true;
+    try {
+      const saved = await apiPost(libraryPath(request.caseId), { ...fields, name, enabled, ...(id ? { id } : {}) });
+      if (ruleLibrary === request) await loadLibrary(saved.id, rules ? "Rule saved." : "Rule set saved.");
+    } catch (error) {
+      if (ruleLibrary === request) libraryStatus().textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (ruleLibrary === request) $("memory-yara-save").disabled = false;
+    }
+  }
+
+  async function deleteLibraryItem() {
+    const request = ruleLibrary;
+    const id = $("memory-yara-item").value;
+    const name = $("memory-yara-name").value;
+    if (!request || !id || !window.confirm(`Remove ${name} from the YARA library?`)) return;
+    try {
+      await apiDelete(`${libraryPath(request.caseId)}/${encodeURIComponent(id)}`);
+      if (ruleLibrary === request) await loadLibrary("", "Item removed.");
+    } catch (error) {
+      if (ruleLibrary === request) libraryStatus().textContent = error.message;
+    }
+  }
+
+  async function importRuleText(event) {
+    const request = ruleLibrary;
+    const file = event.target.files[0];
+    if (!request || !file) return;
+    if (file.size > 1024 ** 2) { libraryStatus().textContent = "Choose a rule file smaller than 1 MiB."; return; }
+    try {
+      const source = await file.text();
+      if (ruleLibrary !== request || libraryKind() !== "rules") return;
+      await selectLibraryItem();
+      $("memory-yara-name").value = file.name.replace(/\.yara?$/i, "");
+      $("memory-yara-source").value = source;
+    } catch (error) {
+      if (ruleLibrary === request) libraryStatus().textContent = error.message;
+    }
+  }
+
+  function parameterValue({ schema, input }) {
+    if (input.type === "checkbox") return input.checked || schema.default === true ? input.checked : undefined;
+    const raw = input.value.trim();
+    if (!raw) return undefined;
+    if (schema.type === "array") {
+      return raw.split(",").map(item => item.trim()).filter(Boolean).map(item => {
+        if (schema.items?.type === "integer") {
+          if (!Number.isSafeInteger(Number(item))) throw new Error("Enter a list of integers separated by commas.");
+          return Number(item);
+        }
+        if (schema.items?.type === "boolean") {
+          if (!/^(true|false)$/i.test(item)) throw new Error("Enter true or false for each value.");
+          return item.toLowerCase() === "true";
+        }
+        return item;
+      });
+    }
+    return input.type === "number" ? input.valueAsNumber : raw;
+  }
+
+  async function startRun(event) {
+    event.preventDefault();
+    const request = configuration;
+    if (!request || request.busy) return;
+    const note = $("memory-config-status");
+    try {
+      const operation = $("memory-run-operation").value;
+      const plugins = request.entries.filter(entry => entry.checkbox.checked).map(entry => ({
+        id: entry.plugin.id,
+        parameters: Object.fromEntries(entry.parameters.map(parameter => [parameter.key, parameterValue(parameter)])
+          .filter(([, value]) => value !== undefined)),
+      }));
+      if (operation === "plugins" && !plugins.length) throw new Error("Choose at least one plugin.");
+      if (operation === "extract" && plugins.length !== 1) throw new Error("Choose one extraction plugin.");
+      const fields = { source_id: request.source.id, plugins, operation, options: operation === "yara" ? yaraOptions() : {} };
+      const signature = JSON.stringify(fields);
+      if (signature !== request.signature) {
+        request.signature = signature;
+        request.key = Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
+      }
+      request.busy = true;
+      $("memory-run-submit").disabled = true;
+      const run = await apiPost(`${endpoint(request.caseId)}/runs`, { ...fields, request_id: request.key });
+      if (configuration !== request || state.openCase?.id !== request.caseId) return;
+      sourceId = request.source.id;
+      runId = run.id;
+      openedResult = undefined;
+      $("memory-run-modal").classList.remove("show");
+      await refresh();
+    } catch (error) {
+      if (configuration === request) note.textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (configuration === request) $("memory-run-submit").disabled = false;
+    }
+  }
+
+  async function transitionRun(action) {
+    const run = currentRun();
+    if (!run || transition) return;
+    const id = caseId;
+    transition = true;
+    render();
+    try {
+      await apiPost(`${endpoint(id)}/runs/${encodeURIComponent(run.id)}/${action}`, {});
+      if (caseId === id) await refresh();
+    } catch (error) {
+      if (caseId === id) $("memory-status").textContent = error.message;
+    } finally {
+      transition = false;
+      for (const name of ["pause", "resume", "cancel"]) $("memory-" + name).disabled = false;
+    }
+  }
+
+  $("memory-source").addEventListener("change", event => {
+    opening++;
+    sourceId = event.target.value;
+    runId = openedResult = exploreRequest = undefined;
+    render();
+  });
+  $("memory-run").addEventListener("change", event => {
+    opening++;
+    runId = event.target.value;
+    openedResult = exploreRequest = undefined;
+    render();
+  });
+  $("memory-back-results").addEventListener("click", () => {
+    openedResult = undefined;
+    render();
+    $("memory-run").focus();
+  });
+  $("memory-refresh").addEventListener("click", refresh);
+  $("memory-add").addEventListener("click", () => openAdd());
+  $("memory-image-form").addEventListener("submit", addImage);
+  $("memory-image-file").addEventListener("change", () => {
+    $("memory-image-path").value = "";
+    $("memory-remote-connector").value = "";
+    $("memory-remote-fields").hidden = true;
+    $("memory-image-digest").disabled = false;
+  });
+  $("memory-image-path").addEventListener("input", event => {
+    $("memory-image-file").value = "";
+    $("memory-remote-connector").value = "";
+    $("memory-remote-fields").hidden = true;
+    $("memory-image-digest").disabled = Boolean(event.target.value.trim());
+  });
+  $("memory-remote-connector").addEventListener("change", event => {
+    const selected = Boolean(event.target.value);
+    $("memory-remote-fields").hidden = !selected;
+    if (selected) {
+      $("memory-image-file").value = $("memory-image-path").value = "";
+      $("memory-image-digest").disabled = true;
+    } else $("memory-image-digest").disabled = false;
+  });
+  $("memory-run-open").addEventListener("click", () => openConfiguration());
+  $("memory-rerun").addEventListener("click", () => openConfiguration(currentRun()));
+  $("memory-run-form").addEventListener("submit", startRun);
+  $("memory-run-operation").addEventListener("change", () => configureOperation());
+  $("memory-explore").addEventListener("click", explore);
+  $("memory-symbols-open").addEventListener("click", openSymbols);
+  $("memory-symbol-form").addEventListener("submit", addSymbols);
+  $("memory-yara-library-open").addEventListener("click", openLibrary);
+  $("memory-yara-library-form").addEventListener("submit", saveLibrary);
+  $("memory-yara-kind").addEventListener("change", () => selectLibraryItem());
+  $("memory-yara-item").addEventListener("change", event => selectLibraryItem(event.target.value));
+  $("memory-yara-import").addEventListener("change", importRuleText);
+  $("memory-yara-delete").addEventListener("click", deleteLibraryItem);
+  $("memory-yara-download").addEventListener("click", () => {
+    const id = $("memory-yara-item").value;
+    if (ruleLibrary && id) window.location.href = url(`${libraryPath(ruleLibrary.caseId)}/${encodeURIComponent(id)}/download`);
+  });
+  $("memory-plugin-filter").addEventListener("input", event => {
+    const filter = event.target.value.trim().toLowerCase();
+    for (const item of $("memory-plugin-catalog").children) item.hidden = !item.dataset.search.includes(filter);
+  });
+  for (const action of ["pause", "resume", "cancel"]) $("memory-" + action).addEventListener("click", () => transitionRun(action));
+  return { setCase, enter, syncGrid, gridVisible, renderJobs, openAdd };
+})();

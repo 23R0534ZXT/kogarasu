@@ -78,3 +78,11 @@ provided by the Debian runtime packages with their distro license notices.
 The password-protected RAR fixtures in `tests/fixtures/rar/` are the upstream
 rarfile test corpus, distributed under ISC with its own copyright notice. These
 are public synthetic fixture archives, not analyst evidence.
+
+### Memory worker in the Host image
+
+The separate memory worker uses the pinned forensicxlab Volatility 3 fork under VSL 1.0
+and catalogues from VolWeb under GPL-3.0.
+`config/memory-toolchain.json` records upstream revisions and SHA-256 digests. The build
+keeps their source archives and licences, plus the corresponding worker source, under
+`/opt/kogarasu/volweb-worker/upstream`. [Volatility fork](https://github.com/forensicxlab/volatility3) · [VolWeb](https://github.com/k1nd0ne/VolWeb) · [Worker notice](../integrations/volweb-worker/NOTICE)

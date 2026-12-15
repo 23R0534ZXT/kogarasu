@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kogarasu-volweb-worker"
+version = "1.0.0"
+description = "Local Kogarasu worker for defensive memory forensics"
+requires-python = ">=3.12,<3.13"
+license = "GPL-3.0-only AND LicenseRef-VSL-1.0"
+license-files = ["LICENSE", "NOTICE", "licenses/*"]
+dependencies = [
+    "volatility3==2.28.0",
+    "capstone==5.0.7",
+    "pefile==2024.8.26",
+    "pillow==10.4.0",
+    "pycryptodome==3.23.0",
+    "yara-python==4.5.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kogarasu_volweb_worker = ["catalogs/*.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

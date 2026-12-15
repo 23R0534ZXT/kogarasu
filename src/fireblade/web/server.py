@@ -357,7 +357,11 @@ def create_app(
     version: str = "",
     tools_root: str | Path | None = None,
     plugins_root: str | Path | None = None,
+    *,
+    memory_worker: list[str] | None = None,
 ) -> FastAPI:
+    from fireblade.web.memory_routes import memory_router
+
     library = Library(root, tools_root=tools_root, plugins_root=plugins_root)
     edition = os.environ.get("FIREBLADE_EDITION", "host")
     # One check per process, cached for hours: the page asks once, the registry is not
@@ -373,6 +377,7 @@ def create_app(
     )
 
     app.add_middleware(BrowserOrigin, offline=offline.enabled())
+    app.include_router(memory_router(library, memory_worker))
 
     @app.exception_handler(UnknownCase)
     async def _unknown_case(_request, exc: UnknownCase):

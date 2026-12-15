@@ -976,10 +976,9 @@ function syncLayoutAvailability() {
 }
 
 function renderActiveOperations() {
-  $("background-jobs").hidden = !activeOperations.size;
-  $("background-jobs").textContent = `Jobs (${activeOperations.size})`;
   const list = $("background-job-list");
-  const mounted = new Map([...list.children].map(button => [Number(button.dataset.operation), button]));
+  const mounted = new Map([...list.querySelectorAll("[data-operation]")]
+    .map(button => [Number(button.dataset.operation), button]));
   for (const operation of activeOperations.values()) {
     let button = mounted.get(operation.token);
     if (!button) {
@@ -994,6 +993,9 @@ function renderActiveOperations() {
     mounted.delete(operation.token);
   }
   mounted.forEach(button => button.remove());
+  const count = activeOperations.size + memoryWorkspace.renderJobs(list);
+  $("background-jobs").hidden = !count;
+  $("background-jobs").textContent = `Jobs (${count})`;
   syncLayoutAvailability();
 }
 
@@ -2803,6 +2805,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       recentGridSchemas.clear();
     }
     state.openCase = detail;
+    if (changedCase) memoryWorkspace.setCase(detail.id);
     searchResults.setCase(detail.id, !changedCase && analysisPathsChanged);
     updateCaseSummary(detail);
     const keepTimeline = familyLayout && !changedCase && Boolean(timelineState.payload);
@@ -2896,6 +2899,7 @@ function closeCase({ discardConfirmed = false } = {}) {
   caseOpenRevision += 1;
   const searchVisible = $("tab-search-results").classList.contains("active");
   state.openCase = null;
+  memoryWorkspace.setCase(null);
   if (displayedOperation) closeModals();
   $("retry-modal").classList.remove("show");
   $("analyses-modal").classList.remove("show");
@@ -11105,6 +11109,7 @@ function showTab(name) {
     $("analysis-view").style.display = "flex";
     $("timeline-view").style.display = "flex";
   }
+  memoryWorkspace.syncGrid();
   if (tabs.includes(focused) || previousPanel?.style.display === "none") {
     selected.focus({ preventScroll: true });
   }
@@ -11113,6 +11118,7 @@ function showTab(name) {
   if (name === "graph" && state.openCase) buildGraph();
   if (name === "imports" && state.openCase) loadImports();
   if (name === "disks") loadDiskExplorer();
+  if (name === "memory") memoryWorkspace.enter(state.openCase?.id);
   if (name === "actions" && state.openCase) {
     loadActions();
     if (document.querySelector('[data-sub="tracking"]').classList.contains("active")) refreshTracking();
@@ -13117,7 +13123,7 @@ function wire() {
     const editing = event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])");
     const onGrid = !document.querySelector(".modal.show") &&
       (event.target.closest?.("#analysis-view, #groupbar") ||
-        (event.target === document.body && $("tab-analyses").getAttribute("aria-selected") === "true"));
+        (event.target === document.body && ($("tab-analyses").getAttribute("aria-selected") === "true" || memoryWorkspace.gridVisible())));
     if (onTimeline && !editing && shortcut === "mark-selection") {
       event.preventDefault();
       const record = selectedTimelineEvidence();
@@ -13447,7 +13453,7 @@ async function act(name, node) {
   // A button inside a dialog belongs to that dialog: closing every modal first
   // used to make "Add a condition" dismiss the filter it was editing.
   if (!node || !node.closest(".dialog")) closeModals();
-  if (["import-file", "import-folder", "disk-open"].includes(name)) {
+  if (["import-file", "import-folder", "disk-open", "memory-import"].includes(name)) {
     $("import-source-modal").classList.remove("show");
   }
   switch (name) {
@@ -13476,6 +13482,13 @@ async function act(name, node) {
       if (await exportRows({ format: "xlsx" })) say("Excel export: the same rows, as a workbook");
       break;
     case "import-evidence": openImportSourceChooser(); break;
+    case "memory-import": memoryWorkspace.openAdd(); break;
+    case "memory-import-recorded": {
+      const selected = selectedCollectedFile();
+      if (selected) memoryWorkspace.openAdd(selected.file.path);
+      else say("Select an evidence file first", true);
+      break;
+    }
     case "import-file": openImportDialog(); break;
     case "import-folder": openImportDialog(true); break;
     case "import-view-file": await viewCollectedFile(); break;
