@@ -16,6 +16,17 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Reduce repeated text parsing, CSV detection and index writes when combining
   collections.
 
+### Container revision 0.16.7-r10
+
+- Add a spreadsheet view to Investigation log with inline edits, range selection,
+  multiline copy/cut/paste, fill down, undo/redo, sorting and column filters.
+- Save custom columns and their order, names, widths, visibility and frozen state
+  in the case. Include custom values in follow-up XLSX and export sheet CSV.
+- Refuse conflicting or invalid bulk edits atomically and retain source links.
+- Delete an imported copy from its tree context menu after confirmation and hash
+  validation, including copies on registered external storage. Close its exclusive
+  views while keeping parsed results, shared grids and the recorded fingerprint.
+
 ### Container revision 0.16.7-r9
 
 - Recheck file identity and fingerprints before an overwrite. Retain changed or

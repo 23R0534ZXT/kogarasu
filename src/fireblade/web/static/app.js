@@ -289,18 +289,20 @@ async function setFileAside(collection, path, ignored, caseId = state.openCase?.
   }
 }
 
-async function removeCollectedFile(collection, path, caseId = state.openCase?.id) {
+async function removeCollectedFile(collection, path, caseId = state.openCase?.id, retireAnalyses = false) {
   if (!caseId || state.openCase?.id !== caseId) return null;
   const name = path.split(/[\\/]/).pop();
-  if (!window.confirm(`Delete ${name} from the evidence tree? Its hash stays in the report, and the `
-    + `deletion is refused if the file changed since the collection.`)) return null;
+  if (!window.confirm(`Delete the imported copy of ${name} from case storage? `
+    + (retireAnalyses ? "Its exclusive analysis views will be closed; shared grids are kept. " : "")
+    + `Parsed results and its recorded hash stay in the case. Deletion is refused if the file changed since collection.`)) return null;
   try {
     const payload = await apiPost(`/api/cases/${caseId}/collection-files/remove`,
-      { collection, path });
+      { collection, path, ...(retireAnalyses ? {retire_analyses: true} : {}) });
     if (state.openCase?.id !== caseId) return null;
     if ($("retry-modal").classList.contains("show") && retryState.caseId === caseId) await loadReports();
     if (state.openCase?.id !== caseId) return null;
-    return { text: `Deleted: ${name} (${payload.status}, ${String(payload.sha256).slice(0, 12)}…)` };
+    return { text: `Deleted: ${name} (${payload.status}, ${String(payload.sha256).slice(0, 12)}…)`
+      + (payload.warning ? ` — ${payload.warning}` : ""), warning: payload.warning };
   } catch (error) {
     return { text: error.message, error: true };
   }
@@ -3596,6 +3598,35 @@ function treeEncodingCandidates(node) {
     : item.tree_source_files || [{ path: item.source_info?.path || item.source, label: item.label }];
   return files.filter(file => file.path && !/\.(?:evtx?|dat|dll|exe|sqlite|db|zip|gz|e01|pdf|xls[xm]?|lnk|pf)$/i.test(file.path))
     .map(file => ({ path: file.path, label: file.label || file.path, collection: item.collection.key }));
+}
+
+function treeDeleteCandidate(node) {
+  if (!node || !state.openCase) return null;
+  const rawIndex = node.dataset.treeMatchIndex ?? node.dataset.sourceIndex ?? node.dataset.analysis;
+  if (rawIndex === undefined || node.hasAttribute("data-source-more")) return null;
+  const item = analysisAt(Number(rawIndex));
+  if (!item?.collection?.key || item.unavailable_destination || item.source_deleted) return null;
+  let files = item.tree_source_files || [{path: item.source_info?.path || item.source, label: item.label}];
+  if (node.dataset.treeMatch) files = files.filter(file => file.path === node.dataset.treeMatch);
+  else if (node.dataset.sourceFile !== undefined) {
+    const value = sourceTree.get(treeSourceKey(item))?.values[Number(node.dataset.sourceFile)]?.[0];
+    files = files.filter(file => file.path === value || file.label === value);
+  }
+  files = files.filter(file => file.path && !file.deleted);
+  if (files.length !== 1) return null;
+  return {collection: item.collection.key, path: files[0].path, label: files[0].label || item.label};
+}
+
+async function deleteTreeFile(candidate, caseId) {
+  if (!candidate || state.openCase?.id !== caseId) return;
+  const outcome = await removeCollectedFile(candidate.collection, candidate.path, caseId, true);
+  if (!outcome || state.openCase?.id !== caseId) return;
+  if (!outcome.error) {
+    const active = currentAnalysis()?.recorded_path;
+    sourceTree.clear();
+    await openCase(caseId, active);
+  }
+  if (state.openCase?.id === caseId) say(outcome.text, Boolean(outcome.error || outcome.warning));
 }
 
 function openEncodingChooser(candidates) {
@@ -9416,7 +9447,7 @@ function mergedSupportingGrid(item) {
 
 function treeFileMatches(item) {
   if (!treeState.term) return [];
-  const files = item.tree_source_files || [];
+  const files = (item.tree_source_files || []).filter(file => !file.deleted);
   if (files.length <= TREE_FILE_PAGE_SIZE) return files.filter(file => treeMatchesFile(file, treeState.term));
   let matches = treeState.fileMatches.get(item);
   if (!matches) {
@@ -9496,7 +9527,7 @@ function treeLeaf(item, depth, label = item.tree_label || item.label, controls =
     ? familyLayoutButton(item) : "";
   return `<div class="node child ${item.index === state.analysis ? "sel" : ""}" data-analysis="${item.index}"
        style="padding-left:${20 + depth * 12}px" title="${escapeHtml(title)}">
-      <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${action}</div>`
+      <span class="caret"></span><span class="nlabel">${escapeHtml(label)}</span>${item.source_deleted ? '<small>Source deleted</small>' : ""}${action}</div>`
     + (term ? "" : treeSourceChildren(item, depth + 1));
 }
 
@@ -9591,7 +9622,7 @@ function treeFolderIndex(owner) {
   }
   for (const folders of recorded) branch(folders);
   for (const item of owner.members) {
-    const files = item.tree_source_files || [];
+    const files = (item.tree_source_files || []).filter(file => !file.deleted);
     for (const file of treeState.term ? treeFileMatches(item) : files) {
       branch(file.folders || [], item.index).leaves.push({item, file});
     }

@@ -10,6 +10,7 @@ let visibleConnections = [];
 let trackingFilterTimer;
 
 function resetTracking() {
+  if (typeof resetTrackingSheet === "function") resetTrackingSheet();
   trackingRevision++;
   editedObservation = null;
   clearTrackingFilters();
@@ -81,17 +82,20 @@ async function refreshTracking() {
   const params = trackingParams();
   params.set("minutes", $("tracking-minutes").value);
   try {
-    const { events, tags, machines, connections } = await api(`/api/cases/${id}/tracking?${params}`);
+    const { events, tags, machines, connections, sheet } = await api(`/api/cases/${id}/tracking?${params}`);
     if (state.openCase?.id !== id || revision !== trackingRevision) return;
     const selected = new Set(params.getAll("tag"));
     $("tracking-tags").replaceChildren(...tags.map(tag => new Option(tag, tag, false, selected.has(tag))));
     $("tracking-observed-machines").replaceChildren(...machines.map(name => new Option(name, name)));
     displayedEvents = new Map(events.map(event => [event.id, event]));
     visibleConnections = connections;
+    if (typeof renderTrackingSheet === "function") renderTrackingSheet(sheet);
     renderTrackingPage();
     renderTrackingRelationships();
+    return true;
   } catch (error) {
     if (revision === trackingRevision) say(error.message, true);
+    return false;
   }
 }
 
@@ -115,6 +119,7 @@ function renderTrackingPage() {
         <td>${trackingSourceLink(id, event.origin, observationSource(event.origin))}</td>
         <td>${escapeHtml(event.machine)}</td><td>${escapeHtml(event.comment)}</td></tr>`
   ).join("") : `<tr><td colspan="6">${empty}</td></tr>`;
+  if (typeof renderTrackingSheet === "function") renderTrackingSheet();
 }
 
 function renderTrackingRelationships() {
@@ -601,6 +606,7 @@ document.addEventListener("DOMContentLoaded", () => {
     trackingOffset += steps * trackingPageSize;
     renderTrackingPage();
     $("tracking-rows").closest(".gridbody").scrollTop = 0;
+    $("tracking-sheet-grid").closest(".gridbody").scrollTop = 0;
   });
   for (const panel of ["tracking-network-panel", "tracking-sequences-panel"]) $(panel).addEventListener("toggle", renderTrackingRelationships);
   $("tracking-create-action").addEventListener("click", () => {

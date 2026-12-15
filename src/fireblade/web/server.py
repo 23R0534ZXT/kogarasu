@@ -1894,9 +1894,14 @@ def create_app(
         for field in ("collection", "path"):
             if not payload.get(field):
                 raise HTTPException(status_code=400, detail=f"A '{field}' field is required.")
+        if type(payload.get("retire_analyses", False)) is not bool:
+            raise HTTPException(status_code=400, detail="Invalid analysis removal choice.")
         try:
             return library.remove_collection_file(
-                identifier, payload["collection"], payload["path"]
+                identifier,
+                payload["collection"],
+                payload["path"],
+                retire_analyses=payload.get("retire_analyses", False),
             )
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

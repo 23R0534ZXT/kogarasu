@@ -579,6 +579,9 @@ class Library:
                 if key not in collection_cache:
                     collection_cache[key] = self._collection_tree_info(folder / "collections" / key)
             owner = collection_cache.get(key, {})
+            deleted_sources = owner.get("deleted_sources", {})
+            if deleted_sources.get(item.get("source_info", {}).get("path") or item.get("source")):
+                item["source_deleted"] = True
             item["collection"] = (
                 {field: owner[field] for field in ("key", "name", "layout")}
                 if owner
@@ -596,10 +599,17 @@ class Library:
                 self._supporting_tree_name(item, collection_cache)
             if files := owner.get("tree_sources", {}).get(item["recorded_path"]):
                 item["tree_source_files"] = [
-                    {**file, "first_rows": list(file["first_rows"])} for file in files
+                    {
+                        **file,
+                        "first_rows": list(file["first_rows"]),
+                        **({"deleted": True} if deleted_sources.get(file["path"]) else {}),
+                    }
+                    for file in files
                 ]
                 # Retain the human-facing source names for ordinary tree searches too.
-                item["tree_sources"] = [file["label"] for file in files]
+                item["tree_sources"] = [
+                    file["label"] for file in files if not deleted_sources.get(file["path"])
+                ]
             if not include_headers:
                 # The grid gets its column labels with its first page of rows.
                 item["source_info"] = {
@@ -644,9 +654,15 @@ class Library:
         folders = []
         grid_folders = {}
         documents = []
+        deleted_sources = {}
         dependencies = None
         try:
             metadata = json.loads(report.read_text(encoding="utf-8"))
+            deleted_sources = {
+                str(item.get("path")): True
+                for item in metadata.get("files", [])
+                if isinstance(item, dict) and item.get("status") == "deleted"
+            }
             documents = [doc["path"] for doc in metadata.get("documents") or []]
             for document in metadata.get("raw_documents") or metadata.get("documents") or []:
                 info = document.get("source") or {}
@@ -691,6 +707,7 @@ class Library:
             "folders": folders,
             "grid_folders": grid_folders,
             "documents": documents,
+            "deleted_sources": deleted_sources,
         }
         if (
             stamp
@@ -8194,7 +8211,9 @@ class Library:
         return {"path": str(path), "ignored": bool(ignored)}
 
     @_case_operation
-    def remove_collection_file(self, identifier: str, collection: str, path: str) -> dict:
+    def remove_collection_file(
+        self, identifier: str, collection: str, path: str, *, retire_analyses: bool = False
+    ) -> dict:
         """Delete a collected file after proving it is the one that was collected.
 
         The core's `remove_source` refuses when the hash changed: the evidence tree is
@@ -8219,19 +8238,75 @@ class Library:
         # browser, or copied into its evidence folder) can be deleted from the evidence tree. An
         # original that was read where it stands is left alone; it can be set aside instead.
         located = Path(str(entry.get("path", ""))).resolve()
-        if folder.resolve() not in located.parents:
+        owned = [folder, *self.import_storage.attached(folder).values()]
+        if not any(root.resolve() in located.parents for root in owned):
             raise ServiceError(
                 "This file is an original outside the case: Kogarasu never deletes it. "
                 "Set it aside from the report instead."
             )
+        retirement = (
+            self._prepare_source_retirement(identifier, located) if retire_analyses else None
+        )
         record = report_actions.remove_source(entry)
         entry.update(record)
         self._write_collection_report(file, payload)
-        return {
+        result = {
             "path": str(path),
             "status": record.get("status", "deleted"),
             "sha256": record.get("sha256", ""),
         }
+        if retire_analyses:
+            result["closed_analyses"] = 0
+            if retirement:
+                try:
+                    result["closed_analyses"] = retirement()
+                except (ServiceError, OSError, ValueError, KeyError) as error:
+                    result["warning"] = (
+                        f"The copy was deleted, but its parsed views could not be closed: {error}"
+                    )
+        return result
+
+    def _prepare_source_retirement(self, identifier, source):
+        summary = self.case(identifier, include_headers=False)
+        indices = set()
+        for item in summary["analyses"]:
+            paths = [file["path"] for file in item.get("tree_source_files", [])]
+            if not paths:
+                paths = [item.get("source_info", {}).get("path") or item.get("source")]
+            resolved = {Path(path).resolve() for path in paths if isinstance(path, str) and path}
+            if resolved == {source}:
+                indices.add(item["index"])
+        if not indices:
+            return None
+        data = self.library.read(identifier)
+        folder = self.library.folder(identifier)
+        snapshots, active, closed = self._read_case_session(folder, data, with_closed=True)
+        if max(indices) >= len(snapshots):
+            raise ServiceError("The source analyses changed. Refresh the case before deleting.")
+        remaining = [entry for index, entry in enumerate(snapshots) if index not in indices]
+        new_active = (
+            -1
+            if not remaining
+            else 0
+            if active in indices
+            else sum(index < active for index in range(len(snapshots)) if index not in indices)
+        )
+        archived = [*closed, *(entry for index, entry in enumerate(snapshots) if index in indices)]
+
+        def commit():
+            self.close_case(identifier)
+            self.library.save(
+                identifier,
+                remaining,
+                new_active,
+                data.get("collections", []),
+                data.get("active_collection"),
+                data.get("revision"),
+                closed=archived,
+            )
+            return len(indices)
+
+        return commit
 
     @_case_operation
     def retry_file(
