@@ -1,6 +1,6 @@
 # Tree file deletion Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Delete an imported copy directly from its tree context menu with confirmation.
 **Architecture:** Reuse the collected-file removal route and its recorded hash. Resolve
@@ -32,12 +32,12 @@ Test `tests/web/test_tree_file_delete.py`, `tests/web/test_browser_tree_file_del
 **Interfaces:** Reuse `Library.remove_collection_file(identifier, collection, path)`;
 add `treeDeleteCandidate(node)` returning one `{collection, path, label}` or `null`.
 
-- [ ] Add failing API tests for case-owned external copies, protected originals,
+- [x] Add failing API tests for case-owned external copies, protected originals,
   changed sources and sibling retention.
-- [ ] Add failing browser tests for context-menu deletion, cancellation, a nonactive
+- [x] Add failing browser tests for context-menu deletion, cancellation, a nonactive
   tree target and a source leaf in a combined grid.
-- [ ] Extend the existing ownership check using attached registered case roots;
+- [x] Extend the existing ownership check using attached registered case roots;
   wire the tree action to the existing confirmation and removal endpoint.
-- [ ] Refresh inventory/status after success and explain retained parsed results.
-- [ ] Run focused API and browser tests, lint, formatting and JavaScript syntax.
-- [ ] Commit and document the new context-menu command.
+- [x] Refresh inventory/status after success and explain retained parsed results.
+- [x] Run focused API and browser tests, lint, formatting and JavaScript syntax.
+- [x] Commit and document the new context-menu command.

@@ -31,6 +31,7 @@ from fireblade.web import (
     scenario,
     timeline_views,
     tracking,
+    tracking_sheet,
 )
 from fireblade.web.export_templates import selected
 from fireblade.web.service import ServiceError, _case_operation
@@ -262,12 +263,30 @@ def register(app, library):
         }
         return {
             "events": events,
+            "sheet": tracking_sheet.layout(data),
             "tags": sorted(
                 {tag for event in all_events for tag in event["tags"]}, key=str.casefold
             ),
             "machines": [machines[key] for key in sorted(machines)],
             "connections": tracking.relationships(events, minutes),
         }
+
+    @app.get(base + "/tracking/sheet")
+    @operation
+    def get_tracking_sheet(library, identifier: str):
+        return tracking_sheet.layout(row_tags.load_tracking(library, identifier))
+
+    @app.patch(base + "/tracking/sheet")
+    @operation
+    def patch_tracking_sheet(library, identifier: str, payload: dict):
+        try:
+            return tracking_sheet.apply(
+                library.library.folder(identifier),
+                payload,
+                library.library.read(identifier)["display_timezone"],
+            )
+        except tracking_sheet.SheetConflict as error:
+            raise HTTPException(409, str(error)) from error
 
     @app.get(base + "/tracking/tags")
     @operation

@@ -183,6 +183,7 @@ def observation_search_text(event):
             *event["tags"],
             *(origin.get(key) or "" for key in ("file", "artifact", "column")),
             event.get("context", {}).get("summary", ""),
+            *(str(value) for value in (event.get("sheet_values") or {}).values()),
         ]
     ).casefold()
 
@@ -393,7 +394,10 @@ def origin_text(origin):
 
 
 def tables(data, events, evidence, *, display_timezone=None):
-    """Use the six sheets and field order of the supplied follow-up model."""
+    """Use the follow-up model, including the analyst's custom journal columns."""
+    from fireblade.web.tracking_sheet import custom_columns, value
+
+    extra_columns = custom_columns(data)
     from fireblade.core.timestamps import case_time
 
     def when(value):
@@ -425,6 +429,7 @@ def tables(data, events, evidence, *, display_timezone=None):
                 "Source de l’information",
                 "Machine impactée",
                 "Commentaires",
+                *(column["label"] for column in extra_columns),
             ),
             [
                 (
@@ -435,6 +440,7 @@ def tables(data, events, evidence, *, display_timezone=None):
                     origin_text(e.get("origin")),
                     e["machine"],
                     " · ".join(filter(None, (e["verdict"], ", ".join(e["tags"]), e["comment"]))),
+                    *(value(e, column["key"]) for column in extra_columns),
                 )
                 for e in events
             ],
