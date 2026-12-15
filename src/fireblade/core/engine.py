@@ -815,11 +815,12 @@ class Case:
         machine has), one thread reads, and the previous limits come back afterwards.
         Returns False, leaving the transaction to be restarted, when even that is not enough.
         """
-        from fireblade.core.settings import physical_memory_mb
+        from fireblade.core.settings import available_memory_mb
 
         # About a third of a MiB per column held by the reader, plus a margin for the rest.
         wanted = max(self.settings.memory_mb, int((len(headers) + len(extras)) * 0.35) + 512)
-        ceiling = max(self.settings.memory_mb, int(physical_memory_mb() * 0.7))
+        # A container's RAM limit can be much smaller than the physical host.
+        ceiling = max(64, int(available_memory_mb() * 0.7))
         # Never more than three times what the analyst configured: the setting stays a budget.
         budget = min(wanted, ceiling, 3 * self.settings.memory_mb)
         if budget <= self.settings.memory_mb and self.settings.effective_threads <= 1:

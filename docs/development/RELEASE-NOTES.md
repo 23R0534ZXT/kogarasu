@@ -17,6 +17,25 @@ four parsing workers, importing and combining 1,200 CSVs took 21.4 seconds
 instead of 30.4. The 672,000-row collection took 17.6 seconds instead of
 21.1. The checks matched rows, column values and source fingerprints.
 
+## Container revision 0.16.7-r9
+
+This maintenance revision keeps version **0.16.7** and the existing case format.
+
+Erasure checks the planned file's identity and fingerprint again before writing.
+Changed or replaced files are retained and the operation is reported as incomplete.
+
+Case information and client reports include archive receipts and saved descriptions
+from attached import destinations. These descriptions survive a portable handoff.
+Observation graphs retain their time-based links when external imports are combined,
+including compact grids. Wide CSV retries respect the container's available memory.
+
+Invalid command values are refused with a client error. Text readers keep a recognized
+table's fields when a later sampled row is malformed, alongside the original text and
+the reading diagnostic. After destination discovery, keyboard focus returns to the
+source chooser unless the analyst has already moved it elsewhere.
+
+[Qualification scope](../validation/reports/0.16.7-r9.md)
+
 ## Container revision 0.16.7-r4
 
 A split artifact family keeps a named group in the folder and flat trees. Its

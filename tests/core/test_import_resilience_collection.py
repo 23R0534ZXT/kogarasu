@@ -291,23 +291,24 @@ def test_many_file_workers_deduplicate_only_equivalent_interpretations(tmp_path)
         )
 
 
-def test_index_distinguishes_structured_txt_from_literal_lines(tmp_path):
+def test_index_deduplicates_equivalent_structured_text_suffixes(tmp_path):
     data = b"Name|Badge\nAda|001\nBen|002\n"
     markdown, text = tmp_path / "literal.md", tmp_path / "roster.txt"
     for path in (markdown, text):
         path.write_bytes(data)
     index = tmp_path / "index"
-    for path, name, field, expected in (
-        (markdown, "first", "Text", ["Name|Badge", "Ada|001", "Ben|002"]),
-        # Structured text retains the literal source header as its first record.
-        (text, "second", "Badge", [None, "001", "002"]),
-    ):
+    for path, name in ((markdown, "first"), (text, "second")):
         work = Collection(path, tmp_path / name, ToolPack(tmp_path / "pack"), index_folder=index)
         work.read_everything = True
         report = work.parse()
-        assert values(report, field) == expected
+        if path == markdown:
+            assert values(report, "Text") == ["Name|Badge", "Ada|001", "Ben|002"]
+            assert values(report, "Badge") == [None, "001", "002"]
+        else:
+            assert entry_for(report, path)["status"] == "duplicate"
+            assert not report["documents"]
         assert entry_for(report, path)["sha256"] == hashlib.sha256(data).hexdigest()
-    assert len(read_index(index)) == 2
+    assert len(read_index(index)) == 1
 
 
 @pytest.mark.parametrize(

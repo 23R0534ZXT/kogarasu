@@ -13,7 +13,7 @@ from _audit import pick_import_source
 from _browser import serving  # noqa: E402
 
 pytest.importorskip("playwright.sync_api")
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 
 @pytest.fixture()
@@ -54,8 +54,8 @@ def test_a_case_is_created_saved_imported_renamed_and_erased(page, host):
     _base, root, tmp = host
     # Create -------------------------------------------------------------------------
     library = page.locator("#cases-view")
-    assert library.get_by_role("heading", name="Your case library is empty").is_visible()
-    assert library.get_by_role("button", name="Import a portable case…").is_visible()
+    expect(library.get_by_role("heading", name="Your case library is empty")).to_be_visible()
+    expect(library.get_by_role("button", name="Import a portable case…")).to_be_visible()
     assert library.get_by_role("button", name="Erase the case…").count() == 0
     assert library.get_by_role("button", name="Group…", exact=True).count() == 0
     library.get_by_role("button", name="New case…").click()

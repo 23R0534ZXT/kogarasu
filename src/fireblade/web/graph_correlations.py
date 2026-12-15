@@ -123,13 +123,16 @@ def _read_rows(case, positions, preferred, setting=None):
         yield row, time, {name: value for (name, _), value in zip(columns, cells, strict=True)}
 
 
-def _original_documents(folder, session, aliases):
+def _original_documents(library, folder, session, aliases):
     """Registered original schemas and view clocks, including merged families."""
     documents = {}
+    roots = (folder, *library.import_storage.attached(folder).values())
     for collection in session["collections"]:
         receipt = Path(collection["path"]) / "collection.json"
         try:
-            if receipt.resolve() != receipt or not receipt.is_relative_to(folder):
+            if receipt.resolve() != receipt or not any(
+                receipt.is_relative_to(root) for root in roots
+            ):
                 continue
             with receipt.open("rb") as stream:
                 content = stream.read(MAX_MANIFEST + 1)
@@ -140,7 +143,7 @@ def _original_documents(folder, session, aliases):
                 name = document["path"]
                 path = Path(aliases.get(name, name).replace("\\", "/"))
                 path = path if path.is_absolute() else folder / path
-                if path.is_relative_to(folder):
+                if any(path.is_relative_to(root) for root in roots):
                     documents[path] = document
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             continue
@@ -211,7 +214,7 @@ def _read_sources(library, identifier, folder, keys):
                             rows = _read_rows(case, wanted, preferred, setting)
                         else:
                             if originals is None:
-                                originals = _original_documents(folder, session, aliases)
+                                originals = _original_documents(library, folder, session, aliases)
                             original = originals.get(raw)
                             if original is None or not raw.is_file() or raw.resolve() != raw:
                                 # Legacy grids without a registered original schema

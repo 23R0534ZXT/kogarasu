@@ -172,3 +172,57 @@ def test_the_certificate_is_also_a_pdf(tmp_path):
     data = target.read_bytes()
     assert data.startswith(b"%PDF-") and data.rstrip().endswith(b"%%EOF")
     assert (tmp_path / "certificat.pdf.partial").exists() is False
+
+
+@pytest.mark.parametrize("replacement", ("symlink", "hardlink", "new_file", "growth", "content"))
+@pytest.mark.parametrize("method", ("dod3", "quick"))
+def test_changed_planned_file_is_retained_and_never_reported_as_destroyed(
+    tmp_path, replacement, method
+):
+    folder = case_folder(tmp_path)
+    path = witness_file(folder, size=32)
+    entries = plan([path], folder, method=method)
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"outside evidence" * 512)
+    original = outside.read_bytes()
+    if replacement in ("symlink", "hardlink", "new_file"):
+        path.unlink()
+        if replacement == "symlink":
+            path.symlink_to(outside)
+        elif replacement == "hardlink":
+            path.hardlink_to(outside)
+        else:
+            path.write_bytes(b"replacement evidence")
+    elif replacement == "growth":
+        with path.open("ab") as stream:
+            stream.write(b"later evidence")
+    else:
+        path.write_bytes(b"x" * 32)
+    record = destroy(entries, method)
+    assert record["status"] == "partial"
+    assert record["files"][0]["state"] == "failed"
+    assert not record["files"][0]["deleted"]
+    assert not record["files"][0]["verified"]
+    assert outside.read_bytes() == original
+    assert path.exists()
+
+
+def test_replacement_during_write_preparation_does_not_change_another_file(tmp_path, monkeypatch):
+    folder = case_folder(tmp_path)
+    path = witness_file(folder, size=32)
+    entries = plan([path], folder)
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"outside evidence" * 512)
+    original = outside.read_bytes()
+    make_writable = destruction._make_writable
+
+    def replace(prepared, *args, **kwargs):
+        make_writable(prepared, *args, **kwargs)
+        prepared.unlink()
+        prepared.symlink_to(outside)
+
+    monkeypatch.setattr(destruction, "_make_writable", replace)
+    record = destroy(entries, "dod3")
+    assert record["status"] == "partial"
+    assert record["files"][0]["state"] == "failed"
+    assert outside.read_bytes() == original

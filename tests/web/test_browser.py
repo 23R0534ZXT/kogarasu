@@ -54,7 +54,9 @@ def test_a_menu_command_runs_when_it_is_pressed_with_the_mouse(page):
 
 
 def test_every_menu_opens_and_lists_its_commands(page):
-    names = page.eval_on_selector_all(".menubar .m", "els => els.map(e => e.dataset.menu)")
+    names = page.eval_on_selector_all(
+        ".menubar .m[data-menu]", "els => els.map(e => e.dataset.menu)"
+    )
     assert len(names) >= 8
     for name in names:
         _press(page, f'.menubar .m[data-menu="{name}"]')

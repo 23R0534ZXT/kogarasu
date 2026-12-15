@@ -1888,7 +1888,7 @@ class Library:
         core would guess, and every column of the analysis is kept: a profile is a
         presentation, it never rewrites a value.
         """
-        clean = (name or "").strip()
+        clean = name.strip() if isinstance(name, str) else ""
         if not clean:
             raise ServiceError("Give the profile a name.")
         from fireblade.core.timeline import guess_time_column
@@ -2223,13 +2223,16 @@ class Library:
 
     @staticmethod
     def _display_fields(layout: dict) -> dict:
+        widths = layout.get("widths") or {}
+        if not isinstance(widths, dict):
+            raise ServiceError("Column widths must be an object keyed by column number.")
         hidden = [int(value) for value in layout.get("hidden") or [] if int(value) >= 0]
         empty = {int(value) for value in layout.get("hidden_empty") or [] if int(value) > 0}
         empty_column_revision = layout.get("empty_column_revision", 0)
         return {
             "widths": {
                 str(key): int(value)
-                for key, value in (layout.get("widths") or {}).items()
+                for key, value in widths.items()
                 if str(key).isdigit() and int(value) > 0
             },
             "hidden": hidden,
@@ -2275,7 +2278,7 @@ class Library:
         interval, the summaries and totals, the group order and footers, bookmarks only, and the
         highlighted text — the fields the desktop's "Save the view" keeps.
         """
-        clean = (name or "").strip()
+        clean = name.strip() if isinstance(name, str) else ""
         if not clean or len(clean) > 120:
             raise ServiceError("Invalid view name (1 to 120 characters).")
         case = self._recorded_case(identifier, index, (view or {}).get("recorded_path"))
@@ -2774,6 +2777,10 @@ class Library:
         self, identifier: str, index: int, rules: list, *, recorded_path: str | None = None
     ) -> dict:
         """Store the rules with the core's own FormatRule/FilterGroup objects."""
+        if rules is not None and (
+            not isinstance(rules, list) or any(not isinstance(item, dict) for item in rules)
+        ):
+            raise ServiceError("Colour rules must be a list of rule objects.")
         cleaned = []
         for item in rules or []:
             column = item.get("column")
@@ -4178,7 +4185,8 @@ class Library:
     def add_action(self, identifier: str, fields: dict) -> dict:
         from fireblade.core.case_workspace import add_action
 
-        title = (fields or {}).get("title", "").strip()
+        title = (fields or {}).get("title", "")
+        title = title.strip() if isinstance(title, str) else ""
         if not title:
             raise ServiceError("An action title is required.")
         allowed = {
@@ -5573,7 +5581,7 @@ class Library:
         from fireblade.core import coverage as coverage_core
         from fireblade.core.workspace_reader import WorkspaceReader
 
-        if expected not in coverage_core.EXPECTED:
+        if not isinstance(expected, str) or expected not in coverage_core.EXPECTED:
             raise ServiceError(f"Unknown coverage profile: {expected}")
         snapshots = self._snapshots(identifier, include_closed=True, include_missing=True)
         if not snapshots:
