@@ -377,7 +377,6 @@ def create_app(
     )
 
     app.add_middleware(BrowserOrigin, offline=offline.enabled())
-    app.include_router(memory_router(library, memory_worker))
 
     @app.exception_handler(UnknownCase)
     async def _unknown_case(_request, exc: UnknownCase):
@@ -2616,5 +2615,6 @@ def create_app(
             {"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None)
         )
 
+    app.include_router(memory_router(library, memory_worker))
     app.state.library = library
     return app
