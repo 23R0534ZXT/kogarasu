@@ -161,6 +161,42 @@ def _key(*parts):
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
 
 
+def owned_receipt(folder, run, collection, attempt):
+    if collection.parent != folder / "collections" or collection.resolve() != collection:
+        raise FileNotFoundError("The output is outside its published memory collection.")
+    report_path = collection / "collection.json"
+    if report_path.is_symlink() or not report_path.is_file():
+        raise FileNotFoundError("The extraction receipt is unavailable.")
+    receipt = json.loads(report_path.read_bytes())
+    identity = receipt.get("memory", {})
+    if (
+        receipt.get("kind") != "memory"
+        or identity.get("run_id") != run["id"]
+        or identity.get("attempt") != attempt
+        or identity.get("source", {}).get("id") != run["source_id"]
+    ):
+        raise ValueError("The published collection does not belong to this memory run.")
+    return report_path, receipt
+
+
+def extraction_receipt(folder, run, entry, target):
+    collection = target.parent.parent
+    artifact = _key(entry["plugin_id"], entry["file"]) + ".artifact"
+    if target != collection / "files" / artifact:
+        raise FileNotFoundError("Invalid published memory extraction path.")
+    report_path, receipt = owned_receipt(folder, run, collection, entry["attempt"])
+    keys = ("plugin_id", "file", "sha256", "size", "attempt")
+    published = next(
+        (item for item in receipt["memory_files"] if all(item[key] == entry[key] for key in keys)),
+        None,
+    )
+    if not published or (
+        published.get("storage") != entry["storage"] and not published.get("removed_at")
+    ):
+        raise ValueError("The extraction does not match the published receipt.")
+    return report_path, receipt, published
+
+
 def _grid(stage, temporary, collection, identity, result, settings):
     key = _key(result["plugin_id"])
     relative_csv = Path("results") / f"{key}.csv"
@@ -297,8 +333,9 @@ def _publish(library, identifier, run_id, attempt, source, output_dir, raw_manif
         raise ValueError("Invalid memory attempt number.")
     original = source
     source = {key: original[key] for key in ("id", "name", "sha256", "size", "os")}
-    if "archive" in original:
-        source["archive"] = original["archive"]
+    for key in ("archive", "remote"):
+        if key in original:
+            source[key] = original[key]
     _digest(source["sha256"])
     identity = {"run_id": run_id, "attempt": attempt, "source": source}
     results, files = _manifest(raw_manifest, attempt)

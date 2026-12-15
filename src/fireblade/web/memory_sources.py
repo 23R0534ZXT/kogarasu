@@ -17,12 +17,16 @@ BLOCK_BYTES = 1024**2
 MAX_SOURCE_BYTES = 4 * 1024**4
 MAX_SYMBOL_BYTES = 256 * 1024**2
 MAX_RECORD_BYTES = 4096
+MAX_SOURCE_RECEIPT_BYTES = 24 * 1024
 MAX_UPLOAD_CHUNK_BYTES = 64 * 1024**2
 UPLOAD_ID = re.compile(r"[0-9a-f]{32}")
 HEX = re.compile(r"[0-9a-f]{64}")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+REMOTE_BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+REMOTE_ETAG = re.compile(r'"[!#-~]+"')
 SYMBOL_SUFFIXES = (".json", ".json.xz", ".json.gz", ".json.bz2")
 PUBLIC_FIELDS = ("id", "name", "size", "sha256", "os")
+RECEIPT_STATES = ("active", "removing", "removing-external", "removed")
 
 
 class UploadOffsetConflict(ValueError):
@@ -127,10 +131,10 @@ def _ensure_space(directory: int, size: int) -> None:
         raise ValueError("The memory destination lacks space for this file.")
 
 
-def _read_record(path: Path) -> dict:
+def _read_record(path: Path, *, max_bytes: int = MAX_RECORD_BYTES) -> dict:
     with _open_file(path) as stream:
-        data = stream.read(MAX_RECORD_BYTES + 1)
-    if len(data) > MAX_RECORD_BYTES:
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
         raise ValueError("The memory record exceeds its size limit.")
     record = json.loads(data)
     if not isinstance(record, dict):
@@ -165,12 +169,66 @@ def _archive_provenance(value) -> dict:
     return dict(value)
 
 
+def _object_key(key):
+    if (
+        not isinstance(key, str)
+        or not 1 <= len(key.encode("utf-8", errors="surrogatepass")) <= 1024
+        or any(part in ("", ".", "..") for part in key.split("/"))
+        or any(ord(char) < 32 or ord(char) == 127 or char == "\\" for char in key)
+    ):
+        raise ValueError("An object key without relative path segments is required.")
+    return key
+
+
+def _version_id(value):
+    if value is not None and (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= 1024
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        raise ValueError("The object version identifier is invalid.")
+    return value
+
+
+def _remote_provenance(value) -> dict:
+    if not isinstance(value, dict) or set(value) != {
+        "connector_id",
+        "bucket",
+        "key",
+        "version_id",
+        "etag",
+    }:
+        raise ValueError("Invalid remote memory source provenance.")
+    connector, bucket, etag = value["connector_id"], value["bucket"], value["etag"]
+    if (
+        not isinstance(connector, str)
+        or not LABEL.fullmatch(connector)
+        or not isinstance(bucket, str)
+        or not REMOTE_BUCKET.fullmatch(bucket)
+        or not isinstance(etag, str)
+        or len(etag) > 1024
+        or not REMOTE_ETAG.fullmatch(etag)
+    ):
+        raise ValueError("Invalid remote memory source provenance.")
+    _object_key(value["key"])
+    _version_id(value["version_id"])
+    return dict(value)
+
+
 def _record_id(
-    kind: str, name: str, os_family: str, digest: str, destination: str, archive: dict | None = None
+    kind: str,
+    name: str,
+    os_family: str,
+    digest: str,
+    destination: str,
+    archive: dict | None = None,
+    remote: dict | None = None,
 ) -> str:
     fields = [kind, name, os_family, digest, destination]
     if archive is not None:
         fields.append(archive)
+    if remote is not None:
+        fields.append(remote)
     identity = json.dumps(fields, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(identity.encode("ascii")).hexdigest()
 
@@ -190,6 +248,10 @@ def _payload_name(kind: str, record: dict) -> str:
     return record["id"] + ".data"
 
 
+def _receipt_name(identifier: str, state: str) -> str:
+    return identifier + (".json" if state == "active" else f".{state}.json")
+
+
 class MemorySources:
     def __init__(
         self,
@@ -203,6 +265,13 @@ class MemorySources:
             self.case_folder / "evidence",
             *(Path(path) for path in allowed_roots),
         )
+        mounted_evidence = Path(os.environ.get("FIREBLADE_MEMORY_EVIDENCE_ROOT", ""))
+        if (
+            mounted_evidence.is_absolute()
+            and mounted_evidence != Path(mounted_evidence.anchor)
+            and ".." not in mounted_evidence.parts
+        ):
+            self.allowed_roots += (mounted_evidence,)
         self.destinations = {key: Path(path) for key, path in (destinations or {}).items()}
 
     def _destination(self, label: str) -> Path:
@@ -244,12 +313,16 @@ class MemorySources:
     @staticmethod
     def _public(record: dict) -> dict:
         public = {key: record[key] for key in PUBLIC_FIELDS}
-        if "archive" in record:
-            public["archive"] = record["archive"]
+        for field in ("archive", "remote"):
+            if field in record:
+                public[field] = record[field]
         return public
 
-    def _read_receipt(self, base: Path, kind: str, identifier: str) -> dict:
-        record = _read_record(self._receipts(base, kind) / (identifier + ".json"))
+    def _read_receipt(self, base: Path, kind: str, identifier: str, state: str) -> dict:
+        record = _read_record(
+            self._receipts(base, kind) / _receipt_name(identifier, state),
+            max_bytes=MAX_SOURCE_RECEIPT_BYTES,
+        )
         if (
             type(record.get("version")) is not int
             or record["version"] != 1
@@ -265,22 +338,36 @@ class MemorySources:
         _validate_size(record["size"], MAX_SYMBOL_BYTES if kind == "symbols" else MAX_SOURCE_BYTES)
         _validate_hash(digest)
         archive = _archive_provenance(record["archive"]) if "archive" in record else None
+        remote = _remote_provenance(record["remote"]) if "remote" in record else None
         if (
             not isinstance(destination, str)
             or (destination and (kind == "symbols" or not LABEL.fullmatch(destination)))
-            or (archive is not None and kind != "sources")
-            or _record_id(kind, name, os_family, digest, destination, archive) != identifier
+            or ((archive is not None or remote is not None) and kind != "sources")
+            or _record_id(kind, name, os_family, digest, destination, archive, remote) != identifier
         ):
             raise ValueError("Invalid memory source receipt identity.")
         return record
 
-    def _find(self, kind: str, identifier: str) -> tuple[Path, dict]:
+    def _receipt_at(self, base: Path, kind: str, identifier: str) -> tuple[dict, str]:
+        for state in RECEIPT_STATES:
+            try:
+                return self._read_receipt(base, kind, identifier, state), state
+            except FileNotFoundError:
+                continue
+        raise FileNotFoundError("The memory source is unavailable.")
+
+    def _find(
+        self, kind: str, identifier: str, *, include_removed: bool = False
+    ) -> tuple[Path, dict, str]:
         _validate_hash(identifier)
         for base in self._roots():
             try:
-                return base, self._read_receipt(base, kind, identifier)
+                record, state = self._receipt_at(base, kind, identifier)
             except FileNotFoundError:
                 continue
+            if include_removed or state == "active":
+                return base, record, state
+            break
         raise FileNotFoundError("The memory source is unavailable.")
 
     def _list(self, kind: str) -> list[dict]:
@@ -292,21 +379,26 @@ class MemorySources:
             except FileNotFoundError:
                 continue
             for name in sorted(names):
-                identifier = name.removesuffix(".json")
+                identifier, _, state = name.removesuffix(".json").partition(".")
                 if (
                     name.endswith(".json")
                     and HEX.fullmatch(identifier)
+                    and state in ("", *RECEIPT_STATES[1:])
                     and identifier not in records
                 ):
-                    records[identifier] = self._public(self._read_receipt(base, kind, identifier))
-        return list(records.values())
+                    receipt, state = self._receipt_at(base, kind, identifier)
+                    records[identifier] = self._public(receipt) if state == "active" else None
+        return [record for record in records.values() if record is not None]
 
     def _record_path(self, base: Path, kind: str, record: dict) -> Path:
+        local = self._payloads(base, kind) / _payload_name(kind, record)
+        if not record["destination"] or local.exists() or local.is_symlink():
+            return local
+        return self._external_payload_path(base, kind, record)
+
+    def _external_payload_path(self, base: Path, kind: str, record: dict) -> Path:
         destination = record["destination"]
         name = _payload_name(kind, record)
-        local = self._payloads(base, kind) / name
-        if not destination or local.exists() or local.is_symlink():
-            return local
         if base == self.case_folder:
             return self._payloads(self._destination(destination), kind) / name
         return base / "evidence" / ".destinations" / destination / "memory" / name
@@ -338,7 +430,7 @@ class MemorySources:
             stream.flush()
             os.fsync(stream.fileno())
             if not _publish_file(staging, filename, final, record["id"] + ".json"):
-                existing = self._read_receipt(self.case_folder, kind, record["id"])
+                existing = self._read_receipt(self.case_folder, kind, record["id"], "active")
                 if existing != record:
                     raise ValueError(
                         "The memory source receipt conflicts with its existing identity."
@@ -371,9 +463,12 @@ class MemorySources:
         expected_sha256: str | None,
         destination: str = "",
         archive: dict | None = None,
+        remote: dict | None = None,
     ) -> dict:
         if archive is not None:
             archive = _archive_provenance(archive)
+        if remote is not None:
+            remote = _remote_provenance(remote)
         _validate_name(name, os_family)
         if kind == "symbols":
             _symbol_suffix(name)
@@ -407,7 +502,7 @@ class MemorySources:
             os.fsync(stream.fileno())
             record = {
                 "version": 1,
-                "id": _record_id(kind, name, os_family, sha256, destination, archive),
+                "id": _record_id(kind, name, os_family, sha256, destination, archive, remote),
                 "name": name,
                 "size": size,
                 "sha256": sha256,
@@ -416,6 +511,8 @@ class MemorySources:
             }
             if archive is not None:
                 record["archive"] = archive
+            if remote is not None:
+                record["remote"] = remote
             return self._publish(kind, area, record, staging, filename)
 
     def add_source(
@@ -428,17 +525,20 @@ class MemorySources:
         expected_sha256: str | None = None,
         destination: str = "",
         archive: dict | None = None,
+        remote: dict | None = None,
     ) -> dict:
-        return self._add(
-            "sources",
-            name,
-            os_family,
-            chunks,
-            expected_size=expected_size,
-            expected_sha256=expected_sha256,
-            destination=destination,
-            archive=archive,
-        )
+        with self._locked_inventory("sources", shared=True):
+            return self._add(
+                "sources",
+                name,
+                os_family,
+                chunks,
+                expected_size=expected_size,
+                expected_sha256=expected_sha256,
+                destination=destination,
+                archive=archive,
+                remote=remote,
+            )
 
     def add_path(
         self,
@@ -483,14 +583,97 @@ class MemorySources:
         expected_size: int | None = None,
         expected_sha256: str | None = None,
     ) -> dict:
-        return self._add(
-            "symbols",
-            name,
-            os_family,
-            chunks,
-            expected_size=expected_size,
-            expected_sha256=expected_sha256,
+        with self._locked_inventory("symbols", shared=True):
+            return self._add(
+                "symbols",
+                name,
+                os_family,
+                chunks,
+                expected_size=expected_size,
+                expected_sha256=expected_sha256,
+            )
+
+    @contextmanager
+    def _locked_inventory(self, kind: str, *, shared: bool = False):
+        import fcntl
+
+        with _directory(self._staging(self.case_folder), create=True) as directory:
+            lock = os.open(
+                kind + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600, dir_fd=directory
+            )
+            with os.fdopen(lock, "rb") as stream:
+                fcntl.flock(stream, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+                yield
+
+    def remove_source(self, identifier: str) -> dict:
+        """Withdraw the verified case copy. The caller must protect dependent evidence and runs."""
+        return self._remove("sources", identifier)
+
+    def remove_symbol(self, identifier: str) -> dict:
+        """Retain the validated acquisition receipt while withdrawing its symbol bytes."""
+        return self._remove("symbols", identifier)
+
+    @staticmethod
+    def _move_receipt(directory: int, identifier: str, old: str, new: str) -> None:
+        os.replace(
+            _receipt_name(identifier, old),
+            _receipt_name(identifier, new),
+            src_dir_fd=directory,
+            dst_dir_fd=directory,
         )
+        os.fsync(directory)
+
+    def _remove(self, kind: str, identifier: str) -> dict:
+        _validate_hash(identifier)
+        with self._locked_inventory(kind):
+            base, record, state = self._find(kind, identifier, include_removed=True)
+            if state == "removed":
+                return self._public(record)
+
+            local = self._payloads(base, kind) / _payload_name(kind, record)
+            if state == "active":
+                path = self._record_path(base, kind, record)
+            elif state == "removing-external":
+                # Resume on the original destination even if a local copy now exists.
+                path = self._external_payload_path(base, kind, record)
+            else:
+                path = local
+
+            with (
+                _directory(self._receipts(base, kind)) as receipts,
+                _directory(path.parent) as directory,
+            ):
+                try:
+                    with _open_file(path) as stream:
+                        fingerprint = self._verify_open_file(stream, record)
+                except FileNotFoundError:
+                    if state == "active":
+                        raise
+                else:
+                    info = os.stat(path.name, follow_symlinks=False, dir_fd=directory)
+                    if (
+                        not stat.S_ISREG(info.st_mode)
+                        or info.st_uid != os.geteuid()
+                        or info.st_nlink != 1
+                        or (
+                            info.st_dev,
+                            info.st_ino,
+                            info.st_size,
+                            info.st_mtime_ns,
+                            info.st_ctime_ns,
+                        )
+                        != fingerprint
+                    ):
+                        raise ValueError("The memory payload is not an intact case-owned file.")
+                    if state == "active":
+                        # Restored data can be local while preserving its original destination label.
+                        pending = "removing" if path == local else "removing-external"
+                        self._move_receipt(receipts, identifier, state, pending)
+                        state = pending
+                    os.unlink(path.name, dir_fd=directory)
+                os.fsync(directory)
+                self._move_receipt(receipts, identifier, state, "removed")
+            return self._public(record)
 
     def list_sources(self) -> list[dict]:
         return self._list("sources")
@@ -507,20 +690,20 @@ class MemorySources:
     @contextmanager
     def open_source(self, identifier: str, *, verify: bool = True):
         """Use a single verified file handle for archive inspection and member extraction."""
-        base, record = self._find("sources", identifier)
+        base, record, _ = self._find("sources", identifier)
         with _open_file(self._record_path(base, "sources", record)) as stream:
             fingerprint = self._verify_open_file(stream, record, verify)
             stream.seek(0)
             yield stream, fingerprint
 
     def source_path(self, identifier: str, *, verify: bool = True) -> Path:
-        base, record = self._find("sources", identifier)
+        base, record, _ = self._find("sources", identifier)
         path = self._record_path(base, "sources", record)
         self._verify(path, record, verify)
         return path
 
     def symbol_path(self, identifier: str, *, verify: bool = True) -> Path:
-        base, record = self._find("symbols", identifier)
+        base, record, _ = self._find("symbols", identifier)
         path = self._record_path(base, "symbols", record)
         self._verify(path, record, verify)
         return path
@@ -678,7 +861,10 @@ class MemorySources:
                 "os": upload["os"],
                 "destination": upload["destination"],
             }
-            with _directory(self._staging(area)) as staging:
+            with (
+                self._locked_inventory("sources", shared=True),
+                _directory(self._staging(area)) as staging,
+            ):
                 source = self._publish("sources", area, record, staging, filename)
                 upload["source"] = source
                 self._save_upload(directory, upload)

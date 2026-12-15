@@ -85,6 +85,57 @@ def test_indicators_are_normalised_and_duplicates_refused(tmp_path):
         add_ioc(folder, "pas un domaine !!!")
 
 
+def test_declared_stix_observables_round_trip_in_the_native_ioc_registry(tmp_path):
+    folder, _ = make_case(tmp_path)
+    examples = [
+        ("mac-addr", "AA-BB-CC-00-11-22", "aa:bb:cc:00:11:22"),
+        ("windows-registry-key", r"HKLM\Software\Test", r"HKEY_LOCAL_MACHINE\Software\Test"),
+        ("mutex", r"Global\test-mutex", r"Global\test-mutex"),
+        ("file-path", "C:/Windows/Test/sample.exe", r"C:\Windows\Test\sample.exe"),
+        ("process-name", "sample.exe", "sample.exe"),
+        ("process-cmdline", r'"C:\Test\sample.exe" --inspect', r'"C:\Test\sample.exe" --inspect'),
+        ("email-addr", "Analyst@EXAMPLE.TEST", "Analyst@example.test"),
+        ("autonomous-system", "AS64496", "64496"),
+        ("network-traffic", "00080", "80"),
+        ("artifact-sha256", "A" * 64, "a" * 64),
+    ]
+    for kind, raw, expected in examples:
+        entry = add_ioc(folder, raw, kind)
+        assert entry["kind"] == kind
+        assert entry["value"] == expected
+    assert [(entry["kind"], entry["value"]) for entry in load(folder)["iocs"]] == [
+        (kind, expected) for kind, _, expected in examples
+    ]
+
+
+@pytest.mark.parametrize(
+    "kind, value",
+    [
+        ("mac-addr", "AA:BB:CC:00:11"),
+        ("windows-registry-key", r"INVALID_ROOT\Software"),
+        ("process-name", r"C:\Test\sample.exe"),
+        ("file-path", "relative/file.exe"),
+        ("autonomous-system", "4294967296"),
+        ("network-traffic", "65536"),
+        ("email-addr", "mailbox@example.test,multiple@example.test"),
+        ("mutex", "line\nbreak"),
+    ],
+)
+def test_declared_stix_observable_rejects_malformed_values(tmp_path, kind, value):
+    folder, _ = make_case(tmp_path)
+    with pytest.raises(ValueError):
+        add_ioc(folder, value, kind)
+    assert load(folder)["iocs"] == []
+
+
+def test_bulk_ioc_auto_detection_remains_limited_to_native_hunt_indicators(tmp_path):
+    folder, _ = make_case(tmp_path)
+    result = add_iocs(folder, [r"Global\test-mutex", "AA-BB-CC-00-11-22", "192.0.2.7"])
+    assert result["added"] == 1
+    assert result["skipped"] == 2
+    assert load(folder)["iocs"][0]["kind"] == "ip"
+
+
 def test_a_large_indicator_list_is_imported_in_one_write(tmp_path):
     import time
 

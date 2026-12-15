@@ -562,6 +562,14 @@ def _restore_memory_runs(destination, relocation, storage_paths, member_hashes, 
         write_json(receipt, run)
 
 
+def _assert_memory_removals_finished(case_folder):
+    for receipt in (case_folder / "memory" / "runs").glob("*/run.json"):
+        if receipt.resolve() != receipt or receipt.stat().st_size > MAX_MANIFEST:
+            raise ValueError("Invalid memory run receipt in this case.")
+        if json.loads(receipt.read_bytes()).get("retirement"):
+            raise ValueError("Reopen the case in Host to finish its pending memory result removal before export.")
+
+
 def export_package(
     library,
     data,
@@ -584,6 +592,7 @@ def export_package(
     open_count = len(documents)
     documents.extend(closed_documents)
     case_folder = library.folder(data["id"]).resolve()
+    _assert_memory_removals_finished(case_folder)
     max_bytes = MAX_BYTES if max_bytes is None else max_bytes
     target = Path(target).resolve()
     ensure_export_destination(

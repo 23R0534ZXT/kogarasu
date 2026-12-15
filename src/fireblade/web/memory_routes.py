@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from anyio import from_thread
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
 from fireblade.core import case_workspace
 from fireblade.core.investigations import UnknownCase
-from fireblade.web import memory_archives, memory_artifacts
+from fireblade.web import memory_archives, memory_artifacts, offline
+from fireblade.web.memory_downloads import download_output, open_verified_output
 from fireblade.web.memory_jobs import MemoryConflict, MemoryRuns, MemoryUnavailable
 from fireblade.web.memory_remote import MemoryRemote, RemoteMemoryChanged, RemoteMemoryUnavailable
 from fireblade.web.memory_sources import UploadOffsetConflict
@@ -84,6 +84,27 @@ class RuleSet(Input):
     enabled: bool | None = None
 
 
+class CopyYara(Input):
+    name: str = Field(min_length=1, max_length=160)
+
+
+class GitHubYara(Input):
+    url: str = Field(min_length=1, max_length=2048)
+    name: str | None = Field(default=None, max_length=160)
+
+
+class MemoryIndicator(Input):
+    source_id: str = Field(min_length=1, max_length=128)
+    value: str | None = Field(default=None, max_length=8192)
+    kind: str | None = Field(default=None, max_length=64)
+    label: str = Field(default="", max_length=2000)
+    run_id: str | None = Field(default=None, max_length=128)
+    plugin_id: str | None = Field(default=None, max_length=160)
+    attempt: int | None = Field(default=None, strict=True, ge=1)
+    row_id: int | None = Field(default=None, ge=1, le=2_000_000)
+    column: str | None = Field(default=None, max_length=255)
+
+
 def _binary_chunks(request) -> Iterator[bytes]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/octet-stream":
         raise HTTPException(415, "Expected application/octet-stream.")
@@ -121,6 +142,7 @@ def _invoke(action, *args, **kwargs):
         MemoryUnavailable,
         RemoteMemoryUnavailable,
         memory_artifacts.YaraCompilerUnavailable,
+        memory_artifacts.YaraSourceUnavailable,
     ) as exc:
         raise HTTPException(503, str(exc)) from exc
     except (ServiceError, ValueError, OSError) as exc:
@@ -178,6 +200,11 @@ def memory_router(library, command=None):
                 )
 
         return _invoke(add)
+
+    @router.delete("/sources/{source_id}", status_code=204)
+    def remove_source(identifier: str, source_id: str):
+        _invoke(service.remove_source, identifier, source_id)
+        return Response(status_code=204)
 
     @router.get("/sources/{source_id}/members")
     def list_archive_members(identifier: str, source_id: str):
@@ -282,6 +309,11 @@ def memory_router(library, command=None):
 
         return _invoke(add)
 
+    @router.delete("/symbols/{symbol_id}", status_code=204)
+    def remove_symbol(identifier: str, symbol_id: str):
+        _invoke(service.remove_symbol, identifier, symbol_id)
+        return Response(status_code=204)
+
     @router.get("/runs/{run_id}")
     def run_status(identifier: str, run_id: str):
         return service._public(_invoke(service.get, identifier, run_id))
@@ -304,12 +336,8 @@ def memory_router(library, command=None):
     def start(identifier: str, payload: RunRequest):
         def submit():
             request = payload.model_dump(exclude={"request_id"})
-            options = request["options"]
-            if payload.operation == "yara" and (options.get("rule_ids") or options.get("set_ids")):
-                options["rule_versions"] = artifacts(identifier).expand_rules(
-                    options.pop("rule_ids", []), set_ids=options.pop("set_ids", [])
-                )
-                options["rules"] = [rule["text"] for rule in options["rule_versions"]]
+            if payload.operation == "yara":
+                request["options"] = artifacts(identifier).yara_run_options(request["options"])
             return service.start(identifier, payload.request_id, request)
 
         return _invoke(submit)
@@ -318,6 +346,11 @@ def memory_router(library, command=None):
     def control(identifier: str, run_id: str, action: Literal["pause", "resume", "cancel"]):
         return _invoke(service.control, identifier, run_id, action)
 
+    @router.delete("/runs/{run_id}", status_code=204)
+    def clear_yara_scan(identifier: str, run_id: str):
+        _invoke(service.clear_scan, identifier, run_id)
+        return Response(status_code=204)
+
     @router.get("/runs/{run_id}/files/{filename}")
     def download(identifier: str, run_id: str, filename: str):
         def verified():
@@ -325,32 +358,43 @@ def memory_router(library, command=None):
             entry = next((item for item in run["files"] if item.get("id") == filename), None)
             if entry is None:
                 raise FileNotFoundError(filename)
-            path = service.output_path(identifier, run_id, entry)
-            return FileResponse(
-                path,
-                filename=Path(entry["file"]).name,
+            return download_output(
+                service,
+                identifier,
+                run_id,
+                entry,
                 media_type="application/octet-stream",
-                headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
 
         return _invoke(verified)
 
+    @router.delete("/runs/{run_id}/files/{file_id}", status_code=204)
+    def remove_extraction(identifier: str, run_id: str, file_id: str):
+        _invoke(service.remove_file, identifier, run_id, file_id)
+        return Response(status_code=204)
+
     @router.get("/runs/{run_id}/results/{plugin_id}/download")
-    def download_result(identifier: str, run_id: str, plugin_id: str):
+    def download_result(
+        identifier: str,
+        run_id: str,
+        plugin_id: str,
+        attempt: Annotated[int | None, Query(ge=1)] = None,
+    ):
         def result_file():
             run = service.get(identifier, run_id, resolve=False)
             entry = next(
-                (item for item in run["results"] if item.get("plugin_id") == plugin_id), None
+                (
+                    item
+                    for item in run["results"]
+                    if item.get("plugin_id") == plugin_id
+                    and item.get("storage")
+                    and (attempt is None or item["attempt"] == attempt)
+                ),
+                None,
             )
             if entry is None:
                 raise FileNotFoundError(plugin_id)
-            path = service.output_path(identifier, run_id, entry)
-            return FileResponse(
-                path,
-                filename=Path(entry["file"]).name,
-                media_type="text/csv",
-                headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-            )
+            return download_output(service, identifier, run_id, entry, media_type="text/csv")
 
         return _invoke(result_file)
 
@@ -376,6 +420,97 @@ def memory_router(library, command=None):
             )
 
         return _invoke(graph)
+
+    def yara_run(identifier, run_id):
+        run = service.get(identifier, run_id, resolve=False)
+        if run["operation"] != "yara":
+            raise FileNotFoundError("The requested run is not a YARA scan.")
+        return run
+
+    def yara_output(identifier, run_id):
+        run = yara_run(identifier, run_id)
+        if not run.get("removed_at"):
+            for entry in reversed(run["results"]):
+                if (
+                    entry["status"] in {"complete", "empty"}
+                    and entry.get("storage")
+                    and not entry.get("removed_at")
+                ):
+                    return run, entry
+        raise FileNotFoundError("The published YARA result is unavailable.")
+
+    @router.get("/yara-scans")
+    def list_yara_scans(
+        identifier: str,
+        source_id: str | None = None,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ):
+        def history():
+            if source_id is not None:
+                service.sources(identifier).get_source(source_id)
+            records = [
+                run
+                for run in service.listing(identifier)["runs"]
+                if run["operation"] == "yara"
+                and not run.get("removed_at")
+                and (source_id is None or run["source_id"] == source_id)
+            ]
+            return {
+                "count": len(records),
+                "scans": [
+                    memory_artifacts.yara_scan_summary(yara_run(identifier, run["id"]))
+                    for run in records[offset : offset + limit]
+                ],
+            }
+
+        return _invoke(history)
+
+    @router.get("/yara-scans/{run_id}")
+    def get_yara_scan(identifier: str, run_id: str):
+        return _invoke(lambda: memory_artifacts.yara_scan_summary(yara_run(identifier, run_id)))
+
+    @router.get("/yara-scans/{run_id}/matches")
+    def list_yara_matches(
+        identifier: str,
+        run_id: str,
+        offset: Annotated[int, Query(ge=0, le=2_000_000)] = 0,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ):
+        def page():
+            run, entry = yara_output(identifier, run_id)
+            with open_verified_output(service, identifier, run_id, entry) as stream:
+                rows = memory_artifacts.yara_matches(stream, min(offset, entry["row_count"]), limit)
+            next_page = offset + len(rows["rows"])
+            return {
+                **rows,
+                "offset": offset,
+                "count": entry["row_count"],
+                "next_offset": next_page
+                if rows["rows"] and next_page < entry["row_count"]
+                else None,
+                "source_id": run["source_id"],
+                "run_id": run_id,
+                "plugin_id": entry["plugin_id"],
+                "attempt": entry["attempt"],
+            }
+
+        return _invoke(page)
+
+    @router.get("/yara-scans/{run_id}/download")
+    def download_yara_matches(identifier: str, run_id: str):
+        def result_file():
+            _, entry = yara_output(identifier, run_id)
+            return download_output(
+                service,
+                identifier,
+                run_id,
+                entry,
+                filename="memory-yara-matches.csv",
+                media_type="text/csv",
+            )
+
+        return _invoke(result_file)
 
     @router.get("/yara-rules")
     def list_rules(identifier: str):
@@ -406,10 +541,25 @@ def memory_router(library, command=None):
                 service._need_worker()
                 chunks = bytearray()
                 for chunk in _binary_chunks(request):
-                    if len(chunks) + len(chunk) > 1024**2:
-                        raise ValueError("A YARA rule file is limited to 1 MiB.")
+                    if len(chunks) + len(chunk) > memory_artifacts.MAX_RULE_BYTES:
+                        raise ValueError("A YARA rule file is limited to 256 KiB.")
                     chunks.extend(chunk)
                 return artifacts(identifier, compile_yara=True).import_rules(name, bytes(chunks))
+
+        return _invoke(load)
+
+    @router.post("/yara-rules/import/github", status_code=201)
+    def import_github_rules(identifier: str, payload: GitHubYara):
+        def load():
+            with library.case_activity(identifier):
+                if offline.enabled():
+                    raise memory_artifacts.YaraSourceUnavailable(
+                        "GitHub YARA import is unavailable in offline mode."
+                    )
+                service._need_worker()
+                return artifacts(identifier, compile_yara=True).import_github(
+                    payload.url, name=payload.name
+                )
 
         return _invoke(load)
 
@@ -418,13 +568,21 @@ def memory_router(library, command=None):
         return _invoke(lambda: artifacts(identifier).get_rules(rule_id))
 
     @router.get("/yara-rules/{rule_id}/download")
-    def download_rule(identifier: str, rule_id: str):
-        text = _invoke(lambda: artifacts(identifier).export_rules(rule_id))
+    def download_rule(identifier: str, rule_id: str, sha256: str | None = None):
+        text = _invoke(lambda: artifacts(identifier).export_rules(rule_id, sha256=sha256))
         return Response(
             text,
             media_type="text/plain",
             headers={"Content-Disposition": 'attachment; filename="memory-rule.yar"'},
         )
+
+    @router.post("/yara-rules/{rule_id}/copy", status_code=201)
+    def copy_rule(identifier: str, rule_id: str, payload: CopyYara):
+        def copy():
+            with library.case_activity(identifier):
+                return artifacts(identifier).copy_rules(rule_id, payload.name)
+
+        return _invoke(copy)
 
     @router.delete("/yara-rules/{rule_id}", status_code=204)
     def delete_rule(identifier: str, rule_id: str):
@@ -448,6 +606,27 @@ def memory_router(library, command=None):
 
         return _invoke(save)
 
+    @router.get("/yara-sets/{set_id}")
+    def get_set(identifier: str, set_id: str):
+        return _invoke(lambda: artifacts(identifier).get_rule_set(set_id))
+
+    @router.get("/yara-sets/{set_id}/download")
+    def download_set(identifier: str, set_id: str, sha256: str | None = None):
+        text = _invoke(lambda: artifacts(identifier).export_rule_set(set_id, sha256=sha256))
+        return Response(
+            text,
+            media_type="text/plain",
+            headers={"Content-Disposition": 'attachment; filename="memory-rule-set.yar"'},
+        )
+
+    @router.post("/yara-sets/{set_id}/copy", status_code=201)
+    def copy_set(identifier: str, set_id: str, payload: CopyYara):
+        def copy():
+            with library.case_activity(identifier):
+                return artifacts(identifier).copy_rule_set(set_id, payload.name)
+
+        return _invoke(copy)
+
     @router.delete("/yara-sets/{set_id}", status_code=204)
     def delete_set(identifier: str, set_id: str):
         def delete():
@@ -457,12 +636,121 @@ def memory_router(library, command=None):
         _invoke(delete)
         return Response(status_code=204)
 
+    def indicators(identifier, source_id):
+        library.library.read(identifier)
+        if source_id is not None:
+            service.sources(identifier).get_source(source_id)
+        workspace = case_workspace.load(library.library.folder(identifier))
+        return memory_artifacts.source_indicators(workspace["iocs"], source_id)
+
+    @router.get("/indicators")
+    def list_indicators(
+        identifier: str,
+        source_id: str | None = None,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    ):
+        rows = _invoke(indicators, identifier, source_id)
+        return {"count": len(rows), "indicators": rows[offset : offset + limit]}
+
+    @router.post("/indicators", status_code=201)
+    def add_indicator(identifier: str, payload: MemoryIndicator):
+        def save():
+            with library.case_activity(identifier):
+                source = service.sources(identifier).get_source(payload.source_id)
+                origin = {"source_id": source["id"], "source_sha256": source["sha256"]}
+                record = f"memory:{source['id']}"
+                evidence = (payload.run_id, payload.plugin_id, payload.row_id, payload.column)
+                if (
+                    payload.attempt is not None or any(value is not None for value in evidence)
+                ) and not all(value is not None for value in evidence):
+                    raise ValueError("Supply the run, plugin, row and column together.")
+                value = payload.value
+                if payload.run_id is not None:
+                    run = service.get(identifier, payload.run_id, resolve=False)
+                    if run["source_id"] != source["id"]:
+                        raise FileNotFoundError("The run is outside the selected memory source.")
+                    matching = [
+                        result
+                        for result in run["results"]
+                        if result["plugin_id"] == payload.plugin_id
+                        and result["status"] == "complete"
+                        and (payload.attempt is None or payload.attempt == result["attempt"])
+                    ]
+                    if len(matching) != 1 or payload.row_id > matching[0]["row_count"]:
+                        raise FileNotFoundError("The selected memory result row is unavailable.")
+                    [result] = matching
+                    with open_verified_output(
+                        service, identifier, payload.run_id, result
+                    ) as stream:
+                        value = memory_artifacts.read_memory_cell(
+                            stream, payload.row_id, payload.column
+                        )
+                    observed = case_workspace.normalize_indicator(value, payload.kind)
+                    if payload.value is not None:
+                        declared = case_workspace.normalize_indicator(payload.value, payload.kind)
+                        if (declared.kind, declared.value) != (observed.kind, observed.value):
+                            raise ValueError(
+                                "The indicator does not match the selected evidence cell."
+                            )
+                    origin.update(
+                        run_id=payload.run_id,
+                        plugin_id=payload.plugin_id,
+                        attempt=result["attempt"],
+                        sha256=result["sha256"],
+                        row_id=payload.row_id,
+                        column=payload.column,
+                    )
+                    record += f"/{payload.run_id}/{result['attempt']}/{payload.plugin_id}"
+                if value is None:
+                    raise ValueError(
+                        "Enter an indicator value or choose a published evidence cell."
+                    )
+                observation = {
+                    "record": record,
+                    "line": payload.row_id or 0,
+                    "column": payload.column or "",
+                    "artifact": "Memory evidence",
+                    "file": source["name"],
+                    "memory": origin,
+                }
+                return case_workspace.add_ioc(
+                    library.library.folder(identifier),
+                    value,
+                    payload.kind,
+                    payload.label,
+                    source="Memory evidence",
+                    observation=observation,
+                )
+
+        return _invoke(save)
+
+    @router.get("/indicators/types")
+    def indicator_types(identifier: str):
+        library.library.read(identifier)
+        return {
+            "hunt": sorted(case_workspace.HUNT_IOC_KINDS),
+            "stix": sorted(case_workspace.STIX_IOC_KINDS),
+        }
+
+    @router.delete("/indicators/{ioc_id}/sources/{source_id}", status_code=204)
+    def detach_indicator(identifier: str, ioc_id: str, source_id: str):
+        def remove():
+            with library.case_activity(identifier):
+                service.sources(identifier).get_source(source_id)
+                memory_artifacts.detach_memory_indicator(
+                    library.library.folder(identifier), ioc_id, source_id
+                )
+
+        _invoke(remove)
+        return Response(status_code=204)
+
     @router.get("/indicators/stix")
-    def export_stix(identifier: str):
+    def export_stix(identifier: str, source_id: str | None = None):
         def bundle():
-            library.library.read(identifier)
-            workspace = case_workspace.load(library.library.folder(identifier))
-            return memory_artifacts.stix_bundle(workspace["iocs"], case_id=identifier)
+            return memory_artifacts.stix_bundle(
+                indicators(identifier, source_id), case_id=identifier
+            )
 
         return Response(
             json.dumps(_invoke(bundle), ensure_ascii=True),

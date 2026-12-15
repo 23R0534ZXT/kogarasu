@@ -3,7 +3,10 @@ import hashlib
 import json
 import sys
 from importlib import import_module
+from io import BytesIO
+from zipfile import ZipFile
 
+import httpx
 import pytest
 
 from fireblade.core.case_workspace import add_ioc, load
@@ -139,6 +142,137 @@ def test_yara_without_worker_reports_unavailable_without_compiling(tmp_path, art
     artifacts = artifacts_module.MemoryArtifacts(tmp_path)
     record = artifacts.save_rules("Uncompiled", "rule Example { condition: true }")
     assert record["validation"] == "unavailable"
+
+
+def test_github_repository_import_pins_rule_content_and_member_provenance(
+    tmp_path, artifacts_module
+):
+    archive = BytesIO()
+    with ZipFile(archive, "w") as package:
+        package.writestr("test-head/rules/fixture.yar", "rule Example { condition: true }")
+        package.writestr("test-head/rules/external.yar", 'include "elsewhere.yar"')
+        package.writestr("test-head/readme.txt", "Not a YARA rule")
+        package.comment = b"f" * 40
+
+    def response(request):
+        assert str(request.url) == "https://codeload.github.com/Example/test/zip/HEAD"
+        assert "authorization" not in request.headers
+        return httpx.Response(200, content=archive.getvalue())
+
+    store = artifacts_module.MemoryArtifacts(tmp_path, yara_compiler=lambda text: True)
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        result = store.import_github("https://github.com/Example/test", client=client)
+    [rule] = result["rules"]
+    assert rule["origin"] == {
+        "type": "github",
+        "url": "https://github.com/Example/test",
+        "member": "rules/fixture.yar",
+        "commit": "f" * 40,
+    }
+    assert result["set"]["origin"]["url"] == rule["origin"]["url"]
+    assert [item["member"] for item in result["skipped"]] == ["rules/external.yar"]
+    assert store.export_rule_set(result["set"]["id"]) == "rule Example { condition: true }"
+    assert store.list_rules() == [rule]
+
+
+def test_github_import_refuses_offline_unapproved_origins_and_redirects(
+    tmp_path, artifacts_module, monkeypatch
+):
+    store = artifacts_module.MemoryArtifacts(tmp_path)
+    seen = []
+
+    def response(request):
+        seen.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "https://example.test/other.yar"})
+
+    with httpx.Client(transport=httpx.MockTransport(response), follow_redirects=True) as client:
+        monkeypatch.setenv("FIREBLADE_OFFLINE", "yes")
+        with pytest.raises(artifacts_module.YaraSourceUnavailable, match="offline"):
+            store.import_github("https://github.com/Example/test", client=client)
+        monkeypatch.setenv("FIREBLADE_OFFLINE", "")
+        for url in (
+            "http://github.com/Example/test",
+            "https://github.com@127.0.0.1/Example/test",
+            "https://github.com/Example/test?token=forbidden",
+            "https://github.com/Example/test/blob/main/../bad.yar",
+        ):
+            with pytest.raises(ValueError):
+                store.import_github(url, client=client)
+        assert seen == []
+        with pytest.raises(artifacts_module.YaraSourceUnavailable, match="redirect"):
+            store.import_github(
+                "https://github.com/Example/test/blob/main/example.yara", client=client
+            )
+    assert seen == ["https://raw.githubusercontent.com/Example/test/main/example.yara"]
+    assert store.list_rules() == []
+
+
+def test_github_rule_zip_bounds_the_entire_directory_before_import(
+    tmp_path, artifacts_module, monkeypatch
+):
+    monkeypatch.setattr(artifacts_module, "MAX_GITHUB_ARCHIVE_MEMBERS", 2)
+    archive = BytesIO()
+    with ZipFile(archive, "w") as package:
+        package.writestr("test-head/default.yar", "rule Example { condition: true }")
+        package.writestr("test-head/copying.txt", "example")
+        package.writestr("test-head/readme.txt", "example")
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=archive.getvalue()))
+    store = artifacts_module.MemoryArtifacts(tmp_path)
+    with httpx.Client(transport=transport) as client, pytest.raises(ValueError, match="metadata"):
+        store.import_github("https://github.com/Test/rules", client=client)
+    assert store.list_rules() == []
+
+
+def test_yara_scan_summary_excludes_untrusted_legacy_metadata(artifacts_module):
+    versions = [
+        {
+            "sha256": "a" * 64,
+            "text": "rule text",
+            "origin": {
+                "type": "github",
+                "url": "https://github.com/Test/rules?token=private",
+                "access_token": "private",
+            },
+        }
+    ]
+    payload = artifacts_module.yara_scan_summary(
+        {
+            "request": {"options": {"rule_versions": versions}},
+            "results": [{"row_count": 2}],
+        }
+    )
+    assert payload["rule_versions"] == [{"sha256": "a" * 64}]
+    assert payload["count"] == 2
+
+
+def test_yara_scan_request_keeps_group_version_and_relative_rule_text(tmp_path, artifacts_module):
+    store = artifacts_module.MemoryArtifacts(tmp_path)
+    initial = "rule Example { condition: true }"
+    rule = store.save_rules("Sample", initial)
+    group = store.save_rule_set("Baseline", [rule["id"]])
+    store.save_rules("Latest", "rule Example { condition: false }", rule["id"])
+
+    request = store.yara_run_options({"scope": "process", "pid": [42], "set_ids": [group["id"]]})
+    assert request["rules_text"] == initial
+    assert request["pid"] == [42]
+    assert request["rule_versions"] == [
+        {"id": rule["id"], "name": "Sample", "sha256": rule["sha256"]}
+    ]
+    assert request["rule_set_versions"] == [
+        {"id": group["id"], "name": "Baseline", "sha256": group["sha256"]}
+    ]
+    with pytest.raises(ValueError, match="one source"):
+        store.yara_run_options({"rules_text": initial, "set_ids": [group["id"]]})
+
+
+def test_yara_and_ioc_csv_pivots_use_the_callers_verified_stream(artifacts_module):
+    verified = BytesIO(b"Rule,Value\nFixture,192.0.2.1\nFixture,192.0.2.2\n")
+    matches = artifacts_module.yara_matches(verified, 1, 1)
+    assert matches["rows"] == [{"row_id": 2, "values": {"Rule": "Fixture", "Value": "192.0.2.2"}}]
+    assert not verified.closed
+    verified.seek(0)
+    assert artifacts_module.read_memory_cell(verified, 2, "Value") == "192.0.2.2"
+    assert not verified.closed
 
 
 def test_yara_validation_worker_does_not_inherit_secret_environment(
@@ -563,3 +697,34 @@ def test_stix_bundle_is_readable_by_a_stix_21_consumer(artifacts_module):
         case_id="case-123",
     )
     assert len(stix2.parse(bundle, version="2.1").objects) == 3
+
+
+def test_stix_exports_declared_observables_with_stix_21_object_properties(
+    tmp_path, artifacts_module
+):
+    values = {
+        "file-path": r"C:\Test\it's.exe",
+        "process-name": "sample.exe",
+        "process-cmdline": r'"C:\Test\sample.exe" --inspect',
+        "mac-addr": "AA-BB-CC-00-11-22",
+        "mutex": r"Global\test-mutex",
+        "windows-registry-key": r"HKLM\Software\Test",
+        "network-traffic": "443",
+        "x509-certificate": "b" * 40,
+    }
+    for kind, value in values.items():
+        add_ioc(tmp_path, value, kind, label=kind)
+    bundle = artifacts_module.stix_bundle(load(tmp_path)["iocs"], case_id="case-123")
+    patterns = {item["name"]: item["pattern"] for item in bundle["objects"]}
+    assert patterns == {
+        "file-path": r"[file:name = 'it\'s.exe' AND file:parent_directory_ref.path = 'C:\\Test']",
+        "process-name": "[process:image_ref.name = 'sample.exe']",
+        "process-cmdline": r"""[process:command_line = '"C:\\Test\\sample.exe" --inspect']""",
+        "mac-addr": "[mac-addr:value = 'aa:bb:cc:00:11:22']",
+        "mutex": r"[mutex:name = 'Global\\test-mutex']",
+        "windows-registry-key": r"[windows-registry-key:key = 'HKEY_LOCAL_MACHINE\\Software\\Test']",
+        "network-traffic": "[network-traffic:src_port = 443]",
+        "x509-certificate": "[x509-certificate:hashes.'SHA-1' = '" + "b" * 40 + "']",
+    }
+    reader = pytest.importorskip("stix2")
+    assert len(reader.parse(bundle, version="2.1").objects) == len(values)

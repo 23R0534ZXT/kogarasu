@@ -10,17 +10,19 @@ from urllib.parse import urlsplit
 from fireblade.web import offline
 from fireblade.web.memory_sources import (
     BLOCK_BYTES,
+    LABEL,
     MAX_SOURCE_BYTES,
+    REMOTE_BUCKET,
+    REMOTE_ETAG,
+    _object_key,
     _validate_name,
     _validate_size,
+    _version_id,
 )
 
 CONNECTORS_ENV = "FIREBLADE_MEMORY_S3_CONNECTORS"
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-_BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _CREDENTIAL_PREFIX = re.compile(r"[A-Z_][A-Z_0-9]{0,62}")
 _REGION = re.compile(r"[a-z][a-z0-9-]{0,62}")
-_ETAG = re.compile(r'"[!#-~]+"')
 _OPTIONS = {"bucket", "endpoint_url", "region", "prefix", "credential_prefix", "ca_bundle"}
 
 
@@ -47,27 +49,6 @@ def _origin(url):
         raise ValueError("An approved HTTPS object-store origin is required.") from None
 
 
-def _object_key(key):
-    if (
-        not isinstance(key, str)
-        or not 1 <= len(key.encode("utf-8", errors="surrogatepass")) <= 1024
-        or any(part in ("", ".", "..") for part in key.split("/"))
-        or any(ord(char) < 32 or ord(char) == 127 or char == "\\" for char in key)
-    ):
-        raise ValueError("An object key without relative path segments is required.")
-    return key
-
-
-def _version_id(value):
-    if value is not None and (
-        not isinstance(value, str)
-        or not 1 <= len(value) <= 1024
-        or any(ord(char) < 32 or ord(char) == 127 for char in value)
-    ):
-        raise ValueError("The object version identifier is invalid.")
-    return value
-
-
 class MemoryRemote:
     """Resolve analyst-selected keys using only admin-provisioned connection settings."""
 
@@ -76,7 +57,7 @@ class MemoryRemote:
             raise ValueError("Invalid object-store connector configuration.")
         self.connectors = {}
         for identifier, options in connectors.items():
-            if not isinstance(identifier, str) or not _NAME.fullmatch(identifier):
+            if not isinstance(identifier, str) or not LABEL.fullmatch(identifier):
                 raise ValueError("Invalid object-store connector identifier.")
             if (
                 not isinstance(options, dict)
@@ -85,7 +66,7 @@ class MemoryRemote:
             ):
                 raise ValueError("Invalid object-store connector options.")
             bucket = options.get("bucket", "")
-            if not _BUCKET.fullmatch(bucket):
+            if not REMOTE_BUCKET.fullmatch(bucket):
                 raise ValueError("The object-store connector requires a valid bucket name.")
             endpoint = options.get("endpoint_url")
             if endpoint is not None:
@@ -217,7 +198,7 @@ class MemoryRemote:
                     )
                 _validate_size(size, MAX_SOURCE_BYTES)
                 etag = info.get("ETag")
-                if not isinstance(etag, str) or len(etag) > 1024 or not _ETAG.fullmatch(etag):
+                if not isinstance(etag, str) or len(etag) > 1024 or not REMOTE_ETAG.fullmatch(etag):
                     raise RemoteMemoryUnavailable("The object store did not provide a usable ETag.")
                 current_version = _version_id(info.get("VersionId"))
                 if version_id is not None and current_version != version_id:
@@ -240,6 +221,13 @@ class MemoryRemote:
                         body.iter_chunks(chunk_size=BLOCK_BYTES),
                         expected_size=size,
                         destination=destination,
+                        remote={
+                            "connector_id": connector_id,
+                            "bucket": params["Bucket"],
+                            "key": key,
+                            "version_id": current_version,
+                            "etag": etag,
+                        },
                     )
         except ClientError as error:
             status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")

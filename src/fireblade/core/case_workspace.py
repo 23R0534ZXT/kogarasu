@@ -22,10 +22,11 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import RLock
 
 from fireblade.core import graph_icons
+from fireblade.core.ioc_hunt import KINDS as HUNT_KINDS
 from fireblade.core.layout import write_json
 
 FORMAT = "fireblade-workspace"
@@ -50,6 +51,49 @@ ACTION_TYPES = (
     "other",
 )
 IOC_STATUSES = ("new", "confirmed", "benign", "unknown")
+HUNT_IOC_KINDS = frozenset(HUNT_KINDS)
+_OBSERVABLE_VALUE_KINDS = {
+    "artifact-md5": "md5",
+    "artifact-sha1": "sha1",
+    "artifact-sha256": "sha256",
+    "artifact-url": "url",
+    "x509-certificate": "sha1",
+}
+STIX_IOC_KINDS = frozenset(
+    {
+        *_OBSERVABLE_VALUE_KINDS,
+        "autonomous-system",
+        "directory",
+        "email-addr",
+        "file-name",
+        "file-path",
+        "mac-addr",
+        "mutex",
+        "network-traffic",
+        "process-cmdline",
+        "process-cwd",
+        "process-name",
+        "software",
+        "user-account",
+        "windows-registry-key",
+    }
+)
+CASE_IOC_KINDS = HUNT_IOC_KINDS | STIX_IOC_KINDS
+_REGISTRY_ROOTS = {
+    "hklm": "HKEY_LOCAL_MACHINE",
+    "hkcu": "HKEY_CURRENT_USER",
+    "hkcr": "HKEY_CLASSES_ROOT",
+    "hku": "HKEY_USERS",
+    "hkcc": "HKEY_CURRENT_CONFIG",
+    "hkey_performance_data": "HKEY_PERFORMANCE_DATA",
+    "hkey_performance_text": "HKEY_PERFORMANCE_TEXT",
+    "hkey_performance_nlstext": "HKEY_PERFORMANCE_NLSTEXT",
+    "hkey_dyn_data": "HKEY_DYN_DATA",
+}
+_MAIL_LOCAL = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*")
+_MAC_ADDRESS = re.compile(
+    r"(?:[A-Fa-f0-9]{12}|[A-Fa-f0-9]{2}([:-])(?:[A-Fa-f0-9]{2}\1){4}[A-Fa-f0-9]{2})"
+)
 HYPOTHESIS_VERDICTS = ("open", "supported", "refuted", "inconclusive")
 EVIDENCE_STANCES = ("supports", "contradicts")
 NODE_KINDS = ("host", "account", "technique", "stage", "ioc", "custom")
@@ -133,6 +177,92 @@ def _choice(value, field, allowed):
     if value not in allowed:
         raise ValueError(f"{field} must be one of: " + ", ".join(allowed))
     return value
+
+
+def observable_path(value):
+    """Interpret a captured absolute path independently of the Host OS."""
+    windows = PureWindowsPath(value)
+    posix = PurePosixPath(value)
+    if windows.is_absolute() or value.casefold().startswith(
+        ("\\device\\", "\\??\\", "\\systemroot\\")
+    ):
+        path = windows
+    elif posix.is_absolute():
+        path = posix
+    else:
+        raise ValueError("An absolute Windows or POSIX path is required.")
+    if ".." in path.parts:
+        raise ValueError("Use a path without relative parent segments.")
+    return path
+
+
+def _registry_observable(value):
+    for prefix, root in (
+        ("\\registry\\machine", "HKEY_LOCAL_MACHINE"),
+        ("\\registry\\user", "HKEY_USERS"),
+    ):
+        lowered = value.casefold()
+        if lowered == prefix or lowered.startswith(prefix + "\\"):
+            value = root + value[len(prefix) :]
+            break
+    root, separator, subkey = value.partition("\\")
+    canonical = _REGISTRY_ROOTS.get(root.casefold())
+    if canonical is None:
+        canonical = next(
+            (name for name in _REGISTRY_ROOTS.values() if name.casefold() == root.casefold()), None
+        )
+    if canonical is None or separator and any(not part for part in subkey.split("\\")):
+        raise ValueError("A Windows registry key with a recognised hive is required.")
+    return canonical + separator + subkey
+
+
+def normalize_indicator(value, kind=None, label=""):
+    """Validate explicitly declared STIX observables without changing automatic hunting."""
+    from fireblade.core.ioc_hunt import Indicator, indicator, normalize_domain
+
+    declared = (kind or "").strip().casefold()
+    if declared.startswith("file-") and declared[5:] in {"md5", "sha1", "sha256", "sha512"}:
+        declared = declared[5:]
+    if declared not in STIX_IOC_KINDS:
+        return indicator(value, declared, label)
+    raw = _text(value, "Indicator value", 8192)
+    label = _text(label, "Indicator label", 2000, allow_empty=True)
+    if any(ord(char) < 32 or ord(char) == 127 for char in raw):
+        raise ValueError("Indicator values cannot contain control characters.")
+    if any(ord(char) < 32 and char not in "\t\r\n" for char in label):
+        raise ValueError("Indicator label contains a control character.")
+    normalized = raw
+    if declared in _OBSERVABLE_VALUE_KINDS:
+        normalized = indicator(raw, _OBSERVABLE_VALUE_KINDS[declared]).value
+    elif declared == "mac-addr":
+        if not _MAC_ADDRESS.fullmatch(raw):
+            raise ValueError("A six-octet MAC address is required.")
+        octets = raw.lower().replace(":", "").replace("-", "")
+        normalized = ":".join(octets[index : index + 2] for index in range(0, 12, 2))
+    elif declared == "windows-registry-key":
+        normalized = _registry_observable(raw)
+    elif declared in {"directory", "file-path", "process-cwd"}:
+        path = observable_path(raw)
+        if declared == "file-path" and (not path.name or raw.endswith(("/", "\\"))):
+            raise ValueError("The absolute file path must include a filename.")
+        normalized = str(path)
+    elif declared in {"file-name", "process-name"}:
+        if "/" in raw or "\\" in raw or raw in {".", ".."}:
+            raise ValueError("Enter a filename without a directory path.")
+    elif declared == "email-addr":
+        local, _, domain = raw.rpartition("@")
+        if not _MAIL_LOCAL.fullmatch(local) or len(local) > 64 or domain.startswith("*."):
+            raise ValueError("A single email address is required.")
+        normalized = f"{local}@{normalize_domain(domain)}"
+        if len(normalized) > 254:
+            raise ValueError("The email address exceeds its length limit.")
+    elif declared in {"autonomous-system", "network-traffic"}:
+        upper_bound = 2**32 - 1 if declared == "autonomous-system" else 65535
+        number = raw.upper().removeprefix("AS") if declared == "autonomous-system" else raw
+        if not re.fullmatch(r"[0-9]{1,10}", number) or int(number) > upper_bound:
+            raise ValueError(f"The indicator requires an integer from 0 to {upper_bound}.")
+        normalized = str(int(number))
+    return Indicator(declared, normalized, raw, label)
 
 
 def _date(value, field):
@@ -535,9 +665,15 @@ def validate(data):
         if key in seen:
             raise ValueError("Duplicate indicator identifier")
         seen.add(key)
-        if entry.get("kind") not in ("ip", "domain", "url", "md5", "sha1", "sha256", "sha512"):
+        kind = entry.get("kind")
+        if not isinstance(kind, str) or kind not in CASE_IOC_KINDS:
             raise ValueError("Indicator kind is not supported")
         _text(entry.get("value"), "Indicator value", 8192)
+        if (
+            kind in STIX_IOC_KINDS
+            and normalize_indicator(entry["value"], kind).value != entry["value"]
+        ):
+            raise ValueError("The STIX indicator value is not canonical")
         _text(entry.get("label", ""), "Indicator label", 2000, allow_empty=True)
         _text(entry.get("source", ""), "Indicator source", 200, allow_empty=True)
         _choice(entry.get("status", "new"), "Indicator status", IOC_STATUSES)
@@ -788,10 +924,8 @@ def remove_action(folder, action_id):
 
 
 def add_ioc(folder, value, kind=None, label="", *, observation=None, **fields):
-    """A tracked indicator, normalised by the same code the hunt uses."""
-    from fireblade.core.ioc_hunt import indicator
-
-    parsed = indicator(value, kind or "", label)
+    """Track a native hunt indicator or an explicitly declared STIX observable."""
+    parsed = normalize_indicator(value, kind, label)
     entry = dict(
         id=identifier(),
         kind=parsed.kind,

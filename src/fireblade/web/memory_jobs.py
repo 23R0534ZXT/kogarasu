@@ -17,11 +17,13 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
+from fireblade.core import case_workspace
+from fireblade.core.collection import atomic_json
 from fireblade.core.layout import write_json
-from fireblade.web import memory_archives, memory_results, offline
+from fireblade.web import memory_archives, memory_artifacts, memory_results, offline
 from fireblade.web.memory_sources import MemorySources
 from fireblade.web.memory_symbols import MemorySymbolResolver, SymbolLookupError
-from fireblade.web.service import ServiceError
+from fireblade.web.service import ServiceError, _case_operation
 
 WORKER = ("/opt/kogarasu/volweb-worker/bin/python", "-m", "kogarasu_volweb_worker")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
@@ -76,9 +78,22 @@ def _load_record(path):
     return record
 
 
-def _save_record(path, record):
+def _sync_path(path, *, removed=False):
+    if not removed:
+        with path.open("rb") as stream:
+            os.fsync(stream.fileno())
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _save_record(path, record, *, durable=False):
     record["updated"] = _now()
     write_json(path, record, max_bytes=MAX_RECORD)
+    if durable:
+        _sync_path(path)
 
 
 def _environment(work=None):
@@ -186,7 +201,7 @@ class MemoryRuns:
         return {
             key: value
             for key, value in record.items()
-            if key not in {"version", "request", "request_id", "pending"}
+            if key not in {"version", "request", "request_id", "pending", "retirement"}
         } | {
             "files": [
                 {key: value for key, value in entry.items() if key != "storage"}
@@ -218,16 +233,20 @@ class MemoryRuns:
                     record["results"][index] = result
         return record
 
-    def listing(self, case_id):
-        storage = self.sources(case_id)
+    def _run_ids(self, case_id):
         folder = self.library.library.folder(case_id)
         root = _verify_directory(folder / "memory" / "runs")
-        records = []
         if root.is_dir():
             for directory in root.iterdir():
                 if RUN_ID.fullmatch(directory.name) and not directory.is_symlink():
-                    with suppress(FileNotFoundError):
-                        records.append(self._public(self.get(case_id, directory.name)))
+                    yield directory.name
+
+    def listing(self, case_id, *, resolve=True):
+        storage = self.sources(case_id)
+        records = []
+        for run_id in self._run_ids(case_id):
+            with suppress(FileNotFoundError):
+                records.append(self._public(self.get(case_id, run_id, resolve=resolve)))
         records.sort(key=lambda item: (item["created"], item["id"]), reverse=True)
         return {
             "available": self.available,
@@ -765,19 +784,211 @@ class MemoryRuns:
             raise ServiceError(detail or f"Memory worker exited with status {process.returncode}.")
         return _load_record(output / "manifest.json")
 
-    def output_path(self, case_id, run_id, entry):
+    def remove_file(self, case_id, run_id, file_id):
+        return _remove_file(self.library, case_id, self, run_id, file_id)
+
+    def clear_scan(self, case_id, run_id):
+        return _clear_scan(self.library, case_id, self, run_id)
+
+    def remove_symbol(self, case_id, symbol_id):
+        return _remove_symbol(self.library, case_id, self, symbol_id)
+
+    def remove_source(self, case_id, source_id):
+        return _remove_source(self.library, case_id, self, source_id)
+
+    def recover_removals(self, case_id):
+        for run_id in self._run_ids(case_id):
+            try:
+                record = self.get(case_id, run_id, resolve=False)
+            except FileNotFoundError:
+                continue  # The run directory can exist before its first receipt.
+            if pending := record.get("retirement"):
+                if pending.get("kind") == "yara":
+                    self.clear_scan(case_id, run_id)
+                else:
+                    self.remove_file(case_id, run_id, pending["file_id"])
+
+    def _output_location(self, case_id, run_id, entry):
         root = self._run_directory(case_id, run_id).parents[2]
         relative = entry.get("storage")
         if not isinstance(relative, str):
             raise FileNotFoundError("The requested output is unavailable.")
         path = root / relative
-        if (
-            not path.is_relative_to(root / "collections")
-            or path.resolve() != path
-            or not path.is_file()
-        ):
+        if not path.is_relative_to(root / "collections") or path.resolve() != path:
+            raise FileNotFoundError("The requested output is unavailable.")
+        return path
+
+    def output_path(self, case_id, run_id, entry):
+        path = self._output_location(case_id, run_id, entry)
+        if not path.is_file():
             raise FileNotFoundError("The requested output is unavailable.")
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != entry.get("sha256"):
                 raise ValueError("The memory output has changed since analysis.")
         return path
+
+
+@_case_operation
+def _remove_file(library, identifier, runs, run_id, file_id):
+    library._require_live_case(identifier)
+    path = runs._record_path(identifier, run_id)
+    record = runs._read(path)
+    entry = next((item for item in record["files"] if item.get("id") == file_id), None)
+    if entry is None:
+        raise FileNotFoundError(file_id)
+    if entry.get("removed_at"):
+        return
+    library._require_idle_case(identifier)
+    if record["status"] not in {"complete", "failed", "cancelled"} or record.get("pending"):
+        raise MemoryConflict("Finish the memory run before removing this extraction.")
+    retirement = record.get("retirement")
+    if retirement and retirement.get("file_id") != file_id:
+        raise MemoryConflict("Complete the pending memory removal first.")
+    target = runs._output_location(identifier, run_id, entry)
+    report_path, receipt, published = memory_results.extraction_receipt(
+        library.library.folder(identifier), record, entry, target
+    )
+    if target.exists() or not retirement:
+        runs.output_path(identifier, run_id, entry)
+    if not retirement:
+        retirement = {"file_id": file_id, "time": _now()}
+        record["retirement"] = retirement
+        _save_record(path, record, durable=True)
+    target.unlink(missing_ok=True)
+    _sync_path(target, removed=True)
+    for item in (entry, published):
+        item["removed_at"] = retirement["time"]
+        item.pop("storage", None)
+    atomic_json(report_path, receipt)
+    _sync_path(report_path)
+    record.pop("retirement")
+    _save_record(path, record, durable=True)
+
+
+@_case_operation
+def _clear_scan(library, identifier, runs, run_id):
+    library._require_live_case(identifier)
+    path = runs._record_path(identifier, run_id)
+    record = runs._read(path)
+    if record["operation"] != "yara":
+        raise MemoryConflict("Choose a YARA scan to clear its results.")
+    if record.get("removed_at"):
+        return
+    library._require_idle_case(identifier)
+    if record["status"] not in {"complete", "failed", "cancelled"} or record.get("pending"):
+        raise MemoryConflict("Finish the YARA scan before clearing its results.")
+    retirement = record.get("retirement")
+    if retirement and retirement.get("kind") != "yara":
+        raise MemoryConflict("Complete the pending memory removal first.")
+
+    outputs = [entry for entry in record["results"] if entry.get("storage")]
+    if len(outputs) > 1 or record["files"]:
+        raise ValueError("A YARA scan must have at most one result grid and no extractions.")
+    if not outputs:
+        record["removed_at"] = _now()
+        _save_record(path, record)
+        return
+
+    [entry] = outputs
+    folder = library.library.folder(identifier)
+    target = runs._output_location(identifier, run_id, entry)
+    collection = target.parent.parent
+    if target.parent != collection / "results" or target.suffix != ".csv":
+        raise ValueError("Invalid published YARA scan output path.")
+    report_path, receipt = memory_results.owned_receipt(folder, record, collection, entry["attempt"])
+    if len(receipt["memory_results"]) != 1 or receipt["memory_files"]:
+        raise ValueError("This collection contains material outside the YARA scan.")
+    [published] = receipt["memory_results"]
+    if (
+        published["plugin_id"] != entry["plugin_id"] or published["sha256"] != entry["sha256"]
+        or (published.get("storage") != entry["storage"] and not published.get("removed_at"))
+    ):
+        raise ValueError("The YARA scan does not match the published receipt.")
+    if target.exists() or not retirement:
+        runs.output_path(identifier, run_id, entry)
+    if not retirement:
+        [document] = receipt["documents"]
+        info = document.get("source", {}).get("memory", {})
+        if info.get("run_id") != run_id or info.get("plugin_id") != entry["plugin_id"]:
+            raise ValueError("The native grid does not belong to this YARA scan.")
+        grid = Path(document["path"])
+        if not grid.is_relative_to(folder):
+            raise ValueError("The native grid is outside this case.")
+        retirement = {"kind": "yara", "time": _now(), "grid": grid.relative_to(folder).as_posix()}
+    grid = folder / retirement["grid"]
+    local_grid = collection / "analyses" / target.with_suffix(".timeline").name
+    restored_grid = grid.parent == folder / "analyses" and re.fullmatch(r"\d+\.timeline", grid.name)
+    if (grid != local_grid and not restored_grid) or grid.resolve() != grid:
+        raise ValueError("Invalid native YARA scan grid path.")
+    record["retirement"] = retirement
+    _save_record(path, record, durable=True)
+    _unlink_scan_grid(library, identifier, grid)
+    target.unlink(missing_ok=True)
+    _sync_path(target, removed=True)
+    for item in (entry, published):
+        item["removed_at"] = retirement["time"]
+        item.pop("storage", None)
+    receipt.update(documents=[], files=[])
+    atomic_json(report_path, receipt)
+    library._restore_committed_collection_session(collection, receipt)
+    _sync_path(report_path)
+    record["removed_at"] = retirement["time"]
+    record.pop("retirement")
+    _save_record(path, record, durable=True)
+
+
+def _unlink_scan_grid(library, identifier, grid):
+    data = library.library.read(identifier)
+    snapshots, active, closed = library._session_snapshots(identifier, with_closed=True)
+    kept = [item for item in snapshots if Path(item.path) != grid]
+    kept_closed = [item for item in closed if Path(item.path) != grid]
+    library.close_case(identifier)
+    if kept != snapshots or kept_closed != closed:
+        before_active = sum(Path(item.path) != grid for item in snapshots[:active])
+        saved = library.library.save(
+            identifier, kept, min(before_active, len(kept) - 1), data["collections"],
+            data["active_collection"], data["revision"], closed=kept_closed,
+        )
+        if saved["session"]:
+            _sync_path(library.library.session_path(saved))
+        _sync_path(library.library.folder(identifier) / "case.json")
+    grid.unlink(missing_ok=True)
+    _sync_path(grid, removed=True)
+
+
+@_case_operation
+def _remove_symbol(library, identifier, runs, symbol_id):
+    library._require_live_case(identifier)
+    for record in runs.listing(identifier, resolve=False)["runs"]:
+        if record["status"] in {"paused", "interrupted"} and any(
+            symbol["id"] == symbol_id and symbol["os"] == record["source"]["os"]
+            for symbol in record.get("symbols", ())
+        ):
+            raise MemoryConflict("This symbol is needed to resume a memory run in the case.")
+    library._require_idle_case(identifier)
+    runs.sources(identifier).remove_symbol(symbol_id)
+
+
+@_case_operation
+def _remove_source(library, identifier, runs, source_id):
+    library._require_live_case(identifier)
+    library._require_idle_case(identifier)
+    listing = runs.listing(identifier, resolve=False)
+    if any(item.get("archive", {}).get("id") == source_id for item in listing["sources"]):
+        raise MemoryConflict("This memory archive still has an acquired member in the case.")
+    if any(
+        run["source_id"] == source_id or run["source"].get("archive", {}).get("id") == source_id
+        for run in listing["runs"]
+    ):
+        raise MemoryConflict("This memory source is linked to a recorded analysis.")
+    folder = library.library.folder(identifier)
+    if memory_artifacts.source_indicators(case_workspace.load(folder)["iocs"], source_id):
+        raise MemoryConflict("This memory source is linked to an indicator in the case.")
+    reports, _ = library._recorded_import_reports(folder, include_legacy=False)
+    for _, report in reports:
+        if report.get("kind") != "memory":
+            continue
+        source = report.get("memory", {}).get("source", {})
+        if source.get("id") == source_id or source.get("archive", {}).get("id") == source_id:
+            raise MemoryConflict("This memory source is linked to a published collection.")
+    runs.sources(identifier).remove_source(source_id)

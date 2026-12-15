@@ -15,6 +15,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 
+from fireblade.core.external_archives import ExternalArchive
 from fireblade.web import offline
 
 LINUX_REPO = "Abyss-W4tcher/volatility3-symbols"
@@ -37,10 +38,15 @@ MAX_ISF_WIRE = 48 * 1024**2
 MAX_ISF_JSON = 200 * 1024**2
 MAX_PDB = 96 * 1024**2
 CHUNK = 256 * 1024
+PDB_MAGIC = b"Microsoft C/C++ MSF 7.00"
 
 
 class SymbolLookupError(ValueError):
     """The provider could not supply a verified matching symbol table."""
+
+
+class SymbolFileMissing(SymbolLookupError):
+    """The provider responded that this exact filename is absent."""
 
 
 def _approved(url, hosts):
@@ -166,6 +172,26 @@ def _validate_windows_isf(path, database, guid, age):
         ) from exc
 
 
+def _unpack_windows_pdb(source, destination, check):
+    try:
+        cabinet = ExternalArchive(source, "Windows kernel symbol", None, check, 1, kind="cab")
+        members = cabinet.members()
+        if len(members) != 1:
+            raise ValueError("The cabinet must contain exactly one PDB.")
+        [member] = members
+        if (
+            not member.regular or member.encrypted or not 1 <= member.size <= MAX_PDB
+            or member.name.casefold() != destination.name.casefold()
+        ):
+            raise ValueError("Unexpected cabinet member.")
+        with cabinet.open(member) as incoming, destination.open("xb") as output:
+            while block := incoming.read(CHUNK):
+                check()
+                output.write(block)
+    except (OSError, ValueError) as exc:
+        raise SymbolLookupError("The Microsoft symbol cabinet could not be decoded safely.") from exc
+
+
 class MemorySymbolResolver:
     def __init__(self, client_factory=None):
         self._client = client_factory or (
@@ -189,9 +215,13 @@ class MemorySymbolResolver:
                             )
                         url = urljoin(url, location)
                         continue
+                    if response.status_code in {404, 410}:
+                        raise SymbolFileMissing(
+                            "The approved symbol provider does not have this kernel file."
+                        )
                     if response.status_code != 200:
                         raise SymbolLookupError(
-                            "The approved symbol provider does not have this kernel file."
+                            f"The approved symbol provider refused the download (HTTP {response.status_code})."
                         )
                     length = response.headers.get("content-length")
                     if length and (not length.isdecimal() or int(length) > limit):
@@ -260,17 +290,22 @@ class MemorySymbolResolver:
         if convert is None:
             raise SymbolLookupError("The local Windows PDB converter is unavailable.")
         pdb = scratch / database
-        with pdb.open("xb") as stream:
-            self._fetch(
-                client,
-                f"{WINDOWS_BASE}{database}/{guid}{age:X}/{database}",
-                WINDOWS_HOSTS,
-                MAX_PDB,
-                stream,
-                check,
-            )
+        incoming = scratch / "kernel.download"
+        url = f"{WINDOWS_BASE}{database}/{guid}{age:X}/{database}"
+        try:
+            with incoming.open("xb") as stream:
+                self._fetch(client, url, WINDOWS_HOSTS, MAX_PDB, stream, check)
+        except SymbolFileMissing:
+            with incoming.open("wb") as stream:
+                self._fetch(client, url[:-1] + "_", WINDOWS_HOSTS, MAX_PDB, stream, check)
+        with incoming.open("rb") as stream:
+            compressed = stream.read(4) == b"MSCF"
+        if compressed:
+            _unpack_windows_pdb(incoming, pdb, check)
+        else:
+            incoming.replace(pdb)
         with pdb.open("rb") as stream:
-            if not stream.read(32).startswith(b"Microsoft C/C++ MSF 7.00"):
+            if not stream.read(32).startswith(PDB_MAGIC):
                 raise SymbolLookupError("The approved provider did not return a Windows MSF PDB.")
         path = Path(convert(pdb, hint))
         _validate_windows_isf(path, database, guid, age)

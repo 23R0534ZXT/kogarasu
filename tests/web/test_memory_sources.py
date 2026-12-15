@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from fireblade.core.case_package import export_package, import_package
+from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web import memory_sources
 
 PAYLOAD = b"memory evidence"
@@ -15,6 +17,7 @@ def test_streamed_source_reopens_with_public_identity(tmp_path):
     source = store.add_source(
         "capture.raw", "linux", iter((b"memory ", b"evidence")), expected_size=15
     )
+    assert source["id"] == "61287ab26dad4d281ae61fc451d2a839849f8166e88ad680576c9ec3b53acc55"
 
     reopened = memory_sources.MemorySources(tmp_path)
     assert reopened.list_sources() == [source]
@@ -129,6 +132,52 @@ def test_mounted_source_cannot_escape_through_link_or_parent(tmp_path):
     assert store.list_sources() == []
 
 
+@pytest.mark.parametrize("os_family", ["windows", "linux"])
+def test_configured_evidence_mount_is_an_opt_in_source_only(tmp_path, monkeypatch, os_family):
+    monkeypatch.delenv("FIREBLADE_MEMORY_EVIDENCE_ROOT", raising=False)
+    case = tmp_path / "case"
+    case.mkdir()
+    root = tmp_path / "evidence-mount"
+    root.mkdir()
+    capture = root / "capture.raw"
+    capture.write_bytes(PAYLOAD)
+    sibling = tmp_path / "evidence-mount-other" / "capture.raw"
+    sibling.parent.mkdir()
+    sibling.write_bytes(PAYLOAD)
+    (root / "link.raw").symlink_to(sibling)
+
+    with pytest.raises(ValueError, match="allowed mount"):
+        memory_sources.MemorySources(case).add_path(capture, os_family)
+    monkeypatch.setenv("FIREBLADE_MEMORY_EVIDENCE_ROOT", str(root))
+    store = memory_sources.MemorySources(case)
+    for outside in (sibling, root / "link.raw", root / ".." / sibling.parent.name / sibling.name):
+        with pytest.raises(ValueError):
+            store.add_path(outside, os_family)
+    source = store.add_path(capture, os_family, expected_sha256=DIGEST)
+    assert source["sha256"] == DIGEST
+    assert source["os"] == os_family
+    assert store.source_path(source["id"]).is_relative_to(case / "evidence")
+    assert capture.read_bytes() == PAYLOAD
+    assert sorted(path.name for path in root.iterdir()) == ["capture.raw", "link.raw"]
+
+    capture.unlink()
+    monkeypatch.delenv("FIREBLADE_MEMORY_EVIDENCE_ROOT")
+    assert memory_sources.MemorySources(case).source_path(source["id"]).read_bytes() == PAYLOAD
+
+
+@pytest.mark.parametrize("configured", ["relative/evidence", "/"])
+def test_invalid_configured_evidence_root_does_not_authorize_paths(
+    tmp_path, monkeypatch, configured
+):
+    case = tmp_path / "case"
+    case.mkdir()
+    outside = tmp_path / "outside.raw"
+    outside.write_bytes(PAYLOAD)
+    monkeypatch.setenv("FIREBLADE_MEMORY_EVIDENCE_ROOT", configured)
+    with pytest.raises(ValueError, match="allowed mount"):
+        memory_sources.MemorySources(case).add_path(outside, "windows")
+
+
 def test_source_on_external_destination_is_reopened_only_when_attached(tmp_path):
     case = tmp_path / "case"
     case.mkdir()
@@ -142,6 +191,123 @@ def test_source_on_external_destination_is_reopened_only_when_attached(tmp_path)
     assert detached.get_source(source["id"]) == source
     with pytest.raises(ValueError, match="destination"):
         detached.source_path(source["id"])
+
+
+def test_source_removal_retires_the_case_copy_and_restores_the_receipt(tmp_path):
+    library = InvestigationLibrary(tmp_path / "cases")
+    case = library.create("Memory evidence")
+    case_folder = library.folder(case["id"])
+    mounted = tmp_path / "mounted"
+    mounted.mkdir()
+    acquisition = mounted / "acquisition.raw"
+    acquisition.write_bytes(PAYLOAD)
+    store = memory_sources.MemorySources(case_folder, allowed_roots=(mounted,))
+    source = store.add_path(acquisition, "linux", expected_sha256=DIGEST)
+    retained = store.add_source("different.raw", "linux", [b"another capture"])
+    payload = store.source_path(source["id"])
+
+    assert store.remove_source(source["id"]) == source
+    assert not payload.exists()
+    assert acquisition.read_bytes() == PAYLOAD
+    assert store.list_sources() == [retained]
+    with pytest.raises(FileNotFoundError):
+        store.get_source(source["id"])
+
+    archive = tmp_path / "case.fireblade-case"
+    export_package(library, case, [], -1, archive, include_case_files=True, include_sources=True)
+    target_library = InvestigationLibrary(tmp_path / "restored")
+    restored = import_package(target_library, archive)["case"]
+    reopened = memory_sources.MemorySources(target_library.folder(restored["id"]))
+    assert reopened.list_sources() == [retained]
+    assert reopened.remove_source(source["id"]) == source
+    assert not tuple(reopened.case_folder.rglob(payload.name))
+    assert reopened.add_source("acquisition.raw", "linux", [PAYLOAD]) == source
+    assert reopened.source_path(source["id"]).read_bytes() == PAYLOAD
+
+
+@pytest.mark.parametrize("substitution", ["changed", "symlink", "hardlink", "missing"])
+def test_source_removal_requires_the_verified_case_copy(tmp_path, substitution):
+    store = memory_sources.MemorySources(tmp_path / "case")
+    source = store.add_source("acquisition.raw", "windows", [PAYLOAD])
+    payload = store.source_path(source["id"])
+    outside = tmp_path / "original.raw"
+    outside.write_bytes(PAYLOAD)
+    payload.unlink()
+    if substitution == "changed":
+        payload.write_bytes(b"corrupt importe")
+    elif substitution == "symlink":
+        payload.symlink_to(outside)
+    elif substitution == "hardlink":
+        payload.hardlink_to(outside)
+
+    with pytest.raises((ValueError, FileNotFoundError)):
+        store.remove_source(source["id"])
+    assert store.list_sources() == [source]
+    assert outside.read_bytes() == PAYLOAD
+
+
+def test_source_on_external_destination_cannot_be_removed_while_detached(tmp_path):
+    case = tmp_path / "case"
+    destination = tmp_path / "disk" / "case"
+    destination.mkdir(parents=True)
+    store = memory_sources.MemorySources(case, destinations={"SSD": destination})
+    source = store.add_source("capture.raw", "linux", [PAYLOAD], destination="SSD")
+    payload = store.source_path(source["id"])
+    detached = memory_sources.MemorySources(case)
+
+    with pytest.raises(ValueError, match="destination"):
+        detached.remove_source(source["id"])
+    assert detached.get_source(source["id"]) == source
+    assert payload.read_bytes() == PAYLOAD
+
+    assert store.remove_source(source["id"]) == source
+    assert not payload.exists()
+    assert detached.remove_source(source["id"]) == source
+
+
+def test_source_removal_recovers_after_unlink_of_locally_restored_destination(
+    tmp_path, monkeypatch
+):
+    library = InvestigationLibrary(tmp_path / "cases")
+    case = library.create("Memory on attached storage")
+    destination = tmp_path / "disk" / case["id"]
+    destination.mkdir(parents=True)
+    store = memory_sources.MemorySources(
+        library.folder(case["id"]), destinations={"SSD": destination}
+    )
+    source = store.add_source("capture.raw", "linux", [PAYLOAD], destination="SSD")
+
+    archive = tmp_path / "case.fireblade-case"
+    export_package(
+        library,
+        case,
+        [],
+        -1,
+        archive,
+        include_case_files=True,
+        include_sources=True,
+        external_folders=(("SSD", destination),),
+    )
+    target_library = InvestigationLibrary(tmp_path / "restored")
+    restored = import_package(target_library, archive)["case"]
+    restored_folder = target_library.folder(restored["id"])
+    reopened = memory_sources.MemorySources(restored_folder)
+    restored_copy = reopened.source_path(source["id"])
+    move_receipt = reopened._move_receipt
+
+    def interrupt_final_receipt(directory, identifier, old, new):
+        if new == "removed":
+            raise OSError("interrupted")
+        move_receipt(directory, identifier, old, new)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reopened, "_move_receipt", interrupt_final_receipt)
+        with pytest.raises(OSError, match="interrupted"):
+            reopened.remove_source(source["id"])
+
+    assert not restored_copy.exists()
+    assert store.source_path(source["id"]).read_bytes() == PAYLOAD
+    assert memory_sources.MemorySources(restored_folder).remove_source(source["id"]) == source
 
 
 def test_portable_store_reopens_metadata_before_raw_bytes_are_restored(tmp_path):
@@ -186,6 +352,113 @@ def test_symbol_names_cannot_escape_or_load_unapproved_formats(tmp_path, name):
     with pytest.raises(ValueError):
         store.add_symbols(name, "linux", [b"{}"])
     assert store.list_symbols() == []
+
+
+def test_removed_symbol_receipt_survives_case_package_without_payload(tmp_path):
+    library = InvestigationLibrary(tmp_path / "cases")
+    case = library.create("Memory symbols")
+    store = memory_sources.MemorySources(library.folder(case["id"]))
+    removed = store.add_symbols("unneeded.json.xz", "windows", [b"unneeded symbols"])
+    retained = store.add_symbols("retained.json", "windows", [b"different symbols"])
+    payload = store.symbol_path(removed["id"])
+
+    assert store.remove_symbol(removed["id"]) == removed
+    assert not payload.exists()
+    assert store.list_symbols() == [retained]
+    with pytest.raises(FileNotFoundError):
+        store.symbol_path(removed["id"])
+
+    archive = tmp_path / "case.fireblade-case"
+    export_package(library, case, [], -1, archive, include_case_files=True, include_sources=True)
+    restored_library = InvestigationLibrary(tmp_path / "restored")
+    restored = import_package(restored_library, archive)["case"]
+    reopened = memory_sources.MemorySources(restored_library.folder(restored["id"]))
+    assert reopened.list_symbols() == [retained]
+    assert reopened.remove_symbol(removed["id"]) == removed
+    assert not tuple(reopened.case_folder.rglob(payload.name))
+
+
+@pytest.mark.parametrize("substitution", ["changed", "symlink", "hardlink"])
+def test_remove_symbol_requires_an_intact_case_owned_file(tmp_path, substitution):
+    store = memory_sources.MemorySources(tmp_path / "case")
+    symbol = store.add_symbols("kernel.json", "linux", [b"kernel symbols"])
+    payload = store.symbol_path(symbol["id"])
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(b"kernel symbols")
+    payload.unlink()
+    if substitution == "changed":
+        payload.write_bytes(b"kernel invalid")
+    elif substitution == "symlink":
+        payload.symlink_to(outside)
+    else:
+        payload.hardlink_to(outside)
+
+    with pytest.raises(ValueError):
+        store.remove_symbol(symbol["id"])
+    assert store.list_symbols() == [symbol]
+    assert payload.exists()
+    assert outside.read_bytes() == b"kernel symbols"
+
+
+def test_reimporting_a_removed_symbol_reactivates_the_same_identity(tmp_path):
+    store = memory_sources.MemorySources(tmp_path)
+    symbol = store.add_symbols("kernel.json", "linux", [b"kernel symbols"])
+    store.remove_symbol(symbol["id"])
+
+    assert store.add_symbols("kernel.json", "linux", [b"kernel symbols"]) == symbol
+    assert store.list_symbols() == [symbol]
+    payload = store.symbol_path(symbol["id"])
+    assert payload.read_bytes() == b"kernel symbols"
+    assert store.remove_symbol(symbol["id"]) == symbol
+    assert not payload.exists()
+
+
+def test_remove_symbol_retries_payload_cleanup_after_interruption(tmp_path, monkeypatch):
+    store = memory_sources.MemorySources(tmp_path)
+    symbol = store.add_symbols("kernel.json", "linux", [b"kernel symbols"])
+    payload = store.symbol_path(symbol["id"])
+    unlink = memory_sources.os.unlink
+
+    def interrupt_payload_cleanup(name, *, dir_fd=None):
+        if name == payload.name:
+            raise OSError("interrupted")
+        unlink(name, dir_fd=dir_fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_sources.os, "unlink", interrupt_payload_cleanup)
+        with pytest.raises(OSError, match="interrupted"):
+            store.remove_symbol(symbol["id"])
+
+    reopened = memory_sources.MemorySources(tmp_path)
+    assert reopened.list_symbols() == []
+    assert payload.exists()
+    assert reopened.remove_symbol(symbol["id"]) == symbol
+    assert not payload.exists()
+
+
+def test_symbol_listing_survives_removal_during_inventory(tmp_path, monkeypatch):
+    store = memory_sources.MemorySources(tmp_path)
+    symbol = store.add_symbols("kernel.json", "linux", [b"kernel symbols"])
+    writer = memory_sources.MemorySources(tmp_path)
+    read_receipt = store._read_receipt
+
+    def remove_before_reading(base, kind, identifier, state):
+        writer.remove_symbol(identifier)
+        return read_receipt(base, kind, identifier, state)
+
+    monkeypatch.setattr(store, "_read_receipt", remove_before_reading)
+    assert store.list_symbols() == []
+    with pytest.raises(FileNotFoundError):
+        writer.symbol_path(symbol["id"])
+
+
+def test_remove_symbol_rejects_an_id_owned_by_another_case(tmp_path):
+    owner = memory_sources.MemorySources(tmp_path / "owner")
+    other = memory_sources.MemorySources(tmp_path / "other")
+    symbol = owner.add_symbols("kernel.json", "windows", [b"owned symbols"])
+    with pytest.raises(FileNotFoundError):
+        other.remove_symbol(symbol["id"])
+    assert owner.symbol_path(symbol["id"]).read_bytes() == b"owned symbols"
 
 
 def test_upload_resumes_at_acknowledged_offset_after_reopen(tmp_path):

@@ -121,6 +121,58 @@ def test_windows_pdb_uses_an_exact_bounded_microsoft_url(tmp_path, monkeypatch, 
     assert result["name"] == "ntkrnlmp-" + "A" * 32 + f"-{age}.json"
 
 
+def test_windows_resolves_the_compressed_symbol_when_microsoft_has_no_raw_pdb(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, scratch = workspace(tmp_path)
+    versioned = memory_symbols.WINDOWS_BASE + "ntkrnlmp.pdb/" + WIN["guid"] + "1/"
+    cabinet = b"MSCF synthetic cabinet"
+    pdb = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\x00\x00\x00fixture"
+    visited = []
+
+    def fetch(request):
+        visited.append(str(request.url))
+        if str(request.url) == versioned + "ntkrnlmp.pdb":
+            return httpx.Response(404)
+        assert str(request.url) == versioned + "ntkrnlmp.pd_"
+        return httpx.Response(200, content=cabinet)
+
+    def unpack(source, destination, _check):
+        assert source.read_bytes() == cabinet
+        assert destination.name == "ntkrnlmp.pdb"
+        destination.write_bytes(pdb)
+
+    def convert(source, hint):
+        assert source.read_bytes() == pdb and hint == WIN
+        target = scratch / "converted.json"
+        target.write_text(json.dumps({"metadata": {"windows": {"pdb": {
+            "GUID": WIN["guid"], "age": 1, "database": WIN["database"],
+        }}}}))
+        return target
+
+    monkeypatch.setattr(memory_symbols, "_unpack_windows_pdb", unpack, raising=False)
+    result = resolver(httpx.MockTransport(fetch)).resolve([WIN], store, scratch, convert_pdb=convert)
+    assert result["os"] == "windows"
+    assert visited == [versioned + "ntkrnlmp.pdb", versioned + "ntkrnlmp.pd_"]
+
+
+def test_microsoft_cdn_refusal_is_distinct_from_a_missing_symbol(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, scratch = workspace(tmp_path)
+    visited = []
+
+    def fetch(request):
+        visited.append(request.url.host)
+        if request.url.host == "msdl.microsoft.com":
+            return httpx.Response(302, headers={
+                "Location": "https://vsblobprodexample.blob.core.windows.net/symbols/ntkrnlmp.pdb",
+            })
+        return httpx.Response(403)
+
+    with pytest.raises(memory_symbols.SymbolLookupError, match=r"refused.*403"):
+        resolver(httpx.MockTransport(fetch)).resolve([WIN], store, scratch, convert_pdb=lambda *_: None)
+    assert visited == ["msdl.microsoft.com", "vsblobprodexample.blob.core.windows.net"]
+
+
 @pytest.mark.parametrize(
     "redirect",
     [

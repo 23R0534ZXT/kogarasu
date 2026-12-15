@@ -1983,8 +1983,10 @@ class Library:
     def export_package(self, identifier: str, include_sources: bool = True, progress=None) -> dict:
         """Write the case as a portable .fireblade archive and hand back a URL."""
         from fireblade.core.case_package import export_package
+        from fireblade.web.memory_jobs import MemoryRuns
 
         self._require_idle_case(identifier, imports_only=True)
+        MemoryRuns(self).recover_removals(identifier)
         if progress:
             progress("Portable case · fingerprints of the analyses")
         data = self.library.read(identifier)

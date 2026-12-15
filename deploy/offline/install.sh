@@ -39,6 +39,7 @@ if [[ -n $evidence ]]; then
     evidence=$(realpath -e -- "$evidence") || die "Evidence directory does not exist."
     [[ -d $evidence && $evidence != *,* ]] || die "Invalid evidence directory"
     mounts+=(--mount "type=bind,source=$evidence,target=/evidence,readonly")
+    mounts+=(--env FIREBLADE_MEMORY_EVIDENCE_ROOT=/evidence)
 fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 sha256sum --strict --check SHA256SUMS || die "Package integrity check failed."

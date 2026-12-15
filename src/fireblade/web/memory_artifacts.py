@@ -8,19 +8,33 @@ import re
 import subprocess
 from collections import defaultdict
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import BytesIO, TextIOWrapper
 from itertools import islice
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from stat import S_ISLNK
 from threading import RLock
+from time import monotonic
+from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID, uuid4
+from zipfile import BadZipFile, ZipFile
 
-from fireblade.core.ioc_hunt import indicator
+import httpx
+
+from fireblade.core import case_workspace
+from fireblade.core.linux_streams import validate_zip
+from fireblade.web import offline
 from fireblade.web.memory_sources import _directory, _open_file
 
 MAX_RULE_BYTES = 256 * 1024
+MAX_SCAN_RULE_BYTES = 2 * 1024**2
+MAX_GITHUB_ARCHIVE_BYTES = 16 * 1024**2
+MAX_GITHUB_ARCHIVE_MEMBERS = 4096
+MAX_GITHUB_ARCHIVE_METADATA = 2 * 1024**2
+MAX_GITHUB_RULES = 64
 MAX_LIBRARY_BYTES = 16 * 1024**2
 MAX_PROCESS_ROWS = 10000
 MAX_EXPLORE_RESPONSE_BYTES = 2 * 1024**2
@@ -84,6 +98,25 @@ _YARA_TOKENS = re.compile(
     re.S,
 )
 _STIX_HASHES = {"md5": "MD5", "sha1": "SHA-1", "sha256": "SHA-256", "sha512": "SHA-512"}
+_STIX_FIELDS = {
+    "artifact-url": "artifact:url",
+    "directory": "directory:path",
+    "email-addr": "email-addr:value",
+    "file-name": "file:name",
+    "mac-addr": "mac-addr:value",
+    "mutex": "mutex:name",
+    "process-cmdline": "process:command_line",
+    "process-cwd": "process:cwd",
+    "process-name": "process:image_ref.name",
+    "software": "software:name",
+    "user-account": "user-account:user_id",
+    "windows-registry-key": "windows-registry-key:key",
+    "x509-certificate": "x509-certificate:hashes.'SHA-1'",
+}
+_STIX_NUMERIC_FIELDS = {
+    "autonomous-system": "autonomous-system:number",
+    "network-traffic": "network-traffic:src_port",
+}
 
 
 def _digest(data):
@@ -122,6 +155,147 @@ def _active(rows, identifier):
 
 class YaraCompilerUnavailable(RuntimeError):
     """The isolated runtime cannot validate YARA source."""
+
+
+class YaraSourceUnavailable(ValueError):
+    """The approved remote rule source cannot be read."""
+
+
+def _github_rule_url(url):
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        if (
+            parts.scheme != "https"
+            or host not in {"github.com", "www.github.com", "raw.githubusercontent.com"}
+            or parts.netloc.lower() != host
+            or parts.query
+            or parts.fragment
+            or any(char.isspace() for char in url)
+        ):
+            raise ValueError
+        segments = [unquote(piece, errors="strict") for piece in parts.path.strip("/").split("/")]
+        owner, repository = segments[:2]
+        repository = repository.removesuffix(".git")
+        if (
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", owner)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", repository)
+            or repository in {".", ".."}
+        ):
+            raise ValueError
+        if any(
+            piece in {"", ".", ".."}
+            or len(piece) > 255
+            or any(ord(char) < 32 or ord(char) == 127 or char in "/\\" for char in piece)
+            for piece in segments[2:]
+        ):
+            raise ValueError
+        base = f"https://github.com/{owner}/{repository}"
+        if host != "raw.githubusercontent.com" and len(segments) == 2:
+            return (
+                base,
+                f"https://codeload.github.com/{owner}/{repository}/zip/HEAD",
+                repository,
+                True,
+            )
+        if host != "raw.githubusercontent.com" and segments[2:3] != ["blob"]:
+            raise ValueError
+        target = segments[3:] if host != "raw.githubusercontent.com" else segments[2:]
+        if len(target) < 2 or PurePosixPath(target[-1]).suffix.lower() not in {".yar", ".yara"}:
+            raise ValueError
+        path = "/".join(quote(piece, safe="") for piece in target)
+        return (
+            f"{base}/blob/{path}",
+            f"https://raw.githubusercontent.com/{owner}/{repository}/{path}",
+            target[-1],
+            False,
+        )
+    except (AttributeError, TypeError, UnicodeError, ValueError):
+        raise ValueError(
+            "Choose a public HTTPS GitHub repository or .yar/.yara file URL."
+        ) from None
+
+
+def _read_github(client, url, limit):
+    deadline = monotonic() + 30
+    try:
+        with client.stream(
+            "GET",
+            url,
+            follow_redirects=False,
+            headers={"Accept-Encoding": "identity", "User-Agent": "Kogarasu-memory"},
+        ) as response:
+            if response.is_redirect:
+                raise YaraSourceUnavailable("The GitHub rule source returned a redirect.")
+            response.raise_for_status()
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise YaraSourceUnavailable(
+                    "The GitHub rule source returned an unsupported encoding."
+                )
+            content = bytearray()
+            blocks = (response.content,) if response.is_stream_consumed else response.iter_raw()
+            for block in blocks:
+                if monotonic() > deadline:
+                    raise YaraSourceUnavailable("The GitHub rule source timed out.")
+                if len(content) + len(block) > limit:
+                    raise ValueError("The GitHub rule source exceeds the import limit.")
+                content.extend(block)
+    except httpx.HTTPError:
+        raise YaraSourceUnavailable("The public GitHub rule source is unavailable.") from None
+    return bytes(content)
+
+
+def _github_archive_members(content):
+    stream = BytesIO(content)
+    try:
+        validate_zip(stream, MAX_GITHUB_ARCHIVE_MEMBERS, MAX_GITHUB_ARCHIVE_METADATA)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            "The GitHub ZIP metadata is invalid or exceeds the import limit."
+        ) from error
+    try:
+        with ZipFile(stream) as archive:
+            comment = archive.comment.decode("ascii", errors="replace")
+            commit = comment if re.fullmatch(r"[0-9a-f]{40}", comment) else None
+            members = []
+            for info in archive.infolist():
+                path = PurePosixPath(info.filename)
+                if path.suffix.lower() not in {".yar", ".yara"} or info.is_dir():
+                    continue
+                if (
+                    path.is_absolute()
+                    or len(path.parts) < 2
+                    or ".." in path.parts
+                    or len(info.filename) > 1024
+                    or "\\" in info.filename
+                    or any(ord(char) < 32 or ord(char) == 127 for char in info.filename)
+                    or S_ISLNK(info.external_attr >> 16)
+                ):
+                    raise ValueError("The GitHub ZIP contains an unsafe YARA member name.")
+                if len(members) >= MAX_GITHUB_RULES:
+                    raise ValueError(
+                        "The GitHub repository has too many YARA files. Import individual file URLs."
+                    )
+                members.append(info)
+            total = 0
+            for item in sorted(members, key=lambda member: member.filename):
+                name = str(PurePosixPath(*PurePosixPath(item.filename).parts[1:]))
+                if item.file_size > MAX_RULE_BYTES:
+                    yield name, None, commit
+                    continue
+                with archive.open(item) as file:
+                    contents = file.read(MAX_RULE_BYTES + 1)
+                if len(contents) > MAX_RULE_BYTES:
+                    yield name, None, commit
+                    continue
+                total += len(contents)
+                if total > MAX_SCAN_RULE_BYTES:
+                    raise ValueError("The GitHub repository exceeds the decoded YARA source limit.")
+                yield name, contents, commit
+    except (BadZipFile, EOFError, RuntimeError, NotImplementedError) as error:
+        raise ValueError(
+            "The GitHub rule repository did not return a readable ZIP archive."
+        ) from error
 
 
 def worker_yara_compiler(command):
@@ -230,28 +404,36 @@ class MemoryArtifacts:
     def get_rules(self, id):
         return self._read()["rules"][id]
 
-    def save_rules(self, name, text, id=None, *, enabled=None):
+    def save_rules(self, name, text, id=None, *, enabled=None, origin=None):
         name = _name(name)
         validation = self.validate_rules(text)
-        digest = _digest(text)
         with _RULES_LOCK:
             state = self._read()
-            previous = (
-                state["rules"][id] if id is not None else {"id": uuid4().hex, "enabled": True}
-            )
-            entry = {
-                "id": previous["id"],
-                "name": name,
-                "sha256": digest,
-                "enabled": previous["enabled"] if enabled is None else enabled,
-                "validation": validation,
-            }
-            if not isinstance(entry["enabled"], bool):
-                raise ValueError("YARA activation requires a boolean value")
-            state["sources"][digest] = text
-            state["rule_versions"].setdefault(entry["id"], {})[digest] = True
-            state["rules"][entry["id"]] = entry
+            entry = self._save_rule(state, name, text, validation, id, enabled, origin)
             self._write(state)
+        return entry
+
+    @staticmethod
+    def _save_rule(state, name, text, validation, id, enabled, origin):
+        digest = _digest(text)
+        previous = state["rules"][id] if id is not None else {"id": uuid4().hex, "enabled": True}
+        entry = {
+            "id": previous["id"],
+            "name": name,
+            "sha256": digest,
+            "enabled": previous["enabled"] if enabled is None else enabled,
+            "validation": validation,
+        }
+        if not isinstance(entry["enabled"], bool):
+            raise ValueError("YARA activation requires a boolean value")
+        history = state["rule_versions"].setdefault(entry["id"], {})
+        if origin is not None:
+            history[digest] = {"origin": origin}
+        revision = history.setdefault(digest, True)
+        if isinstance(revision, dict) and revision.get("origin"):
+            entry["origin"] = revision["origin"]
+        state["sources"][digest] = text
+        state["rules"][entry["id"]] = entry
         return entry
 
     def import_rules(self, filename, content, *, name=None):
@@ -268,7 +450,67 @@ class MemoryArtifacts:
             if len(content) > MAX_RULE_BYTES:
                 raise ValueError("YARA source exceeds its size limit")
             content = content.decode("utf-8")
-        return self.save_rules(Path(filename).stem if name is None else name, content)
+        return self.save_rules(
+            Path(filename).stem if name is None else name,
+            content,
+            origin={"type": "file", "name": _name(filename)},
+        )
+
+    def import_github(self, url, *, name=None, client=None):
+        """Explicitly import a public GitHub YARA file or repository into a pinned set."""
+        if offline.enabled():
+            raise YaraSourceUnavailable("GitHub YARA import is unavailable in offline mode.")
+        origin_url, download, basename, is_repo = _github_rule_url(url)
+        name = _name(
+            (basename if is_repo else PurePosixPath(basename).stem) if name is None else name
+        )
+        limit = MAX_GITHUB_ARCHIVE_BYTES if is_repo else MAX_RULE_BYTES
+        if client is None:
+            with httpx.Client(timeout=httpx.Timeout(8), trust_env=False) as transport:
+                content = _read_github(transport, download, limit)
+        else:
+            content = _read_github(client, download, limit)
+        members = _github_archive_members(content) if is_repo else [(basename, content, None)]
+        prepared = []
+        skipped = []
+        seen = set()
+        set_origin = {"type": "github", "url": origin_url}
+        for member, data, commit in members:
+            try:
+                if data is None:
+                    raise ValueError("YARA source exceeds its size limit")
+                text = data.decode("utf-8")
+                label = _name(PurePosixPath(member).stem)
+                if text in seen:
+                    raise ValueError("Duplicate rule source")
+                validation = self.validate_rules(text)
+            except ValueError as error:
+                if not is_repo:
+                    raise
+                skipped.append({"member": member, "reason": str(error)[:300]})
+                continue
+            seen.add(text)
+            if commit is not None:
+                set_origin["commit"] = commit
+            prepared.append((label, text, validation, {**set_origin, "member": member}))
+        if not prepared:
+            raise ValueError("The GitHub repository contains no importable YARA files.")
+        combined = "\n".join(text for _, text, _, _ in prepared)
+        if len(combined.encode("utf-8")) > MAX_SCAN_RULE_BYTES:
+            raise ValueError("The combined GitHub YARA rule source exceeds the scan limit.")
+        if len(prepared) > 1 and self.yara_compiler is not None:
+            self.yara_compiler(combined)
+        with _RULES_LOCK:
+            state = self._read()
+            rules = [
+                self._save_rule(state, label, text, validation, None, True, origin)
+                for label, text, validation, origin in prepared
+            ]
+            entry = self._save_set(
+                state, name, [rule["id"] for rule in rules], None, True, set_origin
+            )
+            self._write(state)
+        return {"rules": rules, "set": entry, "skipped": skipped}
 
     def export_rules(self, id, *, sha256=None):
         state = self._read()
@@ -310,26 +552,37 @@ class MemoryArtifacts:
             raise ValueError("A YARA set must contain a rule")
         with _RULES_LOCK:
             state = self._read()
-            previous = state["sets"][id] if id is not None else {"id": uuid4().hex, "enabled": True}
-            rules = []
-            for identifier in identifiers:
-                rule = _active(state["rules"], identifier)
-                rules.append({key: rule[key] for key in ("id", "name", "sha256")})
-            digest = _digest(
-                json.dumps([(rule["id"], rule["sha256"]) for rule in rules], separators=(",", ":"))
-            )
-            entry = {
-                "id": previous["id"],
-                "name": name,
-                "sha256": digest,
-                "enabled": previous["enabled"] if enabled is None else enabled,
-                "rules": rules,
-            }
-            if not isinstance(entry["enabled"], bool):
-                raise ValueError("YARA activation requires a boolean value")
-            state["set_versions"].setdefault(entry["id"], {}).setdefault(digest, rules)
-            state["sets"][entry["id"]] = entry
+            entry = self._save_set(state, name, identifiers, id, enabled, None)
             self._write(state)
+        return entry
+
+    @staticmethod
+    def _save_set(state, name, identifiers, id, enabled, origin):
+        previous = state["sets"][id] if id is not None else {"id": uuid4().hex, "enabled": True}
+        rules = []
+        for identifier in identifiers:
+            rule = _active(state["rules"], identifier)
+            rules.append(
+                {key: rule[key] for key in ("id", "name", "sha256", "origin") if key in rule}
+            )
+        digest = _digest(
+            json.dumps([(rule["id"], rule["sha256"]) for rule in rules], separators=(",", ":"))
+        )
+        entry = {
+            "id": previous["id"],
+            "name": name,
+            "sha256": digest,
+            "enabled": previous["enabled"] if enabled is None else enabled,
+            "rules": rules,
+        }
+        if not isinstance(entry["enabled"], bool):
+            raise ValueError("YARA activation requires a boolean value")
+        if origin is None and previous.get("sha256") == digest:
+            origin = previous.get("origin")
+        if origin is not None:
+            entry["origin"] = origin
+        state["set_versions"].setdefault(entry["id"], {}).setdefault(digest, rules)
+        state["sets"][entry["id"]] = entry
         return entry
 
     def delete_rule_set(self, id):
@@ -352,23 +605,96 @@ class MemoryArtifacts:
         )
         return "\n".join(sources)
 
-    def expand_rules(self, ids=(), *, set_ids=(), set_revisions=None):
-        """Return enabled selections as versioned source snapshots for a run."""
+    def _expand_rules(self, ids, set_ids, set_revisions):
         state = self._read()
         set_revisions = set_revisions or {}
         selected = [_active(state["rules"], identifier) for identifier in _identifiers(ids)]
+        groups = []
         for identifier in _identifiers(set_ids):
             if identifier in set_revisions:
-                selected.extend(state["set_versions"][identifier][set_revisions[identifier]])
+                digest = set_revisions[identifier]
+                selected.extend(state["set_versions"][identifier][digest])
+                groups.append({"id": identifier, "sha256": digest})
             else:
-                selected.extend(_active(state["sets"], identifier)["rules"])
+                group = _active(state["sets"], identifier)
+                selected.extend(group["rules"])
+                groups.append(
+                    {key: group[key] for key in ("id", "name", "sha256", "origin") if key in group}
+                )
         snapshots = {}
         for entry in selected:
             digest = entry["sha256"]
             if digest not in snapshots:
-                snapshots[digest] = {key: entry[key] for key in ("id", "name", "sha256")}
+                snapshots[digest] = {
+                    key: entry[key] for key in ("id", "name", "sha256", "origin") if key in entry
+                }
                 snapshots[digest]["text"] = _verified_source(state, digest)
-        return list(snapshots.values())
+        return list(snapshots.values()), groups
+
+    def expand_rules(self, ids=(), *, set_ids=(), set_revisions=None):
+        """Return enabled selections as versioned source snapshots for a run."""
+        snapshots, _ = self._expand_rules(ids, set_ids, set_revisions)
+        return snapshots
+
+    def yara_run_options(self, requested):
+        """Freeze one explicit source of YARA rules and their digests for a run."""
+        if {"rule_versions", "rule_set_versions"} & requested.keys():
+            raise ValueError("YARA rule versions are recorded by Host.")
+        options = dict(requested)
+        rule_ids = options.pop("rule_ids", [])
+        set_ids = options.pop("set_ids", [])
+        _identifiers(rule_ids)
+        _identifiers(set_ids)
+        sources = options.pop("rules", None)
+        submitted = options.pop("rules_text", None)
+        if sum((bool(rule_ids or set_ids), sources is not None, submitted is not None)) != 1:
+            raise ValueError("Choose one source of rules for this YARA scan.")
+        scope = options.pop("scan_scope", "kernel")
+        scope = options.get("scope", scope)
+        if scope not in ("kernel", "process", "vad", "vma"):
+            raise ValueError("YARA scope must be kernel or process.")
+        if "pid" in options:
+            pid = options["pid"]
+            if (
+                scope == "kernel"
+                or not isinstance(pid, list)
+                or not pid
+                or len(pid) > 1024
+                or any(type(value) is not int or not 1 <= value < 2**32 for value in pid)
+            ):
+                raise ValueError("Choose process identifiers only for a process YARA scan.")
+        groups = []
+        if rule_ids or set_ids:
+            snapshots, groups = self._expand_rules(rule_ids, set_ids, None)
+            text = "\n".join(item.pop("text") for item in snapshots)
+        elif sources is not None:
+            if (
+                not isinstance(sources, list)
+                or not sources
+                or any(not isinstance(item, str) or not item.strip() for item in sources)
+            ):
+                raise ValueError("YARA rules must be nonempty source strings.")
+            distinct = list(dict.fromkeys(sources))
+            snapshots = [
+                {"sha256": _digest(item), "origin": {"type": "inline"}} for item in distinct
+            ]
+            text = "\n".join(distinct)
+        else:
+            if not isinstance(submitted, str):
+                raise ValueError("YARA requires nonempty rule text.")
+            text = submitted
+            snapshots = [{"sha256": _digest(text), "origin": {"type": "inline"}}]
+        if not text.strip() or "\0" in text or len(text.encode("utf-8")) > MAX_SCAN_RULE_BYTES:
+            raise ValueError("YARA requires valid rule source within the 2 MiB scan limit.")
+        if any(match["include"] for match in _YARA_TOKENS.finditer(text)):
+            raise ValueError("YARA include directives are disabled")
+        return {
+            **options,
+            "scope": scope,
+            "rules_text": text,
+            "rule_versions": snapshots,
+            "rule_set_versions": groups,
+        }
 
 
 def _column_key(value):
@@ -881,11 +1207,184 @@ def explore_graph(results, source_id, *, case_id, run_id):
     return graph
 
 
+@contextmanager
+def _result_csv(source):
+    stream = TextIOWrapper(source, encoding="utf-8-sig", newline="")
+    try:
+        yield stream
+    finally:
+        stream.detach()
+
+
+def read_memory_cell(source, row_id, column):
+    """Read a one-based evidence cell from a verified published CSV."""
+    if not column or column.startswith("__") or row_id < 1:
+        raise ValueError("Choose a row and an evidence column.")
+    csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024**2))
+    try:
+        with _result_csv(source) as stream:
+            reader = csv.DictReader(stream)
+            if (reader.fieldnames or []).count(column) != 1:
+                raise ValueError("The result does not have a unique column with that name.")
+            row = next(islice(reader, row_id - 1, None), None)
+            if row is None:
+                raise FileNotFoundError("The evidence row no longer exists.")
+            return row.get(column) or ""
+    except csv.Error as error:
+        raise ValueError("The memory result cannot be read as CSV.") from error
+
+
+def yara_matches(source, offset, limit):
+    """Stream one bounded page of a verified match result; preserve original row IDs."""
+    csv.field_size_limit(max(csv.field_size_limit(), 16 * 1024**2))
+    rows = []
+    budget = 1024**2
+    abbreviated = False
+    try:
+        with _result_csv(source) as stream:
+            reader = csv.DictReader(stream)
+            columns = [
+                column for column in (reader.fieldnames or []) if not column.startswith("__")
+            ]
+            for index, row in enumerate(islice(reader, offset, offset + limit), start=offset + 1):
+                preview = {column: (row.get(column) or "")[:4096] for column in columns}
+                item = {"row_id": index, "values": preview}
+                size = _explore_size(item)
+                if size > budget:
+                    abbreviated = True
+                    break
+                if any(len(row.get(column) or "") > 4096 for column in columns):
+                    abbreviated = True
+                rows.append(item)
+                budget -= size
+    except csv.Error as error:
+        raise ValueError("The YARA match result cannot be read as CSV.") from error
+    return {"columns": columns, "rows": rows, "abbreviated": abbreviated}
+
+
+def yara_scan_summary(run):
+    """Return scan history with captured rule identities and no rule source text."""
+    options = run.get("request", {}).get("options", {})
+    metadata = {
+        key: run.get(key)
+        for key in ("id", "source_id", "status", "created", "attempt", "error", "removed_at")
+    }
+    for key in ("rule_versions", "rule_set_versions"):
+        version_list = options.get(key)
+        metadata[key] = []
+        if not isinstance(version_list, list):
+            continue
+        for item in version_list:
+            if not isinstance(item, Mapping) or not re.fullmatch(
+                r"[0-9a-f]{64}", str(item.get("sha256"))
+            ):
+                continue
+            entry = {
+                name: item[name]
+                for name in ("id", "name", "sha256")
+                if isinstance(item.get(name), str)
+            }
+            origin = item.get("origin")
+            if isinstance(origin, Mapping):
+                public_origin = _public_yara_origin(origin)
+                if public_origin:
+                    entry["origin"] = public_origin
+            metadata[key].append(entry)
+    if not metadata["rule_versions"]:
+        previous = options.get("rules_text")
+        rules = [previous] if isinstance(previous, str) else options.get("rules")
+        if isinstance(rules, list):
+            metadata["rule_versions"] = [
+                {"sha256": _digest(text), "origin": {"type": "inline"}}
+                for text in dict.fromkeys(item for item in rules if isinstance(item, str))
+            ]
+    metadata["scope"] = options.get("scope", options.get("scan_scope", "kernel"))
+    metadata["count"] = sum(result.get("row_count", 0) for result in run["results"])
+    return metadata
+
+
+def _public_yara_origin(origin):
+    kind = origin.get("type")
+    if kind == "inline":
+        return {"type": kind}
+    if kind == "file":
+        name = origin.get("name")
+        if isinstance(name, str) and not any(char in name for char in "/\\\r\n\0"):
+            return {"type": kind, "name": name}
+    if kind == "github":
+        try:
+            source_url, _, _, _ = _github_rule_url(origin.get("url"))
+        except ValueError:
+            return None
+        exposed = {"type": kind, "url": source_url}
+        member = origin.get("member")
+        if (
+            isinstance(member, str)
+            and len(member) <= 1024
+            and not any(ord(char) < 32 for char in member)
+        ):
+            exposed["member"] = member
+        commit = origin.get("commit")
+        if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit):
+            exposed["commit"] = commit
+        return exposed
+    return None
+
+
+def _memory_origin(observation):
+    origin = observation.get("memory") if isinstance(observation, Mapping) else None
+    return origin if isinstance(origin, Mapping) else {}
+
+
+def source_indicators(records, source_id=None):
+    """Filter tracked case indicators to the requested image and its observations."""
+    if source_id is None:
+        return records
+    found = []
+    for record in records:
+        observations = [
+            observation
+            for observation in record.get("observations", [])
+            if _memory_origin(observation).get("source_id") == source_id
+        ]
+        if observations:
+            found.append({**record, "observations": observations})
+    return found
+
+
+def detach_memory_indicator(folder, ioc_id, source_id):
+    def update(workspace):
+        entry = next((record for record in workspace["iocs"] if record["id"] == ioc_id), None)
+        if entry is None:
+            raise KeyError(ioc_id)
+        observations = entry.get("observations", [])
+        retained = [
+            item for item in observations if _memory_origin(item).get("source_id") != source_id
+        ]
+        if len(observations) == len(retained):
+            raise FileNotFoundError("The indicator has no link to this memory source.")
+        entry["observations"] = retained
+
+    case_workspace.mutate(folder, update)
+
+
 def _stix_literal(value):
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
 def _stix_pattern(kind, value):
+    if kind in _STIX_NUMERIC_FIELDS:
+        return f"[{_STIX_NUMERIC_FIELDS[kind]} = {value}]"
+    if kind in _STIX_FIELDS:
+        return f"[{_STIX_FIELDS[kind]} = {_stix_literal(value)}]"
+    if kind == "file-path":
+        path = case_workspace.observable_path(value)
+        return (
+            f"[file:name = {_stix_literal(path.name)} "
+            f"AND file:parent_directory_ref.path = {_stix_literal(str(path.parent))}]"
+        )
+    if kind.startswith("artifact-"):
+        return f"[artifact:hashes.'{_STIX_HASHES[kind[9:]]}' = {_stix_literal(value)}]"
     if kind == "ip":
         kind = f"ipv{ipaddress.ip_address(value).version}-addr"
     elif kind == "domain":
@@ -917,9 +1416,11 @@ def stix_bundle(indicators, *, case_id, created_at=None):
     for existing in indicators:
         record = existing if isinstance(existing, Mapping) else {}
         normalized = (
-            indicator(record["value"], record["kind"], record.get("label", ""))
+            case_workspace.normalize_indicator(
+                record["value"], record["kind"], record.get("label", "")
+            )
             if record
-            else indicator(existing.value, existing.kind, existing.label)
+            else case_workspace.normalize_indicator(existing.value, existing.kind, existing.label)
         )
         key = normalized.kind, normalized.value
         if key in seen:
@@ -929,6 +1430,17 @@ def stix_bundle(indicators, *, case_id, created_at=None):
         stix_id = UUID(record_id, version=4) if record_id else uuid4()
         added = _time(record.get("added"))
         date = _stix_timestamp(added) if added else timestamp
+        references = [{"source_name": "Kogarasu", "external_id": case_id}]
+        source_ids = {
+            source
+            for observation in record.get("observations", [])
+            if isinstance(source := _memory_origin(observation).get("source_id"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", source)
+        }
+        references.extend(
+            {"source_name": "Kogarasu memory evidence", "external_id": source_id}
+            for source_id in sorted(source_ids)
+        )
         objects.append(
             {
                 "type": "indicator",
@@ -941,7 +1453,7 @@ def stix_bundle(indicators, *, case_id, created_at=None):
                 "pattern": _stix_pattern(*key),
                 "pattern_type": "stix",
                 "pattern_version": "2.1",
-                "external_references": [{"source_name": "Kogarasu", "external_id": case_id}],
+                "external_references": references,
             }
         )
     return {"type": "bundle", "id": f"bundle--{uuid4()}", "objects": objects}
