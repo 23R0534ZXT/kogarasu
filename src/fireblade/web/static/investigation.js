@@ -223,6 +223,20 @@ function renderObservationContext(caseId, context) {
     sources.append(item);
   }
   panel.append(summary, sources);
+  const field = $("track-description");
+  if (context.summary && field.value !== context.summary && caseId === state.openCase?.id) {
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "btn";
+    use.textContent = "Use case summary as description";
+    use.onclick = () => {
+      field.value = context.summary;
+      field.dispatchEvent(new Event("input", {bubbles: true}));
+      use.remove();
+      field.focus();
+    };
+    panel.append(use);
+  }
   if (context.limited) {
     const limit = document.createElement("p");
     limit.className = "note";

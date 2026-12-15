@@ -656,7 +656,7 @@ def enrich(library, identifier, seeds):
                                 family in HOST_SCOPED and (not machine or machine != original)
                             ):
                                 continue
-                            if family == "event" and machine and original and machine != original:
+                            if family == "event" and machine and machine != original:
                                 continue
                             previous = scores[anchor].get(identity)
                             if previous is None or score < previous[0]:
@@ -693,6 +693,10 @@ def suggest_description(fields, sources, context):
     if not summary:
         return
     original = fields.get("description", "")
+    columns = sources.get("description", {}).get("columns", [])
+    command_only = bool(columns) and all(name(column) == "commandline" for column in columns)
+    if original and not command_only:
+        return
     fields["description"] = (
         f"{short(original)} · {summary}" if original and summary.startswith("Case ") else summary
     )

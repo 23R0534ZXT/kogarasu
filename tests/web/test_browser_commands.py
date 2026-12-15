@@ -1187,7 +1187,7 @@ def test_action_export_blocks_incomplete_aggregate_scope(server, scope):
         httpx.post(f"{endpoint}/actions", json={"title": "Review release notes"}).raise_for_status()
 
     with browser_page(base, name, wait_rows=False) as page:
-        workspace_url = f"{base}/api/cases/{missing}/workspace"
+        workspace_url = f"{base}/api/cases/{missing}/workspace?actions_only=true"
         page.route(workspace_url, lambda route: route.fulfill(status=503, body="Unavailable"))
         page.get_by_role("tab", name="Actions & tracking").click()
         page.locator("#action-rows").get_by_text("Review release notes", exact=True).wait_for()
