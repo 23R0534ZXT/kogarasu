@@ -173,11 +173,15 @@ and [raw artifact pack](https://github.com/23R0534ZXT/kogarasu/releases/download
 | --- | --- |
 | Check startup | Run `docker logs kogarasu` and check the version reported by `/health`. |
 | Stop or resume | Run `docker stop kogarasu` or `docker start kogarasu`. |
-| Update or add storage | Run the command below to update the Host and select any new mounted partitions for imports. [Storage setup guide](deploy/host/README.md#add-a-mounted-partition-on-linux) |
+| Update Host | Run the command below. Press Enter to skip adding disks. |
+| Add an import disk | Mount the disk in Linux, then run the same command below and select its number. This also works when Host is already up to date. [Storage setup guide](deploy/host/README.md#add-a-mounted-partition-on-linux) |
+| Reconnect an import disk | Remount the original disk at the same path, then use the reconnection command below with its existing destination name. |
 | Select a version | The `:latest` tag follows stable releases and their qualified corrections. For a repeatable deployment, use the pinned image tag in the release notes. The `:edge` tag follows `main`. |
 | Work offline | Use the [air-gapped release package](deploy/offline/README.md): transfer, verify, extract and install without a pull. |
 
-For the online Host installed with **Quick start**, run this command in Bash.
+**Use the same command to update Host or add a disk for imports.** For the online
+Host installed with **Quick start**, run it in Bash on the machine that runs Docker.
+When adding a disk, mount it in Linux first (for example through the file manager).
 
 ```bash
 curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
@@ -185,11 +189,28 @@ curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/koga
 
 Use `sudo bash kogarasu-update.sh` in place of `bash kogarasu-update.sh` if your Docker commands require `sudo`.
 From a repository checkout, the same command is `bash deploy/host/update.sh`.
-The script compares Docker image IDs, so it detects corrections published under the same version number.
-In a terminal on the Linux Docker host, it also lists new writable mounted partitions,
-even when Kogarasu is already up to date. Enter the numbers for the partitions you want
-to use, or press Enter to skip. The same command updates the Host and adds the selected
-destinations, keeping the existing case, plug-in and import destination mounts.
+Choose what to do when the script lists mounted partitions:
+
+- **Update only:** press Enter without selecting a disk.
+- **Add one or more disks:** enter their numbers, separated by spaces. The script
+  connects the selected partitions to Host, even if it reports that the image is
+  already up to date. Then click **Refresh destinations** in the import dialog.
+
+The script compares Docker image IDs, so it detects corrections published under
+the same version number. It keeps existing case, plug-in and import destination mounts.
+
+**Reconnect a disk after a disconnection:** remount the original disk at the same
+Linux path. After downloading the current script with the command above, run it
+with the destination's **existing name** and mount point. For example:
+
+```bash
+bash kogarasu-update.sh --add-destination Data /mnt/data
+```
+
+Replace `Data` and `/mnt/data` with your configured name and Linux mount point.
+This reconnects the existing destination even when the image is already up to date,
+keeping its imported files and case references. Click **Refresh destinations** afterwards.
+
 An already stopped Host stays stopped. For the Driver, offline installations and custom `docker run` options, see the [deployment guide](deploy/host/README.md#upgrade-to-a-new-release).
 
 The optional update notice checks GitHub's public releases API and caches the result for

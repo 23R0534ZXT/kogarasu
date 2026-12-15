@@ -67,6 +67,10 @@ For an online Host installed with Quick start, mount the disk or partition in Li
 first. Run the [update command](../../README.md#operate-the-container) in a terminal
 on the machine that runs Docker.
 
+**The update command serves both purposes: updating Host and adding import disks.**
+To update only, press Enter to skip the partition selection. To add disks, enter
+their numbers; an already up-to-date Host can still add the selected destinations.
+
 The update command detects new writable partitions even when Kogarasu is already
 up to date. Enter one or more numbers separated by spaces, or press Enter to skip.
 The name in brackets is the one shown in **Destination**. The script creates a
