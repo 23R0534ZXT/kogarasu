@@ -24,7 +24,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -61,15 +63,79 @@ def stamp():
 
 
 def sha256_file(path, progress=None):
+    with open(path, "rb") as stream:
+        return _stream_hash(stream, progress)
+
+
+def _stream_hash(stream, progress=None):
     digest = hashlib.sha256()
     done = 0
-    with open(path, "rb") as stream:
-        while block := stream.read(CHUNK):
-            digest.update(block)
-            done += len(block)
-            if progress:
-                progress(done)
+    while block := stream.read(CHUNK):
+        digest.update(block)
+        done += len(block)
+        if progress:
+            progress(done)
     return digest.hexdigest()
+
+
+def _identity(status):
+    return [
+        status.st_dev,
+        status.st_ino,
+        status.st_size,
+        status.st_mtime_ns,
+        status.st_ctime_ns,
+        status.st_nlink,
+    ]
+
+
+def _regular_status(path):
+    status = path.lstat()
+    if not stat.S_ISREG(status.st_mode) or path.resolve(strict=True) != path:
+        raise OSError("The planned file is no longer a regular file at its original location.")
+    return status
+
+
+def _planned_status(path, entry, *, quick=False):
+    status = _regular_status(path)
+    if status.st_size != entry["size"] or (
+        entry.get("identity") is not None and _identity(status) != entry["identity"]
+    ):
+        raise OSError("The file changed after the destruction plan; it was retained.")
+    if not quick and status.st_nlink != 1:
+        raise OSError("The planned file has hard links; overwriting it was refused.")
+    return status
+
+
+def _check_open_file(stream, path, size):
+    status = os.fstat(stream.fileno())
+    if (
+        status.st_size != size
+        or status.st_nlink != 1
+        or _identity(_regular_status(path)) != _identity(status)
+    ):
+        raise OSError("The file changed during destruction; further writes were refused.")
+    return status
+
+
+@contextmanager
+def _planned_stream(path, entry):
+    """Verify the opened object before granting the overwrite handle any writes."""
+    expected = _planned_status(path, entry)
+    flags = getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, os.O_RDONLY | flags), "rb", buffering=0) as proof:
+        if _identity(os.fstat(proof.fileno())) != _identity(expected):
+            raise OSError("The planned file was replaced; destruction was refused.")
+        if _stream_hash(proof) != entry["sha256_before"]:
+            raise OSError("The file fingerprint changed after planning; it was retained.")
+        if _identity(_check_open_file(proof, path, entry["size"])) != _identity(expected):
+            raise OSError("The file changed while checking its fingerprint; it was retained.")
+        _make_writable(path, descriptor=proof.fileno())
+        prepared = os.fstat(proof.fileno())
+        with os.fdopen(os.open(path, os.O_RDWR | flags), "r+b", buffering=0) as stream:
+            if _identity(_check_open_file(stream, path, entry["size"])) != _identity(prepared):
+                raise OSError("The planned file was replaced before writing; it was retained.")
+            yield stream
 
 
 def plan(paths, root, limit=None, *, method="dod3"):
@@ -116,12 +182,17 @@ def plan(paths, root, limit=None, *, method="dod3"):
             )
         if status.st_size < 0:
             raise ValueError(f"{resolved} has an invalid size")
+        identity = _identity(status)
+        digest = None if quick else sha256_file(resolved)
+        if resolved.resolve(strict=True) != resolved or _identity(resolved.lstat()) != identity:
+            raise ValueError("The file changed while preparing the destruction plan.")
         entries.append(
             dict(
                 path=str(resolved),
                 relative=resolved.relative_to(root).as_posix(),
                 size=status.st_size,
-                sha256_before=None if quick else sha256_file(resolved),
+                sha256_before=digest,
+                identity=identity,
             )
         )
     if not entries:
@@ -173,7 +244,9 @@ def _verify(stream, size, expected_digest, pattern, tick):
         if unit is not None and block != unit * len(block):
             return False, digest.hexdigest()
         tick(read)
-    return read == size and digest.hexdigest() == expected_digest, digest.hexdigest()
+    return read == size and not stream.read(
+        1
+    ) and digest.hexdigest() == expected_digest, digest.hexdigest()
 
 
 def _tick(progress, base, span, path=None):
@@ -269,13 +342,14 @@ def destroy(
         work = 1 if quick else entry["size"] * (len(scheme) + 1)
         try:
             if quick:
+                _planned_status(path, entry, quick=True)
                 path.unlink()
                 item.update(deleted=True, state="deleted")
             else:
-                _make_writable(path)
-                with open(path, "r+b", buffering=0) as stream:
+                with _planned_stream(path, entry) as stream:
                     written_digest = None
                     for index, pattern in enumerate(scheme, 1):
+                        _check_open_file(stream, path, entry["size"])
                         written_digest = _write_pass(
                             stream,
                             pattern,
@@ -294,15 +368,21 @@ def destroy(
                     )
                     item["verified"], item["sha256_after"] = verified, digest
                     if verified:
+                        _check_open_file(stream, path, entry["size"])
                         stream.truncate(0)
                         stream.flush()
                         os.fsync(stream.fileno())
+                        erased = os.fstat(stream.fileno())
                 if not item["verified"]:
                     item["state"] = "failed"
                     item["error"] = (
                         "The final pass could not be verified; the file was left in place."
                     )
                 else:
+                    if _identity(_regular_status(path)) != _identity(erased):
+                        raise OSError(
+                            "The file was replaced before removal; the replacement was retained."
+                        )
                     path.unlink()
                     item["deleted"] = True
                     item["state"] = "destroyed"
@@ -325,14 +405,17 @@ def destroy(
     return record
 
 
-def _make_writable(path):
+def _make_writable(path, *, descriptor=None):
     """A read-only evidence file is the normal case; clear the flag before writing."""
     try:
-        mode = path.stat().st_mode
+        mode = (os.fstat(descriptor) if descriptor is not None else path.stat()).st_mode
         if os.name == "nt":
             os.chmod(path, 0o666 if mode & 0o200 == 0 else mode)
         elif mode & 0o200 == 0:
-            os.chmod(path, mode | 0o200)
+            if descriptor is not None:
+                os.fchmod(descriptor, mode | 0o200)
+            else:
+                os.chmod(path, mode | 0o200)
     except OSError:
         pass
 

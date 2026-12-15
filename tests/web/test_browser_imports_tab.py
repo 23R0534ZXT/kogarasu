@@ -284,6 +284,7 @@ def test_refresh_reloads_the_report_and_the_other_buttons_of_the_tab_open_their_
         pick_import_source(page, "import-folder")
         dialog = page.get_by_role("dialog", name="Parse a folder")
         choose = dialog.get_by_role("button", name="Choose a folder…")
+        page.wait_for_function("document.activeElement?.id === 'preview-choose'")
         assert choose.evaluate("button => button === document.activeElement")
         page.keyboard.press("Shift+Tab")
         assert dialog.get_by_role("button", name="Cancel").evaluate(
@@ -303,6 +304,28 @@ def test_refresh_reloads_the_report_and_the_other_buttons_of_the_tab_open_their_
     assert page.locator('.toolbar [data-act="import-evidence"]').evaluate(
         "button => button === document.activeElement"
     )
+
+
+@pytest.mark.parametrize("move_focus", (False, True))
+def test_destination_loading_restores_initial_focus_without_stealing_it(empty_page, move_focus):
+    page = empty_page
+    held = []
+    page.route("**/import-destinations", lambda route: held.append(route))
+    with page.expect_request("**/import-destinations"):
+        pick_import_source(page, "import-folder")
+    dialog = page.get_by_role("dialog", name="Parse a folder")
+    dialog.wait_for()
+    if move_focus:
+        page.keyboard.press("Shift+Tab")
+    held[0].continue_()
+    choose = dialog.get_by_role("button", name="Choose a folder…")
+    page.wait_for_function("!document.getElementById('preview-choose').disabled")
+    if move_focus:
+        assert dialog.get_by_role("button", name="Cancel", exact=True).evaluate(
+            "button => button === document.activeElement"
+        )
+    else:
+        assert choose.evaluate("button => button === document.activeElement")
 
 
 def test_several_files_are_ticked_and_read_with_one_reader(empty_page, server):

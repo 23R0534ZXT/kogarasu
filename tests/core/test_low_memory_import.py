@@ -112,3 +112,51 @@ def test_a_very_wide_file_is_read_natively_not_row_by_row(tmp_path):
         )
     finally:
         case.close()
+
+
+def test_wide_reader_budget_stays_within_the_container_memory_limit(tmp_path, monkeypatch):
+    from fireblade.core import settings
+
+    monkeypatch.setattr(settings, "physical_memory_mb", lambda: 16384)
+    monkeypatch.setattr(settings, "available_memory_mb", lambda: 512)
+    source = tmp_path / "wide.csv"
+    headers = [f"H{i}" for i in range(1000)]
+    with source.open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(headers)
+        writer.writerow([f"value-{i}" for i in range(1000)])
+    case = Case(tmp_path / "wide.timeline", settings=Settings(memory_mb=256, threads=1))
+    connection = case.db
+    observed = []
+
+    class ObservedConnection:
+        def __getattr__(self, name):
+            return getattr(connection, name)
+
+        def execute(self, query, *args, **kwargs):
+            result = connection.execute(query, *args, **kwargs)
+            if query.startswith("SET memory_limit="):
+                observed.append(
+                    connection.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+                )
+            return result
+
+    case.db = ObservedConnection()
+    try:
+        connection.execute("BEGIN")
+        imported = case._import_wide(
+            str(source), source.stat().st_size, headers, {"header": True}, [], lambda _: None
+        )
+        if imported:
+            assert connection.execute("SELECT c0,c999 FROM events").fetchall() == [
+                ("value-0", "value-999")
+            ]
+        connection.execute("ROLLBACK")
+        assert observed
+        assert all(float(value.split()[0]) <= 512 for value in observed), observed
+        assert (
+            connection.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+            == "244.1 MiB"
+        )
+    finally:
+        case.close()

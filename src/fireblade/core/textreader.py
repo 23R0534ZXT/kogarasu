@@ -480,8 +480,6 @@ def _table_layout(lines, forced):
             aligned = [row for row in other if len(row) == width]
             if not aligned and not formatted:
                 continue
-            if other and len(aligned) * 4 < len(other) * 3 and not (formatted or preferred):
-                continue
             header = (
                 formatted
                 or all(not value or HEADER_NAME.fullmatch(value) for value in fields)
@@ -496,6 +494,12 @@ def _table_layout(lines, forced):
                     )
                 )
             )
+            if other and len(aligned) * 4 < len(other) * 3 and not (formatted or preferred):
+                # A recognized header and two matching rows still define a
+                # table when a later row is malformed. Preserve its raw text
+                # and report the gap instead of dropping every parsed field.
+                if not (header and len(aligned) >= 2 and len(aligned) * 2 >= len(other)):
+                    continue
             log = (
                 LEADING_DATE.match(line)
                 or SYSLOG_DATE.match(line)

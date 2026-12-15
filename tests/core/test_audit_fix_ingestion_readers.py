@@ -124,7 +124,9 @@ def test_generic_text_long_lines_are_complete(tmp_path):
     source = tmp_path / "notes.md"
     value = "a" * 34000 + "terminal marker"
     source.write_text(value + "\n")
-    assert generic_rows(tmp_path, source) == [{"Line": "1", "Text": value}]
+    assert generic_rows(tmp_path, source) == [
+        {"Source": str(source), "Line": "1", "Timestamp": "", "Text": value, "Link": ""}
+    ]
 
 
 def test_json_path_syntax_does_not_overwrite_literal_names(tmp_path):
@@ -159,7 +161,11 @@ def test_generic_wide_unicode_decodes_and_retains_structure(tmp_path, codec, bom
     content = json.dumps({"marker": text}, ensure_ascii=False) if suffix == ".json" else text + "\n"
     source.write_bytes(bom + content.encode(codec))
     rows = generic_rows(tmp_path, source)
-    expected = {"marker": text} if suffix == ".json" else {"Line": "1", "Text": text}
+    expected = (
+        {"marker": text}
+        if suffix == ".json"
+        else {"Source": str(source), "Line": "1", "Timestamp": "", "Text": text, "Link": ""}
+    )
     assert rows == [expected]
 
 

@@ -1328,7 +1328,12 @@ async function loadImportDestinations(caseId) {
     clearTimeout(timeout);
     if (current()) {
       previewState.destinationRequest = null;
+      const dialog = $("import-modal").querySelector(".dialog");
+      const restoreInitialFocus = document.activeElement === dialog;
       renderPreview();
+      if (restoreInitialFocus && !$("preview-choose").disabled) {
+        $("preview-choose").focus({preventScroll: true});
+      }
     }
   }
 }

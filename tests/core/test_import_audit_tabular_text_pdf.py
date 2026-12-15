@@ -43,14 +43,21 @@ def test_structured_text_retains_header_raw_lines_and_disambiguates_labels(
         [table] = result["outputs"]
         target = table["csv"]
         base = ["Source", "Line", "Timestamp", "Text", "Link"]
-        assert not result["warnings"]
-    assert read_csv(target) == [
+        assert result["warnings"] == [
+            "1 record(s) did not fit the detected columns. Their original text is available."
+        ]
+    expected = [
         [*base, "Source (2)", "source (3)", "Description"],
         [str(source), "1", "", "", "", "", "", ""],
         [str(source), "2", "", header, "", "", "", ""],
         [str(source), "3", "", raw_first, "", "001", "002", f"a{delimiter}b"],
         [str(source), "4", "", raw_second, "", "003", "004", '"quoted"'],
         [str(source), "5", "", "unstructured note", "", "", "", ""],
+    ]
+    actual = read_csv(target)
+    assert set(actual[0]) == set(expected[0])
+    assert [dict(zip(actual[0], row, strict=True)) for row in actual[1:]] == [
+        dict(zip(expected[0], row, strict=True)) for row in expected[1:]
     ]
     assert source.read_bytes() == b"\xfe\xff" + payload
 

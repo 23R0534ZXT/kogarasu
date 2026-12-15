@@ -16,6 +16,22 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Reduce repeated text parsing, CSV detection and index writes when combining
   collections.
 
+### Container revision 0.16.7-r9
+
+- Recheck file identity and fingerprints before an overwrite. Retain changed or
+  replaced inputs and report an incomplete erasure instead of a successful one.
+- Include archive receipts and editable descriptions from attached import
+  destinations in case information, reports and portable handoffs.
+- Preserve time-based observation correlations when external imports are
+  regrouped into dense or compact combined grids.
+- Bound wide CSV reader retries by the container's available memory.
+- Refuse malformed grid, view, profile, report, coverage and action parameters
+  with a client error instead of a server error.
+- Keep recognized text-table fields when a later sampled row is malformed,
+  retaining the original text and the parsing diagnostic.
+- Restore keyboard focus to the source chooser after destination discovery,
+  while preserving a focus choice the analyst has already made.
+
 ### Container revision 0.16.7-r4
 
 - Keep a named split-family group in Artifacts so its grids stay accessible when

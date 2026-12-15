@@ -77,7 +77,10 @@ def page(host):
 def _open(page, artifact, rows=None):
     """Open an analysis from the tree and wait until the grid shows *that* analysis."""
     rows = rows or {"access.log": 400, "auth.log": 120}[artifact]
-    page.click(f'#tree .node:has-text("{artifact}")')
+    command(page, "open-analyses")
+    page.locator("#analyses-list [data-analysis-line]").filter(has_text=artifact).get_by_role(
+        "button", name="Open", exact=True
+    ).click()
     page.wait_for_function(f"document.getElementById('pageinfo').innerText.includes('/ {rows}')")
     page.wait_for_function("document.querySelectorAll('#body tr[data-row]').length > 0")
 

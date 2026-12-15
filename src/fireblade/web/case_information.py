@@ -23,16 +23,17 @@ def portable_roots(folder):
         raise ValueError("The nested portable case directories exceed the supported depth.")
 
 
-def _archives(folder):
+def _archives(folder, *, external_folders=()):
     """Use recorded measurements only. A source may have moved or been removed."""
     entries = {}
-    for root in portable_roots(folder):
+    roots = dict.fromkeys(
+        root for area in (folder, *external_folders) for root in portable_roots(area)
+    )
+    for root in roots:
         for report in sorted(root.glob("collections/*/collection.json")):
             if not report.is_file() or report.is_symlink():
                 continue
-            if any(
-                parent.is_symlink() for parent in report.parents if parent.is_relative_to(folder)
-            ):
+            if any(parent.is_symlink() for parent in report.parents if parent.is_relative_to(root)):
                 continue
             if report.stat().st_size > MAX_MANIFEST:
                 raise ValueError("The collection inventory exceeds its size limit.")
@@ -65,7 +66,7 @@ def details(library, identifier):
     case = library.library.read(identifier)
     workspace = case_workspace.load(folder)
     info = workspace.get("case_information", {})
-    receipts = _archives(folder)
+    receipts = _archives(folder, external_folders=library.import_storage.attached(folder).values())
     for receipt in receipts:
         receipt["description"] = info.get("descriptions", {}).get(receipt["key"], "")
     return dict(
@@ -83,7 +84,12 @@ def update(library, identifier, payload):
     revision = payload["revision"]
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{32}", revision):
         raise ValueError("Invalid case information revision.")
-    available = {receipt["key"] for receipt in _archives(folder)}
+    available = {
+        receipt["key"]
+        for receipt in _archives(
+            folder, external_folders=library.import_storage.attached(folder).values()
+        )
+    }
     descriptions = payload["descriptions"]
     if not isinstance(descriptions, dict) or set(descriptions) - available:
         raise ValueError("An archive description refers to an unknown receipt.")

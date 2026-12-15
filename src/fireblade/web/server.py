@@ -1358,7 +1358,7 @@ def create_app(
                 payload.get("title") or "Kogarasu report",
                 payload.get("description", ""),
                 bookmarks_only=bool(payload.get("bookmarks_only", True)),
-                limit=int(payload.get("limit", 2000)),
+                limit=_whole(payload.get("limit", 2000), "report limit"),
                 respect_filters=payload.get("respect_filters", True) is not False,
                 selected=payload.get("selected") or None,
                 timeline=payload.get("timeline") or None,
