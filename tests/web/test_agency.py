@@ -5,11 +5,18 @@ driver's own decisions — when a container is created, what it mounts, what the
 does, what a destruction removes — and none of them needs a daemon.
 """
 
+import asyncio
 import json
+import socket
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx
 import pytest
+import uvicorn
+from fastapi import FastAPI, Request
 
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web import agency
@@ -141,6 +148,101 @@ def test_the_case_proxy_refuses_to_open_a_volume_containing_a_second_case(driver
     assert result.status_code == 409, result.text
     assert sibling["id"] in result.json()["detail"]
     assert not driver.container(identifier).exists()
+
+
+@asynccontextmanager
+async def serving_asgi(app):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        host, port = listener.getsockname()
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
+        task = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(4):
+                while not server.started:
+                    await asyncio.sleep(0.01)
+            yield host, port
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(task, 4)
+
+
+@pytest.mark.parametrize("cancel_task", [False, True], ids=["client-disconnect", "task-cancel"])
+def test_interrupted_driver_archive_inventory_releases_its_upstream_and_lease(
+    driver, tmp_path, monkeypatch, cancel_task
+):
+    identifier = driver.create("Archive inventory case")["id"]
+    source_id = "a" * 64
+    inventory = f"/api/cases/{identifier}/memory/sources/{source_id}/members"
+
+    async def exercise():
+        started = asyncio.Event()
+        disconnected = asyncio.Event()
+        responded = asyncio.Event()
+        upstream = FastAPI()
+        proxy_task = None
+
+        @upstream.get(inventory)
+        async def members(request: Request):
+            assert await request.body() == b""
+            if request.query_params.get("retry") == "1":
+                return {"source_id": source_id, "members": []}
+            started.set()
+            try:
+                message = await asyncio.wait_for(request.receive(), 2)
+            except TimeoutError:
+                responded.set()
+            else:
+                assert message["type"] == "http.disconnect"
+                disconnected.set()
+            return {"source_id": source_id, "members": []}
+
+        async with serving_asgi(upstream) as (host, port):
+            upstream_case = SimpleNamespace(url=f"http://{host}:{port}")
+            monkeypatch.setattr(driver, "open", lambda _: upstream_case)
+            app = agency.create_app(tmp_path / "volumes", tmp_path / "certificates", agency=driver)
+            path = f"/case/{identifier}{inventory}"
+
+            async def track_request(scope, receive, send):
+                nonlocal proxy_task
+                if scope.get("path") == path:
+                    proxy_task = asyncio.current_task()
+                await app(scope, receive, send)
+
+            async with serving_asgi(track_request) as (host, port):
+                _, client = await asyncio.open_connection(host, port)
+                try:
+                    client.write(f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+                    await client.drain()
+                    await asyncio.wait_for(started.wait(), 2)
+                    with driver.lock:
+                        assert driver.active[identifier] == 1
+                    if cancel_task:
+                        assert proxy_task is not None
+                        proxy_task.cancel()
+                    else:
+                        client.close()
+                    await asyncio.wait_for(disconnected.wait(), 1)
+                finally:
+                    client.close()
+                    await client.wait_closed()
+
+                assert not responded.is_set()
+                async with asyncio.timeout(1):
+                    while True:
+                        with driver.lock:
+                            if identifier not in driver.active:
+                                break
+                        await asyncio.sleep(0.01)
+
+                async with httpx.AsyncClient(trust_env=False) as client:
+                    result = await client.request(
+                        "GET", f"http://{host}:{port}{path}?retry=1", content=b"discarded GET body"
+                    )
+                assert result.status_code == 200
+                assert result.json() == {"source_id": source_id, "members": []}
+
+    asyncio.run(exercise())
 
 
 def test_reconcile_removes_a_container_whose_case_is_gone(driver):

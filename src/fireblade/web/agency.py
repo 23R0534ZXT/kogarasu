@@ -30,11 +30,12 @@ from typing import NamedTuple
 from urllib.parse import parse_qs, quote
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from fireblade.core.case_destruction import case_output_path, destroy_case, outside_entries
 from fireblade.core.destruction_certificate import verified_attachments
@@ -46,6 +47,7 @@ from fireblade.web.updates import HOST_IMAGE, Checker
 
 STATIC = Path(__file__).with_name("static")
 CASE_ID = re.compile(r"^[0-9a-f]{32}$")
+ARCHIVE_INVENTORY = re.compile(r"api/cases/([0-9a-f]{32})/memory/sources/[0-9a-f]{64}/members")
 CASE_LABEL = "fireblade.case"
 ROLE_LABEL = "fireblade.role"
 DRIVER_LABEL = "fireblade.driver"
@@ -957,6 +959,37 @@ def page(catalogue: dict, *, version: str = "", error: str = "", update: dict | 
     )
 
 
+async def _send_archive_inventory(client, upstream, request):
+    # This GET takes no body. Finish receiving it before watching the connection
+    # so only one task consumes ASGI messages on the downstream request.
+    try:
+        async for _ in request.stream():
+            pass
+    except ClientDisconnect:
+        return None
+
+    async def wait_for_disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    reading = asyncio.create_task(client.send(upstream, stream=True))
+    watching = asyncio.create_task(wait_for_disconnect())
+    answer = None
+    try:
+        done, _ = await asyncio.wait((reading, watching), return_when=asyncio.FIRST_COMPLETED)
+        if watching in done:
+            watching.result()
+            return None
+        answer = reading.result()
+        return answer
+    finally:
+        reading.cancel()
+        watching.cancel()
+        result, _ = await asyncio.gather(reading, watching, return_exceptions=True)
+        if answer is None and isinstance(result, httpx.Response):
+            await result.aclose()
+
+
 def create_app(
     volumes_root,
     certificates_root="",
@@ -1150,15 +1183,23 @@ def create_app(
             if key.lower() not in HOP_BY_HOP | {"origin", "cookie", "authorization", "referer"}
         ]
         target = f"{case.url}/{path}"
+        inventory = request.method == "GET" and ARCHIVE_INVENTORY.fullmatch(path)
+        cancellable = inventory and inventory[1] == identifier
         try:
             upstream = client.build_request(
                 request.method,
                 target,
                 params=request.query_params.multi_items(),
                 headers=headers,
-                content=request.stream(),
+                content=None if cancellable else request.stream(),
             )
-            answer = await client.send(upstream, stream=True)
+            if cancellable:
+                answer = await _send_archive_inventory(client, upstream, request)
+                if answer is None:
+                    lease.release()
+                    return Response(status_code=499)
+            else:
+                answer = await client.send(upstream, stream=True)
         except httpx.HTTPError as exc:
             lease.release()
             raise HTTPException(status_code=502, detail=f"case {identifier[:8]}: {exc}") from exc
