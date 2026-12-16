@@ -2,6 +2,8 @@
 
 La référence fonctionnelle est VolWeb `v3.16.0`, complétée par les usages de `5438b1f0` listés dans le [plan d’intégration](../superpowers/plans/2026-12-15-integration-memoire-volweb.md). Le calcul de cette recette utilise le fork Volatility `2.28.0` au commit `b114a82bea153648c9f9614fdfce78c2a5ee09cc`. Les versions figurent dans [le manifeste mémoire](../../config/memory-toolchain.json).
 
+La [matrice comparative par parcours et famille](host-memory-parity-matrix.md) détaille les preuves, les écarts et les cas qui restent à exécuter.
+
 ## Captures de référence
 
 Prendre `linux-sample-1.bin.gz`, `win-10_19041-2025_03.dmp.gz`, `linux.zip`, `symbols_win-10_19041-2025_03.zip` et `SHA256SUMS` dans la version publique `v0.0.1`. Vérifier les quatre fichiers avec les empreintes du manifeste avant de les décompresser, puis placer les images brutes et les répertoires de symboles dans l’arborescence suivante. [Corpus de la Volatility Foundation](https://github.com/volatilityfoundation/volatility3-test-data/releases/tag/v0.0.1)
