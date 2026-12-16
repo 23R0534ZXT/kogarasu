@@ -436,6 +436,15 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
     constructed = plugins.construct_plugin(
         context, selected_automagics, plugin, "plugins", callback, file_handler
     )
+    if request.operation == "extract" and identifier == inventory.LINUX_MAPS:
+        [address] = parameters["address"]
+        native_list_vmas = constructed.list_vmas
+
+        def list_vmas(task, filter_func):
+            # Linux vm_end is exclusive; the pinned selector includes it.
+            return native_list_vmas(task, lambda vma: filter_func(vma) and address < vma.vm_end)
+
+        constructed.list_vmas = list_vmas
     if timeline_sources is not None:
         constructed.usable_plugins = list(dict.fromkeys(selected_timeline))
         if request.preferred_symbol is not None:

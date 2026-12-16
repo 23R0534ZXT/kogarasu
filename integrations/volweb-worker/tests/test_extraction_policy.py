@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from kogarasu_volweb_worker.__main__ import Request, run_item
 from kogarasu_volweb_worker.catalog import PREFIX, catalog
-from pytest import fail, mark
+from pytest import fail, fixture, mark
 
 PATH_EXTRACTION = PREFIX + "linux.pagecache.InodePagesByPath"
 PHYSICAL_EXTRACTION = PREFIX + "windows.dumpfiles.DumpFilesPhysical"
@@ -29,21 +29,26 @@ def test_catalog_exposes_single_exact_linux_path_and_windows_physical_address():
     assert recover["extraction"] is None
 
 
-def test_linux_maps_analyzes_native_metadata_without_dumping(tmp_path, monkeypatch):
-    from kogarasu_volweb_worker import __main__ as worker
-    from volatility3.framework import contexts
+@fixture
+def synthetic_maps(monkeypatch):
+    from volatility3.framework import automagic, plugins
+    from volatility3.framework.layers.physical import BufferDataLayer
     from volatility3.framework.objects import utility
     from volatility3.plugins.linux.proc import Maps
     from volatility3.plugins.linux.pslist import PsList
 
     def task(pid):
         return SimpleNamespace(
-            pid=pid, comm=f"proc-{pid}", mm=SimpleNamespace(is_readable=lambda: True)
+            pid=pid,
+            comm=f"proc-{pid}",
+            mm=SimpleNamespace(is_readable=lambda: True, get_vma_iter=lambda: iter(regions)),
+            add_process_layer=lambda: "vma_buffer",
         )
 
     def area(start, end):
         inode = SimpleNamespace(i_ino=1, i_sb=SimpleNamespace(major=8, minor=1))
         return SimpleNamespace(
+            vol=SimpleNamespace(offset=start),
             vm_start=start,
             vm_end=end,
             vm_file=SimpleNamespace(get_dentry=lambda: SimpleNamespace(d_inode=inode)),
@@ -53,12 +58,8 @@ def test_linux_maps_analyzes_native_metadata_without_dumping(tmp_path, monkeypat
         )
 
     tasks = [task(1), task(2)]
-    regions = [area(0x401000, 0x402000), area(0x402000, 0x403000)]
+    regions = [area(0x1000, 0x1010), area(0x1010, 0x1020)]
     monkeypatch.setattr(Maps, "unsatisfied", lambda *_: {})
-    monkeypatch.setattr(
-        Maps, "list_vmas", lambda _, task, filter_func: filter(filter_func, regions)
-    )
-    monkeypatch.setattr(Maps, "vma_dump", lambda *_: fail("Metadata analysis must not dump pages"))
     monkeypatch.setattr(
         PsList,
         "list_tasks",
@@ -66,37 +67,44 @@ def test_linux_maps_analyzes_native_metadata_without_dumping(tmp_path, monkeypat
     )
     monkeypatch.setattr(utility, "array_to_string", lambda text: text)
 
-    def build_native_grid(_request, plugin, _identifier, parameters, handler, _timeline):
-        context = contexts.Context()
+    def construct(context, _automagics, plugin, _config_path, _progress, handler):
+        memory = b"\x00" * 0x1000 + b"A" * 16 + b"B" * 16
+        context.layers.add_layer(BufferDataLayer(context, "fixture", "vma_buffer", memory))
         context.config["plugins.Maps.kernel"] = "kernel"
-        for name, value in parameters.items():
-            context.config[f"plugins.Maps.{name}"] = value
         constructed = plugin(context, "plugins.Maps")
         constructed.set_open_method(handler)
-        return constructed.run()
+        return constructed
 
-    monkeypatch.setattr(worker, "build_grid", build_native_grid)
+    monkeypatch.setattr(automagic, "available", lambda _: [])
+    monkeypatch.setattr(plugins, "construct_plugin", construct)
+    return Maps
+
+
+def test_linux_maps_analyzes_native_metadata_without_dumping(tmp_path, monkeypatch, synthetic_maps):
+    monkeypatch.setattr(
+        synthetic_maps, "vma_dump", lambda *_: fail("Metadata analysis must not dump pages")
+    )
     request = Request(tmp_path / "capture.raw", "linux", [], (), "plugins", {})
     files = []
     result = run_item(
         request,
         LINUX_MAPS,
-        {"pid": [1], "address": ["0x401001"]},
+        {"pid": [1], "address": ["0x1001"]},
         tmp_path,
         tmp_path,
         0,
         (0, 100, 4096),
         files,
     )
-    assert result["status"] == "complete", result
+    assert result["status"] == "complete", result.get("error")
     assert result["row_count"] == 1
     assert not files
     with (tmp_path / result["file"]).open(newline="", encoding="utf-8") as stream:
         [row] = csv.DictReader(stream)
     assert (row["PID"], row["Start"], row["End"], row["File output"]) == (
         "1",
-        "0x401000",
-        "0x402000",
+        "0x1000",
+        "0x1010",
         "Disabled",
     )
 
@@ -107,6 +115,30 @@ def test_linux_maps_analyzes_native_metadata_without_dumping(tmp_path, monkeypat
     assert "Unsupported parameters: dump" in forbidden["error"]
     assert not files
     assert not (tmp_path / "result-0001.csv").exists()
+
+
+@mark.parametrize(("address", "expected"), [("0x1010", b"B" * 16), ("0x1020", None)])
+def test_linux_maps_extracts_only_the_region_containing_the_address(
+    tmp_path, synthetic_maps, address, expected
+):
+    request = Request(tmp_path / "capture.raw", "linux", [], (), "extract", {})
+    files = []
+    result = run_item(
+        request,
+        LINUX_MAPS,
+        {"pid": [1], "address": [address]},
+        tmp_path,
+        tmp_path,
+        0,
+        (0, 100, 4096),
+        files,
+    )
+    payloads = [(tmp_path / entry["file"]).read_bytes() for entry in files]
+    assert payloads == ([expected] if expected is not None else [])
+    assert result["row_count"] == len(payloads)
+    assert result["status"] == ("complete" if expected is not None else "empty"), result.get(
+        "error"
+    )
 
 
 @mark.parametrize(
