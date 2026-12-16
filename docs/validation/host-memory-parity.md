@@ -32,12 +32,14 @@ Les deux exécutions du script en VM ont produit les mêmes octets CSV que l’o
 
 Une seconde analyse dans la même VM a retrouvé les 133 PID Linux et les 120 PID Windows avec `PsTree`. Les empreintes des CSV correspondaient aux manifestes de sortie, et les listes de PID correspondaient aux arborescences de référence Volatility après aplatissement.
 
-Pour tester les routes d’acquisition ZIP et TAR.GZ, le script ci-dessous encapsule la capture Linux vérifiée avec un second membre témoin. Il ouvre un dossier temporaire, sélectionne le membre de capture via l’API Host, compare son SHA-256 à la référence et vérifie la provenance du conteneur. Le dossier temporaire est supprimé à la fin. La recette utilise l’environnement Python du Host avec `httpx` et expose les reçus en JSON sur la sortie standard. [Script de recette des archives](../../scripts/recette/qualify_memory_archives.py)
+Pour tester les routes d’acquisition ZIP, TAR et TAR.GZ, le script ci-dessous encapsule la capture Linux vérifiée avec un second membre témoin. Il ouvre un dossier temporaire, sélectionne le membre de capture via l’API Host, compare son SHA-256 à la référence et vérifie la provenance du conteneur. Le dossier temporaire est supprimé à la fin. La recette utilise l’environnement Python du Host avec `httpx` et expose les reçus en JSON sur la sortie standard. Pour le TAR brut, prévoir un peu plus de 1 Gio dans le répertoire de travail. [Script de recette des archives](../../scripts/recette/qualify_memory_archives.py)
 
 ```sh
 PYTHONPATH=src python -m scripts.recette.qualify_memory_archives \
   --fixtures /chemin/fixtures --scratch /chemin/temporaire
 ```
+
+La recette du TAR brut sur `9b2dcc0` a sélectionné le membre `acquisition/nested/linux-sample-1.bin` à l’index 1. Après extraction, les 536 870 912 octets ont reproduit le SHA-256 `8ce57b7c7b423173ce970fe8f51e7016c04ef1b4a5f73d5c5f1001d5c18780bc`. Le reçu conserve le format et l’empreinte du conteneur TAR de 536 883 200 octets, `ca22952a23a4d7025e429bfe387020f74180a468093bec682f05910f8ac0195b`. [Reçu de recette](/workspace/scratch/memory-public-tar.A1RiTh/result.jsonl)
 
 ## Couverture et critères de sortie
 
@@ -88,6 +90,8 @@ Le contrôle suivant utilise le même noyau et le même ISF sur un nouvel invit�
 Deux tests injectent un manque d’espace pendant la copie du CSV et après le reçu de collection. Le run passe à `interrupted`, conserve le manifeste et reprend la même tentative après redémarrage. Une seule grille est publiée. Pour ZIP, TAR et TAR.GZ, Host vérifie l’espace au préalable avec la taille déclarée. Pour GZIP simple, Host vérifie chaque bloc et tient compte du fait que le champ ISIZE revient à zéro tous les 4 Gio. Une déconnexion du POST direct interrompt la vérification ou la copie avant publication. [Tests de reprise](../../tests/web/test_memory_jobs.py) · [Tests des formats](../../tests/web/test_memory_archives.py) · [Test HTTP](../../tests/web/test_memory_archive_routes.py)
 
 Le paquet portable restaure aussi une grille dont le reçu et le CSV sont déjà durables quand la publication est interrompue avant son inscription dans le dossier. Le test exerce un dossier qui possède déjà une autre grille du même run. Il récupère les deux grilles et conserve les fichiers du dossier exporté octet pour octet. Si un run est transporté en pause après un premier plugin, la reprise utilise une nouvelle tentative adaptée aux chemins restaurés. La recette réalise un second export et un second import avec les deux grilles accessibles. [Tests des jobs et des grilles](../../tests/web/test_memory_jobs.py) · [Tests du paquet portable](../../tests/core/test_memory_case_package.py)
+
+Sur `9b2dcc0`, deux dossiers hors ligne ont été restaurés après publication native des CSV `PsList` et `PsTree` précédemment calculés par le worker réel. Les routes Host ont exporté les paquets de 40 344 octets pour Linux et de 48 678 octets pour Windows sans les dumps, puis les ont importés dans une nouvelle instance hors ligne sans moteur. Les quatre CSV ont conservé leurs SHA-256. Les grilles ont conservé les cellules, les filtres et les regroupements, avec 133 lignes par grille Linux et 120 par grille Windows. Les graphes ont conservé leurs liens et les pivots ont retrouvé la ligne du PID 1 sous Linux et du PID 4 sous Windows. Le rapport distingue le calcul initial et le test de transport. [Protocole et traces](/workspace/scratch/memory-portable-real.ReiRwf/README.md)
 
 ## Statistiques de preuve et chronologie combinée
 
