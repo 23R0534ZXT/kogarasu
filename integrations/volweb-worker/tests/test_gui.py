@@ -1,10 +1,13 @@
 import pytest
+from kogarasu_volweb_worker.catalog import runtime_registry
 from kogarasu_volweb_worker.gui import GUI_PLUGINS, gui_pool_offsets
-from volatility3.plugins.windows.poolscanner import PoolConstraint, PoolScanner
 
 
 @pytest.mark.parametrize("plugin", sorted(GUI_PLUGINS))
 def test_gui_scan_keeps_the_addresses_usable_in_the_session_layer(plugin, monkeypatch):
+    runtime_registry()
+    from volatility3.plugins.windows.poolscanner import PoolConstraint, PoolScanner
+
     virtual_address = 0xFFFF900000004120
     physical_address = 0x1234120
 
