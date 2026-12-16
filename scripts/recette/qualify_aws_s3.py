@@ -9,6 +9,7 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from boto3.session import Session
 from botocore import UNSIGNED
@@ -20,7 +21,12 @@ from fireblade.web.memory_sources import MemorySources
 from fireblade.web.server import create_app
 from scripts.recette.host_memory import require
 
-PUBLIC = ("noaa-ghcn-pds", "us-east-1", "readme.txt")
+PUBLIC = (
+    "amazon-ssm-us-east-2",
+    "us-east-2",
+    "latest/debian_amd64/amazon-ssm-agent.deb.sig",
+    "xv5iQ3sRX0neyB7BCbzSswXSEgPJi8CD",
+)
 PREFIX = "KOGARASU_S3_RECIPE"
 
 
@@ -41,7 +47,7 @@ def configure_credentials(public):
         os.environ.pop(PREFIX + "_SESSION_TOKEN", None)
 
 
-def qualify(root, bucket, region, key, public):
+def qualify(root, bucket, region, key, version_id, public):
     configure_credentials(public)
     config = {"bucket": bucket, "region": region, "credential_prefix": PREFIX}
     if ca_bundle := ssl.get_default_verify_paths().cafile:
@@ -64,16 +70,22 @@ def qualify(root, bucket, region, key, public):
         def audit(request, **_):
             signed = request.headers.get("Authorization") is not None
             require(signed is not public, "The AWS request used the wrong signing mode")
-            requests.append((request.method, request.headers.get("If-Match")))
+            query = parse_qs(urlsplit(request.url).query)
+            requests.append(
+                (request.method, request.headers.get("If-Match"), query.get("versionId"))
+            )
 
         sdk.meta.events.register_first("before-send.s3", audit)
         return sdk
 
     with closing(observe(MemoryRemote({"aws-recipe": config}), config)) as reference:
         params = {"Bucket": bucket, "Key": key}
+        if version_id:
+            params["VersionId"] = version_id
         info = reference.head_object(**params)
         etag = info["ETag"]
         version = info.get("VersionId")
+        require(not version_id or version_id == version, "AWS returned a different object version")
         if version:
             params["VersionId"] = version
         try:
@@ -104,6 +116,8 @@ def qualify(root, bucket, region, key, public):
         case = created.json()["id"]
         endpoint = f"/api/cases/{case}/memory"
         payload = {"connector_id": "aws-recipe", "key": key, "os": "linux", "name": "s3-recipe.raw"}
+        if version_id:
+            payload["version_id"] = version_id
         response = client.post(endpoint + "/sources/remote", json=payload)
         require(
             response.status_code == 201, f"Remote attachment returned HTTP {response.status_code}"
@@ -129,9 +143,12 @@ def qualify(root, bucket, region, key, public):
             )
 
     require(
-        [method for method, _ in requests] == ["HEAD", "GET"], "Unexpected AWS request sequence"
+        [method for method, _, _ in requests] == ["HEAD", "GET"], "Unexpected AWS request sequence"
     )
     require(requests[1][1] in (etag, etag.encode()), "The download did not pin the ETag")
+    require(
+        requests[1][2] == ([version] if version else None), "The download did not pin the version"
+    )
     return {
         "aws_service": "S3",
         "region": region,
@@ -154,12 +171,14 @@ def main():
     )
     for option in ("bucket", "region", "key"):
         parser.add_argument("--" + option)
+    parser.add_argument("--version-id", help="Optional exact version of the authorized object")
     args = parser.parse_args()
     explicit = (args.bucket, args.region, args.key)
-    if args.public and any(explicit) or not args.public and not all(explicit):
+    if args.public and (any(explicit) or args.version_id) or not args.public and not all(explicit):
         parser.error("Choose --public or all of --bucket, --region and --key")
     with tempfile.TemporaryDirectory(prefix="s3-recipe-", dir=args.scratch) as root:
-        print(json.dumps(qualify(Path(root), *(PUBLIC if args.public else explicit), args.public)))
+        obj = PUBLIC if args.public else (*explicit, args.version_id)
+        print(json.dumps(qualify(Path(root), *obj, args.public)))
 
 
 if __name__ == "__main__":

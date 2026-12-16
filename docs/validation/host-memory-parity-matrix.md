@@ -451,7 +451,9 @@ Les **87 tests ciblés** des sources mémoire, jobs, connecteur distant, routes 
 
 ## Recette du transport sur AWS S3 public
 
-La recette de transport a rattaché un objet public de 29 587 octets depuis le service AWS S3 en `us-east-1`. Le SDK a effectué un `HeadObject` suivi d’un `GetObject` avec `IfMatch`. L’objet copié a le SHA-256 `0e4e6f0e6947cf1add884c328a01760f31c56ef5fb86b85ed57dd5dc4c4aeaa6`. Le reçu a conservé l’ETag et la clé. AWS a renvoyé `412` lors du contrôle avec un ETag erroné. Le harnais a utilisé le mode public sans signature pour cette recette. Le scénario SigV4 sur une preuve autorisée et versionnée reste ouvert. [Harnais AWS S3](../../scripts/recette/qualify_aws_s3.py) · [Objet public NOAA](https://s3.us-east-1.amazonaws.com/noaa-ghcn-pds/readme.txt)
+La recette de transport a rattaché un objet public de 29 587 octets depuis le service AWS S3 en `us-east-1`. Le SDK a effectué un `HeadObject` suivi d’un `GetObject` avec `IfMatch`. L’objet copié a le SHA-256 `0e4e6f0e6947cf1add884c328a01760f31c56ef5fb86b85ed57dd5dc4c4aeaa6`. Le reçu a conservé l’ETag et la clé. AWS a renvoyé `412` lors du contrôle avec un ETag erroné. [Objet public NOAA](https://s3.us-east-1.amazonaws.com/noaa-ghcn-pds/readme.txt)
+
+Le rejeu en `us-east-2` a utilisé une version exacte d’un objet public de 595 octets. Le `GetObject` est parti avec son `VersionId` et son `IfMatch`. Le reçu et le fichier relu du dossier reproduisent la version et le SHA-256 `7e797de9c0ead67ba329faefef9af917123141bee67f60e75a9b3d6f6dff7d2d`. AWS a également renvoyé `412` avec un ETag erroné sur cette version. Le harnais a utilisé une lecture publique sans signature pour ces deux recettes. Le scénario SigV4 sur un objet autorisé reste ouvert. [Harnais AWS S3](../../scripts/recette/qualify_aws_s3.py) · [Objet public versionné](https://s3.us-east-2.amazonaws.com/amazon-ssm-us-east-2/latest/debian_amd64/amazon-ssm-agent.deb.sig?versionId=xv5iQ3sRX0neyB7BCbzSswXSEgPJi8CD)
 
 ## Parcours Memory via le proxy Driver
 
