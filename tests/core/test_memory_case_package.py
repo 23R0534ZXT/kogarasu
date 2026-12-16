@@ -248,6 +248,7 @@ def test_package_recovers_pending_run_without_worker_scratch(tmp_path, published
     ("combined", "status", "published"),
     [
         (True, "interrupted", True),
+        (True, "interrupted", False),
         (False, "interrupted", True),
         (True, "cancelled", True),
         (True, "cancelled", False),
@@ -345,7 +346,7 @@ def test_package_recovers_committed_timeline_results_and_preserves_cancellation(
     restored_folder = target.folder(restored["id"])
     repaired = json.loads((restored_folder / run.relative_to(folder)).read_bytes())
 
-    assert repaired["status"] == ("cancelled" if status == "cancelled" else "complete")
+    assert repaired["status"] == ("complete" if published and status == "interrupted" else status)
     assert repaired["progress"]["completed"] == unit + int(published)
     assert repaired["attempt"] == 1
     assert "pending" not in repaired and not repaired.get("retry_pending")
@@ -360,3 +361,55 @@ def test_package_recovers_committed_timeline_results_and_preserves_cancellation(
             hashlib.sha256((restored_folder / item["storage"]).read_bytes()).hexdigest()
             == item["sha256"]
         )
+
+
+def test_package_with_sources_keeps_open_memory_grid_input_in_its_collection(tmp_path):
+    from fireblade.web.memory_results import publish_memory_results
+    from fireblade.web.service import Library
+
+    library = Library(tmp_path / "cases")
+    try:
+        case_id = library.create_case("Memory grid with sources")["id"]
+        folder = library.library.folder(case_id)
+        store = MemorySources(folder)
+        source = store.add_source("capture.raw", "windows", [DUMP])
+        stage = folder / "memory" / "runs" / RUN_ID / "attempt-1" / "unit-0" / "worker" / "output"
+        stage.mkdir(parents=True)
+        csv = b"PID,Image\n4,System\n"
+        (stage / "plugin.csv").write_bytes(csv)
+        [result] = publish_memory_results(
+            library,
+            case_id,
+            RUN_ID,
+            1,
+            source,
+            stage,
+            {
+                "version": 1,
+                "results": [
+                    {
+                        "plugin_id": "volatility3.plugins.windows.pslist.PsList",
+                        "title": "Processes",
+                        "status": "complete",
+                        "file": "plugin.csv",
+                        "row_count": 1,
+                        "sha256": hashlib.sha256(csv).hexdigest(),
+                    }
+                ],
+                "files": [],
+            },
+        )["results"]
+        assert library.rows(case_id, result["analysis_index"])["total"] == 1
+
+        library.export_package(case_id, include_sources=True)
+        package = library.package_file(case_id)
+        files = verify_package(package)["files"]
+        [member] = [item["path"] for item in files if item["sha256"] == result["sha256"]]
+        restored_id = library.import_package(package)["id"]
+        assert member == "collections/0000/results/" + Path(result["storage"]).name
+        restored_folder = library.library.folder(restored_id)
+        assert (restored_folder / member).read_bytes() == csv
+        assert library.rows(restored_id, 0)["total"] == 1
+        assert MemorySources(restored_folder).source_path(source["id"]).read_bytes() == DUMP
+    finally:
+        library.close()

@@ -475,6 +475,17 @@ def _memory_collection_paths(original_collections, portable_collections):
     return paths
 
 
+def _memory_csv_member(source, collections):
+    """Keep the path expected by a memory collection's output receipt."""
+    if source.suffix.lower() != ".csv":
+        return None
+    for number, entry in enumerate(collections):
+        root = Path(entry["path"]).resolve()
+        if source.parent == root / "results" and (root / "collection.json").is_file():
+            return f"collections/{number:04}/results/{source.name}"
+    return None
+
+
 def _rebind_memory_storage(record, keys, paths, member_hashes):
     for key in keys:
         for entry in record.get(key, []):
@@ -499,12 +510,15 @@ def _recover_memory_publication(run, collection):
     progress = run["progress"]
     unit = progress["completed"]
     cancelled = run.get("status") == "cancelled"
+    run.pop("retry_pending", None)
     if not cancelled:
         run.update(
             status="interrupted",
             error="The package omitted the worker staging. Resume the memory analysis.",
-            retry_pending=True,
         )
+        # A transported collection already owns its attempt, under its portable name.
+        if collection is None:
+            run["retry_pending"] = True
     # Scratch is intentionally excluded. An already committed collection is
     # the durable counterpart of the pending result, and survives the import.
     if (
@@ -791,18 +805,24 @@ def export_package(
                     entry["web_display"] = document.web_display
                 packed.append(entry)
                 source = Path(document.source_info["path"])
+                source_key = str(source.resolve())
                 if include_sources and source.is_file():
-                    if str(source.resolve()) not in mapping:
+                    if source_key not in mapping:
+                        memory_member = (
+                            _memory_csv_member(Path(source_key), data["collections"])
+                            if document.source_info.get("memory")
+                            else None
+                        )
                         add(
                             archive,
                             source,
-                            _upload_member(source, case_folder, external_folders)
+                            memory_member
+                            or _upload_member(source, case_folder, external_folders)
                             or source_member(number, source),
                             document.source_info.get("sha256"),
                         )
                 else:
                     missing.append(str(source))
-                source_key = str(source.resolve())
                 for value, expected in (document.source_info.get("companions") or {}).items():
                     companion = Path(value)
                     resolved = str(companion.resolve())
