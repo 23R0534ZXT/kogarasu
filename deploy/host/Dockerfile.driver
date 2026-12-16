@@ -34,7 +34,7 @@ COPY pyproject.toml README.md ./
 COPY src/fireblade/__init__.py ./src/fireblade/
 COPY src/fireblade/core ./src/fireblade/core
 COPY src/fireblade/web/__init__.py ./src/fireblade/web/
-COPY src/fireblade/web/agency.py src/fireblade/web/browser_origin.py ./src/fireblade/web/
+COPY src/fireblade/web/agency.py src/fireblade/web/browser_assets.py src/fireblade/web/browser_origin.py ./src/fireblade/web/
 COPY src/fireblade/web/erasure_jobs.py src/fireblade/web/feature_catalog.py ./src/fireblade/web/
 # What agency.py imports from the web package: the release check behind the update band, and the
 # door that words the destruction certificate in English. Missing, the driver does not start.
