@@ -62,6 +62,42 @@ def test_explore_follows_recorded_neighbors_and_opens_the_exact_native_row(serve
         assert page.evaluate("document.querySelector('#analysis-view') === window.nativeMemoryEvidenceGrid")
 
 
+def test_explore_opens_pstree_claim_as_evidence_without_linking_a_conflicting_parent(server):
+    name = "Memory graph conflicting parent"
+    endpoint, memory, graph = memory_case(server, name)
+    graph["edges"] = []
+    result = memory["runs"][0]["results"][0]
+    graph["nodes"][1].update(
+        parent_status="unresolved_time",
+        reported_parent={
+            "pid": 1600,
+            "name": "explorer.exe",
+            "reference": {
+                "run_id": "run",
+                "source_id": "dump",
+                "plugin": result["plugin_id"],
+                "attempt": result["attempt"],
+                "recorded_path": result["recorded_path"],
+                "row_id": 1,
+                "path": "0",
+            },
+        },
+    )
+    with browser_page(server[0], name, width=1280) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
+        canvas = open_explore(page)
+        canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True).click(timeout=1500)
+        details = page.get_by_role("complementary", name="Selected process")
+        expect(details).to_contain_text("Parent timestamps conflict", timeout=1500)
+        expect(details).to_contain_text("explorer.exe · PID 1600")
+        expect(details.get_by_role("heading", name="Recorded parent", exact=True)).to_have_count(0)
+        details.get_by_role("button", name="Open PsTree parent row 1", exact=True).press("Enter")
+        expect(page.get_by_role("tab", name="Analyses", exact=True)).to_have_attribute("aria-selected", "true")
+        expect(page.locator('#body tr[data-row="1"]')).to_be_focused()
+        expect(page.locator('#body tr[data-row="1"]')).to_contain_text("explorer.exe")
+
+
 def test_explore_filters_and_resets_the_canvas_without_crossing_run_scope(server):
     name = "Memory graph filters"
     endpoint, memory, graph = memory_case(server, name)

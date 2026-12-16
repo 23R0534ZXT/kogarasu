@@ -761,14 +761,17 @@ def _time(value):
         return None
 
 
+def _matches_process_parent(parent, child):
+    return (
+        parent["id"] != child["id"]
+        and parent["layer"] == child["layer"]
+        and parent["address_space"] == child["address_space"]
+        and (child["ppid"] is None or child["ppid"] == parent["pid"])
+    )
+
+
 def _process_candidate(parent, child):
-    if (
-        parent["id"] == child["id"]
-        or parent["layer"] != child["layer"]
-        or parent["address_space"] != child["address_space"]
-    ):
-        return False
-    if child["ppid"] is not None and child["ppid"] != parent["pid"]:
+    if not _matches_process_parent(parent, child):
         return False
     created = _time(child["created_at"])
     if created is None:
@@ -793,6 +796,7 @@ def process_graph(
     paths = {}
     processes = defaultdict(list)
     parents = {}
+    is_pstree = plugin is not None and _column_key(plugin.rsplit(".", 1)[-1]) == "pstree"
     path = Path(path)
     with path.open(newline="", encoding="utf-8-sig") as file:
         csv_rows = csv.DictReader(file)
@@ -834,11 +838,6 @@ def process_graph(
                 identity = [source_id, memory_layer, run_id, plugin or path.name, row_number]
             identifier = _digest(json.dumps(identity, separators=(",", ":")))
             reference = {"run_id": run_id, "plugin": plugin, "row": row_number, "path": row_path}
-            if row_path:
-                paths[row_path] = identifier
-            if identifier in nodes:
-                nodes[identifier]["rows"].append(reference)
-                continue
             node = {
                 "id": identifier,
                 "source_id": source_id,
@@ -856,13 +855,35 @@ def process_graph(
                 "parent_status": "none",
                 "rows": [reference],
             }
+            if row_path:
+                paths[row_path] = None if row_path in paths else (node, reference)
+            if identifier in nodes:
+                nodes[identifier]["rows"].append(reference)
+                continue
             nodes[identifier] = node
             processes[(memory_layer, pid)].append(node)
             parents[identifier] = original.get("__parent_path") or ""
 
     edges = []
     for identifier, child in nodes.items():
-        path_parent = nodes.get(paths.get(parents[identifier]))
+        path_parent = None
+        reported = paths.get(parents[identifier])
+        if reported is not None:
+            observation, reference = reported
+            if (
+                is_pstree
+                and not _process_candidate(observation, child)
+                and _matches_process_parent(observation, child)
+            ):
+                # Preserve the exact TreeGrid observation without substituting a PID-only parent.
+                child["parent_status"] = "unresolved_time"
+                child["reported_parent"] = {
+                    "pid": observation["pid"],
+                    "name": observation["name"][:256],
+                    "reference": reference,
+                }
+                continue
+            path_parent = nodes[observation["id"]]
         ppid = child["ppid"]
         if path_parent is not None and _process_candidate(path_parent, child):
             candidates = [path_parent]
@@ -1054,9 +1075,24 @@ def _explore_processes(published, graph, source_id, case_id, run_id, budget, inc
                 _explore_reference(result, case_id, source_id, run_id, item["row"], item["path"])
                 for item in node["rows"][:6]
             ]
+            reported = node.get("reported_parent")
+            if reported:
+                original = reported["reference"]
+                reported["reference"] = _explore_reference(
+                    result, case_id, source_id, run_id, original["row"], original["path"]
+                )
             if len(node["rows"]) > len(refs):
                 incomplete.append(True)
             if current is not None:
+                if reported and "reported_parent" not in current:
+                    annotation = {"reported_parent": reported, "parent_status": "unresolved_time"}
+                    size = _explore_size(annotation)
+                    if size <= budget:
+                        current.update(annotation)
+                        budget -= size
+                    else:
+                        current["parent_status"] = "unresolved_time"
+                        incomplete.append(True)
                 for reference in refs:
                     size = _explore_size(reference)
                     if len(current["rows"]) >= 8 or size > budget:
@@ -1094,6 +1130,8 @@ def _explore_processes(published, graph, source_id, case_id, run_id, budget, inc
     graph["nodes"] = list(nodes.values())
     graph["categories"]["process"] = len(nodes)
     for key, node in nodes.items():
+        if node["parent_status"] == "unresolved_time":
+            continue
         candidates = parent_ids.get(key, set())
         if not candidates and node["ppid"] not in (0, None):
             candidates = set(

@@ -18,7 +18,8 @@ const memoryExplore = (() => {
   const typeNames = { process: "Process", socket: "Connection", module: "Module", file: "File", context: "Context" };
   const linkBasis = { "process-offset": "Matching process offset", "pid-and-time": "Matching PID and time",
     "pid-and-name": "Matching PID and name", "pid-name-and-time": "Matching PID, name and time" };
-  const parentStates = { ambiguous: "Multiple possible parents", missing: "Parent record missing", none: "No recorded parent" };
+  const parentStates = { ambiguous: "Multiple possible parents", missing: "Parent record missing",
+    none: "No recorded parent", unresolved_time: "Parent timestamps conflict" };
   const entityStates = { ambiguous: "Multiple possible processes", unverified: "PID only", unmatched: "Process record missing", none: "No process recorded" };
   const button = (label, action) => {
     const element = document.createElement("button");
@@ -233,10 +234,12 @@ const memoryExplore = (() => {
     const parents = incoming.filter(edge => edge.type === "parent");
     const owners = incoming.filter(edge => edge.type !== "parent");
     const relation = node.kind === "process" ? parentStates[node.parent_status] : entityStates[node.process_status];
+    const reportedParent = node.reported_parent;
     const fields = [
       ["PID", node.pid], ["Parent PID", node.ppid], ["Offset", node.offset], ["Layer", node.layer],
       ["Created", node.created_at], ["Exited", node.exited_at],
       ["Relationship", parents.length || owners.length ? owners.map(edge => linkBasis[edge.basis]).filter(Boolean).join(" · ") : relation],
+      ["PsTree parent", reportedParent && label({ ...reportedParent, kind: "process", name: reportedParent.name || "Unknown process" })],
       ...Object.entries(node.fields || {}).slice(0, 24),
     ];
     for (const [key, value] of fields) {
@@ -248,6 +251,10 @@ const memoryExplore = (() => {
     }
     detail.append(properties);
     addLinks("Recorded parent", parents.map(edge => linkButton(edge, edge.source)));
+    const parentProof = reportedParent?.reference && model.reference(reportedParent.reference);
+    if (parentProof) {
+      addLinks("PsTree evidence", [button(`Open PsTree parent row ${parentProof.rowId}`, () => model.openSource(parentProof))]);
+    }
     addLinks("Related process", owners.map(edge => linkButton(edge, edge.source)));
     addLinks("Child processes", outgoing.filter(edge => edge.type === "parent").slice(0, 30).map(edge => linkButton(edge, edge.target)));
     addLinks("Related artifacts", outgoing.filter(edge => edge.type !== "parent").slice(0, 30).map(edge => linkButton(edge, edge.target)));

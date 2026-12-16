@@ -443,6 +443,84 @@ def _result(module, folder, plugin, contents, *, attempt=1, index=2):
     )
 
 
+def test_explore_preserves_the_pstree_parent_claim_when_times_conflict(tmp_path, artifacts_module):
+    pstree = "volatility3.plugins.windows.pstree.PsTree"
+    header = "PID,PPID,ImageFileName,Offset(V),CreateTime,ExitTime"
+    tree = _result(
+        artifacts_module,
+        tmp_path,
+        pstree,
+        header + ",__path,__parent_path\n"
+        "4,0,System,0x840f65d02080,2025-03-06T17:48:02+00:00,,0,\n"
+        "72,4,Registry,0x840f65d0f080,2025-03-06T17:47:55+00:00,,1|0,1\n"
+        "4,0,System,0x840f65d02080,2025-03-06T17:48:02+00:00,,1,\n",
+        attempt=2,
+        index=7,
+    )
+    other = _result(
+        artifacts_module,
+        tmp_path,
+        "volatility3.plugins.windows.pslist.PsList",
+        header + "\n"
+        "4,0,Reused,0x8000,2025-03-06T17:47:00+00:00,\n"
+        "72,4,Registry,0x840f65d0f080,2025-03-06T17:47:55+00:00,\n",
+    )
+
+    for results in ([tree], [other, tree]):
+        graph = artifacts_module.explore_graph(results, "capture", case_id="case-1", run_id="run-1")
+        child = next(node for node in graph["nodes"] if node["pid"] == 72)
+        assert graph["edges"] == []
+        assert child["parent_status"] == "unresolved_time"
+        assert child["reported_parent"] == {
+            "pid": 4,
+            "name": "System",
+            "reference": {
+                "case_id": "case-1",
+                "source_id": "capture",
+                "run_id": "run-1",
+                "plugin": pstree,
+                "attempt": 2,
+                "recorded_path": tree.recorded_path,
+                "analysis_index": 7,
+                "row": 2,
+                "row_id": 3,
+                "path": "1",
+            },
+        }
+
+
+@pytest.mark.parametrize("has_paths", [False, True])
+def test_explore_pstree_preserves_missing_and_ambiguous_parents_without_a_claim(
+    tmp_path, artifacts_module, has_paths
+):
+    rows = [
+        ("4,0,System,0x20,2025-03-06T17:48:02+00:00", "0,"),
+        ("4,0,System,0x21,2025-03-06T17:49:02+00:00", "1,"),
+        ("72,4,Registry,0x30,2025-03-06T17:47:55+00:00", "2|0,2"),
+        ("91,4,UnknownStart,0x40,", "3,"),
+        ("92,5,Orphan,0x50,", "4,"),
+    ]
+    result = _result(
+        artifacts_module,
+        tmp_path,
+        "volatility3.plugins.windows.pstree.PsTree",
+        "PID,PPID,ImageFileName,Offset(V),CreateTime"
+        + (",__path,__parent_path" if has_paths else "")
+        + "\n"
+        + "\n".join(f"{record},{paths}" if has_paths else record for record, paths in rows)
+        + "\n",
+    )
+    graph = artifacts_module.explore_graph([result], "capture", case_id="case-1", run_id="run-1")
+    nodes = {node["pid"]: node for node in graph["nodes"]}
+    assert graph["edges"] == []
+    assert {pid: nodes[pid]["parent_status"] for pid in (72, 91, 92)} == {
+        72: "missing",
+        91: "ambiguous",
+        92: "missing",
+    }
+    assert all("reported_parent" not in node for node in graph["nodes"])
+
+
 def test_explore_windows_uses_lifetime_and_source_pivots_for_socket_relationships(
     tmp_path, artifacts_module
 ):
