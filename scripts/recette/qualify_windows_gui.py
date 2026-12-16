@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -13,8 +14,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from scripts.recette.host_memory import Host, require, sha256, upload_capture
-from scripts.recette.qualify_memory_remaining import submit
+from scripts.recette.host_memory import Host, require, sha256, upload_capture, verify_receipt
+from scripts.recette.qualify_memory_remaining import WINDOWS_IMAGE, submit
 from scripts.recette.qualify_memory_ssd import qmp
 
 TITLE = "Kogarasu GUI witness"
@@ -171,6 +172,103 @@ def find_witness(plugin, rows, witness):
     return None
 
 
+def symbol_worker(work, verb, source, request):
+    output = work / verb
+    output.mkdir()
+    output.chmod(0o777)
+    request_path = work / f"{verb}.json"
+    inside_source = f"/input{source.suffix}"
+    request_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "source_path": inside_source,
+                "options": {"timeout": 180},
+                **request,
+            }
+        )
+    )
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--user",
+            "10001",
+            "--mount",
+            f"type=bind,src={source},dst={inside_source},readonly",
+            "--mount",
+            f"type=bind,src={request_path},dst=/request.json,readonly",
+            "--mount",
+            f"type=bind,src={output},dst=/output",
+            "--entrypoint",
+            "/bin/sh",
+            WINDOWS_IMAGE,
+            "-ec",
+            '/opt/kogarasu/volweb-worker/bin/python -m kogarasu_volweb_worker "$1" --request /request.json --output /output; chmod 644 /output/*',
+            "worker",
+            verb,
+        ],
+        check=True,
+        timeout=220,
+    )
+    return output, json.loads((output / "manifest.json").read_text())
+
+
+def import_exact_kernel(host, memory, capture, witness_pdb, report):
+    _, probe = symbol_worker(capture.parent, "probe", capture, {"os": "windows"})
+    report["symbol_probe"] = probe
+    print(json.dumps({"symbol_probe": probe}), flush=True)
+    database, guid, age = (witness_pdb[key] for key in ("database", "guid", "age"))
+    require(
+        database in {"ntkrnlmp.pdb", "ntoskrnl.pdb", "ntkrnlpa.pdb", "ntkrpamp.pdb"}
+        and re.fullmatch(r"[0-9A-F]{32}", guid)
+        and type(age) is int
+        and 0 < age < 2**32,
+        "Invalid kernel CodeView identity from the guest",
+    )
+    pdb = capture.parent / database
+    subprocess.run(
+        [
+            "curl",
+            "-fLSs",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--retry",
+            "3",
+            "--max-time",
+            "120",
+            f"https://msdl.microsoft.com/download/symbols/{database}/{guid}{age:X}/{database}",
+            "-o",
+            str(pdb),
+        ],
+        check=True,
+        timeout=150,
+    )
+    hint = {"kind": "windows-pdb", **witness_pdb}
+    output, converted = symbol_worker(capture.parent, "convert-pdb", pdb, {"hint": hint})
+    require(converted["hint"] == hint, "The converted PDB does not match the installed kernel")
+    symbol = output / converted["file"]
+    name = f"{Path(database).stem}-{guid}-{age}.json"
+    query = urlencode({"name": name, "os": "windows"})
+    with symbol.open("rb") as stream:
+        imported = host.json(
+            "POST",
+            f"{memory}/symbols?{query}",
+            expected=201,
+            binary=stream,
+            size=symbol.stat().st_size,
+        )
+    verify_receipt(imported, "windows", symbol.stat().st_size, sha256(symbol))
+    require(imported["sha256"] == converted["sha256"], "The PDB changed during import")
+    report["kernel_symbols"] = imported
+    print(json.dumps({"exact_kernel_symbols": imported}), flush=True)
+
+
 def qualify_gui(host, capture, witness, report):
     case = host.json("POST", "/api/cases", body={"name": "Interactive Windows GUI recipe"})["id"]
     memory = f"/api/cases/{case}/memory"
@@ -181,6 +279,7 @@ def qualify_gui(host, capture, witness, report):
     )
     source = upload_capture(host, memory, capture, "windows", digest, {})
     report.update({"capture_bytes": source["size"], "capture_sha256": digest, "witness": witness})
+    import_exact_kernel(host, memory, capture, witness["pdb"], report)
     path, run = submit(
         host,
         memory,
@@ -197,7 +296,6 @@ def qualify_gui(host, capture, witness, report):
         any(int(row["PID"]) == witness["pid"] for row in processes),
         "PsList lost the interactive process",
     )
-    report["kernel_symbols"] = run.get("symbol_resolution")
 
     entries = host.json("GET", memory + "/catalog?os=windows")["plugins"]
     catalog = {item["id"].rsplit(".", 1)[-1]: item for item in entries}
@@ -242,6 +340,7 @@ def main():
         shutil.which("qemu-system-x86_64") is not None, "QEMU is required for the Windows guest"
     )
     capture, witness = capture_guest(args.work, args.install_iso, args.answer_iso)
+    capture.chmod(0o444)
     report = {}
     try:
         qualify_gui(Host("http://127.0.0.1:8080", timeout=60), capture, witness, report)
