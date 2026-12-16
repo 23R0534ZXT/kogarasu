@@ -1,0 +1,132 @@
+name: Qualify Windows symbols and 8-GiB SSD acquisition
+
+on:
+  push:
+    branches: [qualify/memory-windows-ssd]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qualify:
+    name: Memory qualification (${{ matrix.family }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [windows, linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Record storage and prepare a clean case library
+        shell: bash
+        env:
+          FAMILY: ${{ matrix.family }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/memory-qualification" "$HOME/kogarasu-cases" artifacts
+          if [[ "$FAMILY" == linux ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio
+            available=$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)
+            if (( available < 20 * 1024**3 )); then
+              sudo rm -rf /usr/local/lib/android /usr/share/swift /opt/ghc
+            fi
+          fi
+          {
+            uname -smr
+            lscpu | awk -F: '$1 ~ /^CPU\(s\)|^Model name/ {print}'
+            free -b
+            findmnt -no TARGET,SOURCE,FSTYPE -T "$RUNNER_TEMP"
+            findmnt -no TARGET,SOURCE,FSTYPE -T "$HOME/kogarasu-cases"
+            lsblk -o NAME,ROTA,TYPE,SIZE,MODEL,MOUNTPOINTS
+            df -B1 "$RUNNER_TEMP" "$HOME/kogarasu-cases"
+          } | tee artifacts/storage.txt
+          if [[ "$FAMILY" == linux ]]; then
+            available=$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)
+            (( available >= 20 * 1024**3 ))
+          fi
+
+      - name: Start the published Host with the usual Docker command
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --pull always -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins ghcr.io/23r0534zxt/kogarasu:0.17.0-r1
+          docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' kogarasu             | tee artifacts/image-revision.txt             | grep -Fx 423a57b594e321568043032f55d8aaf62a9b6a3a
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:8080/health             | jq -e '.status == "ok" and .version == "0.17.0" and .cases == 0'
+
+      - name: Verify Microsoft download and PsList against the public Windows dump
+        if: matrix.family == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/memory-qualification"
+          capture=win-10_19041-2025_03.dmp
+          curl -fLSs --retry 3 "https://github.com/volatilityfoundation/volatility3-test-data/releases/download/v0.0.1/$capture.gz" -o "$work/$capture.gz"
+          (cd "$work" && echo "b377ecd13bf40c90f59a8c41ffc8bc81166462627a7800ec82a67a73520c7f9d  $capture.gz" | sha256sum --check)
+          gzip -d "$work/$capture.gz"
+          python3 -m scripts.recette.qualify_memory_ssd windows --work "$work" --report artifacts/windows-symbols.json
+
+      - name: Capture the 8-GiB Debian guest and analyse it on the runner
+        if: matrix.family == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/memory-qualification"
+          kernel=linux-image-6.12.117+deb13-amd64_6.12.117-1_amd64.deb
+          symbol=Debian_6.12.117+deb13-amd64_6.12.117-1_amd64.json.xz
+          curl -fLSs --retry 3 "https://deb.debian.org/debian/pool/main/l/linux-signed-amd64/$kernel" -o "$work/$kernel"
+          curl -fLSs --retry 3 "https://github.com/Abyss-W4tcher/volatility3-symbols/releases/download/isf-Debian-amd64-6.12.117/$symbol" -o "$work/$symbol"
+          (cd "$work" && echo "ca712d36790184f6ac125ce2b20ea4e2202ae6bb7817b7de268f1f0115ccda73  $kernel" | sha256sum --check)
+          dpkg-deb --extract "$work/$kernel" "$work/kernel"
+          mkdir -p "$work/initramfs/bin" "$work/initramfs/proc" "$work/initramfs/dev"
+          cp /bin/busybox "$work/initramfs/bin/"
+          ln -s busybox "$work/initramfs/bin/sleep"
+          cat > "$work/initramfs/init" <<'GUEST'
+          #!/bin/busybox sh
+          set -eu
+          /bin/busybox mount -t devtmpfs devtmpfs /dev
+          /bin/busybox mount -t proc proc /proc
+          exec >/dev/console 2>&1
+          /bin/sleep 1200 &
+          first=$!
+          /bin/sleep 1200 &
+          second=$!
+          for pid in "$first" "$second"; do
+            until [ "$(/bin/busybox cat "/proc/$pid/comm")" = sleep ]; do /bin/sleep 0.1; done
+            printf 'KOGARASU_WITNESS %s sleep\n' "$pid"
+          done
+          /bin/busybox cat /proc/version
+          /bin/busybox head -n 1 /proc/meminfo
+          printf 'KOGARASU_CAPTURE_READY\n'
+          wait
+          GUEST
+          chmod 755 "$work/initramfs/init"
+          (cd "$work/initramfs" && find . -print0 | cpio --null -o -H newc | gzip > "$work/initramfs.cpio.gz")
+          python3 -m scripts.recette.qualify_memory_ssd linux --work "$work" \
+            --kernel "$work/kernel/boot/vmlinuz-6.12.117+deb13-amd64" \
+            --initrd "$work/initramfs.cpio.gz" --symbol "$work/$symbol" --report artifacts/linux-ssd.json
+
+      - name: Record container exit and memory events
+        if: always()
+        shell: bash
+        run: |
+          if docker inspect kogarasu >/dev/null 2>&1; then
+            docker inspect --format '{{json .State}}' kogarasu | tee artifacts/container-state.json
+            docker exec kogarasu sh -c 'cat /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events' | tee artifacts/cgroup-memory.txt || true
+            docker logs --tail 35 kogarasu 2>&1 | tee artifacts/container.log
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-qualification-${{ matrix.family }}
+          path: artifacts/
+          retention-days: 7
