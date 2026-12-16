@@ -69,7 +69,9 @@ def ambiguous_linux(*banners):
 
 
 @requires_host_storage
-def test_complete_ambiguous_linux_probe_resolves_one_usable_exact_index_entry(tmp_path, monkeypatch):
+def test_complete_ambiguous_linux_probe_resolves_one_usable_exact_index_entry(
+    tmp_path, monkeypatch
+):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, _ = workspace(tmp_path)
     payload = isf(BANNER)
@@ -79,10 +81,13 @@ def test_complete_ambiguous_linux_probe_resolves_one_usable_exact_index_entry(tm
         url = str(request.url)
         visited.append(url)
         if url == memory_symbols.LINUX_INDEX:
-            return httpx.Response(200, json={
-                BANNER[:-2].decode(): [ASSET],
-                OTHER_BANNER[:-2].decode(): ["https://example.test/unapproved.json.xz"],
-            })
+            return httpx.Response(
+                200,
+                json={
+                    BANNER[:-2].decode(): [ASSET],
+                    OTHER_BANNER[:-2].decode(): ["https://example.test/unapproved.json.xz"],
+                },
+            )
         assert url == ASSET
         return httpx.Response(200, content=payload)
 
@@ -93,10 +98,13 @@ def test_complete_ambiguous_linux_probe_resolves_one_usable_exact_index_entry(tm
     assert visited == [memory_symbols.LINUX_INDEX, ASSET]
 
 
-@pytest.mark.parametrize("banners, indexed", [
-    ((CONSOLE_BANNER, OTHER_BANNER), (BANNER,)),
-    ((BANNER, OTHER_BANNER), (BANNER, OTHER_BANNER)),
-])
+@pytest.mark.parametrize(
+    "banners, indexed",
+    [
+        ((CONSOLE_BANNER, OTHER_BANNER), (BANNER,)),
+        ((BANNER, OTHER_BANNER), (BANNER, OTHER_BANNER)),
+    ],
+)
 @requires_host_storage
 def test_ambiguous_linux_probe_requires_one_indexed_candidate_before_downloading(
     tmp_path, monkeypatch, banners, indexed
@@ -112,7 +120,9 @@ def test_ambiguous_linux_probe_requires_one_indexed_candidate_before_downloading
         return httpx.Response(200, json={banner[:-2].decode(): [ASSET] for banner in indexed})
 
     with pytest.raises(memory_symbols.SymbolLookupError, match="exact"):
-        resolver(httpx.MockTransport(fetch)).resolve_ambiguous_linux(ambiguous_linux(*banners), store)
+        resolver(httpx.MockTransport(fetch)).resolve_ambiguous_linux(
+            ambiguous_linux(*banners), store
+        )
     assert visited == [memory_symbols.LINUX_INDEX]
     assert store.list_symbols() == []
 
@@ -138,11 +148,15 @@ def test_incomplete_or_unbounded_ambiguous_linux_probe_does_not_consult_index(
 
     probe = ambiguous_linux(*banners) | {"scan_complete": complete}
     with pytest.raises(memory_symbols.SymbolLookupError, match=error):
-        memory_symbols.MemorySymbolResolver(client_factory=no_client).resolve_ambiguous_linux(probe, store)
+        memory_symbols.MemorySymbolResolver(client_factory=no_client).resolve_ambiguous_linux(
+            probe, store
+        )
 
 
 @requires_host_storage
-def test_ambiguous_linux_probe_fails_closed_when_the_downloaded_banner_differs(tmp_path, monkeypatch):
+def test_ambiguous_linux_probe_fails_closed_when_the_downloaded_banner_differs(
+    tmp_path, monkeypatch
+):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, _ = workspace(tmp_path)
 
@@ -153,7 +167,9 @@ def test_ambiguous_linux_probe_fails_closed_when_the_downloaded_banner_differs(t
         return httpx.Response(200, content=isf(OTHER_BANNER))
 
     with pytest.raises(memory_symbols.SymbolLookupError, match="exact"):
-        resolver(httpx.MockTransport(fetch)).resolve_ambiguous_linux(ambiguous_linux(BANNER, CONSOLE_BANNER), store)
+        resolver(httpx.MockTransport(fetch)).resolve_ambiguous_linux(
+            ambiguous_linux(BANNER, CONSOLE_BANNER), store
+        )
     assert store.list_symbols() == []
 
 
@@ -238,7 +254,9 @@ def test_windows_pdb_uses_an_exact_bounded_microsoft_url(tmp_path, monkeypatch, 
 
 
 @requires_host_storage
-def test_windows_resolves_the_compressed_symbol_when_microsoft_has_no_raw_pdb(tmp_path, monkeypatch):
+def test_windows_resolves_the_compressed_symbol_when_microsoft_has_no_raw_pdb(
+    tmp_path, monkeypatch
+):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, scratch = workspace(tmp_path)
     versioned = memory_symbols.WINDOWS_BASE + "ntkrnlmp.pdb/" + WIN["guid"] + "1/"
@@ -261,13 +279,27 @@ def test_windows_resolves_the_compressed_symbol_when_microsoft_has_no_raw_pdb(tm
     def convert(source, hint):
         assert source.read_bytes() == pdb and hint == WIN
         target = scratch / "converted.json"
-        target.write_text(json.dumps({"metadata": {"windows": {"pdb": {
-            "GUID": WIN["guid"], "age": 1, "database": WIN["database"],
-        }}}}))
+        target.write_text(
+            json.dumps(
+                {
+                    "metadata": {
+                        "windows": {
+                            "pdb": {
+                                "GUID": WIN["guid"],
+                                "age": 1,
+                                "database": WIN["database"],
+                            }
+                        }
+                    }
+                }
+            )
+        )
         return target
 
     monkeypatch.setattr(memory_symbols, "_unpack_windows_pdb", unpack, raising=False)
-    result = resolver(httpx.MockTransport(fetch)).resolve([WIN], store, scratch, convert_pdb=convert)
+    result = resolver(httpx.MockTransport(fetch)).resolve(
+        [WIN], store, scratch, convert_pdb=convert
+    )
     assert result["os"] == "windows"
     assert visited == [versioned + "ntkrnlmp.pdb", versioned + "ntkrnlmp.pd_"]
 
@@ -280,13 +312,18 @@ def test_microsoft_cdn_refusal_is_distinct_from_a_missing_symbol(tmp_path, monke
     def fetch(request):
         visited.append(request.url.host)
         if request.url.host == "msdl.microsoft.com":
-            return httpx.Response(302, headers={
-                "Location": "https://vsblobprodexample.blob.core.windows.net/symbols/ntkrnlmp.pdb",
-            })
+            return httpx.Response(
+                302,
+                headers={
+                    "Location": "https://vsblobprodexample.blob.core.windows.net/symbols/ntkrnlmp.pdb",
+                },
+            )
         return httpx.Response(403)
 
     with pytest.raises(memory_symbols.SymbolLookupError, match=r"refused.*403"):
-        resolver(httpx.MockTransport(fetch)).resolve([WIN], store, scratch, convert_pdb=lambda *_: None)
+        resolver(httpx.MockTransport(fetch)).resolve(
+            [WIN], store, scratch, convert_pdb=lambda *_: None
+        )
     assert visited == ["msdl.microsoft.com", "vsblobprodexample.blob.core.windows.net"]
 
 
@@ -367,9 +404,14 @@ else:
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="The Host worker targets Linux")
-@pytest.mark.parametrize("status, complete", [
-    ("identified", True), ("ambiguous", True), ("ambiguous", False),
-])
+@pytest.mark.parametrize(
+    "status, complete",
+    [
+        ("identified", True),
+        ("ambiguous", True),
+        ("ambiguous", False),
+    ],
+)
 def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch, status, complete):
     from sys import executable
     from time import monotonic, sleep
@@ -461,7 +503,8 @@ def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch, sta
 
 @pytest.mark.skipif(sys.platform != "linux", reason="The Host worker targets Linux")
 @pytest.mark.parametrize(
-    "scan_complete, change_capture, hint", [(True, False, WIN), (False, False, None), (True, True, None)]
+    "scan_complete, change_capture, hint",
+    [(True, False, WIN), (False, False, None), (True, True, None)],
 )
 def test_windows_symbol_failure_keeps_only_a_candidate_from_the_original_capture(
     tmp_path, monkeypatch, scan_complete, change_capture, hint
@@ -490,7 +533,10 @@ def test_windows_symbol_failure_keeps_only_a_candidate_from_the_original_capture
     )
     plugin = "windows.pslist.PsList"
     probe = {
-        "version": 1, "os": "windows", "status": "identified", "scan_complete": scan_complete,
+        "version": 1,
+        "os": "windows",
+        "status": "identified",
+        "scan_complete": scan_complete,
         "hints": [WIN | {"extra": "private worker diagnostic"}],
     }
     script = tmp_path / "memory_worker.py"
@@ -515,18 +561,30 @@ else:
     (output / 'manifest.json').write_text(json.dumps(metadata))
 """)
     with TestClient(create_app(root, memory_worker=[sys.executable, str(script)])) as client:
-        case = client.post("/api/cases", json={"name": "Windows symbol failure"}).raise_for_status().json()["id"]
+        case = (
+            client.post("/api/cases", json={"name": "Windows symbol failure"})
+            .raise_for_status()
+            .json()["id"]
+        )
         prefix = f"/api/cases/{case}/memory"
-        source = client.post(
-            f"{prefix}/sources",
-            params={"name": "windows.raw", "os": "windows"},
-            content=b"Windows symbol fixture",
-            headers={"content-type": "application/octet-stream"},
-        ).raise_for_status().json()
+        source = (
+            client.post(
+                f"{prefix}/sources",
+                params={"name": "windows.raw", "os": "windows"},
+                content=b"Windows symbol fixture",
+                headers={"content-type": "application/octet-stream"},
+            )
+            .raise_for_status()
+            .json()
+        )
         captures.append(root / case / "evidence" / "memory" / f"{source['id']}.data")
-        run = client.post(
-            f"{prefix}/runs", json={"source_id": source["id"], "plugins": [{"id": plugin}]}
-        ).raise_for_status().json()
+        run = (
+            client.post(
+                f"{prefix}/runs", json={"source_id": source["id"], "plugins": [{"id": plugin}]}
+            )
+            .raise_for_status()
+            .json()
+        )
         deadline = monotonic() + 8
         while run["status"] in {"queued", "running"} and monotonic() < deadline:
             sleep(0.05)

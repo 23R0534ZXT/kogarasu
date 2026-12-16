@@ -210,7 +210,9 @@ def _unpack_windows_pdb(source, destination, check):
             raise ValueError("The cabinet must contain exactly one PDB.")
         [member] = members
         if (
-            not member.regular or member.encrypted or not 1 <= member.size <= MAX_PDB
+            not member.regular
+            or member.encrypted
+            or not 1 <= member.size <= MAX_PDB
             or member.name.casefold() != destination.name.casefold()
         ):
             raise ValueError("Unexpected cabinet member.")
@@ -219,7 +221,9 @@ def _unpack_windows_pdb(source, destination, check):
                 check()
                 output.write(block)
     except (OSError, ValueError) as exc:
-        raise SymbolLookupError("The Microsoft symbol cabinet could not be decoded safely.") from exc
+        raise SymbolLookupError(
+            "The Microsoft symbol cabinet could not be decoded safely."
+        ) from exc
 
 
 class MemorySymbolResolver:
@@ -346,9 +350,13 @@ class MemorySymbolResolver:
             or probe.get("scan_complete") is not True
             or not isinstance(hints, list)
             or not 2 <= len(hints) <= MAX_LINUX_PROBE_HINTS
-            or any(not isinstance(hint, dict) or hint.get("kind") != "linux-banner" for hint in hints)
+            or any(
+                not isinstance(hint, dict) or hint.get("kind") != "linux-banner" for hint in hints
+            )
         ):
-            raise SymbolLookupError("Resolving ambiguous Linux symbols requires a complete, bounded probe.")
+            raise SymbolLookupError(
+                "Resolving ambiguous Linux symbols requires a complete, bounded probe."
+            )
         banners = dict.fromkeys(_banner_bytes(hint) for hint in hints)
         if any(
             len(banner) > MAX_LINUX_PROBE_BANNER

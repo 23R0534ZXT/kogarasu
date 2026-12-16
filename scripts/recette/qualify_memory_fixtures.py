@@ -45,21 +45,37 @@ def qualify(family, fixtures, output, worker_python):
     request_path = job / "request.json"
     result_dir = job / "output"
     plugin_id = f"volatility3.plugins.{family}.pslist.PsList"
-    request_path.write_text(json.dumps({
-        "version": 1,
-        "os": family,
-        "source_path": str(capture),
-        "symbol_paths": [str(symbols)],
-        "operation": "plugins",
-        "plugins": [{"id": plugin_id}],
-        "options": {"timeout": 300, "max_rows": 5000},
-    }), encoding="utf-8")
+    request_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "os": family,
+                "source_path": str(capture),
+                "symbol_paths": [str(symbols)],
+                "operation": "plugins",
+                "plugins": [{"id": plugin_id}],
+                "options": {"timeout": 300, "max_rows": 5000},
+            }
+        ),
+        encoding="utf-8",
+    )
     log_path = job / "worker.log"
     with log_path.open("wb") as log:
         process = subprocess.run(
-            [worker_python, "-m", "kogarasu_volweb_worker", "run", "--request", request_path,
-             "--output", result_dir],
-            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=330,
+            [
+                worker_python,
+                "-m",
+                "kogarasu_volweb_worker",
+                "run",
+                "--request",
+                request_path,
+                "--output",
+                result_dir,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            timeout=330,
             check=False,
         )
     if process.returncode:
@@ -95,7 +111,9 @@ def main():
     parser.add_argument("--fixtures", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True, help="New directory for the results")
     parser.add_argument("--family", choices=tuple(FIXTURES), action="append")
-    parser.add_argument("--python", default=sys.executable, help="Python from the worker environment")
+    parser.add_argument(
+        "--python", default=sys.executable, help="Python from the worker environment"
+    )
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.exit(1, "Run the recipe with the same unprivileged user as the worker.\n")

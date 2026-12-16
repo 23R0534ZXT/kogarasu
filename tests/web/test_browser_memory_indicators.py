@@ -14,27 +14,47 @@ def memory_case(server, name, table="Machine,Account\nWK-03,analyst\n"):
     return f"{server[0]}/api/cases/{identifier}"
 
 
-def test_memory_source_removal_preserves_the_scope_on_refusal_and_removes_only_the_selected_copy(server):
+def test_memory_source_removal_preserves_the_scope_on_refusal_and_removes_only_the_selected_copy(
+    server,
+):
     name = "Memory evidence removal"
     endpoint = f"{memory_case(server, name)}/memory"
-    sources = [{"id": key, "name": f"{key}.raw", "os": "windows", "size": 8, "sha256": "a" * 64}
-               for key in ("analysed", "spare")]
-    run = {"id": "recorded", "source_id": "analysed", "status": "complete", "operation": "plugins",
-           "results": [], "files": []}
+    sources = [
+        {"id": key, "name": f"{key}.raw", "os": "windows", "size": 8, "sha256": "a" * 64}
+        for key in ("analysed", "spare")
+    ]
+    run = {
+        "id": "recorded",
+        "source_id": "analysed",
+        "status": "complete",
+        "operation": "plugins",
+        "results": [],
+        "files": [],
+    }
 
     def remove(route):
         assert route.request.method == "DELETE"
         source = route.request.url.rsplit("/", 1)[-1]
         if source == "analysed":
-            route.fulfill(status=409, json={"detail": "This memory source is linked to a recorded analysis."})
+            route.fulfill(
+                status=409, json={"detail": "This memory source is linked to a recorded analysis."}
+            )
         else:
             sources.pop(1)
             route.fulfill(status=204)
 
     with browser_page(server[0], name) as page:
-        page.route(endpoint, lambda route: route.fulfill(json={
-            "available": True, "sources": sources, "runs": [run], "symbols": [],
-        }))
+        page.route(
+            endpoint,
+            lambda route: route.fulfill(
+                json={
+                    "available": True,
+                    "sources": sources,
+                    "runs": [run],
+                    "symbols": [],
+                }
+            ),
+        )
         page.route(f"{endpoint}/sources/*", remove)
         page.get_by_role("tab", name="Memory", exact=True).click()
         button = page.get_by_role("button", name="Remove image…", exact=True)
@@ -59,8 +79,16 @@ def test_memory_source_removal_preserves_the_scope_on_refusal_and_removes_only_t
 def test_memory_image_label_can_change_and_clear_without_renaming_the_acquisition(server):
     name = "Memory image label"
     endpoint = f"{memory_case(server, name)}/memory"
-    source = httpx.post(f"{endpoint}/sources", params={"name": "WK-03.raw", "os": "windows"},
-                        headers={"Content-Type": "application/octet-stream"}, content=b"synthetic memory").raise_for_status().json()
+    source = (
+        httpx.post(
+            f"{endpoint}/sources",
+            params={"name": "WK-03.raw", "os": "windows"},
+            headers={"Content-Type": "application/octet-stream"},
+            content=b"synthetic memory",
+        )
+        .raise_for_status()
+        .json()
+    )
 
     with browser_page(server[0], name) as page:
         page.get_by_role("tab", name="Memory", exact=True).click()
@@ -72,7 +100,9 @@ def test_memory_image_label_can_change_and_clear_without_renaming_the_acquisitio
         expect(dialog).to_contain_text("WK-03.raw")
         field.fill("Acquisition from workstation three")
         dialog.get_by_role("button", name="Save", exact=True).click()
-        expect(selected.locator("option:checked")).to_have_text("Acquisition from workstation three · WK-03.raw")
+        expect(selected.locator("option:checked")).to_have_text(
+            "Acquisition from workstation three · WK-03.raw"
+        )
         expect(selected).to_have_value(source["id"])
         saved = httpx.get(endpoint).raise_for_status().json()["sources"][0]
         assert (saved["name"], saved["sha256"]) == (source["name"], source["sha256"])
@@ -91,8 +121,16 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
     name = "Memory indicator from source"
     case = memory_case(server, name)
     endpoint = f"{case}/memory"
-    source = httpx.post(f"{endpoint}/sources", params={"name": "WK-03.raw", "os": "windows"},
-                        headers={"Content-Type": "application/octet-stream"}, content=b"synthetic memory").raise_for_status().json()
+    source = (
+        httpx.post(
+            f"{endpoint}/sources",
+            params={"name": "WK-03.raw", "os": "windows"},
+            headers={"Content-Type": "application/octet-stream"},
+            content=b"synthetic memory",
+        )
+        .raise_for_status()
+        .json()
+    )
 
     with browser_page(server[0], name) as page:
         page.get_by_role("tab", name="Memory", exact=True).click()
@@ -108,37 +146,97 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
         stored = page.locator("#indicator-rows tr", has_text="02:42:ac:11:00:02")
         expect(stored).to_contain_text("WK-03.raw")
         expect(stored).to_contain_text("mac-addr")
-        saved = httpx.get(f"{endpoint}/indicators", params={"source_id": source["id"]}).raise_for_status().json()
-        assert saved["indicators"][0]["observations"][0]["memory"]["source_sha256"] == source["sha256"]
+        saved = (
+            httpx.get(f"{endpoint}/indicators", params={"source_id": source["id"]})
+            .raise_for_status()
+            .json()
+        )
+        assert (
+            saved["indicators"][0]["observations"][0]["memory"]["source_sha256"] == source["sha256"]
+        )
 
 
 def test_memory_cell_tracks_the_original_column_and_the_native_ioc_pivots_back(server):
     name = "Memory indicator from native grid"
     target = r"C:\Lab\inventory.exe"
-    case = memory_case(server, name, "PID,Source File Path\n4,C:\\Lab\\system.exe\n3448," + target + "\n")
+    case = memory_case(
+        server, name, "PID,Source File Path\n4,C:\\Lab\\system.exe\n3448," + target + "\n"
+    )
     endpoint = f"{case}/memory"
     grid = httpx.get(case).raise_for_status().json()["analyses"][0]
-    result = {"plugin_id": "windows.filescan", "title": "File records", "status": "complete", "attempt": 1,
-              "analysis_index": grid["index"], "recorded_path": grid["recorded_path"], "row_count": 2, "sha256": "b" * 64}
-    run = {"id": "run", "source_id": "dump", "status": "complete", "operation": "plugins", "results": [result], "files": []}
+    result = {
+        "plugin_id": "windows.filescan",
+        "title": "File records",
+        "status": "complete",
+        "attempt": 1,
+        "analysis_index": grid["index"],
+        "recorded_path": grid["recorded_path"],
+        "row_count": 2,
+        "sha256": "b" * 64,
+    }
+    run = {
+        "id": "run",
+        "source_id": "dump",
+        "status": "complete",
+        "operation": "plugins",
+        "results": [result],
+        "files": [],
+    }
     workspace = httpx.get(f"{case}/workspace").raise_for_status().json()
 
     def track(route):
         fields = route.request.post_data_json
-        assert fields == {"kind": "file-path", "label": "", "source_id": "dump", "run_id": "run",
-                          "plugin_id": "windows.filescan", "attempt": 1, "row_id": 2, "column": "Source File Path"}
-        origin = {"source_id": "dump", "run_id": "run", "plugin_id": "windows.filescan", "attempt": 1,
-                  "row_id": 2, "column": "Source File Path", "sha256": "b" * 64}
-        tracked = {"id": "tracked", "kind": "file-path", "value": target, "status": "new",
-                   "observations": [{"memory": origin, "file": "WK-03.raw", "line": 2, "column": origin["column"]}]}
+        assert fields == {
+            "kind": "file-path",
+            "label": "",
+            "source_id": "dump",
+            "run_id": "run",
+            "plugin_id": "windows.filescan",
+            "attempt": 1,
+            "row_id": 2,
+            "column": "Source File Path",
+        }
+        origin = {
+            "source_id": "dump",
+            "run_id": "run",
+            "plugin_id": "windows.filescan",
+            "attempt": 1,
+            "row_id": 2,
+            "column": "Source File Path",
+            "sha256": "b" * 64,
+        }
+        tracked = {
+            "id": "tracked",
+            "kind": "file-path",
+            "value": target,
+            "status": "new",
+            "observations": [
+                {"memory": origin, "file": "WK-03.raw", "line": 2, "column": origin["column"]}
+            ],
+        }
         workspace["iocs"].append(tracked)
         route.fulfill(json=tracked)
 
     with browser_page(server[0], name) as page:
-        page.route(endpoint, lambda route: route.fulfill(json={
-            "available": True, "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows", "size": 8, "sha256": "a" * 64}],
-            "runs": [run], "symbols": [],
-        }))
+        page.route(
+            endpoint,
+            lambda route: route.fulfill(
+                json={
+                    "available": True,
+                    "sources": [
+                        {
+                            "id": "dump",
+                            "name": "WK-03.raw",
+                            "os": "windows",
+                            "size": 8,
+                            "sha256": "a" * 64,
+                        }
+                    ],
+                    "runs": [run],
+                    "symbols": [],
+                }
+            ),
+        )
         page.route(f"{endpoint}/indicators", track)
         page.route(f"{endpoint}/runs/run", lambda route: route.fulfill(json=run))
         page.route(f"{case}/workspace", lambda route: route.fulfill(json=workspace))
@@ -147,7 +245,9 @@ def test_memory_cell_tracks_the_original_column_and_the_native_ioc_pivots_back(s
         page.locator("#body").get_by_role("cell", name=target, exact=True).click(button="right")
         page.locator("#row-menu").get_by_role("button", name="Add as indicator", exact=True).click()
         dialog = page.get_by_role("dialog", name="Track memory indicator")
-        expect(dialog.get_by_label("Indicator value", exact=True)).to_have_value(target, timeout=1500)
+        expect(dialog.get_by_label("Indicator value", exact=True)).to_have_value(
+            target, timeout=1500
+        )
         expect(dialog.get_by_label("Indicator value", exact=True)).not_to_be_editable()
         dialog.get_by_label("Indicator type", exact=True).select_option("file-path")
         dialog.get_by_role("button", name="Track", exact=True).click()
@@ -155,6 +255,8 @@ def test_memory_cell_tracks_the_original_column_and_the_native_ioc_pivots_back(s
         page.get_by_role("tab", name="Actions & tracking", exact=True).click()
         page.get_by_role("tab", name="Indicators", exact=True).click()
         page.get_by_role("button", name="Open memory evidence row 2", exact=True).click()
-        expect(page.get_by_role("tab", name="Analyses", exact=True)).to_have_attribute("aria-selected", "true")
+        expect(page.get_by_role("tab", name="Analyses", exact=True)).to_have_attribute(
+            "aria-selected", "true"
+        )
         expect(page.locator('#body tr[data-row="2"]')).to_be_focused()
         expect(page.locator('#body tr[data-row="2"]')).to_contain_text(target)

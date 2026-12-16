@@ -10,10 +10,25 @@ from playwright.sync_api import expect
 def memory_fixture(server, name, *, operation="plugins", results=(), run_status="complete"):
     identifier = make_case(server, name, "Date,Name\n2026-11-02T08:00:00Z,other-source\n")
     endpoint = f"{server[0]}/api/cases/{identifier}"
-    run = {"id": "run", "source_id": "dump", "status": run_status, "operation": operation,
-           "attempt": 2, "results": list(results), "files": [], "error": "", "progress": {}}
-    memory = {"available": True, "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows",
-                                             "size": 8, "sha256": "a" * 64}], "runs": [run], "symbols": []}
+    run = {
+        "id": "run",
+        "source_id": "dump",
+        "status": run_status,
+        "operation": operation,
+        "attempt": 2,
+        "results": list(results),
+        "files": [],
+        "error": "",
+        "progress": {},
+    }
+    memory = {
+        "available": True,
+        "sources": [
+            {"id": "dump", "name": "WK-03.raw", "os": "windows", "size": 8, "sha256": "a" * 64}
+        ],
+        "runs": [run],
+        "symbols": [],
+    }
     return endpoint, memory, run
 
 
@@ -21,31 +36,55 @@ def memory_fixture(server, name, *, operation="plugins", results=(), run_status=
 def test_memory_timeline_opens_only_its_native_lanes_and_pivots_back(server, operation):
     name = "Memory native timeline"
     case, memory, run = memory_fixture(server, name, operation=operation)
-    httpx.post(f"{case}/upload", files={"file": (
-        "memory-timeline.csv",
-        "Created Date,Description\n2026-11-03T08:00:00Z,memory-start\n2026-11-04T08:00:00Z,memory-end\n",
-        "text/csv",
-    )}).raise_for_status()
+    httpx.post(
+        f"{case}/upload",
+        files={
+            "file": (
+                "memory-timeline.csv",
+                "Created Date,Description\n2026-11-03T08:00:00Z,memory-start\n2026-11-04T08:00:00Z,memory-end\n",
+                "text/csv",
+            )
+        },
+    ).raise_for_status()
     analyses = httpx.get(case).raise_for_status().json()["analyses"]
     analysis = next(item for item in analyses if item["label"] == "memory-timeline.csv")
     extra = next(item for item in analyses if item["label"] != "memory-timeline.csv")
-    run["results"].append({"plugin_id": "volatility3.plugins.timeliner.Timeliner", "title": "Memory timeline",
-                           "status": "complete", "analysis_index": analysis["index"], "row_count": 2,
-                           "recorded_path": analysis["recorded_path"]})
+    run["results"].append(
+        {
+            "plugin_id": "volatility3.plugins.timeliner.Timeliner",
+            "title": "Memory timeline",
+            "status": "complete",
+            "analysis_index": analysis["index"],
+            "row_count": 2,
+            "recorded_path": analysis["recorded_path"],
+        }
+    )
     if operation == "plugins":
         run["include_timeline"] = True
         run["results"][0]["operation"] = "timeline"
-        run["results"].append({"plugin_id": "windows.pslist", "title": "Other artifact",
-                               "status": "complete", "analysis_index": extra["index"], "row_count": 1,
-                               "recorded_path": extra["recorded_path"], "operation": "plugins"})
+        run["results"].append(
+            {
+                "plugin_id": "windows.pslist",
+                "title": "Other artifact",
+                "status": "complete",
+                "analysis_index": extra["index"],
+                "row_count": 1,
+                "recorded_path": extra["recorded_path"],
+                "operation": "plugins",
+            }
+        )
 
     with browser_page(server[0], name) as page:
         page.route(f"{case}/memory", lambda route: route.fulfill(json=memory))
         page.evaluate("window.nativeTimelineUnderTest = document.querySelector('#timeline-view')")
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="Open in Timeline", exact=True).click(timeout=1500)
-        expect(page.get_by_role("tab", name="Timeline & correlations")).to_have_attribute("aria-selected", "true")
-        assert page.evaluate("document.querySelector('#timeline-view') === window.nativeTimelineUnderTest")
+        expect(page.get_by_role("tab", name="Timeline & correlations")).to_have_attribute(
+            "aria-selected", "true"
+        )
+        assert page.evaluate(
+            "document.querySelector('#timeline-view') === window.nativeTimelineUnderTest"
+        )
         expect(page.locator("#timeline-rows tr[data-tl-row]")).to_have_count(2)
         expect(page.locator("#timeline-rows")).to_contain_text("memory-end")
         expect(page.locator("#timeline-rows")).not_to_contain_text("other-source")
@@ -66,20 +105,37 @@ def test_memory_plugin_configuration_can_include_timeline(server):
     def submit(route):
         fields = route.request.post_data_json
         submitted_runs.append(fields)
-        accepted = {**run, "id": "recorded", "timeout": fields.get("options", {}).get("timeout", 180)}
+        accepted = {
+            **run,
+            "id": "recorded",
+            "timeout": fields.get("options", {}).get("timeout", 180),
+        }
         memory["runs"].append(accepted)
         route.fulfill(json=accepted)
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": [{
-            "id": "windows.pslist", "title": "Process list", "available": True,
-        }]}))
+        page.route(
+            f"{endpoint}/catalog?os=windows",
+            lambda route: route.fulfill(
+                json={
+                    "plugins": [
+                        {
+                            "id": "windows.pslist",
+                            "title": "Process list",
+                            "available": True,
+                        }
+                    ]
+                }
+            ),
+        )
         page.route(f"{endpoint}/runs", submit)
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="Run analysis…", exact=True).click()
         dialog = page.get_by_role("dialog", name="Run memory analysis")
-        timeout = dialog.get_by_role("spinbutton", name="Timeout per analysis step (seconds)", exact=True)
+        timeout = dialog.get_by_role(
+            "spinbutton", name="Timeout per analysis step (seconds)", exact=True
+        )
         expect(timeout).to_have_value("180")
         dialog.get_by_role("checkbox", name="Process list", exact=True).check()
         dialog.get_by_role("checkbox", name="Include Timeline", exact=True).check()
@@ -105,44 +161,77 @@ def test_memory_retries_only_incomplete_checks_from_the_selected_run(server):
     name = "Retry incomplete memory checks"
     case, memory, run = memory_fixture(server, name, run_status="cancelled")
     endpoint = f"{case}/memory"
-    run.update(timeout=42, include_timeline=True, plugins=[
-        {"id": "pslist", "parameters": {"pid": 10}},
-        {"id": "handles", "parameters": {"pid": 4}},
-        {"id": "modules", "parameters": {}},
-        {"id": "netscan", "parameters": {}},
-        {"id": "gone", "parameters": {}},
-        {"id": "unavailable", "parameters": {}},
-        {"id": "filescan", "parameters": {}},
-    ], results=[
-        {"plugin_id": "pslist", "status": "error", "attempt": 1},
-        {"plugin_id": "pslist", "status": "complete", "attempt": 2},
-        {"plugin_id": "handles", "status": "complete", "attempt": 1},
-        {"plugin_id": "handles", "status": "error", "attempt": 2},
-        {"plugin_id": "modules", "status": "empty", "attempt": 2},
-        {"plugin_id": "netscan", "status": "timeout", "attempt": 2},
-        {"plugin_id": "gone", "status": "error", "attempt": 2},
-        {"plugin_id": "volatility3.plugins.timeliner.Timeliner", "status": "complete", "operation": "timeline"},
-    ])
-    memory["runs"].append({**run, "id": "later", "status": "complete", "results": [
-        {"plugin_id": "handles", "status": "complete", "attempt": 1},
-    ]})
+    run.update(
+        timeout=42,
+        include_timeline=True,
+        plugins=[
+            {"id": "pslist", "parameters": {"pid": 10}},
+            {"id": "handles", "parameters": {"pid": 4}},
+            {"id": "modules", "parameters": {}},
+            {"id": "netscan", "parameters": {}},
+            {"id": "gone", "parameters": {}},
+            {"id": "unavailable", "parameters": {}},
+            {"id": "filescan", "parameters": {}},
+        ],
+        results=[
+            {"plugin_id": "pslist", "status": "error", "attempt": 1},
+            {"plugin_id": "pslist", "status": "complete", "attempt": 2},
+            {"plugin_id": "handles", "status": "complete", "attempt": 1},
+            {"plugin_id": "handles", "status": "error", "attempt": 2},
+            {"plugin_id": "modules", "status": "empty", "attempt": 2},
+            {"plugin_id": "netscan", "status": "timeout", "attempt": 2},
+            {"plugin_id": "gone", "status": "error", "attempt": 2},
+            {
+                "plugin_id": "volatility3.plugins.timeliner.Timeliner",
+                "status": "complete",
+                "operation": "timeline",
+            },
+        ],
+    )
+    memory["runs"].append(
+        {
+            **run,
+            "id": "later",
+            "status": "complete",
+            "results": [
+                {"plugin_id": "handles", "status": "complete", "attempt": 1},
+            ],
+        }
+    )
     memory["runs"].append({**run, "id": "paused", "status": "paused"})
     catalog = [
-        {"id": "pslist", "title": "Process list", "available": True,
-         "parameters": {"pid": {"type": "integer", "title": "Process ID"}}},
-        {"id": "handles", "title": "Handles", "available": True,
-         "parameters": {"pid": {"type": "integer", "title": "Process ID"}}},
+        {
+            "id": "pslist",
+            "title": "Process list",
+            "available": True,
+            "parameters": {"pid": {"type": "integer", "title": "Process ID"}},
+        },
+        {
+            "id": "handles",
+            "title": "Handles",
+            "available": True,
+            "parameters": {"pid": {"type": "integer", "title": "Process ID"}},
+        },
         {"id": "modules", "title": "Modules", "available": True},
         {"id": "netscan", "title": "Network scan", "available": True},
-        {"id": "filescan", "title": "File scan", "available": True,
-         "extraction": {"required_parameter": "offset", "parameters": {"offset": {"type": "string"}}}},
+        {
+            "id": "filescan",
+            "title": "File scan",
+            "available": True,
+            "extraction": {
+                "required_parameter": "offset",
+                "parameters": {"offset": {"type": "string"}},
+            },
+        },
         {"id": "unavailable", "title": "Unavailable check", "available": False},
         {"id": "pstree", "title": "Process tree", "available": True},
     ]
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": catalog}))
+        page.route(
+            f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": catalog})
+        )
         page.route(f"{endpoint}/runs", lambda route: route.fulfill(json=run))
         page.get_by_role("tab", name="Memory", exact=True).click()
         runs = page.get_by_role("combobox", name="Run", exact=True)
@@ -158,12 +247,20 @@ def test_memory_retries_only_incomplete_checks_from_the_selected_run(server):
         selected = ("Handles", "Modules", "Network scan", "File scan")
         for label in selected:
             expect(dialog.get_by_role("checkbox", name=label, exact=True)).to_be_checked()
-        expect(dialog.get_by_role("checkbox", name="Include Timeline", exact=True)).not_to_be_checked()
-        expect(dialog.get_by_role("spinbutton", name="Timeout per analysis step (seconds)")).to_have_value("42")
-        expect(dialog.get_by_role("spinbutton", name="Process ID").filter(visible=True)).to_have_value("4")
+        expect(
+            dialog.get_by_role("checkbox", name="Include Timeline", exact=True)
+        ).not_to_be_checked()
+        expect(
+            dialog.get_by_role("spinbutton", name="Timeout per analysis step (seconds)")
+        ).to_have_value("42")
+        expect(
+            dialog.get_by_role("spinbutton", name="Process ID").filter(visible=True)
+        ).to_have_value("4")
         expect(dialog.get_by_role("status")).to_contain_text("gone")
         expect(dialog.get_by_role("status")).to_contain_text("unavailable")
-        expect(dialog.get_by_role("checkbox", name="Unavailable check", exact=True)).to_be_disabled()
+        expect(
+            dialog.get_by_role("checkbox", name="Unavailable check", exact=True)
+        ).to_be_disabled()
         start = dialog.get_by_role("button", name="Start analysis", exact=True)
         for label in selected:
             dialog.get_by_role("checkbox", name=label, exact=True).uncheck()
@@ -201,33 +298,67 @@ def test_memory_retries_only_incomplete_checks_from_the_selected_run(server):
 
 def test_memory_run_journal_pages_durable_events_and_downloads_a_verified_result(server):
     name = "Memory run journal and CSV"
-    case, memory, _ = memory_fixture(server, name, results=[{
-        "plugin_id": "windows.pslist", "title": "Process list", "status": "empty", "row_count": 0,
-        "file": "pslist.csv", "sha256": "b" * 64, "attempt": 2,
-    }])
+    case, memory, _ = memory_fixture(
+        server,
+        name,
+        results=[
+            {
+                "plugin_id": "windows.pslist",
+                "title": "Process list",
+                "status": "empty",
+                "row_count": 0,
+                "file": "pslist.csv",
+                "sha256": "b" * 64,
+                "attempt": 2,
+            }
+        ],
+    )
     endpoint = f"{case}/memory"
-    journal = [{"sequence": index, "plugin_id": "windows.modules", "status": "timeout",
-                "time": "2026-11-02T08:00:00Z"} for index in range(1, 51)]
-    journal.append({"sequence": 51, "plugin_id": "windows.pslist", "status": "empty", "time": "2026-11-02T09:00:00Z"})
+    journal = [
+        {
+            "sequence": index,
+            "plugin_id": "windows.modules",
+            "status": "timeout",
+            "time": "2026-11-02T08:00:00Z",
+        }
+        for index in range(1, 51)
+    ]
+    journal.append(
+        {
+            "sequence": 51,
+            "plugin_id": "windows.pslist",
+            "status": "empty",
+            "time": "2026-11-02T09:00:00Z",
+        }
+    )
 
     def events(route):
         params = httpx.URL(route.request.url).params
         after, limit = int(params["after"]), int(params["limit"])
-        route.fulfill(json={"events": journal[after:after + limit]})
+        route.fulfill(json={"events": journal[after : after + limit]})
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
         page.route(f"{endpoint}/runs/run/events?**", events)
-        page.route(f"{endpoint}/runs/run/results/windows.pslist/download?attempt=2", lambda route: route.fulfill(
-            body="PID,Image\n", headers={"Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="pslist.csv"'},
-        ))
+        page.route(
+            f"{endpoint}/runs/run/results/windows.pslist/download?attempt=2",
+            lambda route: route.fulfill(
+                body="PID,Image\n",
+                headers={
+                    "Content-Type": "text/csv",
+                    "Content-Disposition": 'attachment; filename="pslist.csv"',
+                },
+            ),
+        )
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="Run journal…", exact=True).click(timeout=1500)
         dialog = page.get_by_role("dialog", name="Memory run journal")
         expect(dialog.get_by_role("row").filter(has_text="Timed out")).to_have_count(50)
         assert dialog.bounding_box()["width"] <= 810
         dialog.get_by_role("button", name="Next page", exact=True).click()
-        expect(dialog.get_by_role("row").filter(has_text="windows.pslist")).to_contain_text("No rows")
+        expect(dialog.get_by_role("row").filter(has_text="windows.pslist")).to_contain_text(
+            "No rows"
+        )
         dialog.get_by_role("button", name="Previous page", exact=True).click()
         expect(dialog.get_by_role("row").filter(has_text="Timed out")).to_have_count(50)
         dialog.get_by_role("button", name="Close", exact=True).click()
@@ -245,28 +376,62 @@ def test_memory_extraction_sends_full_width_addresses_as_strings(server):
     def submit(route):
         payload = route.request.post_data_json
         assert payload["operation"] == "extract"
-        assert payload["plugins"] == [{"id": "windows.dumpfiles", "parameters": {
-            "virtaddr": ["0xffffffffffffffff", "0x20000000000001"], "offset": "0xff1234567890abcf",
-        }}]
+        assert payload["plugins"] == [
+            {
+                "id": "windows.dumpfiles",
+                "parameters": {
+                    "virtaddr": ["0xffffffffffffffff", "0x20000000000001"],
+                    "offset": "0xff1234567890abcf",
+                },
+            }
+        ]
         route.fulfill(json=run)
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": [{
-            "id": "windows.dumpfiles", "title": "Recorded file object", "available": True, "analysis_available": False,
-            "extraction": {"required_parameter": "virtaddr", "parameters": {
-                "virtaddr": {"title": "Virtual addresses", "type": "array", "format": "address", "items": {"type": "integer"}},
-                "offset": {"title": "Offset", "type": "integer", "format": "address"},
-            }},
-        }]}))
+        page.route(
+            f"{endpoint}/catalog?os=windows",
+            lambda route: route.fulfill(
+                json={
+                    "plugins": [
+                        {
+                            "id": "windows.dumpfiles",
+                            "title": "Recorded file object",
+                            "available": True,
+                            "analysis_available": False,
+                            "extraction": {
+                                "required_parameter": "virtaddr",
+                                "parameters": {
+                                    "virtaddr": {
+                                        "title": "Virtual addresses",
+                                        "type": "array",
+                                        "format": "address",
+                                        "items": {"type": "integer"},
+                                    },
+                                    "offset": {
+                                        "title": "Offset",
+                                        "type": "integer",
+                                        "format": "address",
+                                    },
+                                },
+                            },
+                        }
+                    ]
+                }
+            ),
+        )
         page.route(f"{endpoint}/runs", submit)
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="Run analysis…", exact=True).click()
         dialog = page.get_by_role("dialog", name="Run memory analysis")
         dialog.get_by_label("Operation", exact=True).select_option("extract")
         dialog.get_by_role("checkbox", name="Recorded file object", exact=True).check()
-        dialog.get_by_role("textbox", name="Virtual addresses", exact=True).fill("0xffffffffffffffff, 9007199254740993")
-        dialog.get_by_role("textbox", name="Offset", exact=True).fill("0xff1234567890abcf", timeout=1500)
+        dialog.get_by_role("textbox", name="Virtual addresses", exact=True).fill(
+            "0xffffffffffffffff, 9007199254740993"
+        )
+        dialog.get_by_role("textbox", name="Offset", exact=True).fill(
+            "0xff1234567890abcf", timeout=1500
+        )
         with page.expect_response(f"{endpoint}/runs"):
             dialog.get_by_role("button", name="Start analysis", exact=True).click()
         expect(dialog).to_be_hidden()
@@ -279,17 +444,51 @@ def test_memory_extraction_inventory_spans_only_runs_of_the_selected_image(serve
     selected["created"] = "2026-11-04T08:00:00+00:00"
     memory["sources"].append({**memory["sources"][0], "id": "other-dump", "name": "WK-04.raw"})
     plugin = {"plugin_id": "windows.dumpfiles", "title": "Windows file objects", "attempt": 2}
-    output = {"id": "2-0-0", "plugin_id": plugin["plugin_id"], "attempt": 2,
-              "name": "network.log", "sha256": "b" * 64, "size": 8}
-    previous = {**selected, "id": "previous", "created": "2026-11-03T08:00:00+00:00",
-                "results": [plugin], "files": [output, {**output, "id": "2-0-1", "name": "removed.log", "size": 20,
-                                                        "removed_at": "2026-11-03T11:00:00+00:00"}],
-                "events": [{"sequence": 1, "plugin_id": plugin["plugin_id"], "status": "complete",
-                            "time": "2026-11-03T09:00:00+00:00"}]}
-    oldest = {**selected, "id": "oldest", "created": "2026-11-02T08:00:00+00:00",
-              "results": [plugin], "files": [{**output, "name": "audit.log", "size": 13}]}
-    unrelated = {**oldest, "id": "unrelated", "source_id": "other-dump",
-                 "files": [{**output, "name": "unrelated.log", "size": 40}]}
+    output = {
+        "id": "2-0-0",
+        "plugin_id": plugin["plugin_id"],
+        "attempt": 2,
+        "name": "network.log",
+        "sha256": "b" * 64,
+        "size": 8,
+    }
+    previous = {
+        **selected,
+        "id": "previous",
+        "created": "2026-11-03T08:00:00+00:00",
+        "results": [plugin],
+        "files": [
+            output,
+            {
+                **output,
+                "id": "2-0-1",
+                "name": "removed.log",
+                "size": 20,
+                "removed_at": "2026-11-03T11:00:00+00:00",
+            },
+        ],
+        "events": [
+            {
+                "sequence": 1,
+                "plugin_id": plugin["plugin_id"],
+                "status": "complete",
+                "time": "2026-11-03T09:00:00+00:00",
+            }
+        ],
+    }
+    oldest = {
+        **selected,
+        "id": "oldest",
+        "created": "2026-11-02T08:00:00+00:00",
+        "results": [plugin],
+        "files": [{**output, "name": "audit.log", "size": 13}],
+    }
+    unrelated = {
+        **oldest,
+        "id": "unrelated",
+        "source_id": "other-dump",
+        "files": [{**output, "name": "unrelated.log", "size": 40}],
+    }
     memory["runs"].extend([previous, oldest, unrelated])
 
     def file_actions(route):
@@ -297,8 +496,13 @@ def test_memory_extraction_inventory_spans_only_runs_of_the_selected_image(serve
             output["removed_at"] = "2026-11-04T10:00:00+00:00"
             route.fulfill(status=204)
         else:
-            route.fulfill(body="evidence", headers={"Content-Type": "application/octet-stream",
-                                                     "Content-Disposition": 'attachment; filename="network.log"'})
+            route.fulfill(
+                body="evidence",
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Disposition": 'attachment; filename="network.log"',
+                },
+            )
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
@@ -352,13 +556,34 @@ def test_memory_plugin_statistics_follow_the_selected_image_and_can_retry(server
         if source == "other" and requests.count(source) == 1:
             route.fulfill(status=503, json={"detail": "Statistics temporarily unavailable."})
             return
-        categories = [{"name": "Network", "plugin_count": 3, "row_count": 0,
-                       "statuses": {**outcomes, "complete": 0}},
-                      {"name": "Processes", "plugin_count": 1, "row_count": 42,
-                       "statuses": {**zeroes, "complete": 1}}] if source == "dump" else []
-        route.fulfill(json={"source_id": source, "plugin_count": 4 if categories else 0,
-                            "row_count": 42 if categories else 0, "statuses": outcomes if categories else zeroes,
-                            "categories": categories, "plugins": []})
+        categories = (
+            [
+                {
+                    "name": "Network",
+                    "plugin_count": 3,
+                    "row_count": 0,
+                    "statuses": {**outcomes, "complete": 0},
+                },
+                {
+                    "name": "Processes",
+                    "plugin_count": 1,
+                    "row_count": 42,
+                    "statuses": {**zeroes, "complete": 1},
+                },
+            ]
+            if source == "dump"
+            else []
+        )
+        route.fulfill(
+            json={
+                "source_id": source,
+                "plugin_count": 4 if categories else 0,
+                "row_count": 42 if categories else 0,
+                "statuses": outcomes if categories else zeroes,
+                "categories": categories,
+                "plugins": [],
+            }
+        )
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
@@ -390,8 +615,14 @@ def test_memory_retires_extractions_and_yara_outputs_without_erasing_the_receipt
     endpoint = f"{case}/memory"
     file = {"id": "artifact-1", "name": "triage.txt", "size": 8, "sha256": "a" * 64}
     extraction["files"].append(file)
-    result = {"plugin_id": "windows.vadyarascan", "title": "YARA matches", "status": "complete",
-              "file": "matches.csv", "row_count": 1, "sha256": "b" * 64}
+    result = {
+        "plugin_id": "windows.vadyarascan",
+        "title": "YARA matches",
+        "status": "complete",
+        "file": "matches.csv",
+        "row_count": 1,
+        "sha256": "b" * 64,
+    }
     scan = {**extraction, "id": "scan", "operation": "yara", "files": [], "results": [result]}
     memory["runs"].append(scan)
 
@@ -412,7 +643,9 @@ def test_memory_retires_extractions_and_yara_outputs_without_erasing_the_receipt
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_text("Extracted files", exact=True).click()
         page.once("dialog", lambda dialog: dialog.accept())
-        page.get_by_role("button", name="Remove extracted file triage.txt", exact=True).click(timeout=1500)
+        page.get_by_role("button", name="Remove extracted file triage.txt", exact=True).click(
+            timeout=1500
+        )
         expect(page.get_by_role("row").filter(has_text="triage.txt")).to_have_count(0)
         assert file["removed_at"] == "2026-11-02T08:00:00Z"
         page.get_by_role("combobox", name="Run", exact=True).select_option("scan")
@@ -439,12 +672,21 @@ def test_memory_library_copies_and_exports_a_saved_yara_set(server):
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/yara-rules", lambda route: route.fulfill(json={"rules": [rule], "sets": sets}))
+        page.route(
+            f"{endpoint}/yara-rules",
+            lambda route: route.fulfill(json={"rules": [rule], "sets": sets}),
+        )
         page.route(f"{endpoint}/yara-sets/original/copy", copy)
-        page.route(f"{endpoint}/yara-sets/copy/download", lambda route: route.fulfill(
-            body="rule Training { condition: true }\n",
-            headers={"Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="training-set.yar"'},
-        ))
+        page.route(
+            f"{endpoint}/yara-sets/copy/download",
+            lambda route: route.fulfill(
+                body="rule Training { condition: true }\n",
+                headers={
+                    "Content-Type": "text/plain",
+                    "Content-Disposition": 'attachment; filename="training-set.yar"',
+                },
+            ),
+        )
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="YARA library…", exact=True).click()
         library = page.get_by_role("dialog", name="YARA library")
@@ -477,7 +719,9 @@ def test_memory_yara_library_imports_an_explicit_public_github_url(server):
         route.fulfill(json={"rules": [rule], "set": group, "skipped": []})
 
     with browser_page(server[0], name) as page:
-        page.route("**/health", lambda route: route.fulfill(json={"version": "test", "offline": False}))
+        page.route(
+            "**/health", lambda route: route.fulfill(json={"version": "test", "offline": False})
+        )
         page.route("**/api/version", lambda route: route.fulfill(json={"available": False}))
         page.route(endpoint, lambda route: route.fulfill(json=memory))
         page.route(f"{endpoint}/yara-rules", lambda route: route.fulfill(json=library_data))
@@ -502,8 +746,12 @@ def test_memory_yara_library_keeps_the_origin_of_a_local_rule_file(server):
     case, memory, _ = memory_fixture(server, name)
     endpoint = f"{case}/memory"
     content = b"rule Training { condition: true }\n"
-    rule = {"id": "training", "name": "training", "enabled": True,
-            "origin": {"type": "file", "name": "training.yara"}}
+    rule = {
+        "id": "training",
+        "name": "training",
+        "enabled": True,
+        "origin": {"type": "file", "name": "training.yara"},
+    }
     rules = []
 
     def imported(route):
@@ -515,18 +763,28 @@ def test_memory_yara_library_keeps_the_origin_of_a_local_rule_file(server):
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/yara-rules", lambda route: route.fulfill(json={"rules": rules, "sets": []}))
+        page.route(
+            f"{endpoint}/yara-rules", lambda route: route.fulfill(json={"rules": rules, "sets": []})
+        )
         page.route(f"{endpoint}/yara-rules/import?**", imported)
-        page.route(f"{endpoint}/yara-rules/training/download", lambda route: route.fulfill(body=content))
+        page.route(
+            f"{endpoint}/yara-rules/training/download", lambda route: route.fulfill(body=content)
+        )
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="YARA library…", exact=True).click()
         library = page.get_by_role("dialog", name="YARA library")
-        library.get_by_label("Load a rule file", exact=True).set_input_files({
-            "name": "training.yara", "mimeType": "application/octet-stream", "buffer": content,
-        })
+        library.get_by_label("Load a rule file", exact=True).set_input_files(
+            {
+                "name": "training.yara",
+                "mimeType": "application/octet-stream",
+                "buffer": content,
+            }
+        )
         expect(library.get_by_label("Rule source", exact=True)).to_have_value(content.decode())
         library.get_by_role("button", name="Save", exact=True).click()
-        expect(library.get_by_label("Saved item", exact=True)).to_have_value("training", timeout=1500)
+        expect(library.get_by_label("Saved item", exact=True)).to_have_value(
+            "training", timeout=1500
+        )
         expect(library.get_by_role("status")).to_contain_text("Rule imported")
 
 
@@ -557,7 +815,9 @@ def test_memory_symbol_dialog_reports_a_blocked_removal_then_refreshes(server):
         control = dialog.get_by_role("button", name="Remove symbols kernel.json", exact=True)
         page.once("dialog", lambda dialog: dialog.accept())
         control.click(timeout=1500)
-        expect(dialog.get_by_role("status")).to_contain_text("A paused run still uses these symbols.")
+        expect(dialog.get_by_role("status")).to_contain_text(
+            "A paused run still uses these symbols."
+        )
         expect(control).to_be_enabled()
         page.once("dialog", lambda dialog: dialog.accept())
         control.click()

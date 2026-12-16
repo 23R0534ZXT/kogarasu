@@ -608,7 +608,9 @@ def _assert_memory_removals_finished(case_folder):
         if receipt.resolve() != receipt or receipt.stat().st_size > MAX_MANIFEST:
             raise ValueError("Invalid memory run receipt in this case.")
         if json.loads(receipt.read_bytes()).get("retirement"):
-            raise ValueError("Reopen the case in Host to finish its pending memory result removal before export.")
+            raise ValueError(
+                "Reopen the case in Host to finish its pending memory result removal before export."
+            )
 
 
 def export_package(

@@ -647,17 +647,23 @@ def test_upload_status_and_delete_respond_during_sha_verification(tmp_path, monk
     with TestClient(create_app(tmp_path / "cases")) as client, ThreadPoolExecutor(3) as threads:
         case_id = client.post("/api/cases", json={"name": "Verifying memory upload"}).json()["id"]
         uploads = f"/api/cases/{case_id}/memory/uploads"
-        upload = client.post(uploads, json={"name": "capture.raw", "os": "linux", "size": len(PAYLOAD)})
+        upload = client.post(
+            uploads, json={"name": "capture.raw", "os": "linux", "size": len(PAYLOAD)}
+        )
         endpoint = f"{uploads}/{upload.raise_for_status().json()['id']}"
         client.put(
-            f"{endpoint}/chunks/0", content=PAYLOAD, headers={"content-type": "application/octet-stream"}
+            f"{endpoint}/chunks/0",
+            content=PAYLOAD,
+            headers={"content-type": "application/octet-stream"},
         ).raise_for_status()
 
         monkeypatch.setattr(memory_sources.hashlib, "file_digest", slow_sha)
         completion = threads.submit(client.post, f"{endpoint}/complete")
         try:
             assert started.wait(3)
-            status = threads.submit(client.get, endpoint).result(timeout=2).raise_for_status().json()
+            status = (
+                threads.submit(client.get, endpoint).result(timeout=2).raise_for_status().json()
+            )
             assert status["offset"] == len(PAYLOAD) and "source" not in status
             assert threads.submit(client.delete, endpoint).result(timeout=2).status_code == 409
             assert client.get("/health").status_code == 200
