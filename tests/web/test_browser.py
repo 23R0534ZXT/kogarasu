@@ -137,6 +137,7 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
     toolbar = page.get_by_role("group", name="Case tools")
     import_evidence = toolbar.get_by_role("button", name="Import evidence")
     strip = page.get_by_role("tablist", name="Workspace views")
+    memory_tab = strip.get_by_role("tab", name="Memory")
     analyses_tab = strip.get_by_role("tab", name="Analyses")
     findings_tab = strip.get_by_role("tab", name="Findings")
     import_evidence.focus()
@@ -146,6 +147,7 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
         "cases",
         "imports",
         "disks",
+        "memory",
         "analyses",
         "timeline",
         "findings",
@@ -189,6 +191,8 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
     page.keyboard.press("Home")
     page.keyboard.press("ArrowRight")
     page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    assert memory_tab.evaluate("(el) => el === document.activeElement")
     page.keyboard.press("ArrowRight")
     assert analyses_tab.evaluate("(el) => el === document.activeElement")
     page.keyboard.press("Space")

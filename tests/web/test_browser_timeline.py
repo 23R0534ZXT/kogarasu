@@ -85,6 +85,10 @@ def timeline(server, request):
         page.click("#timeline-build")
         try:
             expect(page.locator("#timeline-info")).to_contain_text("/ 704 event(s)", timeout=60000)
+            page.wait_for_function(
+                "!timelineState.loading && document.getElementById('background-jobs').hidden",
+                timeout=60000,
+            )
         except Exception as exc:  # noqa: BLE001 - say what the page showed instead
             raise AssertionError(
                 "timeline info: " + page.inner_text("#timeline-info") + " | " + status(page)
