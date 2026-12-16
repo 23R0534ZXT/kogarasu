@@ -5,6 +5,7 @@ import errno
 import os
 import platform
 import resource
+import stat
 import sys
 from pathlib import Path
 
@@ -26,6 +27,8 @@ _REFER = 1 << 13
 _TRUNCATE = 1 << 14
 _READ_TREE = _READ_FILE | _READ_DIR
 _WRITE_TREE = _WRITE_FILE | _MAKE_DIR | _MAKE_REG | _REMOVE_DIR | _REMOVE_FILE | _REFER | _TRUNCATE
+
+_SourceIdentity = tuple[int, int, int, int, int]
 
 _BLOCKED_SYSCALLS = (
     # Prevent any new network connection, including Unix domain sockets.
@@ -128,7 +131,13 @@ def _runtime_paths() -> set[Path]:
     return {path.resolve() for path in paths if path.exists()}
 
 
-def _restrict_filesystem(read_only: set[Path], output: Path | None, abi: int) -> None:
+def _restrict_filesystem(
+    read_only: set[Path],
+    output: Path | None,
+    abi: int,
+    *,
+    verified_source: tuple[Path, _SourceIdentity] | None = None,
+) -> None:
     libc = ctypes.CDLL(None, use_errno=True)
     # Rights through TRUNCATE (ABI 3). ABI 5 added IOCTL_DEV, which remains denied.
     rights = ctypes.c_uint64(((1 << 15) - 1) | ((1 << 15) if abi >= 5 else 0))
@@ -138,11 +147,27 @@ def _restrict_filesystem(read_only: set[Path], output: Path | None, abi: int) ->
     try:
         allowed_paths = read_only | {output} if output is not None else read_only
         for path in sorted(allowed_paths):
-            allowed = _READ_TREE if path.is_dir() else _READ_FILE
-            if path == output:
-                allowed |= _WRITE_TREE
             with_fd = os.open(path, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW)
             try:
+                if verified_source is not None and path == verified_source[0]:
+                    # Landlock binds the rule to this descriptor, even if the path is replaced.
+                    info = os.fstat(with_fd)
+                    identity = (
+                        info.st_dev,
+                        info.st_ino,
+                        info.st_size,
+                        info.st_mtime_ns,
+                        info.st_ctime_ns,
+                    )
+                    if not stat.S_ISREG(info.st_mode) or identity != verified_source[1]:
+                        raise ValueError(
+                            "The memory capture file identity changed after verification."
+                        )
+                    allowed = _READ_FILE
+                else:
+                    allowed = _READ_TREE if path.is_dir() else _READ_FILE
+                if path == output:
+                    allowed |= _WRITE_TREE
                 rule = _PathRule(allowed, with_fd)
                 if libc.syscall(_ADD_RULE, ruleset, _PATH_BENEATH, ctypes.byref(rule), 0) == -1:
                     raise _failure("set allowed Landlock paths")
@@ -194,7 +219,12 @@ def _limit(resource_kind: int, maximum: int) -> None:
     resource.setrlimit(resource_kind, (limit, limit))
 
 
-def _activate(read_only: set[Path], output: Path | None) -> None:
+def _activate(
+    read_only: set[Path],
+    output: Path | None,
+    *,
+    verified_source: tuple[Path, _SourceIdentity] | None = None,
+) -> None:
     read_only |= _runtime_paths()
     if output is not None and any(path.is_relative_to(output) for path in read_only):
         raise ValueError(
@@ -213,7 +243,7 @@ def _activate(read_only: set[Path], output: Path | None) -> None:
     _limit(resource.RLIMIT_NOFILE, 256)
     _limit(resource.RLIMIT_CPU, 3600)
     _limit(resource.RLIMIT_FSIZE, 64 * 1024**3)
-    _restrict_filesystem(read_only, output, abi)
+    _restrict_filesystem(read_only, output, abi, verified_source=verified_source)
     _restrict_syscalls(lib)
 
 
@@ -223,6 +253,7 @@ def restrict(
     symbol_paths: tuple[Path, ...],
     *,
     read_paths: tuple[Path, ...] = (),
+    source_identity: _SourceIdentity | None = None,
 ) -> None:
     """Constrain this dedicated process before opening the dump or running a plugin."""
     source, output = _checked_path(source_path), _checked_path(output_path)
@@ -232,7 +263,10 @@ def restrict(
     for path in symbols:
         if path.is_relative_to(output) or output.is_relative_to(path):
             raise ValueError("Memory symbols cannot overlap the writable worker output.")
-    _activate({source, *symbols, *map(_checked_path, read_paths)}, output)
+    verified_source = (source, source_identity) if source_identity is not None else None
+    _activate(
+        {source, *symbols, *map(_checked_path, read_paths)}, output, verified_source=verified_source
+    )
 
 
 def restrict_validation() -> None:

@@ -22,6 +22,7 @@ class Request:
     operation: str
     options: dict
     preferred_symbol: Path | None = None
+    source_identity: tuple[int, int, int, int, int] | None = None
 
 
 def verified_path(value, description, file_kind):
@@ -47,6 +48,19 @@ def load_document(path):
     ):
         raise ValueError("Unsupported worker request version")
     return request
+
+
+def read_source_identity(request):
+    if "source_identity" not in request:
+        return None
+    identity = request["source_identity"]
+    if (
+        not isinstance(identity, list)
+        or len(identity) != 5
+        or any(type(value) is not int for value in identity)
+    ):
+        raise ValueError("source_identity must be a list of five integers")
+    return tuple(identity)
 
 
 def load_request(path):
@@ -99,6 +113,7 @@ def load_request(path):
         operation,
         options,
         preferred,
+        read_source_identity(request),
     )
 
 
@@ -433,6 +448,7 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
     from volatility3.framework.exceptions import UnsatisfiedException
 
     from .render import write_grid
+    from .symbols import report_netstat_symbol_errors
 
     title = identifier.rsplit(".", 1)[-1]
     result = {"plugin_id": identifier, "title": title, "row_count": 0}
@@ -488,8 +504,11 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
             plugin = resolve_analysis(request.operating_system, identifier)
             parameters = checked_parameters(plugin, parameters)
 
-        grid = build_grid(request, plugin, identifier, parameters, handler, timeline_sources)
-        result.update(write_grid(grid, output / f"result-{index:04d}.csv", rows, max_bytes=size))
+        with report_netstat_symbol_errors(identifier):
+            grid = build_grid(request, plugin, identifier, parameters, handler, timeline_sources)
+            result.update(
+                write_grid(grid, output / f"result-{index:04d}.csv", rows, max_bytes=size)
+            )
         result["status"] = "complete" if result["row_count"] or local_files else "empty"
         succeeded = True
     except TimeoutError as exc:
@@ -614,7 +633,7 @@ def run(request, output):
         inventory.runtime_registry()
         from .sandbox import restrict
 
-        restrict(request.source, output, request.symbols)
+        restrict(request.source, output, request.symbols, source_identity=request.source_identity)
         run_plugins(request, output, cache, limits)
 
 
@@ -626,6 +645,7 @@ def run_symbol_operation(command, request, output):
     if not isinstance(options, dict):
         raise ValueError("options must be an object")
     timeout = integer_option(options, "timeout", 90, minimum=1, maximum=300)
+    identity = read_source_identity(request) if command == "probe" else None
     if command == "probe":
         os_name = request.get("os")
         if os_name not in ("windows", "linux"):
@@ -646,7 +666,7 @@ def run_symbol_operation(command, request, output):
         from .render import write_manifest
         from .sandbox import restrict
 
-        restrict(source, output, ())
+        restrict(source, output, (), source_identity=identity)
         previous_handler = signal.signal(signal.SIGALRM, timed_out)
         signal.alarm(timeout)
         try:

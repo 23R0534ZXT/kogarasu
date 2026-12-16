@@ -1,14 +1,44 @@
 """Offline recovery of kernel symbol identifiers through pinned Volatility scanners."""
 
 import base64
+import logging
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 MAX_HINTS = 16
 PDB_NAMES = ("ntkrnlmp.pdb", "ntkrnlpa.pdb", "ntkrpamp.pdb", "ntoskrnl.pdb")
 GUID_PATTERN = re.compile(r"[0-9A-Fa-f]{32}")
+
+
+@contextmanager
+def report_netstat_symbol_errors(plugin_id):
+    logger_name = "volatility3.plugins.windows.netstat"
+    if plugin_id != f"{logger_name}.NetStat":
+        yield
+        return
+
+    class MissingSymbolsHandler(logging.Handler):
+        def emit(self, record):
+            # The pinned NetStat generator logs this error and can return no rows.
+            if (
+                record.getMessage()
+                == "Unable to locate symbols for the memory image's tcpip module"
+            ):
+                raise ValueError(
+                    "NetStat requires a readable tcpip.sys module and its matching tcpip.pdb ISF. "
+                    "Import that Windows ISF alongside the kernel symbols, or run NetScan."
+                )
+
+    logger = logging.getLogger(logger_name)
+    handler = MissingSymbolsHandler(level=logging.ERROR)
+    logger.addHandler(handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
 
 
 def prefer_symbol_in_automagics(context, automagics, reference, request, progress):

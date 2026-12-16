@@ -49,7 +49,7 @@ EXTRACT = {
         ),
     },
 }
-ADDRESS_PARAMETERS = frozenset({"address", "inode", "physaddr", "virtaddr", "offset"})
+ADDRESS_PARAMETERS = frozenset({"address", "base", "inode", "physaddr", "virtaddr", "offset"})
 SYSCALL_DETECTORS = frozenset({"DirectSystemCalls", "IndirectSystemCalls"})
 SYSCALL_UNUSED_OPTIONS = frozenset(
     {"insensitive", "wide", "yara_string", "yara_file", "yara_compiled_file", "max_size"}

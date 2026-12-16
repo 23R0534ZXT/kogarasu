@@ -149,6 +149,67 @@ def test_analysis_reports_unavailable_symbol_requirements_as_structured_fields(t
     assert any("symbol_table_name" in path for path in result["requirements"])
 
 
+@pytest.mark.parametrize("tcpip_state", ("missing-module", "missing-symbols", "no-sockets"))
+def test_netstat_distinguishes_tcpip_prerequisite_from_empty_capture(
+    tmp_path, monkeypatch, tcpip_state
+):
+    from types import SimpleNamespace
+
+    from kogarasu_volweb_worker import __main__ as worker
+    from volatility3.framework import contexts, exceptions
+    from volatility3.framework.symbols.windows.pdbutil import PDBUtility
+    from volatility3.plugins.windows.netscan import NetScan
+    from volatility3.plugins.windows.netstat import NetStat
+
+    def load_tcpip(*_args):
+        if tcpip_state == "missing-symbols":
+            raise exceptions.SymbolSpaceError("Test fixture has no matching tcpip.pdb ISF")
+        return "tcpip"
+
+    patched_kernel = SimpleNamespace(name="kernel", layer_name="layer", symbol_table_name="nt")
+    tcpip_module = SimpleNamespace(DllBase=0xFFFFF80000123457, SizeOfImage=0x1000)
+    monkeypatch.setattr(NetStat, "unsatisfied", lambda *_: {})
+    monkeypatch.setattr(NetScan, "create_netscan_symbol_table", lambda *_: "netscan")
+    monkeypatch.setattr(
+        NetStat,
+        "get_tcpip_module",
+        lambda *_: None if tcpip_state == "missing-module" else tcpip_module,
+    )
+    monkeypatch.setattr(PDBUtility, "symbol_table_from_pdb", load_tcpip)
+    monkeypatch.setattr(NetStat, "list_sockets", lambda *_: ())
+
+    def build_native_grid(_request, plugin, *_args):
+        context = contexts.Context()
+        context.modules.add_module(patched_kernel)
+        context.config["plugins.NetStat.kernel"] = "kernel"
+        return plugin(context, "plugins.NetStat").run()
+
+    monkeypatch.setattr(worker, "build_grid", build_native_grid)
+    request = worker.Request(tmp_path / "capture.raw", "windows", [], (), "plugins", {})
+    result = worker.run_item(
+        request,
+        "volatility3.plugins.windows.netstat.NetStat",
+        {},
+        tmp_path,
+        tmp_path,
+        0,
+        (0, 10, 4096),
+        [],
+    )
+
+    assert result["row_count"] == 0
+    assert result.get("requires_symbols") is not True
+    if tcpip_state == "no-sockets":
+        assert result["status"] == "empty"
+        assert (tmp_path / result["file"]).is_file()
+    else:
+        assert result["status"] == "error"
+        assert "tcpip.sys" in result["error"]
+        assert "tcpip.pdb" in result["error"]
+        assert "NetScan" in result["error"]
+        assert not list(tmp_path.iterdir())
+
+
 def test_pdb_metadata_rejects_mismatched_age():
     from kogarasu_volweb_worker.symbols import verify_pdb_identity
 
@@ -246,30 +307,43 @@ def test_preferred_symbol_must_be_contained_by_a_declared_symbol_directory(tmp_p
         load_request(request)
 
 
-def test_analysis_prioritizes_selected_isf_in_native_cache_and_keeps_other_pdbs(tmp_path):
+def test_analysis_prioritizes_selected_isf_in_native_cache_and_keeps_other_pdbs(
+    tmp_path, monkeypatch
+):
     from kogarasu_volweb_worker.__main__ import configure_runtime, load_request, run_item
-    from volatility3.framework import constants
+    from volatility3.framework import constants, contexts
     from volatility3.framework.automagic.symbol_cache import SqliteCache, WindowsIdentifier
+    from volatility3.framework.symbols.windows.pdbutil import PDBUtility
 
     root, cache, output = (tmp_path / name for name in ("symbols", "cache", "out"))
     for folder in (root, cache, output):
         folder.mkdir()
     windows = root / "windows"
     windows.mkdir()
-    preferred, duplicate, tcpip = (
-        windows / name for name in ("preferred.json", "other.json", "tcpip.json")
-    )
-    for path, database, guid in (
-        (preferred, "ntkrnlmp.pdb", "00112233445566778899AABBCCDDEEFF"),
-        (duplicate, "ntkrnlmp.pdb", "00112233445566778899AABBCCDDEEFF"),
-        (tcpip, "tcpip.pdb", "10112233445566778899AABBCCDDEEFF"),
+    preferred, duplicate, tcpip = (windows / (digit * 64 + ".isf.json") for digit in "123")
+    for path, database, guid, test_symbol in (
+        (preferred, "ntkrnlmp.pdb", "00112233445566778899AABBCCDDEEFF", 16),
+        (duplicate, "ntkrnlmp.pdb", "00112233445566778899AABBCCDDEEFF", 32),
+        (tcpip, "tcpip.pdb", "10112233445566778899AABBCCDDEEFF", 48),
     ):
         path.write_text(
             json.dumps(
                 {
                     "metadata": {
-                        "windows": {"pdb": {"GUID": guid, "age": 1, "database": database}}
+                        "format": "6.1.0",
+                        "windows": {
+                            "pdb": {
+                                "GUID": guid,
+                                "age": 1,
+                                "database": database,
+                                "machine_type": 0x8664,
+                            }
+                        },
                     },
+                    "user_types": {},
+                    "base_types": {},
+                    "enums": {},
+                    "symbols": {"TestSymbol": {"address": test_symbol}},
                 }
             )
         )
@@ -302,3 +376,22 @@ def test_analysis_prioritizes_selected_isf_in_native_cache_and_keeps_other_pdbs(
     assert identifiers.find_location(tcpip_id, "windows") == tcpip.as_uri()
     assert identifiers.get_identifier(duplicate.as_uri()) is None
     assert duplicate.is_file()
+
+    def unexpected_download(*_args, **_kwargs):
+        pytest.fail("The local ISF should be loaded without a download attempt")
+
+    monkeypatch.setattr(PDBUtility, "download_pdb_isf", unexpected_download)
+    context = contexts.Context()
+    for database, guid, test_symbol in (
+        ("ntkrnlmp.pdb", "00112233445566778899AABBCCDDEEFF", 16),
+        ("tcpip.pdb", "10112233445566778899AABBCCDDEEFF", 48),
+    ):
+        table = PDBUtility.load_windows_symbol_table(
+            context,
+            guid,
+            1,
+            database,
+            "volatility3.framework.symbols.intermed.IntermediateSymbolTable",
+            config_path=f"plugins.ISFs.{database.split('.')[0]}",
+        )
+        assert context.symbol_space.get_symbol(f"{table}!TestSymbol").address == test_symbol

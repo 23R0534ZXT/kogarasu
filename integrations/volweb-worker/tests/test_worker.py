@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,6 +35,59 @@ def test_catalog_exposes_installed_typed_analysis_plugins():
     assert pslist["parameters"]["pid"]["type"] == "array"
     assert "dump" not in pslist["parameters"]
     assert not any(entry["available"] and entry["id"].endswith(".Hashdump") for entry in entries)
+
+
+@pytest.mark.parametrize("plugin_id", ("modules.Modules", "modscan.ModScan", "dlllist.DllList"))
+def test_windows_base_filters_accept_exact_64_bit_addresses(plugin_id):
+    from kogarasu_volweb_worker.__main__ import checked_parameters
+    from kogarasu_volweb_worker.catalog import PREFIX, catalog, runtime_plugin
+
+    identifier = f"{PREFIX}windows.{plugin_id}"
+    entry = next(entry for entry in catalog("windows") if entry["id"] == identifier)
+    assert entry["parameters"]["base"]["format"] == "address"
+    plugin = runtime_plugin(identifier)
+    assert checked_parameters(plugin, {"base": "0xfffff80000123457"}) == {
+        "base": 0xFFFFF80000123457
+    }
+    assert checked_parameters(plugin, {"base": 0xFFFFF80000123457}) == {"base": 0xFFFFF80000123457}
+    with pytest.raises(ValueError, match="Invalid address for base"):
+        checked_parameters(plugin, {"base": "0x10000000000000000"})
+
+
+def test_native_modules_filter_distinguishes_adjacent_addresses(tmp_path, monkeypatch):
+    from kogarasu_volweb_worker.__main__ import checked_parameters
+    from kogarasu_volweb_worker.render import write_grid
+    from volatility3.framework import contexts
+    from volatility3.plugins.windows.modules import Modules
+
+    def module(name, base):
+        return SimpleNamespace(
+            vol=SimpleNamespace(offset=base + 0x100),
+            DllBase=base,
+            SizeOfImage=0x1000,
+            BaseDllName=SimpleNamespace(get_string=lambda: name),
+            FullDllName=SimpleNamespace(get_string=lambda: f"Windows\\{name}"),
+        )
+
+    neighbors = [
+        module("first.sys", 0xFFFFF80000123456),
+        module("selected.sys", 0xFFFFF80000123457),
+    ]
+    monkeypatch.setattr(Modules, "unsatisfied", lambda *_: {})
+    monkeypatch.setattr(Modules, "list_modules", lambda *_args, **_kwargs: iter(neighbors))
+
+    configuration = "plugins.Modules"
+    ctx = contexts.Context()
+    ctx.config[f"{configuration}.kernel"] = "test-kernel"
+    selected = checked_parameters(Modules, {"base": "0xfffff80000123457"})
+    ctx.config[f"{configuration}.base"] = selected["base"]
+    grid = Modules(ctx, configuration).run()
+    output = tmp_path / "modules.csv"
+    assert write_grid(grid, output, 10)["row_count"] == 1
+    with output.open(newline="", encoding="utf-8") as stream:
+        [row] = csv.DictReader(stream)
+    assert row["Name"] == "selected.sys"
+    assert row["Base"] == "0xfffff80000123457"
 
 
 def test_native_syscall_detectors_reject_unused_yara_options_for_both_aliases():
