@@ -526,7 +526,15 @@ jobs:
           curl -fsS "http://127.0.0.1:18880/api/cases/$old_case" | jq -e '.name == "Update check"'
           docker exec --user 10001 kogarasu python -c 'from pathlib import Path; assert Path("/data/import-destinations/Invest/update-check").read_text() == "preserved"; assert Path("/data/plugins/update-check").read_text() == "preserved"'
           # Verify the upgraded server serves the interface from the release checkout.
-          curl -fsS http://127.0.0.1:18880/ | cmp "$GITHUB_WORKSPACE/src/fireblade/web/static/index.html" -
+          PYTHONPATH="$GITHUB_WORKSPACE/src" python - <<'PY' > expected-home.html
+          import os
+          from pathlib import Path
+          from fireblade.web.browser_assets import version_browser_assets
+
+          static = Path(os.environ["GITHUB_WORKSPACE"]) / "src/fireblade/web/static"
+          print(version_browser_assets((static / "index.html").read_text(encoding="utf-8"), static), end="")
+          PY
+          curl -fsS http://127.0.0.1:18880/ | cmp expected-home.html -
           for file in app.js review.js investigation.js app.css; do
             curl -fsS "http://127.0.0.1:18880/static/$file" | cmp "$GITHUB_WORKSPACE/src/fireblade/web/static/$file" -
           done

@@ -12,6 +12,46 @@ from conftest import make_case
 from playwright.sync_api import expect
 
 
+def test_empty_memory_workspace_keeps_controls_and_status_stacked(server):
+    name = "Memory before acquisition"
+    identifier = make_case(server, name, "Hostname\nWK-03\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    with browser_page(server[0], name, width=1000) as page:
+        legacy = []
+
+        def watch_unversioned_asset(route):
+            legacy.append(route.request.url)
+            route.continue_()
+
+        for asset in ("app.css", "app.js"):
+            page.route(f"{server[0]}/static/{asset}", watch_unversioned_asset)
+        page.route(
+            endpoint,
+            lambda route: route.fulfill(
+                json={"available": True, "sources": [], "runs": [], "symbols": []}
+            ),
+        )
+        page.reload(wait_until="load")
+        assert not legacy, f"The workspace requested assets retained from older releases: {legacy}"
+        page.get_by_role("tab", name="Cases", exact=True).click()
+        page.get_by_role("cell", name=name, exact=True).dblclick()
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        memory = page.get_by_role("tabpanel", name="Memory", exact=True)
+        status = memory.get_by_text("No memory image in this case.", exact=True)
+        expect(status).to_be_visible()
+        expect(memory.get_by_role("button", name="Add image…", exact=True)).to_be_enabled()
+        expect(memory.get_by_role("button", name="Run analysis…", exact=True)).to_be_disabled()
+        for panel in ["run-tools", "statistics", "explore-view", "results", "files"]:
+            expect(memory.locator(f"#memory-{panel}")).to_be_hidden()
+
+        for width in [1000, 470]:
+            page.set_viewport_size({"width": width, "height": 800})
+            toolbar = memory.locator(".filterbar").first.bounding_box()
+            message = status.bounding_box()
+            assert message["y"] >= toolbar["y"] + toolbar["height"]
+            assert memory.evaluate("panel => panel.scrollWidth <= panel.clientWidth")
+
+
 def test_memory_result_uses_the_native_analysis_grid(server):
     name = "Memory grid triage"
     identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")

@@ -19,6 +19,10 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Retain source fingerprints, archive member details and analysis provenance
   through portable case handoffs.
 
+### Container revision 0.17.0-r1
+
+- Refresh browser styles and scripts together after a Host or Driver update.
+
 ## [0.16.7] — 2026-12-14
 
 - Choose the destination for file and folder imports. Store different imports

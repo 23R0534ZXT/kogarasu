@@ -9,8 +9,10 @@ writes it, so a route cannot drift into a decorated stub without a red test.
 import csv
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -73,6 +75,32 @@ def test_health_and_settings_expose_what_the_instance_runs(service):
     assert payload["readers"], "the reader inventory must never be empty"
     assert "auto" in payload["csv_encodings"]
     assert ";" in payload["csv_delimiters"]
+
+
+def test_host_shell_revalidates_and_versions_its_relative_scripts_and_styles(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        page = client.get("/").raise_for_status()
+        assert "no-cache" in page.headers["cache-control"].split(", ")
+        references = re.findall(
+            r'\b(?:href|src)="(/?static/[^"?]+\.(?:css|js)(?:\?[^"\s]*)?)"', page.text
+        )
+        paths = set()
+        for reference in references:
+            url = urlsplit(reference)
+            assert url.path.startswith("static/"), reference
+            paths.add(url.path)
+            asset = client.get(f"/{reference}").raise_for_status()
+            assert parse_qs(url.query) == {"v": [hashlib.sha256(asset.content).hexdigest()[:16]]}
+        assert {
+            "static/app.css",
+            "static/app.js",
+            "static/memory-explore.css",
+            "static/memory.js",
+        } <= paths
 
 
 def test_go_to_position_is_preserved_when_dates_are_formatted(service):

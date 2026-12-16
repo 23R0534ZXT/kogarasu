@@ -14,6 +14,11 @@ bundles that reference the originating evidence. Source fingerprints, archive
 member details and analysis provenance stay with the case through portable
 handoffs.
 
+## Container revision 0.17.0-r1
+
+Host and Driver load matching browser styles and scripts after an update.
+The Memory toolbar and Explore panel load with the active case.
+
 # Kogarasu 0.16.7 — Import destinations and faster collections
 
 **Destination** is available next to the source picker in **Import a file**

@@ -42,6 +42,7 @@ from fireblade.core.destruction_certificate import verified_attachments
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.core.timestamps import case_time
 from fireblade.web import english, erasure_jobs, feature_catalog
+from fireblade.web.browser_assets import version_browser_assets
 from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.updates import HOST_IMAGE, Checker
 
@@ -1060,15 +1061,16 @@ def create_app(
 
     @app.get("/")
     def home(error: str = ""):
+        html = page(
+            agency.cases(),
+            version=version or _version(),
+            error=error or agency.lifecycle_error,
+            update=updates.info(refresh=False),
+        )
         return HTMLResponse(
-            page(
-                agency.cases(),
-                version=version or _version(),
-                error=error or agency.lifecycle_error,
-                update=updates.info(refresh=False),
-            ),
+            version_browser_assets(html, STATIC),
             # Native form navigations need their same-origin Origin header for BrowserOrigin.
-            headers={"Referrer-Policy": "same-origin"},
+            headers={"Cache-Control": "no-cache", "Referrer-Policy": "same-origin"},
         )
 
     @app.get("/api/version")

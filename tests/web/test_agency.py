@@ -10,6 +10,7 @@ import json
 import socket
 import sys
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -264,15 +265,29 @@ def test_a_folder_that_is_not_a_case_is_reported_not_deleted(driver):
     assert (stranger / "todo.txt").is_file()
 
 
-def test_the_driver_page_lists_the_cases_and_their_prefix(driver):
+def test_the_driver_page_lists_the_cases_and_their_prefix(driver, tmp_path):
+    from fastapi.testclient import TestClient
+
     identifier = driver.create("Shown case")["id"]
-    markup = agency.page(driver.cases(), version="0.7.9")
+    app = agency.create_app(
+        tmp_path / "volumes", tmp_path / "certificates", agency=driver, version="0.7.9"
+    )
+    with TestClient(app) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-cache"
+        assert page.headers["referrer-policy"] == "same-origin"
+        css = (agency.STATIC / "app.css").read_bytes()
+        asset = f"/static/app.css?v={sha256(css).hexdigest()[:16]}"
+        assert client.get(asset).content == css
+
+    markup = page.text
     assert "Shown case" in markup
     assert f"/case/{identifier}/" in markup
     assert f"/destroy/{identifier}" in markup
     assert "0.7.9" in markup
     # The page wears the client's own stylesheet: no second palette for the driver.
-    assert 'href="/static/app.css"' in markup
+    assert f'href="{asset}"' in markup
 
 
 def test_the_container_mounts_the_folder_as_the_daemon_sees_it(tmp_path, monkeypatch):

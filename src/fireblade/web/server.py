@@ -17,7 +17,7 @@ from urllib.parse import unquote
 
 from anyio import from_thread
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.responses import JSONResponse as BaseJSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -37,6 +37,7 @@ from fireblade.web import (
     offline,
     report_drafts,
 )
+from fireblade.web.browser_assets import version_browser_assets
 from fireblade.web.browser_origin import BrowserOrigin
 from fireblade.web.service import Library, ServiceError, _english, parse_filters
 from fireblade.web.updates import Checker
@@ -2589,7 +2590,10 @@ def create_app(
 
     @app.get("/")
     def index():
-        return FileResponse(STATIC / "index.html")
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            version_browser_assets(page, STATIC), headers={"Cache-Control": "no-cache"}
+        )
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():

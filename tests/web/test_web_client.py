@@ -709,14 +709,12 @@ def test_the_destroy_dialog_says_what_lives_outside_the_case():
 
 def test_every_request_carries_the_case_prefix():
     """Served under /case/<id>/, a bare path would reach the driver's own root."""
-    js, page = _read(APP), _read(INDEX)
+    js = _read(APP)
     assert "function url(" in js, "one place has to know the prefix"
     assert not re.search(r"fetch\(\s*(?!url\()", js), "a fetch bypasses url()"
     navigations = re.findall(r"window\.location(?:\.href)?\s*=\s*([^;]+);", js)
     assert navigations, "downloads are navigations too: they must be prefixed"
     assert all(value.strip().startswith("url(") for value in navigations), navigations
-    # The shell's own assets are relative, or the prefix never reaches them.
-    assert 'href="static/app.css"' in page and 'src="static/app.js"' in page
 
 
 def test_the_client_has_an_update_band_and_it_never_bypasses_the_prefix():
