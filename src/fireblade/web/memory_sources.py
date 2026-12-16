@@ -10,8 +10,9 @@ import re
 import stat
 import uuid
 from collections.abc import Iterable, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from unicodedata import category
 
 from fireblade.core.errors import OperationCancelled, job_cancelled
 
@@ -20,6 +21,7 @@ MAX_SOURCE_BYTES = 4 * 1024**4
 MAX_SYMBOL_BYTES = 256 * 1024**2
 MAX_RECORD_BYTES = 4096
 MAX_SOURCE_RECEIPT_BYTES = 24 * 1024
+MAX_SOURCE_LABEL_CHARS = 160
 MAX_UPLOAD_CHUNK_BYTES = 64 * 1024**2
 UPLOAD_ID = re.compile(r"[0-9a-f]{32}")
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -96,7 +98,8 @@ def _staged_file(directory: int):
         with os.fdopen(descriptor, "wb") as stream:
             yield name, stream
     finally:
-        os.unlink(name, dir_fd=directory)
+        with suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=directory)
 
 
 def _publish_file(staging: int, name: str, final: int, filename: str) -> bool:
@@ -141,6 +144,18 @@ def _validate_name(name: str, os_family: str) -> None:
         raise ValueError("A valid memory file name is required.")
     if os_family not in ("linux", "windows"):
         raise ValueError("Choose a Windows or Linux memory source.")
+
+
+def _source_label(label: str | None) -> str | None:
+    if label is None:
+        return None
+    if isinstance(label, str):
+        trimmed = label.strip()
+        if 1 <= len(trimmed) <= MAX_SOURCE_LABEL_CHARS and not any(
+            category(char) in {"Cc", "Cs", "Zl", "Zp"} for char in label
+        ):
+            return trimmed
+    raise ValueError("A memory source label must contain 1–160 characters on one line.")
 
 
 def _ensure_space(directory: int, size: int) -> None:
@@ -329,11 +344,13 @@ class MemorySources:
             base /= "case-extra"
 
     @staticmethod
-    def _public(record: dict) -> dict:
+    def _public(record: dict, *, include_label: bool = True) -> dict:
         public = {key: record[key] for key in PUBLIC_FIELDS}
         for field in ("archive", "remote"):
             if field in record:
                 public[field] = record[field]
+        if include_label and "label" in record:
+            public["label"] = record["label"]
         return public
 
     def _read_receipt(self, base: Path, kind: str, identifier: str, state: str) -> dict:
@@ -357,6 +374,12 @@ class MemorySources:
         _validate_hash(digest)
         archive = _archive_provenance(record["archive"]) if "archive" in record else None
         remote = _remote_provenance(record["remote"]) if "remote" in record else None
+        if "label" in record and (
+            kind != "sources"
+            or not isinstance(record["label"], str)
+            or _source_label(record["label"]) != record["label"]
+        ):
+            raise ValueError("Invalid memory source label in the receipt.")
         if (
             not isinstance(destination, str)
             or (destination and (kind == "symbols" or not LABEL.fullmatch(destination)))
@@ -438,7 +461,7 @@ class MemorySources:
         with _open_file(path) as stream:
             self._verify_open_file(stream, record, verify)
 
-    def _write_receipt(self, kind: str, record: dict) -> None:
+    def _write_receipt(self, kind: str, record: dict) -> dict:
         with (
             _directory(self._staging(self.case_folder), create=True) as staging,
             _staged_file(staging) as (filename, stream),
@@ -449,10 +472,12 @@ class MemorySources:
             os.fsync(stream.fileno())
             if not _publish_file(staging, filename, final, record["id"] + ".json"):
                 existing = self._read_receipt(self.case_folder, kind, record["id"], "active")
-                if existing != record:
+                if {key: value for key, value in existing.items() if key != "label"} != record:
                     raise ValueError(
                         "The memory source receipt conflicts with its existing identity."
                     )
+                return existing
+        return record
 
     def _publish(
         self,
@@ -467,8 +492,7 @@ class MemorySources:
         with _directory(folder, create=True) as final:
             if not _publish_file(staging, filename, final, name):
                 self._verify(folder / name, record)
-        self._write_receipt(kind, record)
-        return self._public(record)
+        return self._public(self._write_receipt(kind, record))
 
     def _add(
         self,
@@ -625,7 +649,7 @@ class MemorySources:
             )
             with os.fdopen(lock, "rb") as stream:
                 fcntl.flock(stream, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
-                yield
+                yield directory
 
     def remove_source(self, identifier: str) -> dict:
         """Withdraw the verified case copy. The caller must protect dependent evidence and runs."""
@@ -703,8 +727,39 @@ class MemorySources:
     def list_symbols(self) -> list[dict]:
         return self._list("symbols")
 
+    def set_source_label(self, identifier: str, label: str | None) -> dict:
+        _validate_hash(identifier)
+        label = _source_label(label)
+        with self._locked_inventory("sources") as staging:
+            base, record, _ = self._find("sources", identifier)
+            if record.get("label") == label:
+                return self._public(record)
+            if label is None:
+                record.pop("label", None)
+            else:
+                record["label"] = label
+            data = json.dumps(record, ensure_ascii=True).encode("ascii")
+            if len(data) > MAX_SOURCE_RECEIPT_BYTES:
+                raise ValueError("The memory source receipt exceeds its size limit.")
+            with (
+                _staged_file(staging) as (filename, stream),
+                _directory(self._receipts(base, "sources")) as directory,
+            ):
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.replace(
+                    filename,
+                    _receipt_name(identifier, "active"),
+                    src_dir_fd=staging,
+                    dst_dir_fd=directory,
+                )
+                os.fsync(directory)
+        return self._public(record)
+
     def get_source(self, identifier: str) -> dict:
-        return self._public(self._find("sources", identifier)[1])
+        """Return the immutable public fields used by run and archive receipts."""
+        return self._public(self._find("sources", identifier)[1], include_label=False)
 
     def get_symbols(self, identifier: str) -> dict:
         return self._public(self._find("symbols", identifier)[1])
@@ -727,7 +782,9 @@ class MemorySources:
     def analysis_source(self, source, *, previous=None, check=None):
         """Pin the receipt and verify a capture, then compare its identity within one run."""
         base, record, _ = self._find("sources", source["id"])
-        if self._public(record) != source:
+        if self._public(record, include_label=False) != {
+            key: value for key, value in source.items() if key != "label"
+        }:
             raise ValueError("The memory source receipt changed after analysis was requested.")
         path = self._record_path(base, "sources", record)
         with _open_file(path) as stream:

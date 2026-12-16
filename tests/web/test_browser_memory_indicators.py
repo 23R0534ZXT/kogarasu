@@ -56,6 +56,37 @@ def test_memory_source_removal_preserves_the_scope_on_refusal_and_removes_only_t
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
+def test_memory_image_label_can_change_and_clear_without_renaming_the_acquisition(server):
+    name = "Memory image label"
+    endpoint = f"{memory_case(server, name)}/memory"
+    source = httpx.post(f"{endpoint}/sources", params={"name": "WK-03.raw", "os": "windows"},
+                        headers={"Content-Type": "application/octet-stream"}, content=b"synthetic memory").raise_for_status().json()
+
+    with browser_page(server[0], name) as page:
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        control = page.get_by_role("button", name="Edit image label…", exact=True)
+        selected = page.get_by_role("combobox", name="Image", exact=True)
+        control.click(timeout=1500)
+        dialog = page.get_by_role("dialog", name="Edit memory image label", exact=True)
+        field = dialog.get_by_label("Image label", exact=True)
+        expect(dialog).to_contain_text("WK-03.raw")
+        field.fill("Acquisition from workstation three")
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(selected.locator("option:checked")).to_have_text("Acquisition from workstation three · WK-03.raw")
+        expect(selected).to_have_value(source["id"])
+        saved = httpx.get(endpoint).raise_for_status().json()["sources"][0]
+        assert (saved["name"], saved["sha256"]) == (source["name"], source["sha256"])
+        assert saved["label"] == "Acquisition from workstation three"
+        control.click()
+        expect(field).to_have_value(saved["label"])
+        field.fill("")
+        dialog.get_by_role("button", name="Save", exact=True).click()
+        expect(selected.locator("option:checked")).to_have_text("WK-03.raw")
+        expect(selected).to_have_value(source["id"])
+        assert not httpx.get(endpoint).raise_for_status().json()["sources"][0].get("label")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native_tracking(server):
     name = "Memory indicator from source"
     case = memory_case(server, name)

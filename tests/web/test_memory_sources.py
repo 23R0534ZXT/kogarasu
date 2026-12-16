@@ -2,12 +2,15 @@ import hashlib
 import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import PurePosixPath
 
 import pytest
+from fastapi.testclient import TestClient
 
-from fireblade.core.case_package import export_package, import_package
+from fireblade.core.case_package import export_package, import_package, verify_package
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web import memory_sources
+from fireblade.web.server import create_app
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 
@@ -32,6 +35,119 @@ def test_streamed_source_reopens_with_public_identity(tmp_path):
         "os": "linux",
     }
     assert reopened.source_path(source["id"]).read_bytes() == PAYLOAD
+
+
+def test_source_label_preserves_the_run_snapshot_and_repeat_acquisition(tmp_path):
+    store = memory_sources.MemorySources(tmp_path)
+    provenance = {
+        "id": "a" * 64,
+        "sha256": "b" * 64,
+        "member": "nested/capture.raw",
+        "index": 2,
+        "format": "zip",
+    }
+    source = store.add_source("capture.raw", "linux", [PAYLOAD], archive=provenance)
+    identity = store.analysis_source(source)
+
+    labeled = store.set_source_label(source["id"], "  Production image  ")
+    assert labeled == {**source, "label": "Production image"}
+    assert store.analysis_source(source, previous=identity) == identity
+    assert store.analysis_source(labeled, previous=identity) == identity
+    assert store.get_source(source["id"]) == source
+    assert store.add_source("capture.raw", "linux", [PAYLOAD], archive=provenance) == labeled
+    assert store.list_sources() == [labeled]
+
+
+@pytest.mark.parametrize("include_sources", [False, True])
+def test_source_label_survives_a_portable_case(tmp_path, include_sources):
+    library = InvestigationLibrary(tmp_path / "cases")
+    case = library.create("Captured workstation")
+    store = memory_sources.MemorySources(library.folder(case["id"]))
+    source = store.add_source("capture.raw", "linux", [PAYLOAD])
+    labeled = store.set_source_label(source["id"], "Workstation α")
+    archive = tmp_path / "label.fireblade"
+    export_package(
+        library, case, [], -1, archive, include_case_files=True, include_sources=include_sources
+    )
+    files = {item["path"] for item in verify_package(archive)["files"]}
+    assert f"case-extra/memory/sources/{source['id']}.json" in files
+    assert all(".upload-staging" not in PurePosixPath(path).parts for path in files)
+
+    app = create_app(tmp_path / "restored")
+    target = app.state.library.library
+    restored = import_package(target, archive)["case"]["id"]
+    folder = target.folder(restored)
+    prefix = f"/api/cases/{restored}/memory"
+    endpoint = f"{prefix}/sources/{source['id']}"
+    updated = {**source, "label": "Restored workstation"}
+    with TestClient(app) as client:
+        assert client.get(prefix).raise_for_status().json()["sources"] == [labeled]
+        assert not (folder / ".upload-staging").exists()
+        assert (
+            client.patch(endpoint, json={"label": updated["label"]}).raise_for_status().json()
+            == updated
+        )
+        assert client.patch(endpoint, json={"label": None}).raise_for_status().json() == source
+        assert client.get(prefix).raise_for_status().json()["sources"] == [source]
+        assert (
+            client.patch(endpoint, json={"label": labeled["label"]}).raise_for_status().json()
+            == labeled
+        )
+        assert client.get(prefix).raise_for_status().json()["sources"] == [labeled]
+
+    reopened = memory_sources.MemorySources(folder)
+    assert reopened.get_source(source["id"]) == source
+    if include_sources:
+        path = reopened.source_path(source["id"])
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == DIGEST == source["sha256"]
+        assert reopened.analysis_source(labeled)[0] == path
+    else:
+        with pytest.raises(FileNotFoundError):
+            reopened.source_path(source["id"])
+
+
+def test_source_label_endpoint_is_case_scoped_and_preserves_the_acquisition_name(tmp_path):
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        cases = [
+            client.post("/api/cases", json={"name": name}).raise_for_status().json()["id"]
+            for name in ("First", "Second")
+        ]
+        prefix, other = [f"/api/cases/{case}/memory" for case in cases]
+
+        def acquire(url):
+            return (
+                client.post(
+                    url + "/sources",
+                    params={"name": "capture.raw", "os": "linux"},
+                    headers={"content-type": "application/octet-stream"},
+                    content=PAYLOAD,
+                )
+                .raise_for_status()
+                .json()
+            )
+
+        source = acquire(prefix)
+        item = f"/sources/{source['id']}"
+        assert client.patch(other + item, json={"label": "Outside"}).status_code == 404
+        assert acquire(other) == source
+        labeled = (
+            client.patch(prefix + item, json={"label": "  Workstation A  "})
+            .raise_for_status()
+            .json()
+        )
+        assert labeled == {**source, "label": "Workstation A"}
+        for label in ("", "   ", "x" * 161, "hidden\x08text", "\nOther line"):
+            assert client.patch(prefix + item, json={"label": label}).status_code == 400
+        assert (
+            client.patch(prefix + item, json={"label": None, "name": "other.raw"}).status_code
+            == 422
+        )
+        assert client.get(prefix).raise_for_status().json()["sources"] == [labeled]
+        assert client.get(other).raise_for_status().json()["sources"] == [source]
+        assert client.patch(prefix + item, json={"label": None}).raise_for_status().json() == source
+        assert client.delete(prefix + item).status_code == 204
+        assert client.patch(prefix + item, json={"label": "Retired"}).status_code == 404
+        assert client.get(prefix).raise_for_status().json()["sources"] == []
 
 
 @pytest.mark.parametrize("hint", [{"expected_size": 14}, {"expected_sha256": "0" * 64}])

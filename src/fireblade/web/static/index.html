@@ -256,6 +256,7 @@
           <label for="memory-run">Run</label><select class="select" id="memory-run"></select>
           <button type="button" class="btn" id="memory-add">Add image…</button>
           <button type="button" class="btn" id="memory-archive-open">Browse archive…</button>
+          <button type="button" class="btn" id="memory-edit-label">Edit image label…</button>
           <button type="button" class="btn" id="memory-remove-source">Remove image…</button>
           <button type="button" class="btn" id="memory-run-open">Run analysis…</button>
           <button type="button" class="btn" id="memory-track-indicator">Track indicator…</button>
@@ -1740,6 +1741,23 @@
         <p class="note" id="memory-archive-status" role="status"></p>
       </div>
       <div class="foot"><button type="submit" class="btn" id="memory-archive-submit" disabled>Import selected image</button><button type="button" class="btn" id="memory-archive-close">Close</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="memory-label-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-label-title" aria-modal="true" style="--dialog-width:520px">
+    <h3 id="memory-label-title">Edit memory image label</h3>
+    <form id="memory-label-form">
+      <div class="body">
+        <p class="note" id="memory-label-origin"></p>
+        <div class="row"><label for="memory-label-value">Image label</label>
+          <input id="memory-label-value" maxlength="160" placeholder="Leave blank to clear the label" data-initial-focus>
+        </div>
+        <p class="note" id="memory-label-status" role="status"></p>
+      </div>
+      <div class="foot"><button type="submit" class="btn" id="memory-label-save">Save</button>
+        <button type="button" class="btn" data-act="settings-close">Cancel</button></div>
     </form>
   </div>
 </div>

@@ -4,7 +4,7 @@ const memoryWorkspace = (() => {
   let poll, opening = 0, imageRequest, configuration, transition;
   let exploreRequest, symbolRequest, ruleLibrary;
   let timelineOpening;
-  let sourceRemoval;
+  let sourceRemoval, sourceLabel;
   let statisticsRequest;
   const chunkSize = 16 * 1024 ** 2;
   const uploadReceipts = new WeakMap();
@@ -71,11 +71,14 @@ const memoryWorkspace = (() => {
   }
 
   function render() {
-    sourceId = selectOptions($("memory-source"), snapshot?.sources || [], sourceId, item => item.name, "No image");
+    sourceId = selectOptions($("memory-source"), snapshot?.sources || [], sourceId,
+      item => item.label ? `${item.label} · ${item.name}` : item.name, "No image");
     runId = selectOptions($("memory-run"), runs(), runId, item => [item.operation, item.status, item.created]
       .filter(Boolean).join(" · "), "No runs");
     const source = currentSource();
-    $("memory-source-meta").textContent = source && !gridVisible() ? [source.os, `${source.size.toLocaleString()} bytes`,
+    $("memory-source").title = source?.name || "";
+    $("memory-source-meta").textContent = source && !gridVisible() ? [source.label && `Acquisition: ${source.name}`,
+      source.os, `${source.size.toLocaleString()} bytes`,
       source.sha256 && `SHA-256 ${source.sha256}`, source.archive && `Archive member ${source.archive.member}`,
       source.archive?.sha256 && `Archive SHA-256 ${source.archive.sha256}`].filter(Boolean).join(" · ") : "";
     const run = currentRun();
@@ -119,6 +122,7 @@ const memoryWorkspace = (() => {
     $("memory-symbols-open").disabled = !caseId;
     $("memory-yara-library-open").disabled = !caseId;
     $("memory-archive-open").disabled = !source || Boolean(source.archive);
+    $("memory-edit-label").disabled = !source || Boolean(sourceLabel?.busy);
     $("memory-remove-source").disabled = !source || Boolean(sourceRemoval?.busy);
     $("memory-track-indicator").disabled = !source || isArchive(source);
     $("memory-run-open").disabled = !sourceId || isArchive(source) || snapshot?.available !== true;
@@ -179,7 +183,8 @@ const memoryWorkspace = (() => {
     $("memory-symbol-modal").classList.remove("show");
     memoryJournal.close();
     $("memory-remove-source-modal").classList.remove("show");
-    sourceRemoval = undefined;
+    $("memory-label-modal").classList.remove("show");
+    sourceRemoval = sourceLabel = undefined;
     memoryIndicators.reset();
     $("memory-yara-library-modal").classList.remove("show");
     configuration = exploreRequest = symbolRequest = ruleLibrary = undefined;
@@ -400,6 +405,41 @@ const memoryWorkspace = (() => {
     } finally {
       removing.delete(key);
       if (caseId === owner) render();
+    }
+  }
+
+  function openSourceLabel() {
+    const source = currentSource();
+    if (!source || sourceLabel?.busy) return;
+    sourceLabel = { owner: caseId, id: source.id, busy: false };
+    $("memory-label-origin").textContent = `Acquisition: ${source.name}`;
+    $("memory-label-value").value = source.label || "";
+    $("memory-label-status").textContent = "";
+    $("memory-label-save").disabled = false;
+    $("memory-label-modal").classList.add("show");
+  }
+
+  async function saveSourceLabel(event) {
+    event.preventDefault();
+    const request = sourceLabel;
+    if (!request || request.busy || request.owner !== caseId || request.id !== sourceId) return;
+    const save = $("memory-label-save"), status = $("memory-label-status");
+    const label = $("memory-label-value").value.trim() || null;
+    save.disabled = request.busy = $("memory-edit-label").disabled = true;
+    status.textContent = "Saving image label…";
+    try {
+      await apiPatch(`${endpoint(request.owner)}/sources/${encodeURIComponent(request.id)}`, { label });
+      if (sourceLabel !== request) return;
+      $("memory-label-modal").classList.remove("show");
+      await refresh();
+    } catch (error) {
+      if (sourceLabel === request) status.textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (sourceLabel === request) {
+        save.disabled = false;
+        $("memory-edit-label").disabled = !currentSource();
+      }
     }
   }
 
@@ -1241,6 +1281,8 @@ const memoryWorkspace = (() => {
   });
   $("memory-refresh").addEventListener("click", refresh);
   $("memory-add").addEventListener("click", () => openAdd());
+  $("memory-edit-label").addEventListener("click", openSourceLabel);
+  $("memory-label-form").addEventListener("submit", saveSourceLabel);
   $("memory-remove-source").addEventListener("click", confirmSourceRemoval);
   $("memory-remove-source-confirm").addEventListener("click", removeSource);
   $("memory-track-indicator").addEventListener("click", () => {

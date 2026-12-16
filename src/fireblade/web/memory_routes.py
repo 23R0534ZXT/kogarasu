@@ -36,6 +36,12 @@ class Attachment(Input):
     destination: str = Field(default="", max_length=64)
 
 
+class SourceLabel(Input):
+    label: str | None = Field(
+        description="Display label of up to 160 characters, or null to clear it."
+    )
+
+
 class Upload(Input):
     name: str = Field(min_length=1, max_length=255)
     os: OsFamily
@@ -204,6 +210,14 @@ def memory_router(library, command=None):
                 )
 
         return _invoke(add)
+
+    @router.patch("/sources/{source_id}")
+    def label_source(identifier: str, source_id: str, payload: SourceLabel):
+        def update():
+            with library.case_activity(identifier):
+                return service.sources(identifier).set_source_label(source_id, payload.label)
+
+        return _invoke(update)
 
     @router.delete("/sources/{source_id}", status_code=204)
     def remove_source(identifier: str, source_id: str):

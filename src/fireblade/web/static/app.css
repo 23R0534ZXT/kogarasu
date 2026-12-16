@@ -158,9 +158,9 @@ body{
 #memory-journal-modal th:nth-child(2){width:17em}
 #memory-journal-modal th:nth-child(4){width:10em}
 #memory-journal-modal .note{margin:0}
-#memory-remove-source-modal .dialog,#memory-indicator-modal .dialog{width:min(var(--dialog-width),calc(100vw - 16px))}
-#memory-remove-source-modal .note,#memory-indicator-modal .note{margin:0;max-width:none;overflow-wrap:anywhere}
-#memory-remove-source-status:empty,#memory-indicator-status:empty{display:none}
+:is(#memory-remove-source-modal,#memory-indicator-modal,#memory-label-modal) .dialog{width:min(var(--dialog-width),calc(100vw - 16px))}
+:is(#memory-remove-source-modal,#memory-indicator-modal,#memory-label-modal) .note{margin:0;max-width:none;overflow-wrap:anywhere}
+#memory-remove-source-status:empty,#memory-indicator-status:empty,#memory-label-status:empty{display:none}
 #memory-indicator-export{color:var(--link)}
 #indicator-rows .indicator-source-button{max-width:100%;display:inline-block;overflow:hidden;text-overflow:ellipsis}
 #memory-indicator-modal .foot{flex-wrap:wrap}
