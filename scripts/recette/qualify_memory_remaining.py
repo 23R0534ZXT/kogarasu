@@ -50,6 +50,7 @@ from pathlib import Path
 from kogarasu_volweb_worker.symbols import convert_pdb
 
 result = convert_pdb(Path('/input.pdb'), json.loads(sys.argv[1]), Path('/output'))
+(Path('/output') / result['file']).chmod(0o644)
 Path('/output/manifest.json').write_text(json.dumps(result))
 """
     subprocess.run(

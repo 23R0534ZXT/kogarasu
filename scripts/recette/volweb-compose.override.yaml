@@ -1,0 +1,49 @@
+services:
+  volweb-postgresdb:
+    image: "${VOLWEB_LOCAL_POSTGRES_IMAGE:?resolved PostgreSQL image reference}"
+    pull_policy: never
+    restart: "no"
+    ports: !reset []
+
+  volweb-redis:
+    image: "${VOLWEB_LOCAL_REDIS_IMAGE:?resolved Redis image reference}"
+    pull_policy: never
+    restart: "no"
+    ports: !reset []
+
+  volweb-backend:
+    image: "${VOLWEB_LOCAL_BACKEND_IMAGE:?resolved VolWeb backend image reference}"
+    pull_policy: never
+    restart: "no"
+    ports: !reset []
+    volumes:
+      - &public_fixtures
+        type: bind
+        source: "${VOLWEB_PUBLIC_FIXTURE_DIR:?read-only recipe fixture directory}"
+        target: /fixtures
+        read_only: true
+        bind:
+          create_host_path: false
+
+  volweb-workers:
+    image: "${VOLWEB_LOCAL_BACKEND_IMAGE:?resolved VolWeb backend image reference}"
+    pull_policy: never
+    restart: "no"
+    volumes:
+      - *public_fixtures
+
+  volweb-workers-yarascan:
+    image: "${VOLWEB_LOCAL_BACKEND_IMAGE:?resolved VolWeb backend image reference}"
+    pull_policy: never
+    restart: "no"
+
+  volweb-frontend:
+    image: "${VOLWEB_LOCAL_FRONTEND_IMAGE:?resolved VolWeb frontend image reference}"
+    pull_policy: never
+    restart: "no"
+    ports: !override
+      - "127.0.0.1:13000:3000"
+
+networks:
+  default:
+    internal: true

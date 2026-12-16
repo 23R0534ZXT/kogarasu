@@ -1,0 +1,120 @@
+name: Qualify the distributed VolWeb stack against Host
+
+on:
+  push:
+    branches: [qualify/memory-windows-ssd]
+    paths:
+      - '.github/workflows/volweb-distribution-qualification.yml'
+      - 'scripts/recette/qualify_volweb_compose.py'
+      - 'scripts/recette/volweb-compose.override.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch and verify the upstream Compose file and public fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/volweb/fixtures" artifacts "$HOME/kogarasu-cases"
+          cd "$RUNNER_TEMP/volweb"
+          curl -fLSs --retry 3 'https://raw.githubusercontent.com/k1nd0ne/VolWeb/83cc22cc6952d0f9972d650f22836b3a0371fdfc/docker-compose.yaml' -o compose.yaml
+          curl -fLSs --retry 3 'https://github.com/volatilityfoundation/volatility3-test-data/releases/download/v0.0.1/linux-sample-1.bin.gz' -o linux-sample-1.bin.gz
+          curl -fLSs --retry 3 'https://github.com/volatilityfoundation/volatility3-test-data/releases/download/v0.0.1/linux.zip' -o linux.zip
+          sha256sum --check <<'SUMS'
+          a155fb8b530bcade6112093806392ae0f2cec4c92e1ec658575d85d7fa3ce386  compose.yaml
+          910f272e5eeecdbf229e648d7b136a6722a11a5000f3995647364339417dfddd  linux-sample-1.bin.gz
+          58bb7da2ed1e491ce922d04a59881d201e233b5605c9fd5a7f0c08ee528253c6  linux.zip
+          SUMS
+          gzip -dc linux-sample-1.bin.gz > fixtures/linux-sample-1.bin
+          symbol=Debian_3.2.57-3+deb7u2_3.2.0-4-amd64_x64.json.xz
+          unzip -p linux.zip "linux/$symbol" > "fixtures/$symbol"
+          chmod 0444 fixtures/*
+          python3 -m venv "$RUNNER_TEMP/compose-venv"
+          "$RUNNER_TEMP/compose-venv/bin/python" -m pip install 'websockets==15.0.1'
+
+      - name: Run both applications on the same Wheezy fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/volweb"
+          export VOLWEB_PUBLIC_FIXTURE_DIR="$work/fixtures"
+          export VOLWEB_LOCAL_BACKEND_IMAGE='forensicxlab/volweb-backend@sha256:556f3cd550cedbeea9c4a22c1e4236cb4c0847f6cc4a777501c50fd073249cc2'
+          export VOLWEB_LOCAL_FRONTEND_IMAGE='forensicxlab/volweb-frontend@sha256:c827718294a961755ef8a2d8d8c1bb803fe86c5d33713005c96e3ed87136f6e9'
+          export VOLWEB_LOCAL_POSTGRES_IMAGE='postgres@sha256:043c256b5dc621860539d8036d906eaaef1bdfa69a0344b4509b483205f14e63'
+          export VOLWEB_LOCAL_REDIS_IMAGE='redis@sha256:4c66dca3c1a2ef28c0f5967e7a12302740a331785af5d39450e02d024b234177'
+          export DATABASE=postgres DATABASE_HOST=volweb-postgresdb DATABASE_PORT=5432
+          export POSTGRES_DB=recipe POSTGRES_USER=recipe POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export DJANGO_SECRET="$(openssl rand -hex 32)" BROKER_HOST=volweb-redis BROKER_PORT=6379
+          export CSRF_TRUSTED_ORIGINS=http://127.0.0.1:13000 VOLWEB_RECIPE_PASS="$(openssl rand -hex 24)"
+
+          for reference in "$VOLWEB_LOCAL_BACKEND_IMAGE" "$VOLWEB_LOCAL_FRONTEND_IMAGE" "$VOLWEB_LOCAL_POSTGRES_IMAGE" "$VOLWEB_LOCAL_REDIS_IMAGE"; do
+            docker pull --platform linux/amd64 "$reference"
+          done
+          compose=(docker compose --project-name memoryrecipe -f "$work/compose.yaml" -f "$PWD/scripts/recette/volweb-compose.override.yaml")
+          cleanup() {
+            status=$?
+            "${compose[@]}" ps -a || true
+            if (( status != 0 )); then "${compose[@]}" logs --tail 40 || true; fi
+            "${compose[@]}" down -v || true
+            rm -f "$work/session"
+          }
+          trap cleanup EXIT
+
+          "${compose[@]}" config --services
+          "${compose[@]}" up -d --pull never --no-build volweb-postgresdb volweb-redis
+          timeout 90 bash -c 'until docker exec volweb-postgresdb pg_isready -U recipe -d recipe; do sleep 2; done'
+          docker exec volweb-postgresdb psql -U recipe -d recipe -Atc 'SHOW server_version_num;' | grep -Fx 140001
+          docker exec volweb-redis redis-cli ping | grep -Fx PONG
+          "${compose[@]}" up -d --pull never --no-build volweb-backend volweb-frontend
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:13000/ -o "$work/frontend.html"
+          code=
+          for attempt in {1..60}; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:13000/api/evidences/) || true
+            [[ "$code" == 401 ]] && break
+            sleep 2
+          done
+          [[ "$code" == 401 ]]
+          "${compose[@]}" exec -T volweb-backend python manage.py migrate --check
+
+          symbol=Debian_3.2.57-3+deb7u2_3.2.0-4-amd64_x64.json.xz
+          "${compose[@]}" exec -T -u root volweb-backend mkdir -p /home/app/web/media/symbols/linux
+          "${compose[@]}" cp "$work/fixtures/$symbol" "volweb-backend:/home/app/web/media/symbols/linux/$symbol"
+          "${compose[@]}" exec -T -e VOLWEB_RECIPE_PASS volweb-backend python manage.py shell --no-imports -c '
+          import os
+          from django.contrib.auth import get_user_model, BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
+          from django.contrib.sessions.backends.db import SessionStore
+          owner = get_user_model().objects.create_user(username="memory-recipe", password=os.environ["VOLWEB_RECIPE_PASS"])
+          session = SessionStore()
+          session[SESSION_KEY] = str(owner.pk)
+          session[BACKEND_SESSION_KEY] = "django.contrib.auth.backends.ModelBackend"
+          session[HASH_SESSION_KEY] = owner.get_session_auth_hash()
+          session.save()
+          print(session.session_key)
+          ' > "$work/session"
+
+          "${compose[@]}" up -d --pull never --no-build volweb-workers
+          timeout 100 bash -c 'until docker logs volweb-workers 2>&1 | grep -q "ready\."; do sleep 2; done'
+          "${compose[@]}" up -d --pull never --no-build volweb-workers-yarascan
+          timeout 100 bash -c 'until docker logs volweb-workers-yarascan 2>&1 | grep -q "ready\."; do sleep 2; done'
+          "${compose[@]}" ps -a
+          docker run --pull always -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins ghcr.io/23r0534zxt/kogarasu:0.17.0-r1
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:8080/health | jq -e '.status == "ok"'
+          "$RUNNER_TEMP/compose-venv/bin/python" -m scripts.recette.qualify_volweb_compose --capture "$work/fixtures/linux-sample-1.bin" \
+            --symbol "$work/fixtures/$symbol" --session "$work/session" --report artifacts/volweb-distribution.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: volweb-distribution
+          path: artifacts
+          retention-days: 7
