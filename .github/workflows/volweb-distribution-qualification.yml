@@ -57,9 +57,21 @@ jobs:
           export DJANGO_SECRET="$(openssl rand -hex 32)" BROKER_HOST=volweb-redis BROKER_PORT=6379
           export CSRF_TRUSTED_ORIGINS=http://127.0.0.1:13000 VOLWEB_RECIPE_PASS="$(openssl rand -hex 24)"
 
-          for reference in "$VOLWEB_LOCAL_BACKEND_IMAGE" "$VOLWEB_LOCAL_FRONTEND_IMAGE" "$VOLWEB_LOCAL_POSTGRES_IMAGE" "$VOLWEB_LOCAL_REDIS_IMAGE"; do
-            docker pull --platform linux/amd64 "$reference"
+          mkdir -p "$work/public-docker"
+          printf '{}\n' > "$work/public-docker/config.json"
+          for variable in VOLWEB_LOCAL_BACKEND_IMAGE VOLWEB_LOCAL_FRONTEND_IMAGE VOLWEB_LOCAL_POSTGRES_IMAGE VOLWEB_LOCAL_REDIS_IMAGE; do
+            reference=${!variable}
+            if ! docker --config "$work/public-docker" pull --platform linux/amd64 "$reference"; then
+              command -v skopeo >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends skopeo; }
+              alias="volweb-recipe/${variable,,}:pinned"
+              skopeo copy --override-os linux --override-arch amd64 "docker://docker.io/$reference" "docker-daemon:$alias"
+              printf -v "$variable" '%s' "$alias"
+            fi
           done
+          [[ $(docker image inspect --format '{{.Id}}' "$VOLWEB_LOCAL_BACKEND_IMAGE") == sha256:77557a25716dfe6d188987711b5c7d936ee9faad4d29fb5fc9e78ecd906cce7c ]]
+          [[ $(docker image inspect --format '{{.Id}}' "$VOLWEB_LOCAL_FRONTEND_IMAGE") == sha256:e354e8681837dd3a77702b3fc658d72da825dd9a1ac41e0d290c9c622be49966 ]]
+          [[ $(docker image inspect --format '{{.Id}}' "$VOLWEB_LOCAL_POSTGRES_IMAGE") == sha256:da2cb49d7a8d1416cfc2ec6fb47b60112b3a2f276bcf7439ef18e7c505b83fc6 ]]
+          [[ $(docker image inspect --format '{{.Id}}' "$VOLWEB_LOCAL_REDIS_IMAGE") == sha256:0c5aa71b4cd1ca5d6eab1d82dff694d1fd12d90fa732bab9215b4ea15dee440d ]]
           compose=(docker compose --project-name memoryrecipe -f "$work/compose.yaml" -f "$PWD/scripts/recette/volweb-compose.override.yaml")
           cleanup() {
             status=$?
