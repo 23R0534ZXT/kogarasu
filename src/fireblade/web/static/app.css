@@ -198,7 +198,7 @@ body{
 #memory-yara-options{margin:0;min-width:0;border:1px solid var(--border-soft)}
 #memory-yara-options .row+.row{margin-top:5px}
 #memory-yara-options textarea{width:100%;font-family:monospace}
-#memory-yara-library-modal .row[hidden]{display:none}
+#memory-yara-library-modal .row[hidden],#memory-symbol-modal .row[hidden]{display:none}
 #memory-yara-source{width:100%;font-family:monospace}
 .memory-plugin-parameters .row label{display:flex;align-items:center;gap:8px}
 .analysis-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 6px}

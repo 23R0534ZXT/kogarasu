@@ -356,6 +356,30 @@ def memory_router(library, command=None):
 
         return _invoke(add)
 
+    @router.post(
+        "/symbols/package", status_code=201, responses={200: {"description": "Select a ZIP member"}}
+    )
+    def add_symbol_package(
+        identifier: str,
+        request: Request,
+        response: Response,
+        os: OsFamily,
+        sha256: Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")],
+        member: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
+    ):
+        def add():
+            with library.case_activity(identifier):
+                storage = service.sources(identifier)
+                with storage.open_symbol_package(
+                    _binary_chunks(request), expected_size=_length(request), expected_sha256=sha256
+                ) as stream:
+                    return memory_archives.import_symbol_member(storage, stream, sha256, os, member)
+
+        result = _invoke(add)
+        if "members" in result:
+            response.status_code = 200
+        return result
+
     @router.delete("/symbols/{symbol_id}", status_code=204)
     def remove_symbol(identifier: str, symbol_id: str):
         _invoke(service.remove_symbol, identifier, symbol_id)

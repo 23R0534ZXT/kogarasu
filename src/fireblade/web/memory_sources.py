@@ -91,11 +91,12 @@ def _open_file(path: Path, *, writable: bool = False):
 
 
 @contextmanager
-def _staged_file(directory: int):
+def _staged_file(directory: int, *, readable: bool = False):
     name = f"{uuid.uuid4().hex}.partial"
-    descriptor = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    access = os.O_RDWR if readable else os.O_WRONLY
+    descriptor = os.open(name, access | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
     try:
-        with os.fdopen(descriptor, "wb") as stream:
+        with os.fdopen(descriptor, "w+b" if readable else "wb") as stream:
             yield name, stream
     finally:
         with suppress(FileNotFoundError):
@@ -183,6 +184,28 @@ def _validate_size(value: int | None, limit: int) -> None:
 def _validate_hash(value: str) -> None:
     if not isinstance(value, str) or not HEX.fullmatch(value):
         raise ValueError("A SHA-256 fingerprint is required.")
+
+
+def _transfer(directory, stream, chunks, limit, expected_size, expected_sha256):
+    if expected_size:
+        _ensure_space(directory, expected_size)
+    size = 0
+    digest = hashlib.sha256()
+    for block in chunks:
+        size += len(block)
+        if size > limit or (expected_size is not None and size > expected_size):
+            raise ValueError("The memory file exceeds its declared size or storage limit.")
+        if expected_size is None:
+            _ensure_space(directory, len(block))
+        digest.update(block)
+        stream.write(block)
+    sha256 = digest.hexdigest()
+    _validate_size(size, limit)
+    if expected_size is not None and size != expected_size:
+        raise ValueError("The memory transfer did not match its declared size.")
+    if expected_sha256 is not None and sha256 != expected_sha256:
+        raise ValueError("The memory file did not match its declared SHA-256.")
+    return size, sha256
 
 
 def _archive_provenance(value) -> dict:
@@ -383,7 +406,8 @@ class MemorySources:
         if (
             not isinstance(destination, str)
             or (destination and (kind == "symbols" or not LABEL.fullmatch(destination)))
-            or ((archive is not None or remote is not None) and kind != "sources")
+            or (remote is not None and kind != "sources")
+            or (archive is not None and kind == "symbols" and archive["format"] != "zip")
             or _record_id(kind, name, os_family, digest, destination, archive, remote) != identifier
         ):
             raise ValueError("Invalid memory source receipt identity.")
@@ -449,9 +473,7 @@ class MemorySources:
         before = _fingerprint(stream)
         if (
             before[2] == record["size"]
-            and (
-                not verify or _verified_digest(stream, check) == record["sha256"]
-            )
+            and (not verify or _verified_digest(stream, check) == record["sha256"])
             and _fingerprint(stream) == before
         ):
             return before
@@ -509,6 +531,8 @@ class MemorySources:
     ) -> dict:
         if archive is not None:
             archive = _archive_provenance(archive)
+            if kind == "symbols" and archive["format"] != "zip":
+                raise ValueError("A symbol package must be a ZIP archive.")
         if remote is not None:
             remote = _remote_provenance(remote)
         _validate_name(name, os_family)
@@ -519,28 +543,11 @@ class MemorySources:
         if expected_sha256 is not None:
             _validate_hash(expected_sha256)
         area = self._destination(destination)
-        size = 0
-        digest = hashlib.sha256()
         with (
             _directory(self._staging(area), create=True) as staging,
             _staged_file(staging) as (filename, stream),
         ):
-            if expected_size:
-                _ensure_space(staging, expected_size)
-            for block in chunks:
-                size += len(block)
-                if size > limit or (expected_size is not None and size > expected_size):
-                    raise ValueError("The memory file exceeds its declared size or storage limit.")
-                if expected_size is None:
-                    _ensure_space(staging, len(block))
-                digest.update(block)
-                stream.write(block)
-            sha256 = digest.hexdigest()
-            _validate_size(size, limit)
-            if expected_size is not None and size != expected_size:
-                raise ValueError("The memory transfer did not match its declared size.")
-            if expected_sha256 is not None and sha256 != expected_sha256:
-                raise ValueError("The memory file did not match its declared SHA-256.")
+            size, sha256 = _transfer(staging, stream, chunks, limit, expected_size, expected_sha256)
             stream.flush()
             os.fchmod(stream.fileno(), 0o400)
             os.fsync(stream.fileno())
@@ -628,6 +635,7 @@ class MemorySources:
         *,
         expected_size: int | None = None,
         expected_sha256: str | None = None,
+        archive: dict | None = None,
     ) -> dict:
         with self._locked_inventory("symbols", shared=True):
             return self._add(
@@ -637,7 +645,20 @@ class MemorySources:
                 chunks,
                 expected_size=expected_size,
                 expected_sha256=expected_sha256,
+                archive=archive,
             )
+
+    @contextmanager
+    def open_symbol_package(self, chunks, *, expected_size, expected_sha256):
+        _validate_hash(expected_sha256)
+        _validate_size(expected_size, MAX_SYMBOL_BYTES)
+        with (
+            _directory(self._staging(self.case_folder), create=True) as staging,
+            _staged_file(staging, readable=True) as (_, stream),
+        ):
+            _transfer(staging, stream, chunks, MAX_SYMBOL_BYTES, expected_size, expected_sha256)
+            stream.seek(0)
+            yield stream
 
     @contextmanager
     def _locked_inventory(self, kind: str, *, shared: bool = False):
@@ -836,7 +857,9 @@ class MemorySources:
                 try:
                     fcntl.flock(stream, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as exc:
-                    raise UploadInProgress("This memory upload is busy. Try again shortly.") from exc
+                    raise UploadInProgress(
+                        "This memory upload is busy. Try again shortly."
+                    ) from exc
                 yield directory, self._read_upload(upload_id)
 
     @staticmethod

@@ -798,6 +798,7 @@ const memoryWorkspace = (() => {
         const cell = row.insertCell();
         cell.textContent = cell.title = value || "";
       }
+      if (symbol.archive) row.cells[0].title = `${symbol.archive.member}\nPackage SHA-256 ${symbol.archive.sha256}`;
       const actions = row.insertCell();
       if (!symbol.id) continue;
       const button = document.createElement("button");
@@ -834,6 +835,22 @@ const memoryWorkspace = (() => {
     }
   }
 
+  function showSymbolPackageFields({ reset = false } = {}) {
+    const file = $("memory-symbol-file").files[0];
+    const isZip = /\.zip$/i.test(file?.name || "");
+    const sha = $("memory-symbol-sha"), member = $("memory-symbol-member");
+    const busy = Boolean(symbolRequest?.busy);
+    if (reset) {
+      member.replaceChildren();
+      $("memory-symbol-status").textContent = "";
+    }
+    $("memory-symbol-sha-row").hidden = !isZip;
+    $("memory-symbol-member-row").hidden = !isZip || !member.options.length;
+    sha.disabled = !isZip || busy;
+    member.disabled = $("memory-symbol-member-row").hidden || busy;
+    $("memory-symbol-file").disabled = $("memory-symbol-os").disabled = busy;
+  }
+
   function openSymbols() {
     if (!caseId) return;
     const run = currentRun();
@@ -847,13 +864,15 @@ const memoryWorkspace = (() => {
       ? `Windows kernel PDB · ${hint.database} · GUID ${hint.guid} · age ${hint.age}` : "";
     kernel.hidden = !kernel.textContent;
     $("memory-symbol-guidance").textContent = needsSymbols
-      ? "Choose a matching Volatility ISF in JSON or compressed JSON, then resume this run."
-      : "Choose a Volatility ISF in JSON or compressed JSON matching the image's kernel.";
+      ? "Choose a matching Volatility ISF or ZIP symbol package, then resume this run."
+      : "Choose a Volatility ISF or a ZIP symbol package matching the image's kernel.";
     symbolRequest = { caseId, busy: false };
     $("memory-symbol-os").value = currentSource()?.os || "windows";
     $("memory-symbol-file").value = "";
+    $("memory-symbol-sha").value = "";
     $("memory-symbol-submit").disabled = false;
     $("memory-symbol-status").textContent = "";
+    showSymbolPackageFields({ reset: true });
     renderSymbols();
     $("memory-symbol-modal").classList.add("show");
   }
@@ -865,16 +884,37 @@ const memoryWorkspace = (() => {
     const note = $("memory-symbol-status");
     const file = $("memory-symbol-file").files[0];
     if (!file) { note.textContent = "Choose a symbol file first."; return; }
+    const isZip = /\.zip$/i.test(file.name);
+    const member = $("memory-symbol-member");
+    const params = new URLSearchParams({ os: $("memory-symbol-os").value });
+    if (isZip) {
+      params.set("sha256", $("memory-symbol-sha").value.toLowerCase());
+      if (member.value) params.set("member", member.value);
+    } else params.set("name", file.name);
     request.busy = true;
     $("memory-symbol-submit").disabled = true;
-    note.textContent = "Adding symbols…";
+    showSymbolPackageFields();
+    note.textContent = isZip ? "Verifying the symbol package…" : "Adding symbols…";
+    let chooseMember = false;
     try {
-      const params = new URLSearchParams({ name: file.name, os: $("memory-symbol-os").value });
-      await api(`${endpoint(request.caseId)}/symbols?${params}`, {
+      const route = isZip ? "symbols/package" : "symbols";
+      const result = await api(`${endpoint(request.caseId)}/${route}?${params}`, {
         method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
       });
-      if (symbolRequest !== request) return;
+      if (symbolRequest !== request) {
+        if (caseId === request.caseId && result?.id) await refresh();
+        return;
+      }
+      if (isZip && result?.members?.length) {
+        member.replaceChildren(new Option("Choose a symbol file…", ""),
+          ...result.members.map(item => new Option(item.name, item.id)));
+        note.textContent = "Package verified. Choose a symbol file to add.";
+        chooseMember = true;
+        return;
+      }
       $("memory-symbol-file").value = "";
+      $("memory-symbol-sha").value = "";
+      showSymbolPackageFields({ reset: true });
       note.textContent = currentRun()?.status === "needs_symbols"
         ? "Symbols added. Resume this run to use them." : "Symbols added. Start a new run to use them.";
       await refresh();
@@ -882,7 +922,11 @@ const memoryWorkspace = (() => {
       if (symbolRequest === request) note.textContent = error.message;
     } finally {
       request.busy = false;
-      if (symbolRequest === request) $("memory-symbol-submit").disabled = false;
+      if (symbolRequest === request) {
+        $("memory-symbol-submit").disabled = false;
+        showSymbolPackageFields();
+        if (chooseMember && $("memory-symbol-modal").classList.contains("show")) member.focus();
+      }
     }
   }
 
@@ -1381,6 +1425,12 @@ const memoryWorkspace = (() => {
   });
   $("memory-symbols-open").addEventListener("click", openSymbols);
   $("memory-add-matching-symbols").addEventListener("click", openSymbols);
+  $("memory-symbol-file").addEventListener("change", () => {
+    $("memory-symbol-sha").value = "";
+    showSymbolPackageFields({ reset: true });
+  });
+  $("memory-symbol-sha").addEventListener("input", () => showSymbolPackageFields({ reset: true }));
+  $("memory-symbol-os").addEventListener("change", () => showSymbolPackageFields({ reset: true }));
   $("memory-symbol-form").addEventListener("submit", addSymbols);
   $("memory-yara-library-open").addEventListener("click", openLibrary);
   $("memory-yara-library-form").addEventListener("submit", saveLibrary);

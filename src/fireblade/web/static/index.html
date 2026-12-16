@@ -1827,10 +1827,14 @@
       <div class="body">
         <p class="note" id="memory-symbol-requirement"></p>
         <p class="note" id="memory-symbol-kernel" hidden></p>
-        <p class="note" id="memory-symbol-guidance">Choose a Volatility ISF in JSON or compressed JSON matching the image's kernel.</p>
+        <p class="note" id="memory-symbol-guidance">Choose a Volatility ISF or a ZIP symbol package matching the image's kernel.</p>
         <div class="row"><label for="memory-symbol-os">Operating system</label>
           <select id="memory-symbol-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
-        <div class="row"><label for="memory-symbol-file">Symbol file</label><input id="memory-symbol-file" type="file" accept=".json,.xz,.gz,.bz2"></div>
+        <div class="row"><label for="memory-symbol-file">Symbol file</label><input id="memory-symbol-file" type="file" accept=".json,.xz,.gz,.bz2,.zip"></div>
+        <div class="row" id="memory-symbol-sha-row" hidden><label for="memory-symbol-sha">Package SHA-256</label>
+          <input id="memory-symbol-sha" type="text" required pattern="[A-Fa-f0-9]{64}" spellcheck="false" disabled></div>
+        <div class="row" id="memory-symbol-member-row" hidden><label for="memory-symbol-member">Symbol member</label>
+          <select id="memory-symbol-member" required disabled></select></div>
         <p class="note" id="memory-symbol-status" role="status"></p>
         <div class="gridwrap"><div class="gridbody"><table aria-label="Case memory symbols">
           <thead><tr><th>File</th><th>Operating system</th><th>SHA-256</th><th>Actions</th></tr></thead><tbody id="memory-symbol-rows"></tbody>

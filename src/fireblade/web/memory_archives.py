@@ -15,7 +15,13 @@ from fireblade.core import archives
 from fireblade.core.catscale import CheckedTarInfo, check_tar_end, safe_member
 from fireblade.core.collection import check_cancel
 from fireblade.core.linux_streams import validate_zip
-from fireblade.web.memory_sources import BLOCK_BYTES, HEX, _fingerprint
+from fireblade.web.memory_sources import (
+    BLOCK_BYTES,
+    HEX,
+    MAX_SYMBOL_BYTES,
+    SYMBOL_SUFFIXES,
+    _fingerprint,
+)
 
 MAX_ARCHIVE_MEMBERS = 4096
 MAX_ARCHIVE_BYTES = archives.MAX_BYTES
@@ -156,6 +162,8 @@ def _zip_entries(container):
     for member in container.infolist():
         if member.flag_bits & (0x01 | 0x40 | 0x2000):
             raise ValueError("Encrypted ZIP members are unsupported for memory analysis.")
+        if member.flag_bits & 0x20:
+            raise ValueError("ZIP members using compressed patched data are unsupported.")
         if member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise ValueError("Memory analysis supports ZIP stored and deflated members.")
         kind = stat.S_IFMT(member.external_attr >> 16) if member.create_system == 3 else 0
@@ -177,7 +185,11 @@ def _tar_entries(container):
     check_tar_end(container)
 
 
-def _candidates(source, format, entries):
+def _is_memory_image(path):
+    return path.suffix.casefold() in MEMORY_SUFFIXES
+
+
+def _candidates(source, format, entries, accepts=_is_memory_image):
     seen = {}
     expanded = 0
     for index, (name, size, directory, member) in enumerate(entries):
@@ -195,7 +207,7 @@ def _candidates(source, format, entries):
         if key in seen and not (directory and seen[key]):
             raise ValueError("Memory archive contains a duplicate member path.")
         seen[key] = directory
-        if not directory and size and path.suffix.casefold() in MEMORY_SUFFIXES:
+        if not directory and size and accepts(path):
             yield (
                 {
                     "id": _member_id(source, format, index, label, size),
@@ -208,13 +220,22 @@ def _candidates(source, format, entries):
 
 
 @contextmanager
+def _open_zip(stream):
+    validate_zip(stream, MAX_ARCHIVE_MEMBERS, MAX_METADATA_BYTES)
+    try:
+        with zipfile.ZipFile(stream) as container:
+            yield container
+    except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+        raise ValueError(f"Invalid or incomplete ZIP archive: {exc}") from exc
+
+
+@contextmanager
 def _contents(stream, size):
     prefix = stream.read(tarfile.BLOCKSIZE)
     stream.seek(0)
     try:
         if prefix.startswith(ZIP_SIGNATURES):
-            validate_zip(stream, MAX_ARCHIVE_MEMBERS, MAX_METADATA_BYTES)
-            with zipfile.ZipFile(stream) as container:
+            with _open_zip(stream) as container:
                 yield "zip", _zip_entries(container), container.open
             return
         compressed = prefix.startswith(GZIP_SIGNATURE)
@@ -287,6 +308,48 @@ def list_members(storage, source_id):
                 members = [info for info, _ in _candidates(source, format, entries)]
         _check_unchanged(stream, verified)
     return {"source_id": source_id, "format": format, "members": members}
+
+
+def import_symbol_member(storage, stream, digest, os_family, member_id):
+    """Inspect a verified local ZIP and import a single symbol file."""
+    if not stream.read(4).startswith(ZIP_SIGNATURES):
+        raise ValueError("A symbol package must be a ZIP archive.")
+    stream.seek(0)
+    source = {"id": digest, "sha256": digest}
+
+    def accepts(path):
+        families = {part.casefold() for part in path.parts[:-1]} & {"linux", "windows", "mac"}
+        return path.name.casefold().endswith(SYMBOL_SUFFIXES) and families <= {os_family}
+
+    with _open_zip(stream) as container:
+        candidates = [
+            (info, member)
+            for info, member in _candidates(source, "zip", _zip_entries(container), accepts)
+            if info["size"] <= MAX_SYMBOL_BYTES
+        ]
+        if member_id is None and len(candidates) > 1:
+            return {"members": [info for info, _ in candidates]}
+        if member_id is None and not candidates:
+            raise ValueError(
+                "The ZIP contains no supported symbol files for this operating system."
+            )
+        for info, member in candidates:
+            if member_id is None or info["id"] == member_id:
+                with container.open(member) as incoming:
+                    return storage.add_symbols(
+                        PurePosixPath(info["name"]).name,
+                        os_family,
+                        _blocks(incoming),
+                        expected_size=info["size"],
+                        archive={
+                            "id": digest,
+                            "sha256": digest,
+                            "member": info["name"],
+                            "index": info["index"],
+                            "format": "zip",
+                        },
+                    )
+    raise FileNotFoundError("The selected symbol package member is unavailable.")
 
 
 def _store_member(storage, source, os_family, destination, format, info, chunks):
