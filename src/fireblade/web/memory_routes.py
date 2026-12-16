@@ -483,25 +483,37 @@ def memory_router(library, command=None):
         return _invoke(result_file)
 
     @router.get("/runs/{run_id}/explore")
-    def explore(identifier: str, run_id: str):
+    def explore(identifier: str, run_id: str, scope: Literal["run", "source"] = "run"):
         def graph():
-            run = service.get(identifier, run_id)
+            run = service.get(identifier, run_id, resolve=scope == "run")
+            if scope == "source":
+                receipts, incomplete = service.explore_source_results(identifier, run)
+            else:
+                receipts, incomplete = ((run_id, entry) for entry in run["results"]), False
             results = (
                 memory_artifacts.ExploreResult(
                     entry["plugin_id"],
-                    lambda entry=entry: service.output_path(identifier, run_id, entry),
+                    lambda owner=owner, entry=entry: service.output_path(identifier, owner, entry),
+                    run_id=owner,
                     attempt=entry.get("attempt"),
                     recorded_path=entry.get("recorded_path"),
                     analysis_index=entry.get("analysis_index"),
                 )
-                for entry in run["results"]
+                for owner, entry in receipts
                 if entry["status"] in {"complete", "empty"}
                 and entry.get("storage")
                 and memory_artifacts.explore_category(entry["plugin_id"])
             )
-            return memory_artifacts.explore_graph(
+            response = memory_artifacts.explore_graph(
                 results, run["source_id"], case_id=identifier, run_id=run_id
             )
+            if scope == "source":
+                response.update(
+                    scope=scope,
+                    result_policy="latest_published_prefer_default_parameters",
+                    truncated=response["truncated"] or incomplete,
+                )
+            return response
 
         return _invoke(graph)
 

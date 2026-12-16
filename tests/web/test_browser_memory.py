@@ -274,7 +274,7 @@ def test_memory_explore_uses_recorded_parent_links(server):
             ),
         )
         page.route(
-            f"{endpoint}/runs/run/explore",
+            f"{endpoint}/runs/run/explore?scope=source",
             lambda route: route.fulfill(
                 json={
                     "nodes": [

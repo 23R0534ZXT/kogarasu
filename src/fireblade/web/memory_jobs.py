@@ -302,13 +302,16 @@ class MemoryRuns:
                 self.library, case_id, run_id, None, record["results"], grid_index=grid_index
             )
 
-    def _run_ids(self, case_id):
+    def _run_directories(self, case_id):
         folder = self.library.library.folder(case_id)
         root = _verify_directory(folder / "memory" / "runs")
         if root.is_dir():
             for directory in root.iterdir():
                 if RUN_ID.fullmatch(directory.name) and not directory.is_symlink():
-                    yield directory.name
+                    yield directory
+
+    def _run_ids(self, case_id):
+        return (directory.name for directory in self._run_directories(case_id))
 
     def listing(self, case_id, *, resolve=True):
         storage = self.sources(case_id)
@@ -343,6 +346,103 @@ class MemoryRuns:
                         yield record
 
         return memory_statistics.summarize(source_id, receipts())
+
+    def explore_source_results(self, case_id, anchor):
+        """Resolve one published analysis per plugin on the anchor's captured bytes."""
+        source_id = anchor["source_id"]
+        source = anchor.get("source")
+        digest = (
+            source.get("sha256")
+            if isinstance(source, dict) and source.get("id") == source_id
+            else None
+        )
+
+        incomplete = False
+
+        def same_capture_receipts():
+            nonlocal incomplete
+            yield anchor
+            # A legacy run without a verified snapshot can still show its own results.
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                return
+            for directory in self._run_directories(case_id):
+                if directory.name == anchor["id"]:
+                    continue
+                try:
+                    run = _load_record(_verify_directory(directory) / "run.json")
+                except FileNotFoundError:
+                    continue  # The new run may still be writing its first receipt.
+                except (OSError, ServiceError, ValueError):
+                    incomplete = True
+                    continue
+                source = run.get("source")
+                if run.get("id") != directory.name:
+                    incomplete = True
+                elif (
+                    isinstance(source, dict)
+                    and run.get("source_id") == source_id == source.get("id")
+                    and source.get("sha256") == digest
+                ):
+                    yield run
+
+        latest = {}
+        for run in same_capture_receipts():
+            if run.get("removed_at") or run.get("operation") == "extract":
+                continue
+            results = run.get("results")
+            created = run.get("created")
+            if not isinstance(results, list) or not isinstance(created, str):
+                incomplete = True
+                continue
+            request = run.get("request")
+            plugins = request.get("plugins") if isinstance(request, dict) else None
+            if not isinstance(plugins, list):
+                plugins = run.get("plugins", [])
+            general = {
+                plugin["id"]
+                for plugin in (plugins if isinstance(plugins, list) else [])
+                if isinstance(plugin, dict)
+                and isinstance(plugin.get("id"), str)
+                and not plugin.get("parameters")
+            }
+            for position, entry in enumerate(results):
+                if not isinstance(entry, dict) or not isinstance(entry.get("plugin_id"), str):
+                    incomplete = True
+                    continue
+                plugin, status = entry["plugin_id"], entry.get("status")
+                if (
+                    status not in ("complete", "empty")
+                    or entry.get("removed_at")
+                    or entry.get("operation") == "extract"
+                    or (status == "complete" and not entry.get("storage"))
+                    or not memory_artifacts.explore_category(plugin)
+                ):
+                    continue
+                attempt = entry.get("attempt")
+                if type(attempt) is not int or attempt < 1:
+                    incomplete = True
+                    continue
+                try:
+                    recorded_at = memory_statistics._recorded_at(run, entry, position)
+                except (AttributeError, KeyError, TypeError):
+                    incomplete = True
+                    continue
+                key = (plugin in general, recorded_at, created, attempt, position, run["id"])
+                if plugin not in latest or key > latest[plugin][0]:
+                    latest[plugin] = key, run["id"], entry
+
+        records = {}
+        order = {}
+        for key, run_id, entry in latest.values():
+            records.setdefault(run_id, {"results": []})["results"].append(entry)
+            order[entry["plugin_id"]] = key
+        self._resolve_grid_links(case_id, records)
+        results = [
+            (run_id, entry) for run_id, record in records.items() for entry in record["results"]
+        ]
+        return sorted(
+            results, key=lambda result: order[result[1]["plugin_id"]], reverse=True
+        ), incomplete
 
     def _check_request(self, case_id, request):
         storage = self.sources(case_id)

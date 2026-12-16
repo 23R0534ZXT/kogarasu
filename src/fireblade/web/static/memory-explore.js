@@ -1,4 +1,4 @@
-/* Explore the recorded process graph and the evidence linked to one memory run. */
+/* Explore recorded process relationships and their evidence rows. */
 const memoryExplore = (() => {
   const view = $("memory-explore-view");
   const status = $("memory-explore-status");
@@ -9,6 +9,11 @@ const memoryExplore = (() => {
   const layer = $("memory-explore-nodes");
   const detail = $("memory-explore-detail");
   const filter = $("memory-explore-filter");
+  const scope = document.createElement("select");
+  scope.className = "select";
+  scope.setAttribute("aria-label", "Explore scope");
+  scope.append(new Option("This image", "source"), new Option("Selected run", "run"));
+  filter.before(scope);
   const kind = $("memory-explore-kind");
   const depth = $("memory-explore-depth");
   const related = $("memory-explore-neighborhood");
@@ -190,11 +195,13 @@ const memoryExplore = (() => {
     $("memory-explore-artifact-key").hidden = !edges.some(edge => edge.type !== "parent");
     paintZoom();
     paintSelection();
-    status.textContent = model.records.size ? [
-      `${nodes.length} of ${model.records.size} records shown`, `${edges.length} relationships`,
+    status.textContent = [
+      model.records.size ? `${nodes.length} of ${model.records.size} records shown · ${edges.length} relationships`
+        : "No process or artifact records to explore.",
+      model.latestPerPlugin ? "Latest per plugin · Default parameters preferred" : "",
       count > maxVisible ? "Refine the filter to see more records" : "",
-      model.truncated ? "The run returned a limited graph" : "",
-    ].filter(Boolean).join(" · ") : "This run has no process or artifact records to explore.";
+      model.truncated ? "Some results could not be included" : "",
+    ].filter(Boolean).join(" · ");
   }
 
   function addLinks(title, links) {
@@ -300,6 +307,7 @@ const memoryExplore = (() => {
     rows.replaceChildren();
     detail.replaceChildren();
     $("memory-explore-zoom").value = "100%";
+    kind.hidden = true;
     related.disabled = true;
     $("memory-explore-lineage-key").hidden = $("memory-explore-artifact-key").hidden = true;
     status.textContent = message;
@@ -307,11 +315,17 @@ const memoryExplore = (() => {
   }
 
   function show(payload, reference, openSource) {
-    model = { ...indexRecords(payload), truncated: payload.truncated, reference, openSource };
+    model = { ...indexRecords(payload), truncated: payload.truncated, reference, openSource,
+      latestPerPlugin: payload.result_policy === "latest_published_prefer_default_parameters" };
     const types = [...new Set([...model.records.values()].map(item => item.kind))];
     kind.replaceChildren(new Option("All record types", ""), ...types.map(type => new Option(typeNames[type] || type, type)));
     kind.hidden = types.length < 2;
     reset();
+  }
+
+  function setScope(value, change) {
+    scope.value = value;
+    scope.onchange = () => change(scope.value);
   }
 
   function navigate(event) {
@@ -371,5 +385,5 @@ const memoryExplore = (() => {
     if (drag?.id === event.pointerId) canvas.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY);
   });
   canvas.addEventListener("lostpointercapture", () => { drag = undefined; canvas.classList.remove("is-panning"); });
-  return { clear, show };
+  return { clear, show, setScope };
 })();

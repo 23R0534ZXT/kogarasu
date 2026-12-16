@@ -1,5 +1,7 @@
 """The memory process graph follows its recorded edges and opens native evidence rows."""
 
+import hashlib
+
 import httpx
 from _browser import browser_page
 from conftest import make_case
@@ -83,7 +85,9 @@ def test_explore_follows_recorded_neighbors_and_opens_the_exact_native_row(serve
     endpoint, memory, graph = memory_case(server, name)
     with browser_page(server[0], name, width=1280) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
+        page.route(
+            f"{endpoint}/runs/run/explore?scope=source", lambda route: route.fulfill(json=graph)
+        )
         page.evaluate("window.nativeMemoryEvidenceGrid = document.querySelector('#analysis-view')")
         canvas = open_explore(page)
         child = canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True)
@@ -135,7 +139,9 @@ def test_explore_opens_pstree_claim_as_evidence_without_linking_a_conflicting_pa
     )
     with browser_page(server[0], name, width=1280) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
+        page.route(
+            f"{endpoint}/runs/run/explore?scope=source", lambda route: route.fulfill(json=graph)
+        )
         canvas = open_explore(page)
         canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True).click(
             timeout=1500
@@ -161,8 +167,12 @@ def test_explore_filters_and_resets_the_canvas_without_crossing_run_scope(server
 
     with browser_page(server[0], name, width=1280) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
-        page.route(f"{endpoint}/runs/second/explore", lambda route: entered.append(route))
+        page.route(
+            f"{endpoint}/runs/run/explore?scope=source", lambda route: route.fulfill(json=graph)
+        )
+        page.route(
+            f"{endpoint}/runs/second/explore?scope=source", lambda route: entered.append(route)
+        )
         canvas = open_explore(page)
         anchor = canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True)
         expect(anchor).to_be_visible(timeout=1500)
@@ -181,7 +191,7 @@ def test_explore_filters_and_resets_the_canvas_without_crossing_run_scope(server
         assert anchor.bounding_box()["width"] == before
 
         page.get_by_role("combobox", name="Run", exact=True).select_option("second")
-        with page.expect_request(f"{endpoint}/runs/second/explore"):
+        with page.expect_request(f"{endpoint}/runs/second/explore?scope=source"):
             page.get_by_role("button", name="Explore", exact=True).click()
         page.get_by_role("combobox", name="Run", exact=True).select_option("run")
         entered[0].fulfill(
@@ -235,7 +245,9 @@ def test_explore_pans_and_navigates_to_linked_artifacts_without_inventing_a_pid_
     ]
     with browser_page(server[0], name, width=1280) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
-        page.route(f"{endpoint}/runs/run/explore", lambda route: route.fulfill(json=graph))
+        page.route(
+            f"{endpoint}/runs/run/explore?scope=source", lambda route: route.fulfill(json=graph)
+        )
         canvas = open_explore(page)
         child = canvas.get_by_role("button", name="inventory.exe · PID 3448", exact=True)
         entity = canvas.get_by_role("button", name="192.0.2.44:443", exact=True)
@@ -269,6 +281,114 @@ def test_explore_pans_and_navigates_to_linked_artifacts_without_inventing_a_pid_
         page.mouse.move(x - 100, y, steps=4)
         page.mouse.up()
         assert canvas.evaluate("element => element.scrollLeft") >= 90
+
+
+def test_explore_pivots_to_another_run_on_the_same_image_and_can_show_only_the_selected_run(server):
+    from fireblade.web.memory_results import publish_memory_results
+    from fireblade.web.service import Library
+
+    name = "Memory graph across runs"
+    endpoint, memory, graph = memory_case(server, name)
+    case_id = endpoint.split("/")[-2]
+    source = memory["sources"][0]
+    owner = "network"
+    plugin = "volatility3.plugins.windows.netscan.NetScan"
+    library = Library(server[1])
+    try:
+        stage = library.library.folder(case_id) / "memory" / "runs" / owner / "output"
+        stage.mkdir(parents=True)
+        data = b"PID,Peer\n3448,writer\n3448,198.51.100.7\n"
+        (stage / "network.csv").write_bytes(data)
+        report = publish_memory_results(
+            library,
+            case_id,
+            owner,
+            2,
+            source,
+            stage,
+            {
+                "version": 1,
+                "results": [
+                    {
+                        "plugin_id": plugin,
+                        "title": "NetScan",
+                        "status": "complete",
+                        "file": "network.csv",
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "row_count": 2,
+                    }
+                ],
+            },
+        )
+    finally:
+        library.close()
+    [net_result] = report["results"]
+    memory["runs"].append({**memory["runs"][0], "id": owner, "results": [net_result]})
+    memory["runs"].append({**memory["runs"][0], "id": "foreign", "source_id": "different"})
+    artifact = {
+        "id": "peer",
+        "kind": "socket",
+        "name": "198.51.100.7",
+        "rows": [
+            {
+                "case_id": case_id,
+                "source_id": source["id"],
+                "run_id": owner,
+                "plugin": plugin,
+                "attempt": 2,
+                "row_id": 2,
+                "recorded_path": net_result["recorded_path"],
+            },
+        ],
+    }
+    foreign = {
+        **artifact,
+        "id": "foreign",
+        "name": "Wrong evidence",
+        "rows": [{**artifact["rows"][0], "run_id": "foreign"}],
+    }
+    combined = {
+        **graph,
+        "scope": "source",
+        "result_policy": "latest_published_prefer_default_parameters",
+        "truncated": True,
+        "entities": [artifact, foreign],
+        "relationships": [
+            {"source": "child", "target": "peer", "type": "owns", "basis": "pid-and-name"},
+        ],
+    }
+    requested = []
+
+    def explore_scope(route):
+        requested.append(route.request.url)
+        route.fulfill(json=graph if route.request.url.endswith("?scope=run") else combined)
+
+    with browser_page(server[0], name, width=470) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/explore*", explore_scope)
+        canvas = open_explore(page)
+        peer = canvas.get_by_role("button", name="198.51.100.7", exact=True)
+        peer.click()
+        details = page.get_by_role("complementary", name="Selected artifact")
+        pivot = details.get_by_role("button", name="Open source row 2", exact=True)
+        expect(pivot).to_be_visible(timeout=1500)
+        assert requested[-1].endswith("?scope=source")
+        expect(page.get_by_text("Default parameters preferred", exact=False)).to_be_visible()
+        expect(page.get_by_text("Some results could not be included", exact=False)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+        scope = page.get_by_role("combobox", name="Explore scope", exact=True)
+        scope.select_option("run")
+        expect(peer).to_have_count(0)
+        assert requested[-1].endswith("?scope=run")
+        scope.select_option("source")
+        canvas.get_by_role("button", name="Wrong evidence", exact=True).click()
+        expect(pivot).to_have_count(0)
+        peer.click()
+        pivot.click()
+        row = page.locator('#body tr[data-row="2"]')
+        expect(row).to_be_focused()
+        expect(row).to_contain_text("198.51.100.7")
 
 
 def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):

@@ -916,6 +916,7 @@ class ExploreResult:
 
     plugin_id: str
     path: Path | str | Callable[[], Path]
+    run_id: str | None = field(default=None, kw_only=True)
     attempt: int | None = field(default=None, kw_only=True)
     recorded_path: str | None = field(default=None, kw_only=True)
     analysis_index: int | None = field(default=None, kw_only=True)
@@ -931,7 +932,7 @@ def _explore_reference(result, case_id, source_id, run_id, row, path):
     return {
         "case_id": case_id,
         "source_id": source_id,
-        "run_id": run_id,
+        "run_id": result.run_id or run_id,
         "plugin": result.plugin_id,
         "attempt": result.attempt,
         "recorded_path": result.recorded_path,
@@ -1047,7 +1048,7 @@ def _explore_processes(published, graph, source_id, case_id, run_id, budget, inc
             partial = process_graph(
                 path,
                 source_id,
-                run_id=run_id,
+                run_id=result.run_id or run_id,
                 plugin=result.plugin_id,
                 _row_limit=MAX_EXPLORE_PROCESS_ROWS,
                 _truncated=incomplete,
@@ -1200,7 +1201,7 @@ def _explore_entities(
                             [
                                 case_id,
                                 source_id,
-                                run_id,
+                                result.run_id or run_id,
                                 result.plugin_id,
                                 result.attempt,
                                 result.recorded_path,

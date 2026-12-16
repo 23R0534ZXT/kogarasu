@@ -515,18 +515,23 @@ const memoryWorkspace = (() => {
     return null;
   }
 
-  async function explore() {
+  function explore() {
+    if (exploreRequest) { exploreRequest = undefined; render(); return; }
+    loadExplore("source");
+  }
+
+  async function loadExplore(mode) {
     const run = currentRun();
     if (!run) return;
-    if (exploreRequest) { exploreRequest = undefined; render(); return; }
-    const request = exploreRequest = { caseId, runId: run.id, sourceId };
+    const request = exploreRequest = { caseId, runId: run.id, sourceId, sourceSha: currentSource()?.sha256, mode };
     const current = () => exploreRequest === request && state.openCase?.id === request.caseId
       && runId === request.runId && sourceId === request.sourceId;
     openedResult = undefined;
     render();
+    memoryExplore.setScope(mode, next => { if (current()) loadExplore(next); });
     memoryExplore.clear("Reading process relationships…");
     try {
-      const graph = await api(`${endpoint(request.caseId)}/runs/${encodeURIComponent(run.id)}/explore`);
+      const graph = await api(`${endpoint(request.caseId)}/runs/${encodeURIComponent(run.id)}/explore?scope=${mode}`);
       if (!current()) return;
       memoryExplore.show(graph, reference => exploreReference(request, reference),
         target => openExploreSource(request, target, current));
@@ -536,26 +541,44 @@ const memoryWorkspace = (() => {
   }
 
   function exploreReference(scope, reference) {
-    if (reference.run_id !== scope.runId || (reference.case_id && reference.case_id !== scope.caseId)
+    if ((reference.case_id && reference.case_id !== scope.caseId)
       || (reference.source_id && reference.source_id !== scope.sourceId)) return null;
+    const acrossRuns = reference.run_id !== scope.runId;
+    if (acrossRuns && (scope.mode !== "source" || reference.case_id !== scope.caseId
+      || reference.source_id !== scope.sourceId || !reference.run_id || !reference.recorded_path
+      || !Number.isSafeInteger(reference.attempt) || reference.attempt < 1 || !scope.sourceSha)) return null;
+    const owner = (snapshot?.runs || []).find(run => run.id === reference.run_id);
+    if (owner && (owner.source_id !== scope.sourceId || owner.removed_at
+      || (owner.source?.sha256 && owner.source.sha256 !== scope.sourceSha))) return null;
     const rowId = reference.row_id ?? (Number.isSafeInteger(reference.row) ? reference.row + 1 : null);
     if (!Number.isSafeInteger(rowId) || rowId < 1) return null;
-    const candidates = currentRun()?.results?.filter(item => item.plugin_id === reference.plugin && item.recorded_path
+    const candidates = owner?.results?.filter(item => item.plugin_id === reference.plugin && item.recorded_path
+      && !item.removed_at
       && (reference.attempt == null || item.attempt === reference.attempt)
       && (!reference.recorded_path || item.recorded_path === reference.recorded_path)
       && (!Number.isSafeInteger(item.row_count) || rowId <= item.row_count));
-    if (candidates?.length === 1) return { recordedPath: candidates[0].recorded_path, rowId, plugin: reference.plugin };
-    // A verified graph may expose a source published since the last listing refresh.
-    if (reference.recorded_path && reference.case_id === scope.caseId && reference.source_id === scope.sourceId)
-      return { recordedPath: reference.recorded_path, rowId, plugin: reference.plugin };
-    return null;
+    // A verified graph may reference a result published since the last listing refresh.
+    const sameEvidence = reference.case_id === scope.caseId && reference.source_id === scope.sourceId;
+    const recordedPath = candidates?.length === 1 ? candidates[0].recorded_path
+      : sameEvidence && reference.recorded_path;
+    return recordedPath ? { recordedPath, rowId, plugin: reference.plugin, acrossRuns,
+      runId: reference.run_id, attempt: reference.attempt } : null;
   }
 
   async function openExploreSource(scope, target, current) {
     if (!active() || !current()) return;
-    const find = () => state.openCase?.analyses.find(item => item.recorded_path === target.recordedPath && !item.unavailable_destination);
+    const find = () => state.openCase?.analyses.find(item => {
+      if (item.recorded_path !== target.recordedPath || item.unavailable_destination) return false;
+      if (!target.acrossRuns) return true;
+      const lineage = item.source_info?.memory;
+      return lineage?.source?.id === scope.sourceId && lineage.source.sha256 === scope.sourceSha
+        && lineage.run_id === target.runId && lineage.attempt === target.attempt && lineage.plugin_id === target.plugin;
+    });
     try {
-      if (!find()) await openCase(scope.caseId, target.recordedPath, false, undefined, true);
+      if (!find()) {
+        const refreshPath = target.acrossRuns ? currentAnalysis()?.recorded_path : target.recordedPath;
+        await openCase(scope.caseId, refreshPath, false, undefined, true);
+      }
       if (!current() || !active()) return;
       const analysis = find();
       if (!analysis) throw new Error("This process source no longer has a published grid in the case.");
