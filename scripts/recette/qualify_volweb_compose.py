@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 from websockets.sync.client import connect
 
 from scripts.recette.host_memory import (
+    ACTIVE,
     FIXTURES,
     ORACLES,
     Host,
@@ -185,12 +186,50 @@ def host_result(capture, symbol):
     require(
         grid["total"] == rows and len(grid["rows"]) == 50, "Host grid differs from Lsmod export"
     )
+    analysis_s = time.monotonic() - start
+    extracted = host_inode(host, memory, source["id"])
     return {
         "rows": rows,
         "canonical_sha256": digest,
-        "seconds": time.monotonic() - start,
+        "seconds": analysis_s,
         "verified_import_s": upload_s,
+        "inode_extraction": extracted,
     }
+
+
+def host_inode(host, memory, source):
+    plugin = "volatility3.plugins.linux.pagecache.InodePages"
+    run = host.json(
+        "POST",
+        f"{memory}/runs",
+        expected=202,
+        body={
+            "source_id": source,
+            "operation": "extract",
+            "options": {"timeout": 120},
+            "plugins": [{"id": plugin, "parameters": {"inode": 0x88001ABDC170}}],
+        },
+    )
+    path = f"{memory}/runs/{run['id']}"
+    deadline = time.monotonic() + 150
+    while run["status"] in ACTIVE and time.monotonic() < deadline:
+        time.sleep(1)
+        run = host.json("GET", path)
+    require(
+        run["status"] == "complete" and len(run["files"]) == 1,
+        f"InodePages did not publish its witness: {run['status']}",
+    )
+    [receipt] = run["files"]
+    payload = host.request("GET", f"{path}/files/{receipt['id']}")
+    digest = hashlib.sha256(payload).hexdigest()
+    require(
+        len(payload) == 4
+        and digest
+        == receipt["sha256"]
+        == "4bd6ee7a952f4a9e4a244c82e658937ee84246b07ec8562fac95a1f9e387aabb",
+        "Extracted file differs from the physical-byte oracle",
+    )
+    return {"bytes": len(payload), "sha256": digest}
 
 
 def main():
@@ -201,12 +240,11 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     require(sha256(args.capture) == FIXTURES["linux"][1], "Wrong Wheezy capture")
-    report = {}
+    report = {"host": host_result(args.capture, args.symbol)}
+    print(json.dumps(report), flush=True)
     report["volweb"] = volweb_result(
         args.capture, args.session.read_text().strip(), os.environ["VOLWEB_RECIPE_PASS"]
     )
-    print(json.dumps(report), flush=True)
-    report["host"] = host_result(args.capture, args.symbol)
     args.report.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report), flush=True)
     for result in report.values():

@@ -96,12 +96,12 @@ jobs:
             sleep 2
           done
           [[ "$code" == 401 ]]
-          "${compose[@]}" exec -T volweb-backend python manage.py migrate --check
+          "${compose[@]}" exec -T -u app -e HOME=/home/app volweb-backend python manage.py migrate --check
 
           symbol=Debian_3.2.57-3+deb7u2_3.2.0-4-amd64_x64.json.xz
           "${compose[@]}" exec -T -u root volweb-backend mkdir -p /home/app/web/media/symbols/linux
           "${compose[@]}" cp "$work/fixtures/$symbol" "volweb-backend:/home/app/web/media/symbols/linux/$symbol"
-          "${compose[@]}" exec -T -e VOLWEB_RECIPE_PASS volweb-backend python manage.py shell --no-imports -c '
+          "${compose[@]}" exec -T -u app -e HOME=/home/app -e VOLWEB_RECIPE_PASS volweb-backend python manage.py shell --no-imports -c '
           import os
           from django.contrib.auth import get_user_model, BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
           from django.contrib.sessions.backends.db import SessionStore
