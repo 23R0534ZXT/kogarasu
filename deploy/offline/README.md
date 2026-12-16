@@ -1,12 +1,28 @@
 # Kogarasu Host — installation hors ligne / air-gapped
 
 Ce package autonome **de l'application Host** contient l'image Linux/amd64 complète
-(Python, dépendances Python, DuckDB, .NET 10, lecteurs intégrés, Shellbags, Hayabusa
+(Python, dépendances Python, DuckDB, .NET 10, worker mémoire, lecteurs intégrés, Shellbags, Hayabusa
 4.3.1 et règles, Chainsaw et règles natives, décodeurs d'archives, LibreOffice,
-ressources Web), le script d'installation, ce guide, la licence et un CSV de démonstration.
+ressources Web), le script d'installation, ce guide, les notices et un CSV de démonstration.
 Les règles et lecteurs correspondent à la version de l'image, sans téléchargement
 à l'exécution. Les licences et sources redistribuées par les lecteurs restent
 dans leurs répertoires dans l'image.
+
+## Licences et sources du worker mémoire
+
+La licence MIT de Kogarasu (`LICENSE`) et le registre des composants tiers
+(`licenses/THIRD_PARTY.md`) sont consultables à la racine du paquet extrait et
+couverts par `SHA256SUMS`. Ces chemins relatifs sont aussi disponibles sous
+`/app` dans l'image Host.
+
+L'image contient les sources et licences du worker mémoire dans
+`/opt/kogarasu/volweb-worker/upstream/`. Les archives livrées sont
+`volweb_stable-<commit>.tar.gz`, `volweb_main-<commit>.tar.gz`,
+`volatility-<commit>.tar.gz` et `kogarasu-volweb-worker.tar.gz`. Le fichier
+`memory-toolchain.json` du même répertoire précise les révisions et SHA-256
+des trois archives amont. Les textes amont sont aussi présents sous les noms
+`volweb_stable-LICENSE.txt`, `volweb_main-LICENSE.txt` et `volatility-LICENSE.txt`.
+L'archive du worker contient sa licence, sa notice et les modifications livrées.
 
 ## Prérequis et périmètre
 
