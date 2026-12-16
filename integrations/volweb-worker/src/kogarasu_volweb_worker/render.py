@@ -43,9 +43,15 @@ def csv_value(value):
     return value
 
 
-def write_grid(grid, path, max_rows, *, max_bytes=256 * 1024 * 1024):
+def write_grid(grid, path, max_rows, *, max_bytes=256 * 1024 * 1024, plugin_id=None):
     columns = [column.name for column in grid.columns]
     fields = columns + ["__depth", "__path", "__parent_path"]
+    # Volatility b114a82 emits the command-line flag before the image-path flag.
+    # Recheck this mapping when updating the pinned engine.
+    swap_peb_flags = (
+        plugin_id == "volatility3.plugins.windows.malware.pebmasquerade.PebMasquerade"
+        and columns[-2:] == ["PEB_ImageFilePath_Spoofed", "PEB_CommandLine_Spoofed"]
+    )
     row_count = 0
     bytes_written = 0
 
@@ -64,9 +70,12 @@ def write_grid(grid, path, max_rows, *, max_bytes=256 * 1024 * 1024):
         nonlocal row_count
         if row_count >= max_rows:
             raise ResultLimitError(f"Result exceeds the {max_rows} row limit")
+        values = node.values
+        if swap_peb_flags:
+            values = [*values[:-2], values[-1], values[-2]]
         writer.writerow(
             [
-                *(csv_value(value) for value in node.values),
+                *(csv_value(value) for value in values),
                 node.path_depth - 1,
                 node.path,
                 node.parent.path if node.parent is not None else "",

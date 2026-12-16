@@ -551,7 +551,13 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
         with report_netstat_symbol_errors(identifier):
             grid = build_grid(request, plugin, identifier, parameters, handler, timeline_sources)
             result.update(
-                write_grid(grid, output / f"result-{index:04d}.csv", rows, max_bytes=size)
+                write_grid(
+                    grid,
+                    output / f"result-{index:04d}.csv",
+                    rows,
+                    max_bytes=size,
+                    plugin_id=identifier,
+                )
             )
         result["status"] = "complete" if result["row_count"] or local_files else "empty"
         succeeded = True
@@ -744,7 +750,9 @@ def main():
         if args.command == "catalog":
             with tempfile.TemporaryDirectory() as location:
                 configure_runtime(Path(location))
-                load_catalog = inventory.catalog_diagnostics if args.diagnostics else inventory.catalog
+                load_catalog = (
+                    inventory.catalog_diagnostics if args.diagnostics else inventory.catalog
+                )
                 print(json.dumps(load_catalog(args.os), ensure_ascii=False))
         elif args.command == "validate-yara":
             import yara  # Load the native compiler before restricting filesystem access.
