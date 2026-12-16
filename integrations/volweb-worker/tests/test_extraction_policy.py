@@ -1,12 +1,16 @@
+import csv
+from types import SimpleNamespace
+
 from kogarasu_volweb_worker.__main__ import Request, run_item
 from kogarasu_volweb_worker.catalog import PREFIX, catalog
-from pytest import mark
+from pytest import fail, mark
 
 PATH_EXTRACTION = PREFIX + "linux.pagecache.InodePagesByPath"
 PHYSICAL_EXTRACTION = PREFIX + "windows.dumpfiles.DumpFilesPhysical"
 VIRTUAL_EXTRACTION = PREFIX + "windows.dumpfiles.DumpFiles"
 INODE_EXTRACTION = PREFIX + "linux.pagecache.InodePages"
 RECOVER_FILESYSTEM = PREFIX + "linux.pagecache.RecoverFs"
+LINUX_MAPS = PREFIX + "linux.proc.Maps"
 
 
 def test_catalog_exposes_single_exact_linux_path_and_windows_physical_address():
@@ -23,6 +27,86 @@ def test_catalog_exposes_single_exact_linux_path_and_windows_physical_address():
     recover = next(plugin for plugin in catalog("linux") if plugin["id"] == RECOVER_FILESYSTEM)
     assert recover["available"] is False
     assert recover["extraction"] is None
+
+
+def test_linux_maps_analyzes_native_metadata_without_dumping(tmp_path, monkeypatch):
+    from kogarasu_volweb_worker import __main__ as worker
+    from volatility3.framework import contexts
+    from volatility3.framework.objects import utility
+    from volatility3.plugins.linux.proc import Maps
+    from volatility3.plugins.linux.pslist import PsList
+
+    def task(pid):
+        return SimpleNamespace(
+            pid=pid, comm=f"proc-{pid}", mm=SimpleNamespace(is_readable=lambda: True)
+        )
+
+    def area(start, end):
+        inode = SimpleNamespace(i_ino=1, i_sb=SimpleNamespace(major=8, minor=1))
+        return SimpleNamespace(
+            vm_start=start,
+            vm_end=end,
+            vm_file=SimpleNamespace(get_dentry=lambda: SimpleNamespace(d_inode=inode)),
+            get_protection=lambda: "r-xp",
+            get_page_offset=lambda: 0,
+            get_name=lambda *_: "/bin/fixture",
+        )
+
+    tasks = [task(1), task(2)]
+    regions = [area(0x401000, 0x402000), area(0x402000, 0x403000)]
+    monkeypatch.setattr(Maps, "unsatisfied", lambda *_: {})
+    monkeypatch.setattr(
+        Maps, "list_vmas", lambda _, task, filter_func: filter(filter_func, regions)
+    )
+    monkeypatch.setattr(Maps, "vma_dump", lambda *_: fail("Metadata analysis must not dump pages"))
+    monkeypatch.setattr(
+        PsList,
+        "list_tasks",
+        lambda *_args, filter_func: (process for process in tasks if not filter_func(process)),
+    )
+    monkeypatch.setattr(utility, "array_to_string", lambda text: text)
+
+    def build_native_grid(_request, plugin, _identifier, parameters, handler, _timeline):
+        context = contexts.Context()
+        context.config["plugins.Maps.kernel"] = "kernel"
+        for name, value in parameters.items():
+            context.config[f"plugins.Maps.{name}"] = value
+        constructed = plugin(context, "plugins.Maps")
+        constructed.set_open_method(handler)
+        return constructed.run()
+
+    monkeypatch.setattr(worker, "build_grid", build_native_grid)
+    request = Request(tmp_path / "capture.raw", "linux", [], (), "plugins", {})
+    files = []
+    result = run_item(
+        request,
+        LINUX_MAPS,
+        {"pid": [1], "address": ["0x401001"]},
+        tmp_path,
+        tmp_path,
+        0,
+        (0, 100, 4096),
+        files,
+    )
+    assert result["status"] == "complete", result
+    assert result["row_count"] == 1
+    assert not files
+    with (tmp_path / result["file"]).open(newline="", encoding="utf-8") as stream:
+        [row] = csv.DictReader(stream)
+    assert (row["PID"], row["Start"], row["End"], row["File output"]) == (
+        "1",
+        "0x401000",
+        "0x402000",
+        "Disabled",
+    )
+
+    forbidden = run_item(
+        request, LINUX_MAPS, {"dump": True}, tmp_path, tmp_path, 1, (0, 100, 4096), files
+    )
+    assert forbidden["status"] == "error"
+    assert "Unsupported parameters: dump" in forbidden["error"]
+    assert not files
+    assert not (tmp_path / "result-0001.csv").exists()
 
 
 @mark.parametrize(

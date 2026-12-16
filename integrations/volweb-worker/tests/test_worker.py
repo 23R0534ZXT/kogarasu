@@ -277,13 +277,16 @@ def test_yara_validator_compiles_source_but_does_not_read_includes(tmp_path):
     assert "include" in bad.stderr.lower()
 
 
-def test_catalog_marks_only_targeted_extractors_and_lists_parameters():
+def test_linux_maps_catalog_separates_metadata_filters_from_extraction():
     response = cli("catalog", "--os", "linux")
     assert response.returncode == 0, response.stderr
     entries = json.loads(response.stdout)
     maps = next(entry for entry in entries if entry["id"].endswith(".proc.Maps"))
-    assert maps["analysis_available"] is False
+    assert maps["analysis_available"] is True
+    assert set(maps["parameters"]) == {"pid", "address"}
+    assert maps["parameters"]["address"]["format"] == "address"
     assert maps["extraction"]["required"] == ["pid", "address"]
+    assert set(maps["extraction"]["parameters"]) == {"pid", "address", "maxsize"}
     assert maps["extraction"]["parameters"]["address"]["format"] == "address"
 
 

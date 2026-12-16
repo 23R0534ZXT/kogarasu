@@ -16,6 +16,7 @@ PROCESS_YARA = {
 INODE_PAGES = PREFIX + "linux.pagecache.InodePages"
 DUMP_FILES = PREFIX + "windows.dumpfiles.DumpFiles"
 RECOVER_FILESYSTEM = PREFIX + "linux.pagecache.RecoverFs"
+LINUX_MAPS = PREFIX + "linux.proc.Maps"
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ EXTRACT = {
     },
     "linux": {
         PREFIX + "linux.pslist.PsList": Extraction(("pid",)),
-        PREFIX + "linux.proc.Maps": Extraction(("pid", "address"), optional=("maxsize",)),
+        LINUX_MAPS: Extraction(("pid", "address"), optional=("maxsize",)),
         INODE_PAGES: Extraction(("inode",)),
         INODE_PAGES + "ByPath": Extraction(
             ("find",),
@@ -56,7 +57,7 @@ SYSCALL_UNUSED_OPTIONS = frozenset(
 )
 EXTRA_ANALYSIS = {
     "windows": {PREFIX + "windows.handles.Handles": "Processes"},
-    "linux": {},
+    "linux": {LINUX_MAPS: "Processes"},
 }
 
 
@@ -107,6 +108,8 @@ def parameter_schema(plugin, *, extract=False):
     ignored = {"dump"}
     if not extract:
         ignored.update(("create-bodyfile", "record-config"))
+        if f"{plugin.__module__}.{plugin.__name__}" == LINUX_MAPS:
+            ignored.add("maxsize")
     if plugin.__name__ in SYSCALL_DETECTORS:
         # Both pinned detectors always scan using their built-in signatures.
         ignored.update(SYSCALL_UNUSED_OPTIONS)
