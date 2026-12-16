@@ -5,16 +5,19 @@ const memoryWorkspace = (() => {
   let exploreRequest, symbolRequest, ruleLibrary;
   let timelineOpening;
   let sourceRemoval;
+  let statisticsRequest;
   const chunkSize = 16 * 1024 ** 2;
   const uploadReceipts = new WeakMap();
   const binaryHeaders = { "Content-Type": "application/octet-stream" };
   const pending = new Set(["queued", "running", "pausing", "publishing", "cancelling"]);
   const resumable = new Set(["paused", "interrupted", "needs_symbols"]);
   const removable = new Set(["complete", "failed", "cancelled"]);
+  const partialOutcomes = new Set(["partial", "error", "timeout", "unsupported"]);
   const removing = new Set();
   const active = () => $("tab-memory").getAttribute("aria-selected") === "true";
   const endpoint = (id = caseId) => `/api/cases/${encodeURIComponent(id)}/memory`;
   const currentSource = () => snapshot?.sources?.find(source => source.id === sourceId);
+  const currentTransfer = () => imageRequest && imageRequest.id === caseId && (imageRequest.busy || imageRequest.retry) ? imageRequest : null;
   const archiveIds = new Set();
   const isArchive = source => archiveIds.has(source?.id) || looksLikeMemoryArchive(source);
   const archiveWorkflow = createMemoryArchiveWorkflow({
@@ -112,6 +115,7 @@ const memoryWorkspace = (() => {
     $("memory-results").hidden = gridVisible() || !results.length || Boolean(exploreRequest);
     $("memory-refresh").disabled = !caseId;
     $("memory-add").disabled = !caseId;
+    $("memory-add").textContent = currentTransfer() ? "Image import…" : "Add image…";
     $("memory-symbols-open").disabled = !caseId;
     $("memory-yara-library-open").disabled = !caseId;
     $("memory-archive-open").disabled = !source || Boolean(source.archive);
@@ -131,17 +135,23 @@ const memoryWorkspace = (() => {
     if (Number.isFinite(progress?.percent)) $("memory-progress").value = progress.percent;
     else if (progress?.total && Number.isFinite(progress.completed)) $("memory-progress").value = 100 * progress.completed / progress.total;
     else $("memory-progress").removeAttribute("value");
-    $("memory-run-progress").textContent = [run?.progress?.message || run?.message || run?.reason || run?.status,
-      progress?.total && `${progress.completed}/${progress.total} plugins`, progress?.plugin,
-      run?.symbol_resolution?.message].filter(Boolean).join(" · ");
+    const resolution = run?.symbol_resolution;
+    const partial = run?.status === "complete" && results.some(result => partialOutcomes.has(result.status));
+    const published = (partial || run?.status !== "complete") && results.filter(result => hasAnalysis(result) && !result.removed_at).length;
+    const runProgress = [partial ? "Completed with partial results" : resolution?.status === "resolving" ? "Retrieving matching kernel symbols…" :
+      run?.progress?.message || run?.message || run?.reason || memoryJournal.label(run?.status),
+      progress?.total && `${progress.completed ?? 0}/${progress.total} plugins`, progress?.plugin,
+      published && `${published} published ${published === 1 ? "result" : "results"} available`, resolution?.message].filter(Boolean).join(" · ");
+    if ($("memory-run-progress").textContent !== runProgress) $("memory-run-progress").textContent = runProgress;
     $("memory-rerun").disabled = !run || busy || snapshot?.available !== true;
     $("memory-clear-yara").hidden = run?.operation !== "yara" || !removable.has(run.status) || Boolean(run.removed_at);
     $("memory-clear-yara").disabled = Boolean(run && removing.has(`${caseId}:${run.id}`));
-    $("memory-open-timeline").hidden = run?.operation !== "timeline" || !results.some(result => result.recorded_path);
+    $("memory-open-timeline").hidden = !timelinePaths(run).length;
     $("memory-open-timeline").disabled = Boolean(timelineOpening);
     $("memory-explore").disabled = !run;
     $("memory-explore").setAttribute("aria-expanded", String(Boolean(exploreRequest)));
     $("memory-explore-view").hidden = !exploreRequest || gridVisible();
+    renderStatistics();
     renderFiles(run);
     $("memory-status").textContent = !caseId ? "Open a case to analyse a memory image."
       : !snapshot ? "Loading memory analyses…"
@@ -149,7 +159,7 @@ const memoryWorkspace = (() => {
       : snapshot.available === false ? "The memory analysis engine is unavailable."
       : !sourceId ? "No memory image in this case."
       : !runId ? "This image has no runs."
-      : currentRun()?.error || "";
+      : run?.error !== resolution?.message ? run?.error || "" : "";
   }
 
   function setCase(id) {
@@ -158,6 +168,7 @@ const memoryWorkspace = (() => {
     snapshot = undefined;
     sourceId = runId = openedResult = undefined;
     $("memory-files-all").checked = false;
+    $("memory-statistics").open = false;
     archiveIds.clear();
     archiveWorkflow.reset();
     revision++;
@@ -223,10 +234,15 @@ const memoryWorkspace = (() => {
     }
   }
 
+  function timelinePaths(run) {
+    return (run?.results || []).filter(result =>
+      (result.operation || run.operation) === "timeline" && result.recorded_path && !result.removed_at
+    ).map(result => result.recorded_path);
+  }
+
   async function openRunTimeline() {
-    const run = currentRun();
-    const paths = new Set((run?.results || []).map(result => result.recorded_path).filter(Boolean));
-    if (run?.operation !== "timeline" || !paths.size || timelineOpening) return;
+    const paths = new Set(timelinePaths(currentRun()));
+    if (!paths.size || timelineOpening) return;
     const scope = timelineOpening = { caseId, runId };
     const current = () => scope === timelineOpening && active() && state.openCase?.id === scope.caseId && runId === scope.runId;
     const scopedIndices = () => new Set(state.openCase.analyses.filter(item => paths.has(item.recorded_path)
@@ -256,6 +272,55 @@ const memoryWorkspace = (() => {
         timelineOpening = undefined;
         $("memory-open-timeline").disabled = false;
       }
+    }
+  }
+
+  async function renderStatistics(retry = false) {
+    const section = $("memory-statistics"), grid = $("memory-statistics-grid");
+    const status = $("memory-statistics-status"), button = $("memory-statistics-retry");
+    const rows = $("memory-statistics-rows"), owner = caseId, image = currentSource()?.id;
+    section.hidden = !image || gridVisible() || Boolean(exploreRequest);
+    if (statisticsRequest && (statisticsRequest.owner !== owner || statisticsRequest.image !== image)) {
+      statisticsRequest.controller.abort();
+      statisticsRequest = undefined;
+      grid.hidden = button.hidden = true;
+      rows.replaceChildren();
+      status.textContent = "";
+    }
+    if (section.hidden || !section.open || !active()) return;
+    const version = JSON.stringify(runs().map(run => [run.id, run.updated, run.results?.length, run.removed_at]));
+    if (!retry && statisticsRequest?.version === version) return;
+    statisticsRequest?.controller.abort();
+    const request = statisticsRequest = { owner, image, version, controller: new AbortController() };
+    const current = () => statisticsRequest === request && state.openCase?.id === owner && sourceId === image;
+    grid.hidden = button.hidden = true;
+    status.textContent = "Reading plugin statistics…";
+    rows.replaceChildren();
+    try {
+      const statistics = await apiAbortable(`${endpoint(owner)}/sources/${encodeURIComponent(image)}/statistics`, request.controller.signal);
+      if (!current()) return;
+      if (statistics.source_id !== image) throw new Error("The statistics do not match the selected image.");
+      if (!statistics.plugin_count) {
+        status.textContent = "No plugin results for this image.";
+        return;
+      }
+      for (const category of [{ ...statistics, name: "Total" }, ...statistics.categories]) {
+        const row = rows.insertRow();
+        const name = document.createElement("th");
+        name.scope = "row";
+        name.textContent = category.name;
+        row.append(name);
+        const { complete, empty, error, timeout } = category.statuses;
+        for (const count of [category.plugin_count, complete, empty, error, timeout, category.row_count]) {
+          row.insertCell().textContent = count.toLocaleString();
+        }
+      }
+      status.textContent = "";
+      grid.hidden = false;
+    } catch (error) {
+      if (!current()) return;
+      status.textContent = error.message;
+      button.hidden = false;
     }
   }
 
@@ -468,14 +533,51 @@ const memoryWorkspace = (() => {
       mounted.delete(run.id);
     }
     mounted.forEach(button => button.remove());
-    return jobs.length;
+    const transfer = currentTransfer();
+    let imageJob = list.querySelector("[data-memory-upload]");
+    if (transfer) {
+      if (!imageJob) {
+        imageJob = document.createElement("button");
+        imageJob.type = "button";
+        imageJob.className = "btn";
+        imageJob.dataset.memoryUpload = "";
+        imageJob.onclick = () => {
+          closeModals();
+          openAdd();
+        };
+        list.append(imageJob);
+      }
+      imageJob.textContent = `${state.openCase?.name || "Case"} — Memory import: ${transfer.name} · ${transfer.message}`;
+    } else imageJob?.remove();
+    return jobs.length + Number(Boolean(transfer));
+  }
+
+  function renderTransfer(request) {
+    if (imageRequest !== request || caseId !== request.id) return;
+    const progress = $("memory-image-progress");
+    progress.hidden = !request.busy && !request.retry;
+    if (Number.isFinite(request.offset) && request.size > 0) {
+      progress.max = request.size;
+      progress.value = request.offset;
+    } else progress.removeAttribute("value");
+    $("memory-image-note").textContent = request.message;
+    $("memory-image-fields").disabled = request.busy;
+    $("memory-image-submit").disabled = request.busy;
+    $("memory-image-submit").textContent = request.retry ? "Resume upload" : "Add image";
+    $("memory-image-pause").hidden = !request.busy || !request.chunked || request.verifying;
+    $("memory-image-pause").disabled = Boolean(request.pause);
+    $("memory-image-close").textContent = request.busy || request.retry ? "Hide" : "Close";
+    $("memory-add").textContent = currentTransfer() ? "Image import…" : "Add image…";
+    renderActiveOperations();
   }
 
   async function openAdd(source = "") {
     const id = state.openCase?.id;
     if (!id) { say("Open a case before importing", true); return; }
     const dialog = $("memory-image-modal");
-    const request = imageRequest = { id, busy: false };
+    closeMenus();
+    if (currentTransfer()) { dialog.classList.add("show"); return; }
+    const request = imageRequest = { id, busy: false, message: "Choose a local file or a path Host can read." };
     $("memory-image-file").value = "";
     $("memory-image-path").value = source;
     $("memory-image-digest").value = "";
@@ -486,8 +588,7 @@ const memoryWorkspace = (() => {
     $("memory-remote-key").value = $("memory-remote-version").value = "";
     $("memory-remote-connector").replaceChildren(new Option("Choose a connector…", ""));
     $("memory-image-os").value = state.openCase.os === "linux" ? "linux" : "windows";
-    $("memory-image-submit").disabled = false;
-    $("memory-image-note").textContent = "Choose a local file or a path Host can read.";
+    renderTransfer(request);
     const destination = $("memory-image-destination");
     destination.replaceChildren(new Option("Case storage", ""));
     dialog.classList.add("show");
@@ -495,7 +596,7 @@ const memoryWorkspace = (() => {
       const [storage, remote] = await Promise.allSettled([
         api(`/api/cases/${id}/import-destinations`), api(`${endpoint(id)}/remote-connectors`),
       ]);
-      if (imageRequest !== request || !dialog.classList.contains("show")) return;
+      if (imageRequest !== request || request.busy || !dialog.classList.contains("show")) return;
       const connectors = remote.value?.connectors || [];
       if (connectors.length) {
         $("memory-remote-connector").append(...connectors.map(connector => new Option(connector.id, connector.id)));
@@ -536,7 +637,7 @@ const memoryWorkspace = (() => {
     for (let retries = 0; upload.offset < file.size;) {
       const offset = upload.offset;
       const end = Math.min(file.size, offset + chunkSize);
-      progress(Math.floor(100 * offset / file.size));
+      if (!progress(offset)) return null;
       try {
         upload = await api(`${uploadPath}/chunks/${offset}`, {
           method: "PUT", headers: binaryHeaders, body: file.slice(offset, end),
@@ -549,7 +650,7 @@ const memoryWorkspace = (() => {
         if (upload.offset < offset || upload.offset > file.size) throw error;
       }
     }
-    progress(100);
+    if (!progress(file.size, true)) return null;
     const source = upload.source || await apiPost(`${uploadPath}/complete`, {});
     receipts.delete(key);
     if (sha256) browserPreferences.removeItem(storageKey);
@@ -573,16 +674,26 @@ const memoryWorkspace = (() => {
     const note = $("memory-image-note");
     if (connector && !key.trim()) { note.textContent = "Enter the object key for the remote image."; return; }
     if (!file && !source && !connector) { note.textContent = "Choose a memory image first."; return; }
-    request.busy = true;
-    $("memory-image-submit").disabled = true;
-    note.textContent = "Adding and verifying the image…";
+    const chunked = Boolean(file && (file.size > chunkSize || sha256));
+    const offset = chunked ? request.retry ? request.offset : 0 : undefined;
+    Object.assign(request, { busy: true, retry: false, pause: false, verifying: false, chunked,
+      name: file?.name || source || key, size: file?.size, offset,
+      message: "Adding and verifying the image…" });
+    renderTransfer(request);
     const path = endpoint(request.id);
     try {
       let result;
-      if (file && (file.size > chunkSize || sha256)) {
-        result = await sendChunks(file, path, { os, destination, sha256 }, percent => {
-          if (imageRequest === request) note.textContent = percent === 100 ? "Verifying the complete image…" : `Uploading image · ${percent}%`;
+      if (chunked) {
+        result = await sendChunks(file, path, { os, destination, sha256 }, (offset, verifying = false) => {
+          request.offset = offset;
+          const confirmed = `${offset.toLocaleString()} of ${file.size.toLocaleString()} bytes confirmed`;
+          request.verifying = verifying && !request.pause;
+          request.message = request.pause ? `Upload paused · ${confirmed}` :
+            verifying ? "Verifying the complete image…" : `Uploading image · ${confirmed}`;
+          renderTransfer(request);
+          return !request.pause;
         });
+        if (!result) { request.retry = true; return; }
       } else if (file) {
         result = await api(`${path}/sources?${new URLSearchParams({ name: file.name, os, destination })}`, {
           method: "POST", headers: binaryHeaders, body: file,
@@ -609,10 +720,12 @@ const memoryWorkspace = (() => {
         if (browse) archiveWorkflow.open(request.id, result, { os, storage: destination });
       } else refresh();
     } catch (error) {
-      if (imageRequest === request) note.textContent = error.message;
+      request.verifying = false;
+      request.retry = chunked;
+      request.message = error.message;
     } finally {
       request.busy = false;
-      if (imageRequest === request) $("memory-image-submit").disabled = false;
+      renderTransfer(request);
     }
   }
 
@@ -663,6 +776,19 @@ const memoryWorkspace = (() => {
 
   function openSymbols() {
     if (!caseId) return;
+    const run = currentRun();
+    const needsSymbols = run?.status === "needs_symbols";
+    const requirement = $("memory-symbol-requirement"), kernel = $("memory-symbol-kernel");
+    const resolution = run?.symbol_resolution;
+    requirement.textContent = needsSymbols ? resolution?.message || run.error || "" : "";
+    requirement.hidden = !requirement.textContent;
+    const hint = needsSymbols && resolution?.hint;
+    kernel.textContent = hint?.kind === "windows-pdb" && hint.database && hint.guid && Number.isInteger(hint.age)
+      ? `Windows kernel PDB · ${hint.database} · GUID ${hint.guid} · age ${hint.age}` : "";
+    kernel.hidden = !kernel.textContent;
+    $("memory-symbol-guidance").textContent = needsSymbols
+      ? "Choose a matching Volatility ISF in JSON or compressed JSON, then resume this run."
+      : "Choose a Volatility ISF in JSON or compressed JSON matching the image's kernel.";
     symbolRequest = { caseId, busy: false };
     $("memory-symbol-os").value = currentSource()?.os || "windows";
     $("memory-symbol-file").value = "";
@@ -766,6 +892,8 @@ const memoryWorkspace = (() => {
     if (!source || isArchive(source)) return;
     const request = configuration = { caseId, source, entries: [], busy: false };
     $("memory-run-operation").value = repeat?.operation || "plugins";
+    $("memory-include-timeline").checked = repeat?.include_timeline === true;
+    $("memory-include-timeline-row").hidden = $("memory-run-operation").value !== "plugins";
     $("memory-plugin-filter").value = "";
     $("memory-yara-scope").value = "kernel";
     $("memory-yara-text").value = "";
@@ -793,6 +921,7 @@ const memoryWorkspace = (() => {
     const operation = $("memory-run-operation").value;
     const yara = operation === "yara";
     const extract = operation === "extract";
+    $("memory-include-timeline-row").hidden = operation !== "plugins";
     $("memory-yara-options").hidden = !yara;
     $("memory-plugin-filter-row").hidden = $("memory-plugin-catalog").hidden = yara;
     if (!request.plugins) return;
@@ -1050,6 +1179,7 @@ const memoryWorkspace = (() => {
       if (operation === "plugins" && !plugins.length) throw new Error("Choose at least one plugin.");
       if (operation === "extract" && plugins.length !== 1) throw new Error("Choose one extraction plugin.");
       const fields = { source_id: request.source.id, plugins, operation, options: operation === "yara" ? yaraOptions() : {} };
+      if (operation === "plugins" && $("memory-include-timeline").checked) fields.include_timeline = true;
       const signature = JSON.stringify(fields);
       if (signature !== request.signature) {
         request.signature = signature;
@@ -1102,6 +1232,8 @@ const memoryWorkspace = (() => {
     render();
   });
   $("memory-files-all").addEventListener("change", () => renderFiles(currentRun()));
+  $("memory-statistics").addEventListener("toggle", () => renderStatistics());
+  $("memory-statistics-retry").addEventListener("click", () => renderStatistics(true));
   $("memory-back-results").addEventListener("click", () => {
     openedResult = undefined;
     render();
@@ -1120,6 +1252,20 @@ const memoryWorkspace = (() => {
     if (source && !source.archive) archiveWorkflow.open(caseId, source);
   });
   $("memory-image-form").addEventListener("submit", addImage);
+  $("memory-image-pause").addEventListener("click", () => {
+    const request = currentTransfer();
+    if (!request?.busy || !request.chunked || request.verifying) return;
+    request.pause = true;
+    request.message = "Pausing after the current upload block is confirmed…";
+    renderTransfer(request);
+  });
+  $("memory-image-fields").addEventListener("input", () => {
+    const request = currentTransfer();
+    if (!request?.retry || request.busy) return;
+    request.retry = false;
+    request.message = "Add the selected image when ready.";
+    renderTransfer(request);
+  });
   $("memory-image-file").addEventListener("change", () => {
     $("memory-image-path").value = "";
     $("memory-remote-connector").value = "";

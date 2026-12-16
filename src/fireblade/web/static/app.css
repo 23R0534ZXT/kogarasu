@@ -164,8 +164,11 @@ body{
 #memory-indicator-export{color:var(--link)}
 #indicator-rows .indicator-source-button{max-width:100%;display:inline-block;overflow:hidden;text-overflow:ellipsis}
 #memory-indicator-modal .foot{flex-wrap:wrap}
-#memory-files{margin:4px 6px;max-height:24vh;overflow:auto}
-#memory-files>summary{cursor:pointer;padding:3px 4px}
+#memory-files,#memory-statistics{margin:4px 6px;max-height:24vh;overflow:auto}
+:is(#memory-files,#memory-statistics)>summary{cursor:pointer;padding:3px 4px}
+#memory-statistics-grid[hidden],#memory-statistics-status:empty{display:none}
+#memory-statistics .note,#memory-statistics-retry{margin:3px 6px}
+#memory-statistics table{min-width:520px}
 #memory-files .memory-files-scope{display:inline-flex;align-items:center;gap:4px;margin:2px 6px 5px}
 #memory-files .gridwrap,#memory-symbol-modal .gridwrap{min-height:45px;max-height:24vh}
 #memory-files table{min-width:780px}
@@ -182,6 +185,8 @@ body{
 #memory-archive-modal .note:empty{display:none}
 #memory-source-meta{overflow-wrap:anywhere}
 #memory-progress{height:12px;width:132px;accent-color:var(--accent-dark)}
+#memory-image-fields{min-width:0;border:0;margin:0;padding:0}
+#memory-image-progress{height:12px;width:100%;accent-color:var(--accent-dark)}
 #memory-plugin-catalog{border:1px solid var(--border);max-height:min(42vh,360px);overflow:auto;background:var(--base);padding:3px 6px}
 #memory-plugin-catalog:empty{display:none}
 .memory-plugin{padding:3px 5px}

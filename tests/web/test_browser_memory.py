@@ -116,6 +116,10 @@ def test_memory_run_saves_plugin_parameters_and_supports_pause_resume(server):
     def transition(route):
         action = route.request.url.rsplit("/", 1)[-1]
         run["status"] = {"pause": "paused", "resume": "running", "cancel": "cancelled"}[action]
+        if action == "pause":
+            run["progress"] = {"completed": 1, "total": 2}
+            run["results"] = [{"plugin_id": "windows.pslist", "title": "Process list", "status": "complete",
+                               "analysis_index": 0, "row_count": 1}]
         route.fulfill(json=run)
 
     with browser_page(server[0], name) as page:
@@ -138,6 +142,8 @@ def test_memory_run_saves_plugin_parameters_and_supports_pause_resume(server):
         dialog.get_by_role("button", name="Start analysis", exact=True).click()
         memory = page.get_by_role("tabpanel", name="Memory", exact=True)
         memory.get_by_role("button", name="Pause", exact=True).click()
+        expect(memory.get_by_text("1 published result available", exact=False)).to_be_visible(timeout=1500)
+        expect(memory.get_by_role("button", name="Open Process list", exact=True)).to_be_visible()
         memory.get_by_role("button", name="Resume", exact=True).click()
         memory.get_by_role("button", name="Cancel run", exact=True).click()
         expect(memory.get_by_label("Run", exact=True).locator("option:checked")).to_contain_text("cancelled")
@@ -165,6 +171,30 @@ def test_memory_explore_uses_recorded_parent_links(server):
         row = page.get_by_role("row").filter(has_text="inventory.exe")
         expect(row).to_contain_text("explorer.exe (1600)")
         expect(row).to_contain_text("0xff30")
+
+
+def test_memory_keeps_published_rows_available_when_some_plugins_fail(server):
+    name = "Memory partially completed run"
+    identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}/memory"
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json={
+            "available": True,
+            "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows", "size": 8, "sha256": "a" * 64}],
+            "runs": [{"id": "run", "source_id": "dump", "status": "complete", "operation": "plugins", "files": [],
+                      "progress": {"completed": 2, "total": 2}, "results": [
+                          {"plugin_id": "windows.pslist", "title": "Process list", "status": "complete",
+                           "analysis_index": 0, "row_count": 1},
+                          {"plugin_id": "windows.netscan", "title": "Network scan", "status": "error",
+                           "row_count": 0, "error": "The network layer is unreadable."},
+                      ]}],
+            "symbols": [],
+        }))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        expect(page.get_by_text("Completed with partial results", exact=False)).to_be_visible(timeout=1500)
+        expect(page.get_by_text("The network layer is unreadable.", exact=True)).to_be_visible()
+        page.get_by_role("button", name="Open Process list", exact=True).click()
+        expect(page.locator("#body")).to_contain_text("analyst")
 
 
 def test_missing_memory_symbols_guide_the_analyst_to_import(server):
@@ -207,13 +237,13 @@ def test_large_memory_upload_resumes_at_the_confirmed_offset(server):
     source = {"id": "dump", "name": "WK-03.raw", "os": "windows", "size": chunk_size + 1, "sha256": "a" * 64}
     receipt = {"id": "upload", "name": source["name"], "os": "windows", "size": source["size"], "offset": 0}
     sources = []
+    pending_chunks = []
 
     def write_chunk(route):
         assert route.request.method == "PUT"
         assert int(route.request.url.rsplit("/", 1)[-1]) == receipt["offset"]
         if receipt["offset"] == 0:
-            receipt["offset"] = chunk_size
-            route.fulfill(status=503, json={"detail": "The first acknowledgement was lost"})
+            pending_chunks.append(route)
         else:
             receipt["offset"] = source["size"]
             route.fulfill(json=receipt)
@@ -239,7 +269,20 @@ def test_large_memory_upload_resumes_at_the_confirmed_offset(server):
             transfer.items.add(new File([new Uint8Array(size)], 'WK-03.raw'));
             input.files = transfer.files;
         }""", source["size"])
-        dialog.get_by_role("button", name="Add image", exact=True).click()
+        with page.expect_request(f"{endpoint}/uploads/upload/chunks/0"):
+            dialog.get_by_role("button", name="Add image", exact=True).click()
+        progress = dialog.get_by_role("progressbar", name="Memory image transfer")
+        expect(progress).to_have_attribute("value", "0", timeout=1500)
+        dialog.get_by_role("button", name="Pause upload", exact=True).click()
+        dialog.get_by_role("button", name="Hide", exact=True).click()
+        page.get_by_role("button", name="Jobs (1)", exact=True).click()
+        page.get_by_role("button", name="WK-03.raw", exact=False).click()
+        expect(dialog).to_be_visible()
+        receipt["offset"] = chunk_size
+        pending_chunks[0].fulfill(status=503, json={"detail": "The first acknowledgement was lost"})
+        expect(progress).to_have_attribute("value", str(chunk_size))
+        expect(dialog.get_by_role("status")).to_contain_text("Upload paused")
+        dialog.get_by_role("button", name="Resume upload", exact=True).click()
         expect(page.get_by_label("Image", exact=True)).to_have_value("dump")
 
 

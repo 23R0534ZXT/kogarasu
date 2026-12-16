@@ -153,7 +153,9 @@ def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
     endpoint, memory, _ = memory_case(server, name)
     run = memory["runs"][0]
     run.update(status="needs_symbols", error="Verify the correct kernel version.",
-               symbol_resolution={"status": "manual", "message": "Import the exact symbol table."})
+               symbol_resolution={"status": "manual", "message": "Import the exact symbol table.",
+                                  "hint": {"kind": "windows-pdb", "database": "ntkrnlmp.pdb",
+                                           "guid": "51DF3C7D7993410C90BACF5A8C8B11FA", "age": 1}})
 
     def resume(route):
         assert route.request.method == "POST"
@@ -167,7 +169,9 @@ def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
         expect(page.get_by_text("Import the exact symbol table.", exact=False)).to_be_visible(timeout=1500)
         page.get_by_role("button", name="Add matching symbols…", exact=True).click()
         symbols = page.get_by_role("dialog", name="Memory symbols")
-        expect(symbols).to_be_visible()
+        expect(symbols).to_contain_text("Import the exact symbol table.")
+        expect(symbols).to_contain_text("Windows kernel PDB · ntkrnlmp.pdb", timeout=1500)
+        expect(symbols).to_contain_text("51DF3C7D7993410C90BACF5A8C8B11FA · age 1")
         symbols.get_by_role("button", name="Close", exact=True).click()
         page.get_by_role("button", name="Resume", exact=True).click()
         expect(page.get_by_text("Symbols loaded.", exact=False)).to_be_visible()

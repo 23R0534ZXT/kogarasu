@@ -8,6 +8,7 @@ import warnings
 import zipfile
 from importlib import import_module
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 
@@ -240,6 +241,52 @@ def test_single_gzip_charges_actual_stream_length_to_budget(archives, tmp_path, 
     storage, source = _store(tmp_path, gzip.compress(b"\0" * 1024), "capture.bin.gz")
     with pytest.raises(ValueError, match="expansion"):
         archives.list_members(storage, source["id"])
+
+
+def test_single_gzip_stops_before_writing_a_block_that_will_not_fit(
+    archives, tmp_path, monkeypatch
+):
+    packaged = gzip.compress(DUMP)
+    storage, source = _store(tmp_path, packaged, "capture.raw.gz")
+    [member] = archives.list_members(storage, source["id"])["members"]
+    monkeypatch.setattr(archives, "BLOCK_BYTES", 8)
+    available_blocks = iter((8, 3))
+    probes = []
+
+    def available_space(_descriptor):
+        available = next(available_blocks)
+        probes.append(available)
+        return SimpleNamespace(f_bavail=available, f_frsize=1)
+
+    monkeypatch.setattr(os, "fstatvfs", available_space)
+    with pytest.raises(ValueError, match="destination lacks space"):
+        archives.import_member(storage, source["id"], member["id"], "linux")
+
+    assert probes == [8, 3]
+    assert storage.list_sources() == [source]
+    assert storage.source_path(source["id"]).read_bytes() == packaged
+    assert not list(tmp_path.rglob("*.partial"))
+
+
+@pytest.mark.parametrize("format", ["zip", "tar", "tar.gz"])
+def test_archives_with_a_validated_member_size_check_space_before_the_first_block(
+    archives, tmp_path, monkeypatch, format
+):
+    member_spec = ("capture.raw", DUMP)
+    packaged = (
+        _zip(member_spec) if format == "zip" else _tar(member_spec, compressed=format == "tar.gz")
+    )
+    storage, source = _store(tmp_path, packaged)
+    [member] = archives.list_members(storage, source["id"])["members"]
+
+    def unneeded_stream(_stream):
+        pytest.fail("The member stream was read despite insufficient space for its declared size")
+
+    monkeypatch.setattr(archives, "_blocks", unneeded_stream)
+    monkeypatch.setattr(os, "fstatvfs", lambda _: SimpleNamespace(f_bavail=1, f_frsize=1))
+    with pytest.raises(ValueError, match="destination lacks space"):
+        archives.import_member(storage, source["id"], member["id"], "linux")
+    assert storage.list_sources() == [source]
 
 
 def test_archive_sniff_is_quick_and_independent_from_filename(archives, tmp_path, monkeypatch):

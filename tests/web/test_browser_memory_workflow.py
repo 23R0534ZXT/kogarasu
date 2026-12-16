@@ -1,6 +1,7 @@
 """Memory run actions reuse the case timeline, grid, and download primitives."""
 
 import httpx
+import pytest
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
@@ -16,19 +17,27 @@ def memory_fixture(server, name, *, operation="plugins", results=(), run_status=
     return endpoint, memory, run
 
 
-def test_memory_timeline_opens_only_its_native_lanes_and_pivots_back(server):
+@pytest.mark.parametrize("operation", ["timeline", "plugins"])
+def test_memory_timeline_opens_only_its_native_lanes_and_pivots_back(server, operation):
     name = "Memory native timeline"
-    case, memory, run = memory_fixture(server, name, operation="timeline")
+    case, memory, run = memory_fixture(server, name, operation=operation)
     httpx.post(f"{case}/upload", files={"file": (
         "memory-timeline.csv",
         "Created Date,Description\n2026-11-03T08:00:00Z,memory-start\n2026-11-04T08:00:00Z,memory-end\n",
         "text/csv",
     )}).raise_for_status()
-    analysis = next(item for item in httpx.get(case).raise_for_status().json()["analyses"]
-                    if item["label"] == "memory-timeline.csv")
+    analyses = httpx.get(case).raise_for_status().json()["analyses"]
+    analysis = next(item for item in analyses if item["label"] == "memory-timeline.csv")
+    extra = next(item for item in analyses if item["label"] != "memory-timeline.csv")
     run["results"].append({"plugin_id": "volatility3.plugins.timeliner.Timeliner", "title": "Memory timeline",
                            "status": "complete", "analysis_index": analysis["index"], "row_count": 2,
                            "recorded_path": analysis["recorded_path"]})
+    if operation == "plugins":
+        run["include_timeline"] = True
+        run["results"][0]["operation"] = "timeline"
+        run["results"].append({"plugin_id": "windows.pslist", "title": "Other artifact",
+                               "status": "complete", "analysis_index": extra["index"], "row_count": 1,
+                               "recorded_path": extra["recorded_path"], "operation": "plugins"})
 
     with browser_page(server[0], name) as page:
         page.route(f"{case}/memory", lambda route: route.fulfill(json=memory))
@@ -46,6 +55,29 @@ def test_memory_timeline_opens_only_its_native_lanes_and_pivots_back(server):
         source.get_by_role("button", name="Show in Analyses", exact=True).click()
         expect(page.locator('#body tr[data-row="2"]')).to_be_focused()
         expect(page.locator('#body tr[data-row="2"]')).to_contain_text("memory-end")
+
+
+def test_memory_plugin_configuration_can_include_timeline(server):
+    name = "Memory plugins and timeline"
+    case, memory, run = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": [{
+            "id": "windows.pslist", "title": "Process list", "available": True,
+        }]}))
+        page.route(f"{endpoint}/runs", lambda route: route.fulfill(json=run))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Run analysis…", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Run memory analysis")
+        dialog.get_by_role("checkbox", name="Process list", exact=True).check()
+        dialog.get_by_role("checkbox", name="Include Timeline", exact=True).check()
+        with page.expect_request(f"{endpoint}/runs") as submitted:
+            dialog.get_by_role("button", name="Start analysis", exact=True).click()
+        payload = submitted.value.post_data_json
+        assert payload["include_timeline"] is True
+        assert payload["plugins"] == [{"id": "windows.pslist", "parameters": {}}]
+        expect(dialog).to_be_hidden()
 
 
 def test_memory_run_journal_pages_durable_events_and_downloads_a_verified_result(server):
@@ -179,6 +211,53 @@ def test_memory_extraction_inventory_spans_only_runs_of_the_selected_image(serve
         page.get_by_role("combobox", name="Image", exact=True).select_option("other-dump")
         expect(inventory).to_contain_text("unrelated.log")
         expect(audit).to_have_count(0)
+
+
+def test_memory_plugin_statistics_follow_the_selected_image_and_can_retry(server):
+    name = "Memory plugin statistics"
+    case, memory, _ = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+    memory["sources"].append({**memory["sources"][0], "id": "other", "name": "WK-04.raw"})
+    outcomes = {"complete": 1, "empty": 1, "error": 1, "timeout": 1}
+    zeroes = dict.fromkeys(outcomes, 0)
+    requests = []
+
+    def statistics(route):
+        source = route.request.url.split("/")[-2]
+        requests.append(source)
+        if source == "other" and requests.count(source) == 1:
+            route.fulfill(status=503, json={"detail": "Statistics temporarily unavailable."})
+            return
+        categories = [{"name": "Network", "plugin_count": 3, "row_count": 0,
+                       "statuses": {**outcomes, "complete": 0}},
+                      {"name": "Processes", "plugin_count": 1, "row_count": 42,
+                       "statuses": {**zeroes, "complete": 1}}] if source == "dump" else []
+        route.fulfill(json={"source_id": source, "plugin_count": 4 if categories else 0,
+                            "row_count": 42 if categories else 0, "statuses": outcomes if categories else zeroes,
+                            "categories": categories, "plugins": []})
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/sources/*/statistics", statistics)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        expect(page.get_by_label("Image", exact=True)).to_have_value("dump")
+        table = page.get_by_role("table", name="Plugin outcomes by category", exact=True)
+        expect(table).to_be_hidden()
+        assert requests == []
+        page.get_by_text("Plugin statistics", exact=True).click(timeout=1500)
+        expect(table.get_by_role("columnheader")).to_have_text(
+            ["Category", "Plugins", "Complete", "No rows", "Failed", "Timed out", "Rows"],
+        )
+        expect(table.get_by_role("row", name="Total 4 1 1 1 1 42", exact=True)).to_be_visible()
+        expect(table.get_by_role("row", name="Network 3 0 1 1 1 0", exact=True)).to_be_visible()
+        expect(table.get_by_role("row", name="Processes 1 1 0 0 0 42", exact=True)).to_be_visible()
+        page.get_by_label("Image", exact=True).select_option("other")
+        expect(page.get_by_text("Statistics temporarily unavailable.", exact=True)).to_be_visible()
+        expect(table).to_be_hidden()
+        page.get_by_role("button", name="Retry statistics", exact=True).click()
+        expect(page.get_by_text("No plugin results for this image.", exact=True)).to_be_visible()
+        expect(table).to_be_hidden()
+        assert requests == ["dump", "other", "other"]
 
 
 def test_memory_retires_extractions_and_yara_outputs_without_erasing_the_receipts(server):

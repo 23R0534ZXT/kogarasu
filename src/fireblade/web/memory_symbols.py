@@ -105,6 +105,27 @@ def _windows_hint(hint):
     return database.lower(), guid.upper(), age
 
 
+def windows_pdb_hint(probe):
+    """Return the sole Windows PDB candidate from a complete probe, if available."""
+    hints = probe.get("hints")
+    if (
+        probe.get("version") != 1
+        or probe.get("os") != "windows"
+        or probe.get("status") != "identified"
+        or probe.get("scan_complete") is not True
+        or not isinstance(hints, list)
+        or len(hints) != 1
+        or not isinstance(hints[0], dict)
+        or hints[0].get("kind") != "windows-pdb"
+    ):
+        return None
+    try:
+        database, guid, age = _windows_hint(hints[0])
+    except SymbolLookupError:
+        return None
+    return {"kind": "windows-pdb", "database": database, "guid": guid, "age": age}
+
+
 def _asset_url(candidate):
     if not isinstance(candidate, str) or not 1 <= len(candidate) <= 2048:
         raise SymbolLookupError("Invalid kernel symbol index entry.")

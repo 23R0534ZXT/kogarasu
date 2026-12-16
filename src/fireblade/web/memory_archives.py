@@ -263,6 +263,7 @@ def _gzip_member(source, size=None):
         name = "memory.raw"
     # The verified compressed SHA-256 binds the single member. It is not necessary
     # to expand the dump a second time just to learn its size before extracting it.
+    # ISIZE wraps at 4 GiB, so the store checks space for each block during import.
     return {"id": _member_id(source, "gzip", 0, name, None), "name": name, "size": size, "index": 0}
 
 
@@ -310,7 +311,7 @@ def import_member(storage, source_id, member_id, os_family, *, destination=""):
     if not isinstance(member_id, str) or not HEX.fullmatch(member_id):
         raise FileNotFoundError("The selected memory archive member is unavailable.")
     source = storage.get_source(source_id)
-    with storage.open_source(source_id) as (stream, verified):
+    with storage.open_source(source_id, check=check_cancel) as (stream, verified):
         with _contents(stream, source["size"]) as (format, entries, open_member):
             if format == "gzip":
                 info = _gzip_member(source)

@@ -269,7 +269,7 @@
         <p class="note" id="memory-status" role="status">Open a case to analyse a memory image.</p>
         <div class="filterbar" id="memory-run-tools" hidden>
           <progress id="memory-progress" aria-label="Memory analysis progress" max="100" hidden></progress>
-          <span class="info" id="memory-run-progress"></span>
+          <span class="info" id="memory-run-progress" role="status"></span>
           <button type="button" class="btn" id="memory-pause" hidden>Pause</button>
           <button type="button" class="btn" id="memory-resume" hidden>Resume</button>
           <button type="button" class="btn" id="memory-add-matching-symbols" hidden>Add matching symbols…</button>
@@ -280,6 +280,17 @@
           <button type="button" class="btn" id="memory-rerun">Run again…</button>
           <button type="button" class="btn" id="memory-clear-yara" hidden>Clear YARA results…</button>
         </div>
+        <details id="memory-statistics" hidden>
+          <summary>Plugin statistics</summary>
+          <p class="note" id="memory-statistics-status" role="status"></p>
+          <button type="button" class="btn" id="memory-statistics-retry" hidden>Retry statistics</button>
+          <div class="gridwrap" id="memory-statistics-grid" hidden><div class="gridbody">
+            <table aria-label="Plugin outcomes by category">
+              <thead><tr><th>Category</th><th>Plugins</th><th>Complete</th><th>No rows</th><th>Failed</th><th>Timed out</th><th>Rows</th></tr></thead>
+              <tbody id="memory-statistics-rows"></tbody>
+            </table>
+          </div></div>
+        </details>
         <section id="memory-explore-view" aria-label="Memory exploration" hidden>
           <div class="filterbar">
             <input id="memory-explore-filter" class="search" type="search" aria-label="Filter processes" placeholder="Name, PID, address…">
@@ -1688,6 +1699,7 @@
     <h3 id="memory-image-title">Add memory image</h3>
     <form id="memory-image-form">
       <div class="body">
+        <fieldset id="memory-image-fields" aria-label="Memory image details">
         <div class="row"><label for="memory-image-file">Memory image file</label><input id="memory-image-file" type="file"></div>
         <div class="row"><label for="memory-image-path">Path on Host</label><input id="memory-image-path" placeholder="/data/cases/…/evidence/image.raw"></div>
         <div class="row" id="memory-remote-row" hidden><label for="memory-remote-connector">Remote connector</label><select id="memory-remote-connector"></select></div>
@@ -1700,9 +1712,13 @@
           <select id="memory-image-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
         <div class="row"><label for="memory-image-destination">Memory storage destination</label><select id="memory-image-destination"><option value="">Case storage</option></select></div>
         <div class="row"><label for="memory-image-digest">Expected file SHA-256</label><input id="memory-image-digest" size="50" maxlength="64" pattern="[0-9a-fA-F]{64}" placeholder="Optional for a local file · enables verified resume"></div>
+        </fieldset>
+        <progress id="memory-image-progress" aria-label="Memory image transfer" hidden></progress>
         <p class="note" id="memory-image-note" role="status">Choose a local file or a path Host can read.</p>
       </div>
-      <div class="foot"><button type="submit" class="btn" id="memory-image-submit">Add image</button><button type="button" class="btn" data-act="settings-close">Close</button></div>
+      <div class="foot"><button type="submit" class="btn" id="memory-image-submit">Add image</button>
+        <button type="button" class="btn" id="memory-image-pause" hidden>Pause upload</button>
+        <button type="button" class="btn" id="memory-image-close" data-act="settings-close">Close</button></div>
     </form>
   </div>
 </div>
@@ -1789,7 +1805,9 @@
     <h3 id="memory-symbol-title">Memory symbols</h3>
     <form id="memory-symbol-form">
       <div class="body">
-        <p class="note">Choose symbols that match the operating system and kernel of the memory image.</p>
+        <p class="note" id="memory-symbol-requirement"></p>
+        <p class="note" id="memory-symbol-kernel" hidden></p>
+        <p class="note" id="memory-symbol-guidance">Choose a Volatility ISF in JSON or compressed JSON matching the image's kernel.</p>
         <div class="row"><label for="memory-symbol-os">Operating system</label>
           <select id="memory-symbol-os"><option value="windows">Windows</option><option value="linux">Linux</option></select></div>
         <div class="row"><label for="memory-symbol-file">Symbol file</label><input id="memory-symbol-file" type="file" accept=".json,.xz,.gz,.bz2"></div>
@@ -1812,6 +1830,7 @@
           <option value="plugins">Artifact plugins</option><option value="timeline">Timeline</option>
           <option value="yara">YARA scan</option><option value="extract">File extraction</option>
         </select></div>
+        <div class="row" id="memory-include-timeline-row"><label><input id="memory-include-timeline" type="checkbox"> Include Timeline</label></div>
         <div class="row" id="memory-plugin-filter-row"><label for="memory-plugin-filter">Find a plugin</label><input id="memory-plugin-filter" type="search"></div>
         <div id="memory-plugin-catalog"></div>
         <fieldset id="memory-yara-options" hidden><legend>YARA rules</legend>

@@ -4,21 +4,23 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from threading import Event
 from typing import Annotated, Any, Literal
 
-from anyio import from_thread
+from anyio import CapacityLimiter, create_task_group, from_thread, to_thread
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
 from fireblade.core import case_workspace
+from fireblade.core.errors import OperationCancelled, cancellation_scope
 from fireblade.core.investigations import UnknownCase
 from fireblade.web import memory_archives, memory_artifacts, offline
 from fireblade.web.memory_downloads import download_output, open_verified_output
 from fireblade.web.memory_jobs import MemoryConflict, MemoryRuns, MemoryUnavailable
 from fireblade.web.memory_remote import MemoryRemote, RemoteMemoryChanged, RemoteMemoryUnavailable
-from fireblade.web.memory_sources import UploadOffsetConflict
+from fireblade.web.memory_sources import UploadInProgress, UploadOffsetConflict
 from fireblade.web.service import ServiceError
 
 OsFamily = Literal["windows", "linux"]
@@ -66,6 +68,7 @@ class RunRequest(Input):
     source_id: str = Field(min_length=1, max_length=128)
     plugins: list[Plugin] = Field(default_factory=list, max_length=128)
     operation: Literal["plugins", "timeline", "yara", "extract"] = "plugins"
+    include_timeline: bool = Field(default=False, strict=True)
     options: dict[str, Any] = Field(default_factory=dict, max_length=32)
     request_id: str = Field(default="", max_length=128)
 
@@ -136,7 +139,7 @@ def _invoke(action, *args, **kwargs):
         raise HTTPException(404, "The requested memory item was not found in this case.") from exc
     except UploadOffsetConflict as exc:
         raise HTTPException(409, {"expected_offset": exc.expected_offset}) from exc
-    except (MemoryConflict, RemoteMemoryChanged) as exc:
+    except (MemoryConflict, RemoteMemoryChanged, UploadInProgress) as exc:
         raise HTTPException(409, str(exc)) from exc
     except (
         MemoryUnavailable,
@@ -152,6 +155,7 @@ def _invoke(action, *args, **kwargs):
 def memory_router(library, command=None):
     service = MemoryRuns(library, command)
     router = APIRouter(prefix="/api/cases/{identifier}/memory", tags=["Memory"])
+    upload_verification = CapacityLimiter(1)
 
     def artifacts(identifier, *, compile_yara=False):
         root = library.library.folder(identifier)
@@ -206,6 +210,10 @@ def memory_router(library, command=None):
         _invoke(service.remove_source, identifier, source_id)
         return Response(status_code=204)
 
+    @router.get("/sources/{source_id}/statistics")
+    def source_statistics(identifier: str, source_id: str):
+        return _invoke(service.statistics, identifier, source_id)
+
     @router.get("/sources/{source_id}/members")
     def list_archive_members(identifier: str, source_id: str):
         def list_members():
@@ -215,9 +223,20 @@ def memory_router(library, command=None):
         return _invoke(list_members)
 
     @router.post("/sources/{source_id}/members", status_code=201)
-    def extract_archive_member(identifier: str, source_id: str, payload: ArchiveMember):
+    async def extract_archive_member(
+        identifier: str, source_id: str, payload: ArchiveMember, request: Request
+    ):
+        cancel = Event()
+
+        async def watch_disconnect():
+            try:
+                while (await request.receive())["type"] != "http.disconnect":
+                    pass
+            finally:
+                cancel.set()
+
         def extract():
-            with library.case_activity(identifier):
+            with library.case_activity(identifier), cancellation_scope(cancel):
                 return memory_archives.import_member(
                     service.sources(identifier, payload.destination),
                     source_id,
@@ -226,7 +245,21 @@ def memory_router(library, command=None):
                     destination=payload.destination,
                 )
 
-        return _invoke(extract)
+        failure = None
+        async with create_task_group() as group:
+            group.start_soon(watch_disconnect)
+            try:
+                result = await to_thread.run_sync(_invoke, extract)
+            except Exception as exc:
+                # Raise the original HTTP error outside the task group.
+                failure = exc
+            finally:
+                group.cancel_scope.cancel()
+        if isinstance(failure, OperationCancelled):
+            raise HTTPException(400, "The memory transfer was interrupted.") from failure
+        if failure is not None:
+            raise failure
+        return result
 
     @router.get("/remote-connectors")
     def remote_connectors(identifier: str):
@@ -280,12 +313,12 @@ def memory_router(library, command=None):
         return _invoke(write)
 
     @router.post("/uploads/{upload_id}/complete", status_code=201)
-    def complete_upload(identifier: str, upload_id: str):
+    async def complete_upload(identifier: str, upload_id: str):
         def finish():
             with library.case_activity(identifier):
                 return service.sources(identifier).complete_upload(upload_id)
 
-        return _invoke(finish)
+        return await to_thread.run_sync(_invoke, finish, limiter=upload_verification)
 
     @router.delete("/uploads/{upload_id}", status_code=204)
     def abort_upload(identifier: str, upload_id: str):
@@ -336,6 +369,8 @@ def memory_router(library, command=None):
     def start(identifier: str, payload: RunRequest):
         def submit():
             request = payload.model_dump(exclude={"request_id"})
+            if not payload.include_timeline:
+                request.pop("include_timeline")
             if payload.operation == "yara":
                 request["options"] = artifacts(identifier).yara_run_options(request["options"])
             return service.start(identifier, payload.request_id, request)

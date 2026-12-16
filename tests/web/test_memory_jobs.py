@@ -1,5 +1,6 @@
 """Memory runs use real case storage and the native analysis grid."""
 
+import errno
 import hashlib
 import json
 import sys
@@ -37,9 +38,19 @@ args.add_argument("--output", type=Path)
 parsed = args.parse_args()
 plan = json.loads(parsed.request.read_text())
 assert plan["version"] == 1
-assert Path(plan["source_path"]).read_bytes() == b"capture"
-plugin_id = ("volatility3.plugins.yarascan.YaraScan" if plan["operation"] == "yara"
-             else plan["plugins"][0]["id"])
+source = Path(plan["source_path"])
+assert source.read_bytes() == b"capture"
+observed = source.stat()
+assert plan["source_identity"] == [
+    observed.st_dev, observed.st_ino, observed.st_size, observed.st_mtime_ns, observed.st_ctime_ns,
+]
+if plan["operation"] == "yara":
+    plugin_id = "volatility3.plugins.yarascan.YaraScan"
+elif plan["operation"] == "timeline":
+    assert not plan["plugins"]
+    plugin_id = "volatility3.plugins.timeliner.Timeliner"
+else:
+    plugin_id = plan["plugins"][0]["id"]
 print(json.dumps({"event": "plugin_started", "plugin_id": plugin_id}), flush=True)
 if plan["options"].get("timeout") == 3:
     time.sleep(0.7)
@@ -135,6 +146,114 @@ def test_native_memory_result_survives_restart_and_request_replay(tmp_path):
         assert replay["id"] == run["id"]
         assert replay["status"] == "complete"
         assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 2
+
+
+def test_plugin_sequence_hashes_the_capture_once(tmp_path, monkeypatch):
+    verify_file = MemorySources._verify_open_file
+    hashed = []
+
+    def track_digest(stream, record, verify=True, **options):
+        if verify and record["sha256"] == hashlib.sha256(b"capture").hexdigest():
+            hashed.append(record["id"])
+        return verify_file(stream, record, verify, **options)
+
+    monkeypatch.setattr(MemorySources, "_verify_open_file", staticmethod(track_digest))
+    with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
+        case_id = create_case(client, "Multi-plugin memory case")
+        url, spec, run = start_run(client, case_id)
+        complete = wait_run(client, url, run["id"], {"complete"})
+        assert len(complete["results"]) == 2
+        assert hashed == [spec["source_id"]]
+
+
+def test_can_cancel_during_capture_verification_before_starting_worker(tmp_path, monkeypatch):
+    from threading import Event
+
+    from fireblade.web import memory_jobs
+
+    verify_file = MemorySources._verify_open_file
+    started, release = Event(), Event()
+    worker = memory_jobs.MemoryRuns._worker
+    launches = []
+
+    def delay_digest(stream, record, verify=True, **options):
+        if verify and record["sha256"] == hashlib.sha256(b"capture").hexdigest():
+            started.set()
+            assert release.wait(5), "The digest did not receive its release signal."
+        return verify_file(stream, record, verify, **options)
+
+    def track_worker(self, *args, **kwargs):
+        launches.append(True)
+        return worker(self, *args, **kwargs)
+
+    monkeypatch.setattr(MemorySources, "_verify_open_file", staticmethod(delay_digest))
+    monkeypatch.setattr(memory_jobs.MemoryRuns, "_worker", track_worker)
+    with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
+        case_id = create_case(client, "Cancel capture verification")
+        url, _, run = start_run(client, case_id)
+        try:
+            assert started.wait(4), "The Host did not begin checking the capture."
+            client.post(f"{url}/runs/{run['id']}/cancel").raise_for_status()
+        finally:
+            release.set()
+        cancelled = wait_run(client, url, run["id"], {"cancelled"})
+        assert launches == []
+        assert cancelled["progress"]["completed"] == 0 and not cancelled["results"]
+
+
+def test_memory_run_can_include_a_timeline_with_its_artifacts(tmp_path):
+    with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
+        case_id = create_case(client, "Memory analysis and timeline")
+        url = f"/api/cases/{case_id}/memory"
+        source = client.post(
+            f"{url}/sources",
+            params={"name": "sample.raw", "os": "windows"},
+            headers={"content-type": "application/octet-stream"},
+            content=b"capture",
+        ).raise_for_status().json()
+        request = {
+            "source_id": source["id"],
+            "plugins": [{"id": "windows.pslist.PsList"}],
+            "include_timeline": True,
+            "request_id": "timeline-with-artifacts",
+        }
+        run = client.post(f"{url}/runs", json=request).raise_for_status().json()
+        assert run["include_timeline"] is True
+        assert run["progress"]["total"] == 2
+        complete = wait_run(client, url, run["id"], {"complete"})
+        assert complete["progress"]["completed"] == 2
+        assert [result["operation"] for result in complete["results"]] == ["plugins", "timeline"]
+        assert all(result["analysis_index"] is not None for result in complete["results"])
+        replay = client.post(f"{url}/runs", json=request).raise_for_status().json()
+        assert replay["id"] == run["id"]
+        assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 2
+        assert client.post(f"{url}/runs", json=request | {
+            "operation": "timeline", "request_id": "invalid-combination",
+        }).status_code == 400
+
+
+def test_capture_changed_during_a_worker_is_never_published(tmp_path):
+    root = tmp_path / "cases"
+    with TestClient(create_app(root, memory_worker=worker_command(tmp_path))) as client:
+        case_id = create_case(client, "Memory capture changed during analysis")
+        folder = root / case_id
+        url, spec, run = start_run(client, case_id, timeout=3)
+        receipt_root = folder / "memory" / "runs" / run["id"]
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            logs = list(receipt_root.glob("attempt-1/unit-0/worker-*/worker.log"))
+            if logs and "plugin_started" in logs[0].read_text():
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail("The first memory worker did not start.")
+        capture = folder / "evidence" / "memory" / f"{spec['source_id']}.data"
+        capture.chmod(0o600)
+        capture.write_bytes(b"changed")
+        failed = wait_run(client, url, run["id"], {"failed"})
+        assert all(result["status"] == "error" for result in failed["results"])
+        assert "changed after it was acquired" in failed["error"]
+        assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 0
 
 
 def test_remove_one_extraction_preserves_its_receipt_grid_and_capture(tmp_path, monkeypatch):
@@ -403,3 +522,75 @@ def test_pending_manifest_reconciles_after_publication_without_reopening_dump(tm
         assert recovered["attempt"] == 1
         assert recovered["results"][0]["analysis_index"] == 0
         assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 1
+
+
+@pytest.mark.parametrize("phase", ["copy", "session"])
+def test_disk_full_during_memory_publication_preserves_the_attempt_for_resume(
+    tmp_path, monkeypatch, phase
+):
+    root = tmp_path / "cases"
+    worker = worker_command(tmp_path)
+    app = create_app(root, memory_worker=worker)
+
+    def disk_full(collection, report):
+        assert report["kind"] == "memory"
+        assert (collection / "collection.json").is_file()
+        raise OSError(errno.ENOSPC, "Controlled disk-full during publication")
+
+    open_path = Path.open
+
+    def full_on_copy(path, mode="r", *args, **kwargs):
+        if mode == "xb" and path.suffix == ".csv" and path.parents[1].name.startswith(".memory-"):
+            raise OSError(errno.ENOSPC, "Controlled disk-full during result copy")
+        return open_path(path, mode, *args, **kwargs)
+
+    with TestClient(app) as client:
+        case_id = create_case(client, "Disk full during memory publication")
+        url = f"/api/cases/{case_id}/memory"
+        source = (
+            client.post(
+                f"{url}/sources",
+                params={"name": "sample.raw", "os": "windows"},
+                headers={"content-type": "application/octet-stream"},
+                content=b"capture",
+            )
+            .raise_for_status()
+            .json()
+        )
+        with monkeypatch.context() as fault:
+            if phase == "session":
+                fault.setattr(app.state.library, "_restore_committed_collection_session", disk_full)
+            else:
+                fault.setattr(Path, "open", full_on_copy)
+            run = (
+                client.post(
+                    f"{url}/runs",
+                    json={
+                        "source_id": source["id"],
+                        "plugins": [{"id": "windows.pslist.PsList"}],
+                    },
+                )
+                .raise_for_status()
+                .json()
+            )
+            run_id = run["id"]
+            interrupted = wait_run(client, url, run_id, {"interrupted"})
+        assert interrupted["results"] == []
+        assert interrupted["progress"]["completed"] == 0
+        assert "space" in interrupted["error"].lower()
+
+    folder = root / case_id
+    run_folder = folder / "memory" / "runs" / run_id
+    [manifest] = run_folder.rglob("manifest.json")
+    saved = json.loads((run_folder / "run.json").read_bytes())
+    assert saved["pending"]["sha256"] == hashlib.sha256(manifest.read_bytes()).hexdigest()
+    MemorySources(folder).source_path(source["id"]).unlink()
+
+    with TestClient(create_app(root, memory_worker=worker)) as client:
+        client.post(f"{url}/runs/{run_id}/resume").raise_for_status()
+        recovered = wait_run(client, url, run_id, {"complete"})
+        assert recovered["attempt"] == run["attempt"]
+        [result] = recovered["results"]
+        assert result["status"] == "complete" and result["row_count"] == 2
+        assert result["analysis_index"] == 0
+        assert client.get(f"/api/cases/{case_id}").raise_for_status().json()["analysis_count"] == 1

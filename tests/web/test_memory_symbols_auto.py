@@ -338,6 +338,90 @@ def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
         assert run["results"][0]["row_count"] == 1
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="The Host worker targets Linux")
+@pytest.mark.parametrize(
+    "scan_complete, change_capture, hint", [(True, False, WIN), (False, False, None), (True, True, None)]
+)
+def test_windows_symbol_failure_keeps_only_a_candidate_from_the_original_capture(
+    tmp_path, monkeypatch, scan_complete, change_capture, hint
+):
+    from time import monotonic, sleep
+
+    from fastapi.testclient import TestClient
+
+    from fireblade.web import memory_jobs
+    from fireblade.web.server import create_app
+
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    root = tmp_path / "cases"
+    captures = []
+
+    def refuse_download(_):
+        if change_capture:
+            captures[0].chmod(0o600)
+            captures[0].write_bytes(b"changed capture sample")
+        return httpx.Response(403)
+
+    monkeypatch.setattr(
+        memory_jobs,
+        "MemorySymbolResolver",
+        lambda: resolver(httpx.MockTransport(refuse_download)),
+    )
+    plugin = "windows.pslist.PsList"
+    probe = {
+        "version": 1, "os": "windows", "status": "identified", "scan_complete": scan_complete,
+        "hints": [WIN | {"extra": "private worker diagnostic"}],
+    }
+    script = tmp_path / "memory_worker.py"
+    script.write_text(f"""
+import json
+import sys
+from pathlib import Path
+if sys.argv[1] == 'catalog':
+    print(json.dumps([{{'id': {plugin!r}}}]))
+else:
+    output = Path(sys.argv[sys.argv.index('--output') + 1])
+    request = json.loads(Path(sys.argv[sys.argv.index('--request') + 1]).read_text())
+    capture = Path(request['source_path']).stat()
+    assert request['source_identity'] == [
+        capture.st_dev, capture.st_ino, capture.st_size, capture.st_mtime_ns, capture.st_ctime_ns,
+    ]
+    metadata = {probe!r} if sys.argv[1] == 'probe' else {{
+        'version': 1, 'files': [], 'results': [{{
+            'plugin_id': {plugin!r}, 'requires_symbols': True, 'status': 'error',
+        }}],
+    }}
+    (output / 'manifest.json').write_text(json.dumps(metadata))
+""")
+    with TestClient(create_app(root, memory_worker=[sys.executable, str(script)])) as client:
+        case = client.post("/api/cases", json={"name": "Windows symbol failure"}).raise_for_status().json()["id"]
+        prefix = f"/api/cases/{case}/memory"
+        source = client.post(
+            f"{prefix}/sources",
+            params={"name": "windows.raw", "os": "windows"},
+            content=b"Windows symbol fixture",
+            headers={"content-type": "application/octet-stream"},
+        ).raise_for_status().json()
+        captures.append(root / case / "evidence" / "memory" / f"{source['id']}.data")
+        run = client.post(
+            f"{prefix}/runs", json={"source_id": source["id"], "plugins": [{"id": plugin}]}
+        ).raise_for_status().json()
+        deadline = monotonic() + 8
+        while run["status"] in {"queued", "running"} and monotonic() < deadline:
+            sleep(0.05)
+            run = client.get(f"{prefix}/runs/{run['id']}").raise_for_status().json()
+        if change_capture:
+            assert run["status"] == "failed", run
+            assert "changed after it was acquired" in run["error"]
+            assert "symbol_resolution" not in run
+            return
+        assert run["status"] == "needs_symbols", run
+        resolution = run["symbol_resolution"]
+        assert resolution["status"] == "manual"
+        assert "403" in resolution["message"]
+        assert resolution.get("hint") == hint
+
+
 @requires_host_storage
 def test_linux_symbols_accept_the_escaped_debian_release_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)

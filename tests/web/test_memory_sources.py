@@ -512,6 +512,45 @@ def test_wrong_upload_hash_cannot_publish_and_can_be_discarded(tmp_path):
         store.get_upload(token)
 
 
+def test_upload_status_and_delete_respond_during_sha_verification(tmp_path, monkeypatch):
+    from threading import Event
+
+    from fastapi.testclient import TestClient
+
+    from fireblade.web.server import create_app
+
+    digest = memory_sources.hashlib.file_digest
+    started = Event()
+    release = Event()
+
+    def slow_sha(stream, algorithm):
+        started.set()
+        assert release.wait(8), "The upload verification did not receive its release signal."
+        return digest(stream, algorithm)
+
+    with TestClient(create_app(tmp_path / "cases")) as client, ThreadPoolExecutor(3) as threads:
+        case_id = client.post("/api/cases", json={"name": "Verifying memory upload"}).json()["id"]
+        uploads = f"/api/cases/{case_id}/memory/uploads"
+        upload = client.post(uploads, json={"name": "capture.raw", "os": "linux", "size": len(PAYLOAD)})
+        endpoint = f"{uploads}/{upload.raise_for_status().json()['id']}"
+        client.put(
+            f"{endpoint}/chunks/0", content=PAYLOAD, headers={"content-type": "application/octet-stream"}
+        ).raise_for_status()
+
+        monkeypatch.setattr(memory_sources.hashlib, "file_digest", slow_sha)
+        completion = threads.submit(client.post, f"{endpoint}/complete")
+        try:
+            assert started.wait(3)
+            status = threads.submit(client.get, endpoint).result(timeout=2).raise_for_status().json()
+            assert status["offset"] == len(PAYLOAD) and "source" not in status
+            assert threads.submit(client.delete, endpoint).result(timeout=2).status_code == 409
+            assert client.get("/health").status_code == 200
+        finally:
+            release.set()
+        assert completion.result(timeout=3).raise_for_status().json()["sha256"] == DIGEST
+        assert client.get(endpoint).json()["source"]["sha256"] == DIGEST
+
+
 def test_concurrent_chunks_cannot_acknowledge_the_same_offset(tmp_path):
     store = memory_sources.MemorySources(tmp_path)
     token = store.begin_upload("capture.raw", "linux", len(PAYLOAD))["id"]

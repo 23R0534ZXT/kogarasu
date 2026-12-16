@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -20,9 +21,15 @@ from pathlib import Path
 from fireblade.core import case_workspace
 from fireblade.core.collection import atomic_json
 from fireblade.core.layout import write_json
-from fireblade.web import memory_archives, memory_artifacts, memory_results, offline
+from fireblade.web import (
+    memory_archives,
+    memory_artifacts,
+    memory_results,
+    memory_statistics,
+    offline,
+)
 from fireblade.web.memory_sources import MemorySources
-from fireblade.web.memory_symbols import MemorySymbolResolver, SymbolLookupError
+from fireblade.web.memory_symbols import MemorySymbolResolver, SymbolLookupError, windows_pdb_hint
 from fireblade.web.service import ServiceError, _case_operation
 
 WORKER = ("/opt/kogarasu/volweb-worker/bin/python", "-m", "kogarasu_volweb_worker")
@@ -46,6 +53,10 @@ class _Stopped(Exception):
 
 
 class _NeedsSymbols(Exception):
+    pass
+
+
+class _PublicationInterrupted(Exception):
     pass
 
 
@@ -193,22 +204,25 @@ class MemoryRuns:
         job = self.library._jobs.get(_job_id(path.parents[3].name, record["id"]))
         if recover and record["status"] in ACTIVE and (not job or job.get("finished")):
             record.update(status="interrupted", error="Host stopped before this run finished.")
+            if (record.get("symbol_resolution") or {}).get("status") == "resolving":
+                record.pop("symbol_resolution")
             _save_record(path, record)
         return record
 
     @staticmethod
     def _public(record):
-        return {
-            key: value
-            for key, value in record.items()
-            if key not in {"version", "request", "request_id", "pending", "retirement"}
-        } | {
+        private = {"version", "request", "request_id", "pending", "retirement", "plugin_categories"}
+        return {key: value for key, value in record.items() if key not in private} | {
             "files": [
                 {key: value for key, value in entry.items() if key != "storage"}
                 for entry in record["files"]
             ],
             "results": [
-                {key: value for key, value in entry.items() if key != "storage"}
+                {
+                    key: value
+                    for key, value in entry.items()
+                    if key not in {"storage", "recorded_at"}
+                }
                 for entry in record["results"]
             ],
         }
@@ -255,6 +269,20 @@ class MemoryRuns:
             "runs": records,
         }
 
+    def statistics(self, case_id, source_id):
+        folder = self.library.library.folder(case_id)
+        self.library.library.read(case_id)
+        MemorySources(folder).get_source(source_id)
+
+        def receipts():
+            for run_id in self._run_ids(case_id):
+                with suppress(FileNotFoundError):
+                    record = _load_record(self._record_path(case_id, run_id))
+                    if record.get("id") == run_id:
+                        yield record
+
+        return memory_statistics.summarize(source_id, receipts())
+
     def _check_request(self, case_id, request):
         storage = self.sources(case_id)
         source = storage.get_source(request["source_id"])
@@ -268,6 +296,8 @@ class MemoryRuns:
         else:
             names = {item["id"] for item in available if item.get("analysis_available", True)}
         plugins = request["plugins"]
+        if request.get("include_timeline") and request["operation"] != "plugins":
+            raise ValueError("Include Timeline is available for an artifact plug-in run.")
         if any(plugin["id"] not in names for plugin in plugins):
             raise ValueError("Select plug-ins available for this memory image.")
         if request["operation"] == "plugins" and not plugins:
@@ -279,7 +309,8 @@ class MemoryRuns:
         timeout = request["options"].get("timeout", 180)
         if type(timeout) is not int or not 1 <= timeout <= 3600:
             raise ValueError("Choose a timeout between 1 and 3600 seconds.")
-        return source
+        categories = {item["id"]: item["category"] for item in available if "category" in item}
+        return source, categories
 
     def _existing_request(self, path, request):
         if not path.exists():
@@ -299,7 +330,7 @@ class MemoryRuns:
                 if existing := self._existing_request(path, request):
                     return existing
             self._need_worker()
-            source = self._check_request(case_id, request)
+            source, categories = self._check_request(case_id, request)
             with self.library._lock:
                 if existing := self._existing_request(path, request):
                     return existing
@@ -312,6 +343,7 @@ class MemoryRuns:
                     "request": request,
                     "operation": request["operation"],
                     "plugins": request["plugins"],
+                    "plugin_categories": categories,
                     "status": "queued",
                     "attempt": 1,
                     "created": _now(),
@@ -319,16 +351,24 @@ class MemoryRuns:
                     "files": [],
                     "events": [],
                     "error": None,
-                    "progress": {"completed": 0, "total": self._total(request), "plugin": None},
+                    "progress": {"completed": 0, "total": len(self._units(request)), "plugin": None},
                     "symbols": self.sources(case_id).list_symbols(),
                 }
+                if request.get("include_timeline"):
+                    record["include_timeline"] = True
                 _save_record(path, record)
                 self._launch(case_id, path, record)
                 return self._public(record)
 
     @staticmethod
-    def _total(request):
-        return len(request["plugins"]) if request["operation"] == "plugins" else 1
+    def _units(request):
+        operation, plugins = request["operation"], request["plugins"]
+        if operation != "plugins":
+            return [(operation, plugins, plugins[0]["id"] if plugins else operation)]
+        units = [(operation, [plugin], plugin["id"]) for plugin in plugins]
+        if request.get("include_timeline"):
+            units.append(("timeline", [], "timeline"))
+        return units
 
     def _launch(self, case_id, path, record):
         job_id = _job_id(case_id, record["id"])
@@ -422,6 +462,8 @@ class MemoryRuns:
             self._terminal(path, "interrupted" if self.library._closing else "cancelled")
         except _NeedsSymbols as exc:
             self._terminal(path, "needs_symbols", str(exc))
+        except _PublicationInterrupted as exc:
+            self._terminal(path, "interrupted", str(exc))
         except Exception as exc:
             self._terminal(path, "failed", (str(exc) or type(exc).__name__)[:500])
         finally:
@@ -446,6 +488,8 @@ class MemoryRuns:
             }:
                 status, error = "cancelled", None
             record.update(status=status, error=error)
+            if (record.get("symbol_resolution") or {}).get("status") == "resolving":
+                record.pop("symbol_resolution")
             _save_record(path, record)
 
     def _run_selected(self, case_id, path, cancel, job):
@@ -454,26 +498,25 @@ class MemoryRuns:
             return
         storage = self.sources(case_id)
         request = record["request"]
-        units = (
-            [[plugin] for plugin in request["plugins"]]
-            if request["operation"] == "plugins"
-            else [request["plugins"]]
-        )
+        units = self._units(request)
+        verified_source = None
         for position in range(record["progress"]["completed"], len(units)):
-            plugins = units[position]
-            label = plugins[0]["id"] if plugins else request["operation"]
+            operation, plugins, label = units[position]
             progress = {"completed": position, "total": len(units), "plugin": label}
             record = self._checkpoint(path, cancel, progress=progress)
             if record["status"] == "paused":
                 return
             with self.library._lock:
                 job.update(message=f"Analysing memory: {label}", progress=progress)
-            report, work = self._execute_unit(
-                case_id, path, record, storage, plugins, label, cancel, job
+            report, work, verified_source = self._execute_unit(
+                case_id, path, record, storage, operation, plugins, label, cancel, job, verified_source
             )
             with self.library._lock:
                 current = self._read(path, recover=False)
-                current["results"].extend(report["results"])
+                recorded_at = _now()
+                current["results"].extend(
+                    {**entry, "recorded_at": recorded_at} for entry in report["results"]
+                )
                 current["files"].extend(report["files"])
                 current["progress"]["completed"] = position + 1
                 current.pop("pending", None)
@@ -485,7 +528,7 @@ class MemoryRuns:
                     {
                         "sequence": len(events) + 1,
                         "plugin_id": label,
-                        "time": _now(),
+                        "time": recorded_at,
                         "status": report["results"][0]["status"]
                         if report["results"]
                         else "complete",
@@ -508,7 +551,16 @@ class MemoryRuns:
         else:
             self._terminal(path, "complete")
 
-    def _execute_unit(self, case_id, path, record, storage, plugins, label, cancel, job):
+    def _execute_unit(
+        self, case_id, path, record, storage, operation, plugins, label, cancel, job, source
+    ):
+        def check_cancel():
+            if cancel.is_set():
+                raise _Stopped
+
+        def verify_source(previous):
+            return storage.analysis_source(record["source"], previous=previous, check=check_cancel)
+
         index = record["progress"]["completed"]
         attempt = record["attempt"]
         unit = _verify_directory(path.parent / f"attempt-{attempt}" / f"unit-{index}", create=True)
@@ -530,10 +582,11 @@ class MemoryRuns:
                     if hashlib.sha256(manifest_path.read_bytes()).hexdigest() != pending["sha256"]:
                         raise ValueError("The pending memory manifest changed before publication.")
                 else:
-                    source_path = storage.source_path(record["source_id"])
+                    source = verify_source(source)
                     manifest = self._prepare_unit(
-                        work, output, record, source_path, storage, plugins, cancel
+                        work, output, record, source, storage, operation, plugins, cancel
                     )
+                    verify_source(source)
                     if self._needs_symbols(manifest):
                         if (record.get("symbol_resolution") or {}).get("status") in {
                             "resolved",
@@ -543,21 +596,30 @@ class MemoryRuns:
                                 "The worker still needs exact kernel symbols. Import them and resume."
                             )
                         record = self._resolve_symbols(
-                            path, work, record, storage, source_path, cancel, job
+                            path,
+                            work,
+                            record,
+                            storage,
+                            source,
+                            cancel,
+                            job,
+                            check_source=lambda: verify_source(source),
                         )
+                        verify_source(source)
                         previous = work
                         work = Path(tempfile.mkdtemp(prefix="worker-", dir=unit))
                         output = work / "output"
                         manifest_path = output / "manifest.json"
                         shutil.rmtree(previous, ignore_errors=True)
                         manifest = self._prepare_unit(
-                            work, output, record, source_path, storage, plugins, cancel
+                            work, output, record, source, storage, operation, plugins, cancel
                         )
+                        verify_source(source)
                         if self._needs_symbols(manifest):
                             raise _NeedsSymbols(
                                 "The downloaded symbols did not satisfy the worker. Import exact kernel symbols and resume."
                             )
-                if record["operation"] in {"plugins", "extract"} and [
+                if operation in {"plugins", "extract"} and [
                     item.get("plugin_id") for item in manifest.get("results", [])
                 ] != [plugin["id"] for plugin in plugins]:
                     raise ValueError("The worker returned output for an unexpected memory plug-in.")
@@ -576,15 +638,26 @@ class MemoryRuns:
                         persisted["status"] = "publishing"
                     _save_record(path, persisted)
                     job.update(committing=True, status="publishing")
-                report = memory_results.publish_memory_results(
-                    self.library,
-                    case_id,
-                    record["id"],
-                    attempt,
-                    record["source"],
-                    output,
-                    manifest,
-                )
+                try:
+                    report = memory_results.publish_memory_results(
+                        self.library,
+                        case_id,
+                        record["id"],
+                        attempt,
+                        record["source"],
+                        output,
+                        manifest,
+                    )
+                except (OSError, ValueError, ServiceError) as exc:
+                    disk_full = any(
+                        isinstance(error, OSError) and error.errno == errno.ENOSPC
+                        for error in (exc, exc.__cause__)
+                    )
+                    if disk_full:
+                        raise _PublicationInterrupted(
+                            "The case ran out of space while publishing. Free space and resume the run."
+                        ) from exc
+                    raise
         except TimeoutError:
             report = {
                 "results": [
@@ -617,9 +690,11 @@ class MemoryRuns:
             raise
         for entry in report["results"] + report["files"]:
             entry["attempt"] = attempt
+        for result in report["results"]:
+            result["operation"] = operation
         for index, item in enumerate(report["files"]):
             item["id"] = f"{attempt}-{record['progress']['completed']}-{index}"
-        return report, work
+        return report, work, source
 
     @staticmethod
     def _needs_symbols(manifest):
@@ -628,30 +703,36 @@ class MemoryRuns:
             for entry in manifest.get("results", ())
         )
 
-    def _resolve_symbols(self, path, work, record, storage, source_path, cancel, job):
+    def _resolve_symbols(self, path, work, record, storage, source, cancel, job, *, check_source):
         family = record["source"]["os"]
+        source_path, source_identity = source
+        hint = None
 
         def check_cancel():
             if cancel.is_set():
                 raise _Stopped
 
         def resolve_with(scratch):
+            nonlocal hint
             probe, _ = self._aux_worker(
                 scratch,
                 "probe",
                 {
                     "version": 1,
                     "source_path": str(source_path),
+                    "source_identity": source_identity,
                     "os": family,
                     "options": {"timeout": 180},
                 },
                 cancel,
             )
+            check_source()
             if probe.get("status") != "identified" or probe.get("os") != family:
                 raise SymbolLookupError(
                     "The worker could not identify one exact kernel. Verify the capture and its "
                     "selected operating system or import known matching symbols."
                 )
+            hint = windows_pdb_hint(probe)
 
             def convert_pdb(pdb, hint):
                 result, output = self._aux_worker(
@@ -691,13 +772,17 @@ class MemoryRuns:
             with tempfile.TemporaryDirectory(prefix="symbol-resolution-", dir=work) as directory:
                 symbol = resolve_with(Path(directory))
         except (OSError, ValueError, TimeoutError, ServiceError) as exc:
+            check_source()
             with self.library._lock:
                 current = self._read(path, recover=False)
                 current["symbol_resolution"] = {"status": "manual", "message": str(exc)[:500]}
+                if hint is not None:
+                    current["symbol_resolution"]["hint"] = hint
                 _save_record(path, current)
             raise _NeedsSymbols(
                 str(exc)[:500] or "Import exact kernel symbols and resume."
             ) from exc
+        check_source()
         with self.library._lock:
             current = self._read(path, recover=False)
             current["symbols"] = storage.list_symbols()
@@ -717,7 +802,8 @@ class MemoryRuns:
         (work / "cache").mkdir()
         return self._worker(work, output, request, cancel, verb=verb), output
 
-    def _prepare_unit(self, work, output, record, source_path, storage, plugins, cancel):
+    def _prepare_unit(self, work, output, record, source, storage, operation, plugins, cancel):
+        source_path, source_identity = source
         output.mkdir()
         (work / "cache").mkdir()
         symbol_root = work / "symbols"
@@ -741,42 +827,49 @@ class MemoryRuns:
             {
                 "version": 1,
                 "source_path": str(source_path),
+                "source_identity": source_identity,
                 "os": family,
                 "plugins": plugins,
                 "symbol_paths": [str(symbol_root)],
-                "operation": request["operation"],
+                "operation": operation,
                 "options": request["options"],
             } | preferred,
             cancel,
         )
 
     def _worker(self, work, output, request, cancel, *, verb="run"):
+        if cancel.is_set():
+            raise _Stopped
         request_path = work / "request.json"
         write_json(request_path, request, max_bytes=MAX_RECORD)
         log_path = work / "worker.log"
         deadline = time.monotonic() + request["options"].get("timeout", 180)
-        with log_path.open("wb") as log:
-            process = subprocess.Popen(
-                [*self.command, verb, "--request", str(request_path), "--output", str(output)],
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                env=_environment(work),
-                cwd=work,
-                start_new_session=True,
-            )
-            try:
-                while process.poll() is None:
-                    if cancel.wait(0.05):
-                        raise _Stopped
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError
-                    if log_path.stat().st_size > MAX_WORKER_LOG:
-                        raise ServiceError("The memory worker exceeded its log limit.")
-            finally:
-                _terminate(process)
-                # The request carries case paths and potentially rule text.
-                request_path.unlink(missing_ok=True)
+        try:
+            with log_path.open("wb") as log:
+                if cancel.is_set():
+                    raise _Stopped
+                process = subprocess.Popen(
+                    [*self.command, verb, "--request", str(request_path), "--output", str(output)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    env=_environment(work),
+                    cwd=work,
+                    start_new_session=True,
+                )
+                try:
+                    while process.poll() is None:
+                        if cancel.wait(0.05):
+                            raise _Stopped
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError
+                        if log_path.stat().st_size > MAX_WORKER_LOG:
+                            raise ServiceError("The memory worker exceeded its log limit.")
+                finally:
+                    _terminate(process)
+        finally:
+            # The request carries case paths and potentially rule text.
+            request_path.unlink(missing_ok=True)
         if process.returncode:
             with log_path.open("rb") as log:
                 log.seek(max(0, log_path.stat().st_size - 1000))

@@ -13,6 +13,8 @@ from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from fireblade.core.errors import OperationCancelled, job_cancelled
+
 BLOCK_BYTES = 1024**2
 MAX_SOURCE_BYTES = 4 * 1024**4
 MAX_SYMBOL_BYTES = 256 * 1024**2
@@ -33,6 +35,10 @@ class UploadOffsetConflict(ValueError):
     def __init__(self, expected_offset: int):
         super().__init__(f"Resume the memory upload at byte {expected_offset}.")
         self.expected_offset = expected_offset
+
+
+class UploadInProgress(ValueError):
+    """A memory upload is currently being written or verified."""
 
 
 @contextmanager
@@ -101,6 +107,18 @@ def _publish_file(staging: int, name: str, final: int, filename: str) -> bool:
         return False
     os.fsync(final)
     return True
+
+
+def _verified_digest(stream, check):
+    if check is None:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+    digest = hashlib.sha256()
+    while True:
+        check()
+        block = stream.read(BLOCK_BYTES)
+        if not block:
+            return digest.hexdigest()
+        digest.update(block)
 
 
 def _fingerprint(stream):
@@ -404,12 +422,12 @@ class MemorySources:
         return base / "evidence" / ".destinations" / destination / "memory" / name
 
     @staticmethod
-    def _verify_open_file(stream, record: dict, verify: bool = True) -> tuple:
+    def _verify_open_file(stream, record: dict, verify: bool = True, *, check=None) -> tuple:
         before = _fingerprint(stream)
         if (
             before[2] == record["size"]
             and (
-                not verify or hashlib.file_digest(stream, "sha256").hexdigest() == record["sha256"]
+                not verify or _verified_digest(stream, check) == record["sha256"]
             )
             and _fingerprint(stream) == before
         ):
@@ -489,6 +507,8 @@ class MemorySources:
                 size += len(block)
                 if size > limit or (expected_size is not None and size > expected_size):
                     raise ValueError("The memory file exceeds its declared size or storage limit.")
+                if expected_size is None:
+                    _ensure_space(staging, len(block))
                 digest.update(block)
                 stream.write(block)
             sha256 = digest.hexdigest()
@@ -513,6 +533,8 @@ class MemorySources:
                 record["archive"] = archive
             if remote is not None:
                 record["remote"] = remote
+            if archive is not None and job_cancelled():
+                raise OperationCancelled()
             return self._publish(kind, area, record, staging, filename)
 
     def add_source(
@@ -688,11 +710,11 @@ class MemorySources:
         return self._public(self._find("symbols", identifier)[1])
 
     @contextmanager
-    def open_source(self, identifier: str, *, verify: bool = True):
+    def open_source(self, identifier: str, *, verify: bool = True, check=None):
         """Use a single verified file handle for archive inspection and member extraction."""
         base, record, _ = self._find("sources", identifier)
         with _open_file(self._record_path(base, "sources", record)) as stream:
-            fingerprint = self._verify_open_file(stream, record, verify)
+            fingerprint = self._verify_open_file(stream, record, verify, check=check)
             stream.seek(0)
             yield stream, fingerprint
 
@@ -701,6 +723,21 @@ class MemorySources:
         path = self._record_path(base, "sources", record)
         self._verify(path, record, verify)
         return path
+
+    def analysis_source(self, source, *, previous=None, check=None):
+        """Pin the receipt and verify a capture, then compare its identity within one run."""
+        base, record, _ = self._find("sources", source["id"])
+        if self._public(record) != source:
+            raise ValueError("The memory source receipt changed after analysis was requested.")
+        path = self._record_path(base, "sources", record)
+        with _open_file(path) as stream:
+            if check:
+                check()
+            fingerprint = self._verify_open_file(stream, record, previous is None, check=check)
+            identity = path, fingerprint
+            if previous is not None and identity != previous:
+                raise ValueError("The memory file changed after it was acquired.")
+        return identity
 
     def symbol_path(self, identifier: str, *, verify: bool = True) -> Path:
         base, record, _ = self._find("symbols", identifier)
@@ -711,8 +748,22 @@ class MemorySources:
     def _uploads(self) -> Path:
         return self._staging(self.case_folder) / "sessions"
 
+    def _read_upload(self, upload_id: str) -> dict:
+        if not isinstance(upload_id, str) or not UPLOAD_ID.fullmatch(upload_id):
+            raise ValueError("Invalid memory upload ID.")
+        record = _read_record(self._uploads() / (upload_id + ".json"))
+        if (
+            record.get("version") != 1
+            or record.get("id") != upload_id
+            or type(record.get("size")) is not int
+            or type(record.get("offset")) is not int
+            or not 0 <= record["offset"] <= record["size"]
+        ):
+            raise ValueError("Invalid memory upload receipt.")
+        return record
+
     @contextmanager
-    def _locked_upload(self, upload_id: str):
+    def _locked_upload(self, upload_id: str, *, wait: bool = True):
         import fcntl
 
         if not isinstance(upload_id, str) or not UPLOAD_ID.fullmatch(upload_id):
@@ -725,17 +776,11 @@ class MemorySources:
                 dir_fd=directory,
             )
             with os.fdopen(lock, "rb") as stream:
-                fcntl.flock(stream, fcntl.LOCK_EX)
-                record = _read_record(self._uploads() / (upload_id + ".json"))
-                if (
-                    record.get("version") != 1
-                    or record.get("id") != upload_id
-                    or type(record.get("size")) is not int
-                    or type(record.get("offset")) is not int
-                    or not 0 <= record["offset"] <= record["size"]
-                ):
-                    raise ValueError("Invalid memory upload receipt.")
-                yield directory, record
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise UploadInProgress("This memory upload is busy. Try again shortly.") from exc
+                yield directory, self._read_upload(upload_id)
 
     @staticmethod
     def _save_upload(directory: int, upload: dict) -> None:
@@ -801,10 +846,15 @@ class MemorySources:
         return self._public_upload(upload)
 
     def get_upload(self, upload_id: str) -> dict:
-        with self._locked_upload(upload_id) as (_, upload):
-            return self._public_upload(upload)
+        # Writers replace the receipt atomically, so readers see the last confirmed offset.
+        return self._public_upload(self._read_upload(upload_id))
 
     def write_upload(self, upload_id: str, offset: int, chunks: Iterable[bytes]) -> dict:
+        current = self._read_upload(upload_id)
+        if current["offset"] == current["size"]:
+            if offset != current["offset"]:
+                raise UploadOffsetConflict(current["offset"])
+            raise ValueError("The memory upload has received all of its bytes.")
         with self._locked_upload(upload_id) as (directory, upload):
             if type(offset) is not int or offset != upload["offset"]:
                 raise UploadOffsetConflict(upload["offset"])
@@ -873,7 +923,7 @@ class MemorySources:
             return source
 
     def abort_upload(self, upload_id: str) -> None:
-        with self._locked_upload(upload_id) as (directory, upload):
+        with self._locked_upload(upload_id, wait=False) as (directory, upload):
             if "source" in upload:
                 raise ValueError("This memory upload has already been published as a source.")
             area = self._destination(upload["destination"])
