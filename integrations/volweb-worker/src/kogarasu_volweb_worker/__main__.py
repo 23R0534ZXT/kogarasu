@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
@@ -464,7 +465,10 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
 
         constructed._decode_cap = decode_cap
     if timeline_sources is not None:
+        from .timeline_events import timeline_rows
+
         constructed.usable_plugins = list(dict.fromkeys(selected_timeline))
+        constructed._generator = partial(timeline_rows, constructed)
         if request.preferred_symbol is not None:
             constructed.automagics = selected_automagics
     return constructed.run()
