@@ -7,6 +7,8 @@ on:
       - '.github/workflows/volweb-distribution-qualification.yml'
       - 'scripts/recette/qualify_volweb_compose.py'
       - 'scripts/recette/volweb-compose.override.yaml'
+      - 'scripts/recette/compare_memory_large.py'
+      - 'scripts/recette/prepare_debian_guest.sh'
 
 permissions:
   contents: read
@@ -40,6 +42,9 @@ jobs:
           chmod 0444 fixtures/*
           python3 -m venv "$RUNNER_TEMP/compose-venv"
           "$RUNNER_TEMP/compose-venv/bin/python" -m pip install 'websockets==15.0.1'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio
+          bash "$GITHUB_WORKSPACE/scripts/recette/prepare_debian_guest.sh" "$RUNNER_TEMP/volweb/debian"
 
       - name: Run both applications on the same Wheezy fixture
         shell: bash
@@ -101,6 +106,8 @@ jobs:
           symbol=Debian_3.2.57-3+deb7u2_3.2.0-4-amd64_x64.json.xz
           "${compose[@]}" exec -T -u root volweb-backend mkdir -p /home/app/web/media/symbols/linux
           "${compose[@]}" cp "$work/fixtures/$symbol" "volweb-backend:/home/app/web/media/symbols/linux/$symbol"
+          modern_symbol=Debian_6.12.117+deb13-amd64_6.12.117-1_amd64.json.xz
+          "${compose[@]}" cp "$work/debian/$modern_symbol" "volweb-backend:/home/app/web/media/symbols/linux/$modern_symbol"
           "${compose[@]}" exec -T -u app -e HOME=/home/app -e VOLWEB_RECIPE_PASS volweb-backend python manage.py shell --no-imports -c '
           import os
           from django.contrib.auth import get_user_model, BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
@@ -123,6 +130,10 @@ jobs:
           curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:8080/health | jq -e '.status == "ok"'
           "$RUNNER_TEMP/compose-venv/bin/python" -m scripts.recette.qualify_volweb_compose --capture "$work/fixtures/linux-sample-1.bin" \
             --symbol "$work/fixtures/$symbol" --session "$work/session" --report artifacts/volweb-distribution.json
+          "$RUNNER_TEMP/compose-venv/bin/python" -m scripts.recette.compare_memory_large \
+            --fixtures "$work/fixtures" --kernel "$work/debian/kernel/boot/vmlinuz-6.12.117+deb13-amd64" \
+            --initrd "$work/debian/initramfs.cpio.gz" --symbol "$work/debian/$modern_symbol" \
+            --session "$work/session" --report artifacts/volweb-host-8gib.json
 
       - uses: actions/upload-artifact@v4
         if: always()

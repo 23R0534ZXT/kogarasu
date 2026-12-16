@@ -91,7 +91,7 @@ def fingerprint(rows):
     ).hexdigest()
 
 
-def volweb_result(capture, session, password):
+def open_volweb(password):
     api = VolWeb()
     front = api.request("GET", "/").decode()
     assets = re.findall(r'<script[^>]+src="([^"]+)"', front)
@@ -104,6 +104,10 @@ def volweb_result(capture, session, password):
     api.token = api.json(
         "POST", "/core/token/", body={"username": "memory-recipe", "password": password}
     )["access"]
+    return api
+
+
+def add_volweb_evidence(api, capture):
     case = api.json(
         "POST",
         "/api/cases/",
@@ -124,8 +128,10 @@ def volweb_result(capture, session, password):
             "status": -2,
         },
     )
-    identifier = evidence["id"]
-    route = f"/api/evidence/{identifier}/plugin/{PLUGIN}/"
+    return evidence["id"]
+
+
+def volweb_analyse(api, identifier, session, plugins):
     notifications = {}
     started = time.monotonic()
     with connect(
@@ -139,8 +145,8 @@ def volweb_result(capture, session, password):
             "/api/evidence/tasks/selective-extraction/",
             body={
                 "id": identifier,
-                "plugins": [PLUGIN],
-                "plugin_timeout": 60,
+                "plugins": plugins,
+                "plugin_timeout": 120,
                 "run_timeliner": False,
             },
         )
@@ -153,12 +159,22 @@ def volweb_result(capture, session, password):
         notifications == {"started": None, "finished": "true"},
         f"Wrong WebSocket states: {notifications}",
     )
-    body = api.json("GET", route)
-    rows, digest = fingerprint(flatten(body["artefacts"]))
+    outputs = {}
+    for plugin in plugins:
+        body = api.json("GET", f"/api/evidence/{identifier}/plugin/{plugin}/")
+        outputs[plugin] = list(flatten(body["artefacts"]))
+    return outputs, time.monotonic() - started, notifications
+
+
+def volweb_result(capture, session, password):
+    api = open_volweb(password)
+    identifier = add_volweb_evidence(api, capture)
+    outputs, elapsed, notifications = volweb_analyse(api, identifier, session, [PLUGIN])
+    rows, digest = fingerprint(outputs[PLUGIN])
     return {
         "rows": rows,
         "canonical_sha256": digest,
-        "seconds": time.monotonic() - started,
+        "seconds": elapsed,
         "websocket": notifications,
     }
 
