@@ -624,12 +624,15 @@ def export_package(
     include_case_files=False,
     include_extra_files=False,
     closed_documents=(),
+    unregistered_documents=(),
     include_unregistered_evidence=False,
     required_sources=None,
     max_bytes=None,
     external_folders=(),
 ):
     documents = list(documents)
+    registered_count = len(documents)
+    documents.extend(unregistered_documents)
     open_count = len(documents)
     documents.extend(closed_documents)
     case_folder = library.folder(data["id"]).resolve()
@@ -724,9 +727,8 @@ def export_package(
             for number, document in enumerate(documents):
                 check_cancelled()
                 member = f"analyses/{number:04}.timeline"
-                if number >= open_count:
-                    # The lease protects the closed file. Validate the exact bytes
-                    # being packed on a private copy without opening the original.
+                if number >= registered_count:
+                    # Validate closed and unregistered grids on a private copy.
                     wal = Path(str(document.path) + ".wal")
                     if wal.exists():
                         raise ValueError("Close the analysis before archiving its pending changes.")

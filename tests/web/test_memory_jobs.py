@@ -668,3 +668,58 @@ def test_cancelling_interrupted_publication_releases_only_worker_staging(
         assert len(imported["results"]) == int(committed)
         if committed:
             assert imported["results"][0]["operation"] == "plugins"
+
+
+@pytest.mark.parametrize("tampered", [False, True])
+def test_package_recovers_committed_memory_before_the_case_register_is_written(
+    tmp_path, monkeypatch, tampered
+):
+    root = tmp_path / "cases"
+    app = create_app(root, memory_worker=worker_command(tmp_path))
+    library = app.state.library
+
+    def disk_full(collection, report):
+        assert (collection / "collection.json").is_file()
+        assert report["kind"] == "memory"
+        raise OSError(errno.ENOSPC, "Controlled disk full before the case register")
+
+    with TestClient(app) as client:
+        case_id = create_case(client, "Memory with an unregistered committed grid")
+        with monkeypatch.context() as fault:
+            fault.setattr(library, "_restore_committed_collection_session", disk_full)
+            url, spec, run = start_run(client, case_id)
+            wait_run(client, url, run["id"], {"interrupted"})
+
+        deadline = time.monotonic() + 5
+        while client.get("/health").json()["busy"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert client.post(f"{url}/runs/{run['id']}/cancel").raise_for_status().json()["status"] == "cancelled"
+        folder = root / case_id
+        assert library.library.read(case_id)["collections"] == []
+        assert not list((folder / "memory" / "runs" / run["id"]).rglob("manifest.json"))
+        [grid] = (folder / "collections").rglob("*.timeline")
+        original_register = (folder / "case.json").read_bytes()
+        with grid.open("rb") as stream:
+            original_grid = hashlib.file_digest(stream, "sha256").hexdigest()
+
+        if tampered:
+            [csv] = (folder / "collections").rglob("*.csv")
+            csv.write_bytes(b"different bytes")
+            with pytest.raises(ValueError, match="memory output has changed"):
+                library.export_package(case_id, include_sources=False)
+            assert (folder / "case.json").read_bytes() == original_register
+            return
+
+        library.export_package(case_id, include_sources=False)
+        restored_id = library.import_package(library.package_file(case_id))["id"]
+        recovered = client.get(
+            f"/api/cases/{restored_id}/memory/runs/{run['id']}"
+        ).raise_for_status().json()
+        assert recovered["status"] == "cancelled"
+        [result] = recovered["results"]
+        assert result["operation"] == "plugins" and result["analysis_index"] == 0
+        assert library.rows(restored_id, 0, filters=[(2, "contains", "explorer")])["total"] == 1
+        assert (folder / "case.json").read_bytes() == original_register
+        with grid.open("rb") as stream:
+            assert hashlib.file_digest(stream, "sha256").hexdigest() == original_grid
+        assert MemorySources(folder).source_path(spec["source_id"]).read_bytes() == b"capture"

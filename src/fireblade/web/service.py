@@ -1986,7 +1986,8 @@ class Library:
         from fireblade.web.memory_jobs import MemoryRuns
 
         self._require_idle_case(identifier, imports_only=True)
-        MemoryRuns(self).recover_removals(identifier)
+        memory = MemoryRuns(self)
+        memory.recover_removals(identifier)
         if progress:
             progress("Portable case · fingerprints of the analyses")
         data = self.library.read(identifier)
@@ -1997,6 +1998,8 @@ class Library:
         # extra files, without rewriting the original case on export.
         registered = {(folder / entry["path"]).resolve() for entry in data["collections"]}
         reports, _ = self._recorded_import_reports(folder)
+        unregistered = list(memory.unregistered_publications(identifier, registered))
+        reports.extend((directory, report) for directory, report, _ in unregistered)
         for directory, report in reports:
             if (
                 directory.resolve() not in registered
@@ -2022,6 +2025,15 @@ class Library:
             (position for position, entry in enumerate(self._analyses(data)) if entry["active"]),
             -1,
         )
+        existing = {Path(document.path).resolve() for document in documents + closed}
+        portable_memory = [
+            document
+            for _, _, snapshots in unregistered
+            for document in snapshots
+            if Path(document.path).resolve() not in existing
+        ]
+        if not documents and portable_memory:
+            active = 0
         # The archive is written outside the case folder: a file inside it would
         # change while it is being packed, and the packer refuses that.
         target = case_output_path(self.root, identifier, "package")
@@ -2035,6 +2047,7 @@ class Library:
             include_sources=include_sources,
             include_case_files=True,
             closed_documents=closed,
+            unregistered_documents=portable_memory,
             max_bytes=4 * 1024**4,
             external_folders=tuple(external.items()),
         )

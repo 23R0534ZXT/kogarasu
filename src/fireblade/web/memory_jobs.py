@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import errno
 import hashlib
 import json
@@ -21,6 +22,7 @@ from pathlib import Path
 from fireblade.core import case_workspace
 from fireblade.core.collection import atomic_json
 from fireblade.core.layout import write_json
+from fireblade.core.models import AnalysisSnapshot, View
 from fireblade.web import (
     memory_archives,
     memory_artifacts,
@@ -28,6 +30,7 @@ from fireblade.web import (
     memory_statistics,
     offline,
 )
+from fireblade.web.memory_downloads import open_verified_output
 from fireblade.web.memory_sources import MemorySources, _directory, _open_file
 from fireblade.web.memory_symbols import MemorySymbolResolver, SymbolLookupError, windows_pdb_hint
 from fireblade.web.service import ServiceError, _case_operation
@@ -940,6 +943,80 @@ class MemoryRuns:
                     self.clear_scan(case_id, run_id)
                 else:
                     self.remove_file(case_id, run_id, pending["file_id"])
+
+    def unregistered_publications(self, case_id, registered):
+        """Find committed memory output that reached disk before the case register."""
+        folder = self.library.library.folder(case_id)
+        for run_id in self._run_ids(case_id):
+            path = self._record_path(case_id, run_id)
+            with suppress(FileNotFoundError):
+                run = _load_record(path)
+                attempt = run.get("attempt")
+                pending = run.get("pending")
+                if (
+                    run.get("id") != run_id
+                    or type(attempt) is not int
+                    or attempt < 1
+                    or not isinstance(pending, dict)
+                    or type(pending.get("unit")) is not int
+                    or pending["unit"] != (run.get("progress") or {}).get("completed")
+                ):
+                    continue
+                collection = folder / "collections" / f"memory-{run_id}-{attempt}"
+                if collection in registered or not (collection / "collection.json").is_file():
+                    continue
+                report_path = collection / "collection.json"
+                if report_path.stat().st_size > MAX_RECORD:
+                    raise ServiceError("The memory collection receipt exceeds its size limit.")
+                _, report = memory_results.owned_receipt(folder, run, collection, attempt)
+                if (
+                    report.get("format") != "fireblade-collection"
+                    or report.get("version") != 1
+                    or report.get("status") != "complete"
+                    or report["memory"].get("source") != run.get("source")
+                ):
+                    raise ServiceError("Invalid committed memory collection receipt.")
+                for item in report["memory_results"] + report["memory_files"]:
+                    if item.get("storage"):
+                        output = self._output_location(case_id, run_id, item)
+                        if output.parent not in {collection / "results", collection / "files"}:
+                            raise ServiceError("The memory output is outside its publication.")
+                        with open_verified_output(self, case_id, run_id, item):
+                            pass
+                expected = {
+                    item["plugin_id"]
+                    for item in report["memory_results"]
+                    if item["status"] in memory_results.GRID_STATUSES
+                }
+                documents = []
+                for document in report["documents"]:
+                    grid = Path(document["path"])
+                    info = document["source"]
+                    lineage = info.get("memory")
+                    plugin = lineage.get("plugin_id") if isinstance(lineage, dict) else None
+                    if (
+                        grid.parent != collection / "analyses"
+                        or grid.suffix != ".timeline"
+                        or grid.resolve() != grid
+                        or not grid.is_file()
+                        or not isinstance(plugin, str)
+                        or plugin not in expected
+                        or lineage != {**report["memory"], "plugin_id": plugin}
+                    ):
+                        raise ServiceError(
+                            "The native grid does not belong to its memory publication."
+                        )
+                    expected.remove(plugin)
+                    documents.append(
+                        AnalysisSnapshot(
+                            str(grid),
+                            info,
+                            View.from_json(json.dumps(document["view"])),
+                            base64.b64decode(document["header"], validate=True),
+                        )
+                    )
+                if not expected:
+                    yield collection, report, documents
 
     def _output_location(self, case_id, run_id, entry):
         root = self._run_directory(case_id, run_id).parents[2]
