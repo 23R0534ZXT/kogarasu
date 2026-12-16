@@ -36,6 +36,7 @@ from fireblade.web.memory_symbols import MemorySymbolResolver, SymbolLookupError
 from fireblade.web.service import ServiceError, _case_operation
 
 WORKER = ("/opt/kogarasu/volweb-worker/bin/python", "-m", "kogarasu_volweb_worker")
+WORKER_CATALOG = Path("/opt/kogarasu/volweb-worker/catalog")
 RUN_ID = re.compile(r"[0-9a-f]{32}")
 PLUGIN_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}")
 ACTIVE = frozenset({"queued", "running", "publishing", "pausing", "cancelling"})
@@ -169,6 +170,7 @@ class MemoryRuns:
     def __init__(self, library, command=None):
         self.library = library
         self.command = tuple(WORKER if command is None else command)
+        self._catalog_bundle = WORKER_CATALOG if command is None else None
         self._slot = threading.Semaphore(1)
         self._catalogs = {}
         self._catalog_lock = threading.Lock()
@@ -195,6 +197,19 @@ class MemoryRuns:
             folder, allowed_roots=(folder, *attached.values()), destinations=attached
         )
 
+    def _catalog_payload(self, os_family):
+        if self._catalog_bundle is not None:
+            with suppress(FileNotFoundError):
+                with _open_file(self._catalog_bundle / f"{os_family}.json") as stream:
+                    return stream.read(MAX_RECORD + 1)
+        return subprocess.run(
+            [*self.command, "catalog", "--os", os_family],
+            check=True,
+            capture_output=True,
+            timeout=30,
+            env=_environment(),
+        ).stdout
+
     def catalog(self, os_family):
         if os_family not in ("windows", "linux"):
             raise ValueError("Choose Windows or Linux for the memory image.")
@@ -202,14 +217,10 @@ class MemoryRuns:
         with self._catalog_lock:
             if os_family not in self._catalogs:
                 try:
-                    proc = subprocess.run(
-                        [*self.command, "catalog", "--os", os_family],
-                        check=True,
-                        capture_output=True,
-                        timeout=30,
-                        env=_environment(),
-                    )
-                    entries = json.loads(proc.stdout)
+                    payload = self._catalog_payload(os_family)
+                    if len(payload) > MAX_RECORD:
+                        raise ValueError("The memory plugin catalog exceeds its size limit.")
+                    entries = json.loads(payload)
                     if not isinstance(entries, list) or not all(
                         isinstance(entry, dict)
                         and isinstance(entry.get("id"), str)

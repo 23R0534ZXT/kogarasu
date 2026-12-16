@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from fireblade.web import memory_jobs
 from fireblade.web.memory_sources import MemorySources
 from fireblade.web.server import create_app
 
@@ -492,6 +493,83 @@ def test_unavailable_runtime_keeps_host_and_case_library_available(tmp_path):
             ).status_code
             == 403
         )
+
+
+@pytest.fixture
+def default_catalog_pack(tmp_path, monkeypatch):
+    catalog = tmp_path / "worker-pack" / "catalog"
+    catalog.mkdir(parents=True)
+    started = tmp_path / "catalog-worker-started"
+    command = worker_command(tmp_path)
+    script = Path(command[1])
+    script.write_text(f"from pathlib import Path\nPath({str(started)!r}).touch()\n" + WORKER)
+    monkeypatch.setattr(memory_jobs, "WORKER", tuple(command))
+    monkeypatch.setattr(memory_jobs, "WORKER_CATALOG", catalog)
+    return catalog, started
+
+
+def test_bundled_catalog_is_shared_by_cases_without_starting_the_worker(tmp_path, default_catalog_pack):
+    catalog, started = default_catalog_pack
+    windows = [{"id": "windows.pslist.PsList", "parameters": {"pid": {"type": "array"}}}]
+    linux = [{"id": "linux.pslist.PsList", "available": True}]
+    (catalog / "windows.json").write_text(json.dumps(windows))
+    (catalog / "linux.json").write_text(json.dumps(linux))
+
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        assert client.get("/health").is_success
+        assert not started.exists()
+        case_a = create_case(client, "Memory case A")
+        case_b = create_case(client, "Memory case B")
+        url = f"/api/cases/{case_a}/memory/catalog"
+        assert client.get(url, params={"os": "windows"}).raise_for_status().json() == {"plugins": windows}
+        assert client.get(url, params={"os": "linux"}).raise_for_status().json() == {"plugins": linux}
+        assert client.get(url, params={"os": "../windows"}).status_code == 422
+        (catalog / "windows.json").unlink()
+        other = f"/api/cases/{case_b}/memory/catalog"
+        assert client.get(other, params={"os": "windows"}).raise_for_status().json() == {"plugins": windows}
+        assert not started.exists()
+
+
+@pytest.mark.parametrize("custom", [False, True], ids=["legacy-image", "custom-worker"])
+def test_catalog_fallback_for_legacy_image_and_custom_worker(tmp_path, default_catalog_pack, custom):
+    catalog, started = default_catalog_pack
+    command = None
+    if custom:
+        (catalog / "windows.json").write_text('[{"id":"windows.hidden.BundledOnly"}]')
+        command = list(memory_jobs.WORKER)
+    else:
+        catalog.rmdir()
+    with TestClient(create_app(tmp_path / "cases", memory_worker=command)) as client:
+        case_id = create_case(client, "Worker fallback")
+        url = f"/api/cases/{case_id}/memory/catalog"
+        assert not started.exists()
+        response = client.get(url, params={"os": "windows"}).raise_for_status().json()
+        assert [entry["id"] for entry in response["plugins"]] == [
+            "windows.pslist.PsList", "windows.pstree.PsTree",
+        ]
+        assert started.exists()
+
+
+@pytest.mark.parametrize("invalid", ["malformed", "wrong-shape", "wrong-id", "oversize", "symlink"])
+def test_bad_bundled_catalog_fails_closed(tmp_path, default_catalog_pack, invalid):
+    catalog, started = default_catalog_pack
+    path = catalog / "windows.json"
+    if invalid == "oversize":
+        with path.open("wb") as stream:
+            stream.write(b"[]")
+            stream.write(b" " * memory_jobs.MAX_RECORD)
+    elif invalid == "symlink":
+        outside = tmp_path / "unbundled.json"
+        outside.write_text('[{"id":"windows.pslist.PsList"}]')
+        path.symlink_to(outside)
+    else:
+        path.write_text({"malformed": "{", "wrong-shape": "{}", "wrong-id": '[{"id":"../wrong"}]'}[invalid])
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        assert client.get("/health").is_success
+        case_id = create_case(client, "Invalid catalogue")
+        url = f"/api/cases/{case_id}/memory/catalog"
+        assert client.get(url, params={"os": "windows"}).status_code == 503
+        assert not started.exists()
 
 
 def test_same_request_id_in_two_cases_keeps_job_controls_case_scoped(tmp_path):

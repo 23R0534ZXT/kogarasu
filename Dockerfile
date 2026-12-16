@@ -24,6 +24,11 @@ COPY integrations/volweb-worker /tmp/memory-worker/
 RUN /opt/kogarasu/volweb-worker/bin/pip install --no-cache-dir --no-build-isolation --no-deps \
         /tmp/memory-worker \
     && /opt/kogarasu/volweb-worker/bin/pip check \
+    && mkdir /opt/kogarasu/volweb-worker/catalog \
+    && /opt/kogarasu/volweb-worker/bin/python -m kogarasu_volweb_worker catalog --os linux \
+        > /opt/kogarasu/volweb-worker/catalog/linux.json \
+    && /opt/kogarasu/volweb-worker/bin/python -m kogarasu_volweb_worker catalog --os windows \
+        > /opt/kogarasu/volweb-worker/catalog/windows.json \
     && tar -C /tmp/memory-worker --exclude=__pycache__ --exclude='*.egg-info' --exclude=build \
         -czf /opt/kogarasu/volweb-worker/upstream/kogarasu-volweb-worker.tar.gz . \
     && chmod -R a+rX,go-w /opt/kogarasu/volweb-worker
