@@ -223,6 +223,28 @@ def test_github_import_refuses_offline_unapproved_origins_and_redirects(
 
 
 @requires_host_storage
+def test_github_import_uses_the_hosts_configured_connection(artifacts_module, tmp_path, monkeypatch):
+    import httpx
+
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    native_client = httpx.Client
+    origin = "https://github.com/VirusTotal/yara/blob/" + "7" * 40 + "/tests/data/baz.yar"
+
+    def public_fixture(request):
+        assert request.url.host == "raw.githubusercontent.com"
+        return httpx.Response(200, content=b"rule baz { condition: true }")
+
+    def configured_client(*args, **kwargs):
+        assert kwargs.get("trust_env", True), "use the Host's configured proxy and certificate bundle"
+        return native_client(*args, transport=httpx.MockTransport(public_fixture), **kwargs)
+
+    monkeypatch.setattr(artifacts_module.httpx, "Client", configured_client)
+    store = artifacts_module.MemoryArtifacts(tmp_path)
+    result = store.import_github(origin)
+    assert result["rules"][0]["origin"]["url"] == origin
+
+
+@requires_host_storage
 def test_github_rule_zip_bounds_the_entire_directory_before_import(
     tmp_path, artifacts_module, monkeypatch
 ):

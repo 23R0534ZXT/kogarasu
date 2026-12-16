@@ -466,7 +466,7 @@ class MemoryArtifacts:
         )
         limit = MAX_GITHUB_ARCHIVE_BYTES if is_repo else MAX_RULE_BYTES
         if client is None:
-            with httpx.Client(timeout=httpx.Timeout(8), trust_env=False) as transport:
+            with httpx.Client(timeout=httpx.Timeout(8), follow_redirects=False) as transport:
                 content = _read_github(transport, download, limit)
         else:
             content = _read_github(client, download, limit)
