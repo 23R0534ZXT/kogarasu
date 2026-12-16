@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the Host ZIP and TAR.GZ acquisition routes with the public Linux capture."""
+"""Verify Host ZIP, TAR and TAR.GZ acquisition with the public Linux capture."""
 
 import argparse
 import gzip
@@ -8,6 +8,7 @@ import os
 import shutil
 import tarfile
 import zipfile
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,8 +20,8 @@ from fireblade.web.memory_sources import MemorySources
 from fireblade.web.server import create_app
 from scripts.recette.qualify_memory_fixtures import FIXTURES, sha256
 
-FORMATS = ("zip", "tar.gz")
-MIN_FREE_BYTES = (9 * 1024**3 + 9) // 10  # At least 0.9 GiB before each archive.
+FORMATS = ("zip", "tar", "tar.gz")
+MIN_FREE_BYTES = (9 * 1024**3 + 9) // 10  # At least 0.9 GiB for compressed archives.
 WITNESS_NAME = "ignored/witness.raw"
 WITNESS = b"An unselected memory archive member.\n"
 
@@ -38,20 +39,25 @@ def make_archive(destination, format_name, capture, member_name):
                 with archive.open(member, "w") as output:
                     shutil.copyfileobj(source, output, 1024**2)
         else:
-            with (
-                destination.open("wb") as compressed,
-                gzip.GzipFile(
-                    filename="", mode="wb", fileobj=compressed, mtime=0, compresslevel=6
-                ) as stream,
-                tarfile.open(fileobj=stream, mode="w|", format=tarfile.USTAR_FORMAT) as archive,
-            ):
-                for name, size, contents in (
-                    (WITNESS_NAME, len(WITNESS), BytesIO(WITNESS)),
-                    (member_name, capture.stat().st_size, source),
+            with destination.open("wb") as output:
+                stream = (
+                    gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0, compresslevel=6)
+                    if format_name == "tar.gz"
+                    else nullcontext(output)
+                )
+                with (
+                    stream as tar_output,
+                    tarfile.open(
+                        fileobj=tar_output, mode="w|", format=tarfile.USTAR_FORMAT
+                    ) as archive,
                 ):
-                    member = tarfile.TarInfo(name)
-                    member.size = size
-                    archive.addfile(member, contents)
+                    for name, size, contents in (
+                        (WITNESS_NAME, len(WITNESS), BytesIO(WITNESS)),
+                        (member_name, capture.stat().st_size, source),
+                    ):
+                        member = tarfile.TarInfo(name)
+                        member.size = size
+                        archive.addfile(member, contents)
 
 
 def require_space(path, minimum):
@@ -61,8 +67,10 @@ def require_space(path, minimum):
 
 
 def qualify_archive(capture, capture_sha, format_name, scratch):
-    require_space(scratch, MIN_FREE_BYTES)
     capture_size = capture.stat().st_size
+    # Attach makes a verified copy before the generated input can be removed.
+    minimum = 2 * capture_size + 1024**2 if format_name == "tar" else MIN_FREE_BYTES
+    require_space(scratch, max(minimum, MIN_FREE_BYTES))
     member_name = f"acquisition/nested/{capture.name}"
     with TemporaryDirectory(prefix=f"memory-{format_name}-", dir=scratch) as temporary:
         root = Path(temporary)
