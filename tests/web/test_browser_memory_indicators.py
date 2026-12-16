@@ -119,6 +119,7 @@ def test_memory_image_label_can_change_and_clear_without_renaming_the_acquisitio
 @pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native_tracking(server):
     name = "Memory indicator from source"
+    note = "NIC <b>on the test workstation</b> & lab inventory"
     case = memory_case(server, name)
     endpoint = f"{case}/memory"
     source = (
@@ -140,7 +141,7 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
         dialog.get_by_label("Indicator type", exact=True).select_option("mac-addr")
         dialog.get_by_label("Indicator value", exact=True).fill("02-42-AC-11-00-02")
         dialog.get_by_label("Indicator label", exact=True).fill("Host MAC")
-        dialog.get_by_label("Indicator description", exact=True).fill("NIC on the test workstation")
+        dialog.get_by_label("Indicator description", exact=True).fill(note)
         dialog.get_by_role("button", name="Track", exact=True).click()
         expect(dialog).to_be_hidden()
         page.get_by_role("tab", name="Actions & tracking", exact=True).click()
@@ -149,6 +150,8 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
         expect(stored).to_contain_text("WK-03.raw")
         expect(stored).to_contain_text("mac-addr")
         expect(stored).to_contain_text("Host MAC")
+        source_cell = stored.get_by_role("cell").filter(has_text="WK-03.raw")
+        expect(source_cell.get_by_text(note, exact=True)).to_be_visible(timeout=1500)
         saved = (
             httpx.get(f"{endpoint}/indicators", params={"source_id": source["id"]})
             .raise_for_status()
@@ -157,16 +160,13 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
         assert (
             saved["indicators"][0]["observations"][0]["memory"]["source_sha256"] == source["sha256"]
         )
-        assert (
-            saved["indicators"][0]["observations"][0]["memory"]["description"]
-            == "NIC on the test workstation"
-        )
+        assert saved["indicators"][0]["observations"][0]["memory"]["description"] == note
         bundle = (
             httpx.get(f"{endpoint}/indicators/stix", params={"source_id": source["id"]})
             .raise_for_status()
             .json()
         )
-        assert bundle["objects"][0]["description"] == "NIC on the test workstation"
+        assert bundle["objects"][0]["description"] == note
 
 
 def test_memory_cell_tracks_the_original_column_and_the_native_ioc_pivots_back(server):

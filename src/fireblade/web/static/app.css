@@ -163,6 +163,7 @@ body{
 #memory-remove-source-status:empty,#memory-indicator-status:empty,#memory-label-status:empty{display:none}
 #memory-indicator-export{color:var(--link)}
 #indicator-rows .indicator-source-button{max-width:100%;display:inline-block;overflow:hidden;text-overflow:ellipsis}
+#indicator-rows .indicator-source-description{margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere}
 #memory-indicator-modal .foot{flex-wrap:wrap}
 #memory-files,#memory-statistics{margin:4px 6px;max-height:24vh;overflow:auto}
 :is(#memory-files,#memory-statistics)>summary{cursor:pointer;padding:3px 4px}

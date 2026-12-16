@@ -7638,11 +7638,13 @@ function renderIndicators() {
         <td>${escapeHtml(item.status || "")}</td>
         <td>${(item.observations || []).map((origin, index) => {
           const label = [origin.machine, observationSource(origin)].filter(Boolean).join(" · ");
-          if (origin.memory?.run_id && Number.isSafeInteger(origin.memory.row_id)) {
-            return `<div title="${escapeHtml(label)}"><button type="button" class="btn indicator-source-button"
-              data-memory-indicator-origin="${index}" aria-label="Open memory evidence row ${origin.memory.row_id}">${escapeHtml(label)}</button></div>`;
-          }
-          return `<div title="${escapeHtml(label)}">${trackingSourceLink(id, origin, label)}</div>`;
+          const source = origin.memory?.run_id && Number.isSafeInteger(origin.memory.row_id)
+            ? `<button type="button" class="btn indicator-source-button"
+              data-memory-indicator-origin="${index}" aria-label="Open memory evidence row ${origin.memory.row_id}">${escapeHtml(label)}</button>`
+            : trackingSourceLink(id, origin, label);
+          const description = origin.memory?.description;
+          return `<div title="${escapeHtml(label)}">${source}${description
+            ? `<div class="indicator-source-description">${escapeHtml(description)}</div>` : ""}</div>`;
         }).join("") || escapeHtml(item.source || "")}</td></tr>`).join("")
     : `<tr><td colspan="5" class="cellnull">${workspaceState.indicators.length ? "No matching indicators." : "No indicator tracked in this case."}</td></tr>`;
   for (const control of ["indicator-remove", "indicator-hunt", "indicator-status"]) $(control).disabled = !selected;
