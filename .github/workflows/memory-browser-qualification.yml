@@ -1,0 +1,65 @@
+name: Qualify real memory transfers in Chromium and Firefox
+
+on:
+  push:
+    branches: [qualify/memory-windows-ssd]
+    paths:
+      - '.github/workflows/memory-browser-qualification.yml'
+      - 'scripts/recette/qualify_memory_browser.py'
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install both browser engines and verify the fixture
+        shell: bash
+        env:
+          FAMILY: ${{ matrix.family }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/browser-memory" artifacts "$HOME/kogarasu-cases"
+          work="$RUNNER_TEMP/browser-memory"
+          if [[ "$FAMILY" == windows ]]; then
+            capture=win-10_19041-2025_03.dmp
+            digest=b377ecd13bf40c90f59a8c41ffc8bc81166462627a7800ec82a67a73520c7f9d
+          else
+            capture=linux-sample-1.bin
+            digest=910f272e5eeecdbf229e648d7b136a6722a11a5000f3995647364339417dfddd
+          fi
+          curl -fLSs --retry 3 "https://github.com/volatilityfoundation/volatility3-test-data/releases/download/v0.0.1/$capture.gz" -o "$work/$capture.gz"
+          (cd "$work" && echo "$digest  $capture.gz" | sha256sum --check)
+          gzip -d "$work/$capture.gz"
+          echo "CAPTURE=$work/$capture" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/browser-venv"
+          "$RUNNER_TEMP/browser-venv/bin/python" -m pip install 'playwright==1.56.0'
+          "$RUNNER_TEMP/browser-venv/bin/python" -m playwright install --with-deps chromium firefox
+
+      - name: Transfer the real capture through both browsers
+        shell: bash
+        env:
+          FAMILY: ${{ matrix.family }}
+        run: |
+          set -euo pipefail
+          docker run --pull always -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins ghcr.io/23r0534zxt/kogarasu:0.17.0-r1
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:8080/health
+          "$RUNNER_TEMP/browser-venv/bin/python" -m scripts.recette.qualify_memory_browser --capture "$CAPTURE" \
+            --family "$FAMILY" --report "artifacts/browser-$FAMILY.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-browser-${{ matrix.family }}
+          path: artifacts
+          retention-days: 7

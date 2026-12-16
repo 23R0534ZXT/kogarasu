@@ -112,7 +112,7 @@ def add_volweb_evidence(api, capture):
         "POST",
         "/api/cases/",
         expected=201,
-        body={"name": "Wheezy recipe", "description": "Memory qualification"},
+        body={"name": f"Memory recipe {capture.stem}", "description": "Memory qualification"},
     )
     evidence = api.json(
         "POST",
