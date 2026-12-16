@@ -452,8 +452,11 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
     return constructed.run()
 
 
-def run_item(request, identifier, parameters, output, cache, index, limits, files):
-    from volatility3.framework.configuration.requirements import SymbolTableRequirement
+def run_item(request, identifier, parameters, output, cache, index, limits, files, *, la57=False):
+    from volatility3.framework.configuration.requirements import (
+        ModuleRequirement,
+        SymbolTableRequirement,
+    )
     from volatility3.framework.exceptions import UnsatisfiedException
 
     from .render import write_grid
@@ -512,6 +515,16 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
         else:
             plugin = resolve_analysis(request.operating_system, identifier)
             parameters = checked_parameters(plugin, parameters)
+
+        if la57 and (
+            request.operation in {"timeline", "yara"}
+            or any(isinstance(item, ModuleRequirement) for item in plugin.get_requirements())
+        ):
+            raise ValueError(
+                "This QEMU ELF capture reports active five-level paging (LA57). "
+                "This analysis requires page-table translation and the pinned Volatility engine "
+                "supports four-level x86-64 paging."
+            )
 
         with report_netstat_symbol_errors(identifier):
             grid = build_grid(request, plugin, identifier, parameters, handler, timeline_sources)
@@ -587,8 +600,10 @@ def run_timeline_graph(primary, output, limits):
 
 
 def run_plugins(request, output, cache, limits):
+    from .qemu_elf import reports_five_level_paging
     from .render import write_manifest
 
+    la57 = request.operating_system == "linux" and reports_five_level_paging(request.source)
     plugins = request.plugins
     if request.operation == "timeline":
         plugins = [(inventory.TIMELINER, {})]
@@ -602,7 +617,7 @@ def run_plugins(request, output, cache, limits):
         plugins = [(identifier, {})]
     files = []
     results = [
-        run_item(request, identifier, parameters, output, cache, index, limits, files)
+        run_item(request, identifier, parameters, output, cache, index, limits, files, la57=la57)
         for index, (identifier, parameters) in enumerate(plugins)
     ]
     if request.operation == "timeline" and "file" in results[0]:
