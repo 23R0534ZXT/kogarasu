@@ -944,8 +944,8 @@ class MemoryRuns:
                 else:
                     self.remove_file(case_id, run_id, pending["file_id"])
 
-    def unregistered_publications(self, case_id, registered):
-        """Find committed memory output that reached disk before the case register."""
+    def committed_pending_publications(self, case_id):
+        """Find durable memory receipts whose last unit is still pending."""
         folder = self.library.library.folder(case_id)
         for run_id in self._run_ids(case_id):
             path = self._record_path(case_id, run_id)
@@ -963,8 +963,6 @@ class MemoryRuns:
                 ):
                     continue
                 collection = folder / "collections" / f"memory-{run_id}-{attempt}"
-                if collection in registered or not (collection / "collection.json").is_file():
-                    continue
                 report_path = collection / "collection.json"
                 if report_path.stat().st_size > MAX_RECORD:
                     raise ServiceError("The memory collection receipt exceeds its size limit.")

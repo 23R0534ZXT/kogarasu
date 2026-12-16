@@ -1998,15 +1998,29 @@ class Library:
         # extra files, without rewriting the original case on export.
         registered = {(folder / entry["path"]).resolve() for entry in data["collections"]}
         reports, _ = self._recorded_import_reports(folder)
-        unregistered = list(memory.unregistered_publications(identifier, registered))
-        reports.extend((directory, report) for directory, report, _ in unregistered)
+        publication_directories = {}
         for directory, report in reports:
-            if (
-                directory.resolve() not in registered
-                and report.get("status") not in ("running", "pending")
+            identity = report.get("memory")
+            if report.get("kind") == "memory" and isinstance(identity, dict):
+                run_id, attempt = identity.get("run_id"), identity.get("attempt")
+                if isinstance(run_id, str) and type(attempt) is int:
+                    publication_directories[(run_id, attempt)] = directory.resolve()
+        pending_publications = list(memory.committed_pending_publications(identifier))
+        for directory, report, _ in pending_publications:
+            identity = report["memory"]
+            key = (identity["run_id"], identity["attempt"])
+            if publication_directories.setdefault(key, directory) != directory:
+                raise ServiceError("A different collection already owns this memory publication.")
+            if directory not in registered:
+                reports.append((directory, report))
+        for directory, report in reports:
+            resolved = directory.resolve()
+            if resolved not in registered and (
+                report.get("status") not in ("running", "pending")
                 and report.get("format") == "fireblade-collection"
                 and report.get("version") == 1
             ):
+                registered.add(resolved)
                 data["collections"].append(
                     {"path": str(directory), "name": self._collection_key(folder, directory)}
                 )
@@ -2026,12 +2040,13 @@ class Library:
             -1,
         )
         existing = {Path(document.path).resolve() for document in documents + closed}
-        portable_memory = [
-            document
-            for _, _, snapshots in unregistered
-            for document in snapshots
-            if Path(document.path).resolve() not in existing
-        ]
+        portable_memory = []
+        for _, _, snapshots in pending_publications:
+            for document in snapshots:
+                path = Path(document.path).resolve()
+                if path not in existing:
+                    existing.add(path)
+                    portable_memory.append(document)
         if not documents and portable_memory:
             active = 0
         # The archive is written outside the case folder: a file inside it would

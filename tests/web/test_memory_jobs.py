@@ -670,17 +670,20 @@ def test_cancelling_interrupted_publication_releases_only_worker_staging(
             assert imported["results"][0]["operation"] == "plugins"
 
 
-@pytest.mark.parametrize("tampered", [False, True])
+@pytest.mark.parametrize("registered,tampered", [(False, False), (False, True), (True, False)])
 def test_package_recovers_committed_memory_before_the_case_register_is_written(
-    tmp_path, monkeypatch, tampered
+    tmp_path, monkeypatch, registered, tampered
 ):
     root = tmp_path / "cases"
     app = create_app(root, memory_worker=worker_command(tmp_path))
     library = app.state.library
+    restore_session = library._restore_committed_collection_session
 
     def disk_full(collection, report):
         assert (collection / "collection.json").is_file()
         assert report["kind"] == "memory"
+        if registered and len(report["memory_results"]) == 1:
+            return restore_session(collection, report)
         raise OSError(errno.ENOSPC, "Controlled disk full before the case register")
 
     with TestClient(app) as client:
@@ -695,12 +698,17 @@ def test_package_recovers_committed_memory_before_the_case_register_is_written(
             time.sleep(0.02)
         assert client.post(f"{url}/runs/{run['id']}/cancel").raise_for_status().json()["status"] == "cancelled"
         folder = root / case_id
-        assert library.library.read(case_id)["collections"] == []
+        assert len(library.library.read(case_id)["collections"]) == int(registered)
         assert not list((folder / "memory" / "runs" / run["id"]).rglob("manifest.json"))
-        [grid] = (folder / "collections").rglob("*.timeline")
+        grids = list((folder / "collections").rglob("*.timeline"))
+        assert len(grids) == 1 + int(registered)
         original_register = (folder / "case.json").read_bytes()
-        with grid.open("rb") as stream:
-            original_grid = hashlib.file_digest(stream, "sha256").hexdigest()
+
+        def fingerprint(grid):
+            with grid.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+
+        original_grids = {grid: fingerprint(grid) for grid in grids}
 
         if tampered:
             [csv] = (folder / "collections").rglob("*.csv")
@@ -716,10 +724,11 @@ def test_package_recovers_committed_memory_before_the_case_register_is_written(
             f"/api/cases/{restored_id}/memory/runs/{run['id']}"
         ).raise_for_status().json()
         assert recovered["status"] == "cancelled"
-        [result] = recovered["results"]
-        assert result["operation"] == "plugins" and result["analysis_index"] == 0
-        assert library.rows(restored_id, 0, filters=[(2, "contains", "explorer")])["total"] == 1
+        assert len(library.library.read(restored_id)["collections"]) == 1
+        assert len(recovered["results"]) == 1 + int(registered)
+        for index, result in enumerate(recovered["results"]):
+            assert result["operation"] == "plugins" and result["analysis_index"] == index
+            assert library.rows(restored_id, index, filters=[(2, "contains", "explorer")])["total"] == 1
         assert (folder / "case.json").read_bytes() == original_register
-        with grid.open("rb") as stream:
-            assert hashlib.file_digest(stream, "sha256").hexdigest() == original_grid
+        assert {grid: fingerprint(grid) for grid in grids} == original_grids
         assert MemorySources(folder).source_path(spec["source_id"]).read_bytes() == b"capture"
