@@ -242,3 +242,121 @@ def test_package_recovers_pending_run_without_worker_scratch(tmp_path, published
         assert resumed["progress"]["completed"] == 0
         assert resumed["retry_pending"] is True
         assert resumed["results"] == []
+
+
+@pytest.mark.parametrize(
+    ("combined", "status", "published"),
+    [
+        (True, "interrupted", True),
+        (False, "interrupted", True),
+        (True, "cancelled", True),
+        (True, "cancelled", False),
+    ],
+)
+def test_package_recovers_committed_timeline_results_and_preserves_cancellation(
+    tmp_path, combined, status, published
+):
+    library = InvestigationLibrary(tmp_path / "cases")
+    data = library.create("Memory with a pending timeline")
+    folder = library.folder(data["id"])
+    source = MemorySources(folder).add_source("capture.raw", "windows", [DUMP])
+    collection = folder / "collections" / f"memory-{RUN_ID}-1"
+    outputs = collection / "results"
+    outputs.mkdir(parents=True)
+    listing = "volatility3.plugins.windows.pslist.PsList"
+    timeliner = "volatility3.plugins.timeliner.Timeliner"
+    graph = timeliner + "Graph"
+
+    def publish_csv(plugin):
+        path = outputs / (plugin + ".csv")
+        body = f"Created Date,Count\n2026-01-01,{plugin}\n".encode()
+        path.write_bytes(body)
+        return {
+            "plugin_id": plugin,
+            "status": "complete",
+            "attempt": 1,
+            "row_count": 1,
+            "storage": path.relative_to(folder).as_posix(),
+            "sha256": hashlib.sha256(body).hexdigest(),
+        }
+
+    previous = [publish_csv(listing) | {"operation": "plugins"}] if combined else []
+    timeline = [publish_csv(plugin) for plugin in (timeliner, graph)] if published else []
+    (collection / "collection.json").write_text(
+        json.dumps(
+            {
+                "kind": "memory",
+                "memory": {"run_id": RUN_ID, "attempt": 1, "source": source},
+                "memory_results": previous + timeline,
+                "memory_files": [],
+                "files": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    data = library.save(
+        data["id"],
+        [],
+        -1,
+        [{"name": collection.name, "path": str(collection)}],
+        str(collection),
+        data["revision"],
+    )
+    operation = "plugins" if combined else "timeline"
+    unit = len(previous)
+    run = folder / "memory" / "runs" / RUN_ID / "run.json"
+    stage = run.parent / "attempt-1" / f"unit-{unit}" / "worker-stage" / "output"
+    stage.mkdir(parents=True)
+    manifest = b"sealed worker manifest"
+    (stage / "manifest.json").write_bytes(manifest)
+    run.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "id": RUN_ID,
+                "attempt": 1,
+                "status": status,
+                "operation": operation,
+                "source": source,
+                "source_id": source["id"],
+                "request": {
+                    "operation": operation,
+                    "include_timeline": combined,
+                    "plugins": [{"id": listing}] if combined else [],
+                },
+                "results": previous,
+                "files": [],
+                "events": [],
+                "progress": {"completed": unit, "total": unit + 1, "plugin": "timeline"},
+                "pending": {
+                    "unit": unit,
+                    "work": stage.parent.name,
+                    "sha256": hashlib.sha256(manifest).hexdigest(),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    archive = tmp_path / "interrupted-timeline.fireblade-case"
+    export_package(library, data, [], -1, archive, include_case_files=True, include_sources=False)
+    target = InvestigationLibrary(tmp_path / "restored")
+    restored = import_package(target, archive)["case"]
+    restored_folder = target.folder(restored["id"])
+    repaired = json.loads((restored_folder / run.relative_to(folder)).read_bytes())
+
+    assert repaired["status"] == ("cancelled" if status == "cancelled" else "complete")
+    assert repaired["progress"]["completed"] == unit + int(published)
+    assert repaired["attempt"] == 1
+    assert "pending" not in repaired and not repaired.get("retry_pending")
+    assert not list(restored_folder.rglob("manifest.json"))
+    assert not list(restored_folder.rglob("*.data"))
+    assert [(item["plugin_id"], item["operation"]) for item in repaired["results"]] == [
+        *((item["plugin_id"], "plugins") for item in previous),
+        *((item["plugin_id"], "timeline") for item in timeline),
+    ]
+    for item in repaired["results"]:
+        assert (
+            hashlib.sha256((restored_folder / item["storage"]).read_bytes()).hexdigest()
+            == item["sha256"]
+        )

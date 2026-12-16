@@ -498,11 +498,13 @@ def _recover_memory_publication(run, collection):
         return
     progress = run["progress"]
     unit = progress["completed"]
-    run.update(
-        status="interrupted",
-        error="The package omitted the worker staging. Resume the memory analysis.",
-        retry_pending=True,
-    )
+    cancelled = run.get("status") == "cancelled"
+    if not cancelled:
+        run.update(
+            status="interrupted",
+            error="The package omitted the worker staging. Resume the memory analysis.",
+            retry_pending=True,
+        )
     # Scratch is intentionally excluded. An already committed collection is
     # the durable counterpart of the pending result, and survives the import.
     if (
@@ -515,31 +517,56 @@ def _recover_memory_publication(run, collection):
         return
     request = run["request"]
     results = collection["memory_results"]
-    if request["operation"] in {"plugins", "extract"}:
-        if unit >= len(request["plugins"]):
+    operation, plugins = request["operation"], request["plugins"]
+    if operation == "plugins" and request.get("include_timeline") and unit == len(plugins):
+        operation = "timeline"
+    if operation == "timeline":
+        timeliner = "volatility3.plugins.timeliner.Timeliner"
+        results = [
+            item for item in results if item.get("plugin_id") in {timeliner, timeliner + "Graph"}
+        ]
+        if not any(item["plugin_id"] == timeliner for item in results):
             return
-        expected = request["plugins"][unit]["id"]
-        results = [result for result in results if result.get("plugin_id") == expected]
-    if len(results) != 1 or results[0].get("attempt") != run["attempt"]:
+    else:
+        if operation in {"plugins", "extract"}:
+            if unit >= len(plugins):
+                return
+            expected = plugins[unit]["id"]
+            results = [item for item in results if item.get("plugin_id") == expected]
+        if len(results) != 1:
+            return
+    if any(
+        item.get("attempt") != run["attempt"]
+        or item.get("status") not in {"complete", "empty", "error", "timeout"}
+        for item in results
+    ):
         return
-    result = results[0]
-    status = result.get("status")
-    if status not in {"complete", "empty", "error", "timeout"}:
+    result_ids = {item["plugin_id"] for item in results}
+    if len(result_ids) != len(results) or any(
+        item.get("plugin_id") in result_ids for item in run["results"]
+    ):
         return
-    plugin = result["plugin_id"]
-    if any(item.get("plugin_id") == plugin for item in run["results"]):
-        return
-    recovered = [item for item in collection["memory_files"] if item.get("plugin_id") == plugin]
-    run["results"].append(result)
+    recovered = [item for item in collection["memory_files"] if item.get("plugin_id") in result_ids]
+    recorded_at = run.get("updated") or now()
+    run["results"].extend(
+        {**item, "operation": operation, "recorded_at": recorded_at} for item in results
+    )
     run["files"].extend(
         {**item, "id": f"{run['attempt']}-{unit}-{position}"}
         for position, item in enumerate(recovered)
     )
     progress["completed"] = unit + 1
     run["events"].append(
-        {"sequence": len(run["events"]) + 1, "plugin_id": plugin, "time": now(), "status": status}
+        {
+            "sequence": len(run["events"]) + 1,
+            "plugin_id": "timeline" if operation == "timeline" else results[0]["plugin_id"],
+            "time": recorded_at,
+            "status": results[0]["status"],
+        }
     )
-    run.pop("retry_pending")
+    run.pop("retry_pending", None)
+    if cancelled:
+        return
     if progress["completed"] < progress["total"]:
         run["error"] = "Published memory results were recovered. Resume the remaining analysis."
     elif all(item["status"] in {"error", "timeout"} for item in run["results"]):
