@@ -41,9 +41,14 @@ services:
     image: "${VOLWEB_LOCAL_FRONTEND_IMAGE:?resolved VolWeb frontend image reference}"
     pull_policy: never
     restart: "no"
+    networks:
+      default: {}
+      probe:
+        gw_priority: 1
     ports: !override
       - "127.0.0.1:13000:3000"
 
 networks:
   default:
     internal: true
+  probe: {}
