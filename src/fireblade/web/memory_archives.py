@@ -299,13 +299,14 @@ def looks_like_archive(storage, source_id):
 def list_members(storage, source_id):
     """Identify the container by signature and list bounded candidate files."""
     source = storage.get_source(source_id)
-    with storage.open_source(source_id) as (stream, verified):
+    with storage.open_source(source_id, check=check_cancel) as (stream, verified):
         with _contents(stream, source["size"]) as (format, entries, _):
             if format == "gzip":
                 size = sum(len(block) for block in _blocks(entries))
                 members = [_gzip_member(source, size)] if size else []
             else:
                 members = [info for info, _ in _candidates(source, format, entries)]
+        check_cancel()
         _check_unchanged(stream, verified)
     return {"source_id": source_id, "format": format, "members": members}
 

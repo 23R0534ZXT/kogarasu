@@ -190,6 +190,38 @@ def test_archive_errors_preserve_the_source_and_allow_retrying_member_import(ser
         assert calls == ["GET", "GET", "POST"]
 
 
+def test_closing_archive_chooser_aborts_its_pending_read_and_allows_retry(server):
+    name = "Memory archive read cancellation"
+    make_case(server, name, "Hostname\nWK-06\n")
+
+    with browser_page(server[0], name) as page:
+        page.evaluate(
+            """() => {
+                const fetchArchive = window.fetch.bind(window);
+                window.archiveRead = "pending";
+                window.fetch = (input, options) => {
+                    if (!String(input).endsWith("/members") || window.archiveRead !== "pending") {
+                        return fetchArchive(input, options);
+                    }
+                    window.archiveRead = "reading";
+                    return new Promise((_, reject) => options?.signal?.addEventListener("abort", () => {
+                        window.archiveRead = "aborted";
+                        reject(new DOMException("Archive read aborted", "AbortError"));
+                    }, { once: true }));
+                };
+            }"""
+        )
+        chooser = add_archive(page, "captures.zip", archive_bytes())
+        page.wait_for_function("window.archiveRead === 'reading'")
+        page.keyboard.press("Escape")
+        expect(chooser).not_to_be_visible()
+        assert page.evaluate("window.archiveRead") == "aborted"
+
+        page.get_by_role("button", name="Browse archive…", exact=True).click()
+        chooser.get_by_label("Archive member", exact=True).select_option(label="linux/second.raw")
+        expect(chooser.get_by_role("button", name="Import selected image")).to_be_enabled()
+
+
 def test_archive_without_a_recognized_extension_uses_the_real_case_routes(server):
     name = "Memory archive inspection"
     case = make_case(server, name, "Hostname\nWK-05\n")

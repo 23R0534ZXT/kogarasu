@@ -158,6 +158,37 @@ def _invoke(action, *args, **kwargs):
         raise HTTPException(400, str(exc)) from exc
 
 
+async def _archive_request(request, action):
+    cancel = Event()
+
+    async def watch_disconnect():
+        try:
+            while (await request.receive())["type"] != "http.disconnect":
+                pass
+        finally:
+            cancel.set()
+
+    def run():
+        with cancellation_scope(cancel):
+            return _invoke(action)
+
+    failure = None
+    async with create_task_group() as group:
+        group.start_soon(watch_disconnect)
+        try:
+            result = await to_thread.run_sync(run)
+        except Exception as exc:
+            # Raise the original HTTP error outside the task group.
+            failure = exc
+        finally:
+            group.cancel_scope.cancel()
+    if isinstance(failure, OperationCancelled):
+        raise HTTPException(400, "The memory archive request was interrupted.") from failure
+    if failure is not None:
+        raise failure
+    return result
+
+
 def memory_router(library, command=None):
     service = MemoryRuns(library, command)
     router = APIRouter(prefix="/api/cases/{identifier}/memory", tags=["Memory"])
@@ -229,28 +260,19 @@ def memory_router(library, command=None):
         return _invoke(service.statistics, identifier, source_id)
 
     @router.get("/sources/{source_id}/members")
-    def list_archive_members(identifier: str, source_id: str):
+    async def list_archive_members(identifier: str, source_id: str, request: Request):
         def list_members():
             with library.case_activity(identifier):
                 return memory_archives.list_members(service.sources(identifier), source_id)
 
-        return _invoke(list_members)
+        return await _archive_request(request, list_members)
 
     @router.post("/sources/{source_id}/members", status_code=201)
     async def extract_archive_member(
         identifier: str, source_id: str, payload: ArchiveMember, request: Request
     ):
-        cancel = Event()
-
-        async def watch_disconnect():
-            try:
-                while (await request.receive())["type"] != "http.disconnect":
-                    pass
-            finally:
-                cancel.set()
-
         def extract():
-            with library.case_activity(identifier), cancellation_scope(cancel):
+            with library.case_activity(identifier):
                 return memory_archives.import_member(
                     service.sources(identifier, payload.destination),
                     source_id,
@@ -259,21 +281,7 @@ def memory_router(library, command=None):
                     destination=payload.destination,
                 )
 
-        failure = None
-        async with create_task_group() as group:
-            group.start_soon(watch_disconnect)
-            try:
-                result = await to_thread.run_sync(_invoke, extract)
-            except Exception as exc:
-                # Raise the original HTTP error outside the task group.
-                failure = exc
-            finally:
-                group.cancel_scope.cancel()
-        if isinstance(failure, OperationCancelled):
-            raise HTTPException(400, "The memory transfer was interrupted.") from failure
-        if failure is not None:
-            raise failure
-        return result
+        return await _archive_request(request, extract)
 
     @router.get("/remote-connectors")
     def remote_connectors(identifier: str):

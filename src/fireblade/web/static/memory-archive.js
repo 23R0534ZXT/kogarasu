@@ -18,6 +18,7 @@ function createMemoryArchiveWorkflow({ endpoint, currentCaseId, onCatalog, onImp
   }
 
   function reset() {
+    active?.listing.abort();
     active = undefined;
     modal.classList.remove("show");
   }
@@ -35,7 +36,9 @@ function createMemoryArchiveWorkflow({ endpoint, currentCaseId, onCatalog, onImp
 
   async function open(caseId, source, { os = source.os, storage = "" } = {}) {
     const path = `${endpoint(caseId)}/sources/${encodeURIComponent(source.id)}/members`;
-    const request = active = { caseId, path, busy: false };
+    active?.listing.abort();
+    const listing = new AbortController();
+    const request = active = { caseId, path, busy: false, listing };
     $("memory-archive-origin").textContent = [source.name, `${source.size.toLocaleString()} bytes`,
       source.sha256 && `SHA-256 ${source.sha256}`].filter(Boolean).join(" · ");
     member.replaceChildren(new Option("Choose a member…", ""));
@@ -49,8 +52,9 @@ function createMemoryArchiveWorkflow({ endpoint, currentCaseId, onCatalog, onImp
     modal.classList.add("show");
     $("memory-archive-title").focus();
 
-    const [listing, locations] = await Promise.allSettled([
-      api(path), api(`/api/cases/${encodeURIComponent(caseId)}/import-destinations`),
+    const [inventory, locations] = await Promise.allSettled([
+      api(path, { signal: listing.signal }),
+      api(`/api/cases/${encodeURIComponent(caseId)}/import-destinations`, { signal: listing.signal }),
     ]);
     if (!isCurrent(request)) return;
     if (locations.status === "fulfilled") {
@@ -62,15 +66,15 @@ function createMemoryArchiveWorkflow({ endpoint, currentCaseId, onCatalog, onImp
       }
       if ([...destination.options].some(option => option.value === storage && !option.disabled)) destination.value = storage;
     }
-    if (listing.status === "rejected") {
-      status.textContent = listing.reason.message;
+    if (inventory.status === "rejected") {
+      status.textContent = inventory.reason.message;
       return;
     }
-    if (listing.value.source_id !== source.id || !Array.isArray(listing.value.members)) {
+    if (inventory.value.source_id !== source.id || !Array.isArray(inventory.value.members)) {
       status.textContent = "Host returned an unexpected archive inventory.";
       return;
     }
-    const { format, members } = listing.value;
+    const { format, members } = inventory.value;
     request.members = new Map(members.map(item => [item.id, item]));
     onCatalog(source.id);
     for (const item of members) member.add(new Option(item.name, item.id));

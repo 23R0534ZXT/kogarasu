@@ -69,17 +69,18 @@ def test_memory_archive_listing_and_extraction_are_case_scoped(tmp_path, monkeyp
         }
 
 
-def test_disconnected_archive_request_does_not_publish_the_member(tmp_path, monkeypatch):
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_disconnected_archive_request_stops_without_publishing(tmp_path, monkeypatch, method):
     entered = threading.Event()
     disconnected = threading.Event()
     watched_path = ""
 
-    class DisconnectAfterExtractionStarts:
+    class DisconnectAfterArchiveReadStarts:
         def __init__(self, app):
             self.app = app
 
         async def __call__(self, scope, receive, send):
-            if scope.get("path") != watched_path or scope.get("method") != "POST":
+            if scope.get("path") != watched_path or scope.get("method") != method:
                 return await self.app(scope, receive, send)
             body_complete = False
 
@@ -97,7 +98,7 @@ def test_disconnected_archive_request_does_not_publish_the_member(tmp_path, monk
 
     root = tmp_path / "cases"
     app = create_app(root)
-    app.add_middleware(DisconnectAfterExtractionStarts)
+    app.add_middleware(DisconnectAfterArchiveReadStarts)
     with TestClient(app) as client:
         case = (
             client.post("/api/cases", json={"name": "Disconnected archive"})
@@ -115,17 +116,24 @@ def test_disconnected_archive_request_does_not_publish_the_member(tmp_path, monk
             .raise_for_status()
             .json()
         )
-        watched_path = f"{prefix}/sources/{source['id']}/members"
-        [member] = client.get(watched_path).raise_for_status().json()["members"]
+        url = f"{prefix}/sources/{source['id']}/members"
+        payload = {}
+        if method == "POST":
+            [member] = client.get(url).raise_for_status().json()["members"]
+            payload["json"] = {"member_id": member["id"], "os": "linux"}
+        watched_path = url
         blocks = memory_archives._blocks
 
-        def allow_disconnect_before_publication(stream):
-            yield from blocks(stream)
+        def allow_disconnect_while_reading(stream):
+            chunks = blocks(stream)
+            first = next(chunks)
             entered.set()
             disconnected.wait(1)
+            yield first
+            yield from chunks
 
-        monkeypatch.setattr(memory_archives, "_blocks", allow_disconnect_before_publication)
-        response = client.post(watched_path, json={"member_id": member["id"], "os": "linux"})
+        monkeypatch.setattr(memory_archives, "_blocks", allow_disconnect_while_reading)
+        response = client.request(method, url, **payload)
         assert response.status_code == 400
         assert disconnected.is_set()
         assert client.get(prefix).raise_for_status().json()["sources"] == [source]
