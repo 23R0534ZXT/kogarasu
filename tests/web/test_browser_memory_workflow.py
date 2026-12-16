@@ -101,6 +101,104 @@ def test_memory_plugin_configuration_can_include_timeline(server):
         expect(timeout).to_have_value("3600")
 
 
+def test_memory_retries_only_incomplete_checks_from_the_selected_run(server):
+    name = "Retry incomplete memory checks"
+    case, memory, run = memory_fixture(server, name, run_status="cancelled")
+    endpoint = f"{case}/memory"
+    run.update(timeout=42, include_timeline=True, plugins=[
+        {"id": "pslist", "parameters": {"pid": 10}},
+        {"id": "handles", "parameters": {"pid": 4}},
+        {"id": "modules", "parameters": {}},
+        {"id": "netscan", "parameters": {}},
+        {"id": "gone", "parameters": {}},
+        {"id": "unavailable", "parameters": {}},
+        {"id": "filescan", "parameters": {}},
+    ], results=[
+        {"plugin_id": "pslist", "status": "error", "attempt": 1},
+        {"plugin_id": "pslist", "status": "complete", "attempt": 2},
+        {"plugin_id": "handles", "status": "complete", "attempt": 1},
+        {"plugin_id": "handles", "status": "error", "attempt": 2},
+        {"plugin_id": "modules", "status": "empty", "attempt": 2},
+        {"plugin_id": "netscan", "status": "timeout", "attempt": 2},
+        {"plugin_id": "gone", "status": "error", "attempt": 2},
+        {"plugin_id": "volatility3.plugins.timeliner.Timeliner", "status": "complete", "operation": "timeline"},
+    ])
+    memory["runs"].append({**run, "id": "later", "status": "complete", "results": [
+        {"plugin_id": "handles", "status": "complete", "attempt": 1},
+    ]})
+    memory["runs"].append({**run, "id": "paused", "status": "paused"})
+    catalog = [
+        {"id": "pslist", "title": "Process list", "available": True,
+         "parameters": {"pid": {"type": "integer", "title": "Process ID"}}},
+        {"id": "handles", "title": "Handles", "available": True,
+         "parameters": {"pid": {"type": "integer", "title": "Process ID"}}},
+        {"id": "modules", "title": "Modules", "available": True},
+        {"id": "netscan", "title": "Network scan", "available": True},
+        {"id": "filescan", "title": "File scan", "available": True,
+         "extraction": {"required_parameter": "offset", "parameters": {"offset": {"type": "string"}}}},
+        {"id": "unavailable", "title": "Unavailable check", "available": False},
+        {"id": "pstree", "title": "Process tree", "available": True},
+    ]
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": catalog}))
+        page.route(f"{endpoint}/runs", lambda route: route.fulfill(json=run))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        runs = page.get_by_role("combobox", name="Run", exact=True)
+        retry = page.get_by_role("button", name="Retry incomplete checks…", exact=True)
+        runs.select_option("paused")
+        expect(retry).to_be_hidden()
+        expect(page.get_by_role("button", name="Resume", exact=True)).to_be_visible()
+        runs.select_option("run")
+        retry.click(timeout=1800)
+        dialog = page.get_by_role("dialog", name="Run memory analysis")
+        expect(dialog.get_by_role("checkbox", name="Process list", exact=True)).not_to_be_checked()
+        expect(dialog.get_by_role("checkbox", name="Process tree", exact=True)).not_to_be_checked()
+        selected = ("Handles", "Modules", "Network scan", "File scan")
+        for label in selected:
+            expect(dialog.get_by_role("checkbox", name=label, exact=True)).to_be_checked()
+        expect(dialog.get_by_role("checkbox", name="Include Timeline", exact=True)).not_to_be_checked()
+        expect(dialog.get_by_role("spinbutton", name="Timeout per analysis step (seconds)")).to_have_value("42")
+        expect(dialog.get_by_role("spinbutton", name="Process ID").filter(visible=True)).to_have_value("4")
+        expect(dialog.get_by_role("status")).to_contain_text("gone")
+        expect(dialog.get_by_role("status")).to_contain_text("unavailable")
+        expect(dialog.get_by_role("checkbox", name="Unavailable check", exact=True)).to_be_disabled()
+        start = dialog.get_by_role("button", name="Start analysis", exact=True)
+        for label in selected:
+            dialog.get_by_role("checkbox", name=label, exact=True).uncheck()
+        start.click()
+        expect(dialog.get_by_role("status")).to_contain_text("Choose at least one plugin.")
+        expect(dialog.get_by_role("status")).to_contain_text("gone")
+        for label in selected:
+            dialog.get_by_role("checkbox", name=label, exact=True).check()
+        with page.expect_request(f"{endpoint}/runs") as submitted:
+            start.click()
+        payload = submitted.value.post_data_json
+        assert payload["source_id"] == "dump" and payload["operation"] == "plugins"
+        assert "include_timeline" not in payload and payload["options"] == {"timeout": 42}
+        assert payload["plugins"] == [
+            {"id": "handles", "parameters": {"pid": 4}},
+            {"id": "modules", "parameters": {}},
+            {"id": "netscan", "parameters": {}},
+            {"id": "filescan", "parameters": {}},
+        ]
+        expect(dialog).to_be_hidden()
+        page.get_by_role("button", name="Run again…", exact=True).click()
+        expect(dialog.get_by_role("checkbox", name="Process list", exact=True)).to_be_checked()
+        expect(dialog.get_by_role("checkbox", name="Include Timeline", exact=True)).to_be_checked()
+        dialog.get_by_role("button", name="Close", exact=True).click()
+
+        catalog_url = f"{endpoint}/catalog?os=windows"
+        waiting = []
+        page.route(catalog_url, lambda route: waiting.append(route), times=1)
+        with page.expect_request(catalog_url):
+            retry.click()
+        dialog.get_by_role("combobox", name="Operation", exact=True).select_option("extract")
+        waiting[0].fulfill(json={"plugins": catalog})
+        expect(dialog.get_by_role("checkbox", name="File scan", exact=True)).not_to_be_checked()
+
+
 def test_memory_run_journal_pages_durable_events_and_downloads_a_verified_result(server):
     name = "Memory run journal and CSV"
     case, memory, _ = memory_fixture(server, name, results=[{
@@ -184,14 +282,14 @@ def test_memory_extraction_inventory_spans_only_runs_of_the_selected_image(serve
     output = {"id": "2-0-0", "plugin_id": plugin["plugin_id"], "attempt": 2,
               "name": "network.log", "sha256": "b" * 64, "size": 8}
     previous = {**selected, "id": "previous", "created": "2026-11-03T08:00:00+00:00",
-                "results": [plugin], "files": [output, {**output, "id": "2-0-1", "name": "removed.log",
+                "results": [plugin], "files": [output, {**output, "id": "2-0-1", "name": "removed.log", "size": 20,
                                                         "removed_at": "2026-11-03T11:00:00+00:00"}],
                 "events": [{"sequence": 1, "plugin_id": plugin["plugin_id"], "status": "complete",
                             "time": "2026-11-03T09:00:00+00:00"}]}
     oldest = {**selected, "id": "oldest", "created": "2026-11-02T08:00:00+00:00",
-              "results": [plugin], "files": [{**output, "name": "audit.log"}]}
+              "results": [plugin], "files": [{**output, "name": "audit.log", "size": 13}]}
     unrelated = {**oldest, "id": "unrelated", "source_id": "other-dump",
-                 "files": [{**output, "name": "unrelated.log"}]}
+                 "files": [{**output, "name": "unrelated.log", "size": 40}]}
     memory["runs"].extend([previous, oldest, unrelated])
 
     def file_actions(route):
@@ -211,9 +309,12 @@ def test_memory_extraction_inventory_spans_only_runs_of_the_selected_image(serve
         expect(runs).to_have_value("run")
         all_runs = page.get_by_role("checkbox", name="All runs for this image", exact=True)
         inventory = page.get_by_role("table", name="Extracted files", exact=True)
+        total = page.get_by_role("status", name="Extracted files total", exact=True)
         expect(all_runs).not_to_be_checked()
         expect(inventory).to_contain_text("No extracted files in this run.")
+        expect(total).to_have_text("0 files · 0 bytes", timeout=1500)
         all_runs.check()
+        expect(total).to_have_text("2 files · 21 bytes")
         network = inventory.get_by_role("row").filter(has_text="network.log")
         audit = inventory.get_by_role("row").filter(has_text="audit.log")
         expect(network).to_contain_text("Windows file objects")
@@ -228,10 +329,12 @@ def test_memory_extraction_inventory_spans_only_runs_of_the_selected_image(serve
         network.get_by_role("button", name="Remove extracted file network.log", exact=True).click()
         expect(network).to_have_count(0)
         expect(audit).to_be_visible()
+        expect(total).to_have_text("1 file · 13 bytes")
         expect(runs).to_have_value("run")
         page.get_by_role("combobox", name="Image", exact=True).select_option("other-dump")
         expect(inventory).to_contain_text("unrelated.log")
         expect(audit).to_have_count(0)
+        expect(total).to_have_text("1 file · 40 bytes")
 
 
 def test_memory_plugin_statistics_follow_the_selected_image_and_can_retry(server):

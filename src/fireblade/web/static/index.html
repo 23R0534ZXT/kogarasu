@@ -279,6 +279,7 @@
           <button type="button" class="btn" id="memory-open-timeline" hidden>Open in Timeline</button>
           <button type="button" class="btn" id="memory-open-journal">Run journal…</button>
           <button type="button" class="btn" id="memory-rerun">Run again…</button>
+          <button type="button" class="btn" id="memory-retry-incomplete" hidden>Retry incomplete checks…</button>
           <button type="button" class="btn" id="memory-clear-yara" hidden>Clear YARA results…</button>
         </div>
         <details id="memory-statistics" hidden>
@@ -331,6 +332,7 @@
         <details id="memory-files" hidden>
           <summary>Extracted files</summary>
           <label class="memory-files-scope"><input type="checkbox" id="memory-files-all"> All runs for this image</label>
+          <output class="note" id="memory-files-total" aria-label="Extracted files total"></output>
           <div class="gridwrap"><div class="gridbody"><table aria-label="Extracted files">
             <thead><tr><th>File</th><th>Bytes</th><th>SHA-256</th><th>Analysis</th><th>Generated (UTC)</th><th>Actions</th></tr></thead>
             <tbody id="memory-file-rows"></tbody>

@@ -37,6 +37,17 @@ const memoryWorkspace = (() => {
   const runs = () => (snapshot?.runs || []).filter(run => run.source_id === sourceId);
   const currentRun = () => runs().find(run => run.id === runId);
   const hasAnalysis = result => Number.isInteger(result.analysis_index) || Boolean(result.recorded_path);
+  function incompletePlugins(run) {
+    if (run?.operation !== "plugins" || !removable.has(run.status)) return [];
+    const latest = new Map();
+    for (const result of run.results || []) {
+      if (result.operation && result.operation !== "plugins") continue;
+      const previous = latest.get(result.plugin_id);
+      if ((result.attempt ?? 0) >= (previous?.attempt ?? 0)) latest.set(result.plugin_id, result);
+    }
+    return (run.plugins || []).filter(plugin => latest.get(plugin.id)?.status !== "complete");
+  }
+
   function matchesAnalysis(result, analysis) {
     return Boolean(analysis && (result.recorded_path
       ? analysis.recorded_path === result.recorded_path : analysis.index === result.analysis_index));
@@ -149,6 +160,8 @@ const memoryWorkspace = (() => {
       published && `${published} published ${published === 1 ? "result" : "results"} available`, resolution?.message].filter(Boolean).join(" · ");
     if ($("memory-run-progress").textContent !== runProgress) $("memory-run-progress").textContent = runProgress;
     $("memory-rerun").disabled = !run || busy || snapshot?.available !== true;
+    $("memory-retry-incomplete").hidden = !incompletePlugins(run).length;
+    $("memory-retry-incomplete").disabled = $("memory-run-open").disabled;
     $("memory-clear-yara").hidden = run?.operation !== "yara" || !removable.has(run.status) || Boolean(run.removed_at);
     $("memory-clear-yara").disabled = Boolean(run && removing.has(`${caseId}:${run.id}`));
     $("memory-open-timeline").hidden = !timelinePaths(run).length;
@@ -337,6 +350,12 @@ const memoryWorkspace = (() => {
     const section = $("memory-files");
     section.hidden = !inventory.length || gridVisible();
     const files = $("memory-files-all").checked ? inventory : inventory.filter(entry => entry.run.id === run?.id);
+    const bytes = files.reduce((size, { file }) => size + (file.size ?? 0), 0);
+    const count = files.length;
+    const total = `${count.toLocaleString()} ${count === 1 ? "file" : "files"} · `
+      + `${bytes.toLocaleString()} ${bytes === 1 ? "byte" : "bytes"}`;
+    const summary = $("memory-files-total");
+    if (summary.textContent !== total) summary.textContent = total;
     const rows = $("memory-file-rows");
     rows.replaceChildren();
     if (!files.length && !section.hidden) {
@@ -928,14 +947,16 @@ const memoryWorkspace = (() => {
     }
   }
 
-  async function openConfiguration(repeat) {
+  async function openConfiguration(repeat, onlyIncomplete = false) {
     const source = currentSource();
     if (!source || isArchive(source)) return;
     const request = configuration = { caseId, source, entries: [], busy: false };
-    $("memory-run-operation").value = repeat?.operation || "plugins";
+    const operation = $("memory-run-operation");
+    const initialOperation = repeat?.operation || "plugins";
+    operation.value = initialOperation;
     $("memory-run-timeout").value = repeat?.timeout ?? defaultRunTimeout;
-    $("memory-include-timeline").checked = repeat?.include_timeline === true;
-    $("memory-include-timeline-row").hidden = $("memory-run-operation").value !== "plugins";
+    $("memory-include-timeline").checked = !onlyIncomplete && repeat?.include_timeline === true;
+    $("memory-include-timeline-row").hidden = initialOperation !== "plugins";
     $("memory-plugin-filter").value = "";
     $("memory-yara-scope").value = "kernel";
     $("memory-yara-text").value = "";
@@ -951,13 +972,14 @@ const memoryWorkspace = (() => {
       const response = await api(`${endpoint(request.caseId)}/catalog?${new URLSearchParams({ os })}`);
       if (configuration !== request) return;
       request.plugins = response.plugins || [];
-      await configureOperation(repeat?.plugins);
+      if (operation.value !== initialOperation) await configureOperation();
+      else await configureOperation(onlyIncomplete ? incompletePlugins(repeat) : repeat?.plugins, onlyIncomplete);
     } catch (error) {
       if (configuration === request) $("memory-config-status").textContent = error.message;
     }
   }
 
-  async function configureOperation(previous) {
+  async function configureOperation(previous, onlyIncomplete = false) {
     const request = configuration;
     if (!request) return;
     const operation = $("memory-run-operation").value;
@@ -975,8 +997,13 @@ const memoryWorkspace = (() => {
     }) : request.plugins.filter(plugin => plugin.analysis_available !== false || plugin.available === false);
     renderCatalog(yara ? [] : choices, previous);
     $("memory-plugin-filter").value = "";
-    $("memory-config-status").textContent = operation === "timeline" ? "Choose timeline sources or run all available sources."
-      : yara || choices.length ? "" : "No plugins available for this operation.";
+    const unavailable = onlyIncomplete ? previous.filter(entry =>
+      !choices.some(plugin => plugin.id === entry.id && plugin.available !== false)) : [];
+    request.unavailableChecks = unavailable.length
+      ? ["Unavailable checks", ...unavailable.map(entry => entry.id)].join(" · ") : "";
+    $("memory-config-status").textContent = request.unavailableChecks || (operation === "timeline"
+      ? "Choose timeline sources or run all available sources."
+      : yara || choices.length ? "" : "No plugins available for this operation.");
     $("memory-run-submit").disabled = !(yara || operation === "timeline" || choices.length);
     if (!yara || request.yaraLoaded) return;
     try {
@@ -1244,7 +1271,7 @@ const memoryWorkspace = (() => {
       $("memory-run-modal").classList.remove("show");
       await refresh();
     } catch (error) {
-      if (configuration === request) note.textContent = error.message;
+      if (configuration === request) note.textContent = [error.message, request.unavailableChecks].filter(Boolean).join(" · ");
     } finally {
       request.busy = false;
       if (configuration === request) $("memory-run-submit").disabled = false;
@@ -1339,6 +1366,7 @@ const memoryWorkspace = (() => {
   });
   $("memory-run-open").addEventListener("click", () => openConfiguration());
   $("memory-rerun").addEventListener("click", () => openConfiguration(currentRun()));
+  $("memory-retry-incomplete").addEventListener("click", () => openConfiguration(currentRun(), true));
   $("memory-run-form").addEventListener("submit", startRun);
   $("memory-run-operation").addEventListener("change", () => configureOperation());
   $("memory-explore").addEventListener("click", explore);
