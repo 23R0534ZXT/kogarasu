@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import http.client
 import io
 import json
 import re
@@ -222,6 +223,96 @@ def probe_health_and_grid(host, case, result, stop, readings):
         stop.wait(0.25)
 
 
+def exercise_upload_recovery(host, upload, offset, block):
+    connection = http.client.HTTPConnection(host.url.hostname, host.url.port, timeout=5)
+    try:
+        connection.putrequest("PUT", f"{upload}/chunks/{offset}")
+        connection.putheader("Content-Type", "application/octet-stream")
+        connection.putheader("Content-Length", str(len(block)))
+        connection.endheaders()
+        connection.send(block[: len(block) // 2])
+        connection.sock.shutdown(socket.SHUT_WR)
+        try:
+            require(connection.getresponse().status == 400, "Partial chunk was accepted")
+        except http.client.RemoteDisconnected:
+            pass
+    finally:
+        connection.close()
+    status = host.json("GET", upload)
+    require(status["offset"] == offset, "Disconnected chunk advanced the confirmed offset")
+    wrong = host.json("PUT", f"{upload}/chunks/{offset - 1}", binary=b"x", expected=409)
+    require(
+        wrong["detail"]["expected_offset"] == offset, "Conflict did not return the resume offset"
+    )
+    print(json.dumps({"transfer_resumed_at": offset, "wrong_offset_status": 409}), flush=True)
+
+
+def check_space_guard(host, memory):
+    body = {"name": "disk-space-guard.raw", "os": "linux", "size": 4 * 1024**4}
+    rejection = host.json("POST", memory + "/uploads", expected=400, body=body)
+    require("lacks space" in rejection["detail"], "Oversized upload did not hit the space guard")
+    require(not host.json("GET", memory)["sources"], "Disk-space rejection published a source")
+    return {"status": 400, "bytes_requested": body["size"], "source_published": False}
+
+
+def exercise_concurrent_import_and_cancel(host, case, source, plugin):
+    memory = f"/api/cases/{case}/memory"
+    run = host.json(
+        "POST",
+        memory + "/runs",
+        expected=202,
+        body={"source_id": source, "plugins": [{"id": plugin}], "options": {"timeout": 300}},
+    )
+    path = f"{memory}/runs/{run['id']}"
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        processes = subprocess.check_output(["docker", "top", "kogarasu", "-eo", "args"], text=True)
+        if "kogarasu_volweb_worker run --request" in processes:
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError("The cancel scenario did not observe a running memory worker")
+
+    payload = (
+        b'--KogarasuRecipe\r\nContent-Disposition: form-data; name="file"; '
+        b'filename="ordinary-evidence.csv"\r\nContent-Type: text/csv\r\n\r\n'
+        b"Hostname,Event\nLAB,Verification\n\r\n--KogarasuRecipe--\r\n"
+    )
+    connection = http.client.HTTPConnection(host.url.hostname, host.url.port, timeout=5)
+    started = time.monotonic()
+    try:
+        connection.request(
+            "POST",
+            f"/api/cases/{case}/upload",
+            payload,
+            {"Content-Type": "multipart/form-data; boundary=KogarasuRecipe"},
+        )
+        response = connection.getresponse()
+        require(response.status == 200, "Ordinary evidence import failed during memory analysis")
+        response.read()
+    finally:
+        connection.close()
+    imported_s = time.monotonic() - started
+    require(host.json("GET", path)["status"] == "running", "The CSV import did not overlap the run")
+
+    started = time.monotonic()
+    host.json("POST", path + "/cancel")
+    while time.monotonic() - started < 10:
+        snapshot = host.json("GET", path, timeout=2)
+        processes = subprocess.check_output(["docker", "top", "kogarasu", "-eo", "args"], text=True)
+        if (
+            snapshot["status"] == "cancelled"
+            and "kogarasu_volweb_worker run --request" not in processes
+        ):
+            require(
+                not (snapshot["results"] or snapshot["files"]),
+                "Cancelled run published incomplete outputs",
+            )
+            return {"ordinary_csv_import_s": imported_s, "cancel_s": time.monotonic() - started}
+        time.sleep(0.1)
+    raise RuntimeError("Cancellation did not release the worker within ten seconds")
+
+
 def qualify(args):
     host = Host("http://127.0.0.1:8080", timeout=60)
     if args.family == "linux":
@@ -242,7 +333,19 @@ def qualify(args):
         require(sha256(args.symbol) == LINUX_ISF_SHA, "Unexpected Debian ISF")
         report["symbols"] = choose_symbol(host, memory, args.symbol, "linux", LINUX_ISF_SHA)
     started = time.monotonic()
-    source = upload_capture(host, memory, capture, args.family, digest, report)
+    if args.exercise_transfers:
+        report["disk_space_guard"] = check_space_guard(host, memory)
+    source = upload_capture(
+        host,
+        memory,
+        capture,
+        args.family,
+        digest,
+        report,
+        after_first_chunk=(lambda *values: exercise_upload_recovery(host, *values))
+        if args.exercise_transfers
+        else None,
+    )
     report["transfer_s"] = round(time.monotonic() - started, 3)
     print(
         json.dumps({"upload_bytes": source["size"], "upload_s": report["transfer_s"]}), flush=True
@@ -286,6 +389,19 @@ def qualify(args):
         len({item["pids_sha256"] for item in report["runs"]}) == 1,
         "PID output changed between runs",
     )
+    if args.exercise_transfers:
+        report["load_controls"] = exercise_concurrent_import_and_cancel(
+            host, case, source["id"], plugin
+        )
+        print(
+            json.dumps(
+                {
+                    "load_controls": report["load_controls"],
+                    "disk_space_guard": report["disk_space_guard"],
+                }
+            ),
+            flush=True,
+        )
     args.report.write_text(json.dumps(report, indent=2) + "\n")
 
 
@@ -296,6 +412,7 @@ def main():
     parser.add_argument("--kernel", type=Path)
     parser.add_argument("--initrd", type=Path)
     parser.add_argument("--symbol", type=Path)
+    parser.add_argument("--exercise-transfers", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     if args.family == "linux" and not all((args.kernel, args.initrd, args.symbol)):

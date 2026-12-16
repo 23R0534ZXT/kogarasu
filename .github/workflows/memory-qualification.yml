@@ -7,12 +7,13 @@ on:
       - '.github/workflows/memory-qualification.yml'
       - 'scripts/recette/qualify_memory_remaining.py'
       - 'scripts/recette/qualify_memory_ssd.py'
+      - 'scripts/recette/host_memory.py'
 
 permissions:
   contents: read
 
 concurrency:
-  group: memory-qualification-${{ github.ref }}
+  group: memory-qualification-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -126,7 +127,7 @@ jobs:
           GUEST
           chmod 755 "$work/initramfs/init"
           (cd "$work/initramfs" && find . -print0 | cpio --null -o -H newc | gzip > "$work/initramfs.cpio.gz")
-          python3 -m scripts.recette.qualify_memory_ssd linux --work "$work" \
+          python3 -m scripts.recette.qualify_memory_ssd linux --work "$work" --exercise-transfers \
             --kernel "$work/kernel/boot/vmlinuz-6.12.117+deb13-amd64" \
             --initrd "$work/initramfs.cpio.gz" --symbol "$work/$symbol" --report artifacts/linux-ssd.json
 

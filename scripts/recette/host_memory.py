@@ -180,7 +180,7 @@ def verify_receipt(item, family, size, digest):
     )
 
 
-def upload_capture(host, memory, path, family, digest, report):
+def upload_capture(host, memory, path, family, digest, report, *, after_first_chunk=None):
     size = path.stat().st_size
     received = host.json(
         "POST",
@@ -212,6 +212,8 @@ def upload_capture(host, memory, path, family, digest, report):
                 if received["offset"] == offset:
                     received = host.json("PUT", chunk, binary=block)
             require(received["offset"] == end, "Host returned an unexpected upload offset")
+            if offset == 0 and after_first_chunk is not None:
+                after_first_chunk(upload, end, block)
     item = host.json("POST", upload + "/complete", expected=201)
     verify_receipt(item, family, size, digest)
     return item
