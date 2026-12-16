@@ -291,27 +291,41 @@ def _commit_collection(library, identifier, collection, temporary, report):
     library._publish_import(identifier, collection, committed_report=report)
 
 
-def resolve_memory_results(library, case_id, run_id, attempt, results):
-    """Resolve native row links by provenance, since a session's grid indices can move."""
+def memory_grid_index(library, case_id):
+    """Read a case's current native grid locations by memory result provenance."""
     data = library.library.read(case_id)
     entries = {}
     for item in library._analyses(data):
         lineage = item["source_info"].get("memory")
-        if (
-            item["found"]
-            and isinstance(lineage, dict)
-            and lineage.get("run_id") == run_id
-            and lineage.get("attempt") == attempt
-        ):
-            entries[lineage.get("plugin_id")] = item
+        if not item["found"] or not isinstance(lineage, dict):
+            continue
+        run_id = lineage.get("run_id")
+        attempt = lineage.get("attempt")
+        plugin_id = lineage.get("plugin_id")
+        if isinstance(run_id, str) and isinstance(attempt, int) and isinstance(plugin_id, str):
+            entries[run_id, attempt, plugin_id] = (item.get("index"), item.get("recorded_path"))
+    return entries
+
+
+def resolve_memory_results(library, case_id, run_id, attempt, results, *, grid_index=None):
+    """Resolve moving grid indices, using each result's attempt when no attempt is fixed."""
+    if grid_index is None:
+        grid_index = memory_grid_index(library, case_id)
     resolved = []
     for result in results:
-        item = entries.get(result["plugin_id"], {}) if result["status"] in GRID_STATUSES else {}
+        index, path = None, None
+        if result["status"] in GRID_STATUSES:
+            identity = (
+                run_id,
+                result["attempt"] if attempt is None else attempt,
+                result["plugin_id"],
+            )
+            index, path = grid_index.get(identity, (None, None))
         resolved.append(
             {
                 **result,
-                "analysis_index": item.get("index"),
-                "recorded_path": item.get("recorded_path"),
+                "analysis_index": index,
+                "recorded_path": path,
             }
         )
     return resolved

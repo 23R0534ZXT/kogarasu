@@ -150,6 +150,52 @@ def test_native_memory_result_survives_restart_and_request_replay(tmp_path):
         assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 2
 
 
+def test_memory_listing_scans_the_current_grid_index_once(tmp_path, monkeypatch):
+    app = create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))
+    library = app.state.library
+    with TestClient(app) as client:
+        case_id = create_case(client, "Memory history")
+        url, _, first = start_run(client, case_id, "memory-first")
+        first = wait_run(client, url, first["id"], {"complete"})
+        _, _, second = start_run(client, case_id, "memory-second")
+        second = wait_run(client, url, second["id"], {"complete"})
+        assert [item["analysis_index"] for item in first["results"]] == [0, 1]
+        assert [item["analysis_index"] for item in second["results"]] == [2, 3]
+        library.reorder_analyses(case_id, [3, 2, 1, 0])
+
+        scans = 0
+        analyses = library._analyses
+
+        def observe_session_scan(*args, **kwargs):
+            nonlocal scans
+            scans += 1
+            return analyses(*args, **kwargs)
+
+        monkeypatch.setattr(library, "_analyses", observe_session_scan)
+        listing = client.get(url).raise_for_status().json()
+        runs = {run["id"]: run for run in listing["runs"]}
+        for recorded, indices in ((first, [3, 2]), (second, [1, 0])):
+            run = runs[recorded["id"]]
+            assert run["status"] == "complete"
+            results = run["results"]
+            assert [item["analysis_index"] for item in results] == indices
+            assert [item["recorded_path"] for item in results] == [
+                item["recorded_path"] for item in recorded["results"]
+            ]
+        assert scans == 1
+
+        library.reorder_analyses(case_id, [3, 2, 1, 0])
+        scans = 0
+        listing = client.get(url).raise_for_status().json()
+        runs = {run["id"]: run for run in listing["runs"]}
+        for recorded in (first, second):
+            assert [
+                (item["analysis_index"], item["recorded_path"])
+                for item in runs[recorded["id"]]["results"]
+            ] == [(item["analysis_index"], item["recorded_path"]) for item in recorded["results"]]
+        assert scans == 1
+
+
 def test_plugin_sequence_hashes_the_capture_once(tmp_path, monkeypatch):
     verify_file = MemorySources._verify_open_file
     hashed = []
@@ -160,7 +206,9 @@ def test_plugin_sequence_hashes_the_capture_once(tmp_path, monkeypatch):
         return verify_file(stream, record, verify, **options)
 
     monkeypatch.setattr(MemorySources, "_verify_open_file", staticmethod(track_digest))
-    with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
+    with TestClient(
+        create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))
+    ) as client:
         case_id = create_case(client, "Multi-plugin memory case")
         url, spec, run = start_run(client, case_id, timeout=600)
         complete = wait_run(client, url, run["id"], {"complete"})
@@ -192,7 +240,9 @@ def test_can_cancel_during_capture_verification_before_starting_worker(tmp_path,
 
     monkeypatch.setattr(MemorySources, "_verify_open_file", staticmethod(delay_digest))
     monkeypatch.setattr(memory_jobs.MemoryRuns, "_worker", track_worker)
-    with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
+    with TestClient(
+        create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))
+    ) as client:
         case_id = create_case(client, "Cancel capture verification")
         url, _, run = start_run(client, case_id)
         try:
@@ -206,15 +256,21 @@ def test_can_cancel_during_capture_verification_before_starting_worker(tmp_path,
 
 
 def test_memory_run_can_include_a_timeline_with_its_artifacts(tmp_path):
-    with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
+    with TestClient(
+        create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))
+    ) as client:
         case_id = create_case(client, "Memory analysis and timeline")
         url = f"/api/cases/{case_id}/memory"
-        source = client.post(
-            f"{url}/sources",
-            params={"name": "sample.raw", "os": "windows"},
-            headers={"content-type": "application/octet-stream"},
-            content=b"capture",
-        ).raise_for_status().json()
+        source = (
+            client.post(
+                f"{url}/sources",
+                params={"name": "sample.raw", "os": "windows"},
+                headers={"content-type": "application/octet-stream"},
+                content=b"capture",
+            )
+            .raise_for_status()
+            .json()
+        )
         request = {
             "source_id": source["id"],
             "plugins": [{"id": "windows.pslist.PsList"}],
@@ -231,9 +287,17 @@ def test_memory_run_can_include_a_timeline_with_its_artifacts(tmp_path):
         replay = client.post(f"{url}/runs", json=request).raise_for_status().json()
         assert replay["id"] == run["id"]
         assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 2
-        assert client.post(f"{url}/runs", json=request | {
-            "operation": "timeline", "request_id": "invalid-combination",
-        }).status_code == 400
+        assert (
+            client.post(
+                f"{url}/runs",
+                json=request
+                | {
+                    "operation": "timeline",
+                    "request_id": "invalid-combination",
+                },
+            ).status_code
+            == 400
+        )
 
 
 def test_capture_changed_during_a_worker_is_never_published(tmp_path):
@@ -270,17 +334,28 @@ def test_remove_one_extraction_preserves_its_receipt_grid_and_capture(tmp_path, 
         case_id = create_case(client, "Extracted file")
         other = create_case(client, "Another case")
         url = f"/api/cases/{case_id}/memory"
-        source = client.post(
-            f"{url}/sources",
-            params={"name": "sample.raw", "os": "windows"},
-            headers={"content-type": "application/octet-stream"},
-            content=b"capture",
-        ).raise_for_status().json()
-        run = client.post(f"{url}/runs", json={
-            "source_id": source["id"],
-            "operation": "extract",
-            "plugins": [{"id": "windows.pslist.PsList", "parameters": {"pid": 8}}],
-        }).raise_for_status().json()
+        source = (
+            client.post(
+                f"{url}/sources",
+                params={"name": "sample.raw", "os": "windows"},
+                headers={"content-type": "application/octet-stream"},
+                content=b"capture",
+            )
+            .raise_for_status()
+            .json()
+        )
+        run = (
+            client.post(
+                f"{url}/runs",
+                json={
+                    "source_id": source["id"],
+                    "operation": "extract",
+                    "plugins": [{"id": "windows.pslist.PsList", "parameters": {"pid": 8}}],
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
         finished = wait_run(client, url, run["id"], {"complete"})
         [file] = finished["files"]
         artifact = f"runs/{run['id']}/files/{file['id']}"
@@ -292,6 +367,7 @@ def test_remove_one_extraction_preserves_its_receipt_grid_and_capture(tmp_path, 
         assert stored.read_bytes() == b"changed bytes"
         stored.write_bytes(b"test artifact")
         with monkeypatch.context() as fault:
+
             def unavailable_report(*_):
                 raise OSError("temporary report write failure")
 
@@ -301,7 +377,11 @@ def test_remove_one_extraction_preserves_its_receipt_grid_and_capture(tmp_path, 
         library = app.state.library
         library.export_package(case_id, include_sources=False)
         restored_id = library.import_package(library.package_file(case_id))["id"]
-        restored = client.get(f"/api/cases/{restored_id}/memory/runs/{run['id']}").raise_for_status().json()
+        restored = (
+            client.get(f"/api/cases/{restored_id}/memory/runs/{run['id']}")
+            .raise_for_status()
+            .json()
+        )
         assert restored["files"][0]["removed_at"]
         assert client.delete(f"{url}/{artifact}").status_code == 204
         assert client.delete(f"{url}/{artifact}").status_code == 204
@@ -323,11 +403,18 @@ def test_clear_yara_removes_only_the_scan_grid_and_csv(tmp_path):
         case_id = create_case(client, "Case with a memory scan")
         url, spec, ordinary = start_run(client, case_id)
         wait_run(client, url, ordinary["id"], {"complete"})
-        run = client.post(f"{url}/runs", json={
-            "source_id": spec["source_id"],
-            "operation": "yara",
-            "options": {"rules": ["rule example { condition: true }"]},
-        }).raise_for_status().json()
+        run = (
+            client.post(
+                f"{url}/runs",
+                json={
+                    "source_id": spec["source_id"],
+                    "operation": "yara",
+                    "options": {"rules": ["rule example { condition: true }"]},
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
         request = f"{url}/runs/{run['id']}"
         [result] = wait_run(client, url, run["id"], {"complete"})["results"]
         collection = Path(result["recorded_path"]).parents[1]
@@ -351,7 +438,9 @@ def test_clear_yara_removes_only_the_scan_grid_and_csv(tmp_path):
         assert client.get(download).status_code == 404
         assert not csv_path.exists() and not Path(result["recorded_path"]).exists()
         assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 2
-        assert MemorySources(root / case_id).source_path(spec["source_id"]).read_bytes() == b"capture"
+        assert (
+            MemorySources(root / case_id).source_path(spec["source_id"]).read_bytes() == b"capture"
+        )
 
     with TestClient(create_app(root, memory_worker=worker)) as client:
         record = client.get(request).raise_for_status().json()
@@ -424,6 +513,8 @@ def test_transported_paused_run_resumes_into_a_distinct_collection(tmp_path, mon
         transported_again = transport(transported)
         final_url = f"/api/cases/{transported_again}/memory"
         completed = wait_run(client, final_url, run_id, {"complete"})
+        [listed] = client.get(final_url).raise_for_status().json()["runs"]
+        assert listed == completed
         [old, new] = completed["results"]
         assert old["sha256"] == first["sha256"]
         assert (old["attempt"], new["attempt"]) == (first["attempt"], first["attempt"] + 1)
@@ -434,13 +525,21 @@ def test_transported_paused_run_resumes_into_a_distinct_collection(tmp_path, mon
 
 
 def test_symbol_removal_respects_a_paused_runs_symbol_snapshot(tmp_path):
-    with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
+    with TestClient(
+        create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))
+    ) as client:
         case_id = create_case(client, "Case with a pinned symbol")
         prefix = f"/api/cases/{case_id}/memory"
-        symbol = client.post(
-            f"{prefix}/symbols", params={"name": "kernel.json", "os": "windows"},
-            headers={"content-type": "application/octet-stream"}, content=b"{}",
-        ).raise_for_status().json()
+        symbol = (
+            client.post(
+                f"{prefix}/symbols",
+                params={"name": "kernel.json", "os": "windows"},
+                headers={"content-type": "application/octet-stream"},
+                content=b"{}",
+            )
+            .raise_for_status()
+            .json()
+        )
         url, _, run = start_run(client, case_id, timeout=3)
         run_id = run["id"]
         wait_run(client, url, run_id, {"running"})
@@ -461,20 +560,40 @@ def test_source_removal_keeps_sources_linked_to_a_run(tmp_path):
         case_id = create_case(client, "Case with a memory proof")
         url, spec, run = start_run(client, case_id)
         wait_run(client, url, run["id"], {"complete"})
-        unused = client.post(
-            f"{url}/sources", params={"name": "unused.raw", "os": "windows"},
-            headers={"content-type": "application/octet-stream"}, content=b"unused fixture",
-        ).raise_for_status().json()
+        unused = (
+            client.post(
+                f"{url}/sources",
+                params={"name": "unused.raw", "os": "windows"},
+                headers={"content-type": "application/octet-stream"},
+                content=b"unused fixture",
+            )
+            .raise_for_status()
+            .json()
+        )
         assert client.delete(f"{url}/sources/{spec['source_id']}").status_code == 409
-        indicator = client.post(f"{url}/indicators", json={
-            "source_id": unused["id"], "value": "198.51.100.14", "kind": "ip",
-        }).raise_for_status().json()
+        indicator = (
+            client.post(
+                f"{url}/indicators",
+                json={
+                    "source_id": unused["id"],
+                    "value": "198.51.100.14",
+                    "kind": "ip",
+                },
+            )
+            .raise_for_status()
+            .json()
+        )
         assert client.delete(f"{url}/sources/{unused['id']}").status_code == 409
-        assert client.delete(f"{url}/indicators/{indicator['id']}/sources/{unused['id']}").status_code == 204
+        assert (
+            client.delete(f"{url}/indicators/{indicator['id']}/sources/{unused['id']}").status_code
+            == 204
+        )
         assert client.delete(f"{url}/sources/{unused['id']}").status_code == 204
         assert client.delete(f"{url}/sources/{unused['id']}").status_code == 204
         assert [item["id"] for item in client.get(url).json()["sources"]] == [spec["source_id"]]
-        assert MemorySources(root / case_id).source_path(spec["source_id"]).read_bytes() == b"capture"
+        assert (
+            MemorySources(root / case_id).source_path(spec["source_id"]).read_bytes() == b"capture"
+        )
 
 
 def test_unavailable_runtime_keeps_host_and_case_library_available(tmp_path):
@@ -511,7 +630,9 @@ def default_catalog_pack(tmp_path, monkeypatch):
     return catalog, started
 
 
-def test_bundled_catalog_is_shared_by_cases_without_starting_the_worker(tmp_path, default_catalog_pack):
+def test_bundled_catalog_is_shared_by_cases_without_starting_the_worker(
+    tmp_path, default_catalog_pack
+):
     catalog, started = default_catalog_pack
     windows = [{"id": "windows.pslist.PsList", "parameters": {"pid": {"type": "array"}}}]
     linux = [{"id": "linux.pslist.PsList", "available": True}]
@@ -524,17 +645,25 @@ def test_bundled_catalog_is_shared_by_cases_without_starting_the_worker(tmp_path
         case_a = create_case(client, "Memory case A")
         case_b = create_case(client, "Memory case B")
         url = f"/api/cases/{case_a}/memory/catalog"
-        assert client.get(url, params={"os": "windows"}).raise_for_status().json() == {"plugins": windows}
-        assert client.get(url, params={"os": "linux"}).raise_for_status().json() == {"plugins": linux}
+        assert client.get(url, params={"os": "windows"}).raise_for_status().json() == {
+            "plugins": windows
+        }
+        assert client.get(url, params={"os": "linux"}).raise_for_status().json() == {
+            "plugins": linux
+        }
         assert client.get(url, params={"os": "../windows"}).status_code == 422
         (catalog / "windows.json").unlink()
         other = f"/api/cases/{case_b}/memory/catalog"
-        assert client.get(other, params={"os": "windows"}).raise_for_status().json() == {"plugins": windows}
+        assert client.get(other, params={"os": "windows"}).raise_for_status().json() == {
+            "plugins": windows
+        }
         assert not started.exists()
 
 
 @pytest.mark.parametrize("custom", [False, True], ids=["legacy-image", "custom-worker"])
-def test_catalog_fallback_for_legacy_image_and_custom_worker(tmp_path, default_catalog_pack, custom):
+def test_catalog_fallback_for_legacy_image_and_custom_worker(
+    tmp_path, default_catalog_pack, custom
+):
     catalog, started = default_catalog_pack
     command = None
     if custom:
@@ -548,7 +677,8 @@ def test_catalog_fallback_for_legacy_image_and_custom_worker(tmp_path, default_c
         assert not started.exists()
         response = client.get(url, params={"os": "windows"}).raise_for_status().json()
         assert [entry["id"] for entry in response["plugins"]] == [
-            "windows.pslist.PsList", "windows.pstree.PsTree",
+            "windows.pslist.PsList",
+            "windows.pstree.PsTree",
         ]
         assert started.exists()
 
@@ -566,7 +696,9 @@ def test_bad_bundled_catalog_fails_closed(tmp_path, default_catalog_pack, invali
         outside.write_text('[{"id":"windows.pslist.PsList"}]')
         path.symlink_to(outside)
     else:
-        path.write_text({"malformed": "{", "wrong-shape": "{}", "wrong-id": '[{"id":"../wrong"}]'}[invalid])
+        path.write_text(
+            {"malformed": "{", "wrong-shape": "{}", "wrong-id": '[{"id":"../wrong"}]'}[invalid]
+        )
     with TestClient(create_app(tmp_path / "cases")) as client:
         assert client.get("/health").is_success
         case_id = create_case(client, "Invalid catalogue")
@@ -784,9 +916,7 @@ def test_cancelling_interrupted_publication_releases_only_worker_staging(
             unit.symlink_to(moved, target_is_directory=True)
         elif replacement == "different manifest":
             (work / "output" / "manifest.json").write_bytes(b"different bytes")
-        published = {
-            path: path.read_bytes() for path in (folder / "collections").rglob("*.csv")
-        }
+        published = {path: path.read_bytes() for path in (folder / "collections").rglob("*.csv")}
         assert bool(published) is committed
 
         run_url = f"{url}/runs/{run['id']}"
@@ -800,7 +930,9 @@ def test_cancelling_interrupted_publication_releases_only_worker_staging(
 
         library.export_package(case_id, include_sources=False)
         restored = library.import_package(library.package_file(case_id))["id"]
-        imported = client.get(f"/api/cases/{restored}/memory/runs/{run['id']}").raise_for_status().json()
+        imported = (
+            client.get(f"/api/cases/{restored}/memory/runs/{run['id']}").raise_for_status().json()
+        )
         assert imported["status"] == "cancelled"
         assert len(imported["results"]) == int(committed)
         if committed:
@@ -833,7 +965,10 @@ def test_package_recovers_committed_memory_before_the_case_register_is_written(
         deadline = time.monotonic() + 5
         while client.get("/health").json()["busy"] and time.monotonic() < deadline:
             time.sleep(0.02)
-        assert client.post(f"{url}/runs/{run['id']}/cancel").raise_for_status().json()["status"] == "cancelled"
+        assert (
+            client.post(f"{url}/runs/{run['id']}/cancel").raise_for_status().json()["status"]
+            == "cancelled"
+        )
         folder = root / case_id
         assert len(library.library.read(case_id)["collections"]) == int(registered)
         assert not list((folder / "memory" / "runs" / run["id"]).rglob("manifest.json"))
@@ -857,15 +992,20 @@ def test_package_recovers_committed_memory_before_the_case_register_is_written(
 
         library.export_package(case_id, include_sources=False)
         restored_id = library.import_package(library.package_file(case_id))["id"]
-        recovered = client.get(
-            f"/api/cases/{restored_id}/memory/runs/{run['id']}"
-        ).raise_for_status().json()
+        recovered = (
+            client.get(f"/api/cases/{restored_id}/memory/runs/{run['id']}")
+            .raise_for_status()
+            .json()
+        )
         assert recovered["status"] == "cancelled"
         assert len(library.library.read(restored_id)["collections"]) == 1
         assert len(recovered["results"]) == 1 + int(registered)
         for index, result in enumerate(recovered["results"]):
             assert result["operation"] == "plugins" and result["analysis_index"] == index
-            assert library.rows(restored_id, index, filters=[(2, "contains", "explorer")])["total"] == 1
+            assert (
+                library.rows(restored_id, index, filters=[(2, "contains", "explorer")])["total"]
+                == 1
+            )
         assert (folder / "case.json").read_bytes() == original_register
         assert {grid: fingerprint(grid) for grid in grids} == original_grids
         assert MemorySources(folder).source_path(spec["source_id"]).read_bytes() == b"capture"

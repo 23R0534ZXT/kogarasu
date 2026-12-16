@@ -287,20 +287,20 @@ class MemoryRuns:
         with self.library._lock:
             record = self._read(path)
         if resolve:
-            attempts = {}
-            for index, result in enumerate(record["results"]):
-                attempts.setdefault(result["attempt"], []).append(index)
-            for attempt, indexes in attempts.items():
-                resolved = memory_results.resolve_memory_results(
-                    self.library,
-                    case_id,
-                    run_id,
-                    attempt,
-                    [record["results"][index] for index in indexes],
-                )
-                for index, result in zip(indexes, resolved, strict=True):
-                    record["results"][index] = result
+            self._resolve_grid_links(case_id, {run_id: record})
         return record
+
+    def _resolve_grid_links(self, case_id, records):
+        has_grids = any(
+            result["status"] in memory_results.GRID_STATUSES
+            for record in records.values()
+            for result in record["results"]
+        )
+        grid_index = memory_results.memory_grid_index(self.library, case_id) if has_grids else {}
+        for run_id, record in records.items():
+            record["results"] = memory_results.resolve_memory_results(
+                self.library, case_id, run_id, None, record["results"], grid_index=grid_index
+            )
 
     def _run_ids(self, case_id):
         folder = self.library.library.folder(case_id)
@@ -312,16 +312,22 @@ class MemoryRuns:
 
     def listing(self, case_id, *, resolve=True):
         storage = self.sources(case_id)
-        records = []
+        records = {}
         for run_id in self._run_ids(case_id):
             with suppress(FileNotFoundError):
-                records.append(self._public(self.get(case_id, run_id, resolve=resolve)))
-        records.sort(key=lambda item: (item["created"], item["id"]), reverse=True)
+                records[run_id] = self.get(case_id, run_id, resolve=False)
+        if resolve:
+            self._resolve_grid_links(case_id, records)
+        runs = sorted(
+            (self._public(record) for record in records.values()),
+            key=lambda item: (item["created"], item["id"]),
+            reverse=True,
+        )
         return {
             "available": self.available,
             "sources": storage.list_sources(),
             "symbols": storage.list_symbols(),
-            "runs": records,
+            "runs": runs,
         }
 
     def statistics(self, case_id, source_id):
@@ -406,7 +412,11 @@ class MemoryRuns:
                     "files": [],
                     "events": [],
                     "error": None,
-                    "progress": {"completed": 0, "total": len(self._units(request)), "plugin": None},
+                    "progress": {
+                        "completed": 0,
+                        "total": len(self._units(request)),
+                        "plugin": None,
+                    },
                     "symbols": self.sources(case_id).list_symbols(),
                 }
                 if request.get("include_timeline"):
@@ -600,7 +610,16 @@ class MemoryRuns:
             with self.library._lock:
                 job.update(message=f"Analysing memory: {label}", progress=progress)
             report, work, verified_source = self._execute_unit(
-                case_id, path, record, storage, operation, plugins, label, cancel, job, verified_source
+                case_id,
+                path,
+                record,
+                storage,
+                operation,
+                plugins,
+                label,
+                cancel,
+                job,
+                verified_source,
             )
             with self.library._lock:
                 current = self._read(path, recover=False)
@@ -816,8 +835,14 @@ class MemoryRuns:
                 cancel,
             )
             check_source()
-            if family == "linux" and probe.get("os") == family and probe.get("status") == "ambiguous":
-                return self._symbol_resolver.resolve_ambiguous_linux(probe, storage, check=check_cancel)
+            if (
+                family == "linux"
+                and probe.get("os") == family
+                and probe.get("status") == "ambiguous"
+            ):
+                return self._symbol_resolver.resolve_ambiguous_linux(
+                    probe, storage, check=check_cancel
+                )
             if probe.get("status") != "identified" or probe.get("os") != family:
                 raise SymbolLookupError(
                     "The worker could not identify one exact kernel. Verify the capture and its "
@@ -924,7 +949,8 @@ class MemoryRuns:
                 "symbol_paths": [str(symbol_root)],
                 "operation": operation,
                 "options": request["options"],
-            } | preferred,
+            }
+            | preferred,
             cancel,
         )
 
@@ -1151,12 +1177,15 @@ def _clear_scan(library, identifier, runs, run_id):
     collection = target.parent.parent
     if target.parent != collection / "results" or target.suffix != ".csv":
         raise ValueError("Invalid published YARA scan output path.")
-    report_path, receipt = memory_results.owned_receipt(folder, record, collection, entry["attempt"])
+    report_path, receipt = memory_results.owned_receipt(
+        folder, record, collection, entry["attempt"]
+    )
     if len(receipt["memory_results"]) != 1 or receipt["memory_files"]:
         raise ValueError("This collection contains material outside the YARA scan.")
     [published] = receipt["memory_results"]
     if (
-        published["plugin_id"] != entry["plugin_id"] or published["sha256"] != entry["sha256"]
+        published["plugin_id"] != entry["plugin_id"]
+        or published["sha256"] != entry["sha256"]
         or (published.get("storage") != entry["storage"] and not published.get("removed_at"))
     ):
         raise ValueError("The YARA scan does not match the published receipt.")
@@ -1202,8 +1231,13 @@ def _unlink_scan_grid(library, identifier, grid):
     if kept != snapshots or kept_closed != closed:
         before_active = sum(Path(item.path) != grid for item in snapshots[:active])
         saved = library.library.save(
-            identifier, kept, min(before_active, len(kept) - 1), data["collections"],
-            data["active_collection"], data["revision"], closed=kept_closed,
+            identifier,
+            kept,
+            min(before_active, len(kept) - 1),
+            data["collections"],
+            data["active_collection"],
+            data["revision"],
+            closed=kept_closed,
         )
         if saved["session"]:
             _sync_path(library.library.session_path(saved))
