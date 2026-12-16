@@ -373,6 +373,62 @@ def test_pause_waits_for_current_plugin_and_resume_preserves_results(tmp_path):
         assert len(finished["results"]) == 2
 
 
+def test_transported_paused_run_resumes_into_a_distinct_collection(tmp_path, monkeypatch):
+    from threading import Event
+
+    from fireblade.web.memory_jobs import MemoryRuns
+
+    started, release = Event(), Event()
+    prepare = MemoryRuns._prepare_unit
+
+    def hold_first_plugin(self, *args, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5), "The first plug-in was not released."
+        return prepare(self, *args, **kwargs)
+
+    monkeypatch.setattr(MemoryRuns, "_prepare_unit", hold_first_plugin)
+    app = create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))
+    library = app.state.library
+
+    def transport(case_id):
+        deadline = time.monotonic() + 5
+        while client.get("/health").json()["busy"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        library.export_package(case_id, include_sources=True)
+        return library.import_package(library.package_file(case_id))["id"]
+
+    with TestClient(app) as client:
+        case_id = create_case(client, "Portable paused memory")
+        url, _, run = start_run(client, case_id)
+        run_id = run["id"]
+        try:
+            assert started.wait(5), "The Host did not prepare the first plug-in."
+            client.post(f"{url}/runs/{run_id}/pause").raise_for_status()
+        finally:
+            release.set()
+        paused = wait_run(client, url, run_id, {"paused"})
+        [first] = paused["results"]
+
+        transported = transport(case_id)
+        next_url = f"/api/cases/{transported}/memory"
+        restored = wait_run(client, next_url, run_id, {"paused"})
+        assert restored["attempt"] == first["attempt"]
+        client.post(f"{next_url}/runs/{run_id}/resume").raise_for_status()
+        wait_run(client, next_url, run_id, {"complete"})
+
+        transported_again = transport(transported)
+        final_url = f"/api/cases/{transported_again}/memory"
+        completed = wait_run(client, final_url, run_id, {"complete"})
+        [old, new] = completed["results"]
+        assert old["sha256"] == first["sha256"]
+        assert (old["attempt"], new["attempt"]) == (first["attempt"], first["attempt"] + 1)
+        assert len(library.library.read(transported_again)["collections"]) == 2
+        for index, result in enumerate((old, new)):
+            assert result["analysis_index"] == index
+            assert library.rows(transported_again, index)["total"] == 2
+
+
 def test_symbol_removal_respects_a_paused_runs_symbol_snapshot(tmp_path):
     with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
         case_id = create_case(client, "Case with a pinned symbol")

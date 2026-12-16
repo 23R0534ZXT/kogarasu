@@ -431,6 +431,26 @@ class MemoryRuns:
             _save_record(path, record)
             raise
 
+    def _has_portable_publication(self, case_id, record):
+        folder = self.library.library.folder(case_id)
+        attempt = record["attempt"]
+        name = f"memory-{record['id']}-{attempt}"
+        for registered in self.library.library.read(case_id)["collections"]:
+            collection = folder / registered["path"]
+            if (
+                registered.get("name") != name
+                or collection.parent != folder / "collections"
+                or not re.fullmatch(r"[0-9]{4,}", collection.name)
+            ):
+                continue
+            with suppress(FileNotFoundError):
+                if (collection / "collection.json").stat().st_size > MAX_RECORD:
+                    raise ServiceError("The memory collection receipt exceeds its size limit.")
+                _, report = memory_results.owned_receipt(folder, record, collection, attempt)
+                if report["memory"].get("source") == record["source"]:
+                    return True
+        return False
+
     def control(self, case_id, run_id, action):
         path = self._record_path(case_id, run_id)
         with self.library.case_activity(case_id):
@@ -441,9 +461,16 @@ class MemoryRuns:
                 status = record["status"]
                 if action == "resume" and status in {"paused", "interrupted", "needs_symbols"}:
                     self._need_worker()
-                    if status == "interrupted" and not (
+                    restart_interrupted = status == "interrupted" and not (
                         record.get("pending") or record.get("retry_pending")
-                    ):
+                    )
+                    # A restored collection already owns this attempt under its portable name.
+                    resume_transported = (
+                        status == "paused"
+                        and not record.get("pending")
+                        and self._has_portable_publication(case_id, record)
+                    )
+                    if restart_interrupted or resume_transported:
                         record["attempt"] += 1
                     elif status == "needs_symbols":
                         record["attempt"] += 1
