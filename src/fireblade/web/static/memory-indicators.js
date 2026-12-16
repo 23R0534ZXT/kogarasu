@@ -2,6 +2,7 @@
 const memoryIndicators = (() => {
   const dialog = $("memory-indicator-modal"), value = $("memory-indicator-value");
   const kind = $("memory-indicator-kind"), label = $("memory-indicator-label");
+  const description = $("memory-indicator-description");
   const submit = $("memory-indicator-submit"), status = $("memory-indicator-status");
   const base = id => `/api/cases/${encodeURIComponent(id)}/memory`;
   const existingHuntKinds = ["ip", "domain", "url", "md5", "sha1", "sha256", "sha512"];
@@ -23,6 +24,7 @@ const memoryIndicators = (() => {
     value.readOnly = observed;
     value.value = observed ? request.cell.value : "";
     label.value = "";
+    description.value = "";
     kind.replaceChildren(new Option("Automatic detection", ""));
     kind.disabled = submit.disabled = true;
     $("memory-indicator-origin").textContent = [request.sourceName, request.cell?.plugin_id,
@@ -61,6 +63,8 @@ const memoryIndicators = (() => {
     const request = scope;
     if (!request || request.busy || submit.disabled) return;
     const fields = { source_id: request.sourceId, label: label.value.trim() };
+    const note = description.value.trim();
+    if (note) fields.description = note;
     if (kind.value) fields.kind = kind.value;
     if (request.cell) {
       const { run_id, plugin_id, attempt, row_id, column } = request.cell;

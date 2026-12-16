@@ -139,6 +139,8 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
         expect(dialog).to_contain_text("WK-03.raw")
         dialog.get_by_label("Indicator type", exact=True).select_option("mac-addr")
         dialog.get_by_label("Indicator value", exact=True).fill("02-42-AC-11-00-02")
+        dialog.get_by_label("Indicator label", exact=True).fill("Host MAC")
+        dialog.get_by_label("Indicator description", exact=True).fill("NIC on the test workstation")
         dialog.get_by_role("button", name="Track", exact=True).click()
         expect(dialog).to_be_hidden()
         page.get_by_role("tab", name="Actions & tracking", exact=True).click()
@@ -146,6 +148,7 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
         stored = page.locator("#indicator-rows tr", has_text="02:42:ac:11:00:02")
         expect(stored).to_contain_text("WK-03.raw")
         expect(stored).to_contain_text("mac-addr")
+        expect(stored).to_contain_text("Host MAC")
         saved = (
             httpx.get(f"{endpoint}/indicators", params={"source_id": source["id"]})
             .raise_for_status()
@@ -154,6 +157,16 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
         assert (
             saved["indicators"][0]["observations"][0]["memory"]["source_sha256"] == source["sha256"]
         )
+        assert (
+            saved["indicators"][0]["observations"][0]["memory"]["description"]
+            == "NIC on the test workstation"
+        )
+        bundle = (
+            httpx.get(f"{endpoint}/indicators/stix", params={"source_id": source["id"]})
+            .raise_for_status()
+            .json()
+        )
+        assert bundle["objects"][0]["description"] == "NIC on the test workstation"
 
 
 def test_memory_cell_tracks_the_original_column_and_the_native_ioc_pivots_back(server):

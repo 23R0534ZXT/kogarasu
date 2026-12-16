@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import RLock
 
@@ -33,6 +33,7 @@ FORMAT = "fireblade-workspace"
 VERSION = 1
 FILENAME = "workspace.json"
 MAX_BYTES = 8 * 1024 * 1024
+MEMORY_INDICATOR_DESCRIPTION_LIMIT = 8000
 _MUTATION_LOCKS = tuple(RLock() for _ in range(64))
 
 OWNERS = ("us", "client", "third_party", "vendor", "unassigned")
@@ -171,6 +172,41 @@ def _text(value, field, maximum, *, allow_empty=False):
     if len(value) > maximum or "\0" in value:
         raise ValueError(f"{field} is limited to {maximum} characters on one line")
     return value
+
+
+def _memory_indicator_description(value):
+    if not isinstance(value, str) or len(value) > MEMORY_INDICATOR_DESCRIPTION_LIMIT:
+        raise ValueError(
+            f"Indicator description must be text of at most {MEMORY_INDICATOR_DESCRIPTION_LIMIT} characters."
+        )
+    if any(
+        (ord(char) < 32 and char not in "\r\n\t")
+        or ord(char) == 127
+        or 0xD800 <= ord(char) <= 0xDFFF
+        for char in value
+    ):
+        raise ValueError("Indicator description contains an invalid character.")
+    return value.strip()
+
+
+def _memory_ioc_origin(observation):
+    origin = observation.get("memory") if isinstance(observation, dict) else None
+    return origin if isinstance(origin, dict) else {}
+
+
+def advance_indicator_stix_time(entry):
+    """Give a changed description a distinct STIX revision at millisecond precision."""
+    current = datetime.fromisoformat(stamp())
+    try:
+        previous = datetime.fromisoformat(entry.get("stix_modified") or entry.get("added"))
+    except (TypeError, ValueError):
+        pass  # Existing workspaces may not have an indicator timestamp.
+    else:
+        if previous.tzinfo is None:
+            previous = previous.replace(tzinfo=UTC)
+        current = max(current, previous + timedelta(milliseconds=1))
+    entry["stix_modified"] = current.isoformat()
+    return entry["stix_modified"]
 
 
 def _choice(value, field, allowed):
@@ -678,6 +714,15 @@ def validate(data):
         _text(entry.get("source", ""), "Indicator source", 200, allow_empty=True)
         _choice(entry.get("status", "new"), "Indicator status", IOC_STATUSES)
         _tags(entry.get("tags"))
+        if "stix_modified" in entry:
+            _date(entry["stix_modified"], "Indicator STIX modification")
+        observations = entry.get("observations", [])
+        if isinstance(observations, list):
+            for observation in observations:
+                origin = _memory_ioc_origin(observation)
+                if "description" in origin:
+                    _memory_indicator_description(origin["description"])
+                    _date(origin.get("description_modified"), "Indicator description date")
 
     graph = data.get("graph")
     if (
@@ -946,6 +991,11 @@ def add_ioc(folder, value, kind=None, label="", *, observation=None, **fields):
     entry.update(fields)
     _choice(entry["status"], "Indicator status", IOC_STATUSES)
     entry["tags"] = _tags(entry.get("tags"))
+    origin = _memory_ioc_origin(observation)
+    description = _memory_indicator_description(origin.get("description", ""))
+    if "description" in origin:
+        origin = {key: value for key, value in origin.items() if key != "description"}
+        observation = {**observation, "memory": origin}
 
     def change(data):
         nonlocal entry
@@ -968,11 +1018,26 @@ def add_ioc(folder, value, kind=None, label="", *, observation=None, **fields):
         if observation is not None:
             observations = entry.setdefault("observations", [])
             identity = ("record", "line", "column")
-            if not any(
-                all(old.get(key) == observation.get(key) for key in identity)
-                for old in observations
-            ):
+            recorded = next(
+                (
+                    old
+                    for old in observations
+                    if all(old.get(key) == observation.get(key) for key in identity)
+                ),
+                None,
+            )
+            if recorded is None:
+                if description:
+                    origin["description"] = description
+                    origin["description_modified"] = (
+                        entry["added"] if existing is None else advance_indicator_stix_time(entry)
+                    )
                 observations.append(observation)
+            elif description:
+                previous = _memory_ioc_origin(recorded)
+                if previous and previous.get("description") != description:
+                    previous["description"] = description
+                    previous["description_modified"] = advance_indicator_stix_time(entry)
 
     mutate(folder, change)
     return entry

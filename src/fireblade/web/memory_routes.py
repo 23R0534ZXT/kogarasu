@@ -107,6 +107,9 @@ class MemoryIndicator(Input):
     value: str | None = Field(default=None, max_length=8192)
     kind: str | None = Field(default=None, max_length=64)
     label: str = Field(default="", max_length=2000)
+    description: str | None = Field(
+        default=None, max_length=case_workspace.MEMORY_INDICATOR_DESCRIPTION_LIMIT
+    )
     run_id: str | None = Field(default=None, max_length=128)
     plugin_id: str | None = Field(default=None, max_length=160)
     attempt: int | None = Field(default=None, strict=True, ge=1)
@@ -740,6 +743,8 @@ def memory_router(library, command=None):
             with library.case_activity(identifier):
                 source = service.sources(identifier).get_source(payload.source_id)
                 origin = {"source_id": source["id"], "source_sha256": source["sha256"]}
+                if payload.description is not None:
+                    origin["description"] = payload.description
                 record = f"memory:{source['id']}"
                 evidence = (payload.run_id, payload.plugin_id, payload.row_id, payload.column)
                 if (

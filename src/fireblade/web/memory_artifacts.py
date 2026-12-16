@@ -1437,6 +1437,12 @@ def detach_memory_indicator(folder, ioc_id, source_id):
         ]
         if len(observations) == len(retained):
             raise FileNotFoundError("The indicator has no link to this memory source.")
+        if any(
+            _memory_origin(item).get("source_id") == source_id
+            and _memory_origin(item).get("description")
+            for item in observations
+        ):
+            case_workspace.advance_indicator_stix_time(entry)
         entry["observations"] = retained
 
     case_workspace.mutate(folder, update)
@@ -1504,30 +1510,41 @@ def stix_bundle(indicators, *, case_id, created_at=None):
         stix_id = UUID(record_id, version=4) if record_id else uuid4()
         added = _time(record.get("added"))
         date = _stix_timestamp(added) if added else timestamp
+        modified = _time(record.get("stix_modified"))
+        origins = [_memory_origin(observation) for observation in record.get("observations", [])]
         references = [{"source_name": "Kogarasu", "external_id": case_id}]
         source_ids = {
             source
-            for observation in record.get("observations", [])
-            if isinstance(source := _memory_origin(observation).get("source_id"), str)
+            for origin in origins
+            if isinstance(source := origin.get("source_id"), str)
             and re.fullmatch(r"[0-9a-f]{64}", source)
         }
         references.extend(
             {"source_name": "Kogarasu memory evidence", "external_id": source_id}
             for source_id in sorted(source_ids)
         )
-        objects.append(
-            {
-                "type": "indicator",
-                "spec_version": "2.1",
-                "id": f"indicator--{stix_id}",
-                "created": date,
-                "modified": date,
-                "valid_from": date,
-                "name": normalized.label or normalized.value,
-                "pattern": _stix_pattern(*key),
-                "pattern_type": "stix",
-                "pattern_version": "2.1",
-                "external_references": references,
-            }
+        item = {
+            "type": "indicator",
+            "spec_version": "2.1",
+            "id": f"indicator--{stix_id}",
+            "created": date,
+            "modified": max(date, _stix_timestamp(modified)) if modified else date,
+            "valid_from": date,
+            "name": normalized.label or normalized.value,
+            "pattern": _stix_pattern(*key),
+            "pattern_type": "stix",
+            "pattern_version": "2.1",
+            "external_references": references,
+        }
+        latest_description = max(
+            (origin for origin in origins if origin.get("description")),
+            key=lambda origin: (
+                _time(origin.get("description_modified")) or datetime.min.replace(tzinfo=UTC),
+                origin["description"],
+            ),
+            default=None,
         )
+        if latest_description is not None:
+            item["description"] = latest_description["description"]
+        objects.append(item)
     return {"type": "bundle", "id": f"bundle--{uuid4()}", "objects": objects}

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from fireblade.core import case_workspace
 from fireblade.core.case_package import verify_package
 from fireblade.web import memory_artifacts
 from fireblade.web.server import create_app
@@ -221,6 +222,7 @@ def test_memory_ioc_tracks_and_exports_a_source_without_copying_case_indicators(
             .json()
         )
         [ioc] = bundle["objects"]
+        assert "description" not in ioc and ioc["modified"] == ioc["created"]
         refs = {item["external_id"] for item in ioc["external_references"]}
         assert capture_a in refs and capture_b not in refs
         assert (
@@ -239,6 +241,109 @@ def test_memory_ioc_tracks_and_exports_a_source_without_copying_case_indicators(
             .json()["count"]
             == 1
         )
+
+
+def test_memory_indicator_descriptions_follow_provenance_and_survive_a_portable_case(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(case_workspace, "stamp", lambda: "2026-01-02T03:04:05+00:00")
+    app = create_app(tmp_path / "cases")
+    with TestClient(app) as client:
+        prefix = _case(client, "Described memory IOC")
+        capture_a = _source(client, prefix, "alpha.raw")
+        capture_b = _source(client, prefix, "beta.raw")
+        indicator = {"kind": "ip", "value": "192.0.2.7", "label": "Independent label"}
+
+        def attach(source, **fields):
+            return (
+                client.post(
+                    prefix + "/indicators", json={**indicator, "source_id": source, **fields}
+                )
+                .raise_for_status()
+                .json()
+            )
+
+        def exported(source=None):
+            return (
+                client.get(
+                    prefix + "/indicators/stix", params={"source_id": source} if source else {}
+                )
+                .raise_for_status()
+                .json()["objects"][0]
+            )
+
+        first = attach(capture_a, description="First evidence note.\nSecond line.")
+        initial = exported(capture_a)
+        assert initial["name"] == indicator["label"]
+        assert initial["description"] == "First evidence note.\nSecond line."
+        assert initial["created"] == initial["modified"] == initial["valid_from"]
+
+        assert attach(capture_b, description="Other evidence note.")["id"] == first["id"]
+        at_b = exported()
+        assert at_b["description"] == "Other evidence note."
+        assert at_b["id"] == initial["id"] and at_b["modified"] > initial["modified"]
+        assert exported(capture_a)["description"] == initial["description"]
+
+        attach(capture_a)
+        attach(capture_a, description="")
+        assert exported() == at_b
+        assert exported(capture_a)["description"] == initial["description"]
+
+        attach(capture_a, description="Revised first evidence note.")
+        latest = exported()
+        assert latest["description"] == "Revised first evidence note."
+        assert latest["modified"] > at_b["modified"]
+        assert [latest[key] for key in ("id", "created", "valid_from", "name", "pattern")] == [
+            initial[key] for key in ("id", "created", "valid_from", "name", "pattern")
+        ]
+        assert exported(capture_b)["description"] == at_b["description"]
+
+        original_id = prefix.split("/")[-2]
+        app.state.library.export_package(original_id, include_sources=True)
+        package = app.state.library.package_file(original_id)
+
+        response = client.delete(prefix + f"/indicators/{first['id']}/sources/{capture_a}")
+        assert response.status_code == 204
+        remaining = exported()
+        assert remaining["description"] == at_b["description"]
+        assert remaining["id"] == latest["id"] and remaining["modified"] > latest["modified"]
+
+    restored = create_app(tmp_path / "restored")
+    restored_id = restored.state.library.import_package(package)["id"]
+    with TestClient(restored) as client:
+        prefix = f"/api/cases/{restored_id}/memory"
+        assert exported()["description"] == latest["description"]
+        assert exported()["modified"] == latest["modified"]
+        for source, description in (
+            (capture_a, latest["description"]),
+            (capture_b, at_b["description"]),
+        ):
+            entry = exported(source)
+            assert entry["description"] == description
+            assert {ref["external_id"] for ref in entry["external_references"]} == {
+                restored_id,
+                source,
+            }
+
+
+@pytest.mark.parametrize(("description", "status"), [("x" * 8001, 422), ("Unsafe\x01text", 400)])
+def test_memory_indicator_rejects_invalid_description_before_publishing(
+    tmp_path, description, status
+):
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        prefix = _case(client, "Description boundary")
+        capture = _source(client, prefix, "alpha.raw")
+        response = client.post(
+            prefix + "/indicators",
+            json={
+                "source_id": capture,
+                "kind": "ip",
+                "value": "192.0.2.7",
+                "description": description,
+            },
+        )
+        assert response.status_code == status
+        assert client.get(prefix + "/indicators").raise_for_status().json()["count"] == 0
 
 
 def test_memory_ioc_routes_accept_a_declared_registry_key(tmp_path):
