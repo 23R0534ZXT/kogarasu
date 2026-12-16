@@ -32,6 +32,13 @@ Les deux exécutions du script en VM ont produit les mêmes octets CSV que l’o
 
 Une seconde analyse dans la même VM a retrouvé les 133 PID Linux et les 120 PID Windows avec `PsTree`. Les empreintes des CSV correspondaient aux manifestes de sortie, et les listes de PID correspondaient aux arborescences de référence Volatility après aplatissement.
 
+Pour tester les routes d’acquisition ZIP et TAR.GZ, le script ci-dessous encapsule la capture Linux vérifiée avec un second membre témoin. Il ouvre un dossier temporaire, sélectionne le membre de capture via l’API Host, compare son SHA-256 à la référence et vérifie la provenance du conteneur. Le dossier temporaire est supprimé à la fin. La recette utilise l’environnement Python du Host avec `httpx` et expose les reçus en JSON sur la sortie standard. [Script de recette des archives](../../scripts/recette/qualify_memory_archives.py)
+
+```sh
+PYTHONPATH=src python -m scripts.recette.qualify_memory_archives \
+  --fixtures /chemin/fixtures --scratch /chemin/temporaire
+```
+
 ## Couverture et critères de sortie
 
 - **Confinement** — Dans une VM Debian kernel `6.12.117`, Landlock ABI 6 et seccomp ont permis au worker sous l’UID `10001` de lire la capture autorisée et d’écrire ses résultats. Le contrôle a refusé la lecture d’un dossier voisin, le changement de permissions et l’ouverture de sockets. Le noyau de l’environnement de développement renvoie `ENOSYS` pour Landlock. Le worker y refuse le calcul.
@@ -42,3 +49,36 @@ Une seconde analyse dans la même VM a retrouvé les 133 PID Linux et les 120 PI
 - **Parité** — La [matrice](host-memory-parity-matrix.md) distingue les parcours vérifiés des usages qui restent à comparer au serveur VolWeb épinglé. Le catalogue documente cinq entrées hors périmètre du worker. Le parcours Driver dans une image Docker et la recette de charge ont leurs propres critères de validation.
 
 Le journal de la suite air-gap contient son résultat final et le conteneur de test s’est arrêté avec le code `0`. La capture série du processus englobant a été interrompue après ces contrôles, avant son propre marqueur de sortie.
+
+## Symboles réseau Windows et images VMware
+
+Pour analyser une capture Windows avec `NetStat`, ouvrir **Memory → Symbols** dans le dossier de la capture et choisir **Windows**. Importer le fichier ISF du noyau et, dans un second dépôt, l’ISF de `tcpip.pdb` correspondant au pilote `tcpip.sys` présent dans la capture. Chaque ISF doit correspondre au nom de base PDB, au GUID et à l’âge de son module. Le dépôt accepte les fichiers `.json`, `.json.xz`, `.json.gz` et `.json.bz2`. Lancer une nouvelle analyse `NetStat` après les deux imports pour inclure les deux fichiers dans ses symboles de référence. [Dépôt des symboles Host](../../src/fireblade/web/memory_routes.py#L299) · [Résolution du PDB dans NetStat](https://github.com/forensicxlab/volatility3/blob/b114a82bea153648c9f9614fdfce78c2a5ee09cc/volatility3/framework/plugins/windows/netstat.py#L631-L655)
+
+Le test du worker charge les deux ISF synthétiques avec le chargeur Volatility épinglé et les noms de fichiers calculés par Host, dans `symbols/windows/<identifiant>.isf.json`. Il vérifie que le choix d’un ISF noyau préféré préserve le chargement de celui de `tcpip.pdb`. Si le pilote ou ses symboles sont indisponibles pendant une analyse `NetStat`, le résultat indique le prérequis manquant. Un scan terminé sans socket produit une grille vide. `NetScan` peut être lancé séparément avec ses propres tables de structures réseau. La qualification des sockets `NetStat` sur une capture réelle reste à réaliser. [Tests du worker](../../integrations/volweb-worker/tests/test_symbols.py) · [Tables réseau NetScan](https://github.com/forensicxlab/volatility3/blob/b114a82bea153648c9f9614fdfce78c2a5ee09cc/volatility3/framework/plugins/windows/netscan.py#L323-L359)
+
+Le lecteur VMware de Volatility associe une image `.vmem` à un fichier `.vmss` ou `.vmsn` de même nom placé à côté. Il utilise ce fichier pour retrouver les plages d’adresses physiques dans la capture. À ce stade, Host transmet au worker une seule preuve locale sous un nom interne `.data`. Les paires VMware nécessitent une acquisition liée et un passage explicite des deux fichiers vérifiés au worker confiné. Les formats qualifiés dans cette recette sont le dump Windows de référence et l’image brute Linux. [Lecteur VMware épinglé](https://github.com/forensicxlab/volatility3/blob/b114a82bea153648c9f9614fdfce78c2a5ee09cc/volatility3/framework/layers/vmware.py#L183-L255) · [Requête Host au worker](../../src/fireblade/web/memory_jobs.py#L724)
+
+## Import GitHub YARA et restitution hors ligne
+
+La recette envoie deux demandes JSON à `POST /api/cases/{id}/memory/yara-rules/import/github`. Elle importe directement `baz.yar`, puis le sous-arbre `tests/data` du même commit public `7ff39042be5c63682a037e13a75221d59393cf8b`. L’URL `tree/<commit>/<répertoire>` utilise un SHA Git complet de 40 caractères. Host contrôle le commit annoncé par le ZIP et lit uniquement les règles du sous-arbre sélectionné. [Fichier épinglé](https://github.com/VirusTotal/yara/blob/7ff39042be5c63682a037e13a75221d59393cf8b/tests/data/baz.yar) · [Arbre épinglé](https://github.com/VirusTotal/yara/tree/7ff39042be5c63682a037e13a75221d59393cf8b/tests/data)
+
+Exécuter le test dans l’environnement de tests Host avec `yara-python==4.5.4`. Il contacte les hôtes HTTPS publics de GitHub et compile les règles avec le compilateur épinglé via un adaptateur stdin. Le confinement du worker de production relève de la recette dédiée. [Test d’intégration](../../tests/web/test_memory_yara_ioc_routes.py)
+
+```sh
+FIREBLADE_TEST_PUBLIC_GITHUB_YARA=1 python -m pytest -q \
+  tests/web/test_memory_yara_ioc_routes.py::test_public_github_yara_case_round_trip
+```
+
+L’import refuse les redirections et applique un délai HTTP de 8 secondes par opération, ainsi qu’une borne de lecture de 30 secondes contrôlée entre blocs. Le ZIP est limité à 16 Mio, son répertoire à 4 096 entrées et 2 Mio de métadonnées. Le lot accepte au plus 64 fichiers YARA de 256 Kio chacun, avec un plafond de 2 Mio pour les sources décodées et pour le texte combiné. Le catalogue de dossier est limité à 16 Mio. [Contrôles d’import](../../src/fireblade/web/memory_artifacts.py)
+
+Les deux jeux exportés contiennent chacun les 1 440 octets de `baz.yar`. Le SHA-256 commun est `7a33544b8ae3eca15e6fe8e2174b0f6968e46212f9538105ae371e8b5e459dd6`. L’import ZIP signale deux fichiers de test qui échouent à la compilation individuelle. Le paquet portable restaure les deux règles et les deux jeux avec leurs URL, leur commit et leurs révisions. Dans un espace réseau limité à la boucle locale et sans route IPv4, les exports restaurés conservent leur empreinte et un nouvel import GitHub renvoie `503` avec `FIREBLADE_OFFLINE=1`.
+
+## Intégrité et reprise d’une capture
+
+Host vérifie le SHA-256 avant le premier plugin d’une exécution ou reprise. Il compare ensuite l’identité du fichier avant et après chaque calcul et pendant la résolution des symboles. Le worker vérifie cette identité sur le descripteur utilisé pour la règle Landlock. Les tests modifient la capture pendant un calcul ou un échec du fournisseur de symboles. La grille et le candidat PDB restent absents. L’annulation pendant le SHA-256 arrête le run avant la création du worker. [Tests Host](../../tests/web/test_memory_jobs.py) · [Tests des symboles](../../tests/web/test_memory_symbols_auto.py) · [Tests worker](../../integrations/volweb-worker/tests/test_source_identity.py)
+
+Deux tests injectent un manque d’espace pendant la copie du CSV et après le reçu de collection. Le run passe à `interrupted`, conserve le manifeste et reprend la même tentative après redémarrage. Une seule grille est publiée. Pour ZIP, TAR et TAR.GZ, Host vérifie l’espace au préalable avec la taille déclarée. Pour GZIP simple, Host vérifie chaque bloc et tient compte du fait que le champ ISIZE revient à zéro tous les 4 Gio. Une déconnexion du POST direct interrompt la vérification ou la copie avant publication. [Tests de reprise](../../tests/web/test_memory_jobs.py) · [Tests des formats](../../tests/web/test_memory_archives.py) · [Test HTTP](../../tests/web/test_memory_archive_routes.py)
+
+## Statistiques de preuve et chronologie combinée
+
+**Plugin statistics** affiche le résultat actif le plus récent par plugin, les catégories, les quatre états et le nombre de lignes. Host relit les reçus du dossier sans charger le moteur ou la capture brute. **Include Timeline** programme les plugins sélectionnés puis Timeliner dans la même exécution. Timeliner utilise ses sources compatibles par défaut et **Open in Timeline** ouvre ses propres résultats dans la vue native. Le test de l’API vérifie aussi la répétition de la demande par identifiant. [Tests des statistiques](../../tests/web/test_memory_statistics.py) · [Tests d’exécution](../../tests/web/test_memory_jobs.py) · [Tests Chromium](../../tests/web/test_browser_memory_workflow.py)
