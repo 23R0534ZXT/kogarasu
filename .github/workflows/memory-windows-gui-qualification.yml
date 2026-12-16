@@ -7,6 +7,7 @@ on:
       - '.github/workflows/memory-windows-gui-qualification.yml'
       - 'scripts/recette/qualify_windows_gui.py'
       - 'scripts/recette/fixtures/windows_gui/**'
+      - 'integrations/volweb-worker/**'
 
 permissions:
   contents: read
@@ -43,18 +44,30 @@ jobs:
           sed "s/@@GUEST_PASSWORD@@/$GUEST_PASSWORD/g" scripts/recette/fixtures/windows_gui/Autounattend.xml > "$work/answer/Autounattend.xml"
           xorriso -as mkisofs -quiet -J -r -V RECIPE -o "$work/answer.iso" "$work/answer"
 
-      - name: Start the same published Kogarasu image
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the candidate with the standard Kogarasu Dockerfile
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: kogarasu-gui:ci
+          cache-from: type=gha,scope=host
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Start the candidate with the usual case and plugin mounts
         shell: bash
         run: |
           set -euo pipefail
-          docker run --pull always -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins ghcr.io/23r0534zxt/kogarasu:0.17.0-r1
+          docker run --pull never -d --name kogarasu --restart unless-stopped -p 127.0.0.1:8080:8080 -v "$HOME/kogarasu-cases:/data/cases" -v kogarasu-plugins:/data/plugins kogarasu-gui:ci
           docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' kogarasu \
-            | grep -Fx 423a57b594e321568043032f55d8aaf62a9b6a3a
+            | grep -Fx "$GITHUB_SHA"
           curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:8080/health \
             | jq -e '.status == "ok" and .version == "0.17.0" and .cases == 0'
 
       - name: Capture the interactive window and verify all four plugins
         shell: bash
+        env:
+          KOGARASU_GUI_TEST_IMAGE: kogarasu-gui:ci
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/windows-gui"

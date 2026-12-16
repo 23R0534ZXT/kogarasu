@@ -481,6 +481,7 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
     )
     from volatility3.framework.exceptions import UnsatisfiedException
 
+    from .gui import gui_pool_offsets
     from .render import write_grid
     from .symbols import report_netstat_symbol_errors
 
@@ -548,7 +549,7 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
                 "supports four-level x86-64 paging."
             )
 
-        with report_netstat_symbol_errors(identifier):
+        with report_netstat_symbol_errors(identifier), gui_pool_offsets(identifier):
             grid = build_grid(request, plugin, identifier, parameters, handler, timeline_sources)
             result.update(
                 write_grid(

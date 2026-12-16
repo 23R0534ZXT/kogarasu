@@ -205,7 +205,7 @@ def symbol_worker(work, verb, source, request):
             f"type=bind,src={output},dst=/output",
             "--entrypoint",
             "/bin/sh",
-            WINDOWS_IMAGE,
+            os.environ.get("KOGARASU_GUI_TEST_IMAGE", WINDOWS_IMAGE),
             "-ec",
             '/opt/kogarasu/volweb-worker/bin/python -m kogarasu_volweb_worker "$1" --request /request.json --output /output; chmod 644 /output/*',
             "worker",
