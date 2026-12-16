@@ -146,7 +146,7 @@ def volweb_result(capture, session, password):
         )
         deadline = time.monotonic() + 180
         while "finished" not in notifications and (remaining := deadline - time.monotonic()) > 0:
-            message = json.loads(socket.recv(timeout=remaining))
+            message = json.loads(socket.recv(timeout=remaining))["message"]
             if message.get("name") == "selective_extraction":
                 notifications[message["status"]] = message.get("result")
     require(
