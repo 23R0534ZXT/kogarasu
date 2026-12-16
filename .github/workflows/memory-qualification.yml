@@ -3,6 +3,10 @@ name: Qualify Windows symbols and 8-GiB SSD acquisition
 on:
   push:
     branches: [qualify/memory-windows-ssd]
+    paths:
+      - '.github/workflows/memory-qualification.yml'
+      - 'scripts/recette/qualify_memory_remaining.py'
+      - 'scripts/recette/qualify_memory_ssd.py'
 
 permissions:
   contents: read
@@ -73,6 +77,18 @@ jobs:
           (cd "$work" && echo "b377ecd13bf40c90f59a8c41ffc8bc81166462627a7800ec82a67a73520c7f9d  $capture.gz" | sha256sum --check)
           gzip -d "$work/$capture.gz"
           python3 -m scripts.recette.qualify_memory_ssd windows --work "$work" --report artifacts/windows-symbols.json
+
+      - name: Validate NetStat and the remaining Windows artifact families
+        if: matrix.family == 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/memory-qualification"
+          curl -fLSs --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 \
+            'https://msdl.microsoft.com/download/symbols/tcpip.pdb/822833E2F09280241D136E5E1F0877841/tcpip.pdb' \
+            -o "$work/tcpip.pdb"
+          python3 -m scripts.recette.qualify_memory_remaining --work "$work" \
+            --initial artifacts/windows-symbols.json --report artifacts/windows-plugins.json
 
       - name: Capture the 8-GiB Debian guest and analyse it on the runner
         if: matrix.family == 'linux'

@@ -235,6 +235,7 @@ def qualify(args):
     print(json.dumps({"capture": report}), flush=True)
 
     case = host.json("POST", "/api/cases", body={"name": "Memory qualification"})["id"]
+    report["case_id"] = case
     memory = f"/api/cases/{case}/memory"
     require(not host.json("GET", memory)["symbols"], "Case started with symbols")
     if args.family == "linux":
