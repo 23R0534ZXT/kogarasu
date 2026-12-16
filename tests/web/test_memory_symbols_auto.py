@@ -18,7 +18,15 @@ requires_host_storage = pytest.mark.skipif(
 )
 
 BANNER = b"Linux version 6.1.0-42-amd64 (debian-kernel@lists.debian.org) #1 SMP\n\x00"
-HINT_LINUX = {"kind": "linux-banner", "banner_b64": base64.b64encode(BANNER).decode()}
+OTHER_BANNER = BANNER.replace(b"#1", b"#2")
+CONSOLE_BANNER = BANNER[:-1] + b"MemTotal: 215568 kB\r\nBoot complete\x00"
+
+
+def linux_hint(banner):
+    return {"kind": "linux-banner", "banner_b64": base64.b64encode(banner).decode()}
+
+
+HINT_LINUX = linux_hint(BANNER)
 WIN = {"kind": "windows-pdb", "database": "ntkrnlmp.pdb", "guid": "A" * 32, "age": 1}
 ASSET = (
     "https://github.com/Abyss-W4tcher/volatility3-symbols/releases/download/"
@@ -48,6 +56,105 @@ def workspace(tmp_path):
     scratch = tmp_path / "symbol-scratch"
     scratch.mkdir()
     return MemorySources(case), scratch
+
+
+def ambiguous_linux(*banners):
+    return {
+        "version": 1,
+        "os": "linux",
+        "status": "ambiguous",
+        "scan_complete": True,
+        "hints": [linux_hint(banner) for banner in banners],
+    }
+
+
+@requires_host_storage
+def test_complete_ambiguous_linux_probe_resolves_one_usable_exact_index_entry(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, _ = workspace(tmp_path)
+    payload = isf(BANNER)
+    visited = []
+
+    def fetch(request):
+        url = str(request.url)
+        visited.append(url)
+        if url == memory_symbols.LINUX_INDEX:
+            return httpx.Response(200, json={
+                BANNER[:-2].decode(): [ASSET],
+                OTHER_BANNER[:-2].decode(): ["https://example.test/unapproved.json.xz"],
+            })
+        assert url == ASSET
+        return httpx.Response(200, content=payload)
+
+    probe = ambiguous_linux(CONSOLE_BANNER, OTHER_BANNER, BANNER, BANNER, BANNER[:-1] + b"\n\x00")
+    result = resolver(httpx.MockTransport(fetch)).resolve_ambiguous_linux(probe, store)
+    assert result["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert store.symbol_path(result["id"]).read_bytes() == payload
+    assert visited == [memory_symbols.LINUX_INDEX, ASSET]
+
+
+@pytest.mark.parametrize("banners, indexed", [
+    ((CONSOLE_BANNER, OTHER_BANNER), (BANNER,)),
+    ((BANNER, OTHER_BANNER), (BANNER, OTHER_BANNER)),
+])
+@requires_host_storage
+def test_ambiguous_linux_probe_requires_one_indexed_candidate_before_downloading(
+    tmp_path, monkeypatch, banners, indexed
+):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, _ = workspace(tmp_path)
+    visited = []
+
+    def fetch(request):
+        url = str(request.url)
+        visited.append(url)
+        assert url == memory_symbols.LINUX_INDEX
+        return httpx.Response(200, json={banner[:-2].decode(): [ASSET] for banner in indexed})
+
+    with pytest.raises(memory_symbols.SymbolLookupError, match="exact"):
+        resolver(httpx.MockTransport(fetch)).resolve_ambiguous_linux(ambiguous_linux(*banners), store)
+    assert visited == [memory_symbols.LINUX_INDEX]
+    assert store.list_symbols() == []
+
+
+@pytest.mark.parametrize(
+    "complete, banners, error",
+    [
+        (False, (BANNER, OTHER_BANNER), "complete"),
+        (None, (BANNER, OTHER_BANNER), "complete"),
+        (True, (BANNER,) * 17, "bounded"),
+        (True, (BANNER, CONSOLE_BANNER[:-1] + b"X" * 4096 + b"\x00"), "invalid"),
+    ],
+)
+@requires_host_storage
+def test_incomplete_or_unbounded_ambiguous_linux_probe_does_not_consult_index(
+    tmp_path, monkeypatch, complete, banners, error
+):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, _ = workspace(tmp_path)
+
+    def no_client():
+        pytest.fail("An incomplete or unbounded probe opened a symbol transport")
+
+    probe = ambiguous_linux(*banners) | {"scan_complete": complete}
+    with pytest.raises(memory_symbols.SymbolLookupError, match=error):
+        memory_symbols.MemorySymbolResolver(client_factory=no_client).resolve_ambiguous_linux(probe, store)
+
+
+@requires_host_storage
+def test_ambiguous_linux_probe_fails_closed_when_the_downloaded_banner_differs(tmp_path, monkeypatch):
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    store, _ = workspace(tmp_path)
+
+    def fetch(request):
+        if str(request.url) == memory_symbols.LINUX_INDEX:
+            return httpx.Response(200, json={BANNER[:-2].decode(): [ASSET]})
+        assert str(request.url) == ASSET
+        return httpx.Response(200, content=isf(OTHER_BANNER))
+
+    with pytest.raises(memory_symbols.SymbolLookupError, match="exact"):
+        resolver(httpx.MockTransport(fetch)).resolve_ambiguous_linux(ambiguous_linux(BANNER, CONSOLE_BANNER), store)
+    assert store.list_symbols() == []
 
 
 @requires_host_storage
@@ -218,6 +325,10 @@ def test_offline_symbol_resolution_never_opens_a_transport(tmp_path, monkeypatch
         memory_symbols.MemorySymbolResolver(client_factory=no_client).resolve(
             [HINT_LINUX], store, scratch
         )
+    with pytest.raises(memory_symbols.SymbolLookupError, match="offline"):
+        memory_symbols.MemorySymbolResolver(client_factory=no_client).resolve_ambiguous_linux(
+            ambiguous_linux(BANNER, CONSOLE_BANNER), store
+        )
 
 
 FAKE_WORKER = r"""
@@ -235,13 +346,7 @@ args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 request = json.loads(Path(args["--request"]).read_text())
 output = Path(args["--output"])
 if sys.argv[1] == "probe":
-    import base64
-    metadata = {
-        "version": 1, "os": "linux", "status": "identified",
-        "hints": [{"kind":"linux-banner", "banner_b64": base64.b64encode(
-            b"Linux version 6.1.0-42-amd64 (debian-kernel@lists.debian.org) #1 SMP\n\x00"
-        ).decode()}],
-    }
+    metadata = PROBE_FIXTURE
 else:
     entry = {"plugin_id":"linux.pslist.PsList", "title":"Processes", "row_count":0}
     tables = [table for path in request["symbol_paths"]
@@ -262,7 +367,10 @@ else:
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="The Host worker targets Linux")
-def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
+@pytest.mark.parametrize("status, complete", [
+    ("identified", True), ("ambiguous", True), ("ambiguous", False),
+])
+def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch, status, complete):
     from sys import executable
     from time import monotonic, sleep
 
@@ -275,9 +383,12 @@ def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
     document = json.loads(lzma.decompress(isf(BANNER)))
     document["metadata"]["source"] = "validated.fixture"
     payload = lzma.compress(json.dumps(document).encode())
+    visited = []
 
     def fetch(request):
-        if str(request.url) == memory_symbols.LINUX_INDEX:
+        url = str(request.url)
+        visited.append(url)
+        if url == memory_symbols.LINUX_INDEX:
             return httpx.Response(200, json={BANNER.rstrip(b"\n\0").decode(): [ASSET]})
         assert str(request.url) == ASSET
         return httpx.Response(200, content=payload)
@@ -289,7 +400,10 @@ def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
         raising=False,
     )
     script = tmp_path / "memory_worker.py"
-    script.write_text(FAKE_WORKER)
+    probe = ambiguous_linux(BANNER, CONSOLE_BANNER) | {"status": status, "scan_complete": complete}
+    if status == "identified":
+        probe["hints"] = [HINT_LINUX]
+    script.write_text(FAKE_WORKER.replace("PROBE_FIXTURE", repr(probe)))
     with TestClient(
         create_app(tmp_path / "cases", memory_worker=[executable, str(script)])
     ) as client:
@@ -331,11 +445,18 @@ def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
             if run["status"] in {"complete", "failed", "needs_symbols"}:
                 break
             sleep(0.05)
+        if not complete:
+            assert run["status"] == "needs_symbols", run
+            assert run["symbol_resolution"]["status"] == "manual"
+            assert run["results"] == []
+            assert visited == []
+            return
         assert run["status"] == "complete", run
         assert run["symbol_resolution"]["status"] == "resolved"
         assert run["symbol_resolution"]["sha256"] == hashlib.sha256(payload).hexdigest()
         assert len(run["results"]) == 1
         assert run["results"][0]["row_count"] == 1
+        assert visited == [memory_symbols.LINUX_INDEX, ASSET]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="The Host worker targets Linux")

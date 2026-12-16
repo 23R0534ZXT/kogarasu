@@ -34,6 +34,8 @@ LINUX_HOSTS = frozenset(
 WINDOWS_HOSTS = frozenset({"msdl.microsoft.com", "download.microsoft.com"})
 KERNEL_PDBS = frozenset({"ntkrnlmp.pdb", "ntoskrnl.pdb", "ntkrnlpa.pdb", "ntkrpamp.pdb"})
 MAX_INDEX = 16 * 1024**2
+MAX_LINUX_PROBE_HINTS = 16
+MAX_LINUX_PROBE_BANNER = 4096
 MAX_ISF_WIRE = 48 * 1024**2
 MAX_ISF_JSON = 200 * 1024**2
 MAX_PDB = 96 * 1024**2
@@ -89,6 +91,13 @@ def _banner_bytes(hint):
     if not banner.startswith(b"Linux version ") or b"\x00" in banner.rstrip(b"\x00"):
         raise SymbolLookupError("The image has no usable exact Linux kernel banner.")
     return banner
+
+
+def _exact_index_key(banner):
+    # The index omits the terminal NUL and line ending. Keep the rest, including console text.
+    line = banner.removesuffix(b"\x00")
+    ending = b"\r\n" if line.endswith(b"\r\n") else b"\n"
+    return line.removesuffix(ending).decode("utf-8")
 
 
 def _windows_hint(hint):
@@ -273,8 +282,7 @@ class MemorySymbolResolver:
                 ) from exc
         raise SymbolLookupError("Too many redirects from the kernel symbol provider.")
 
-    def _linux(self, client, hint, store, check):
-        banner = _banner_bytes(hint)
+    def _linux_index(self, client, check):
         if self._index is None:
             data = io.BytesIO()
             self._fetch(client, LINUX_INDEX, LINUX_HOSTS, MAX_INDEX, data, check)
@@ -287,15 +295,24 @@ class MemorySymbolResolver:
             if not isinstance(index, dict):
                 raise SymbolLookupError("The approved Linux kernel symbol index is invalid.")
             self._index = index
-        candidates = self._index.get(banner.decode().rstrip("\x00\n\r"))
-        if not isinstance(candidates, list):
-            raise SymbolLookupError(
-                "The approved index has no exact match for this Linux kernel banner."
-            )
-        for candidate in candidates[:4]:
+        return self._index
+
+    @staticmethod
+    def _linux_assets(candidates):
+        assets = {}
+        if isinstance(candidates, list):
+            for candidate in candidates[:4]:
+                try:
+                    asset = _asset_url(candidate)
+                except SymbolLookupError:
+                    continue
+                assets[asset] = None
+        return tuple(assets)
+
+    def _download_linux(self, client, banner, assets, store, check):
+        for url, name in assets:
             check()
             try:
-                url, name = _asset_url(candidate)
                 data = io.BytesIO()
                 self._fetch(client, url, LINUX_HOSTS, MAX_ISF_WIRE, data, check)
                 payload = data.getvalue()
@@ -305,6 +322,55 @@ class MemorySymbolResolver:
                 continue
             return store.add_symbols(name, "linux", (payload,), expected_size=len(payload))
         raise SymbolLookupError("No downloaded Linux symbol table matched the exact memory banner.")
+
+    def _linux(self, client, hint, store, check):
+        banner = _banner_bytes(hint)
+        candidates = self._linux_index(client, check).get(banner.decode().rstrip("\x00\n\r"))
+        if not isinstance(candidates, list):
+            raise SymbolLookupError(
+                "The approved index has no exact match for this Linux kernel banner."
+            )
+        return self._download_linux(client, banner, self._linux_assets(candidates), store, check)
+
+    def resolve_ambiguous_linux(self, probe, store, *, check=lambda: None):
+        """Resolve one indexed identity from a bounded, complete Linux probe."""
+        if offline.enabled():
+            raise SymbolLookupError(
+                "Automatic downloads are offline. Import the exact kernel symbols locally."
+            )
+        hints = probe.get("hints")
+        if (
+            probe.get("version") != 1
+            or probe.get("os") != "linux"
+            or probe.get("status") != "ambiguous"
+            or probe.get("scan_complete") is not True
+            or not isinstance(hints, list)
+            or not 2 <= len(hints) <= MAX_LINUX_PROBE_HINTS
+            or any(not isinstance(hint, dict) or hint.get("kind") != "linux-banner" for hint in hints)
+        ):
+            raise SymbolLookupError("Resolving ambiguous Linux symbols requires a complete, bounded probe.")
+        banners = dict.fromkeys(_banner_bytes(hint) for hint in hints)
+        if any(
+            len(banner) > MAX_LINUX_PROBE_BANNER
+            or not banner.endswith(b"\x00")
+            or banner.endswith(b"\x00\x00")
+            for banner in banners
+        ):
+            raise SymbolLookupError("The Linux probe contains an invalid kernel banner candidate.")
+
+        with self._client() as client:
+            index = self._linux_index(client, check)
+            indexed = [
+                (banner, assets)
+                for banner in banners
+                if (assets := self._linux_assets(index.get(_exact_index_key(banner))))
+            ]
+            if len(indexed) != 1:
+                raise SymbolLookupError(
+                    "The approved index does not identify one exact Linux kernel banner from the complete probe."
+                )
+            [(banner, assets)] = indexed
+            return self._download_linux(client, banner, assets, store, check)
 
     def _windows(self, client, hint, store, scratch, convert, check):
         database, guid, age = _windows_hint(hint)

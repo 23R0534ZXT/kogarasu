@@ -797,6 +797,8 @@ class MemoryRuns:
                 cancel,
             )
             check_source()
+            if family == "linux" and probe.get("os") == family and probe.get("status") == "ambiguous":
+                return self._symbol_resolver.resolve_ambiguous_linux(probe, storage, check=check_cancel)
             if probe.get("status") != "identified" or probe.get("os") != family:
                 raise SymbolLookupError(
                     "The worker could not identify one exact kernel. Verify the capture and its "
