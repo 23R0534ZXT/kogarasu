@@ -223,7 +223,9 @@ def test_github_import_refuses_offline_unapproved_origins_and_redirects(
 
 
 @requires_host_storage
-def test_github_import_uses_the_hosts_configured_connection(artifacts_module, tmp_path, monkeypatch):
+def test_github_import_uses_the_hosts_configured_connection(
+    artifacts_module, tmp_path, monkeypatch
+):
     import httpx
 
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
@@ -235,7 +237,9 @@ def test_github_import_uses_the_hosts_configured_connection(artifacts_module, tm
         return httpx.Response(200, content=b"rule baz { condition: true }")
 
     def configured_client(*args, **kwargs):
-        assert kwargs.get("trust_env", True), "use the Host's configured proxy and certificate bundle"
+        assert kwargs.get("trust_env", True), (
+            "use the Host's configured proxy and certificate bundle"
+        )
         return native_client(*args, transport=httpx.MockTransport(public_fixture), **kwargs)
 
     monkeypatch.setattr(artifacts_module.httpx, "Client", configured_client)
@@ -259,6 +263,49 @@ def test_github_rule_zip_bounds_the_entire_directory_before_import(
     with httpx.Client(transport=transport) as client, pytest.raises(ValueError, match="metadata"):
         store.import_github("https://github.com/Test/rules", client=client)
     assert store.list_rules() == []
+
+
+def test_github_import_limits_a_pinned_tree_to_its_path_components(tmp_path, artifacts_module):
+    anchor = "f" * 40
+    url = f"https://github.com/Example/test/tree/{anchor}/tests/data"
+    archive = BytesIO()
+    with ZipFile(archive, "w") as package:
+        package.writestr("test-head/tests/data/fixture.yar", "rule Fixture { condition: true }")
+        package.writestr("test-head/tests/data-old/other.yar", "rule Wrong { condition: true }")
+        package.writestr("test-head/example.yar", "rule Example { condition: true }")
+        package.comment = anchor.encode()
+
+    def response(request):
+        assert str(request.url) == f"https://codeload.github.com/Example/test/zip/{anchor}"
+        return httpx.Response(200, content=archive.getvalue())
+
+    validated = []
+    store = artifacts_module.MemoryArtifacts(tmp_path, yara_compiler=validated.append)
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        result = store.import_github(url, client=client)
+    [rule] = result["rules"]
+    assert validated == ["rule Fixture { condition: true }"]
+    assert rule["origin"] == {
+        "type": "github",
+        "url": url,
+        "member": "tests/data/fixture.yar",
+        "commit": anchor,
+    }
+    assert result["set"]["origin"] == {"type": "github", "url": url, "commit": anchor}
+    assert result["skipped"] == []
+
+
+def test_github_pinned_tree_rejects_a_zip_with_different_commit(tmp_path, artifacts_module):
+    archive = BytesIO()
+    with ZipFile(archive, "w") as package:
+        package.writestr("test-head/tests/data/fixture.yar", "rule Fixture { condition: true }")
+        package.comment = b"a" * 40
+    store = artifacts_module.MemoryArtifacts(tmp_path)
+    url = f"https://github.com/Example/test/tree/{'b' * 40}/tests/data"
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, content=archive.getvalue()))
+    with httpx.Client(transport=transport) as client, pytest.raises(ValueError, match="commit"):
+        store.import_github(url, client=client)
+    assert store.list_rules() == store.list_rule_sets() == []
 
 
 def test_yara_scan_summary_excludes_untrusted_legacy_metadata(artifacts_module):

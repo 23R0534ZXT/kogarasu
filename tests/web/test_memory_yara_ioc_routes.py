@@ -2,10 +2,13 @@ import hashlib
 import os
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from fireblade.core.case_package import verify_package
+from fireblade.web import memory_artifacts
 from fireblade.web.server import create_app
 
 pytestmark = pytest.mark.skipif(
@@ -97,6 +100,94 @@ def test_github_yara_import_is_disabled_while_local_evidence_is_available_offlin
             "rules": [],
             "sets": [],
         }
+
+
+@pytest.mark.skipif(
+    os.environ.get("FIREBLADE_TEST_PUBLIC_GITHUB_YARA") != "1",
+    reason="Run explicitly to contact the pinned public GitHub fixture",
+)
+def test_public_github_yara_case_round_trip(tmp_path, monkeypatch):
+    yara = pytest.importorskip("yara")
+    assert yara.__version__ == "4.5.4"
+    # Run the real pinned compiler through the stdin contract. The production
+    # worker's Linux sandbox is exercised by the separate worker tests.
+    compiler = tmp_path / "compiler.py"
+    compiler.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(Path(yara.__file__).parent)!r})\n"
+        "import yara\n"
+        "assert sys.argv[1:] == ['validate-yara']\n"
+        "try:\n"
+        "    yara.compile(source=sys.stdin.read(), includes=False)\n"
+        "except yara.Error as error:\n"
+        "    print(error, file=sys.stderr)\n"
+        "    sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    commit = "7ff39042be5c63682a037e13a75221d59393cf8b"
+    expected_sha = "7a33544b8ae3eca15e6fe8e2174b0f6968e46212f9538105ae371e8b5e459dd6"
+    root = "https://github.com/VirusTotal/yara"
+    urls = [f"{root}/blob/{commit}/tests/data/baz.yar", f"{root}/tree/{commit}/tests/data"]
+    monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
+    online = create_app(tmp_path / "online", memory_worker=[sys.executable, str(compiler)])
+    with TestClient(online) as client:
+        prefix = _case(client, "Public YARA fixture")
+        imported = [
+            client.post(prefix + "/yara-rules/import/github", json={"url": url})
+            .raise_for_status()
+            .json()
+            for url in urls
+        ]
+        for index, (receipt, url) in enumerate(zip(imported, urls, strict=True)):
+            [rule] = receipt["rules"]
+            assert rule["validation"] == "compiled"
+            assert rule["sha256"] == expected_sha
+            assert rule["origin"] == {
+                "type": "github",
+                "url": url,
+                "commit": commit,
+                "member": "tests/data/baz.yar" if index else "baz.yar",
+            }
+            assert receipt["set"]["origin"] == {"type": "github", "url": url, "commit": commit}
+            content = (
+                client.get(prefix + f"/yara-sets/{receipt['set']['id']}/download")
+                .raise_for_status()
+                .content
+            )
+            assert hashlib.sha256(content).hexdigest() == expected_sha
+        assert {item["member"] for item in imported[1]["skipped"]} == {
+            "tests/data/foo.yar",
+            "tests/data/include/bar.yar",
+        }
+        original = client.get(prefix + "/yara-rules").raise_for_status().json()
+        case_id = prefix.split("/")[-2]
+        online.state.library.export_package(case_id, include_sources=False)
+        package = online.state.library.package_file(case_id)
+        assert "case-extra/memory/yara.json" in {
+            entry["path"] for entry in verify_package(package)["files"]
+        }
+
+    monkeypatch.setenv("FIREBLADE_OFFLINE", "true")
+
+    def unexpected_network(*args):
+        pytest.fail("An offline YARA operation attempted to read GitHub")
+
+    monkeypatch.setattr(memory_artifacts, "_read_github", unexpected_network)
+    restored = create_app(tmp_path / "restored", memory_worker=[str(tmp_path / "absent-worker")])
+    case_id = restored.state.library.import_package(package)["id"]
+    with TestClient(restored) as client:
+        prefix = f"/api/cases/{case_id}/memory"
+        assert client.get(prefix + "/yara-rules").raise_for_status().json() == original
+        for receipt in imported:
+            content = (
+                client.get(prefix + f"/yara-sets/{receipt['set']['id']}/download")
+                .raise_for_status()
+                .content
+            )
+            assert hashlib.sha256(content).hexdigest() == expected_sha
+        response = client.post(prefix + "/yara-rules/import/github", json={"url": urls[1]})
+        assert response.status_code == 503
+        assert "offline" in response.json()["detail"]
 
 
 def test_memory_ioc_tracks_and_exports_a_source_without_copying_case_indicators(tmp_path):

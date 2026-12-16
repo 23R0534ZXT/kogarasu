@@ -161,6 +161,16 @@ class YaraSourceUnavailable(ValueError):
     """The approved remote rule source cannot be read."""
 
 
+@dataclass(frozen=True)
+class _GitHubRuleSource:
+    origin: str
+    download: str
+    name: str
+    archive: bool
+    commit: str | None = None
+    directory: tuple[str, ...] = ()
+
+
 def _github_rule_url(url):
     try:
         parts = urlsplit(url)
@@ -192,11 +202,25 @@ def _github_rule_url(url):
             raise ValueError
         base = f"https://github.com/{owner}/{repository}"
         if host != "raw.githubusercontent.com" and len(segments) == 2:
-            return (
+            return _GitHubRuleSource(
                 base,
                 f"https://codeload.github.com/{owner}/{repository}/zip/HEAD",
                 repository,
                 True,
+            )
+        if host != "raw.githubusercontent.com" and segments[2:3] == ["tree"]:
+            if len(segments) < 4 or not re.fullmatch(r"[0-9a-fA-F]{40}", segments[3]):
+                raise ValueError
+            commit = segments[3].lower()
+            directory = tuple(segments[4:])
+            path = "/".join(quote(piece, safe="") for piece in (commit, *directory))
+            return _GitHubRuleSource(
+                f"{base}/tree/{path}",
+                f"https://codeload.github.com/{owner}/{repository}/zip/{commit}",
+                directory[-1] if directory else repository,
+                True,
+                commit,
+                directory,
             )
         if host != "raw.githubusercontent.com" and segments[2:3] != ["blob"]:
             raise ValueError
@@ -204,15 +228,17 @@ def _github_rule_url(url):
         if len(target) < 2 or PurePosixPath(target[-1]).suffix.lower() not in {".yar", ".yara"}:
             raise ValueError
         path = "/".join(quote(piece, safe="") for piece in target)
-        return (
+        commit = target[0].lower() if re.fullmatch(r"[0-9a-fA-F]{40}", target[0]) else None
+        return _GitHubRuleSource(
             f"{base}/blob/{path}",
             f"https://raw.githubusercontent.com/{owner}/{repository}/{path}",
             target[-1],
             False,
+            commit,
         )
     except (AttributeError, TypeError, UnicodeError, ValueError):
         raise ValueError(
-            "Choose a public HTTPS GitHub repository or .yar/.yara file URL."
+            "Choose a public HTTPS GitHub repository, commit tree, or .yar/.yara file URL."
         ) from None
 
 
@@ -245,7 +271,7 @@ def _read_github(client, url, limit):
     return bytes(content)
 
 
-def _github_archive_members(content):
+def _github_archive_members(content, source):
     stream = BytesIO(content)
     try:
         validate_zip(stream, MAX_GITHUB_ARCHIVE_MEMBERS, MAX_GITHUB_ARCHIVE_METADATA)
@@ -257,10 +283,17 @@ def _github_archive_members(content):
         with ZipFile(stream) as archive:
             comment = archive.comment.decode("ascii", errors="replace")
             commit = comment if re.fullmatch(r"[0-9a-f]{40}", comment) else None
+            if source.commit is not None and commit != source.commit:
+                raise ValueError("The GitHub ZIP does not identify the requested commit.")
             members = []
             for info in archive.infolist():
                 path = PurePosixPath(info.filename)
                 if path.suffix.lower() not in {".yar", ".yara"} or info.is_dir():
+                    continue
+                if source.directory and (
+                    len(path.parts) < len(source.directory) + 2
+                    or path.parts[1 : 1 + len(source.directory)] != source.directory
+                ):
                     continue
                 if (
                     path.is_absolute()
@@ -460,21 +493,24 @@ class MemoryArtifacts:
         """Explicitly import a public GitHub YARA file or repository into a pinned set."""
         if offline.enabled():
             raise YaraSourceUnavailable("GitHub YARA import is unavailable in offline mode.")
-        origin_url, download, basename, is_repo = _github_rule_url(url)
-        name = _name(
-            (basename if is_repo else PurePosixPath(basename).stem) if name is None else name
-        )
-        limit = MAX_GITHUB_ARCHIVE_BYTES if is_repo else MAX_RULE_BYTES
+        source = _github_rule_url(url)
+        default_name = source.name if source.archive else PurePosixPath(source.name).stem
+        name = _name(default_name if name is None else name)
+        limit = MAX_GITHUB_ARCHIVE_BYTES if source.archive else MAX_RULE_BYTES
         if client is None:
             with httpx.Client(timeout=httpx.Timeout(8), follow_redirects=False) as transport:
-                content = _read_github(transport, download, limit)
+                content = _read_github(transport, source.download, limit)
         else:
-            content = _read_github(client, download, limit)
-        members = _github_archive_members(content) if is_repo else [(basename, content, None)]
+            content = _read_github(client, source.download, limit)
+        members = (
+            _github_archive_members(content, source)
+            if source.archive
+            else [(source.name, content, source.commit)]
+        )
         prepared = []
         skipped = []
         seen = set()
-        set_origin = {"type": "github", "url": origin_url}
+        set_origin = {"type": "github", "url": source.origin}
         for member, data, commit in members:
             try:
                 if data is None:
@@ -485,7 +521,7 @@ class MemoryArtifacts:
                     raise ValueError("Duplicate rule source")
                 validation = self.validate_rules(text)
             except ValueError as error:
-                if not is_repo:
+                if not source.archive:
                     raise
                 skipped.append({"member": member, "reason": str(error)[:300]})
                 continue
@@ -1313,10 +1349,10 @@ def _public_yara_origin(origin):
             return {"type": kind, "name": name}
     if kind == "github":
         try:
-            source_url, _, _, _ = _github_rule_url(origin.get("url"))
+            source = _github_rule_url(origin.get("url"))
         except ValueError:
             return None
-        exposed = {"type": kind, "url": source_url}
+        exposed = {"type": kind, "url": source.origin}
         member = origin.get("member")
         if (
             isinstance(member, str)
