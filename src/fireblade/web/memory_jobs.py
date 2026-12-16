@@ -42,6 +42,8 @@ PLUGIN_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}")
 ACTIVE = frozenset({"queued", "running", "publishing", "pausing", "cancelling"})
 MAX_RECORD = 8 * 1024**2
 MAX_WORKER_LOG = 4 * 1024**2
+DEFAULT_ANALYSIS_TIMEOUT = 180
+MAX_ANALYSIS_TIMEOUT = 3600
 
 
 class MemoryConflict(ServiceError):
@@ -259,7 +261,13 @@ class MemoryRuns:
     @staticmethod
     def _public(record):
         private = {"version", "request", "request_id", "pending", "retirement", "plugin_categories"}
+        request = record.get("request")
+        options = request.get("options") if isinstance(request, dict) else None
+        timeout = options.get("timeout") if isinstance(options, dict) else None
+        if type(timeout) is not int or not 1 <= timeout <= MAX_ANALYSIS_TIMEOUT:
+            timeout = DEFAULT_ANALYSIS_TIMEOUT
         return {key: value for key, value in record.items() if key not in private} | {
+            "timeout": timeout,
             "files": [
                 {key: value for key, value in entry.items() if key != "storage"}
                 for entry in record["files"]
@@ -353,8 +361,8 @@ class MemoryRuns:
             raise ValueError("Each plug-in can appear only once.")
         if request["operation"] == "extract" and len(plugins) != 1:
             raise ValueError("Select one supported extraction plug-in.")
-        timeout = request["options"].get("timeout", 180)
-        if type(timeout) is not int or not 1 <= timeout <= 3600:
+        timeout = request["options"].get("timeout", DEFAULT_ANALYSIS_TIMEOUT)
+        if type(timeout) is not int or not 1 <= timeout <= MAX_ANALYSIS_TIMEOUT:
             raise ValueError("Choose a timeout between 1 and 3600 seconds.")
         categories = {item["id"]: item["category"] for item in available if "category" in item}
         return source, categories
@@ -926,7 +934,7 @@ class MemoryRuns:
         request_path = work / "request.json"
         write_json(request_path, request, max_bytes=MAX_RECORD)
         log_path = work / "worker.log"
-        deadline = time.monotonic() + request["options"].get("timeout", 180)
+        deadline = time.monotonic() + request["options"].get("timeout", DEFAULT_ANALYSIS_TIMEOUT)
         try:
             with log_path.open("wb") as log:
                 if cancel.is_set():

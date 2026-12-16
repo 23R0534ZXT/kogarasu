@@ -61,23 +61,44 @@ def test_memory_plugin_configuration_can_include_timeline(server):
     name = "Memory plugins and timeline"
     case, memory, run = memory_fixture(server, name)
     endpoint = f"{case}/memory"
+    submitted_runs = []
+
+    def submit(route):
+        fields = route.request.post_data_json
+        submitted_runs.append(fields)
+        accepted = {**run, "id": "recorded", "timeout": fields.get("options", {}).get("timeout", 180)}
+        memory["runs"].append(accepted)
+        route.fulfill(json=accepted)
+
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
         page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": [{
             "id": "windows.pslist", "title": "Process list", "available": True,
         }]}))
-        page.route(f"{endpoint}/runs", lambda route: route.fulfill(json=run))
+        page.route(f"{endpoint}/runs", submit)
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="Run analysis…", exact=True).click()
         dialog = page.get_by_role("dialog", name="Run memory analysis")
+        timeout = dialog.get_by_role("spinbutton", name="Timeout per analysis step (seconds)", exact=True)
+        expect(timeout).to_have_value("180")
         dialog.get_by_role("checkbox", name="Process list", exact=True).check()
         dialog.get_by_role("checkbox", name="Include Timeline", exact=True).check()
+        timeout.fill("3601")
+        dialog.get_by_role("button", name="Start analysis", exact=True).click()
+        expect(timeout).to_be_focused()
+        expect(dialog).to_be_visible()
+        assert submitted_runs == []
+        timeout.fill("3600")
         with page.expect_request(f"{endpoint}/runs") as submitted:
             dialog.get_by_role("button", name="Start analysis", exact=True).click()
         payload = submitted.value.post_data_json
         assert payload["include_timeline"] is True
         assert payload["plugins"] == [{"id": "windows.pslist", "parameters": {}}]
+        assert payload["options"] == {"timeout": 3600}
         expect(dialog).to_be_hidden()
+        expect(page.get_by_role("combobox", name="Run", exact=True)).to_have_value("recorded")
+        page.get_by_role("button", name="Run again…", exact=True).click()
+        expect(timeout).to_have_value("3600")
 
 
 def test_memory_run_journal_pages_durable_events_and_downloads_a_verified_result(server):

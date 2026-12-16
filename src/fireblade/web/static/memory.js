@@ -6,6 +6,7 @@ const memoryWorkspace = (() => {
   let timelineOpening;
   let sourceRemoval, sourceLabel;
   let statisticsRequest;
+  const defaultRunTimeout = 180;
   const chunkSize = 16 * 1024 ** 2;
   const uploadReceipts = new WeakMap();
   const binaryHeaders = { "Content-Type": "application/octet-stream" };
@@ -932,6 +933,7 @@ const memoryWorkspace = (() => {
     if (!source || isArchive(source)) return;
     const request = configuration = { caseId, source, entries: [], busy: false };
     $("memory-run-operation").value = repeat?.operation || "plugins";
+    $("memory-run-timeout").value = repeat?.timeout ?? defaultRunTimeout;
     $("memory-include-timeline").checked = repeat?.include_timeline === true;
     $("memory-include-timeline-row").hidden = $("memory-run-operation").value !== "plugins";
     $("memory-plugin-filter").value = "";
@@ -1211,6 +1213,11 @@ const memoryWorkspace = (() => {
     const note = $("memory-config-status");
     try {
       const operation = $("memory-run-operation").value;
+      const timeoutField = $("memory-run-timeout");
+      const timeout = timeoutField.valueAsNumber;
+      if (!timeoutField.validity.valid || !Number.isInteger(timeout)) {
+        throw new Error("Choose a timeout between 1 and 3600 seconds.");
+      }
       const plugins = request.entries.filter(entry => entry.checkbox.checked).map(entry => ({
         id: entry.plugin.id,
         parameters: Object.fromEntries(entry.parameters.map(parameter => [parameter.key, parameterValue(parameter)])
@@ -1218,7 +1225,9 @@ const memoryWorkspace = (() => {
       }));
       if (operation === "plugins" && !plugins.length) throw new Error("Choose at least one plugin.");
       if (operation === "extract" && plugins.length !== 1) throw new Error("Choose one extraction plugin.");
-      const fields = { source_id: request.source.id, plugins, operation, options: operation === "yara" ? yaraOptions() : {} };
+      const options = operation === "yara" ? yaraOptions() : {};
+      if (timeout !== defaultRunTimeout) options.timeout = timeout;
+      const fields = { source_id: request.source.id, plugins, operation, options };
       if (operation === "plugins" && $("memory-include-timeline").checked) fields.include_timeline = true;
       const signature = JSON.stringify(fields);
       if (signature !== request.signature) {

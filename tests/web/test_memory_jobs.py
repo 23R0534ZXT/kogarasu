@@ -146,6 +146,7 @@ def test_native_memory_result_survives_restart_and_request_replay(tmp_path):
         replay = client.post(f"{url}/runs", json=spec).raise_for_status().json()
         assert replay["id"] == run["id"]
         assert replay["status"] == "complete"
+        assert replay["timeout"] == 180
         assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 2
 
 
@@ -161,8 +162,10 @@ def test_plugin_sequence_hashes_the_capture_once(tmp_path, monkeypatch):
     monkeypatch.setattr(MemorySources, "_verify_open_file", staticmethod(track_digest))
     with TestClient(create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))) as client:
         case_id = create_case(client, "Multi-plugin memory case")
-        url, spec, run = start_run(client, case_id)
+        url, spec, run = start_run(client, case_id, timeout=600)
         complete = wait_run(client, url, run["id"], {"complete"})
+        assert complete["timeout"] == 600
+        assert client.get(url).raise_for_status().json()["runs"][0]["timeout"] == 600
         assert len(complete["results"]) == 2
         assert hashed == [spec["source_id"]]
 
