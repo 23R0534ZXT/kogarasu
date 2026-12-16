@@ -1860,7 +1860,10 @@
           <input id="memory-run-timeout" type="number" min="1" max="3600" step="1" required
             title="Applies to each artifact plugin, or to the full Timeline, YARA scan, or extraction.">
         </div>
-        <div class="row" id="memory-plugin-filter-row"><label for="memory-plugin-filter">Find a plugin</label><input id="memory-plugin-filter" type="search"></div>
+        <div class="row" id="memory-plugin-filter-row">
+          <label for="memory-plugin-filter">Find a plugin</label><input id="memory-plugin-filter" type="search">
+          <button type="button" class="btn" id="memory-plugin-select-all" aria-controls="memory-plugin-catalog" disabled>Select all</button>
+        </div>
         <div id="memory-plugin-catalog"></div>
         <fieldset id="memory-yara-options" hidden><legend>YARA rules</legend>
           <div class="row"><label for="memory-yara-scope">YARA scope</label><select id="memory-yara-scope"><option value="kernel">Kernel</option><option value="process">Process memory</option></select></div>

@@ -18,6 +18,8 @@ handoffs.
 
 Host and Driver load matching browser styles and scripts after an update.
 The Memory toolbar and Explore panel load with the active case.
+Use **Select all** in **Run memory analysis** to select every available artifact
+plugin in one action.
 
 # Kogarasu 0.16.7 — Import destinations and faster collections
 

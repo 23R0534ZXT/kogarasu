@@ -32,6 +32,80 @@ def memory_fixture(server, name, *, operation="plugins", results=(), run_status=
     return endpoint, memory, run
 
 
+def test_memory_can_select_and_clear_all_available_artifact_plugins_across_a_filter(server):
+    name = "Memory plugin selection"
+    case, memory, run = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+    process_id = {"type": "integer", "title": "Process ID"}
+    catalog = [
+        {
+            "id": "pslist",
+            "title": "Process list",
+            "parameters": {"pid": process_id},
+            "extraction": {"required_parameter": "pid", "parameters": {"pid": process_id}},
+        },
+        {"id": "netscan", "title": "Network scan", "available": True},
+        {"id": "unavailable", "title": "Unavailable check", "available": False},
+    ]
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(
+            f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": catalog})
+        )
+        page.route(f"{endpoint}/runs", lambda route: route.fulfill(json=run))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Run analysis…", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Run memory analysis")
+        process = dialog.get_by_role("checkbox", name="Process list", exact=True)
+        network = dialog.get_by_role("checkbox", name="Network scan", exact=True)
+        unavailable = dialog.get_by_role("checkbox", name="Unavailable check", exact=True)
+        timeline = dialog.get_by_role("checkbox", name="Include Timeline", exact=True)
+        filter_plugins = dialog.get_by_role("searchbox", name="Find a plugin", exact=True)
+        select_all = dialog.get_by_role("button", name="Select all", exact=True)
+        clear_selection = dialog.get_by_role("button", name="Clear selection", exact=True)
+
+        expect(process).to_be_visible()
+        timeline.check()
+        filter_plugins.fill("Process list")
+        expect(network).to_be_hidden()
+        select_all.click(timeout=1500)
+        expect(process).to_be_checked()
+        expect(dialog.get_by_role("spinbutton", name="Process ID")).to_be_enabled()
+        expect(timeline).to_be_checked()
+        filter_plugins.fill("")
+        expect(network).to_be_checked()
+        expect(unavailable).to_be_disabled()
+        expect(unavailable).not_to_be_checked()
+
+        filter_plugins.fill("Process list")
+        clear_selection.click()
+        expect(process).not_to_be_checked()
+        filter_plugins.fill("")
+        expect(network).not_to_be_checked()
+        expect(timeline).to_be_checked()
+        expect(select_all).to_be_visible()
+
+        operation = dialog.get_by_role("combobox", name="Operation", exact=True)
+        operation.select_option("extract")
+        expect(select_all).to_be_hidden()
+        expect(clear_selection).to_be_hidden()
+        expect(timeline).to_be_hidden()
+        expect(network).to_be_hidden()
+        expect(process).not_to_be_checked()
+        process.check()
+        expect(dialog.get_by_role("spinbutton", name="Process ID")).to_be_enabled()
+
+        operation.select_option("plugins")
+        expect(timeline).to_be_checked()
+        select_all.click()
+        with page.expect_request(f"{endpoint}/runs") as request:
+            dialog.get_by_role("button", name="Start analysis", exact=True).click()
+        payload = request.value.post_data_json
+        assert payload["operation"] == "plugins"
+        assert payload["include_timeline"] is True
+        assert {plugin["id"] for plugin in payload["plugins"]} == {"pslist", "netscan"}
+
+
 @pytest.mark.parametrize("operation", ["timeline", "plugins"])
 def test_memory_timeline_opens_only_its_native_lanes_and_pivots_back(server, operation):
     name = "Memory native timeline"

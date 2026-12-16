@@ -179,6 +179,7 @@ body{
 #memory-symbol-modal .gridwrap{margin:0}
 #memory-symbol-modal th:last-child{width:7em}
 #memory-run-tools[hidden],#memory-plugin-filter-row[hidden],#memory-plugin-catalog[hidden],#memory-yara-options[hidden]{display:none}
+#memory-include-timeline-row[hidden]{display:none}
 #memory-remote-row[hidden],#memory-remote-fields[hidden]{display:none}
 #memory-remote-fields .row+.row{margin-top:5px}
 #memory-archive-modal .row select{flex:1;min-width:0}
@@ -188,6 +189,7 @@ body{
 #memory-progress{height:12px;width:132px;accent-color:var(--accent-dark)}
 #memory-image-fields{min-width:0;border:0;margin:0;padding:0}
 #memory-image-progress{height:12px;width:100%;accent-color:var(--accent-dark)}
+#memory-plugin-filter-row{flex-wrap:wrap}
 #memory-plugin-catalog{border:1px solid var(--border);max-height:min(42vh,360px);overflow:auto;background:var(--base);padding:3px 6px}
 #memory-plugin-catalog:empty{display:none}
 .memory-plugin{padding:3px 5px}

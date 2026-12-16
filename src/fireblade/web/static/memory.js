@@ -975,6 +975,30 @@ const memoryWorkspace = (() => {
     return { row, input };
   }
 
+  function selectablePlugins() {
+    return configuration?.entries.filter(({ checkbox }) => !checkbox.disabled) || [];
+  }
+
+  function updatePluginSelection() {
+    const button = $("memory-plugin-select-all");
+    const entries = selectablePlugins();
+    button.hidden = $("memory-run-operation").value !== "plugins";
+    button.disabled = !entries.length;
+    button.textContent = entries.length && entries.every(({ checkbox }) => checkbox.checked)
+      ? "Clear selection" : "Select all";
+  }
+
+  function togglePluginSelection() {
+    if ($("memory-run-operation").value !== "plugins") return;
+    const entries = selectablePlugins();
+    const selected = entries.some(({ checkbox }) => !checkbox.checked);
+    for (const { checkbox, toggleParameters } of entries) {
+      checkbox.checked = selected;
+      toggleParameters();
+    }
+    updatePluginSelection();
+  }
+
   function renderCatalog(plugins, configured = []) {
     const container = $("memory-plugin-catalog");
     container.replaceChildren();
@@ -1002,16 +1026,20 @@ const memoryWorkspace = (() => {
         fields.append(row);
         return { key, schema, input };
       });
-      const toggle = () => {
+      const toggleParameters = () => {
         fields.hidden = !checkbox.checked || !parameters.length;
         for (const parameter of parameters) parameter.input.disabled = !checkbox.checked;
       };
-      checkbox.addEventListener("change", toggle);
-      toggle();
+      checkbox.addEventListener("change", () => {
+        toggleParameters();
+        updatePluginSelection();
+      });
+      toggleParameters();
       item.append(fields);
       container.append(item);
-      configuration.entries.push({ plugin, checkbox, parameters });
+      configuration.entries.push({ plugin, checkbox, parameters, toggleParameters });
     }
+    updatePluginSelection();
   }
 
   async function openConfiguration(repeat, onlyIncomplete = false) {
@@ -1030,6 +1058,7 @@ const memoryWorkspace = (() => {
     $("memory-yara-ids").replaceChildren();
     $("memory-yara-sets").replaceChildren();
     $("memory-plugin-catalog").replaceChildren();
+    updatePluginSelection();
     $("memory-run-submit").disabled = true;
     $("memory-config-status").textContent = "Loading plugins…";
     $("memory-run-modal").classList.add("show");
@@ -1055,7 +1084,10 @@ const memoryWorkspace = (() => {
     $("memory-include-timeline-row").hidden = operation !== "plugins";
     $("memory-yara-options").hidden = !yara;
     $("memory-plugin-filter-row").hidden = $("memory-plugin-catalog").hidden = yara;
-    if (!request.plugins) return;
+    if (!request.plugins) {
+      updatePluginSelection();
+      return;
+    }
     const choices = extract ? request.plugins.filter(plugin => plugin.extraction).map(plugin => {
       const { parameters, required_parameter: mandatory } = plugin.extraction;
       return { ...plugin, parameters: Object.fromEntries(Object.entries(parameters).map(([key, schema]) => [
@@ -1467,6 +1499,7 @@ const memoryWorkspace = (() => {
     const id = $("memory-yara-item").value;
     if (ruleLibrary && id) window.location.href = url(`${libraryPath(ruleLibrary.caseId)}/${encodeURIComponent(id)}/download`);
   });
+  $("memory-plugin-select-all").addEventListener("click", togglePluginSelection);
   $("memory-plugin-filter").addEventListener("input", event => {
     const filter = event.target.value.trim().toLowerCase();
     for (const item of $("memory-plugin-catalog").children) item.hidden = !item.dataset.search.includes(filter);

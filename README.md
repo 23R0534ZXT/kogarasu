@@ -23,6 +23,7 @@ Open a case and select **Memory → Add image…**, or use **Analyse as memory
 image…** on an imported file. Attach or upload a Windows or Linux memory image,
 including images stored in supported archives. Select **Symbols…** to import
 matching ISF files or symbol packs, then choose plugins in **Run analysis…**.
+Use **Select all** to choose every available artifact plugin in one action.
 
 - Sort, filter and group plugin results in the native analysis grid, or export them as CSV.
 - Follow process, network and file relationships in **Explore** and jump to their evidence rows.
