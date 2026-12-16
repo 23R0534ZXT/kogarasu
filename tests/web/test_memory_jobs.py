@@ -594,3 +594,77 @@ def test_disk_full_during_memory_publication_preserves_the_attempt_for_resume(
         assert result["status"] == "complete" and result["row_count"] == 2
         assert result["analysis_index"] == 0
         assert client.get(f"/api/cases/{case_id}").raise_for_status().json()["analysis_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("committed", "replacement"),
+    [(False, None), (True, None), (False, "symlink"), (False, "different manifest")],
+)
+def test_cancelling_interrupted_publication_releases_only_worker_staging(
+    tmp_path, monkeypatch, committed, replacement
+):
+    from fireblade.web import memory_results
+
+    root = tmp_path / "cases"
+    app = create_app(root, memory_worker=worker_command(tmp_path))
+    library = app.state.library
+
+    def disk_full(*args):
+        raise OSError(errno.ENOSPC, "Controlled disk full during publication")
+
+    publish_import = library._publish_import
+
+    def disk_full_after_publish(*args, **kwargs):
+        publish_import(*args, **kwargs)
+        disk_full()
+
+    with TestClient(app) as client:
+        case_id = create_case(client, "Cancelled memory publication")
+        with monkeypatch.context() as fault:
+            if committed:
+                fault.setattr(library, "_publish_import", disk_full_after_publish)
+            else:
+                fault.setattr(memory_results, "_copy_verified", disk_full)
+            url, spec, run = start_run(client, case_id)
+            wait_run(client, url, run["id"], {"interrupted"})
+
+        deadline = time.monotonic() + 5
+        while client.get("/health").json()["busy"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        folder = root / case_id
+        receipt = folder / "memory" / "runs" / run["id"] / "run.json"
+        before = json.loads(receipt.read_bytes())
+        pending = before["pending"]
+        unit = receipt.parent / f"attempt-{before['attempt']}" / f"unit-{pending['unit']}"
+        work = unit / pending["work"]
+        assert (work / "output" / "manifest.json").is_file()
+        other = unit / "worker-other" / "marker"
+        other.parent.mkdir()
+        other.write_bytes(b"unrelated")
+        if replacement == "symlink":
+            moved = tmp_path / "outside-unit"
+            unit.rename(moved)
+            unit.symlink_to(moved, target_is_directory=True)
+        elif replacement == "different manifest":
+            (work / "output" / "manifest.json").write_bytes(b"different bytes")
+        published = {
+            path: path.read_bytes() for path in (folder / "collections").rglob("*.csv")
+        }
+        assert bool(published) is committed
+
+        run_url = f"{url}/runs/{run['id']}"
+        assert client.post(f"{run_url}/cancel").raise_for_status().json()["status"] == "cancelled"
+        assert client.post(f"{run_url}/resume").status_code == 409
+        assert json.loads(receipt.read_bytes())["pending"] == pending
+        assert work.exists() is (replacement is not None)
+        assert other.read_bytes() == b"unrelated"
+        assert all(path.read_bytes() == original for path, original in published.items())
+        assert MemorySources(folder).source_path(spec["source_id"]).read_bytes() == b"capture"
+
+        library.export_package(case_id, include_sources=False)
+        restored = library.import_package(library.package_file(case_id))["id"]
+        imported = client.get(f"/api/cases/{restored}/memory/runs/{run['id']}").raise_for_status().json()
+        assert imported["status"] == "cancelled"
+        assert len(imported["results"]) == int(committed)
+        if committed:
+            assert imported["results"][0]["operation"] == "plugins"

@@ -28,7 +28,7 @@ from fireblade.web import (
     memory_statistics,
     offline,
 )
-from fireblade.web.memory_sources import MemorySources
+from fireblade.web.memory_sources import MemorySources, _directory, _open_file
 from fireblade.web.memory_symbols import MemorySymbolResolver, SymbolLookupError, windows_pdb_hint
 from fireblade.web.service import ServiceError, _case_operation
 
@@ -105,6 +105,39 @@ def _save_record(path, record, *, durable=False):
     write_json(path, record, max_bytes=MAX_RECORD)
     if durable:
         _sync_path(path)
+
+
+def _pending_work(path, record):
+    pending = record["pending"]
+    attempt = record["attempt"]
+    position = record["progress"]["completed"]
+    name = pending.get("work") if isinstance(pending, dict) else None
+    if (
+        type(attempt) is not int
+        or attempt < 1
+        or type(position) is not int
+        or position < 0
+        or not isinstance(name, str)
+        or not re.fullmatch(r"worker-[a-z0-9_]+", name)
+        or type(pending.get("unit")) is not int
+        or pending["unit"] != position
+    ):
+        raise ServiceError("Invalid pending memory publication.")
+    return _verify_directory(path.parent / f"attempt-{attempt}" / f"unit-{position}" / name)
+
+
+def _discard_pending_work(path, record):
+    # Cancellation is durable. Missing or untrusted staging can be left alone.
+    with suppress(OSError, ValueError, ServiceError, KeyError, TypeError):
+        work = _pending_work(path, record)
+        with (
+            _directory(work.parent) as parent,
+            _open_file(work / "output" / "manifest.json") as manifest,
+        ):
+            data = manifest.read(MAX_RECORD + 1)
+            expected = record["pending"].get("sha256")
+            if len(data) <= MAX_RECORD and hashlib.sha256(data).hexdigest() == expected:
+                shutil.rmtree(work.name, dir_fd=parent)
 
 
 def _environment(work=None):
@@ -397,42 +430,51 @@ class MemoryRuns:
 
     def control(self, case_id, run_id, action):
         path = self._record_path(case_id, run_id)
-        with self.library.case_activity(case_id), self.library._lock:
-            record = self._read(path)
-            job = self.library._jobs.get(_job_id(case_id, run_id))
-            status = record["status"]
-            if action == "resume" and status in {"paused", "interrupted", "needs_symbols"}:
-                self._need_worker()
-                if status == "interrupted" and not (
-                    record.get("pending") or record.get("retry_pending")
-                ):
-                    record["attempt"] += 1
-                elif status == "needs_symbols":
-                    record["attempt"] += 1
-                    record["symbols"] = self.sources(case_id).list_symbols()
-                    record.pop("symbol_resolution", None)
-                record.update(status="queued", error=None)
-                _save_record(path, record)
-                self._launch(case_id, path, record)
-            elif action == "pause" and status in {"queued", "running", "publishing"}:
-                record["status"] = "pausing"
-                _save_record(path, record)
-            elif action == "cancel" and status in {
-                *ACTIVE,
-                "paused",
-                "interrupted",
-                "needs_symbols",
-            }:
-                if job and job.get("committing"):
-                    raise MemoryConflict("The current memory result is being published.")
-                if status in ACTIVE and job and not job.get("finished"):
-                    record["status"] = "cancelling"
-                    job["cancel"].set()
+        with self.library.case_activity(case_id):
+            cleanup = False
+            with self.library._lock:
+                record = self._read(path)
+                job = self.library._jobs.get(_job_id(case_id, run_id))
+                status = record["status"]
+                if action == "resume" and status in {"paused", "interrupted", "needs_symbols"}:
+                    self._need_worker()
+                    if status == "interrupted" and not (
+                        record.get("pending") or record.get("retry_pending")
+                    ):
+                        record["attempt"] += 1
+                    elif status == "needs_symbols":
+                        record["attempt"] += 1
+                        record["symbols"] = self.sources(case_id).list_symbols()
+                        record.pop("symbol_resolution", None)
+                    record.update(status="queued", error=None)
+                    _save_record(path, record)
+                    self._launch(case_id, path, record)
+                elif action == "pause" and status in {"queued", "running", "publishing"}:
+                    record["status"] = "pausing"
+                    _save_record(path, record)
+                elif action == "cancel" and status in {
+                    *ACTIVE,
+                    "paused",
+                    "interrupted",
+                    "needs_symbols",
+                }:
+                    if job and job.get("committing"):
+                        raise MemoryConflict("The current memory result is being published.")
+                    if status in ACTIVE and job and not job.get("finished"):
+                        record["status"] = "cancelling"
+                        job["cancel"].set()
+                    else:
+                        record["status"] = "cancelled"
+                        cleanup = (
+                            status == "interrupted"
+                            and bool(record.get("pending"))
+                            and (not job or bool(job.get("finished")))
+                        )
+                    _save_record(path, record, durable=cleanup)
                 else:
-                    record["status"] = "cancelled"
-                _save_record(path, record)
-            else:
-                raise MemoryConflict(f"Cannot {action} a memory run in state {status}.")
+                    raise MemoryConflict(f"Cannot {action} a memory run in state {status}.")
+            if cleanup:
+                _discard_pending_work(path, record)
             return self._public(record)
 
     def _checkpoint(self, path, cancel, **update):
@@ -563,15 +605,13 @@ class MemoryRuns:
 
         index = record["progress"]["completed"]
         attempt = record["attempt"]
-        unit = _verify_directory(path.parent / f"attempt-{attempt}" / f"unit-{index}", create=True)
         pending = record.get("pending")
         if pending:
-            if pending.get("unit") != index or not re.fullmatch(
-                r"worker-[a-z0-9_]+", pending.get("work", "")
-            ):
-                raise ServiceError("Invalid pending memory publication.")
-            work = _verify_directory(unit / pending["work"])
+            work = _pending_work(path, record)
         else:
+            unit = _verify_directory(
+                path.parent / f"attempt-{attempt}" / f"unit-{index}", create=True
+            )
             work = Path(tempfile.mkdtemp(prefix="worker-", dir=unit))
         output = work / "output"
         manifest_path = output / "manifest.json"
