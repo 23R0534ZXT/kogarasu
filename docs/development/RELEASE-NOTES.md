@@ -1,3 +1,19 @@
+# Kogarasu 0.17.0 — Memory forensics in Host
+
+Open **Memory** in a case to investigate Windows and Linux memory images. Attach
+or upload an image, or pick a member from a supported archive. Matching ISF files
+and symbol packs can be imported from **Symbols…**.
+
+Open plugin results in Kogarasu's native analysis grid for sorting, filtering,
+grouping and CSV export. **Explore** links process, network and file observations
+to their evidence rows. **Timeline** shows memory events alongside the other
+events in the case.
+
+Scan captures with case-local YARA rules. Track indicators and export STIX
+bundles that reference the originating evidence. Source fingerprints, archive
+member details and analysis provenance stay with the case through portable
+handoffs.
+
 # Kogarasu 0.16.7 — Import destinations and faster collections
 
 **Destination** is available next to the source picker in **Import a file**

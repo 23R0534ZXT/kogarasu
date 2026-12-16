@@ -7,6 +7,18 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-16
+
+- Add a **Memory** workspace for Windows and Linux captures in Kogarasu Host.
+- Attach or upload captures, select images from supported archives and import
+  matching ISF files or symbol packs.
+- Review plugin results in the native analysis grid, follow **Explore** pivots
+  to their evidence rows and open memory events in **Timeline**.
+- Scan captures with case-local YARA rules, track indicators and export STIX
+  bundles with evidence references.
+- Retain source fingerprints, archive member details and analysis provenance
+  through portable case handoffs.
+
 ## [0.16.7] — 2026-12-14
 
 - Choose the destination for file and folder imports. Store different imports
@@ -703,7 +715,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.7...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.7...v0.17.0
 [0.16.7]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.6...v0.16.7
 [0.16.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.4...v0.16.5
