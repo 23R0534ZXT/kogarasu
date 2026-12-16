@@ -44,12 +44,17 @@ def test_empty_memory_workspace_keeps_controls_and_status_stacked(server):
         for panel in ["run-tools", "statistics", "explore-view", "results", "files"]:
             expect(memory.locator(f"#memory-{panel}")).to_be_hidden()
 
-        for width in [1000, 470]:
+        for width, compact in [(1000, False), (470, True)]:
             page.set_viewport_size({"width": width, "height": 800})
-            toolbar = memory.locator(".filterbar").first.bounding_box()
-            message = status.bounding_box()
-            assert message["y"] >= toolbar["y"] + toolbar["height"]
-            assert memory.evaluate("panel => panel.scrollWidth <= panel.clientWidth")
+            expect(page.locator(".app.compact-workspace")).to_have_count(int(compact))
+            layout = memory.evaluate("""panel => ({
+                toolbarBottom: panel.querySelector(".filterbar").getBoundingClientRect().bottom,
+                statusTop: panel.querySelector("#memory-status").getBoundingClientRect().top,
+                scrollWidth: panel.scrollWidth,
+                clientWidth: panel.clientWidth,
+            })""")
+            assert layout["statusTop"] >= layout["toolbarBottom"]
+            assert layout["scrollWidth"] <= layout["clientWidth"]
 
 
 def test_memory_result_uses_the_native_analysis_grid(server):
