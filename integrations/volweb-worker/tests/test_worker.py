@@ -37,6 +37,36 @@ def test_catalog_exposes_installed_typed_analysis_plugins():
     assert not any(entry["available"] and entry["id"].endswith(".Hashdump") for entry in entries)
 
 
+def test_catalog_diagnostics_distinguish_missing_disabled_and_unlisted_plugins(monkeypatch):
+    from kogarasu_volweb_worker import catalog
+
+    removed = "volatility3.plugins.windows.removed.Removed"
+    disabled = "volatility3.plugins.windows.hashdump.Hashdump"
+    unlisted = "volatility3.plugins.windows.misc.Unlisted"
+    alias = "volatility3.plugins.windows.old.New"
+    target = "volatility3.plugins.windows.malware.old.New"
+
+    class InstalledPlugin:
+        @staticmethod
+        def get_requirements():
+            return []
+
+    installed = (PSLIST, disabled, unlisted, target, catalog.PROCESS_YARA["windows"])
+    registry = dict.fromkeys((*installed, "volatility3.plugins.linux.pslist.PsList"), InstalledPlugin)
+    declared = dict.fromkeys((PSLIST, removed, disabled, alias), {"category": "Test"})
+    monkeypatch.setattr(catalog, "source_entries", lambda _os: declared)
+    monkeypatch.setattr(catalog, "EXTRACT", {"windows": {}})
+    monkeypatch.setattr(catalog, "runtime_registry", lambda: registry)
+
+    assert catalog.catalog_diagnostics("windows") == {
+        "declared_count": 4,
+        "installed_count": 4,
+        "not_installed": [removed],
+        "disabled": [disabled],
+        "installed_only": [unlisted],
+    }
+
+
 @pytest.mark.parametrize("plugin_id", ("modules.Modules", "modscan.ModScan", "dlllist.DllList"))
 def test_windows_base_filters_accept_exact_64_bit_addresses(plugin_id):
     from kogarasu_volweb_worker.__main__ import checked_parameters

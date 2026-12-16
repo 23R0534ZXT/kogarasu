@@ -204,3 +204,22 @@ def catalog(operating_system):
             }
         )
     return sorted(entries, key=lambda entry: (entry["category"], entry["id"]))
+
+
+def catalog_diagnostics(operating_system):
+    """Compare the declared catalog and the installed engine without a capture."""
+    entries = catalog(operating_system)
+    prefix = f"{PREFIX}{operating_system}."
+    installed = {
+        identifier
+        for identifier in runtime_registry()
+        if identifier.startswith(prefix) and "yarascan" not in identifier.lower()
+    }
+    implementations = {entry["implementation_id"] for entry in entries}
+    return {
+        "declared_count": len(entries),
+        "installed_count": len(installed),
+        "not_installed": sorted(entry["id"] for entry in entries if not entry["implementation_id"]),
+        "disabled": sorted(entry["id"] for entry in entries if entry["title"] in EXCLUDED),
+        "installed_only": sorted(installed - implementations),
+    }

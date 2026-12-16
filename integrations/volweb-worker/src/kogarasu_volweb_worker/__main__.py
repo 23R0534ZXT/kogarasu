@@ -727,6 +727,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     catalog_parser = commands.add_parser("catalog")
     catalog_parser.add_argument("--os", choices=("linux", "windows"), required=True)
+    catalog_parser.add_argument(
+        "--diagnostics", action="store_true", help="compare the catalog and the installed engine"
+    )
     for command in ("run", "probe", "convert-pdb"):
         operation = commands.add_parser(command)
         operation.add_argument("--request", type=Path, required=True)
@@ -737,7 +740,8 @@ def main():
         if args.command == "catalog":
             with tempfile.TemporaryDirectory() as location:
                 configure_runtime(Path(location))
-                print(json.dumps(inventory.catalog(args.os), ensure_ascii=False))
+                load_catalog = inventory.catalog_diagnostics if args.diagnostics else inventory.catalog
+                print(json.dumps(load_catalog(args.os), ensure_ascii=False))
         elif args.command == "validate-yara":
             import yara  # Load the native compiler before restricting filesystem access.
 
