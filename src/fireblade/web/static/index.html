@@ -256,7 +256,9 @@
           <label for="memory-run">Run</label><select class="select" id="memory-run"></select>
           <button type="button" class="btn" id="memory-add">Add image…</button>
           <button type="button" class="btn" id="memory-archive-open">Browse archive…</button>
+          <button type="button" class="btn" id="memory-remove-source">Remove image…</button>
           <button type="button" class="btn" id="memory-run-open">Run analysis…</button>
+          <button type="button" class="btn" id="memory-track-indicator">Track indicator…</button>
           <button type="button" class="btn" id="memory-symbols-open">Symbols…</button>
           <button type="button" class="btn" id="memory-yara-library-open">YARA library…</button>
           <button type="button" class="btn" id="memory-refresh">Refresh</button>
@@ -273,7 +275,10 @@
           <button type="button" class="btn" id="memory-add-matching-symbols" hidden>Add matching symbols…</button>
           <button type="button" class="btn" id="memory-cancel" hidden>Cancel run</button>
           <button type="button" class="btn" id="memory-explore" aria-expanded="false">Explore</button>
+          <button type="button" class="btn" id="memory-open-timeline" hidden>Open in Timeline</button>
+          <button type="button" class="btn" id="memory-open-journal">Run journal…</button>
           <button type="button" class="btn" id="memory-rerun">Run again…</button>
+          <button type="button" class="btn" id="memory-clear-yara" hidden>Clear YARA results…</button>
         </div>
         <section id="memory-explore-view" aria-label="Memory exploration" hidden>
           <div class="filterbar">
@@ -314,13 +319,13 @@
         <details id="memory-files" hidden>
           <summary>Extracted files</summary>
           <div class="gridwrap"><div class="gridbody"><table aria-label="Extracted files">
-            <thead><tr><th>File</th><th>Bytes</th><th>SHA-256</th></tr></thead><tbody id="memory-file-rows"></tbody>
+            <thead><tr><th>File</th><th>Bytes</th><th>SHA-256</th><th>State</th></tr></thead><tbody id="memory-file-rows"></tbody>
           </table></div></div>
         </details>
         <div class="gridwrap" id="memory-results" hidden>
           <div class="gridbody">
             <table aria-label="Memory results">
-              <thead><tr><th>Plugin</th><th>Status</th><th>Rows</th><th>Details</th></tr></thead>
+              <thead><tr><th>Plugin</th><th>Status</th><th>Rows</th><th>Details</th><th>Export</th></tr></thead>
               <tbody id="memory-result-rows"></tbody>
             </table>
           </div>
@@ -1721,6 +1726,62 @@
   </div>
 </div>
 
+<div class="modal" id="memory-remove-source-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-remove-source-title" aria-modal="true" style="--dialog-width:475px">
+    <h3 id="memory-remove-source-title">Remove memory image</h3>
+    <div class="body">
+      <p class="note" id="memory-remove-source-question"></p>
+      <p class="note" id="memory-remove-source-status" role="status"></p>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="memory-remove-source-confirm">Remove image</button>
+      <button type="button" class="btn" data-act="settings-close" data-initial-focus>Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="memory-indicator-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-indicator-title" aria-modal="true" style="--dialog-width:600px">
+    <h3 id="memory-indicator-title">Track memory indicator</h3>
+    <form id="memory-indicator-form">
+      <div class="body">
+        <p class="note" id="memory-indicator-origin"></p>
+        <div class="row"><label for="memory-indicator-kind">Indicator type</label><select id="memory-indicator-kind" disabled></select></div>
+        <div class="row"><label for="memory-indicator-value">Indicator value</label><input id="memory-indicator-value" maxlength="8192" required></div>
+        <div class="row"><label for="memory-indicator-label">Indicator label</label><input id="memory-indicator-label" maxlength="2000"></div>
+        <p class="note" id="memory-indicator-status" role="status"></p>
+      </div>
+      <div class="foot">
+        <a id="memory-indicator-export">Export source as STIX</a>
+        <button type="button" class="btn" id="memory-indicator-view">View case indicators</button>
+        <button type="submit" class="btn" id="memory-indicator-submit" disabled>Track</button>
+        <button type="button" class="btn" data-act="settings-close">Close</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal" id="memory-journal-modal">
+  <div class="dialog" role="dialog" aria-labelledby="memory-journal-title" aria-modal="true" style="--dialog-width:790px">
+    <h3 id="memory-journal-title">Memory run journal</h3>
+    <div class="body">
+      <p class="note" id="memory-journal-summary"></p>
+      <div class="gridwrap"><div class="gridbody">
+        <table aria-label="Memory run events"><thead><tr><th>Sequence</th><th>Time UTC</th><th>Plugin</th><th>Status</th><th>Details</th></tr></thead>
+          <tbody id="memory-journal-rows"></tbody>
+        </table>
+      </div></div>
+      <p class="note" id="memory-journal-status" role="status"></p>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" id="memory-journal-previous" disabled>Previous page</button>
+      <button type="button" class="btn" id="memory-journal-next" disabled>Next page</button>
+      <button type="button" class="btn" id="memory-journal-refresh">Refresh journal</button>
+      <button type="button" class="btn" data-act="settings-close">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="memory-symbol-modal">
   <div class="dialog" role="dialog" aria-labelledby="memory-symbol-title" aria-modal="true" style="--dialog-width:650px">
     <h3 id="memory-symbol-title">Memory symbols</h3>
@@ -1732,7 +1793,7 @@
         <div class="row"><label for="memory-symbol-file">Symbol file</label><input id="memory-symbol-file" type="file" accept=".json,.xz,.gz,.bz2"></div>
         <p class="note" id="memory-symbol-status" role="status"></p>
         <div class="gridwrap"><div class="gridbody"><table aria-label="Case memory symbols">
-          <thead><tr><th>File</th><th>Operating system</th><th>SHA-256</th></tr></thead><tbody id="memory-symbol-rows"></tbody>
+          <thead><tr><th>File</th><th>Operating system</th><th>SHA-256</th><th>Actions</th></tr></thead><tbody id="memory-symbol-rows"></tbody>
         </table></div></div>
       </div>
       <div class="foot"><button type="submit" class="btn" id="memory-symbol-submit">Add symbols</button><button type="button" class="btn" data-act="settings-close">Close</button></div>
@@ -1780,7 +1841,9 @@
       </div>
       <div class="foot">
         <button type="submit" class="btn" id="memory-yara-save">Save</button>
+        <button type="button" class="btn" id="memory-yara-copy" disabled>Copy as…</button>
         <button type="button" class="btn" id="memory-yara-download" disabled>Download rule</button>
+        <button type="button" class="btn" id="memory-yara-github" disabled>Import from GitHub…</button>
         <button type="button" class="btn" id="memory-yara-delete" disabled>Remove…</button>
         <button type="button" class="btn" data-act="settings-close">Close</button>
       </div>
@@ -3437,6 +3500,8 @@
 <script src="static/disk-explorer.js"></script>
 <script src="static/memory-explore.js"></script>
 <script src="static/memory-archive.js"></script>
+<script src="static/memory-journal.js"></script>
+<script src="static/memory-indicators.js"></script>
 <script src="static/memory.js"></script>
 <script src="static/review.js"></script>
 <script src="static/search-results.js"></script>

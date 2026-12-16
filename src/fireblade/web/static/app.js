@@ -7636,12 +7636,17 @@ function renderIndicators() {
         <td title="${escapeHtml(item.value || "")}">${escapeHtml(item.value || "")}</td>
         <td>${escapeHtml(item.label || "")}</td>
         <td>${escapeHtml(item.status || "")}</td>
-        <td>${(item.observations || []).map(origin => {
+        <td>${(item.observations || []).map((origin, index) => {
           const label = [origin.machine, observationSource(origin)].filter(Boolean).join(" · ");
+          if (origin.memory?.run_id && Number.isSafeInteger(origin.memory.row_id)) {
+            return `<div title="${escapeHtml(label)}"><button type="button" class="btn indicator-source-button"
+              data-memory-indicator-origin="${index}" aria-label="Open memory evidence row ${origin.memory.row_id}">${escapeHtml(label)}</button></div>`;
+          }
           return `<div title="${escapeHtml(label)}">${trackingSourceLink(id, origin, label)}</div>`;
         }).join("") || escapeHtml(item.source || "")}</td></tr>`).join("")
     : `<tr><td colspan="5" class="cellnull">${workspaceState.indicators.length ? "No matching indicators." : "No indicator tracked in this case."}</td></tr>`;
   for (const control of ["indicator-remove", "indicator-hunt", "indicator-status"]) $(control).disabled = !selected;
+  $("indicator-hunt").disabled = !selected || !memoryIndicators.canHunt(selected.kind);
   $("indicator-status").value = selected?.status || "new";
   const total = workspaceState.indicators.length;
   $("indicator-summary").textContent = `${total} indicator(s) tracked` + (items.length < total ? ` · ${items.length} shown` : "");
@@ -7662,7 +7667,7 @@ async function setIndicatorStatus() {
 
 async function huntSelectedIndicator() {
   const indicator = workspaceState.indicators.find(item => item.id === workspaceState.selected);
-  if (!indicator || !state.openCase) return;
+  if (!indicator || !state.openCase || !memoryIndicators.canHunt(indicator.kind)) return;
   showTab("ioc");
   $("ioc-input").value = indicator.value;
   $("ioc-all").checked = true;
@@ -12975,6 +12980,14 @@ function wire() {
   for (const gesture of ["click", "keydown"]) $("indicator-rows").addEventListener(gesture, event => {
     const row = event.target.closest("tr[data-indicator]");
     if (!row || event.target.closest("a") || (gesture === "keydown" && !["Enter", " "].includes(event.key))) return;
+    const memoryOrigin = event.target.closest("[data-memory-indicator-origin]");
+    if (memoryOrigin) {
+      if (gesture === "click") {
+        const indicator = workspaceState.indicators.find(item => item.id === row.dataset.indicator);
+        memoryIndicators.showEvidence(indicator?.observations?.[Number(memoryOrigin.dataset.memoryIndicatorOrigin)]?.memory);
+      }
+      return;
+    }
     event.preventDefault();
     const id = row.dataset.indicator;
     workspaceState.selected = workspaceState.selected === id ? null : id;
@@ -13463,7 +13476,7 @@ async function act(name, node) {
         break;
       }
       await loadCases();
-      if (state.openCase && $("tab-analyses").getAttribute("aria-selected") === "true") await loadRows(true);
+      if (state.openCase && ($("tab-analyses").getAttribute("aria-selected") === "true" || memoryWorkspace.gridVisible())) await loadRows(true);
       break;
     case "close-case": closeCase(); break;
     case "reload-analysis":

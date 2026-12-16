@@ -163,6 +163,8 @@ def test_ctrl_click_adds_a_row_and_a_second_ctrl_click_takes_it_out(page):
 
 
 def test_group_by_lists_the_values_with_their_counts_and_back_returns(page):
+    from playwright.sync_api import expect
+
     command(page, "group-column")
     page.locator("#group-levels").get_by_role("checkbox", name="User", exact=True).check()
     page.click('[data-act="group-apply"]')
@@ -173,11 +175,11 @@ def test_group_by_lists_the_values_with_their_counts_and_back_returns(page):
     )
     assert sorted(groups) == [["alice", "20"], ["bob", "20"], ["carol", "20"]]
     page.click('#body tr[data-group="bob"]')
-    page.wait_for_function("document.querySelectorAll('#body tr[data-row]').length === 20")
+    expect(page.locator("#body tr[data-row]")).to_have_count(20)
     assert set(_column_values(page, "User")) == {"bob"}
     command(page, "group-column")
     page.click('[data-act="group-remove"]')
-    page.wait_for_function(f"document.querySelectorAll('#body tr[data-row]').length === {ROWS}")
+    expect(page.locator("#body tr[data-row]")).to_have_count(ROWS)
 
 
 def test_grouping_stacks_levels_and_a_level_can_be_removed(page):

@@ -60,6 +60,7 @@ def timeline(server, request):
 
     import httpx
     from _browser import browser_page
+    from playwright.sync_api import expect
 
     base, root, evidence = server
     name = "Timeline " + request.node.name[:40]
@@ -83,10 +84,7 @@ def timeline(server, request):
         page.click("#tab-timeline")
         page.click("#timeline-build")
         try:
-            page.wait_for_function(
-                "!timelineState.loading && document.getElementById('timeline-info').innerText.includes('/ 704')",
-                timeout=60000,
-            )
+            expect(page.locator("#timeline-info")).to_contain_text("/ 704 event(s)", timeout=60000)
         except Exception as exc:  # noqa: BLE001 - say what the page showed instead
             raise AssertionError(
                 "timeline info: " + page.inner_text("#timeline-info") + " | " + status(page)
@@ -753,18 +751,18 @@ def test_clicking_a_bar_in_a_grouped_timeline_shows_underlying_records(timeline)
 
 
 def test_source_preview_navigates_to_the_same_analysis_and_row(timeline):
+    from playwright.sync_api import expect
+
     page = timeline
     page.select_option("#timeline-lane", label="proxy.csv")
-    page.wait_for_function("timelineState.payload.count === 2")
-    page.locator("#timeline-rows tr").last.dblclick()
-    page.wait_for_function(
-        "document.getElementById('source-row-title').innerText.endsWith('row 2')"
-    )
+    rows = page.locator("#timeline-rows tr[data-tl-row]")
+    expect(rows).to_have_count(2)
+    rows.last.dblclick()
+    expect(page.locator("#source-row-title")).to_have_text(re.compile(r"row 2$"))
     jump = page.locator("#source-row-modal").get_by_role("button", name="Show in Analyses")
     assert jump.count() == 1
     jump.click()
-    page.wait_for_function("state.selected === 2 || state.selected === '2'")
-    assert "http://b.example/" in page.locator('#body tr[data-row="2"]').inner_text()
+    expect(page.locator('#body tr[data-row="2"].sel')).to_contain_text("http://b.example/")
 
 
 def test_timeline_tags_the_exact_source_row_without_leaving_the_timeline(timeline):

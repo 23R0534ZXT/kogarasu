@@ -146,10 +146,32 @@ body{
 #memory-status,#memory-source-meta,#memory-explore-status{margin:5px 8px}
 #memory-status:empty,#memory-source-meta:empty,#memory-explore-status:empty,#memory-results[hidden],#memory-explore-view[hidden],#memory-files[hidden]{display:none}
 #memory-results td:nth-child(3){font-variant-numeric:tabular-nums}
+#memory-results :is(th,td):nth-child(2){width:11em}
+#memory-results :is(th,td):nth-child(3){width:5em}
+#memory-results :is(th,td):nth-child(5){width:9em}
+#memory-results table{min-width:520px}
+#memory-results a,#memory-files a{color:var(--link)}
+#memory-journal-modal .dialog{width:min(var(--dialog-width),calc(100vw - 16px))}
+#memory-journal-modal .gridwrap{min-height:110px;max-height:54vh;margin:0}
+#memory-journal-modal table{min-width:620px}
+#memory-journal-modal th:first-child{width:7em}
+#memory-journal-modal th:nth-child(2){width:17em}
+#memory-journal-modal th:nth-child(4){width:10em}
+#memory-journal-modal .note{margin:0}
+#memory-remove-source-modal .dialog,#memory-indicator-modal .dialog{width:min(var(--dialog-width),calc(100vw - 16px))}
+#memory-remove-source-modal .note,#memory-indicator-modal .note{margin:0;max-width:none;overflow-wrap:anywhere}
+#memory-remove-source-status:empty,#memory-indicator-status:empty{display:none}
+#memory-indicator-export{color:var(--link)}
+#indicator-rows .indicator-source-button{max-width:100%;display:inline-block;overflow:hidden;text-overflow:ellipsis}
+#memory-indicator-modal .foot{flex-wrap:wrap}
 #memory-files{margin:4px 6px;max-height:24vh;overflow:auto}
 #memory-files>summary{cursor:pointer;padding:3px 4px}
 #memory-files .gridwrap,#memory-symbol-modal .gridwrap{min-height:45px;max-height:24vh}
+#memory-files table{min-width:630px}
+#memory-files th:nth-child(2){width:7em}
+#memory-files th:nth-child(4){width:10em}
 #memory-symbol-modal .gridwrap{margin:0}
+#memory-symbol-modal th:last-child{width:7em}
 #memory-run-tools[hidden],#memory-plugin-filter-row[hidden],#memory-plugin-catalog[hidden],#memory-yara-options[hidden]{display:none}
 #memory-remote-row[hidden],#memory-remote-fields[hidden]{display:none}
 #memory-remote-fields .row+.row{margin-top:5px}

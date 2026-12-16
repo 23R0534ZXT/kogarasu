@@ -1,0 +1,302 @@
+"""Memory run actions reuse the case timeline, grid, and download primitives."""
+
+import httpx
+from _browser import browser_page
+from conftest import make_case
+from playwright.sync_api import expect
+
+
+def memory_fixture(server, name, *, operation="plugins", results=(), run_status="complete"):
+    identifier = make_case(server, name, "Date,Name\n2026-11-02T08:00:00Z,other-source\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}"
+    run = {"id": "run", "source_id": "dump", "status": run_status, "operation": operation,
+           "attempt": 2, "results": list(results), "files": [], "error": "", "progress": {}}
+    memory = {"available": True, "sources": [{"id": "dump", "name": "WK-03.raw", "os": "windows",
+                                             "size": 8, "sha256": "a" * 64}], "runs": [run], "symbols": []}
+    return endpoint, memory, run
+
+
+def test_memory_timeline_opens_only_its_native_lanes_and_pivots_back(server):
+    name = "Memory native timeline"
+    case, memory, run = memory_fixture(server, name, operation="timeline")
+    httpx.post(f"{case}/upload", files={"file": (
+        "memory-timeline.csv",
+        "Created Date,Description\n2026-11-03T08:00:00Z,memory-start\n2026-11-04T08:00:00Z,memory-end\n",
+        "text/csv",
+    )}).raise_for_status()
+    analysis = next(item for item in httpx.get(case).raise_for_status().json()["analyses"]
+                    if item["label"] == "memory-timeline.csv")
+    run["results"].append({"plugin_id": "volatility3.plugins.timeliner.Timeliner", "title": "Memory timeline",
+                           "status": "complete", "analysis_index": analysis["index"], "row_count": 2,
+                           "recorded_path": analysis["recorded_path"]})
+
+    with browser_page(server[0], name) as page:
+        page.route(f"{case}/memory", lambda route: route.fulfill(json=memory))
+        page.evaluate("window.nativeTimelineUnderTest = document.querySelector('#timeline-view')")
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Open in Timeline", exact=True).click(timeout=1500)
+        expect(page.get_by_role("tab", name="Timeline & correlations")).to_have_attribute("aria-selected", "true")
+        assert page.evaluate("document.querySelector('#timeline-view') === window.nativeTimelineUnderTest")
+        expect(page.locator("#timeline-rows tr[data-tl-row]")).to_have_count(2)
+        expect(page.locator("#timeline-rows")).to_contain_text("memory-end")
+        expect(page.locator("#timeline-rows")).not_to_contain_text("other-source")
+        page.locator("#timeline-rows tr", has_text="memory-end").dblclick()
+        source = page.locator("#source-row-modal")
+        expect(source).to_contain_text("row 2")
+        source.get_by_role("button", name="Show in Analyses", exact=True).click()
+        expect(page.locator('#body tr[data-row="2"]')).to_be_focused()
+        expect(page.locator('#body tr[data-row="2"]')).to_contain_text("memory-end")
+
+
+def test_memory_run_journal_pages_durable_events_and_downloads_a_verified_result(server):
+    name = "Memory run journal and CSV"
+    case, memory, _ = memory_fixture(server, name, results=[{
+        "plugin_id": "windows.pslist", "title": "Process list", "status": "empty", "row_count": 0,
+        "file": "pslist.csv", "sha256": "b" * 64, "attempt": 2,
+    }])
+    endpoint = f"{case}/memory"
+    journal = [{"sequence": index, "plugin_id": "windows.modules", "status": "timeout",
+                "time": "2026-11-02T08:00:00Z"} for index in range(1, 51)]
+    journal.append({"sequence": 51, "plugin_id": "windows.pslist", "status": "empty", "time": "2026-11-02T09:00:00Z"})
+
+    def events(route):
+        params = httpx.URL(route.request.url).params
+        after, limit = int(params["after"]), int(params["limit"])
+        route.fulfill(json={"events": journal[after:after + limit]})
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/events?**", events)
+        page.route(f"{endpoint}/runs/run/results/windows.pslist/download?attempt=2", lambda route: route.fulfill(
+            body="PID,Image\n", headers={"Content-Type": "text/csv", "Content-Disposition": 'attachment; filename="pslist.csv"'},
+        ))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Run journal…", exact=True).click(timeout=1500)
+        dialog = page.get_by_role("dialog", name="Memory run journal")
+        expect(dialog.get_by_role("row").filter(has_text="Timed out")).to_have_count(50)
+        assert dialog.bounding_box()["width"] <= 810
+        dialog.get_by_role("button", name="Next page", exact=True).click()
+        expect(dialog.get_by_role("row").filter(has_text="windows.pslist")).to_contain_text("No rows")
+        dialog.get_by_role("button", name="Previous page", exact=True).click()
+        expect(dialog.get_by_role("row").filter(has_text="Timed out")).to_have_count(50)
+        dialog.get_by_role("button", name="Close", exact=True).click()
+        with page.expect_download() as downloaded:
+            page.get_by_role("link", name="Download CSV for Process list", exact=True).click()
+        assert downloaded.value.suggested_filename == "pslist.csv"
+        assert downloaded.value.path().read_bytes() == b"PID,Image\n"
+
+
+def test_memory_extraction_sends_full_width_addresses_as_strings(server):
+    name = "Memory extraction addressed artifact"
+    case, memory, run = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+
+    def submit(route):
+        payload = route.request.post_data_json
+        assert payload["operation"] == "extract"
+        assert payload["plugins"] == [{"id": "windows.dumpfiles", "parameters": {
+            "virtaddr": ["0xffffffffffffffff", "0x20000000000001"], "offset": "0xff1234567890abcf",
+        }}]
+        route.fulfill(json=run)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/catalog?os=windows", lambda route: route.fulfill(json={"plugins": [{
+            "id": "windows.dumpfiles", "title": "Recorded file object", "available": True, "analysis_available": False,
+            "extraction": {"required_parameter": "virtaddr", "parameters": {
+                "virtaddr": {"title": "Virtual addresses", "type": "array", "format": "address", "items": {"type": "integer"}},
+                "offset": {"title": "Offset", "type": "integer", "format": "address"},
+            }},
+        }]}))
+        page.route(f"{endpoint}/runs", submit)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Run analysis…", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Run memory analysis")
+        dialog.get_by_label("Operation", exact=True).select_option("extract")
+        dialog.get_by_role("checkbox", name="Recorded file object", exact=True).check()
+        dialog.get_by_role("textbox", name="Virtual addresses", exact=True).fill("0xffffffffffffffff, 9007199254740993")
+        dialog.get_by_role("textbox", name="Offset", exact=True).fill("0xff1234567890abcf", timeout=1500)
+        with page.expect_response(f"{endpoint}/runs"):
+            dialog.get_by_role("button", name="Start analysis", exact=True).click()
+        expect(dialog).to_be_hidden()
+
+
+def test_memory_retires_extractions_and_yara_outputs_without_erasing_the_receipts(server):
+    name = "Memory removal controls"
+    case, memory, extraction = memory_fixture(server, name, operation="extract")
+    endpoint = f"{case}/memory"
+    file = {"id": "artifact-1", "name": "triage.txt", "size": 8, "sha256": "a" * 64}
+    extraction["files"].append(file)
+    result = {"plugin_id": "windows.vadyarascan", "title": "YARA matches", "status": "complete",
+              "file": "matches.csv", "row_count": 1, "sha256": "b" * 64}
+    scan = {**extraction, "id": "scan", "operation": "yara", "files": [], "results": [result]}
+    memory["runs"].append(scan)
+
+    def remove_file(route):
+        assert route.request.method == "DELETE"
+        file["removed_at"] = "2026-11-02T08:00:00Z"
+        route.fulfill(status=204)
+
+    def remove_scan(route):
+        assert route.request.method == "DELETE"
+        scan["removed_at"] = result["removed_at"] = "2026-11-02T09:00:00Z"
+        route.fulfill(status=204)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/run/files/artifact-1", remove_file)
+        page.route(f"{endpoint}/runs/scan", remove_scan)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_text("Extracted files", exact=True).click()
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Remove extracted file triage.txt", exact=True).click(timeout=1500)
+        extraction_row = page.get_by_role("row").filter(has_text="triage.txt")
+        expect(extraction_row).to_contain_text("Removed")
+        expect(extraction_row.get_by_role("link")).to_have_count(0)
+        page.get_by_role("combobox", name="Run", exact=True).select_option("scan")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_role("button", name="Clear YARA results…", exact=True).click()
+        scan_row = page.get_by_role("row").filter(has_text="YARA matches")
+        expect(scan_row).to_contain_text("Removed")
+        expect(scan_row.get_by_role("link")).to_have_count(0)
+        expect(page.get_by_role("button", name="Run journal…", exact=True)).to_be_enabled()
+
+
+def test_memory_library_copies_and_exports_a_saved_yara_set(server):
+    name = "Memory YARA set copy"
+    case, memory, _ = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+    rule = {"id": "one", "name": "Training marker", "enabled": True}
+    sets = [{"id": "original", "name": "Training set", "enabled": True, "rules": [rule]}]
+
+    def copy(route):
+        assert route.request.post_data_json == {"name": "Copy of training set"}
+        saved = {**sets[0], "id": "copy", "name": "Copy of training set"}
+        sets.append(saved)
+        route.fulfill(json=saved)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/yara-rules", lambda route: route.fulfill(json={"rules": [rule], "sets": sets}))
+        page.route(f"{endpoint}/yara-sets/original/copy", copy)
+        page.route(f"{endpoint}/yara-sets/copy/download", lambda route: route.fulfill(
+            body="rule Training { condition: true }\n",
+            headers={"Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="training-set.yar"'},
+        ))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="YARA library…", exact=True).click()
+        library = page.get_by_role("dialog", name="YARA library")
+        library.get_by_label("Library", exact=True).select_option("sets")
+        library.get_by_label("Saved item", exact=True).select_option("original")
+        library.get_by_role("button", name="Copy as…", exact=True).click(timeout=1500)
+        prompt = page.locator("#ask-modal")
+        prompt.get_by_label("New name", exact=True).fill("Copy of training set")
+        prompt.get_by_role("button", name="OK", exact=True).click()
+        expect(library.get_by_label("Saved item", exact=True)).to_have_value("copy")
+        with page.expect_download() as downloaded:
+            library.get_by_role("button", name="Download rule set", exact=True).click()
+        assert downloaded.value.suggested_filename == "training-set.yar"
+        assert b"rule Training" in downloaded.value.path().read_bytes()
+
+
+def test_memory_yara_library_imports_an_explicit_public_github_url(server):
+    name = "Memory YARA import from GitHub"
+    case, memory, _ = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+    library_data = {"rules": [], "sets": []}
+    github = "https://github.com/example/training-rules"
+
+    def imported(route):
+        assert route.request.post_data_json == {"url": github}
+        rule = {"id": "training", "name": "Training rule", "enabled": True}
+        group = {"id": "from-github", "name": "Training rules", "rules": [rule], "enabled": True}
+        library_data["rules"].append(rule)
+        library_data["sets"].append(group)
+        route.fulfill(json={"rules": [rule], "set": group, "skipped": []})
+
+    with browser_page(server[0], name) as page:
+        page.route("**/health", lambda route: route.fulfill(json={"version": "test", "offline": False}))
+        page.route("**/api/version", lambda route: route.fulfill(json={"available": False}))
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/yara-rules", lambda route: route.fulfill(json=library_data))
+        page.route(f"{endpoint}/yara-rules/import/github", imported)
+        page.reload()
+        page.get_by_role("tab", name="Cases", exact=True).click()
+        page.get_by_role("cell", name=name, exact=True).dblclick()
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="YARA library…", exact=True).click()
+        library = page.get_by_role("dialog", name="YARA library")
+        library.get_by_role("button", name="Import from GitHub…", exact=True).click(timeout=1500)
+        prompt = page.locator("#ask-modal")
+        prompt.get_by_label("Public GitHub URL", exact=True).fill(github)
+        prompt.get_by_role("button", name="OK", exact=True).click()
+        expect(library.get_by_label("Library", exact=True)).to_have_value("sets")
+        expect(library.get_by_label("Saved item", exact=True)).to_have_value("from-github")
+        expect(library.get_by_role("status")).to_contain_text("1 rule imported")
+
+
+def test_memory_yara_library_keeps_the_origin_of_a_local_rule_file(server):
+    name = "Memory local YARA evidence"
+    case, memory, _ = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+    content = b"rule Training { condition: true }\n"
+    rule = {"id": "training", "name": "training", "enabled": True,
+            "origin": {"type": "file", "name": "training.yara"}}
+    rules = []
+
+    def imported(route):
+        assert route.request.method == "POST"
+        assert httpx.URL(route.request.url).params["name"] == "training.yara"
+        assert route.request.post_data_buffer == content
+        rules.append(rule)
+        route.fulfill(json=rule)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/yara-rules", lambda route: route.fulfill(json={"rules": rules, "sets": []}))
+        page.route(f"{endpoint}/yara-rules/import?**", imported)
+        page.route(f"{endpoint}/yara-rules/training/download", lambda route: route.fulfill(body=content))
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="YARA library…", exact=True).click()
+        library = page.get_by_role("dialog", name="YARA library")
+        library.get_by_label("Load a rule file", exact=True).set_input_files({
+            "name": "training.yara", "mimeType": "application/octet-stream", "buffer": content,
+        })
+        expect(library.get_by_label("Rule source", exact=True)).to_have_value(content.decode())
+        library.get_by_role("button", name="Save", exact=True).click()
+        expect(library.get_by_label("Saved item", exact=True)).to_have_value("training", timeout=1500)
+        expect(library.get_by_role("status")).to_contain_text("Rule imported")
+
+
+def test_memory_symbol_dialog_reports_a_blocked_removal_then_refreshes(server):
+    name = "Memory symbol removal"
+    case, memory, _ = memory_fixture(server, name)
+    endpoint = f"{case}/memory"
+    metadata = {"id": "symbols", "name": "kernel.json", "os": "windows", "sha256": "a" * 64}
+    memory["symbols"].append(metadata)
+    ready = False
+
+    def remove(route):
+        nonlocal ready
+        assert route.request.method == "DELETE"
+        if not ready:
+            ready = True
+            route.fulfill(status=409, json={"detail": "A paused run still uses these symbols."})
+        else:
+            memory["symbols"].clear()
+            route.fulfill(status=204)
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/symbols/symbols", remove)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_role("button", name="Symbols…", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Memory symbols")
+        control = dialog.get_by_role("button", name="Remove symbols kernel.json", exact=True)
+        page.once("dialog", lambda dialog: dialog.accept())
+        control.click(timeout=1500)
+        expect(dialog.get_by_role("status")).to_contain_text("A paused run still uses these symbols.")
+        expect(control).to_be_enabled()
+        page.once("dialog", lambda dialog: dialog.accept())
+        control.click()
+        expect(dialog.get_by_text("kernel.json", exact=True)).to_have_count(0)

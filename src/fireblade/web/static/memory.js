@@ -3,11 +3,15 @@ const memoryWorkspace = (() => {
   let caseId, snapshot, sourceId, runId, openedResult, revision = 0;
   let poll, opening = 0, imageRequest, configuration, transition;
   let exploreRequest, symbolRequest, ruleLibrary;
+  let timelineOpening;
+  let sourceRemoval;
   const chunkSize = 16 * 1024 ** 2;
   const uploadReceipts = new WeakMap();
   const binaryHeaders = { "Content-Type": "application/octet-stream" };
   const pending = new Set(["queued", "running", "pausing", "publishing", "cancelling"]);
   const resumable = new Set(["paused", "interrupted", "needs_symbols"]);
+  const removable = new Set(["complete", "failed", "cancelled"]);
+  const removing = new Set();
   const active = () => $("tab-memory").getAttribute("aria-selected") === "true";
   const endpoint = (id = caseId) => `/api/cases/${encodeURIComponent(id)}/memory`;
   const currentSource = () => snapshot?.sources?.find(source => source.id === sourceId);
@@ -71,14 +75,16 @@ const memoryWorkspace = (() => {
     $("memory-source-meta").textContent = source && !gridVisible() ? [source.os, `${source.size.toLocaleString()} bytes`,
       source.sha256 && `SHA-256 ${source.sha256}`, source.archive && `Archive member ${source.archive.member}`,
       source.archive?.sha256 && `Archive SHA-256 ${source.archive.sha256}`].filter(Boolean).join(" · ") : "";
-    const results = currentRun()?.results || [];
+    const run = currentRun();
+    const results = run?.results || [];
     const rows = $("memory-result-rows");
     rows.replaceChildren();
     for (const result of results) {
       const { plugin_id: plugin, title, status, row_count: count, error } = result;
       const row = rows.insertRow();
       const output = row.insertCell();
-      if (hasAnalysis(result)) {
+      const removed = result.removed_at || run.removed_at;
+      if (hasAnalysis(result) && !removed) {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "btn";
@@ -87,9 +93,20 @@ const memoryWorkspace = (() => {
         button.addEventListener("click", () => openResult(result));
         output.append(button);
       } else output.textContent = title || plugin;
-      row.insertCell().textContent = status || "";
+      row.insertCell().textContent = removed ? "Removed" : memoryJournal.label(status);
       row.insertCell().textContent = count ?? "";
-      row.insertCell().textContent = error || "";
+      const details = row.insertCell();
+      details.textContent = [error, removed && `Removed ${removed}`].filter(Boolean).join(" · ");
+      details.title = details.textContent;
+      const download = row.insertCell();
+      if (result.file && plugin && !removed) {
+        const link = document.createElement("a");
+        const attempt = Number.isSafeInteger(result.attempt) ? `?attempt=${result.attempt}` : "";
+        link.href = url(`${endpoint()}/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(plugin)}/download${attempt}`);
+        link.textContent = "Download CSV";
+        link.setAttribute("aria-label", `Download CSV for ${title || plugin}`);
+        download.append(link);
+      }
     }
     syncGrid();
     $("memory-results").hidden = gridVisible() || !results.length || Boolean(exploreRequest);
@@ -98,8 +115,9 @@ const memoryWorkspace = (() => {
     $("memory-symbols-open").disabled = !caseId;
     $("memory-yara-library-open").disabled = !caseId;
     $("memory-archive-open").disabled = !source || Boolean(source.archive);
+    $("memory-remove-source").disabled = !source || Boolean(sourceRemoval?.busy);
+    $("memory-track-indicator").disabled = !source || isArchive(source);
     $("memory-run-open").disabled = !sourceId || isArchive(source) || snapshot?.available !== true;
-    const run = currentRun();
     const busy = pending.has(run?.status);
     const paused = resumable.has(run?.status);
     $("memory-run-tools").hidden = !run;
@@ -117,6 +135,10 @@ const memoryWorkspace = (() => {
       progress?.total && `${progress.completed}/${progress.total} plugins`, progress?.plugin,
       run?.symbol_resolution?.message].filter(Boolean).join(" · ");
     $("memory-rerun").disabled = !run || busy || snapshot?.available !== true;
+    $("memory-clear-yara").hidden = run?.operation !== "yara" || !removable.has(run.status) || Boolean(run.removed_at);
+    $("memory-clear-yara").disabled = Boolean(run && removing.has(`${caseId}:${run.id}`));
+    $("memory-open-timeline").hidden = run?.operation !== "timeline" || !results.some(result => result.recorded_path);
+    $("memory-open-timeline").disabled = Boolean(timelineOpening);
     $("memory-explore").disabled = !run;
     $("memory-explore").setAttribute("aria-expanded", String(Boolean(exploreRequest)));
     $("memory-explore-view").hidden = !exploreRequest || gridVisible();
@@ -143,6 +165,10 @@ const memoryWorkspace = (() => {
     $("memory-image-modal").classList.remove("show");
     $("memory-run-modal").classList.remove("show");
     $("memory-symbol-modal").classList.remove("show");
+    memoryJournal.close();
+    $("memory-remove-source-modal").classList.remove("show");
+    sourceRemoval = undefined;
+    memoryIndicators.reset();
     $("memory-yara-library-modal").classList.remove("show");
     configuration = exploreRequest = symbolRequest = ruleLibrary = undefined;
     render();
@@ -196,6 +222,42 @@ const memoryWorkspace = (() => {
     }
   }
 
+  async function openRunTimeline() {
+    const run = currentRun();
+    const paths = new Set((run?.results || []).map(result => result.recorded_path).filter(Boolean));
+    if (run?.operation !== "timeline" || !paths.size || timelineOpening) return;
+    const scope = timelineOpening = { caseId, runId };
+    const current = () => scope === timelineOpening && active() && state.openCase?.id === scope.caseId && runId === scope.runId;
+    const scopedIndices = () => new Set(state.openCase.analyses.filter(item => paths.has(item.recorded_path)
+      && !item.unavailable_destination).map(item => item.index));
+    $("memory-open-timeline").disabled = true;
+    try {
+      if (scopedIndices().size < paths.size) await openCase(scope.caseId, null, false, undefined, true);
+      if (!current()) return;
+      const indices = scopedIndices();
+      if (indices.size !== paths.size) throw new Error("Some Timeline results are unavailable in the case.");
+      const dates = timelineState.dates;
+      resetTimeline();
+      timelineState.dates = dates;
+      if (!await loadTimeline(true) || !current()) return;
+      const sources = timelineState.payload.sources;
+      const lanes = sources.filter(item => indices.has(item.analysis_index));
+      if (!lanes.length) throw new Error("The run's published results are absent from this Timeline.");
+      timelineState.hidden = new Set(sources.filter(item => !indices.has(item.analysis_index)).map(item => item.id));
+      if (!await loadTimeline(true) || !current()) return;
+      $("timeline-lane").value = lanes.length === 1 ? String(lanes[0].id) : "";
+      showTab("timeline");
+      say(`${lanes.length} ${lanes.length === 1 ? "lane" : "lanes"} from this memory run`);
+    } catch (error) {
+      if (current()) say(error.message, true);
+    } finally {
+      if (timelineOpening === scope) {
+        timelineOpening = undefined;
+        $("memory-open-timeline").disabled = false;
+      }
+    }
+  }
+
   function renderFiles(run) {
     const files = run?.files || [];
     $("memory-files").hidden = !files.length || gridVisible();
@@ -204,13 +266,110 @@ const memoryWorkspace = (() => {
     for (const file of files) {
       const row = rows.insertRow();
       const name = file.name || String(file.file || "").split("/").at(-1);
-      const link = document.createElement("a");
-      link.textContent = name;
-      link.href = url(`${endpoint()}/runs/${encodeURIComponent(run.id)}/files/${encodeURIComponent(file.id)}`);
-      row.insertCell().append(link);
+      const filename = row.insertCell();
+      if (file.removed_at) filename.textContent = name;
+      else {
+        const link = document.createElement("a");
+        link.textContent = name;
+        link.href = url(`${endpoint()}/runs/${encodeURIComponent(run.id)}/files/${encodeURIComponent(file.id)}`);
+        filename.append(link);
+      }
       row.insertCell().textContent = file.size ?? "";
-      row.insertCell().textContent = file.sha256 || "";
+      const digest = row.insertCell();
+      digest.textContent = digest.title = file.sha256 || "";
+      const actions = row.insertCell();
+      if (file.removed_at) {
+        actions.textContent = "Removed";
+        actions.title = file.removed_at;
+      } else if (file.id && removable.has(run.status)) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "btn";
+        remove.textContent = "Remove…";
+        remove.setAttribute("aria-label", `Remove extracted file ${name}`);
+        remove.disabled = removing.has(`${caseId}:${run.id}/${file.id}`);
+        remove.onclick = () => removeRunOutput(run, file, name);
+        actions.append(remove);
+      }
     }
+  }
+
+  async function removeRunOutput(run, file, name) {
+    const owner = caseId;
+    const key = `${owner}:${run.id}${file ? `/${file.id}` : ""}`;
+    if (removing.has(key)) return;
+    const question = file ? `Remove the extracted copy ${name} from this case?` : "Clear the published results from this YARA scan?";
+    if (!window.confirm(question)) return;
+    removing.add(key);
+    render();
+    const target = `${endpoint(owner)}/runs/${encodeURIComponent(run.id)}`;
+    try {
+      await apiDelete(file ? `${target}/files/${encodeURIComponent(file.id)}` : target);
+      if (caseId !== owner) return;
+      if (!file) {
+        if (runId === run.id) openedResult = exploreRequest = undefined;
+        await openCase(owner, null, false, undefined, true);
+      }
+      await refresh();
+      if (caseId === owner) say(file ? "Extracted file removed. The run receipt was kept." : "YARA results cleared. The run receipt was kept.");
+    } catch (error) {
+      if (caseId === owner) say(error.message, true);
+    } finally {
+      removing.delete(key);
+      if (caseId === owner) render();
+    }
+  }
+
+  function confirmSourceRemoval() {
+    const source = currentSource();
+    if (!source || sourceRemoval?.busy) return;
+    sourceRemoval = { owner: caseId, source };
+    $("memory-remove-source-question").textContent = `Remove the case copy of ${source.name}?`;
+    $("memory-remove-source-status").textContent = "";
+    $("memory-remove-source-confirm").disabled = false;
+    $("memory-remove-source-modal").classList.add("show");
+  }
+
+  async function removeSource() {
+    const request = sourceRemoval;
+    if (!request || request.busy || caseId !== request.owner || currentSource()?.id !== request.source.id) return;
+    const confirm = $("memory-remove-source-confirm");
+    const dialog = $("memory-remove-source-modal");
+    const status = $("memory-remove-source-status");
+    request.busy = true;
+    confirm.disabled = true;
+    status.textContent = "Removing the case copy…";
+    try {
+      await apiDelete(`${endpoint(request.owner)}/sources/${encodeURIComponent(request.source.id)}`);
+      if (caseId !== request.owner) return;
+      if (sourceId === request.source.id) {
+        sourceId = runId = openedResult = exploreRequest = undefined;
+      }
+      archiveIds.delete(request.source.id);
+      if (sourceRemoval === request) dialog.classList.remove("show");
+      await refresh();
+      if (caseId === request.owner) say(`${request.source.name} removed from the case.`);
+    } catch (error) {
+      if (sourceRemoval === request) status.textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (sourceRemoval === request) {
+        confirm.disabled = false;
+        $("memory-remove-source").disabled = !currentSource();
+      }
+    }
+  }
+
+  function resultReference() {
+    const evidence = currentAnalysis()?.source_info?.memory;
+    if (evidence?.source?.id && evidence.run_id && evidence.plugin_id) {
+      return { sourceId: evidence.source.id, sourceName: evidence.source.name,
+        runId: evidence.run_id, pluginId: evidence.plugin_id, attempt: evidence.attempt };
+    }
+    if (gridVisible() && openedResult?.plugin_id) {
+      return { sourceId, sourceName: currentSource()?.name, runId, pluginId: openedResult.plugin_id, attempt: openedResult.attempt };
+    }
+    return null;
   }
 
   async function explore() {
@@ -444,7 +603,43 @@ const memoryWorkspace = (() => {
     rows.replaceChildren();
     for (const symbol of snapshot?.symbols || []) {
       const row = rows.insertRow();
-      for (const value of [symbol.name, symbol.os, symbol.sha256]) row.insertCell().textContent = value || "";
+      for (const value of [symbol.name, symbol.os, symbol.sha256]) {
+        const cell = row.insertCell();
+        cell.textContent = cell.title = value || "";
+      }
+      const actions = row.insertCell();
+      if (!symbol.id) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn";
+      button.textContent = "Remove…";
+      button.setAttribute("aria-label", `Remove symbols ${symbol.name}`);
+      button.disabled = Boolean(symbolRequest?.busy);
+      button.onclick = () => removeSymbols(symbol);
+      actions.append(button);
+    }
+  }
+
+  async function removeSymbols(symbol) {
+    const request = symbolRequest;
+    if (!request || request.busy || !window.confirm(`Remove ${symbol.name} from this case's symbol files?`)) return;
+    request.busy = true;
+    const status = $("memory-symbol-status"), submit = $("memory-symbol-submit");
+    submit.disabled = true;
+    renderSymbols();
+    try {
+      await apiDelete(`${endpoint(request.caseId)}/symbols/${encodeURIComponent(symbol.id)}`);
+      if (symbolRequest !== request) return;
+      await refresh();
+      if (symbolRequest === request) status.textContent = "Symbols removed.";
+    } catch (error) {
+      if (symbolRequest === request) status.textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (symbolRequest === request) {
+        submit.disabled = false;
+        renderSymbols();
+      }
     }
   }
 
@@ -494,8 +689,9 @@ const memoryWorkspace = (() => {
     const choices = Array.isArray(schema.enum) ? schema.enum : null;
     const input = document.createElement(choices ? "select" : "input");
     if (choices) input.append(new Option("Default", ""), ...choices.map(choice => new Option(choice, choice)));
-    else input.type = { boolean: "checkbox", integer: "number", number: "number" }[schema.type] || "text";
-    if (schema.type === "array") input.placeholder = "Separate values with commas";
+    else input.type = schema.format === "address" ? "text" : { boolean: "checkbox", integer: "number", number: "number" }[schema.type] || "text";
+    if (schema.format === "address") input.placeholder = schema.type === "array" ? "Comma-separated decimal or hex addresses" : "Decimal or 0x…";
+    else if (schema.type === "array") input.placeholder = "Separate values with commas";
     if (schema.type === "number") input.step = "any";
     if (schema.description) input.title = schema.description;
     if (input.type === "checkbox") input.checked = value ?? schema.default ?? false;
@@ -623,6 +819,7 @@ const memoryWorkspace = (() => {
 
   async function loadLibrary(id = "", message = "") {
     const request = ruleLibrary;
+    $("memory-yara-import").disabled = true;
     try {
       request.data = await api(`${endpoint(request.caseId)}/yara-rules`);
       if (ruleLibrary !== request) return;
@@ -631,12 +828,15 @@ const memoryWorkspace = (() => {
       if (ruleLibrary === request) libraryStatus().textContent = message;
     } catch (error) {
       if (ruleLibrary === request) libraryStatus().textContent = error.message;
+    } finally {
+      if (ruleLibrary === request) $("memory-yara-import").disabled = false;
     }
   }
 
   async function selectLibraryItem(id = "") {
     const request = ruleLibrary;
     if (!request) return;
+    request.localRule = undefined;
     const kind = libraryKind(), rules = kind === "rules";
     const items = request.data[kind] || [];
     const select = $("memory-yara-item");
@@ -650,7 +850,9 @@ const memoryWorkspace = (() => {
     textarea.required = rules;
     $("memory-yara-name").value = item?.name || "";
     $("memory-yara-enabled").checked = item?.enabled !== false;
-    $("memory-yara-download").disabled = !(rules && item);
+    $("memory-yara-download").disabled = !item;
+    $("memory-yara-download").textContent = rules ? "Download rule" : "Download rule set";
+    $("memory-yara-copy").disabled = !item;
     $("memory-yara-delete").disabled = !item;
     $("memory-yara-members").replaceChildren(...(request.data.rules || []).filter(entry => entry.enabled !== false)
       .map(entry => new Option(entry.name, entry.id, false, item?.rules?.some(member => member.id === entry.id))));
@@ -671,6 +873,8 @@ const memoryWorkspace = (() => {
     $("memory-yara-kind").value = "rules";
     $("memory-yara-import").value = "";
     $("memory-yara-save").disabled = false;
+    $("memory-yara-github").disabled = state.offline !== false;
+    $("memory-yara-github").title = state.offline === true ? "Available in online Host sessions" : "";
     libraryStatus().textContent = "Loading rules…";
     selectLibraryItem();
     $("memory-yara-library-modal").classList.add("show");
@@ -687,11 +891,17 @@ const memoryWorkspace = (() => {
     const rules = libraryKind() === "rules";
     const fields = rules ? { text: $("memory-yara-source").value }
       : { rule_ids: [...$("memory-yara-members").selectedOptions].map(option => option.value) };
+    const local = request.localRule;
+    const preserveOrigin = rules && !id && enabled && local && name === local.name && fields.text === local.text;
     request.busy = true;
     $("memory-yara-save").disabled = true;
     try {
-      const saved = await apiPost(libraryPath(request.caseId), { ...fields, name, enabled, ...(id ? { id } : {}) });
-      if (ruleLibrary === request) await loadLibrary(saved.id, rules ? "Rule saved." : "Rule set saved.");
+      const saved = preserveOrigin
+        ? await api(`${libraryPath(request.caseId)}/import?${new URLSearchParams({ name: local.file.name })}`, {
+          method: "POST", headers: binaryHeaders, body: local.file,
+        })
+        : await apiPost(libraryPath(request.caseId), { ...fields, name, enabled, ...(id ? { id } : {}) });
+      if (ruleLibrary === request) await loadLibrary(saved.id, preserveOrigin ? "Rule imported." : rules ? "Rule saved." : "Rule set saved.");
     } catch (error) {
       if (ruleLibrary === request) libraryStatus().textContent = error.message;
     } finally {
@@ -713,6 +923,54 @@ const memoryWorkspace = (() => {
     }
   }
 
+  async function copyLibraryItem() {
+    const request = ruleLibrary;
+    const id = $("memory-yara-item").value;
+    if (!request || !id || request.busy) return;
+    const path = libraryPath(request.caseId);
+    const title = libraryKind() === "rules" ? "Copy YARA rule" : "Copy YARA rule set";
+    const name = (await ask({ title, label: "New name", value: `${$("memory-yara-name").value} copy` }))?.trim();
+    if (!name || ruleLibrary !== request || $("memory-yara-item").value !== id) return;
+    request.busy = true;
+    $("memory-yara-copy").disabled = true;
+    try {
+      const saved = await apiPost(`${path}/${encodeURIComponent(id)}/copy`, { name });
+      if (ruleLibrary === request) await loadLibrary(saved.id, "Copy saved.");
+    } catch (error) {
+      if (ruleLibrary === request) libraryStatus().textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (ruleLibrary === request) $("memory-yara-copy").disabled = !$("memory-yara-item").value;
+    }
+  }
+
+  async function importLibraryFromGitHub() {
+    const request = ruleLibrary;
+    const control = $("memory-yara-github");
+    if (!request || request.busy || state.offline !== false) return;
+    const address = (await ask({ title: "Import YARA rules from GitHub", label: "Public GitHub URL",
+      note: "Enter a public repository or a direct link to a .yar or .yara file." }))?.trim();
+    if (!address || ruleLibrary !== request) return;
+    request.busy = true;
+    control.disabled = true;
+    libraryStatus().textContent = "Importing rules…";
+    try {
+      const { rules, set, skipped } = await apiPost(`${endpoint(request.caseId)}/yara-rules/import/github`, { url: address });
+      if (ruleLibrary !== request) return;
+      $("memory-yara-kind").value = set ? "sets" : "rules";
+      const count = rules?.length || 0;
+      const details = skipped?.slice(0, 3).map(item => `${item.member}: ${item.reason}`).join(" · ");
+      const message = [`${count} ${count === 1 ? "rule" : "rules"} imported`, skipped?.length && `${skipped.length} skipped`, details]
+        .filter(Boolean).join(" · ");
+      await loadLibrary(set?.id || rules?.[0]?.id || "", message);
+    } catch (error) {
+      if (ruleLibrary === request) libraryStatus().textContent = error.message;
+    } finally {
+      request.busy = false;
+      if (ruleLibrary === request) control.disabled = state.offline !== false;
+    }
+  }
+
   async function importRuleText(event) {
     const request = ruleLibrary;
     const file = event.target.files[0];
@@ -722,8 +980,10 @@ const memoryWorkspace = (() => {
       const source = await file.text();
       if (ruleLibrary !== request || libraryKind() !== "rules") return;
       await selectLibraryItem();
-      $("memory-yara-name").value = file.name.replace(/\.yara?$/i, "");
+      const name = file.name.replace(/\.yara?$/i, "");
+      $("memory-yara-name").value = name;
       $("memory-yara-source").value = source;
+      request.localRule = { file, name, text: $("memory-yara-source").value };
     } catch (error) {
       if (ruleLibrary === request) libraryStatus().textContent = error.message;
     }
@@ -733,6 +993,14 @@ const memoryWorkspace = (() => {
     if (input.type === "checkbox") return input.checked || schema.default === true ? input.checked : undefined;
     const raw = input.value.trim();
     if (!raw) return undefined;
+    if (schema.format === "address") {
+      const address = value => {
+        if (!/^(?:0x[0-9a-f]{1,16}|\d{1,20})$/i.test(value) || BigInt(value) >= 2n ** 64n)
+          throw new Error("Enter a 64-bit address in decimal or hexadecimal.");
+        return `0x${BigInt(value).toString(16)}`;
+      };
+      return schema.type === "array" ? raw.split(",").map(item => address(item.trim())) : address(raw);
+    }
     if (schema.type === "array") {
       return raw.split(",").map(item => item.trim()).filter(Boolean).map(item => {
         if (schema.items?.type === "integer") {
@@ -822,6 +1090,12 @@ const memoryWorkspace = (() => {
   });
   $("memory-refresh").addEventListener("click", refresh);
   $("memory-add").addEventListener("click", () => openAdd());
+  $("memory-remove-source").addEventListener("click", confirmSourceRemoval);
+  $("memory-remove-source-confirm").addEventListener("click", removeSource);
+  $("memory-track-indicator").addEventListener("click", () => {
+    const source = currentSource();
+    if (source && !isArchive(source)) memoryIndicators.open({ caseId, sourceId: source.id, sourceName: source.name });
+  });
   $("memory-archive-open").addEventListener("click", () => {
     const source = currentSource();
     if (source && !source.archive) archiveWorkflow.open(caseId, source);
@@ -852,6 +1126,15 @@ const memoryWorkspace = (() => {
   $("memory-run-form").addEventListener("submit", startRun);
   $("memory-run-operation").addEventListener("change", () => configureOperation());
   $("memory-explore").addEventListener("click", explore);
+  $("memory-open-timeline").addEventListener("click", openRunTimeline);
+  $("memory-open-journal").addEventListener("click", () => {
+    const run = currentRun();
+    if (run) memoryJournal.open(`${endpoint()}/runs/${encodeURIComponent(run.id)}`, currentSource(), run);
+  });
+  $("memory-clear-yara").addEventListener("click", () => {
+    const run = currentRun();
+    if (run?.operation === "yara" && removable.has(run.status) && !run.removed_at) removeRunOutput(run);
+  });
   $("memory-symbols-open").addEventListener("click", openSymbols);
   $("memory-add-matching-symbols").addEventListener("click", openSymbols);
   $("memory-symbol-form").addEventListener("submit", addSymbols);
@@ -861,6 +1144,8 @@ const memoryWorkspace = (() => {
   $("memory-yara-item").addEventListener("change", event => selectLibraryItem(event.target.value));
   $("memory-yara-import").addEventListener("change", importRuleText);
   $("memory-yara-delete").addEventListener("click", deleteLibraryItem);
+  $("memory-yara-copy").addEventListener("click", copyLibraryItem);
+  $("memory-yara-github").addEventListener("click", importLibraryFromGitHub);
   $("memory-yara-download").addEventListener("click", () => {
     const id = $("memory-yara-item").value;
     if (ruleLibrary && id) window.location.href = url(`${libraryPath(ruleLibrary.caseId)}/${encodeURIComponent(id)}/download`);
@@ -870,5 +1155,5 @@ const memoryWorkspace = (() => {
     for (const item of $("memory-plugin-catalog").children) item.hidden = !item.dataset.search.includes(filter);
   });
   for (const action of ["pause", "resume", "cancel"]) $("memory-" + action).addEventListener("click", () => transitionRun(action));
-  return { setCase, enter, syncGrid, gridVisible, renderJobs, openAdd };
+  return { setCase, enter, syncGrid, gridVisible, renderJobs, openAdd, resultReference };
 })();

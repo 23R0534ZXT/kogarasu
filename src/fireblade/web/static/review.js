@@ -1139,7 +1139,7 @@ function openCurrentGrouping() {
     actions: "action-rows", indicators: "indicator-rows", entities: "entity-rows", tracking: "tracking-rows",
   }[sub] : { imports: "imports-rows", cases: "cases-body" }[tab];
   if (body) { tableGroups.get($(body))?.button.click(); return; }
-  if (tab === "analyses") openGroupPicker();
+  if (tab === "analyses" || memoryWorkspace.gridVisible()) openGroupPicker();
 }
 
 function installTableGrouping(id, button, options, render) {

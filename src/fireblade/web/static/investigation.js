@@ -308,8 +308,11 @@ function looksLikeIP(value) {
 
 async function useGridIndicator(declare) {
   try {
-    const { caseId, analysis, recordedPath, row, column, current } = gridContext();
+    const grid = gridContext();
+    const { caseId, analysis, recordedPath, row, column, current } = grid;
     if (column === null || column < 0) throw new Error("Choose an evidence cell.");
+    const memory = declare && memoryWorkspace.resultReference();
+    if (memory) return await memoryIndicators.fromGrid(grid, memory);
     const result = await apiPost(`/api/cases/${caseId}/tracking/indicator`, {
       analysis, row, column, recorded_path: recordedPath,
       declare, kind: declare ? undefined : "ip",
