@@ -32,6 +32,15 @@ Les deux exécutions du script en VM ont produit les mêmes octets CSV que l’o
 
 Une seconde analyse dans la même VM a retrouvé les 133 PID Linux et les 120 PID Windows avec `PsTree`. Les empreintes des CSV correspondaient aux manifestes de sortie, et les listes de PID correspondaient aux arborescences de référence Volatility après aplatissement.
 
+La [recette HTTP](../../scripts/recette/host_memory.py) vérifie les mêmes captures depuis un Host déjà démarré. Elle dépose le dump par blocs de 8 Mio, vérifie son reçu et celui de l’ISF exact, lance `PsList` et compare la grille, le CSV et le pivot Explore à la référence. Elle crée un dossier de recette visible dans Host et écrit le rapport JSON sur la sortie standard. Pour Windows, passer `--family windows`. Pour le Driver, utiliser l’URL `/case/ID/` du dossier de recette déjà créé. Les tests du script exercent les routes Host sur un worker simulé, dont la reprise d’un bloc confirmé après perte de réponse. [Tests du script](../../tests/recette/test_host_memory.py)
+
+```sh
+python -m scripts.recette.host_memory --url http://127.0.0.1:8080 \
+  --fixtures /chemin/fixtures --family linux > recette-linux.json
+```
+
+Le CLI `f176624` a passé ce parcours sur la capture publique Wheezy via Uvicorn dans un espace réseau privé. Il a déposé 64 blocs, vérifié une seule copie de 512 Mio, puis retrouvé 133 lignes et le pivot exact du PID 1 en 18,037 s au total. Le plus grand corps de réponse a mesuré 139 446 octets. Le calcul utilise le worker `f57beb2` dans l’adaptateur isolé de recette. Les preuves sous seccomp Docker et Landlock font l’objet des essais de l’image Host. Le SHA-256 du rapport HTTP est `61c7c57d24d44b6fbb2ca915a0d6aca28275b46b8700983b6063b0262a684b09`. [Protocole](/workspace/scratch/wheezy-host-memory-cli.G2Hxov/README.md) · [Rapport](/workspace/scratch/wheezy-host-memory-cli.G2Hxov/runs/attempt.bbD1u0/results.jsonl)
+
 Pour tester les routes d’acquisition ZIP, TAR et TAR.GZ, le script ci-dessous encapsule la capture Linux vérifiée avec un second membre témoin. Il ouvre un dossier temporaire, sélectionne le membre de capture via l’API Host, compare son SHA-256 à la référence et vérifie la provenance du conteneur. Le dossier temporaire est supprimé à la fin. La recette utilise l’environnement Python du Host avec `httpx` et expose les reçus en JSON sur la sortie standard. Pour le TAR brut, prévoir un peu plus de 1 Gio dans le répertoire de travail. [Script de recette des archives](../../scripts/recette/qualify_memory_archives.py)
 
 ```sh
