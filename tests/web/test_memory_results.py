@@ -208,7 +208,10 @@ def test_invalid_manifest_is_rejected_before_any_result_is_published(memory_case
         second.unlink()
         outside = stage.parent / "outside.csv"
         outside.write_bytes(content)
-        second.symlink_to(outside)
+        try:
+            second.symlink_to(outside)
+        except OSError:
+            pytest.skip("Symlinks unavailable")
     elif corruption == "digest":
         entry["sha256"] = "0" * 64
     elif corruption == "row_count":

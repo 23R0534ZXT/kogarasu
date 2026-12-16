@@ -157,6 +157,7 @@ const memoryWorkspace = (() => {
     caseId = id;
     snapshot = undefined;
     sourceId = runId = openedResult = undefined;
+    $("memory-files-all").checked = false;
     archiveIds.clear();
     archiveWorkflow.reset();
     revision++;
@@ -259,36 +260,53 @@ const memoryWorkspace = (() => {
   }
 
   function renderFiles(run) {
-    const files = run?.files || [];
-    $("memory-files").hidden = !files.length || gridVisible();
+    const inventory = runs().filter(item => !item.removed_at).flatMap(item =>
+      (item.files || []).filter(file => !file.removed_at).map(file => ({ run: item, file })),
+    );
+    const section = $("memory-files");
+    section.hidden = !inventory.length || gridVisible();
+    const files = $("memory-files-all").checked ? inventory : inventory.filter(entry => entry.run.id === run?.id);
     const rows = $("memory-file-rows");
     rows.replaceChildren();
-    for (const file of files) {
+    if (!files.length && !section.hidden) {
+      const empty = rows.insertRow().insertCell();
+      empty.colSpan = 6;
+      empty.className = "cellnull";
+      empty.textContent = "No extracted files in this run.";
+    }
+    for (const { run: producer, file } of files) {
       const row = rows.insertRow();
       const name = file.name || String(file.file || "").split("/").at(-1);
-      const filename = row.insertCell();
-      if (file.removed_at) filename.textContent = name;
-      else {
-        const link = document.createElement("a");
-        link.textContent = name;
-        link.href = url(`${endpoint()}/runs/${encodeURIComponent(run.id)}/files/${encodeURIComponent(file.id)}`);
-        filename.append(link);
-      }
+      const link = document.createElement("a");
+      link.textContent = name;
+      link.href = url(`${endpoint()}/runs/${encodeURIComponent(producer.id)}/files/${encodeURIComponent(file.id)}`);
+      row.insertCell().append(link);
       row.insertCell().textContent = file.size ?? "";
       const digest = row.insertCell();
       digest.textContent = digest.title = file.sha256 || "";
+      const analysis = row.insertCell();
+      const result = producer.results?.find(item => item.plugin_id === file.plugin_id && item.attempt === file.attempt);
+      analysis.textContent = result?.title || file.plugin_id || "";
+      analysis.title = [analysis.textContent, `Run ${producer.id}`].filter(Boolean).join(" · ");
+      const generated = row.insertCell();
+      const published = producer.events?.find(event => event.plugin_id === file.plugin_id)?.time;
+      const date = published || producer.created;
+      if (date) {
+        const time = document.createElement("time");
+        time.dateTime = date;
+        time.textContent = date.slice(0, 19).replace("T", " ");
+        time.title = published ? "Publication time (UTC)" : "Run creation time (UTC)";
+        generated.append(time);
+      }
       const actions = row.insertCell();
-      if (file.removed_at) {
-        actions.textContent = "Removed";
-        actions.title = file.removed_at;
-      } else if (file.id && removable.has(run.status)) {
+      if (file.id && removable.has(producer.status)) {
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "btn";
         remove.textContent = "Remove…";
         remove.setAttribute("aria-label", `Remove extracted file ${name}`);
-        remove.disabled = removing.has(`${caseId}:${run.id}/${file.id}`);
-        remove.onclick = () => removeRunOutput(run, file, name);
+        remove.disabled = removing.has(`${caseId}:${producer.id}/${file.id}`);
+        remove.onclick = () => removeRunOutput(producer, file, name);
         actions.append(remove);
       }
     }
@@ -1083,6 +1101,7 @@ const memoryWorkspace = (() => {
     openedResult = exploreRequest = undefined;
     render();
   });
+  $("memory-files-all").addEventListener("change", () => renderFiles(currentRun()));
   $("memory-back-results").addEventListener("click", () => {
     openedResult = undefined;
     render();

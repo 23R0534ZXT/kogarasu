@@ -1,8 +1,10 @@
 """Memory outputs use the case's existing investigation grid."""
 
+import os
 from hashlib import sha256
 
 import httpx
+import pytest
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
@@ -73,6 +75,7 @@ def test_memory_result_uses_the_native_analysis_grid(server):
         expect(page.locator("#body")).not_to_contain_text("analyst")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 def test_import_evidence_registers_a_memory_image(server):
     name = "Memory image import"
     identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")

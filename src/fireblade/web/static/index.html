@@ -318,8 +318,10 @@
         </section>
         <details id="memory-files" hidden>
           <summary>Extracted files</summary>
+          <label class="memory-files-scope"><input type="checkbox" id="memory-files-all"> All runs for this image</label>
           <div class="gridwrap"><div class="gridbody"><table aria-label="Extracted files">
-            <thead><tr><th>File</th><th>Bytes</th><th>SHA-256</th><th>State</th></tr></thead><tbody id="memory-file-rows"></tbody>
+            <thead><tr><th>File</th><th>Bytes</th><th>SHA-256</th><th>Analysis</th><th>Generated (UTC)</th><th>Actions</th></tr></thead>
+            <tbody id="memory-file-rows"></tbody>
           </table></div></div>
         </details>
         <div class="gridwrap" id="memory-results" hidden>

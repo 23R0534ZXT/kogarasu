@@ -1,10 +1,15 @@
 import hashlib
+import os
 from importlib import import_module
 from io import BytesIO
 
 import pytest
 
 from fireblade.web.memory_sources import MemorySources
+
+requires_host_storage = pytest.mark.skipif(
+    os.name != "posix", reason="Memory acquisition uses POSIX storage"
+)
 
 
 @pytest.fixture
@@ -33,6 +38,7 @@ def test_offline_hides_remote_connectors_and_refuses_attachment(
         configured_remote.attach(MemorySources(tmp_path), "captures", "captures/mem.raw", "linux")
 
 
+@requires_host_storage
 def test_attachment_uses_opaque_etag_and_version_and_copies_to_the_case(
     configured_remote, remote_module, tmp_path, monkeypatch
 ):
@@ -63,6 +69,7 @@ def test_attachment_uses_opaque_etag_and_version_and_copies_to_the_case(
     assert configured_remote.list_connectors() == [{"id": "captures"}]
 
 
+@requires_host_storage
 def test_remote_provenance_preserves_distinct_objects_and_versions_in_portable_case(
     configured_remote, remote_module, tmp_path, monkeypatch
 ):
@@ -125,6 +132,7 @@ def test_remote_provenance_preserves_distinct_objects_and_versions_in_portable_c
         assert reopened.source_path(source["id"]).read_bytes() == body
 
 
+@requires_host_storage
 def test_attachment_rejects_replaced_object_and_hides_provider_error(
     configured_remote, remote_module, tmp_path, monkeypatch
 ):
@@ -148,6 +156,7 @@ def test_attachment_rejects_replaced_object_and_hides_provider_error(
     assert storage.list_sources() == []
 
 
+@requires_host_storage
 def test_attachment_discards_partial_streams(
     configured_remote, remote_module, tmp_path, monkeypatch
 ):

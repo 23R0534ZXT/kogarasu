@@ -6,10 +6,13 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from fireblade.web.memory_sources import MemorySources
 from fireblade.web.server import create_app
+
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="The Host worker targets Linux")
 
 WORKER = r"""
 import argparse

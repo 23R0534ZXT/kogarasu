@@ -1,12 +1,16 @@
 """Memory archive endpoints keep the original and selected member case-owned."""
 
+import os
 from io import BytesIO
 from sys import executable
 from zipfile import ZipFile
 
+import pytest
 from fastapi.testclient import TestClient
 
 from fireblade.web.server import create_app
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 
 
 def test_memory_archive_listing_and_extraction_are_case_scoped(tmp_path):

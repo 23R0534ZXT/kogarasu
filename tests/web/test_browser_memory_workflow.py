@@ -121,6 +121,66 @@ def test_memory_extraction_sends_full_width_addresses_as_strings(server):
         expect(dialog).to_be_hidden()
 
 
+def test_memory_extraction_inventory_spans_only_runs_of_the_selected_image(server):
+    name = "Memory extraction inventory"
+    case, memory, selected = memory_fixture(server, name, operation="extract")
+    endpoint = f"{case}/memory"
+    selected["created"] = "2026-11-04T08:00:00+00:00"
+    memory["sources"].append({**memory["sources"][0], "id": "other-dump", "name": "WK-04.raw"})
+    plugin = {"plugin_id": "windows.dumpfiles", "title": "Windows file objects", "attempt": 2}
+    output = {"id": "2-0-0", "plugin_id": plugin["plugin_id"], "attempt": 2,
+              "name": "network.log", "sha256": "b" * 64, "size": 8}
+    previous = {**selected, "id": "previous", "created": "2026-11-03T08:00:00+00:00",
+                "results": [plugin], "files": [output, {**output, "id": "2-0-1", "name": "removed.log",
+                                                        "removed_at": "2026-11-03T11:00:00+00:00"}],
+                "events": [{"sequence": 1, "plugin_id": plugin["plugin_id"], "status": "complete",
+                            "time": "2026-11-03T09:00:00+00:00"}]}
+    oldest = {**selected, "id": "oldest", "created": "2026-11-02T08:00:00+00:00",
+              "results": [plugin], "files": [{**output, "name": "audit.log"}]}
+    unrelated = {**oldest, "id": "unrelated", "source_id": "other-dump",
+                 "files": [{**output, "name": "unrelated.log"}]}
+    memory["runs"].extend([previous, oldest, unrelated])
+
+    def file_actions(route):
+        if route.request.method == "DELETE":
+            output["removed_at"] = "2026-11-04T10:00:00+00:00"
+            route.fulfill(status=204)
+        else:
+            route.fulfill(body="evidence", headers={"Content-Type": "application/octet-stream",
+                                                     "Content-Disposition": 'attachment; filename="network.log"'})
+
+    with browser_page(server[0], name) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/runs/previous/files/2-0-0", file_actions)
+        page.get_by_role("tab", name="Memory", exact=True).click()
+        page.get_by_text("Extracted files", exact=True).click(timeout=1500)
+        runs = page.get_by_role("combobox", name="Run", exact=True)
+        expect(runs).to_have_value("run")
+        all_runs = page.get_by_role("checkbox", name="All runs for this image", exact=True)
+        inventory = page.get_by_role("table", name="Extracted files", exact=True)
+        expect(all_runs).not_to_be_checked()
+        expect(inventory).to_contain_text("No extracted files in this run.")
+        all_runs.check()
+        network = inventory.get_by_role("row").filter(has_text="network.log")
+        audit = inventory.get_by_role("row").filter(has_text="audit.log")
+        expect(network).to_contain_text("Windows file objects")
+        expect(network.locator("time")).to_have_attribute("datetime", "2026-11-03T09:00:00+00:00")
+        expect(audit.locator("time")).to_have_attribute("datetime", "2026-11-02T08:00:00+00:00")
+        expect(inventory).not_to_contain_text("removed.log")
+        expect(inventory).not_to_contain_text("unrelated.log")
+        with page.expect_download() as downloaded:
+            network.get_by_role("link", name="network.log", exact=True).click()
+        assert downloaded.value.path().read_bytes() == b"evidence"
+        page.once("dialog", lambda dialog: dialog.accept())
+        network.get_by_role("button", name="Remove extracted file network.log", exact=True).click()
+        expect(network).to_have_count(0)
+        expect(audit).to_be_visible()
+        expect(runs).to_have_value("run")
+        page.get_by_role("combobox", name="Image", exact=True).select_option("other-dump")
+        expect(inventory).to_contain_text("unrelated.log")
+        expect(audit).to_have_count(0)
+
+
 def test_memory_retires_extractions_and_yara_outputs_without_erasing_the_receipts(server):
     name = "Memory removal controls"
     case, memory, extraction = memory_fixture(server, name, operation="extract")
@@ -150,9 +210,8 @@ def test_memory_retires_extractions_and_yara_outputs_without_erasing_the_receipt
         page.get_by_text("Extracted files", exact=True).click()
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="Remove extracted file triage.txt", exact=True).click(timeout=1500)
-        extraction_row = page.get_by_role("row").filter(has_text="triage.txt")
-        expect(extraction_row).to_contain_text("Removed")
-        expect(extraction_row.get_by_role("link")).to_have_count(0)
+        expect(page.get_by_role("row").filter(has_text="triage.txt")).to_have_count(0)
+        assert file["removed_at"] == "2026-11-02T08:00:00Z"
         page.get_by_role("combobox", name="Run", exact=True).select_option("scan")
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="Clear YARA results…", exact=True).click()

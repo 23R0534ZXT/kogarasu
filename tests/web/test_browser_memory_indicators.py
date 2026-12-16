@@ -1,6 +1,9 @@
 """Memory evidence removal and IOC tracking use the existing case workspace."""
 
+import os
+
 import httpx
+import pytest
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
@@ -52,6 +55,7 @@ def test_memory_source_removal_preserves_the_scope_on_refusal_and_removes_only_t
         expect(page.get_by_role("combobox", name="Run", exact=True)).to_have_value("recorded")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native_tracking(server):
     name = "Memory indicator from source"
     case = memory_case(server, name)

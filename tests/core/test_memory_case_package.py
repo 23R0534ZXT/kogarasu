@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,8 @@ import pytest
 from fireblade.core.case_package import export_package, import_package, verify_package
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.memory_sources import MemorySources
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 
 DUMP = b"known memory dump"
 RUN_ID = "a" * 32

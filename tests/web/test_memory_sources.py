@@ -1,4 +1,5 @@
 import hashlib
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 
@@ -7,6 +8,8 @@ import pytest
 from fireblade.core.case_package import export_package, import_package
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web import memory_sources
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 
 PAYLOAD = b"memory evidence"
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()

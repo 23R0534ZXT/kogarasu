@@ -1,13 +1,17 @@
 """The memory workspace attaches one explicitly chosen archive member."""
 
+import os
 from hashlib import sha256
 from io import BytesIO
 from zipfile import ZipFile
 
 import httpx
+import pytest
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 
 
 def archive_bytes():

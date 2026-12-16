@@ -4,12 +4,18 @@ import base64
 import hashlib
 import json
 import lzma
+import os
+import sys
 
 import httpx
 import pytest
 
 from fireblade.web import memory_symbols
 from fireblade.web.memory_sources import MemorySources
+
+requires_host_storage = pytest.mark.skipif(
+    os.name != "posix", reason="Persisted memory symbols use POSIX storage"
+)
 
 BANNER = b"Linux version 6.1.0-42-amd64 (debian-kernel@lists.debian.org) #1 SMP\n\x00"
 HINT_LINUX = {"kind": "linux-banner", "banner_b64": base64.b64encode(BANNER).decode()}
@@ -44,6 +50,7 @@ def workspace(tmp_path):
     return MemorySources(case), scratch
 
 
+@requires_host_storage
 def test_linux_fetch_validates_exact_banner_before_publishing(tmp_path, monkeypatch):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, scratch = workspace(tmp_path)
@@ -64,6 +71,7 @@ def test_linux_fetch_validates_exact_banner_before_publishing(tmp_path, monkeypa
     assert visited == [memory_symbols.LINUX_INDEX, ASSET]
 
 
+@requires_host_storage
 def test_similar_linux_release_never_publishes_a_different_banner(tmp_path, monkeypatch):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, scratch = workspace(tmp_path)
@@ -79,6 +87,7 @@ def test_similar_linux_release_never_publishes_a_different_banner(tmp_path, monk
 
 
 @pytest.mark.parametrize("age, symbol_key", [(1, "1"), (26, "1A")])
+@requires_host_storage
 def test_windows_pdb_uses_an_exact_bounded_microsoft_url(tmp_path, monkeypatch, age, symbol_key):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, scratch = workspace(tmp_path)
@@ -121,6 +130,7 @@ def test_windows_pdb_uses_an_exact_bounded_microsoft_url(tmp_path, monkeypatch, 
     assert result["name"] == "ntkrnlmp-" + "A" * 32 + f"-{age}.json"
 
 
+@requires_host_storage
 def test_windows_resolves_the_compressed_symbol_when_microsoft_has_no_raw_pdb(tmp_path, monkeypatch):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, scratch = workspace(tmp_path)
@@ -251,6 +261,7 @@ else:
 """
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="The Host worker targets Linux")
 def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
     from sys import executable
     from time import monotonic, sleep
@@ -327,6 +338,7 @@ def test_run_retries_with_a_verified_automatic_symbol(tmp_path, monkeypatch):
         assert run["results"][0]["row_count"] == 1
 
 
+@requires_host_storage
 def test_linux_symbols_accept_the_escaped_debian_release_asset(tmp_path, monkeypatch):
     monkeypatch.delenv("FIREBLADE_OFFLINE", raising=False)
     store, scratch = workspace(tmp_path)

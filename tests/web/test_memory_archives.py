@@ -1,5 +1,6 @@
 import gzip
 import hashlib
+import os
 import stat
 import struct
 import tarfile
@@ -11,6 +12,8 @@ from io import BytesIO
 import pytest
 
 from fireblade.web.memory_sources import MemorySources
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
 
 DUMP = b"qualification memory image"
 

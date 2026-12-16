@@ -166,10 +166,12 @@ body{
 #memory-indicator-modal .foot{flex-wrap:wrap}
 #memory-files{margin:4px 6px;max-height:24vh;overflow:auto}
 #memory-files>summary{cursor:pointer;padding:3px 4px}
+#memory-files .memory-files-scope{display:inline-flex;align-items:center;gap:4px;margin:2px 6px 5px}
 #memory-files .gridwrap,#memory-symbol-modal .gridwrap{min-height:45px;max-height:24vh}
-#memory-files table{min-width:630px}
+#memory-files table{min-width:780px}
 #memory-files th:nth-child(2){width:7em}
-#memory-files th:nth-child(4){width:10em}
+#memory-files th:nth-child(5){width:14em}
+#memory-files th:last-child{width:8em}
 #memory-symbol-modal .gridwrap{margin:0}
 #memory-symbol-modal th:last-child{width:7em}
 #memory-run-tools[hidden],#memory-plugin-filter-row[hidden],#memory-plugin-catalog[hidden],#memory-yara-options[hidden]{display:none}

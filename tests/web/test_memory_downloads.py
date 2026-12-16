@@ -1,10 +1,16 @@
 """Downloads serve the verified inode if a case removes its published path."""
 
+import sys
+
 from fastapi.testclient import TestClient
 from pytest import mark
 from test_memory_jobs import create_case, wait_run, worker_command
 
 from fireblade.web.server import create_app
+
+pytestmark = mark.skipif(
+    sys.platform != "linux", reason="Memory downloads use Linux /proc file descriptors"
+)
 
 
 @mark.parametrize(

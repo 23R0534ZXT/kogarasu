@@ -1,10 +1,16 @@
 import hashlib
+import os
 import sys
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from fireblade.web.server import create_app
+
+pytestmark = pytest.mark.skipif(
+    os.name != "posix", reason="Memory evidence and the YARA library use POSIX storage"
+)
 
 
 def _case(client, name):

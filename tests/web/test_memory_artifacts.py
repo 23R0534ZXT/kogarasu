@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+import os
 import sys
 from importlib import import_module
 from io import BytesIO
@@ -11,6 +12,10 @@ import pytest
 
 from fireblade.core.case_workspace import add_ioc, load
 from fireblade.core.ioc_hunt import indicator
+
+requires_host_storage = pytest.mark.skipif(
+    os.name != "posix", reason="The YARA catalog uses POSIX storage"
+)
 
 
 @pytest.fixture
@@ -23,6 +28,7 @@ def artifacts_module():
         pytest.fail("The case-local memory artifacts module is missing")
 
 
+@requires_host_storage
 def test_yara_rule_revision_survives_edit_and_reopen(tmp_path, artifacts_module):
     store = artifacts_module.MemoryArtifacts(tmp_path)
     first = "rule Example { condition: true }\n"
@@ -39,6 +45,7 @@ def test_yara_rule_revision_survives_edit_and_reopen(tmp_path, artifacts_module)
     assert store.list_rules() == []
 
 
+@requires_host_storage
 def test_yara_export_and_run_selection_check_source_against_recorded_digest(
     tmp_path, artifacts_module
 ):
@@ -54,6 +61,7 @@ def test_yara_export_and_run_selection_check_source_against_recorded_digest(
         store.expand_rules([entry["id"]])
 
 
+@requires_host_storage
 def test_yara_catalog_does_not_follow_links_to_another_case(tmp_path, artifacts_module):
     original = artifacts_module.MemoryArtifacts(tmp_path / "case-a")
     saved = original.save_rules("Sample", "rule Example { condition: true }")
@@ -68,6 +76,7 @@ def test_yara_catalog_does_not_follow_links_to_another_case(tmp_path, artifacts_
     assert original.list_rules() == [saved]
 
 
+@requires_host_storage
 def test_yara_set_pins_member_revisions_and_deduplicates_content(tmp_path, artifacts_module):
     store = artifacts_module.MemoryArtifacts(tmp_path)
     original = "rule Example { condition: true }"
@@ -91,6 +100,7 @@ def test_yara_set_pins_member_revisions_and_deduplicates_content(tmp_path, artif
     assert store.list_rule_sets() == []
 
 
+@requires_host_storage
 def test_yara_set_copy_and_export_use_pinned_members_after_removal(tmp_path, artifacts_module):
     store = artifacts_module.MemoryArtifacts(tmp_path)
     rule = store.save_rules("Sample", "rule Example { condition: true }")
@@ -104,6 +114,7 @@ def test_yara_set_copy_and_export_use_pinned_members_after_removal(tmp_path, art
     assert store.export_rule_set(copied_set["id"]) == "rule Example { condition: true }"
 
 
+@requires_host_storage
 def test_yara_external_include_and_disabled_rules_are_rejected(tmp_path, artifacts_module):
     store = artifacts_module.MemoryArtifacts(tmp_path)
     with pytest.raises(ValueError, match="include"):
@@ -118,6 +129,7 @@ def test_yara_external_include_and_disabled_rules_are_rejected(tmp_path, artifac
         store.save_rule_set("Disabled", [entry["id"]])
 
 
+@requires_host_storage
 def test_yara_compiler_accepts_valid_rules_and_leaves_catalog_unchanged_on_invalid_input(
     tmp_path, artifacts_module
 ):
@@ -138,12 +150,14 @@ def test_yara_compiler_accepts_valid_rules_and_leaves_catalog_unchanged_on_inval
     assert store.list_rules() == [rule]
 
 
+@requires_host_storage
 def test_yara_without_worker_reports_unavailable_without_compiling(tmp_path, artifacts_module):
     artifacts = artifacts_module.MemoryArtifacts(tmp_path)
     record = artifacts.save_rules("Uncompiled", "rule Example { condition: true }")
     assert record["validation"] == "unavailable"
 
 
+@requires_host_storage
 def test_github_repository_import_pins_rule_content_and_member_provenance(
     tmp_path, artifacts_module
 ):
@@ -175,6 +189,7 @@ def test_github_repository_import_pins_rule_content_and_member_provenance(
     assert store.list_rules() == [rule]
 
 
+@requires_host_storage
 def test_github_import_refuses_offline_unapproved_origins_and_redirects(
     tmp_path, artifacts_module, monkeypatch
 ):
@@ -207,6 +222,7 @@ def test_github_import_refuses_offline_unapproved_origins_and_redirects(
     assert store.list_rules() == []
 
 
+@requires_host_storage
 def test_github_rule_zip_bounds_the_entire_directory_before_import(
     tmp_path, artifacts_module, monkeypatch
 ):
@@ -245,6 +261,7 @@ def test_yara_scan_summary_excludes_untrusted_legacy_metadata(artifacts_module):
     assert payload["count"] == 2
 
 
+@requires_host_storage
 def test_yara_scan_request_keeps_group_version_and_relative_rule_text(tmp_path, artifacts_module):
     store = artifacts_module.MemoryArtifacts(tmp_path)
     initial = "rule Example { condition: true }"
@@ -275,6 +292,7 @@ def test_yara_and_ioc_csv_pivots_use_the_callers_verified_stream(artifacts_modul
     assert not verified.closed
 
 
+@requires_host_storage
 def test_yara_validation_worker_does_not_inherit_secret_environment(
     tmp_path, artifacts_module, monkeypatch
 ):
