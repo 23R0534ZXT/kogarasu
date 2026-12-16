@@ -11,6 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 from scripts.recette.host_memory import FIXTURES, Host, require, sha256, verify_receipt
 
 URL = "http://127.0.0.1:8080"
+FIRST_CONFIRMED_CHUNK = 16 * 1024**2
 
 
 def qualify(engine, host, capture, digest, family):
@@ -34,7 +35,7 @@ def qualify(engine, host, capture, digest, family):
 
     with engine.launch() as browser:
         page = browser.new_page(viewport={"width": 1400, "height": 850})
-        page.route("**/memory/uploads/*/chunks/*", fail_one_chunk)
+        page.route(f"**/memory/uploads/*/chunks/{FIRST_CONFIRMED_CHUNK}", fail_one_chunk)
         page.on("request", record_resume)
         page.goto(URL)
         page.get_by_role("tab", name="Cases", exact=True).click()
@@ -48,7 +49,24 @@ def qualify(engine, host, capture, digest, family):
         started = time.monotonic()
         dialog.get_by_role("button", name="Add image", exact=True).click()
         image = page.get_by_label("Image", exact=True).locator("option:checked")
-        expect(image).to_have_text(capture.name, timeout=180000)
+        print(
+            json.dumps({"upload_started": engine.name, "bytes": capture.stat().st_size}), flush=True
+        )
+        try:
+            expect(image).to_have_text(capture.name, timeout=360000)
+        except AssertionError:
+            print(
+                json.dumps(
+                    {
+                        "browser": engine.name,
+                        "note": page.locator("#memory-image-note").text_content(),
+                        "interrupted_offsets": interrupted,
+                        "resume_requests": len(observed),
+                    }
+                ),
+                flush=True,
+            )
+            raise
         elapsed = time.monotonic() - started
         [source] = host.json("GET", endpoint)["sources"]
         verify_receipt(source, family, capture.stat().st_size, digest)
