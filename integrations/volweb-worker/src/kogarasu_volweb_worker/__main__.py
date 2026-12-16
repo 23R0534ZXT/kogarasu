@@ -9,6 +9,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 from . import catalog as inventory
 
@@ -445,6 +446,23 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
             return native_list_vmas(task, lambda vma: filter_func(vma) and address < vma.vm_end)
 
         constructed.list_vmas = list_vmas
+    if identifier == inventory.PREFIX + "linux.capabilities.Capabilities":
+        from volatility3.framework.symbols.linux.extensions import kernel_cap_struct, kernel_cap_t
+
+        native_decode_cap = constructed._decode_cap
+
+        def decode_cap(cap):
+            if type(cap) is kernel_cap_t and cap.has_member("cap") and not cap.has_member("val"):
+                # Older ISFs can give the struct's cap array the name of the newer typedef.
+                value = kernel_cap_struct.get_capabilities(cap)
+                cap = SimpleNamespace(
+                    get_capabilities=lambda: value,
+                    get_kernel_cap_full=cap.get_kernel_cap_full,
+                    enumerate_capabilities=lambda: kernel_cap_struct.capabilities_to_string(value),
+                )
+            return native_decode_cap(cap)
+
+        constructed._decode_cap = decode_cap
     if timeline_sources is not None:
         constructed.usable_plugins = list(dict.fromkeys(selected_timeline))
         if request.preferred_symbol is not None:
