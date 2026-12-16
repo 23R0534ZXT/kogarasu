@@ -266,7 +266,7 @@ def exercise_concurrent_import_and_cancel(host, case, source, plugin):
     path = f"{memory}/runs/{run['id']}"
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        processes = subprocess.check_output(["docker", "top", "kogarasu", "-eo", "args"], text=True)
+        processes = subprocess.check_output(["docker", "top", "kogarasu", "-eo", "pid,args"], text=True)
         if "kogarasu_volweb_worker run --request" in processes:
             break
         time.sleep(0.1)
@@ -299,7 +299,7 @@ def exercise_concurrent_import_and_cancel(host, case, source, plugin):
     host.json("POST", path + "/cancel")
     while time.monotonic() - started < 10:
         snapshot = host.json("GET", path, timeout=2)
-        processes = subprocess.check_output(["docker", "top", "kogarasu", "-eo", "args"], text=True)
+        processes = subprocess.check_output(["docker", "top", "kogarasu", "-eo", "pid,args"], text=True)
         if (
             snapshot["status"] == "cancelled"
             and "kogarasu_volweb_worker run --request" not in processes
