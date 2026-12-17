@@ -1551,6 +1551,11 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #grid-timeline{flex:none;min-width:0;background:var(--header);border-bottom:1px solid var(--border)}
 #grid-timeline [hidden]{display:none}
 .grid-timeline-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 6px}
+#grid-clock-settings{padding:0 6px 3px}
+#grid-clock-settings summary{cursor:pointer;width:max-content;color:var(--link)}
+#grid-clock-form select{max-width:min(36ch,100%)}
+#grid-clock-zone{max-width:18ch}
+#grid-clock-diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:12vh;overflow:auto;align-items:start}
 #grid-timeline-source{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:55%}
 #grid-timeline-bars{height:52px;margin-block:0;cursor:default}
 #grid-timeline-bars .seg{background:var(--accent-dark)}

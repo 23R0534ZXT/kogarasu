@@ -15,7 +15,15 @@ from fireblade.core.collection_organization import _insert_stream, _source_range
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.models import View, analysis_label
 from fireblade.core.paths import evidence_name
-from fireblade.core.timestamps import calendar_text_sql, case_time, case_zone, timestamp_key
+from fireblade.core.timestamps import (
+    calendar_clock_sql,
+    calendar_text_sql,
+    case_time,
+    case_zone,
+    source_timezone,
+    sql_let,
+    timestamp_key,
+)
 from fireblade.core.workspace_reader import WorkspaceReader
 
 KINDS = {
@@ -161,27 +169,68 @@ EPOCH_SCALES = {
     "epochnanoseconds": 1,
     "filetime": 100,
     "windowsfiletime": 100,
+    "webkitmicroseconds": 1000,
+    "webkittimestamp": 1000,
+    "chromiummicroseconds": 1000,
+    "netticks": 100,
+    "dotnetticks": 100,
 }
-CALENDAR_PREFIX = r"^[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}($|[ T])"
+EPOCH_ORIGINS = {
+    "filetime": 116444736000000000,
+    "windowsfiletime": 116444736000000000,
+    "webkitmicroseconds": 11644473600000000,
+    "webkittimestamp": 11644473600000000,
+    "chromiummicroseconds": 11644473600000000,
+    "netticks": 621355968000000000,
+    "dotnetticks": 621355968000000000,
+}
+ARTIFACT_CLOCK = re.compile(
+    r"(?:timestamp|datetime|horodatage|dateheure|creationtime|starttime|endtime|"
+    r"terminationtime|modificationtime|modifiedtime|createdtime|access(?:ed)?time|"
+    r"writetime|eventtime|detectiontime|recordedtime|observedtime|boottime|bootuptime|logontime|"
+    r"(?:creation|start|end|modified|event)date|date(?:de)?creation|heure(?:de)?creation|"
+    r"(?:created|modified|deleted|"
+    r"accessed|started|ended|detected|observed|collected)at)(?:utc|local|gmt)?$"
+)
+HEADER_CLOCK_ZONE = re.compile(
+    r"\s*\(((?:UTC|GMT)(?: *[+-][0-9:]+)?|[A-Za-z][\w+-]*(?:/[\w+-]+)+)\)\s*$", re.I
+)
+
+
+def _clock_header(header):
+    annotation = HEADER_CLOCK_ZONE.search(header)
+    if annotation:
+        try:
+            return header[: annotation.start()], source_timezone(annotation[1])
+        except ValueError:
+            pass
+    name = normalized_headers([header])[0]
+    return header, "UTC" if name.endswith(("utc", "gmt")) else None
 
 
 def time_candidates(headers, preferred=()):
     """Ordered, evidence-named clocks. A split clock is a single candidate."""
     from fireblade.core.profile_catalog import CATALOG
 
-    names = normalized_headers(headers)
+    described = [_clock_header(header) for header in headers]
+    names = normalized_headers(name for name, _ in described)
     by_name = {}
     for i, name in enumerate(names):
         by_name.setdefault(name, i)
     pairs = _split_clocks(names)
     paired = {index: pair for pair in pairs for index in pair}
     candidates = [paired.get(i, i) for i in preferred if type(i) is int and 0 <= i < len(names)]
-    declared = {name.casefold() for profile in CATALOG for name in profile["timestamp"]}
+    declared = {name for profile in CATALOG for name in normalized_headers(profile["timestamp"])}
     declared.update(EPOCH_SCALES)
     declared.update(
         ("lastvisittime", "visittime", "lastvisited", "lastmodifieddate", "mtime", "ctime", "atime")
     )
     candidates.extend(by_name[name] for name in UTC_NAMES if name in by_name)
+    candidates.extend(
+        i
+        for i, (header, zone) in enumerate(described)
+        if zone and header != headers[i] and i not in paired
+    )
     candidates.extend(
         i
         for i, name in enumerate(names)
@@ -200,6 +249,9 @@ def time_candidates(headers, preferred=()):
     if {"sourcecreated", "sourcemodified", "targetcreated"} <= by_name.keys():
         candidates.append(by_name["sourcemodified"])
     candidates.extend(i for i, name in enumerate(names) if name in declared and i not in paired)
+    candidates.extend(
+        i for i, name in enumerate(names) if i not in paired and ARTIFACT_CLOCK.search(name)
+    )
     candidates.extend(i for i, name in enumerate(names) if name.endswith("utc"))
     return list(dict.fromkeys(candidates))
 
@@ -217,10 +269,47 @@ def selected_time_candidates(case, document, columns):
             and all(type(i) is int and 0 <= i < len(case.headers) for i in parts)
             else []
         )
-    return time_candidates(
-        case.headers,
-        document.view.timestamp_columns or ([3] if case.sparse else []),
+    return discover_time_columns(
+        case, document.view.timestamp_columns or ([3] if case.sparse else [])
     )
+
+
+def discover_time_columns(case, preferred=()):
+    """Use named clocks first, then validate timestamp-like values in a bounded sample."""
+    candidates = time_candidates(case.headers, preferred)
+    # Sparse grids can have hundreds of thousands of virtual fields. Their
+    # common clock and original column names still supply the known candidates.
+    if case.sparse or not case.info.get("rows"):
+        return candidates
+    named = {i for spec in candidates for i in (spec if isinstance(spec, tuple) else (spec,))}
+    rows = int(case.info["rows"])
+    starts = (1, max(1, rows // 2 - 7), max(1, rows - 15))
+    sample = sorted({row for start in starts for row in range(start, min(rows + 1, start + 16))})
+    remaining = [i for i in range(len(case.headers)) if i not in named]
+    for offset in range(0, len(remaining), 64):
+        case.check_cancelled()
+        indexes = remaining[offset : offset + 64]
+        projections = ",".join(f"left({case.column(i)}, 121)" for i in indexes)
+        observed = case.db.execute(
+            f"SELECT {projections} FROM events WHERE __row_id IN (SELECT unnest(?::BIGINT[]))",
+            [sample],
+        ).fetchall()
+        potential = [
+            (index, value)
+            for record in observed
+            for index, value in zip(indexes, record)
+            if value and len(value) <= 120 and re.search(r"\d{1,2}:\d{2}", value)
+        ]
+        if not potential:
+            continue
+        positions, values = zip(*potential)
+        recognized = case.db.execute(
+            f"SELECT DISTINCT pos FROM (SELECT unnest(?::INTEGER[]) pos, unnest(?::VARCHAR[]) raw) "
+            f"WHERE isfinite(try_cast({calendar_text_sql('raw')} AS TIMESTAMPTZ)) ORDER BY pos",
+            [list(positions), list(values)],
+        ).fetchall()
+        candidates.extend(index for (index,) in recognized)
+    return candidates
 
 
 def guess_time_columns(headers, preferred=()):
@@ -228,37 +317,61 @@ def guess_time_columns(headers, preferred=()):
     return next(iter(time_candidates(headers, preferred)), None)
 
 
-def clock_choice_sql(case, candidates):
+def clock_zone_column(headers):
+    names = normalized_headers(headers)
+    return next(
+        (
+            names.index(name)
+            for name in ("timezone", "utcoffset", "timezoneoffset")
+            if name in names
+        ),
+        None,
+    )
+
+
+def clock_choice_sql(case, candidates, zone="UTC", date_order="auto"):
     """Select an interpretable clock and its exact field together for each record."""
-    matching_common, valid, observed, labels = [], [], [], []
+    readings, labels = [], []
     common = case.column(3) if case.sparse and candidates[:1] == [3] else None
-    names = normalized_headers(case.headers)
+    headers, declarations = zip(*map(_clock_header, case.headers)) if case.headers else ((), ())
+    names = normalized_headers(headers)
+    zone_index = clock_zone_column(case.headers)
     for spec in candidates:
         if isinstance(spec, tuple):
             date, clock = (case.column(i) for i in spec)
             raw = f"trim({date}) || ' ' || nullif(trim({clock}), '')"
             label = " + ".join(case.headers[i] for i in spec)
-            if "timezone" in names:
-                zone = names.index("timezone")
-                zone_value = f"trim({case.column(zone)})"
-                raw += (
-                    f" || CASE WHEN regexp_matches({zone_value}, '^[+-]|^[Zz]$') THEN {zone_value} "
-                    f"ELSE coalesce(' ' || nullif({zone_value}, ''), '') END"
-                )
-                label += " + " + case.headers[zone]
             name = ""
+            declared_zone = declarations[spec[1]] or declarations[spec[0]]
         else:
             raw = case.column(spec)
             label = case.headers[spec]
             name = names[spec]
+            declared_zone = declarations[spec]
+        if zone_index is not None and name not in EPOCH_SCALES and declared_zone is None:
+            zone_value = f"trim({case.column(zone_index)})"
+            # An offset recorded in the date cell takes precedence over a
+            # separate zone field. Numeric offsets and zone names share parsing.
+            suffix = (
+                r"(?i)(?:Z|[+-]\d{1,2}(?::?\d{2}){0,2}| (?:UTC|GMT|CET|CEST)| [\w+-]+/[\w/+-]+)\)?$"
+            )
+            needs_zone = rf"regexp_matches(fb_input, '\d{{1,2}}:\d{{2}}') AND NOT regexp_matches(trim(fb_input), '{suffix}')"
+            raw = sql_let(
+                raw,
+                "fb_input",
+                f"CASE WHEN {needs_zone} THEN fb_input || "
+                f"CASE WHEN regexp_matches({zone_value}, '^[+-]|^[Zz]$') THEN {zone_value} "
+                f"ELSE coalesce(' ' || nullif({zone_value}, ''), '') END ELSE fb_input END",
+            )
+            label += " + " + case.headers[zone_index]
         literal = label.replace("'", "''")
         epoch = "NULL::HUGEINT"
         if name in EPOCH_SCALES:
             value = f"trim({raw})"
-            filetime = name in ("filetime", "windowsfiletime")
+            origin = EPOCH_ORIGINS.get(name)
             places = len(str(EPOCH_SCALES[name])) - 1
             shape = r"[+-]?[0-9]{1,21}"
-            if places and not filetime:
+            if places and origin is None:
                 shape += rf"(\.[0-9]{{1,{places}}})?"
                 # Assemble the signed nanosecond integer directly, including
                 # negative fractions between -1 and zero.
@@ -268,46 +381,64 @@ def clock_choice_sql(case, candidates):
                 )
             else:
                 epoch = f"try_cast({value} AS DECIMAL(21,0))::HUGEINT"
-            if filetime:
-                epoch = f"(({epoch} - 116444736000000000::HUGEINT) * 100)"
+            if origin is not None:
+                epoch = f"(({epoch} - {origin}::HUGEINT) * {EPOCH_SCALES[name]})"
             epoch = (
                 f"CASE WHEN regexp_full_match({value}, '{shape}') "
-                + (f"AND try_cast({value} AS HUGEINT) > 0 " if filetime else "")
+                + (f"AND try_cast({value} AS HUGEINT) > 0 " if origin is not None else "")
                 + f"AND {epoch} BETWEEN -62135596800000000000::HUGEINT AND 253402300799999999999::HUGEINT THEN {epoch} END"
             )
-        usable = f"isfinite(try_cast({calendar_text_sql(raw)} AS TIMESTAMPTZ))"
-        if name in EPOCH_SCALES:
-            usable += f" OR ({epoch}) IS NOT NULL"
-        reading = f"struct_pack(raw := {raw}, field := '{literal}', epoch := {epoch}, utc := {name.endswith('utc')})"
-        # Combined grids retain both a common clock and the original source fields.
-        # Prefer an actual field that supplies that value, preserving its UTC or epoch semantics.
-        if common and spec != 3:
-            matching_common.append(f"CASE WHEN {common} = {raw} AND ({usable}) THEN {reading} END")
-        valid.append(f"CASE WHEN {usable} THEN {reading} END")
-        observed.append(f"CASE WHEN nullif(trim({raw}), '') IS NOT NULL THEN {reading} END")
+        common_match = f"({common} = fb_raw)" if common and spec != 3 else "false"
+        calendar = calendar_clock_sql("fb_raw", zone, declared_zone, date_order)
+        reading = (
+            f"struct_pack(raw := fb_raw, field := '{literal}', epoch := fb_epoch, match_common := {common_match}, "
+            "ns := coalesce(fb_epoch, fb_clock.ns), status := CASE WHEN fb_epoch IS NULL THEN fb_clock.status ELSE 'epoch' END, "
+            "zone := CASE WHEN fb_epoch IS NULL THEN fb_clock.zone ELSE 'UTC' END, "
+            "assumed := fb_epoch IS NULL AND fb_clock.assumed, "
+            "offset_seconds := CASE WHEN fb_epoch IS NULL THEN fb_clock.offset_seconds ELSE 0 END)"
+        )
+        readings.append(
+            sql_let(
+                raw,
+                "fb_raw",
+                sql_let(
+                    epoch,
+                    "fb_epoch",
+                    sql_let(f"CASE WHEN fb_epoch IS NULL THEN {calendar} END", "fb_clock", reading),
+                ),
+            )
+        )
         labels.append(label)
-    empty = "struct_pack(raw := NULL::VARCHAR, field := NULL::VARCHAR, epoch := NULL::HUGEINT, utc := false)"
-    return "coalesce(" + ", ".join([*matching_common, *valid, *observed, empty]) + ")", labels
-
-
-def clock_time_sql(zone="UTC"):
-    """UTC nanoseconds and offset assumption for the evidence reading named __clock."""
-    raw = "__clock.raw"
-    clock = r"[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:[.,][0-9]+)?)?"
-    suffix = (
-        r"(?:\s*[Zz]|\s*[+-][0-9]{2}(?::?[0-9]{2}(?::?[0-9]{2})?)?|\s+[A-Za-z][A-Za-z0-9_+/-]*)\s*$"
+    empty = (
+        "struct_pack(raw := NULL::VARCHAR, field := NULL::VARCHAR, epoch := NULL::HUGEINT, match_common := false, "
+        "ns := NULL::HUGEINT, status := 'missing', zone := NULL::VARCHAR, assumed := false, "
+        "offset_seconds := NULL::INTEGER)"
     )
-    naive = f"__clock.epoch IS NULL AND NOT __clock.utc AND NOT regexp_matches(coalesce({raw},''), '{clock}{suffix}')"
-    zone = zone.replace("'", "''")
-    calendar = calendar_text_sql(raw)
-    instant = (
-        f"CASE WHEN {naive} THEN timezone('{zone}', try_cast({calendar} AS TIMESTAMP)) "
-        f"ELSE try_cast({calendar} AS TIMESTAMPTZ) END"
-        if zone != "UTC"
-        else None
+    if not readings:
+        return empty, labels
+    if len(readings) == 1:
+        return readings[0], labels
+    # A combined grid's common field summarizes the supplying column. Preserve
+    # that original field's UTC or epoch semantics when both contain the same value.
+    usable = (
+        ["clock.ns IS NOT NULL AND clock.status <> 'date_only' AND clock.match_common"]
+        if common
+        else []
     )
-    key = f"coalesce(__clock.epoch, CASE WHEN regexp_matches(trim({raw}), '{CALENDAR_PREFIX}') THEN {timestamp_key(raw, instant)} END)"
-    return key, naive
+    usable.extend(
+        (
+            "clock.ns IS NOT NULL AND clock.status <> 'date_only'",
+            "clock.ns IS NOT NULL",
+            "nullif(trim(clock.raw), '') IS NOT NULL",
+        )
+    )
+    choice = ", ".join(
+        f"list_extract(list_filter(fb_readings, lambda clock: {condition}),1)"
+        for condition in usable
+    )
+    return sql_let(
+        f"[{', '.join(readings)}]", "fb_readings", f"coalesce({choice}, {empty})"
+    ), labels
 
 
 def guess_time_column(headers, preferred=()):
@@ -384,7 +515,8 @@ class TimelineStore:
             self.db.execute(
                 "CREATE TABLE events(source INTEGER, row_id BIGINT, time_ns HUGEINT, source_time VARCHAR, "
                 "summary VARCHAR, note VARCHAR, bookmarked BOOLEAN, naive BOOLEAN, text VARCHAR, "
-                "users VARCHAR, ips VARCHAR, paths VARCHAR, hashes VARCHAR, clock_field VARCHAR)"
+                "users VARCHAR, ips VARCHAR, paths VARCHAR, hashes VARCHAR, clock_field VARCHAR, "
+                "clock_status VARCHAR, clock_zone VARCHAR, clock_offset INTEGER)"
             )
 
     def _connect(self):
@@ -433,6 +565,7 @@ class TimelineStore:
         respect_filters=False,
         progress=lambda _: None,
         timezones=None,
+        date_orders=None,
     ):
         self.reader = reader
         with self.lock:
@@ -456,6 +589,7 @@ class TimelineStore:
                         undated=0,
                         naive=0,
                         timezone=(timezones or {}).get(document.path, "UTC"),
+                        date_order=(date_orders or {}).get(document.path, "auto"),
                         error="",
                         column=None,
                     )
@@ -468,14 +602,16 @@ class TimelineStore:
                             # headers, which is the only list the view indices
                             # refer to: a snapshot does not carry derived columns.
                             candidates = selected_time_candidates(case, document, columns)
-                            selection, labels = clock_choice_sql(case, candidates)
+                            selection, labels = clock_choice_sql(
+                                case, candidates, source["timezone"], source["date_order"]
+                            )
                             first = candidates[0] if candidates else None
                             source["column"] = first[0] if isinstance(first, tuple) else first
                             source["combined"] = isinstance(first, tuple)
                             source["column_name"] = labels[0] if labels else ""
                             source["clock_fields"] = labels
                             time = "__clock.raw"
-                            key, no_zone = clock_time_sql(source["timezone"])
+                            key = "__clock.ns"
                             fields = {
                                 kind: [
                                     case.column(i)
@@ -530,7 +666,7 @@ class TimelineStore:
                                 + ",".join("left(" + c + ",200)" for c in summary_columns)
                                 + "),1000)"
                             )
-                            naive = f"({key}) IS NOT NULL AND {no_zone}"
+                            naive = f"({key}) IS NOT NULL AND __clock.assumed"
                             where, args = case.where(document.view if respect_filters else View())
                             bookmark = f"b.row_id=events.__row_id AND b.column_id={case.ROW_NOTE}"
                             query = (
@@ -544,7 +680,9 @@ class TimelineStore:
                                         arrays, ("users", "ips", "paths", "hashes")
                                     )
                                 )
-                                + f", __clock.field AS clock_field FROM (SELECT *, {selection} AS __clock FROM events"
+                                + ", __clock.field AS clock_field, __clock.status AS clock_status, "
+                                f"__clock.zone AS clock_zone, __clock.offset_seconds AS clock_offset "
+                                f"FROM (SELECT *, {selection} AS __clock FROM events"
                             )
                             from fireblade.core.coverage import analysis_fingerprint
 
@@ -604,7 +742,8 @@ class TimelineStore:
         """Refresh counts and an actual example after a source's row selection changes."""
         stats = self.db.execute(
             "SELECT count(*),count(time_ns),count(*) FILTER(WHERE naive),count(*) FILTER(WHERE time_ns IS NULL AND (source_time IS NULL OR trim(source_time)='')),count(*) FILTER(WHERE time_ns IS NULL AND source_time IS NOT NULL AND trim(source_time)<>''), "
-            "arg_min(struct_pack(raw := source_time, ns := time_ns::VARCHAR, assumed := naive, field := clock_field), "
+            "arg_min(struct_pack(raw := source_time, ns := time_ns::VARCHAR, assumed := naive, field := clock_field, "
+            "status := clock_status, zone := clock_zone, offset_seconds := clock_offset), "
             "struct_pack(explicit := NOT naive, row_id := row_id)) FILTER (WHERE time_ns IS NOT NULL) FROM events WHERE source=?",
             [source["id"]],
         ).fetchone()
@@ -616,12 +755,18 @@ class TimelineStore:
             empty_dates=stats[3],
             invalid_dates=stats[4],
             example=stats[5],
+            clock_counts=dict(
+                self.db.execute(
+                    "SELECT clock_status,count(*) FROM events WHERE source=? GROUP BY clock_status",
+                    [source["id"]],
+                ).fetchall()
+            ),
         )
         if stats[4]:
             source["invalid_examples"] = [
-                dict(row_id=r[0], value=r[1])
+                dict(row_id=r[0], value=r[1], field=r[2], status=r[3])
                 for r in self.db.execute(
-                    "SELECT row_id,left(source_time,200) FROM events WHERE source=? AND time_ns IS NULL AND source_time IS NOT NULL AND trim(source_time)<>'' ORDER BY row_id LIMIT 5",
+                    "SELECT row_id,left(source_time,200),clock_field,clock_status FROM events WHERE source=? AND time_ns IS NULL AND source_time IS NOT NULL AND trim(source_time)<>'' ORDER BY row_id LIMIT 5",
                     [source["id"]],
                 ).fetchall()
             ]
@@ -748,16 +893,16 @@ class TimelineStore:
                 [list(notes), list(notes.values()), sources],
             )
 
-    def page(self, offset=0, *, sort="date", descending=False, **filters):
+    def page(self, offset=0, *, sort="date", descending=False, clock_details=False, **filters):
         where, args = self.where(**filters)
         order, order_args = self._order(sort, descending)
         offset = max(0, int(offset))
         with self.lock:
             count = self.db.execute("SELECT count(*) FROM events" + where, args).fetchone()[0]
-            columns = (
-                "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field "
-                "FROM events"
-            )
+            columns = "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field "
+            columns += (
+                ",clock_status,clock_zone,clock_offset " if clock_details else ""
+            ) + "FROM events"
             window = where + order + " LIMIT ? OFFSET ?"
             params = [*args, *order_args, self.PAGE_SIZE, offset]
             if offset >= self.PAGE_SIZE:
@@ -859,6 +1004,7 @@ class TimelineStore:
                 if custom_zones:
                     headers.append("Fuseau_source_supposé")
                 headers.append("Champ_de_date")
+                headers.extend(("Clock_status", "Clock_zone", "UTC_offset_seconds"))
                 if self.zone != "UTC":
                     headers.append(f"Case_time ({self.zone})")
                 if header_labels:
@@ -868,7 +1014,7 @@ class TimelineStore:
                     0
                 ]
                 cursor = self.db.execute(
-                    "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field FROM events"
+                    "SELECT source,row_id,time_ns,source_time,summary,note,bookmarked,naive,clock_field,clock_status,clock_zone,clock_offset FROM events"
                     + where
                     + order,
                     [*args, *order_args],
@@ -893,6 +1039,7 @@ class TimelineStore:
                         if custom_zones:
                             values.append(source.get("timezone", "UTC") if row[7] else "")
                         values.append(row[8])
+                        values.extend(row[9:12])
                         if self.zone != "UTC":
                             values.append(
                                 case_time(values[0], self.zone) if row[2] is not None else ""

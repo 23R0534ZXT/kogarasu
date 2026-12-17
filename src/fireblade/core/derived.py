@@ -118,7 +118,27 @@ def timestamp_sql(value, fmt="iso", zone="'UTC'", suppress_input_errors=True):
         "dotnet": f"(({integer})-621355968000000000)*100",
         "ole": f"try_cast((trunc({decimal})+abs(({decimal})-trunc({decimal}))-25569)*86400000000000 AS HUGEINT)",
     }.get(fmt)
+    order = {"iso": "auto", "dmy": "dmy", "mdy": "mdy"}.get(fmt)
+    if order and re.fullmatch(r"'[^']+'", zone):
+        from fireblade.core.timestamps import calendar_clock_sql, sql_let
+
+        try:
+            resolved = calendar_clock_sql("fb_derived_input", zone[1:-1], date_order=order)
+            ns = sql_let(
+                value,
+                "fb_derived_input",
+                "CASE WHEN length(regexp_extract(fb_derived_input, ':[0-9]{2}:[0-9]{2}[.,]([0-9]+)',1)) <= 9 "
+                f"THEN ({resolved}).ns END",
+            )
+        except ValueError:
+            pass  # Keep the error-tolerant conversion for custom or historic zone names.
     if ns is None:
+        if order:
+            from fireblade.core.timestamps import calendar_text_sql, sql_let
+
+            calendar = calendar_text_sql(value, order)
+            value = "fb_derived_calendar"
+            fmt = "iso"
         if fmt == "invariant":
             # Some forensic CSV exporters protect timestamps as Excel text.
             # Interpret the wrapper in the derived field, retain raw evidence.
@@ -143,9 +163,10 @@ def timestamp_sql(value, fmt="iso", zone="'UTC'", suppress_input_errors=True):
         }[fmt]
         # Strip only digits beyond microseconds before parsing; retain all nine
         # digits separately. Zoned ISO input overrides the selected source zone.
-        short = f"regexp_replace(replace(trim({value}),'T',' '), '(\\.[0-9]{{6}})[0-9]+', '\\1')"
+        separated = f"regexp_replace(trim({value}), '^([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})T', '\\1 ')"
+        short = f"regexp_replace({separated}, '(\\.[0-9]{{6}})[0-9]+', '\\1')"
         parsed = f"try_strptime({short}, [{','.join(literal(x) for x in formats)}])"
-        zoned = f"regexp_matches(trim({value}), '(Z|[+-][0-9]{{2}}:?[0-9]{{2}})$')"
+        zoned = f"regexp_matches(trim({value}), '(Z|[+-][0-9]{{2}}:?[0-9]{{2}}(?::[0-9]{{2}})?| [A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)+)$')"
         # Numeric UTC offsets are handled explicitly; ICU accepts IANA names.
         fixed = f"regexp_full_match({zone}, '(UTC|GMT)?[+-][0-9]{{2}}:?[0-9]{{2}}')"
         hours = (
@@ -159,6 +180,8 @@ def timestamp_sql(value, fmt="iso", zone="'UTC'", suppress_input_errors=True):
         stamp = f"CASE WHEN {zoned} THEN try_cast({short} AS TIMESTAMPTZ) ELSE {local} END"
 
         ns = f"CASE WHEN length(regexp_extract({value}, '\\.([0-9]+)',1))<=9 THEN cast(epoch_us(date_trunc('second',{stamp})) AS HUGEINT)*1000+try_cast({fraction} AS HUGEINT) END"
+        if order:
+            ns = sql_let(calendar, "fb_derived_calendar", ns)
     # Row-local SQL lambdas factor the nanosecond value without a correlated
     # subquery/hash join. Memory remains bounded for millions of distinct times.
     rendered = """TRY(CASE WHEN __fb_n BETWEEN -62135596800000000000 AND 253402300799999999999

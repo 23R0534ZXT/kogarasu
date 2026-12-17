@@ -392,6 +392,21 @@
               <span id="grid-timeline-status" role="status"></span>
               <button type="button" class="btn" id="grid-timeline-retry" hidden>Retry</button>
             </div>
+            <details id="grid-clock-settings" hidden>
+              <summary>Source clock</summary>
+              <form id="grid-clock-form" class="grid-timeline-tools">
+                <label id="grid-clock-source-field">Source <select id="grid-clock-source" class="select"></select></label>
+                <label>Date column <select id="grid-clock-column" class="select"></select></label>
+                <label>Dates without an offset <input id="grid-clock-zone" type="text" list="timeline-zones" aria-label="Source time zone"></label>
+                <label>Numeric date order <select id="grid-clock-order" class="select">
+                  <option value="auto">Automatic (unambiguous only)</option>
+                  <option value="dmy">Day/month/year</option>
+                  <option value="mdy">Month/day/year</option>
+                </select></label>
+                <button type="submit" class="btn">Apply clock</button>
+              </form>
+              <div id="grid-clock-diagnostic" class="grid-timeline-tools" aria-live="polite"></div>
+            </details>
             <div class="timeline-hist" id="grid-timeline-bars" aria-label="Events over time" hidden></div>
             <div id="grid-timeline-axis" class="grid-timeline-axis" hidden></div>
             <div id="grid-timeline-events" class="grid-timeline-tools" hidden>

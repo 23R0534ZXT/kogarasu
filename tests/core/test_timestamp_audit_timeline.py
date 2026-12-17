@@ -4,6 +4,7 @@ import csv
 import hashlib
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -37,14 +38,167 @@ def analysis(root, headers, rows, *, name="events", view=None):
 
 
 @contextmanager
-def timeline(documents, *, settings=None, columns=None):
+def timeline(documents, *, settings=None, columns=None, orders=None):
     store = TimelineStore(memory_mb=64)
     try:
-        store.build(WorkspaceReader(documents), columns or {}, timezones=settings or {})
+        store.build(
+            WorkspaceReader(documents), columns or {}, timezones=settings, date_orders=orders
+        )
         assert all(not source["error"] for source in store.sources), store.sources
         yield store
     finally:
         store.close()
+
+
+def test_process_creation_time_with_english_export_text_and_explicit_offsets(tmp_path):
+    raw = [
+        "December 11, 2026 at 01:18:58 UTC+1",
+        "December 10, 2026 at 08:42:06.123456789 GMT+0200 (Central European Summer Time)",
+        "11 juillet 2026 à 05:18:58,123456789 UTC +02:00",
+        "11 Dec 2026 1:18:58 PM Z",
+        "2026-07-11T03:18:58.000000001 CST",  # The abbreviation can refer to several zones.
+        "2026-07-11T03:18:58.000000001 CET",
+        "2026-07-11T03:18:58.000000001 CEST",
+    ]
+    doc = analysis(
+        tmp_path,
+        ["Process Creation Time", "File Suspended as Ransomware"],
+        [[value, "False"] for value in raw],
+    )
+    with timeline([doc], settings={doc.path: "America/New_York"}) as store:
+        rows = {row[1]: row for row in store.page(clock_details=True)["rows"]}
+        assert [row[3] for row in rows.values()] == [raw[i - 1] for i in rows]
+        assert [rows[i][2] for i in range(1, 8)] == [
+            ns(2026, 12, 11, 0, 18, 58),
+            ns(2026, 12, 10, 6, 42, 6, 123456789),
+            ns(2026, 7, 11, 3, 18, 58, 123456789),
+            ns(2026, 12, 11, 13, 18, 58),
+            None,
+            ns(2026, 7, 11, 2, 18, 58, 1),
+            ns(2026, 7, 11, 1, 18, 58, 1),
+        ]
+        assert rows[1][8:] == ("Process Creation Time", "explicit", "+01:00", 3600)
+        assert rows[7][9:] == ("explicit", "+02:00", 7200)
+        assert store.sources[0]["clock_counts"] == {"explicit": 6, "invalid": 1}
+
+
+def test_timeline_discovers_an_opaque_header_and_applies_fixed_source_offset(tmp_path):
+    doc = analysis(
+        tmp_path,
+        ["Name", "Value X", "Boolean"],
+        [
+            ["test", "December 11, 2026 at 01:18:58", "False"],
+            ["test", "2026-12-11T01:18:58+02:00", "False"],
+        ],
+    )
+    with timeline([doc], settings={doc.path: "UTC+1"}) as store:
+        assert store.sources[0]["clock_fields"] == ["Value X"]
+        second, first = store.page(clock_details=True)["rows"]
+        assert first[2] == ns(2026, 12, 11, 0, 18, 58)
+        assert first[9:] == ("assumed", "UTC+01:00", 3600)
+        assert second[2] == ns(2026, 12, 10, 23, 18, 58)
+        assert second[9:] == ("explicit", "+02:00", 7200)
+
+
+def test_dst_and_conflicting_utc_header_are_visible_in_timeline_and_csv(tmp_path):
+    doc = analysis(
+        tmp_path,
+        ["Process Creation Time", "TimeCreatedUtc"],
+        [
+            ["2026-03-29T02:30:00", ""],
+            ["2026-10-25T02:30:00", ""],
+            ["2026-10-25T02:30:00+02:00", ""],
+            ["2026-10-25T02:30:00 Europe/Paris", ""],
+            ["", "2026-10-25T02:30:00+02:00"],
+            ["2026-12-11", ""],
+            ["2026-12-11T02:30:00 CST", ""],
+        ],
+    )
+    with timeline([doc], settings={doc.path: "Europe/Paris"}) as store:
+        rows = {row[1]: row for row in store.page(clock_details=True)["rows"]}
+        assert (rows[1][2], rows[1][9]) == (None, "gap")
+        assert (rows[2][2], rows[2][9]) == (ns(2026, 10, 25, 1, 30), "repeated")
+        assert (rows[3][2], rows[3][9]) == (ns(2026, 10, 25, 0, 30), "explicit")
+        assert (rows[4][2], rows[4][9:]) == (
+            ns(2026, 10, 25, 1, 30),
+            ("repeated", "Europe/Paris", 3600),
+        )
+        assert (rows[5][2], rows[5][9]) == (None, "conflict")
+        assert rows[6][9] == "date_only"
+        assert (rows[7][2], rows[7][9]) == (None, "invalid")
+        target = tmp_path / "clock.csv"
+        assert store.export_csv(target, include_undated=True) == 7
+        with target.open(encoding="utf-8-sig", newline="") as records:
+            assert {row["Clock_status"] for row in csv.DictReader(records)} == {
+                "gap",
+                "repeated",
+                "explicit",
+                "conflict",
+                "date_only",
+                "invalid",
+            }
+
+
+def test_ambiguous_numeric_date_requires_a_source_format_choice(tmp_path):
+    doc = analysis(tmp_path, ["Timestamp"], [["03/04/2026 01:18:58Z"], ["13/04/2026 01:18:58Z"]])
+    with timeline([doc]) as store:
+        assert [row[2] for row in store.page()["rows"]] == [ns(2026, 4, 13, 1, 18, 58), None]
+    with timeline([doc], orders={doc.path: "dmy"}) as store:
+        assert [row[2] for row in store.page()["rows"]] == [
+            ns(2026, 4, 3, 1, 18, 58),
+            ns(2026, 4, 13, 1, 18, 58),
+        ]
+    with timeline([doc], orders={doc.path: "mdy"}) as store:
+        assert [row[2] for row in store.page()["rows"]] == [ns(2026, 3, 4, 1, 18, 58), None]
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [
+        "Europe/Paris",
+        "America/New_York",
+        "Asia/Kathmandu",
+        "Australia/Lord_Howe",
+        "Pacific/Chatham",
+        "Atlantic/Azores",
+    ],
+)
+def test_source_offsets_match_an_independent_iana_oracle(tmp_path, zone):
+    months = (1, 4, 7, 11)
+    doc = analysis(
+        tmp_path,
+        ["Process Creation Time"],
+        [[f"2026-{month:02d}-11T12:15:18.000000001"] for month in months],
+    )
+    with timeline([doc], settings={doc.path: zone}) as store:
+        rows = store.page(clock_details=True)["rows"]
+        for month, row in zip(months, rows, strict=True):
+            local = datetime(2026, month, 11, 12, 15, 18, tzinfo=ZoneInfo(zone))
+            utc = local.astimezone(UTC)
+            assert row[2] == ns(utc.year, utc.month, utc.day, utc.hour, utc.minute, utc.second, 1)
+            assert row[9:] == ("assumed", zone, int(local.utcoffset().total_seconds()))
+
+
+def test_column_zone_annotations_are_evidence_and_conflicts_are_unplaced(tmp_path):
+    doc = analysis(
+        tmp_path,
+        ["Process Creation Time (UTC+01:00)", "Received at (Europe/Paris)"],
+        [
+            ["December 11, 2026 at 01:18:58", ""],
+            ["December 11, 2026 at 01:18:58Z", ""],
+            ["", "2026-07-11T01:18:58+02:00"],
+            ["", "2026-07-11T01:18:58"],
+        ],
+    )
+    with timeline([doc], settings={doc.path: "Asia/Tokyo"}) as store:
+        rows = {row[1]: row for row in store.page(clock_details=True)["rows"]}
+        assert (rows[1][2], rows[1][9:]) == (
+            ns(2026, 12, 11, 0, 18, 58),
+            ("declared_zone", "UTC+01:00", 3600),
+        )
+        assert (rows[2][2], rows[2][9]) == (None, "conflict")
+        assert rows[3][2] == rows[4][2] == ns(2026, 7, 10, 23, 18, 58)
+        assert rows[4][9:] == ("declared_zone", "Europe/Paris", 7200)
 
 
 @pytest.mark.parametrize(

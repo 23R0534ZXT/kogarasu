@@ -3,7 +3,7 @@
 import calendar
 import re
 import sys
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,6 +21,84 @@ _WALL = re.compile(
     rf"(?::{_MINUTE}(?:[.,][0-9]+)?)?(?:Z| UTC|{_OFFSET})?"
 )
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_IANA = r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)+"
+_NUMERIC_ZONE = r"([+-])([0-9]{1,2})(?::?([0-9]{2})(?::?([0-9]{2}))?)?"
+_FRACTION = r":[0-9]{2}:[0-9]{2}[.,]([0-9]+)"
+
+_MONTHS = (
+    "jan january janvier janv",
+    "feb february fév févr février fev fevr fevrier",
+    "mar march mars",
+    "apr april avr avril",
+    "may mai",
+    "jun june juin",
+    "jul july juil juillet",
+    "aug august août aout",
+    "sep sept september septembre",
+    "oct october octobre",
+    "nov november novembre",
+    "dec december déc décembre decembre",
+)
+_MONTH_SQL = (
+    "MAP {"
+    + ", ".join(
+        f"'{name}':'{number:02d}'"
+        for number, names in enumerate(_MONTHS, 1)
+        for name in names.split()
+    )
+    + "}"
+)
+_WORD = r"[A-Za-zÀ-ÿ]+\.?"
+_YEAR_FIRST = r"([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})"
+_YEAR_LAST = r"([0-9]{1,2})[/.-]([0-9]{1,2})[/.-]([0-9]{4})"
+_MONTH_FIRST = rf"({_WORD}) +([0-9]{{1,2}}),? +([0-9]{{4}})"
+_DAY_FIRST = rf"([0-9]{{1,2}}) +({_WORD}) +([0-9]{{4}})"
+_CALENDAR = (
+    rf"(?i)^({_YEAR_FIRST.replace('(', '(?:')}|{_YEAR_LAST.replace('(', '(?:')}|"
+    rf"{_MONTH_FIRST.replace('(', '(?:')}|{_DAY_FIRST.replace('(', '(?:')})"
+    r"(?:(?: +(?:at|à) +|[ T]+)([0-9]{1,2}):([0-5][0-9])"
+    r"(?::([0-5][0-9])(?:[.,]([0-9]{1,9}0*))?)? *(AM|PM)?"
+    r" *([^ ]+(?: +[^ ]+)?)?)?$"
+)
+_ISO_FAST = (
+    rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}(?:[ T]{_HOUR}:{_MINUTE}:{_MINUTE}"
+    rf"(?:[.,][0-9]{{1,9}}0*)?(?:Z|[+-]{_HOUR}:{_MINUTE}(?::{_MINUTE})?)?)?"
+)
+
+
+def sql_let(value, name, body):
+    """Evaluate a row-local SQL value once, also when it is a bound parameter."""
+    return f"list_extract(list_transform([{value}], lambda {name}: ({body})), 1)"
+
+
+def fixed_offset_seconds(name):
+    if not isinstance(name, str):
+        return None
+    match = re.fullmatch(rf"(?i)(?:UTC|GMT)? *{_NUMERIC_ZONE}", name)
+    if not match:
+        return None
+    sign, hours, minutes, seconds = match.groups()
+    hours, minutes, seconds = int(hours), int(minutes or 0), int(seconds or 0)
+    if hours > 23 or minutes > 59 or seconds > 59:
+        return None
+    return (-1 if sign == "-" else 1) * (3600 * hours + 60 * minutes + seconds)
+
+
+def source_timezone(name):
+    """Validate IANA zones and explicit fixed offsets for source wall clocks."""
+    if not isinstance(name, str) or not name:
+        raise ValueError("Choose an IANA source time zone or a fixed UTC offset.")
+    if name.upper() in ("UTC", "GMT", "Z"):
+        return "UTC"
+    offset = fixed_offset_seconds(name)
+    if offset is not None:
+        hours, remainder = divmod(abs(offset), 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f"UTC{'-' if offset < 0 else '+'}{hours:02d}:{minutes:02d}" + (
+            f":{seconds:02d}" if seconds else ""
+        )
+    case_zone(name)
+    return name
 
 
 def case_zone(name):
@@ -45,7 +123,8 @@ def _clock_value(value, source_zone, display_zone, separator, *, preserve_format
             text.strip().replace(" UTC", "+00:00").replace("Z", "+00:00")
         )
         if instant.tzinfo is None:
-            zone = case_zone(source_zone)
+            fixed = fixed_offset_seconds(source_zone)
+            zone = case_zone(source_zone) if fixed is None else timezone(timedelta(seconds=fixed))
             wall = instant.replace(tzinfo=zone)
             other = wall.replace(fold=1)
             # ICU/DuckDB chooses the later instant at a repeated or missing local hour.
@@ -148,15 +227,87 @@ def display_timestamp(value, mode="source"):
     return date + " " + clock + ("." + fraction if fraction else "") + zone
 
 
-def calendar_text_sql(column):
-    """DuckDB also accepts words and normalizes impossible offsets. Require a calendar reading."""
-    year = r"(?:[1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])"
-    day = rf"{year}[-/][0-9]{{1,2}}[-/][0-9]{{1,2}}"
-    clock = rf"{_HOUR}:{_MINUTE}(?::{_MINUTE}(?:[.,][0-9]{{1,9}}0*)?)?"
-    zone = rf"(?:[ ]*(?:[Zz]|{_OFFSET})|[ ]+[A-Za-z][A-Za-z0-9_+/-]*)?"
-    pattern = rf"^{day}(?:[ T]{clock}{zone})?$"
-    text = f"replace(regexp_extract(trim(cast({column} AS VARCHAR)), '{pattern}'), ',', '.')"
-    return f"regexp_replace({text}, '([0-9])z$', '\\1Z')"
+def _calendar_day_sql(value, date_order):
+    def parts(pattern, names, body):
+        return sql_let(f"regexp_extract({value}, '^{pattern}$', {names})", "fb_day", body)
+
+    first, second = "try_cast(fb_day.a AS INTEGER)", "try_cast(fb_day.b AS INTEGER)"
+
+    def ordered(month, day):
+        return f"nullif(nullif(fb_day.y,''),'0000') || '-' || lpad({month}, 2, '0') || '-' || lpad({day}, 2, '0')"
+
+    lookup = f"map_extract_value({_MONTH_SQL}, lower(rtrim(fb_day.m, '.')))"
+    month_first = ordered("fb_day.a", "fb_day.b")
+    day_first = ordered("fb_day.b", "fb_day.a")
+    numeric = {
+        "auto": f"CASE WHEN {first}>12 THEN {day_first} WHEN {second}>12 OR {first}={second} THEN {month_first} END",
+        "dmy": day_first,
+        "mdy": month_first,
+    }[date_order]
+    return (
+        "coalesce("
+        + ", ".join(
+            (
+                parts(_YEAR_FIRST, "['y','m','d']", ordered("fb_day.m", "fb_day.d")),
+                parts(_MONTH_FIRST, "['m','d','y']", ordered(lookup, "fb_day.d")),
+                parts(_DAY_FIRST, "['d','m','y']", ordered(lookup, "fb_day.d")),
+                parts(_YEAR_LAST, "['a','b','y']", numeric),
+            )
+        )
+        + ")"
+    )
+
+
+def _calendar_zone_sql(value):
+    # Normalize abbreviations only when they identify a fixed offset. IANA names
+    # retain their date-dependent rules. Abbreviations such as CST are ambiguous.
+    fixed = sql_let(
+        f"regexp_extract({value}, '(?i)^(?:UTC|GMT)? *{_NUMERIC_ZONE}$', ['sign','h','m','s'])",
+        "fb_offset",
+        "CASE WHEN try_cast(fb_offset.h AS INTEGER) <= 23 "
+        "AND coalesce(try_cast(fb_offset.m AS INTEGER), 0) <= 59 "
+        "AND coalesce(try_cast(fb_offset.s AS INTEGER), 0) <= 59 THEN "
+        "fb_offset.sign || lpad(fb_offset.h, 2, '0') || ':' || lpad(fb_offset.m, 2, '0') "
+        "|| CASE WHEN fb_offset.s <> '' THEN ':' || fb_offset.s ELSE '' END END",
+    )
+    return (
+        f"CASE WHEN {value}='' THEN '' WHEN upper({value}) IN ('Z','UTC','GMT') THEN 'Z' "
+        f"WHEN upper({value})='CET' THEN '+01:00' WHEN upper({value})='CEST' THEN '+02:00' "
+        f"WHEN regexp_full_match({value}, '{_IANA}') THEN ' ' || {value} ELSE {fixed} END"
+    )
+
+
+def calendar_text_sql(column, date_order="auto"):
+    """Normalize evidence dates to ISO while leaving source cells untouched."""
+    text = "replace(replace(fb_text, chr(160), ' '), chr(8239), ' ')"
+    # Browser exports sometimes append a human-readable name after a numeric zone.
+    text = rf"regexp_replace({text}, '([+-][0-9]{{1,2}}(?::?[0-9]{{2}})?) +\([A-Za-z][A-Za-z ]*\)$', '\1')"
+    # CSVs and RFC-style exports may carry a weekday before the calendar date.
+    text = f"regexp_replace({text}, '(?i)^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? +', '')"
+    day = _calendar_day_sql("fb_calendar.day", date_order)
+    time_zone = _calendar_zone_sql(r"trim(regexp_replace(fb_calendar.zone, '^\((.*)\)$', '\1'))")
+    hour = "try_cast(fb_calendar.hour AS INTEGER)"
+    hours = (
+        f"CASE WHEN fb_calendar.meridiem='' AND {hour} <= 23 THEN {hour} "
+        f"WHEN fb_calendar.meridiem<>'' AND {hour} BETWEEN 1 AND 12 THEN "
+        f"({hour} % 12) + CASE WHEN upper(fb_calendar.meridiem)='PM' THEN 12 ELSE 0 END END"
+    )
+    parsed = sql_let(
+        f"regexp_extract({text}, '{_CALENDAR}', ['day','hour','minute','second','fraction','meridiem','zone'])",
+        "fb_calendar",
+        f"CASE WHEN fb_calendar.hour='' THEN {day} ELSE {day} || 'T' || "
+        f"lpad(cast(({hours}) AS VARCHAR),2,'0') || ':' || fb_calendar.minute || ':' "
+        f"|| coalesce(nullif(fb_calendar.second,''),'00') || "
+        f"CASE WHEN fb_calendar.fraction<>'' THEN '.' || fb_calendar.fraction ELSE '' END || {time_zone} END",
+    )
+    # Most structured exports already carry ISO values. Keep their sort/filter
+    # path cheap and reserve the format parser for other readings.
+    return sql_let(
+        f"trim(cast({column} AS VARCHAR))",
+        "fb_text",
+        f"CASE WHEN regexp_full_match(fb_text, '{_ISO_FAST}') AND left(fb_text,4)<>'0000' "
+        f"THEN replace(fb_text, ',', '.') WHEN length(fb_text)<=256 THEN {parsed} END",
+    )
 
 
 def timestamp_key(column, instant=None):
@@ -164,8 +315,88 @@ def timestamp_key(column, instant=None):
     instant = instant or f"try_cast({calendar_text_sql(column)} AS TIMESTAMPTZ)"
     return (
         f"cast(epoch_us({instant}) AS HUGEINT)*1000 + "
-        f"try_cast(right(rpad(regexp_extract({column}, '[.,]([0-9]+)',1),9,'0'),3) AS HUGEINT)"
+        f"try_cast(right(rpad(regexp_extract({column}, '{_FRACTION}',1),9,'0'),3) AS HUGEINT)"
     )
+
+
+def calendar_clock_sql(column, assumed_zone, declared_zone=None, date_order="auto"):
+    """Resolve one calendar value, retaining how its zone was established."""
+    zone = source_timezone(declared_zone or assumed_zone)
+    fallback = sql_quote(zone)
+    named = f"nullif(regexp_extract(fb_iso, ' ({_IANA})$', 1), '')"
+    offset = f"nullif(regexp_extract(fb_iso, '(Z|{_OFFSET})$', 1), '')"
+    # A date ending in -DD has no offset. Normalized numeric zone text always
+    # includes a colon, so a calendar day cannot look like the hour of an offset.
+    offset = f"CASE WHEN length(fb_iso)>10 AND fb_zone IS NULL THEN {offset} END"
+    wall = f"try_cast(regexp_replace(fb_iso, '(?:Z|{_OFFSET}| {_IANA})$', '') AS TIMESTAMP)"
+    wall = f"CASE WHEN length(fb_iso)=10 THEN try_cast(fb_iso AS TIMESTAMP) ELSE {wall} END"
+    explicit = "(fb_offset IS NOT NULL OR fb_zone IS NOT NULL)"
+    local_zone = f"coalesce(fb_zone, {fallback})"
+    recorded_zone = f"coalesce(nullif(fb_offset, 'Z'), fb_zone, CASE WHEN fb_offset='Z' THEN 'UTC' ELSE {local_zone} END)"
+    # A chosen fixed offset uses arithmetic. A named zone must resolve through
+    # the date-specific rules, even if the case is displayed in a different zone.
+    fixed = fixed_offset_seconds(zone)
+    local = "TRY(timezone(fb_local_zone, fb_wall))"
+    if fixed is not None:
+        local = f"CASE WHEN fb_local_zone={fallback} THEN timezone('UTC',fb_wall) - ({fixed})*INTERVAL 1 SECOND ELSE {local} END"
+    instant = (
+        f"CASE WHEN fb_offset IS NOT NULL THEN try_cast(fb_iso AS TIMESTAMPTZ) ELSE {local} END"
+    )
+    # DuckDB chooses an instant for a repeated or missing wall time. Check the
+    # round trip and the offset on the previous day before treating it as exact.
+    transition_zone = "fb_offset IS NULL AND fb_local_zone<>'UTC'" + (
+        f" AND fb_local_zone<>{fallback}" if fixed is not None else ""
+    )
+    other = "TRY(timezone(fb_local_zone, fb_wall - INTERVAL 24 HOUR)) + INTERVAL 24 HOUR"
+    conflict = ""
+    if declared_zone:
+        wall_at_declared_zone = (
+            f"timezone('UTC',fb_instant) + ({fixed})*INTERVAL 1 SECOND"
+            if fixed is not None
+            else f"timezone({fallback}, fb_instant)"
+        )
+        conflict = f"WHEN {explicit} AND ({wall_at_declared_zone}) <> fb_wall THEN 'conflict' "
+    zone_status = (
+        "declared_utc"
+        if declared_zone == "UTC"
+        else "declared_zone"
+        if declared_zone
+        else "assumed"
+    )
+    status = (
+        "CASE WHEN fb_iso IS NULL OR fb_wall IS NULL OR NOT isfinite(fb_wall) THEN 'invalid' "
+        "WHEN fb_instant IS NULL OR NOT isfinite(fb_instant) THEN 'invalid' "
+        f"WHEN {transition_zone} AND timezone(fb_local_zone, fb_instant) <> fb_wall THEN 'gap' "
+        + conflict
+        + f"WHEN {transition_zone} AND (CASE WHEN ({other}) <> fb_instant "
+        f"THEN timezone(fb_local_zone, ({other})) = fb_wall ELSE false END) THEN 'repeated' "
+        "WHEN length(fb_iso)=10 THEN 'date_only' "
+        f"WHEN {explicit} THEN 'explicit' ELSE '{zone_status}' END"
+    )
+    result = (
+        "struct_pack(ns := CASE WHEN fb_status NOT IN ('invalid','gap','conflict') THEN "
+        f"{timestamp_key(column, 'fb_instant')} END, status := fb_status, zone := {recorded_zone}, "
+        f"assumed := NOT {explicit} AND {str(declared_zone is None).lower()}, "
+        "offset_seconds := CASE WHEN fb_status NOT IN ('invalid','gap','conflict') THEN "
+        "((epoch_us(timezone('UTC',fb_wall)) - epoch_us(fb_instant)) // 1000000)::INTEGER END)"
+    )
+    for name, value in reversed(
+        (
+            ("fb_iso", calendar_text_sql(column, date_order)),
+            ("fb_zone", named),
+            ("fb_offset", offset),
+            ("fb_wall", wall),
+            ("fb_local_zone", local_zone),
+            ("fb_instant", instant),
+            ("fb_status", status),
+        )
+    ):
+        result = sql_let(value, name, result)
+    return result
+
+
+def sql_quote(value):
+    return "'" + value.replace("'", "''") + "'"
 
 
 _PATTERN = re.compile(

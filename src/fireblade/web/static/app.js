@@ -8366,6 +8366,24 @@ function renderTimelineDates(payload) {
   renderTimelineClocks(payload);
 }
 
+function clockReadingLabel(status, zone, offsetSeconds) {
+  const descriptions = {
+    explicit: "Recorded zone", declared_utc: "UTC declared by the column", declared_zone: "Zone declared by the column", epoch: "Encoded UTC instant",
+    assumed: "Assumed zone", repeated: "Repeated local time · later occurrence shown",
+    gap: "Local time did not occur", date_only: "Date only · midnight used for placement",
+    conflict: "Offset conflicts with the column's declared zone", invalid: "Unrecognized or ambiguous date or zone",
+  };
+  let readingZone = zone;
+  if (Number.isInteger(offsetSeconds) && zone && !/^(?:UTC(?:[+-]|$)|[+-])/.test(zone)) {
+    const absolute = Math.abs(offsetSeconds);
+    const hours = String(Math.floor(absolute / 3600)).padStart(2, "0");
+    const minutes = String(Math.floor(absolute / 60) % 60).padStart(2, "0");
+    const seconds = absolute % 60;
+    readingZone += ` (UTC${offsetSeconds < 0 ? "-" : "+"}${hours}:${minutes}${seconds ? ":" + String(seconds).padStart(2, "0") : ""})`;
+  }
+  return [descriptions[status], readingZone].filter(Boolean).join(" · ");
+}
+
 function renderTimelineClocks(payload) {
   const box = $("timeline-dates");
   if (!box.parentElement.open) { box.replaceChildren(); return; }
@@ -8398,8 +8416,7 @@ function renderTimelineClocks(payload) {
     const display = state.openCase?.display_timezone || "UTC";
     const steps = example ? [
       ["Source value", example.raw],
-      [example.assumed ? "Assumed source zone" : "Source clock", example.assumed ? zone
-        : String(example.raw).match(/[T ]\d{2}:.*?(Z|[+-]\d{2}(?::?\d{2})?)$/i)?.[1] || example.field || "UTC"],
+      [example.assumed ? "Assumed source zone" : "Source clock", clockReadingLabel(example.status, example.zone, example.offset_seconds)],
       ["UTC", instantLabel(example.ns, "UTC")],
       [`Case time · ${display}`, instantLabel(example.ns, display)],
     ] : [];
@@ -8410,7 +8427,12 @@ function renderTimelineClocks(payload) {
       <select class="select" data-source="${analysis}" aria-label="Date column for ${escapeHtml(source.name)}">${options.join("")}</select>
       <label>Assume time zone <input type="text" class="search timeline-source-zone" data-timeline-zone="${analysis}"
         aria-label="Time zone for ${escapeHtml(source.name)}" list="timeline-zones" value="${escapeHtml(zone)}"
-        title="IANA time zone for dates without a source offset"></label>
+        title="Named zone such as Europe/Paris or fixed offset such as UTC+01:00"></label>
+      <label>Numeric date order <select class="select" data-timeline-order>
+        <option value="auto">Automatic</option>
+        <option value="dmy" ${source.date_order === "dmy" ? "selected" : ""}>Day/month/year</option>
+        <option value="mdy" ${source.date_order === "mdy" ? "selected" : ""}>Month/day/year</option>
+      </select></label>
       <span class="tdates-description" title="${escapeHtml(alternatives || counts)}">${escapeHtml([help || counts, alternatives && `${fields.length} clock fields`, assumption].filter(Boolean).join(" · "))}</span>${preview}</div>`;
   }).join("");
   box.innerHTML = sourcePicker + (items || '<p class="note">Build the timeline to see its source clocks.</p>');
@@ -8421,13 +8443,15 @@ async function applyTimelineDates(event) {
   if (!card || !state.openCase) return;
   const select = card.querySelector("select[data-source]");
   const input = card.querySelector("[data-timeline-zone]");
+  const order = card.querySelector("[data-timeline-order]");
   const source = timelineState.payload?.sources.find(item => item.id === Number(select.dataset.source));
   if (!source) return;
   const caseId = state.openCase.id;
-  select.disabled = input.disabled = true;
+  select.disabled = input.disabled = order.disabled = true;
   try {
     await apiPut(`/api/cases/${caseId}/timeline/clock`, {
       recorded_path: source.clock_path, column: select.value, timezone: input.value.trim() || "UTC",
+      date_order: order.value,
     });
     if (caseId !== state.openCase?.id) return;
     timelineState.dates = {};
@@ -8440,7 +8464,7 @@ async function applyTimelineDates(event) {
       say(error.message, true);
       renderTimelineDates(timelineState.payload);
     }
-  } finally { select.disabled = input.disabled = false; }
+  } finally { select.disabled = input.disabled = order.disabled = false; }
 }
 
 /* One timeline entry, opened in its own analysis: the value the evidence holds. */
@@ -8727,14 +8751,15 @@ function renderTimelineRows(payload, preserveSelection) {
     ? rowLabel(timelineState.row, timelineState.source) : "";
   setTimelineRowActions(selected);
   const markup = payload.rows.map((row) => {
-    const [source, rowId, timeNs, sourceTime, summary, note, bookmarked, assumedZone, field, exactNs] = row;
+    const [source, rowId, timeNs, sourceTime, summary, note, bookmarked, assumedZone, field, exactNs, clockStatus, clockZone, clockOffset] = row;
     const analysis = payload.sources.find(item => item.id === source);
     const color = TIMELINE_COLORS[Math.max(0, payload.sources.indexOf(analysis)) % TIMELINE_COLORS.length];
     const assumption = assumedZone && `No source offset; interpreted in ${analysis?.timezone || "UTC"}`;
-    const dateTitle = [field || analysis?.column_label, sourceTime, assumption].filter(Boolean).join(" · ");
+    const reading = clockReadingLabel(clockStatus, clockZone, clockOffset);
+    const dateTitle = [field || analysis?.column_label, sourceTime, reading || assumption].filter(Boolean).join(" · ");
     return `<tr class="${source === timelineState.source && rowId === timelineState.row ? "sel" : ""}" data-tl-row="${rowId}" data-tl-source="${source}" title="Open the source line">
       <td title="${escapeHtml(dateTitle)}">${timeNs === null ? "(undated)" : escapeHtml(instantLabel(exactNs ?? timeNs))}
-        ${field ? `<small>${escapeHtml(field)}${assumedZone ? " · " + escapeHtml(analysis?.timezone || "UTC") + " assumed" : ""}</small>` : ""}</td>
+        ${field ? `<small>${escapeHtml([field, reading || assumption].filter(Boolean).join(" · "))}</small>` : ""}</td>
       <td title="${escapeHtml(analysis?.original || analysis?.name || "")}"><span class="timeline-date-swatch" style="background:${color}"></span>${escapeHtml(analysis?.name || String(source))}</td>
       <td class="rowid"><button type="button" class="timeline-row-link" data-grid-record
         aria-label="Show row ${rowId} in Analyses" title="Show this record in the Analyses grid">Row ${rowId} ↗</button></td>

@@ -130,7 +130,7 @@ class CaseTools:
         """The timeline's per-row clock selection and UTC nanosecond order key."""
         from types import SimpleNamespace
 
-        from fireblade.core.timeline import clock_choice_sql, clock_time_sql, time_candidates
+        from fireblade.core.timeline import clock_choice_sql, time_candidates
 
         headers = self.labels()
         columns = [name for name in self.physical() if not name.startswith("__")]
@@ -144,8 +144,7 @@ class CaseTools:
 
         source = SimpleNamespace(headers=headers, sparse=False, column=column)
         selection, _labels = clock_choice_sql(source, candidates)
-        key, _naive = clock_time_sql("UTC")
-        return f"(SELECT *, {selection} AS __clock FROM events) events", key
+        return f"(SELECT *, {selection} AS __clock FROM events) events", "__clock.ns"
 
     @staticmethod
     def _time_window(stamp, minutes):

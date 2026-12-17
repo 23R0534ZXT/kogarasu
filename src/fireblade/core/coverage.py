@@ -18,9 +18,8 @@ from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.models import View
 from fireblade.core.timeline import (
     clock_choice_sql,
-    clock_time_sql,
+    discover_time_columns,
     split_date_time,
-    time_candidates,
 )
 
 FORMAT = "fireblade-coverage"
@@ -458,12 +457,13 @@ def audit(
                         "Les filtres de cette vue ne retiennent aucune ligne.",
                         "Ce résultat ne constitue pas une absence sur l’ensemble des données.",
                     )
-                candidates = time_candidates(
-                    case.headers, document.view.timestamp_columns or ([3] if case.sparse else [])
+                candidates = discover_time_columns(
+                    case, document.view.timestamp_columns or ([3] if case.sparse else [])
                 )
                 first = candidates[0] if candidates else None
                 index = first[0] if isinstance(first, tuple) else first
                 zone = "UTC"
+                date_order = "auto"
                 if timeline:
                     linked = next(
                         (s for s in timeline.get("sources", []) if s["path"] == document.path), None
@@ -471,6 +471,7 @@ def audit(
                     if linked is not None:
                         index = linked.get("column", index)
                         zone = linked.get("timezone") or "UTC"
+                        date_order = linked.get("date_order") or "auto"
                         if "clock_fields" not in linked or len(linked["clock_fields"]) <= 1:
                             spec = (
                                 split_date_time(case.headers) if linked.get("combined") else index
@@ -493,9 +494,9 @@ def audit(
                         "La colonne temporelle configurée n’existe plus.",
                     )
                 else:
-                    selection, labels = clock_choice_sql(case, candidates)
+                    selection, labels = clock_choice_sql(case, candidates, zone, date_order)
                     col = "__clock.raw"
-                    key, naive = clock_time_sql(zone)
+                    key, naive = "__clock.ns", "__clock.assumed"
                     records = f"(SELECT __row_id, {selection} AS __clock FROM events)"
                     stats = case.db.execute(
                         f"SELECT count(*),count(*) FILTER(WHERE {col} IS NULL OR trim({col})=''),"

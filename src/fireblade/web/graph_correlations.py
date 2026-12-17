@@ -14,7 +14,7 @@ from duckdb import Error as DuckDBError
 from fireblade.core.case_package import MAX_MANIFEST
 from fireblade.core.engine import Case
 from fireblade.core.ioc_hunt import indicator
-from fireblade.core.timeline import clock_choice_sql, clock_time_sql, utc_label
+from fireblade.core.timeline import clock_choice_sql, utc_label
 from fireblade.web import grid_review, row_tags, timeline_views, tracking
 from fireblade.web.service import ServiceError
 
@@ -109,9 +109,10 @@ def _read_rows(case, positions, preferred, setting=None):
     fields = [f"left(CAST({case.column(position)} AS VARCHAR), 4097)" for _, position in columns]
     setting = setting or {}
     candidates = row_tags.source_clock_candidates(case.headers, preferred, setting)
-    clock, _ = clock_choice_sql(case, candidates)
-    stamp, assumed = clock_time_sql(setting.get("timezone", "UTC"))
-    exact = f"CASE WHEN NOT ({assumed}) AND (__clock.epoch IS NOT NULL OR length(trim(__clock.raw)) > 10) THEN {stamp} END"
+    clock, _ = clock_choice_sql(
+        case, candidates, setting.get("timezone", "UTC"), setting.get("date_order", "auto")
+    )
+    exact = "CASE WHEN __clock.status IN ('epoch', 'explicit', 'declared_utc', 'declared_zone') THEN __clock.ns END"
     query = (
         f"SELECT {', '.join(['__row_id', exact, *fields])} "
         f"FROM (SELECT *, {clock} AS __clock FROM events "

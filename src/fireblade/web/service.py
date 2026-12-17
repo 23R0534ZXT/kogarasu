@@ -35,7 +35,6 @@ from itertools import chain, islice
 from pathlib import Path
 
 import duckdb
-from pytz import all_timezones_set
 
 from fireblade.core.case_destruction import case_output_path, case_outputs
 from fireblade.core.catscale import unread_members
@@ -5829,10 +5828,15 @@ class Library:
                 "undated",
                 "naive",
                 "timezone",
+                "date_order",
                 "column",
                 "column_name",
                 "combined",
                 "clock_fields",
+                "clock_counts",
+                "empty_dates",
+                "invalid_dates",
+                "invalid_examples",
                 "example",
                 "error",
             )
@@ -5864,14 +5868,16 @@ class Library:
 
     def _date_options(
         self, analyses: dict, dates: dict
-    ) -> tuple[dict[str, object], dict[str, str]]:
+    ) -> tuple[dict[str, object], dict[str, str], dict[str, str]]:
         """Turn the analyst's choices into the core's per-analysis specification."""
         from fireblade.core.timeline import DATE_TIME
+        from fireblade.core.timestamps import source_timezone
 
         if not isinstance(dates, dict):
             raise ServiceError("The date options must be an object.")
         options: dict[str, object] = {}
         zones: dict[str, str] = {}
+        orders: dict[str, str] = {}
         for key, value in dates.items():
             try:
                 index = int(key)
@@ -5883,11 +5889,13 @@ class Library:
             if not path:
                 continue
             if isinstance(value, dict):
-                zone = value.get("timezone", "UTC")
+                zone = source_timezone(value.get("timezone", "UTC"))
                 if zone != "UTC":
-                    if not isinstance(zone, str) or zone not in all_timezones_set:
-                        raise ServiceError("Choose a valid IANA time zone, such as Europe/Paris.")
                     zones[path] = zone
+                order = value.get("date_order", "auto")
+                if order not in ("auto", "dmy", "mdy"):
+                    raise ServiceError("Choose automatic, day/month/year or month/day/year.")
+                orders[path] = order
                 value = value.get("column", "auto")
             if value in ("auto", "", None):
                 continue
@@ -5910,7 +5918,7 @@ class Library:
                 if match is None:
                     raise ServiceError(f"No column named {value} in that analysis.")
                 options[path] = match
-        return options, zones
+        return options, zones, orders
 
     @_case_operation
     def timeline(self, *args, **kwargs) -> dict:
@@ -5988,7 +5996,7 @@ class Library:
         page = (
             store.grouped(groups[len(group_path)], offset, **filters)
             if len(group_path) < len(groups)
-            else store.page(offset, sort=sort, descending=descending, **filters)
+            else store.page(offset, sort=sort, descending=descending, clock_details=True, **filters)
         )
         payload = {
             "sources": store.host_sources,
@@ -6008,6 +6016,9 @@ class Library:
                     bool(row[7]),
                     row[8],
                     str(row[2]) if row[2] is not None else None,
+                    row[9],
+                    row[10],
+                    row[11],
                 ]
                 for row in page["rows"]
             ],
@@ -6114,7 +6125,7 @@ class Library:
         if dates:
             # Legacy requests name an active grid by its session index.
             self._date_options({entry["index"]: entry for entry in entries}, dates)
-        options, zones = self._date_options(dict(enumerate(entries)), chosen)
+        options, zones, orders = self._date_options(dict(enumerate(entries)), chosen)
         shown = self._live_view(identifier, live) if respect_filters else None
         shown_index = int(live["index"]) if shown is not None else None
         snapshots = [
@@ -6144,6 +6155,7 @@ class Library:
                 reader,
                 columns=options,
                 timezones=zones,
+                date_orders=orders,
                 respect_filters=bool(respect_filters),
                 progress=progress or (lambda _text: None),
             )
@@ -6289,6 +6301,7 @@ class Library:
     @_case_operation
     def set_source_clock(self, identifier, payload):
         from fireblade.core import case_workspace
+        from fireblade.core.timestamps import source_timezone
 
         reference = payload.get("recorded_path")
         data = self.library.read(identifier)
@@ -6305,8 +6318,10 @@ class Library:
             raise ServiceError("This clock no longer belongs to an open evidence source.")
         choice = {
             "column": payload.get("column", "auto"),
-            "timezone": payload.get("timezone", "UTC"),
+            "timezone": source_timezone(payload.get("timezone", "UTC")),
         }
+        if payload.get("date_order", "auto") != "auto":
+            choice["date_order"] = payload["date_order"]
         self._date_options({0: entry}, {"0": choice})
 
         def save(workspace):

@@ -67,6 +67,9 @@ def test_calendar_errors_preserve_evidence_text_while_a_leap_day_converts(page):
     assert page.evaluate("caseTime('2024-02-29T23:59:59.000000001Z', 'Asia/Kathmandu')") == (
         "2024-03-01 05:44:59.000000001+05:45"
     )
+    assert page.evaluate("caseTime('2024-02-29T23:59:59.000000001+01:02:30', 'UTC')") == (
+        "2024-02-29 22:57:29.000000001Z"
+    )
 
 
 def test_adjacent_nanoseconds_have_distinct_axis_labels_and_brush_export(server):
@@ -155,3 +158,37 @@ def test_fold_and_undated_rows_preserve_source_utc_and_case_identity(server):
             _label(instants[1])
             in page.locator("#timeline-rows tr[data-tl-row='2'] td").first.inner_text()
         )
+
+
+def test_process_clock_visible_in_grid_timeline_and_source_zone_is_editable(server):
+    import csv
+    import io
+
+    from _browser import browser_page
+    from conftest import make_case
+    from playwright.sync_api import expect
+
+    name = "Process creation clock format"
+    buffer = io.StringIO()
+    csv.writer(buffer).writerows(
+        [
+            ["Process Creation Time", "File Suspended as Ransomware"],
+            ["December 11, 2026 at 01:18:58", "False"],
+            ["December 11, 2026 at 04:42:06 UTC+02:00", "False"],
+        ]
+    )
+    make_case(server, name, buffer.getvalue())
+    with browser_page(server[0], name) as page:
+        page.locator("#grid-timeline-toggle").click()
+        panel = page.get_by_role("region", name="Analysis timeline")
+        expect(panel.locator("#grid-timeline-status")).to_contain_text("2 dated record(s)")
+        expect(panel.locator("#grid-timeline-status")).to_contain_text("1 with an assumed zone")
+        panel.get_by_text("Source clock", exact=True).click()
+        expect(panel.locator("#grid-clock-diagnostic")).to_contain_text("Process Creation Time")
+        clock = panel.get_by_label("Source time zone", exact=True)
+        clock.fill("UTC+1")
+        panel.get_by_role("button", name="Apply clock").click()
+        expect(clock).to_have_value("UTC+01:00")
+        expect(panel.locator("#grid-timeline-axis")).to_contain_text("00:18:58")
+        expect(panel.locator("#grid-timeline-axis")).to_contain_text("02:42:06")
+        expect(page.locator("#body")).to_contain_text("December 11, 2026 at 04:42:06 UTC+02:00")

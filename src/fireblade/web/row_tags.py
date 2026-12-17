@@ -10,7 +10,7 @@ from fireblade.core import case_workspace as ws
 from fireblade.core.engine import Case
 from fireblade.core.timeline import (
     clock_choice_sql,
-    clock_time_sql,
+    clock_zone_column,
     split_date_time,
     time_candidates,
     utc_label,
@@ -48,23 +48,24 @@ def observation_clock(case, row, info, setting=None):
     candidates = source_clock_candidates(headers, preferred, setting)
     if not candidates:
         return None, [], ""
-    choice, labels = clock_choice_sql(case, candidates)
     source_zone = setting.get("timezone", "UTC")
-    key, naive = clock_time_sql(source_zone)
-    clock, ns, unzoned = case.db.execute(
-        f"SELECT __clock, {key}, {naive} FROM (SELECT {choice} AS __clock FROM events WHERE __row_id = ?)",
+    choice, labels = clock_choice_sql(
+        case, candidates, source_zone, setting.get("date_order", "auto")
+    )
+    (clock,) = case.db.execute(
+        f"SELECT {choice} FROM events WHERE __row_id = ?",
         [row],
     ).fetchone()
-    if ns is None:
+    ns = clock["ns"]
+    if ns is None or clock["status"] in ("repeated", "date_only"):
         return None, [], ""
     spec = candidates[labels.index(clock["field"])]
     columns = [headers[i] for i in spec] if isinstance(spec, tuple) else [headers[spec]]
-    if isinstance(spec, tuple):
-        zone = next((name for name in headers if normalized(name) == "timezone"), None)
-        if zone:
-            columns.append(zone)
+    zone = clock_zone_column(headers)
+    if zone is not None and clock["field"].endswith(" + " + headers[zone]):
+        columns.append(headers[zone])
     stamp = utc_label(ns).removesuffix(" UTC").replace(" ", "T")
-    return tracking.observation_time(stamp + "Z"), columns, source_zone if unzoned else ""
+    return tracking.observation_time(stamp + "Z"), columns, source_zone if clock["assumed"] else ""
 
 
 def local_fields(origin, values, info):

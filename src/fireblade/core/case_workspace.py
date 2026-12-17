@@ -620,14 +620,16 @@ def validate(data):
     clocks = data.get("timeline_clocks", {})
     if not isinstance(clocks, dict) or len(clocks) > 10000:
         raise ValueError("Invalid timeline source clocks.")
-    from fireblade.core.timestamps import case_zone
+    from fireblade.core.timestamps import source_timezone
 
     for source, choice in clocks.items():
         _text(source, "Clock source", 32768)
         if not isinstance(choice, dict):
             raise ValueError("Invalid timeline source clock.")
         _text(choice.get("column"), "Clock column", 32768)
-        case_zone(choice.get("timezone"))
+        source_timezone(choice.get("timezone"))
+        if choice.get("date_order", "auto") not in ("auto", "dmy", "mdy"):
+            raise ValueError("Invalid source date order.")
 
     client = data.get("client")
     if not isinstance(client, dict):
