@@ -1,9 +1,50 @@
 /* Search history and cross-source overview, with the shared grid for an open source. */
 "use strict";
+const resultGrid = (() => {
+  let selected = null, previous = null;
+  const analysis = index => selected?.index === index && previous.caseId === state.openCase?.id ? selected : undefined;
+
+  function select(entry) {
+    release();
+    previous = {caseId: state.openCase.id, analysis: state.analysis, view: structuredClone(currentViewFields()), live: liveView()};
+    selected = entry;
+    state.analysis = entry.index;
+    resetAnalysisQuery();
+  }
+
+  function release(reload = false) {
+    if (!selected) return;
+    const saved = previous, owned = Boolean(analysis(state.analysis));
+    selected = previous = null;
+    if (!owned) return;
+    state.analysis = saved.analysis;
+    resetAnalysisQuery();
+    applyViewFields(saved.view);
+    if (reload) {
+      const expected = gridSourceKey();
+      queueMicrotask(() => { if (!rowsRequest && gridSourceKey() === expected) loadRows(true); });
+    }
+  }
+
+  async function openSource(row) {
+    const grid = capturedGrid();
+    try {
+      const target = await api(`${grid.path}/result-source/${row}${recordedQuery(grid.recordedPath)}`);
+      if (!grid.current()) return;
+      await openSearchHit(target.case, target.recorded_path, target.analysis, target.row,
+        target.fields || [], "", target.reference);
+    } catch (error) {
+      if (grid.current()) say(error.message, true);
+    }
+  }
+
+  return {analysis, select, release, openSource, originLive: () => previous?.live};
+})();
+
 const searchResults = (() => {
-  const pageSize = 50, maxHistory = 8, maxCases = 5;
+  const maxHistory = 8, maxCases = 5;
   const histories = new Map();
-  let caseId = null, active = null, sequence = 0, pending = false, bound = null, overview = null;
+  let caseId = null, active = null, sequence = 0, pending = false, bound = null;
 
   const history = () => histories.get(caseId) || new Map();
   const searchKey = (scope, term) => JSON.stringify([scope, term]);
@@ -18,7 +59,6 @@ const searchResults = (() => {
     const bar = $("analysis-bar"), grid = $("analysis-view");
     const mounted = activeTab() && canMount();
     target.hidden = !mounted;
-    $("search-result-overview").hidden = !active?.valid || Boolean(selectedSource() && !selectedSource().analysis.closed);
     if (mounted) {
       const moved = grid.parentElement !== target;
       if (moved) target.append(bar, grid);
@@ -37,6 +77,7 @@ const searchResults = (() => {
   }
 
   function unbind() {
+    if (bound?.resultGrid) resultGrid.release();
     bound = null;
     syncGrid();
   }
@@ -44,6 +85,10 @@ const searchResults = (() => {
   function leaveGrid() {
     if (!activeTab()) return;
     if (pending === "source") { sequence++; pending = false; }
+    if (bound?.resultGrid) {
+      resultGrid.release(true);
+      bound = null;
+    }
     if ($("analysis-view").parentElement === $("search-result-native")) {
       $("search-results-view").before($("analysis-bar"), $("analysis-view"));
       $("search-result-native").hidden = true;
@@ -72,7 +117,6 @@ const searchResults = (() => {
       $("search-results-view").style.display = "none";
       $("tab-search-results").classList.remove("active");
       $("tab-search-results").setAttribute("aria-selected", "false");
-      $("search-result-rows").replaceChildren();
     } else {
       selectSearch(active.key);
     }
@@ -94,10 +138,10 @@ const searchResults = (() => {
     const signature = JSON.stringify((payload.cases || [payload]).map(result => result.cache_id));
     const previous = items.get(key);
     const entry = {
-      key, scope, term: payload.text, total: payload.total, source: previous?.source ?? "", offset: 0,
+      key, scope, term: payload.text, total: payload.total, source: previous?.source ?? "",
       skipped: payload.skipped || [],
       unavailable: (payload.cases || [payload]).flatMap(result => result.unavailable || []), signature,
-      pages: cached && previous?.signature === signature ? previous.pages : new Map(), cached, valid: true,
+      cached, valid: true,
       sources: (payload.cases || [payload]).flatMap(result =>
         result.analyses.filter(analysis => analysis.count).map(analysis => ({
           caseId: result.case, caseName: result.case_name, analysis
@@ -123,28 +167,43 @@ const searchResults = (() => {
     return loading;
   }
 
-  function sources() {
-    return active.source ? active.sources.filter(item => sourceKey(item) === active.source) : active.sources;
-  }
-
   function showSummary(item) {
     $("search-result-status").textContent = `${item.total.toLocaleString()} hits` + (item.cached ? " · Cached search" : "")
       + (item.skipped.length ? ` · ${item.skipped.length} unreadable case(s)` : "")
       + (item.unavailable.length ? ` · ${item.unavailable.length} unavailable analysis(es): ${item.unavailable.map(entry => entry.label).join(", ")}` : "");
   }
 
-  async function showSelection(offset = 0) {
+  async function showSelection() {
     if (!active?.valid) return;
     const entry = active, match = selectedSource();
     pending = false;
     unbind();
-    if (!match || match.analysis.closed) return showPage(offset);
     const request = ++sequence;
     const current = () => request === sequence && active === entry;
     pending = "source";
     $("search-result-source").disabled = false;
     $("search-result-status").textContent = "Opening matching grid…";
     try {
+      if (!match || match.analysis.closed) {
+        if (state.openCase?.id !== caseId) {
+          if (!await openCase(caseId, undefined, false, undefined, false, {current}) || !current()) return;
+        }
+        const grid = await runTask("search-overview", {
+          text: entry.term, scope: entry.scope,
+          ...(match ? {source_case: match.caseId, recorded_path: match.analysis.recorded_path} : {}),
+        }, "Search results", caseId, {show: false});
+        if (!current()) return;
+        if (!grid) {
+          $("search-result-status").textContent = "Opening stopped. Select a source or refresh search.";
+          return;
+        }
+        resultGrid.select(grid);
+        bound = {entry, key: gridSourceKey(), source: entry.source, resultGrid: true};
+        syncGrid();
+        if (!await loadRows(true)) throw new Error("Could not read the matching grid. Refresh search.");
+        if (current()) showSummary(entry);
+        return;
+      }
       const detail = await api(`/api/cases/${match.caseId}?include_headers=false`);
       if (!current()) return;
       const path = match.analysis.recorded_path;
@@ -177,108 +236,7 @@ const searchResults = (() => {
   function enterGrid() {
     syncGrid();
     if (pending || !active?.valid) return;
-    const source = selectedSource();
-    if (source && !source.analysis.closed) {
-      if (!canMount() || state.search !== active.term) showSelection();
-    } else if (overview?.entry !== active || overview.source !== active.source) {
-      showPage(active.offset);
-    }
-  }
-
-  function renderRows(rows, term) {
-    const body = $("search-result-rows");
-    body.innerHTML = rows.map((item, i) => {
-      const matches = (item.row.matches || []).map(match =>
-        `<div><b>${escapeHtml(match.column)}</b> · ${markText(match.value, [term])}</div>`).join("");
-      return `<tr data-search-result="${i}">
-        <td title="${escapeHtml(item.caseName)}">${escapeHtml(item.caseName)}</td>
-        <td title="${escapeHtml(item.analysis.label)}">${escapeHtml(item.analysis.label)}${item.analysis.closed ? " · closed" : ""}</td>
-        <td class="num">${escapeHtml(String(item.row.row_id))}</td>
-        <td title="${escapeHtml(item.row.file || "")}">${escapeHtml(item.row.file || "")}</td>
-        <td class="search-match-values">${matches || '<span class="muted">Open the source record</span>'}</td>
-        <td><button type="button" class="btn" data-search-open="${i}">Open source row</button></td></tr>`;
-    }).join("");
-    if (!rows.length) body.innerHTML = '<tr><td colspan="6" class="cellnull">No matching record.</td></tr>';
-    body.onclick = async event => {
-      const button = event.target.closest("[data-search-open]");
-      const row = event.target.closest("tr[data-search-result]");
-      const item = button && rows[Number(button.dataset.searchOpen)];
-      if (item) {
-        await openSearchHit(item.caseId, item.analysis.recorded_path, item.analysis.index,
-          item.row.row_id, (item.row.matches || []).map(match => match.column), "", item.row.reference);
-        return;
-      }
-      if (row && row.parentNode === body) {
-        body.querySelectorAll(".sel").forEach(node => node.classList.remove("sel"));
-        row.classList.add("sel");
-      }
-    };
-  }
-
-  async function showPage(offset = 0) {
-    if (!active?.valid) return;
-    const item = active, request = ++sequence, selected = sources();
-    overview = {entry: item, source: item.source};
-    const total = selected.reduce((sum, source) => sum + source.analysis.count, 0);
-    const start = Math.min(Math.max(0, offset), Math.max(0, Math.floor((total - 1) / pageSize) * pageSize));
-    item.offset = start;
-    const key = JSON.stringify([item.source, start]);
-    const prev = $("search-result-prev"), next = $("search-result-next");
-    const info = $("search-result-status");
-    prev.disabled = next.disabled = true;
-    $("search-result-source").disabled = false;
-    info.textContent = "Reading matching records…";
-    $("search-result-page").textContent = "";
-    const body = $("search-result-rows");
-    body.onclick = null;
-    body.innerHTML = '<tr><td colspan="6" class="cellnull">Reading matching records…</td></tr>';
-    body.inert = true;
-    try {
-      let rows = item.pages.get(key);
-      if (!rows) {
-        rows = [];
-        let skip = start;
-        for (const source of selected) {
-          const analysis = source.analysis;
-          if (skip >= analysis.count) { skip -= analysis.count; continue; }
-          const count = Math.min(pageSize - rows.length, analysis.count - skip);
-          let found;
-          if (analysis.rows.length >= skip + count) found = analysis.rows.slice(skip, skip + count);
-          else {
-            const query = new URLSearchParams({ text: item.term, recorded_path: analysis.recorded_path, limit: count, offset: skip });
-            if (!analysis.closed && analysis.index != null) query.set("index", String(analysis.index));
-            const result = await api(`/api/cases/${source.caseId}/search?${query}`);
-            if (request !== sequence || active !== item) return;
-            const page = result.analyses[0];
-            if (!page || page.recorded_path !== analysis.recorded_path || page.count !== analysis.count) {
-              throw new Error("The evidence changed. Refresh this search before reviewing another result.");
-            }
-            found = page.rows;
-          }
-          rows.push(...found.map(row => ({ ...source, row })));
-          skip = 0;
-          if (rows.length >= pageSize) break;
-        }
-        // Keep a few pages of this search in the client; the Host also caches repeated reads.
-        item.pages.set(key, rows);
-        while (item.pages.size > 5) item.pages.delete(item.pages.keys().next().value);
-      }
-      if (request !== sequence || active !== item) return;
-      renderRows(rows, item.term);
-      body.inert = false;
-      $("search-result-body").scrollTop = 0;
-      $("search-result-page").textContent = total ? `${start + 1}–${start + rows.length} of ${total.toLocaleString()} rows` : "0 rows";
-      showSummary(item);
-      prev.disabled = start === 0;
-      next.disabled = start + rows.length >= total;
-    } catch (error) {
-      if (request !== sequence || active !== item) return;
-      // No stale rows may remain under the new search's title.
-      $("search-result-rows").replaceChildren();
-      body.inert = false;
-      $("search-result-page").textContent = "";
-      info.textContent = error.message;
-    }
+    if (!canMount()) showSelection();
   }
 
   async function selectSearch(key) {
@@ -288,14 +246,9 @@ const searchResults = (() => {
     installSourceChoices();
     const revision = ++sequence, id = caseId;
     entry.valid = false;
-    overview = null;
     pending = "history";
     unbind();
     $("search-result-source").disabled = true;
-    $("search-result-prev").disabled = $("search-result-next").disabled = true;
-    $("search-result-page").textContent = "";
-    const body = $("search-result-rows");
-    body.replaceChildren(); body.onclick = null; body.inert = true;
     const current = () => revision === sequence && active === entry && caseId === id;
     $("search-result-status").textContent = "Checking the saved search…";
     try {
@@ -303,7 +256,6 @@ const searchResults = (() => {
       const probe = await api(`/api/cases/${id}/search/cached?${params}`);
       if (!current()) return;
       if (!probe.cached) {
-        entry.pages.clear();
         $("search-result-status").textContent = "Evidence changed or the cache expired. Refresh search.";
         return;
       }
@@ -311,7 +263,7 @@ const searchResults = (() => {
       if (signature !== entry.signature) return register(id, entry.scope, probe.result, true,
         $("tab-search-results").classList.contains("active"));
       entry.valid = entry.cached = true;
-      return activeTab() ? showSelection(entry.offset) : null;
+      return activeTab() ? showSelection() : null;
     } catch (error) {
       if (current()) $("search-result-status").textContent = error.message + " Refresh search.";
     } finally {
@@ -323,8 +275,6 @@ const searchResults = (() => {
   $("search-result-source").onchange = event => {
     if (active) { active.source = event.target.value; pending = false; showSelection(); }
   };
-  $("search-result-prev").onclick = () => active && showPage(active.offset - pageSize);
-  $("search-result-next").onclick = () => active && showPage(active.offset + pageSize);
   $("search-result-new").onclick = () => openReviewSearch(active?.scope || "case", "");
   $("search-result-refresh").onclick = () => {
     if (!active) return;
@@ -335,7 +285,7 @@ const searchResults = (() => {
     closeModals();
     if (active) showTab("search-results");
   };
-  return { register, setCase, enterGrid, leaveGrid, gridTerm: () => activeTab() && canMount() ? active.term : "" };
+  return { register, setCase, enterGrid, leaveGrid, gridTerm: () => activeTab() && canMount() && !bound.resultGrid ? active.term : "" };
 })();
 
 /* A result can outlive the grid index that produced it. Re-resolve by recorded

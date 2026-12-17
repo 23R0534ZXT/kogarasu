@@ -8571,6 +8571,97 @@ function timelineVisibleSources() {
   return sources.filter((item) => !timelineState.hidden.has(item.id)).map((item) => item.id);
 }
 
+const timelineNative = (() => {
+  let requested = false, mounted = false, source = null, pending = null, built = null, generation = 0;
+  const active = () => $("tab-timeline").classList.contains("active");
+  const button = $("timeline-native-toggle");
+
+  function detach(reload = false) {
+    if (!mounted) return;
+    $("search-results-view").before($("analysis-bar"), $("analysis-view"));
+    $("analysis-bar").hidden = true;
+    $("analysis-view").style.display = "none";
+    $("analysis-view").setAttribute("aria-labelledby", "tab-analyses");
+    $("import-layout").hidden = false;
+    $("timeline-native-grid").hidden = true;
+    $("timeline-classic-grid").hidden = $("timeline-pager").hidden = false;
+    mounted = false;
+    resultGrid.release(reload);
+  }
+
+  async function refresh() {
+    if (!requested || !active() || !state.openCase || timelineState.loading) return;
+    const caseId = state.openCase.id, revision = caseOpenRevision;
+    const options = timelineQuery();
+    const key = JSON.stringify([caseId, revision, generation, options]);
+    if (pending || (mounted && built === key)) return;
+    const task = pending = {key};
+    $("timeline-native-status").textContent = "Preparing event grid in background…";
+    try {
+      const grid = await runTask("timeline-grid", options, "Timeline event grid", caseId, {show: false});
+      if (!requested || !active() || caseOpenRevision !== revision || state.openCase?.id !== caseId) return;
+      if (!grid) {
+        $("timeline-native-status").textContent = "Event grid preparation stopped.";
+        return;
+      }
+      if (key !== JSON.stringify([caseId, revision, generation, timelineQuery()])) {
+        pending = null;
+        refresh();
+        return;
+      }
+      const view = mounted ? structuredClone(currentViewFields()) : null;
+      resultGrid.select(grid);
+      if (view) applyViewFields(view);
+      const target = $("timeline-native-grid"), pane = $("timeline-view").parentElement;
+      pane.classList.remove("split-timeline");
+      target.append($("analysis-bar"), $("analysis-view"));
+      target.hidden = $("analysis-bar").hidden = false;
+      $("analysis-view").style.display = "flex";
+      $("analysis-view").setAttribute("aria-labelledby", "tab-timeline");
+      $("import-layout").hidden = true;
+      $("timeline-classic-grid").hidden = $("timeline-pager").hidden = true;
+      mounted = true;
+      built = key;
+      if (await loadRows(true) && pending === task) $("timeline-native-status").textContent = "";
+    } catch (error) {
+      if (requested && active() && state.openCase?.id === caseId) $("timeline-native-status").textContent = error.message;
+    } finally {
+      if (pending === task) pending = null;
+    }
+  }
+
+  button.addEventListener("click", () => {
+    requested = !requested;
+    source = state.openCase?.id;
+    button.setAttribute("aria-pressed", String(requested));
+    button.textContent = requested ? "Timeline list" : "Analyses grid";
+    if (requested) refresh();
+    else {
+      detach(false);
+      $("timeline-native-status").textContent = "";
+      if (copyPrefs.timeline !== "tab") showTab("timeline");
+    }
+  });
+
+  function enter() {
+    if (source !== state.openCase?.id) {
+      detach(false);
+      requested = false;
+      button.setAttribute("aria-pressed", "false");
+      button.textContent = "Analyses grid";
+      $("timeline-native-status").textContent = "";
+    }
+    if (mounted) {
+      $("analysis-view").style.display = "flex";
+      $("analysis-view").setAttribute("aria-labelledby", "tab-timeline");
+      $("analysis-bar").hidden = false;
+    }
+    refresh();
+  }
+
+  return {enter, leave: () => detach(true), refresh, invalidate: () => { generation++; }, requested: () => requested && source === state.openCase?.id};
+})();
+
 function timelineQuery() {
   const { text, kind, start, end, columnFilters, sort, descending } = timelineState;
   const groups = timelineState.rangeRecords && timelineState.start !== null
@@ -8582,7 +8673,7 @@ function timelineQuery() {
     bookmarks: $("timeline-bookmarks").checked,
     include_undated: $("timeline-undated").checked,
     respect_filters: respect,
-    live: respect ? liveView() : null,
+    live: respect ? (resultGrid.originLive() || liveView()) : null,
     dates: Object.keys(timelineState.dates).length ? timelineState.dates : null,
     sources: timelineVisibleSources(),
     groups,
@@ -8604,6 +8695,7 @@ function timelineParams(options) {
 async function loadTimeline(reset, force, background = false, viewport = null) {
   const caseId = state.openCase?.id;
   if (!caseId) return;
+  if (force) timelineNative.invalidate();
   const sliding = viewport && viewport.scrollTop === undefined;
   if (!sliding) {
     clearTimeout(timelineFilterTimer);
@@ -8661,7 +8753,10 @@ async function loadTimeline(reset, force, background = false, viewport = null) {
     if (mine === timelineState.seq) {
       timelineState.request = null;
       timelineState.loading = false;
-      if (rendered && !sliding) scrollTimelineRows();
+      if (rendered && !sliding) {
+        scrollTimelineRows();
+        timelineNative.refresh();
+      }
     }
   }
 }
@@ -9925,8 +10020,8 @@ function renderPaneTabs() {
   $("pane-tabs").innerHTML = current
     ? `<div class="ptab active ptab-with-close" title="${escapeHtml(current.label)}">
          <span class="ptab-label">${escapeHtml(current.label)}</span>
-         <button type="button" class="ptab-close" id="close-analysis" aria-label="Close analysis"
-           title="Close this analysis — the file stays in the case">✕</button></div>`
+         ${current.result_grid ? "" : `<button type="button" class="ptab-close" id="close-analysis" aria-label="Close analysis"
+           title="Close this analysis — the file stays in the case">✕</button>`}</div>`
     : '<div class="ptab active">No analysis</div>';
   if (current) renderGridPreferences(current);
 }
@@ -10743,13 +10838,17 @@ function renderGrid(deferColumns = false, announce = true) {
       && (rule.target === null || rule.target === undefined);
     const paint = (plain ? ruleCss(rule) : "") + (quick ? ";" + tagRowStyle(tagPalette.get(quick.code) || defaultTagColours) : "");
     const style = paint ? ` style="${paint}"` : "";
+    const result = currentAnalysis()?.result_grid;
+    const noteControl = result
+      ? '<button type="button" class="grid-note-button" data-result-source aria-label="Open source row" title="Open source row">↗</button>'
+      : `<button type="button" class="grid-note-button" data-row-note aria-label="Edit row note"
+        title="${escapeHtml(note || "Edit row note")}">${escapeHtml(note) || '<span class="grid-note-empty" aria-hidden="true">✎</span>'}</button>`;
     return `<tr data-row="${escapeHtml(rowId)}" class="${selected ? "sel" : ""}${quick ? " tagged-row" : ""}"${style}>
       <td class="markcell"><div class="grid-row-controls"><button data-row-select type="button"
-        aria-label="Select row ${escapeHtml(rowId)}" aria-pressed="${selected}" title="Select row"></button><button class="cb${quick ? " quick-mark" : ""}${bookmark ? " marked" : ""}" type="button"
+        aria-label="Select row ${escapeHtml(rowId)}" aria-pressed="${selected}" title="Select row"></button>${result ? "" : `<button class="cb${quick ? " quick-mark" : ""}${bookmark ? " marked" : ""}" type="button"
         title="${escapeHtml(note || [quick?.label, bookmark && "Bookmarked", markHelp].filter(Boolean).join(" · "))}"
-        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark, tagPalette.size))}" aria-description="${markHelp}">${quick ? escapeHtml(quick.code || "●") : ""}</button></div></td>
-      <td class="grid-note-column"><button type="button" class="grid-note-button" data-row-note aria-label="Edit row note"
-        title="${escapeHtml(note || "Edit row note")}">${escapeHtml(note) || '<span class="grid-note-empty" aria-hidden="true">✎</span>'}</button></td>${cells}</tr>`;
+        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark, tagPalette.size))}" aria-description="${markHelp}">${quick ? escapeHtml(quick.code || "●") : ""}</button>`}</div></td>
+      <td class="grid-note-column">${noteControl}</td>${cells}</tr>`;
   });
   let nextRow = 0;
   const rendered = outline
@@ -10964,6 +11063,12 @@ async function showDetails(row) {
     box.innerHTML = '<div class="ph">Details of the selected row</div>';
     return;
   }
+  if (currentAnalysis()?.result_grid) {
+    showSelectedCell(row);
+    box.innerHTML = '<div class="detail-fields"><button type="button" class="btn">Open source row</button></div>';
+    box.querySelector("button").onclick = () => resultGrid.openSource(row[0]);
+    return;
+  }
   const recmd = Object.keys(currentRecmdColumns()).length > 0;
   if ((state.payload?.projection || recmd) && !row._complete) {
     showSelectedCell(row, true);
@@ -11064,6 +11169,7 @@ function showTab(name) {
   const selected = choice ? findings : tabs.find(tab => tab !== findings && tab.dataset.tab === name);
   if (!selected) return;
   if (name !== "search-results") searchResults.leaveGrid();
+  if (name !== "timeline") timelineNative.leave();
   if ($("doctabs").querySelector(".tab.active")?.dataset.tab !== name) rememberReviewPlace();
   findings.dataset.tab = choice ? name : "findings";
   $("findings-label").textContent = choice ? choice.textContent : "Findings";
@@ -11075,7 +11181,8 @@ function showTab(name) {
     status.classList.remove("err");
   }
   const focused = document.activeElement;
-  const split = copyPrefs.timeline !== "tab" && ["analyses", "timeline"].includes(name) && state.openCase;
+  const split = copyPrefs.timeline !== "tab" && ["analyses", "timeline"].includes(name) && state.openCase
+    && !(name === "timeline" && timelineNative.requested());
   const pane = $("search-results-view").parentElement;
   pane.classList.toggle("split-timeline", Boolean(split));
   pane.dataset.timelineSide = copyPrefs.timeline;
@@ -11099,6 +11206,7 @@ function showTab(name) {
   }
   memoryWorkspace.syncGrid();
   if (name === "search-results") searchResults.enterGrid();
+  if (name === "timeline") timelineNative.enter();
   if (tabs.includes(focused) || previousPanel?.style.display === "none") {
     selected.focus({ preventScroll: true });
   }
@@ -12489,6 +12597,10 @@ function wire() {
     if (event.target.closest("[data-row-select]")) {
       contextCell = null;
       selectRow(tr, event);
+      return;
+    }
+    if (event.target.closest("[data-result-source]")) {
+      await resultGrid.openSource(tr.dataset.row);
       return;
     }
     if (event.target.closest("[data-row-note]")) {

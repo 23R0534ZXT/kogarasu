@@ -7,6 +7,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.6] — 2026-12-17
+
+- Use the native Analyses grid for **All matches · overview**, with continuous scrolling, grouping, filters and source-row links.
+- Open the current **Timeline** events in the same grid from the Timeline tab.
+- Allow reads and filters on published grids while timeline builds and search tasks work in the background.
+
 ## [0.17.5] — 2026-12-17
 
 - Browse and search published memory plugin grids in **Explore**, including
@@ -758,6 +764,7 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
 [Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.5...v0.17.6
 [0.17.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.2...v0.17.3

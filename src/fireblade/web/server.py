@@ -857,6 +857,13 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/analyses/{index}/result-source/{row}")
+    def result_grid_source(identifier: str, index: int, row: int, recorded_path: str):
+        try:
+            return library.result_grid_citation(identifier, index, row, recorded_path)
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/api/cases/{identifier}/hunts")
     def hunts(identifier: str):
         return library.hunts(identifier)

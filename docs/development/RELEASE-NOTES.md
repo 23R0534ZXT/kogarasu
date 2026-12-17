@@ -1,3 +1,16 @@
+# Kogarasu 0.17.6 — Native grids for search and timeline results
+
+**All matches · overview** opens cross-source search results in the native
+Analyses grid. Browse all matches by scrolling, apply column filters, sort
+and group the rows, and jump straight to the original evidence.
+
+Choose **Analyses grid** in **Timeline** to review the events in the current
+scope with the same controls. The chart, lanes and source clock options
+remain available in the Timeline workspace.
+
+Timeline construction and search tasks leave published grids available
+for browsing and filtering while they run.
+
 # Kogarasu 0.17.5 — Searchable memory evidence in Explore
 
 **All plugin records** searches and browses published memory grids in the

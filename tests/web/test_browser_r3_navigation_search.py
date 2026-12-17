@@ -103,10 +103,10 @@ def test_case_search_opens_a_reusable_grid_with_source_rows(server):
         expect(result.locator("#body")).to_contain_text("Bravo")
 
         result.locator("#search-result-source").select_option("")
-        expect(result.locator("tbody tr[data-search-result]")).to_have_count(3)
-        expect(result.locator("tbody")).to_contain_text("Bravo evidence Needle")
-        expect(result.locator("tbody")).to_contain_text("Charlie evidence Needle")
-        result.get_by_role("button", name="Open source row").nth(1).click()
+        expect(result.locator("#search-result-native #body tr[data-row]")).to_have_count(3)
+        expect(result.locator("#body")).to_contain_text("Bravo evidence Needle")
+        expect(result.locator("#body")).to_contain_text("Charlie evidence Needle")
+        result.locator("#body").get_by_role("button", name="Open source row").nth(1).click()
         expect(page.locator("#source-row-modal")).to_be_visible()
         page.keyboard.press("Escape")
         page.click("#tab-analyses")
@@ -118,8 +118,48 @@ def test_case_search_opens_a_reusable_grid_with_source_rows(server):
             page.click("#search-submit")
         assert cached.value.json()["cached"] is True
         page.locator("#search-modal [data-act='settings-close']").click()
-        expect(result.locator("tbody tr[data-search-result]")).to_have_count(3)
+        expect(result.locator("#search-result-native #body tr[data-row]")).to_have_count(3)
         expect(result.locator("#search-result-history option")).to_have_count(1)
+
+
+def test_all_matches_scrolls_and_filters_the_native_grid(server):
+    name = "Continuous cross-source matches"
+    base, _, evidence = server
+    identifier = make_case(
+        server,
+        name,
+        "Label,Detail\n"
+        + "".join(f"Start,Needle initial record {index}\n" for index in range(500)),
+    )
+    more = evidence / identifier / "zz-last.csv"
+    more.write_text("Label,Detail\nLast,Needle final evidence\n")
+    httpx.post(
+        f"{base}/api/cases/{identifier}/import",
+        json={"source": str(more), "organization": "files"},
+        timeout=60,
+    ).raise_for_status()
+    with browser_page(base, name) as page:
+        page.select_option("#search-scope", "case")
+        page.fill("#search", "Needle")
+        page.click("#search-submit")
+        expect(page.locator("#global-summary")).to_contain_text("501 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        page.select_option("#search-result-source", "")
+        result = page.locator("#search-result-native")
+        expect(result.get_by_role("button", name="Sort by Analysis", exact=True)).to_be_visible(
+            timeout=15000
+        )
+        expect(page.locator("#search-result-next")).to_have_count(0)
+        result.locator("#gridbody").evaluate("grid => grid.scrollTop = grid.scrollHeight")
+        expect(result.locator("#body")).to_contain_text("Needle final evidence", timeout=10000)
+        result.get_by_role("textbox", name="Filter Matching values", exact=True).fill(
+            "final evidence"
+        )
+        expect(result.locator("#body tr[data-row]")).to_have_count(1)
+        result.get_by_role("button", name="Sort by Analysis", exact=True).click(button="right")
+        page.get_by_role("button", name="Group by this column", exact=True).click()
+        expect(result.locator("#group-chips")).to_contain_text("Analysis")
+        expect(result.locator("#body")).to_contain_text("zz-last.csv")
 
 
 def test_imports_can_redecode_one_file_without_replacing_original(server):
@@ -184,7 +224,9 @@ def test_search_link_keeps_original_record_after_another_session_closes_a_grid(s
         page.select_option("#search-result-source", "")
         # Another client closes Alpha; subsequent analysis indexes now name different files.
         httpx.delete(f"{base}/api/cases/{case}/analyses/{first['index']}").raise_for_status()
-        row = page.locator("#search-result-rows tr").filter(has_text="Bravo evidence Needle")
+        row = page.locator("#search-result-native #body tr[data-row]").filter(
+            has_text="Bravo evidence Needle"
+        )
         row.get_by_role("button", name="Open source row").click()
         expect(page.locator("#source-row-modal")).to_be_visible()
         expect(page.locator("#source-row-list")).to_contain_text("Bravo evidence Needle")
@@ -304,12 +346,12 @@ def test_saved_search_requires_refresh_after_evidence_changes(server):
         ).raise_for_status()
         page.select_option("#search-result-history", label="One · This case")
         expect(page.locator("#search-result-status")).to_contain_text("Refresh")
-        expect(page.locator("#search-result-rows tr[data-search-result]")).to_have_count(0)
+        expect(page.locator("#search-result-native #body tr[data-row]")).to_have_count(0)
         page.click("#search-result-refresh")
         expect(page.locator("#global-summary")).to_contain_text("2 hit(s)")
         page.locator("#search-modal [data-act='settings-close']").click()
         page.select_option("#search-result-source", "")
-        expect(page.locator("#search-result-rows tr[data-search-result]")).to_have_count(2)
+        expect(page.locator("#search-result-native #body tr[data-row]")).to_have_count(2)
 
 
 def test_library_search_can_use_the_real_grid_in_another_case(server):

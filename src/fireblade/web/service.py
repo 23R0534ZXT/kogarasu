@@ -280,7 +280,7 @@ class Library:
         self._idle = threading.Condition(self._lock)
         self._jobs: dict[str, dict] = {}
         self._case_operations: dict[str, threading.RLock] = {}
-        self._layout_readers: dict[str, threading.Lock] = {}
+        self._layout_readers: dict[str, tuple[threading.Lock, bool]] = {}
         self._activities: dict[str, int] = {}
         self._closing = False
         self._closed = False
@@ -288,6 +288,8 @@ class Library:
         self._downloads: dict[Path, str] = {}
         self._client_previews: dict[str, tuple] = {}
         self._search_cache = SearchCache()
+        self._result_grids = OrderedDict()
+        self._next_result_grid = 2**31
         self._collection_tree_cache = OrderedDict()
         self._collection_tree_bytes = 0
 
@@ -2203,6 +2205,12 @@ class Library:
         return fields
 
     def _grid_session(self, identifier, index):
+        with self._lock:
+            key = (identifier, index)
+            if key in self._result_grids:
+                fields = self._result_grids[key]
+                self._result_grids.move_to_end(key)
+                return fields
         case_data = self.library.read(identifier)
         session = self.library.session_path(case_data)
         try:
@@ -2217,13 +2225,13 @@ class Library:
         return {**fields, "display_timezone": case_data.get("display_timezone", "UTC")}
 
     @contextmanager
-    def _layout_copy(self, identifier):
+    def _layout_copy(self, identifier, *, shared_reads=False):
         # organize reads the originals and writes only new, unpublished files.
         # Stop admitting readers and drain the last one before restoring notes
         # or changing which analysis an index refers to.
         reader = threading.Lock()
         with self._lock:
-            self._layout_readers[identifier] = reader
+            self._layout_readers[identifier] = (reader, shared_reads)
         try:
             yield
         finally:
@@ -2238,12 +2246,16 @@ class Library:
         # Give it access when copying begins, even if it is already waiting.
         while not gate.acquire(timeout=0.1):
             with self._lock:
-                reader = self._layout_readers.get(identifier)
-            if reader is not None:
+                window = self._layout_readers.get(identifier)
+            if window is not None:
+                reader, shared_reads = window
                 with reader:
                     with self._lock:
-                        if self._layout_readers.get(identifier) is not reader:
+                        if self._layout_readers.get(identifier) is not window:
                             continue
+                    if shared_reads:
+                        yield
+                        return
                     with ExitStack() as handles:
                         self._local.layout_handles = handles
                         try:
@@ -2516,7 +2528,7 @@ class Library:
             "value_column": getattr(rule, "value_column", None),
         }
 
-    @_case_operation
+    @_case_operation(grid_read=True)
     def rules(self, identifier: str, index: int, *, resolve: bool = True) -> dict:
         """The colour rules of this analysis, kept in its own views table.
 
@@ -3917,10 +3929,15 @@ class Library:
             try:
                 handle = (
                     closing(Case(entry["path"], settings=self._settings(), shared_read=True))
-                    if entry["closed"]
+                    if entry["closed"] or progress is not None
                     else nullcontext(self._case_for(identifier, entry["index"], entry))
                 )
-                with handle as case, case.lock:
+                window = (
+                    self._layout_copy(identifier, shared_reads=True)
+                    if progress is not None
+                    else nullcontext()
+                )
+                with window, handle as case, case.lock:
                     self._verify_source_fingerprint(case, entry["source_info"])
                     view = View(search=needle)
                     count = int(case.count(view))
@@ -4034,6 +4051,159 @@ class Library:
             "unavailable": unavailable,
             "searched": len(cases),
         }
+
+    @_case_operation
+    def _register_result_grid(self, identifier, path, label):
+        self.library.read(identifier)
+        with self._lock:
+            index = self._next_result_grid
+            self._next_result_grid += 1
+            self._result_grids[identifier, index] = {
+                "recorded_path": str(path),
+                "source": "",
+                "source_info": {},
+                "timestamps": [],
+                "display_timezone": "UTC",
+                "result_grid": True,
+            }
+            expired = []
+            for key, fields in list(self._result_grids.items()):
+                if len(self._result_grids) <= 12:
+                    break
+                gate = self._case_operations[key[0]]
+                if not gate.acquire(blocking=False):
+                    continue
+                try:
+                    handle = self._open.pop(key, None)
+                    if handle is not None:
+                        handle.close()
+                    self._result_grids.pop(key)
+                    expired.append(Path(fields["recorded_path"]).parent)
+                finally:
+                    gate.release()
+        for folder in expired:
+            shutil.rmtree(folder, ignore_errors=True)
+        return {"index": index, "recorded_path": str(path), "label": label, "result_grid": True}
+
+    def _make_result_grid(self, identifier, label, columns, records, *, shared_reads=False):
+        from fireblade.web import result_grid
+
+        folder = Path(tempfile.mkdtemp(prefix="result-grid-", dir=self._temporary_dir))
+        try:
+            with (
+                self._layout_copy(identifier, shared_reads=True) if shared_reads else nullcontext()
+            ):
+                path = result_grid.write_grid(self, folder, columns, records)
+            return self._register_result_grid(identifier, path, label)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+
+    @_case_operation(grid_read=True)
+    def result_grid_citation(self, identifier, index, row, recorded_path):
+        from fireblade.web import result_grid
+
+        fields = self._assert_recorded_path(identifier, index, recorded_path)
+        if not fields or not fields.get("result_grid"):
+            raise ServiceError("This result grid has expired. Open it again.")
+        target = result_grid.citation(Path(fields["recorded_path"]).parent, row)
+        if not target:
+            raise ServiceError("The source record could not be located.")
+        return target
+
+    def search_result_grid(self, identifier, text, scope, selected=None):
+        """Freeze the current matches in an ordinary analysis without editing the case."""
+        self.library.read(identifier)
+        text = text.strip()
+        if not text:
+            raise ServiceError("Type some text to search for.")
+        response = self.cached_search(identifier, text, scope)
+        if response is None:
+            response = (
+                self.search_library(identifier, text, lambda _: None)
+                if scope == "library"
+                else self.search(identifier, text, limit=8)
+            )
+        sources = []
+        for group in response.get("cases", [response]):
+            record = self.library.read(group["case"])
+            matches = {
+                (entry["recorded_path"], entry["closed"]): entry
+                for entry in self._search_entries(record)
+                if entry["found"]
+            }
+            for item in group["analyses"]:
+                if selected and (group["case"], item["recorded_path"]) != selected:
+                    continue
+                if not item["count"]:
+                    continue
+                entry = matches.get((item["recorded_path"], item["closed"]))
+                if entry is None:
+                    raise ServiceError("The evidence changed. Refresh search.")
+                sources.append((group, item, entry))
+
+        def records():
+            needle = text.lower()
+            for group, item, entry in sources:
+                source_case = group["case"]
+                folder = self.library.folder(source_case)
+                with closing(
+                    Case(entry["path"], settings=self._settings(), shared_read=True)
+                ) as case:
+                    self._verify_source_fingerprint(case, entry["source_info"])
+                    view = View(search=text)
+                    if case.count(view) != item["count"]:
+                        raise ServiceError("The evidence changed. Refresh search.")
+                    headers = column_labels(case)
+                    step = min(512, case.settings.page_size)
+                    for offset in range(0, item["count"], step):
+                        page = case.page(view, offset=offset, limit=step)
+                        try:
+                            references = grid_review.record_keys(
+                                self, folder, case, [row[0] for row in page]
+                            )
+                        except (OSError, KeyError, ValueError):
+                            references = {}
+                        for row_id, *values in page:
+                            found = []
+                            for column, value in zip(headers, values):
+                                if (
+                                    value is not None
+                                    and (position := str(value).lower().find(needle)) >= 0
+                                ):
+                                    found.append(
+                                        (column, str(value)[max(0, position - 64) : position + 180])
+                                    )
+                                    if len(found) == 4:
+                                        break
+                            reference = references.get(row_id)
+                            yield (
+                                (
+                                    group["case_name"],
+                                    item["label"] + (" · closed" if item["closed"] else ""),
+                                    row_id,
+                                    grid_review.provenance(case, values)["file"],
+                                    " · ".join(name for name, _ in found),
+                                    "\n".join(value for _, value in found),
+                                ),
+                                {
+                                    "case": source_case,
+                                    "recorded_path": item["recorded_path"],
+                                    "analysis": item["index"],
+                                    "row": row_id,
+                                    "fields": [name for name, _ in found],
+                                    "reference": {"record": reference[0], "line": reference[1]}
+                                    if reference
+                                    else None,
+                                },
+                            )
+
+        return self._make_result_grid(
+            identifier,
+            "All matches · overview" if not selected else "Matching records",
+            ("Case", "Analysis", "Source row", "Source file", "Matching fields", "Matching values"),
+            records(),
+        )
 
     # -- actions and tracking ----------------------------------------------
 
@@ -5952,6 +6122,112 @@ class Library:
         return options, zones, orders
 
     @_case_operation
+    def timeline_result_grid(self, identifier, options):
+        from fireblade.core.timeline import utc_label
+
+        start, end = options.get("start"), options.get("end")
+        if start is not None and end is not None and int(start) > int(end):
+            raise ServiceError("The timeline window starts after its end.")
+        filters = {
+            "include_undated": bool(options.get("include_undated")),
+            "grouping": self._timeline_grouping(
+                options.get("groups") or [], options.get("group_path") or []
+            ),
+            "column_filters": timeline_column_options(
+                options.get("column_filters"), options.get("sort", "date")
+            ),
+        }
+        if options.get("sources") is not None:
+            filters["sources"] = [int(item) for item in options["sources"]]
+        if options.get("text"):
+            filters.update(
+                text=options["text"],
+                kind=options.get("kind") or "text",
+                exact=bool(options.get("exact")),
+            )
+        if options.get("bookmarks"):
+            filters["bookmarks"] = True
+        if start is not None:
+            filters["start"] = int(start)
+        if end is not None:
+            filters["end"] = int(end)
+
+        with self._timeline_lock:
+            store = self._timeline_store(
+                identifier,
+                options.get("dates"),
+                respect_filters=bool(options.get("respect_filters")),
+                live=options.get("live"),
+                progress=getattr(self._local, "task_progress", None),
+            )
+            where, args = store.where(**filters)
+            order, bindings = store._order(
+                options.get("sort", "date"), bool(options.get("descending"))
+            )
+            sources = {source["id"]: source for source in store.host_sources}
+
+            def records():
+                with store.lock:
+                    rows = store.db.execute(
+                        "SELECT source,row_id,time_ns,source_time,summary,note,clock_field,"
+                        "clock_status,clock_zone,clock_offset FROM events" + where + order,
+                        [*args, *bindings],
+                    )
+                    while batch := rows.fetchmany(512):
+                        for (
+                            source_id,
+                            row,
+                            ns,
+                            original,
+                            summary,
+                            note,
+                            field,
+                            status,
+                            zone,
+                            offset,
+                        ) in batch:
+                            source = sources[source_id]
+                            yield (
+                                (
+                                    utc_label(ns),
+                                    source["name"],
+                                    row,
+                                    summary,
+                                    note,
+                                    original,
+                                    field,
+                                    status,
+                                    zone,
+                                    offset,
+                                ),
+                                {
+                                    "case": identifier,
+                                    "analysis": source["analysis_index"],
+                                    "recorded_path": source["recorded_path"],
+                                    "row": row + source["row_offset"],
+                                },
+                            )
+
+            return self._make_result_grid(
+                identifier,
+                "Timeline events",
+                (
+                    "Date UTC",
+                    "Analysis",
+                    "Source row",
+                    "Summary",
+                    "Note",
+                    "Source time",
+                    "Date field",
+                    "Clock status",
+                    "Clock zone",
+                    "UTC offset (seconds)",
+                ),
+                records(),
+                shared_reads=True,
+            )
+
+    @_case_operation
     def timeline(self, *args, **kwargs) -> dict:
         """Counts the case's rows over time (see `_timeline`), one request at a time."""
         with self._timeline_lock:
@@ -6181,15 +6457,20 @@ class Library:
         if cache is None:
             store = TimelineStore(self._timeline_dir)
         try:
-            reader = WorkspaceReader(snapshots, settings=self._settings(), shared_read=True)
-            store.build(
-                reader,
-                columns=options,
-                timezones=zones,
-                date_orders=orders,
-                respect_filters=bool(respect_filters),
-                progress=progress or (lambda _text: None),
+            reader = WorkspaceReader(
+                snapshots, settings=replace(self._settings(), threads=1), shared_read=True
             )
+            # The timeline writes a private index. Ordinary grid reads can keep
+            # using the published session while the case gate excludes writers.
+            with self._layout_copy(identifier, shared_reads=True):
+                store.build(
+                    reader,
+                    columns=options,
+                    timezones=zones,
+                    date_orders=orders,
+                    respect_filters=bool(respect_filters),
+                    progress=progress or (lambda _text: None),
+                )
             store.set_display_timezone(data.get("display_timezone", "UTC"))
             # Merged grids can contain notes made since the original file analyses
             # were written. Reflect the active bookmark ledger on a cold build.
@@ -9442,6 +9723,20 @@ class Library:
                 live=payload.get("live") or None,
                 recorded_path=recorded_path,
             )
+        if kind == "search-overview":
+            selected = (
+                (str(payload["source_case"]), str(payload["recorded_path"]))
+                if payload.get("source_case") and payload.get("recorded_path")
+                else None
+            )
+            return lambda note: self.search_result_grid(
+                identifier,
+                str(payload.get("text") or ""),
+                str(payload.get("scope") or "case"),
+                selected,
+            )
+        if kind == "timeline-grid":
+            return lambda note: self.timeline_result_grid(identifier, payload)
         if kind == "timeline":
             return lambda note: self.timeline(
                 identifier,
@@ -9802,7 +10097,7 @@ class Library:
             "updated": recorded.get("updated"),
         }
 
-    @_case_operation
+    @_case_operation(grid_read=True)
     def filter_text(self, identifier: str, index: int, text: str) -> dict:
         """Parse a text filter (``Contains([User], 'a') And [ID] >= 10``) with the desktop's parser."""
         from fireblade.core.filter_text import parse_filter
@@ -10050,7 +10345,7 @@ class Library:
         case = self._case_for(identifier, index)
         return META_COLUMNS + column_labels(case)
 
-    @_case_operation
+    @_case_operation(grid_read=True)
     def column_values(
         self, identifier, index, column, text="", offset=0, context=None, *, recorded_path=None
     ):
@@ -10087,6 +10382,8 @@ class Library:
 
     @_case_operation
     def row_mark(self, identifier, index, row, code, label, expected, *, recorded_path=None):
+        if self._grid_session(identifier, index).get("result_grid"):
+            raise ServiceError("Open the source row to tag the evidence.")
         case = self._recorded_case(identifier, index, recorded_path)
         folder = self.library.folder(identifier)
         return grid_review.save_mark(
@@ -10095,6 +10392,8 @@ class Library:
 
     @_case_operation
     def row_marks(self, identifier, index, rows, code, label, *, recorded_path):
+        if self._grid_session(identifier, index).get("result_grid"):
+            raise ServiceError("Open the source row to tag the evidence.")
         if not recorded_path:
             raise ValueError("The original source identity is unavailable. Refresh the case.")
         case = self._recorded_case(identifier, index, recorded_path)
@@ -10351,7 +10650,7 @@ class Library:
         where, args = self._column_scope(case, context)
         return grid_review.column_stats(case, column, where, args)
 
-    @_case_operation
+    @_case_operation(grid_read=True)
     def empty_columns(self, identifier: str, index: int, context: dict | None = None) -> list[int]:
         """Grid positions empty across all evidence rows in the current filter and group path."""
         case = self._case_for(identifier, index)

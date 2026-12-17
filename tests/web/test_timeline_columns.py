@@ -121,3 +121,45 @@ def test_a_warm_timeline_index_reflects_bookmark_edits_on_the_exact_source(tmp_p
             browser.get(route + "/timeline", params={"bookmarks": True}).raise_for_status().json()
         )
         assert emptied["count"] == 0
+
+
+def test_timeline_build_allows_published_grid_reads_until_it_finishes(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from fireblade.core.timeline import TimelineStore
+
+    root = tmp_path / "cases"
+    case_id = InvestigationLibrary(root).create("Background timeline")["id"]
+    endpoint = f"/api/cases/{case_id}"
+    source = tmp_path / "events.csv"
+    source.write_text("Timestamp,Description\n2026-01-01T00:00:00Z,Still available\n")
+    started, release = Event(), Event()
+    original = TimelineStore.build
+
+    def hold_build(self, *args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(TimelineStore, "build", hold_build)
+    with TestClient(create_app(root)) as browser, ThreadPoolExecutor(max_workers=1) as pool:
+        browser.post(
+            endpoint + "/import", json={"source": str(source), "organization": "files"}
+        ).raise_for_status()
+        native = endpoint + "/analyses/0/rows"
+        browser.get(native).raise_for_status()  # Keep a real grid handle open, as in the UI.
+        job = (
+            browser.post(
+                endpoint + "/tasks", json={"kind": "timeline", "params": {"rebuild": True}}
+            )
+            .raise_for_status()
+            .json()["job"]
+        )
+        try:
+            assert started.wait(5)
+            visible = pool.submit(browser.get, native, params={"search": "Still available"})
+            assert visible.result(3).raise_for_status().json()["total"] == 1
+            assert browser.get(f"/api/tasks/{job}").raise_for_status().json()["status"] == "running"
+        finally:
+            release.set()

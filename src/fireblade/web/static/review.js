@@ -11,7 +11,7 @@ function analysisAt(index) {
 }
 
 function currentAnalysis() {
-  return analysisAt(state.analysis);
+  return resultGrid.analysis(state.analysis) || analysisAt(state.analysis);
 }
 
 let bookmarkPageRequest = 0, bookmarkWorkspaceCase = null, bookmarkWorkspaceOffset = 0;

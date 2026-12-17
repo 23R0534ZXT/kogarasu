@@ -515,22 +515,6 @@
           <span id="search-result-status" role="status"></span>
         </div>
         <div id="search-result-native" hidden></div>
-        <div id="search-result-overview" hidden>
-        <div class="gridwrap"><div class="gridbody" id="search-result-body">
-          <table id="search-result-table">
-            <colgroup><col style="width:140px"><col style="width:160px"><col style="width:72px">
-              <col style="width:240px"><col><col style="width:130px"></colgroup>
-            <thead><tr><th>Case</th><th>Analysis</th><th>Row</th><th>Source file</th>
-              <th>Matching fields and values</th><th>Evidence</th></tr></thead>
-            <tbody id="search-result-rows"></tbody>
-          </table>
-        </div></div>
-        <div class="pager">
-          <button class="btn" id="search-result-prev" disabled>Previous</button>
-          <button class="btn" id="search-result-next" disabled>Next</button>
-          <span class="info" id="search-result-page"></span>
-        </div>
-        </div>
       </div>
 
       <div id="graph-view" role="tabpanel" aria-labelledby="tab-findings" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
@@ -1300,7 +1284,12 @@
           <div class="chips" id="timeline-filter-chips" aria-label="Timeline column filters"></div>
           <button class="btn" id="timeline-column-clear" type="button" hidden>Clear column filters</button>
         </div>
-        <div class="gridwrap" style="flex:1">
+        <div class="filterbar">
+          <button type="button" class="btn" id="timeline-native-toggle" aria-pressed="false">Analyses grid</button>
+          <span id="timeline-native-status" role="status"></span>
+        </div>
+        <div id="timeline-native-grid" hidden></div>
+        <div class="gridwrap" id="timeline-classic-grid" style="flex:1">
           <div class="gridbody" id="timeline-body" tabindex="0" aria-label="Timeline event and group results">
             <table>
               <colgroup id="timeline-table-cols"><col style="width:170px"><col style="width:150px"><col style="width:100px"><col><col style="width:200px"></colgroup>

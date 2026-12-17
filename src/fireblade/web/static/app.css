@@ -1592,14 +1592,9 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 /* A result grid is a separate workspace, not a new copy of a case's evidence. */
 #tab-search-results[hidden]{display:none}
 #search-result-history,#search-result-source{max-width:290px;min-width:120px}
-#search-results-view,#search-result-native,#search-result-overview{min-width:0;min-height:0}
-#search-result-native,#search-result-overview{flex:1;display:flex;flex-direction:column}
-#search-result-native[hidden],#search-result-overview[hidden]{display:none}
-#search-result-table{min-width:920px}
-#search-result-table td{vertical-align:top}
-#search-result-table .search-match-values{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
-#search-result-table .search-match-values div{padding-block:3px}
-#search-result-table td:last-child{padding-block:5px}
+#search-results-view,#search-result-native,#timeline-native-grid{min-width:0;min-height:0}
+#search-result-native,#timeline-native-grid{flex:1;display:flex;flex-direction:column}
+#search-result-native[hidden],#timeline-native-grid[hidden],#timeline-classic-grid[hidden],#timeline-pager[hidden]{display:none}
 #search-result-status{font-weight:600}
 #grid-timeline{flex:none;min-width:0;background:var(--header);border-bottom:1px solid var(--border)}
 #grid-timeline [hidden]{display:none}

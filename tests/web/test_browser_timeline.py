@@ -43,6 +43,25 @@ def test_opening_a_built_timeline_only_reads_it_until_rebuild_is_clicked(server)
         expect(timeline_row).to_be_visible()
 
 
+def test_timeline_uses_the_native_grid_and_preserves_a_source_pivot(timeline):
+    from playwright.sync_api import expect
+
+    page = timeline
+    page.get_by_role("button", name="Analyses grid", exact=True).click()
+    grid = page.locator("#timeline-native-grid")
+    expect(grid.get_by_role("button", name="Sort by Date UTC", exact=True)).to_be_visible(
+        timeout=15000
+    )
+    expect(page.locator("#timeline-classic-grid")).to_be_hidden()
+    expect(page.locator("#timeline-hist")).to_be_visible()
+    grid.get_by_role("textbox", name="Filter Summary", exact=True).fill("b.example")
+    expect(grid.locator("#body tr[data-row]")).to_have_count(1)
+    expect(grid.locator("#body")).to_contain_text("http://b.example/")
+    grid.locator("#body").get_by_role("button", name="Open source row").click()
+    expect(page.locator("#source-row-modal")).to_be_visible()
+    expect(page.locator("#source-row-list")).to_contain_text("http://b.example/")
+
+
 def _events():
     lines = ["Time,User,SourceIp"]
     for i in range(EVENTS):
