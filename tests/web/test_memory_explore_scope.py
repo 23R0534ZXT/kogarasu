@@ -52,7 +52,11 @@ def publish(
     if body is not None:
         file = output / "observation.csv"
         file.write_bytes(body.encode())
-        entry.update(file=file.name, sha256=hashlib.sha256(body.encode()).hexdigest(), row_count=1)
+        entry.update(
+            file=file.name,
+            sha256=hashlib.sha256(body.encode()).hexdigest(),
+            row_count=len(body.splitlines()) - 1,
+        )
     else:
         entry["row_count"] = 0
         if status == "empty":
@@ -181,6 +185,50 @@ def test_explore_previews_one_published_observation_per_plugin_and_keeps_cross_r
         graph = client.get(url, params={"scope": "source"}).raise_for_status().json()
         assert len(graph["nodes"]) == 1
         assert graph["entities"] == []
+
+
+def test_explore_records_cover_late_rows_unknown_plugins_and_the_capture_scope(published_process):
+    library, client, case_id, source, anchor = published_process
+    plugin = "volatility3.plugins.windows.custom.Custom"
+    body = "PID,Name,Detail\n" + "".join(
+        f"{4 if row == 625 else 40},Observation {row},unique-marker-{row:04}\n"
+        for row in range(1, 626)
+    )
+    owner, result = publish(library, case_id, source, 31, plugin, body, created="2024-01-03")
+    publish(
+        library,
+        case_id,
+        source,
+        32,
+        plugin,
+        "PID,Name\n42,Earlier observation\n",
+        created="2024-01-02",
+    )
+    publish(
+        library,
+        case_id,
+        {**source, "sha256": "a" * 64},
+        33,
+        plugin,
+        "PID,Name\n4,Wrong capture\n",
+        created="2024-01-04",
+    )
+    route = f"/api/cases/{case_id}/memory/runs/{anchor}/explore/records"
+
+    def page(**params):
+        return client.get(route, params={"scope": "source", **params}).raise_for_status().json()
+
+    first = page(catalog=True)
+    [first_result] = [item for item in first["results"] if item["run_id"] == owner]
+    assert len(first["results"]) == 3
+    assert [row["row_id"] for row in first["rows"]] == list(range(1, 41))
+    assert page(**first["next"])["rows"][0]["row_id"] == 41
+    [hit] = page(query="unique-marker-0625", result=first_result["key"])["rows"]
+    assert hit["matches"] == [["Detail", "unique-marker-0625"]]
+    assert hit["reference"]["row_id"] == 625
+    assert hit["reference"]["recorded_path"] == result["recorded_path"]
+    assert [row["reference"]["run_id"] for row in page(query="pid:4")["rows"]] == [owner, anchor]
+    assert page(scope="run", query="unique-marker-0625")["rows"] == []
 
 
 @pytest.fixture

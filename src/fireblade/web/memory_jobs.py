@@ -347,8 +347,8 @@ class MemoryRuns:
 
         return memory_statistics.summarize(source_id, receipts())
 
-    def explore_source_results(self, case_id, anchor):
-        """Resolve one published analysis per plugin on the anchor's captured bytes."""
+    def explore_source_results(self, case_id, anchor, *, all_results=False):
+        """Resolve published analyses on the anchor's captured bytes."""
         source_id = anchor["source_id"]
         source = anchor.get("source")
         digest = (
@@ -386,8 +386,9 @@ class MemoryRuns:
                     yield run
 
         latest = {}
+        published = []
         for run in same_capture_receipts():
-            if run.get("removed_at") or run.get("operation") == "extract":
+            if run.get("removed_at") or (not all_results and run.get("operation") == "extract"):
                 continue
             results = run.get("results")
             created = run.get("created")
@@ -413,9 +414,14 @@ class MemoryRuns:
                 if (
                     status not in ("complete", "empty")
                     or entry.get("removed_at")
-                    or entry.get("operation") == "extract"
                     or (status == "complete" and not entry.get("storage"))
-                    or not memory_artifacts.explore_category(plugin)
+                    or (
+                        not all_results
+                        and (
+                            entry.get("operation") == "extract"
+                            or not memory_artifacts.explore_category(plugin)
+                        )
+                    )
                 ):
                     continue
                 attempt = entry.get("attempt")
@@ -427,22 +433,22 @@ class MemoryRuns:
                 except (AttributeError, KeyError, TypeError):
                     incomplete = True
                     continue
+                if all_results:
+                    published.append(((created, run["id"], attempt, position), run["id"], entry))
+                    continue
                 key = (plugin in general, recorded_at, created, attempt, position, run["id"])
                 if plugin not in latest or key > latest[plugin][0]:
                     latest[plugin] = key, run["id"], entry
 
+        ordered = sorted(
+            published if all_results else latest.values(), key=lambda item: item[0], reverse=True
+        )
         records = {}
-        order = {}
-        for key, run_id, entry in latest.values():
+        for _, run_id, entry in ordered:
             records.setdefault(run_id, {"results": []})["results"].append(entry)
-            order[entry["plugin_id"]] = key
         self._resolve_grid_links(case_id, records)
-        results = [
-            (run_id, entry) for run_id, record in records.items() for entry in record["results"]
-        ]
-        return sorted(
-            results, key=lambda result: order[result[1]["plugin_id"]], reverse=True
-        ), incomplete
+        resolved = {run_id: iter(record["results"]) for run_id, record in records.items()}
+        return [(run_id, next(resolved[run_id])) for _, run_id, _ in ordered], incomplete
 
     def _check_request(self, case_id, request):
         storage = self.sources(case_id)

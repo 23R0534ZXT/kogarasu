@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from hashlib import sha256
 from threading import Event
 from typing import Annotated, Any, Literal
 
+import duckdb
 from anyio import CapacityLimiter, create_task_group, from_thread, to_thread
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -516,6 +518,125 @@ def memory_router(library, command=None):
             return response
 
         return _invoke(graph)
+
+    @router.get("/runs/{run_id}/explore/records")
+    def explore_records(
+        identifier: str,
+        run_id: str,
+        scope: Literal["run", "source"] = "run",
+        query: Annotated[str, Query(max_length=240)] = "",
+        result: Annotated[str, Query(max_length=64)] = "",
+        cursor: Annotated[str, Query(max_length=64)] = "",
+        after: Annotated[int, Query(ge=0, lt=2**63)] = 0,
+        catalog: bool = False,
+    ):
+        def page():
+            run = service.get(identifier, run_id, resolve=scope == "run")
+            if scope == "source":
+                receipts, incomplete = service.explore_source_results(
+                    identifier, run, all_results=True
+                )
+            else:
+                receipts = ((run_id, entry) for entry in run["results"])
+                incomplete = False
+            sources = {}
+            unavailable = 0
+            for owner, entry in receipts:
+                if (
+                    entry.get("status") != "complete"
+                    or entry.get("removed_at")
+                    or not entry.get("storage")
+                    or not entry.get("row_count")
+                ):
+                    continue
+                index, path = entry.get("analysis_index"), entry.get("recorded_path")
+                if not isinstance(index, int) or not path:
+                    unavailable += 1
+                    continue
+                key = sha256(
+                    json.dumps([owner, entry["attempt"], entry["plugin_id"], path]).encode()
+                ).hexdigest()
+                sources[key] = (owner, entry)
+            if result and result not in sources:
+                raise FileNotFoundError("This result is no longer available in Explore.")
+            keys = [result] if result else list(sources)
+            if cursor and cursor not in keys:
+                raise MemoryConflict("The result inventory changed. Refresh the records list.")
+            start = keys.index(cursor) if cursor else 0
+            rows = []
+            unreadable = []
+            next_page = None
+            # Cap both rows and grids opened during a request. Advance by exact source row IDs.
+            stop = min(start + 12, len(keys))
+            for position in range(start, stop):
+                key = keys[position]
+                owner, entry = sources[key]
+                remaining = 40 - len(rows)
+                try:
+                    batch, more = library.memory_record_page(
+                        identifier,
+                        entry["analysis_index"],
+                        entry["recorded_path"],
+                        query.strip(),
+                        after if position == start and cursor else 0,
+                        remaining,
+                    )
+                except (ServiceError, OSError, duckdb.Error):
+                    unreadable.append(entry.get("title") or entry["plugin_id"])
+                    continue
+                for item in batch:
+                    rows.append(
+                        {
+                            **item,
+                            "result": key,
+                            "title": entry.get("title") or entry["plugin_id"],
+                            "kind": memory_artifacts.explore_category(entry["plugin_id"])
+                            or "context",
+                            "reference": {
+                                "case_id": identifier,
+                                "source_id": run["source_id"],
+                                "run_id": owner,
+                                "plugin": entry["plugin_id"],
+                                "attempt": entry["attempt"],
+                                "recorded_path": entry["recorded_path"],
+                                "row_id": item["row_id"],
+                            },
+                        }
+                    )
+                if more:
+                    next_page = {"cursor": key, "after": batch[-1]["row_id"]}
+                    break
+                if len(rows) == 40:
+                    stop = position + 1
+                    break
+            if next_page is None and stop < len(keys):
+                next_page = {"cursor": keys[stop], "after": 0}
+            return {
+                "rows": rows,
+                "next": next_page,
+                "unavailable": unavailable,
+                "incomplete": incomplete,
+                "unreadable": unreadable,
+                **(
+                    {
+                        "results": [
+                            {
+                                "key": key,
+                                "title": entry.get("title") or entry["plugin_id"],
+                                "plugin": entry["plugin_id"],
+                                "attempt": entry["attempt"],
+                                "run_id": owner,
+                                "rows": entry["row_count"],
+                            }
+                            for key, (owner, entry) in sources.items()
+                        ]
+                    }
+                    if catalog
+                    else {}
+                ),
+            }
+
+        return _invoke(page)
 
     def yara_run(identifier, run_id):
         run = service.get(identifier, run_id, resolve=False)

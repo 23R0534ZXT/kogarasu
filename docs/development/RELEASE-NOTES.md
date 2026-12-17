@@ -1,3 +1,16 @@
+# Kogarasu 0.17.5 — Searchable memory evidence in Explore
+
+**All plugin records** searches and browses published memory grids in the
+selected run or across runs for the same capture. Filter by plugin result,
+look up a process ID, and open the exact row in its native analysis grid.
+Records outside the initial graph preview can be brought onto the graph
+without loading the entire result set.
+
+**Explore** pages the graph and keeps the selected record, zoom and position
+when you return from a source row. **Investigate** adds result filters and
+groups secondary actions under **Image tools**. The Memory workspace uses
+Kogarasu’s Qt-style controls and native grid.
+
 # Kogarasu 0.17.4 — Clearer memory investigations
 
 Choose an image and a run in **Memory**. Use **Investigate** to open plugin

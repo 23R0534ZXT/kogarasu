@@ -1,6 +1,6 @@
 # [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.4](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.4)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.5](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.5)
 
 [![GitHub stars](https://img.shields.io/github/stars/23R0534ZXT/kogarasu?style=flat-square&logo=github&logoColor=F5EEE2&label=stars&labelColor=18191B&color=E76B50)](https://github.com/23R0534ZXT/kogarasu/stargazers)
 [![Approximate README badge loads](https://hits.sh/github.com/23R0534ZXT/kogarasu/README.svg?style=flat-square&label=README%20loads&color=E76B50&labelColor=18191B)](https://hits.sh/ "Approximate badge loads, not unique visitors; affected by GitHub caching")
@@ -16,6 +16,18 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+
+## Explore memory evidence in 0.17.5
+
+Open **All plugin records** in **Explore** to search and browse published plugin
+grids from the selected run or all runs for the same capture. Filter by plugin
+result, search across fields or find records sharing a process ID. Open any
+available match at its source row or bring it onto the graph. The graph and
+record browser load results page by page.
+
+**Investigate** groups secondary image actions in **Image tools** and makes
+plugin results easier to scan and filter. Return from a result grid to its
+plugin, or jump back to the same selection in **Explore** after opening evidence.
 
 ## Memory investigation in 0.17.4
 

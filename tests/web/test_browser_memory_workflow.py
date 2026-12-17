@@ -763,6 +763,7 @@ def test_memory_library_copies_and_exports_a_saved_yara_set(server):
             ),
         )
         page.get_by_role("tab", name="Memory", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="YARA library…", exact=True).click()
         library = page.get_by_role("dialog", name="YARA library")
         library.get_by_label("Library", exact=True).select_option("sets")
@@ -805,6 +806,7 @@ def test_memory_yara_library_imports_an_explicit_public_github_url(server):
         page.get_by_role("tab", name="Cases", exact=True).click()
         page.get_by_role("cell", name=name, exact=True).dblclick()
         page.get_by_role("tab", name="Memory", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="YARA library…", exact=True).click()
         library = page.get_by_role("dialog", name="YARA library")
         library.get_by_role("button", name="Import from GitHub…", exact=True).click(timeout=1500)
@@ -846,6 +848,7 @@ def test_memory_yara_library_keeps_the_origin_of_a_local_rule_file(server):
             f"{endpoint}/yara-rules/training/download", lambda route: route.fulfill(body=content)
         )
         page.get_by_role("tab", name="Memory", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="YARA library…", exact=True).click()
         library = page.get_by_role("dialog", name="YARA library")
         library.get_by_label("Load a rule file", exact=True).set_input_files(
@@ -885,6 +888,7 @@ def test_memory_symbol_dialog_reports_a_blocked_removal_then_refreshes(server):
         page.route(endpoint, lambda route: route.fulfill(json=memory))
         page.route(f"{endpoint}/symbols/symbols", remove)
         page.get_by_role("tab", name="Memory", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="Symbols…", exact=True).click()
         dialog = page.get_by_role("dialog", name="Memory symbols")
         control = dialog.get_by_role("button", name="Remove symbols kernel.json", exact=True)

@@ -177,7 +177,9 @@ def test_archive_errors_preserve_the_source_and_allow_retrying_member_import(ser
         )
         expect(page.get_by_role("button", name="Run analysis…", exact=True)).to_be_disabled()
         browse = page.get_by_role("button", name="Browse archive…", exact=True)
-        expect(browse).to_be_focused()
+        menu = page.locator("#memory-image-menu > summary")
+        expect(menu).to_be_focused()
+        menu.click()
         browse.click()
         chooser.get_by_label("Archive member", exact=True).select_option("first")
         submit = chooser.get_by_role("button", name="Import selected image", exact=True)
@@ -217,6 +219,7 @@ def test_closing_archive_chooser_aborts_its_pending_read_and_allows_retry(server
         expect(chooser).not_to_be_visible()
         assert page.evaluate("window.archiveRead") == "aborted"
 
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="Browse archive…", exact=True).click()
         chooser.get_by_label("Archive member", exact=True).select_option(label="linux/second.raw")
         expect(chooser.get_by_role("button", name="Import selected image")).to_be_enabled()

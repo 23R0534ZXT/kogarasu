@@ -41,6 +41,13 @@ def test_empty_memory_workspace_keeps_controls_and_status_stacked(server):
         expect(status).to_be_visible()
         expect(memory.get_by_role("button", name="Add image…", exact=True)).to_be_enabled()
         expect(memory.get_by_role("button", name="Run analysis…", exact=True)).to_be_disabled()
+        tools = memory.locator("#memory-image-menu > summary")
+        tools.focus()
+        tools.press("Enter")
+        expect(memory.get_by_role("button", name="Symbols…", exact=True)).to_be_visible()
+        tools.press("Escape")
+        expect(memory.get_by_role("button", name="Symbols…", exact=True)).to_be_hidden()
+        expect(tools).to_be_focused()
         for panel in ["run-tools", "statistics", "explore-view", "results", "files"]:
             expect(memory.locator(f"#memory-{panel}")).to_be_hidden()
 
@@ -153,6 +160,23 @@ def test_memory_result_uses_the_native_analysis_grid(server):
         page.get_by_role("tab", name="Memory", exact=True).click()
         expect(page.locator("#body")).to_contain_text("inventory.exe")
         expect(page.locator("#body")).not_to_contain_text("analyst")
+        page.get_by_role("textbox", name="Filter Image", exact=True).fill("inventory")
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        page.get_by_role("button", name="← Back to results", exact=True).click()
+        opener = page.get_by_role("button", name="Open Process list", exact=True)
+        expect(opener).to_be_focused()
+        search = page.get_by_role("searchbox", name="Filter plugin results", exact=True)
+        search.fill("missing plugin")
+        expect(opener).to_be_hidden()
+        expect(page.get_by_text("No plugin results match these filters.")).to_be_visible()
+        search.fill("Process")
+        expect(opener).to_be_visible()
+        opener.press("Enter")
+        expect(page.locator("#body")).to_contain_text("inventory.exe")
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        expect(page.get_by_role("textbox", name="Filter Image", exact=True)).to_have_value(
+            "inventory"
+        )
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Memory acquisition uses POSIX storage")
@@ -461,6 +485,7 @@ def test_missing_memory_symbols_guide_the_analyst_to_import(server):
         expect(
             page.get_by_text("The memory image needs exact symbols.", exact=True)
         ).to_be_visible()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="Symbols…", exact=True).click(timeout=1500)
         dialog = page.get_by_role("dialog", name="Memory symbols")
         dialog.get_by_label("Symbol file").set_input_files(
@@ -487,6 +512,7 @@ def test_memory_symbols_can_select_a_verified_zip_member(server):
 
     with browser_page(server[0], name) as page:
         page.get_by_role("tab", name="Memory", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="Symbols…", exact=True).click()
         dialog = page.get_by_role("dialog", name="Memory symbols")
         dialog.get_by_label("Operating system").select_option("linux")
@@ -532,6 +558,7 @@ def test_completed_symbol_upload_updates_a_reopened_dialog(server):
         page.route(f"{endpoint}/symbols/package?**", lambda route: pending.append(route))
         page.get_by_role("tab", name="Memory", exact=True).click()
         symbols = page.get_by_role("button", name="Symbols…", exact=True)
+        page.locator("#memory-image-menu > summary").click()
         symbols.click()
         dialog = page.get_by_role("dialog", name="Memory symbols")
         file = dialog.get_by_label("Symbol file")
@@ -542,6 +569,7 @@ def test_completed_symbol_upload_updates_a_reopened_dialog(server):
         with page.expect_request(lambda request: "/symbols/package?" in request.url):
             dialog.get_by_role("button", name="Add symbols", exact=True).click()
         dialog.get_by_role("button", name="Close", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         symbols.click()
         file.set_input_files({"name": "new.json", "mimeType": "application/json", "buffer": b"{}"})
         [route] = pending
@@ -784,6 +812,7 @@ def test_memory_yara_library_saves_a_reusable_rule(server):
             ),
         )
         page.get_by_role("tab", name="Memory", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="YARA library…", exact=True).click(timeout=1500)
         dialog = page.get_by_role("dialog", name="YARA library")
         dialog.get_by_label("YARA name", exact=True).fill("Training rule")

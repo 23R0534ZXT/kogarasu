@@ -7,6 +7,14 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.5] — 2026-12-17
+
+- Browse and search published memory plugin grids in **Explore**, including
+  results outside the initial graph preview.
+- Add paged graph navigation, process ID lookup and source-row pivots.
+- Refresh the Memory workspace layout, add result filters and preserve the
+  graph selection and zoom when returning from the evidence grid.
+
 ## [0.17.4] — 2026-12-17
 
 - Organize Memory into **Investigate**, **Explore** and **Extracted files**.
@@ -750,6 +758,7 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
 [Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.1...v0.17.2

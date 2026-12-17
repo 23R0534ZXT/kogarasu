@@ -58,6 +58,7 @@ def test_memory_source_removal_preserves_the_scope_on_refusal_and_removes_only_t
         page.route(f"{endpoint}/sources/*", remove)
         page.get_by_role("tab", name="Memory", exact=True).click()
         button = page.get_by_role("button", name="Remove image…", exact=True)
+        page.locator("#memory-image-menu > summary").click()
         button.click(timeout=1500)
         dialog = page.get_by_role("dialog", name="Remove memory image")
         expect(dialog).to_contain_text("analysed.raw")
@@ -67,6 +68,7 @@ def test_memory_source_removal_preserves_the_scope_on_refusal_and_removes_only_t
         expect(page.get_by_role("combobox", name="Image", exact=True)).to_have_value("analysed")
         expect(page.get_by_role("combobox", name="Run", exact=True)).to_have_value("recorded")
         page.get_by_role("combobox", name="Image", exact=True).select_option("spare")
+        page.locator("#memory-image-menu > summary").click()
         button.click()
         expect(dialog).to_contain_text("spare.raw")
         dialog.get_by_role("button", name="Remove image", exact=True).click()
@@ -94,6 +96,7 @@ def test_memory_image_label_can_change_and_clear_without_renaming_the_acquisitio
         page.get_by_role("tab", name="Memory", exact=True).click()
         control = page.get_by_role("button", name="Edit image label…", exact=True)
         selected = page.get_by_role("combobox", name="Image", exact=True)
+        page.locator("#memory-image-menu > summary").click()
         control.click(timeout=1500)
         dialog = page.get_by_role("dialog", name="Edit memory image label", exact=True)
         field = dialog.get_by_label("Image label", exact=True)
@@ -107,6 +110,7 @@ def test_memory_image_label_can_change_and_clear_without_renaming_the_acquisitio
         saved = httpx.get(endpoint).raise_for_status().json()["sources"][0]
         assert (saved["name"], saved["sha256"]) == (source["name"], source["sha256"])
         assert saved["label"] == "Acquisition from workstation three"
+        page.locator("#memory-image-menu > summary").click()
         control.click()
         expect(field).to_have_value(saved["label"])
         field.fill("")
@@ -135,6 +139,7 @@ def test_memory_manual_indicator_uses_server_defined_types_and_appears_in_native
 
     with browser_page(server[0], name) as page:
         page.get_by_role("tab", name="Memory", exact=True).click()
+        page.locator("#memory-image-menu > summary").click()
         page.get_by_role("button", name="Track indicator…", exact=True).click(timeout=1500)
         dialog = page.get_by_role("dialog", name="Track memory indicator")
         expect(dialog).to_contain_text("WK-03.raw")

@@ -80,6 +80,84 @@ def open_explore(page):
     return page.get_by_role("region", name="Process graph canvas")
 
 
+def test_explore_pages_large_graphs_and_finds_published_rows_outside_the_preview(server):
+    name = "Explore large published inventory"
+    endpoint, memory, graph = memory_case(server, name)
+    graph["nodes"] = [
+        {"id": f"entry-{i}", "pid": i, "name": f"process-{i:04d}"} for i in range(1, 1201)
+    ]
+    graph["edges"] = []
+    calls = []
+
+    def records(route):
+        from urllib.parse import parse_qs, urlsplit
+
+        params = parse_qs(urlsplit(route.request.url).query)
+        calls.append(params)
+        row_id = 625 if params.get("query") == ["unique tail record"] else 1
+        route.fulfill(
+            json={
+                "results": [
+                    {
+                        "key": "plugin",
+                        "title": "Custom plugin",
+                        "rows": 625,
+                        "run_id": "run",
+                        "attempt": 1,
+                    }
+                ]
+                if "catalog" in params
+                else None,
+                "rows": [
+                    {
+                        "result": "plugin",
+                        "title": "Custom plugin",
+                        "row_id": row_id,
+                        "kind": "context",
+                        "fields": {"Name": "unique tail record"},
+                        "matches": [],
+                        "reference": {"run_id": "run", "plugin": "custom", "row_id": row_id},
+                    }
+                ],
+                "next": None,
+            }
+        )
+
+    with browser_page(server[0], name, width=1280) as page:
+        page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(
+            f"{endpoint}/runs/run/explore?scope=source", lambda route: route.fulfill(json=graph)
+        )
+        page.route(f"{endpoint}/runs/run/explore/records?*", records)
+        canvas = open_explore(page)
+        cards = canvas.locator(".memory-explore-node")
+        expect(cards).to_have_count(96)
+        for _ in range(3):
+            page.get_by_role("button", name="Next graph page").click()
+        expect(
+            canvas.get_by_role("button", name="process-0289 · PID 289", exact=True)
+        ).to_have_count(1)
+        expect(cards).to_have_count(96)
+        page.get_by_role("searchbox", name="Filter processes").fill("process-1200")
+        expect(
+            canvas.get_by_role("button", name="process-1200 · PID 1200", exact=True)
+        ).to_have_count(1)
+        page.get_by_role("button", name="All plugin records").click()
+        expect(page.get_by_role("combobox", name="Published plugin result")).to_contain_text(
+            "Custom plugin"
+        )
+        page.get_by_role("searchbox", name="Search all plugin records").fill("unique tail record")
+        page.get_by_role("button", name="Search records").click()
+        record = (
+            page.get_by_role("table", name="Published plugin records").get_by_role("row").nth(1)
+        )
+        expect(record).to_contain_text("625")
+        assert calls[-1]["query"] == ["unique tail record"]
+        record.get_by_role("button", name="Show on graph").click()
+        expect(canvas.get_by_role("button", name="unique tail record", exact=True)).to_be_focused()
+        expect(cards).to_have_count(1)
+
+
 def test_explore_follows_recorded_neighbors_and_opens_the_exact_native_row(server):
     name = "Memory graph evidence"
     endpoint, memory, graph = memory_case(server, name)
@@ -111,6 +189,17 @@ def test_explore_follows_recorded_neighbors_and_opens_the_exact_native_row(serve
         )
         expect(page.locator('#body tr[data-row="2"]')).to_be_focused()
         expect(page.locator('#body tr[data-row="2"]')).to_contain_text("inventory.exe")
+        page.get_by_role("button", name="← Back to Explore", exact=True).click()
+        expect(page.get_by_role("tab", name="Explore", exact=True)).to_have_attribute(
+            "aria-selected", "true"
+        )
+        expect(child).to_be_focused()
+        page.get_by_role("combobox", name="Graph layout", exact=True).select_option("map")
+        expect(child).to_have_attribute("aria-pressed", "true")
+        expect(details).to_contain_text("0xff30")
+        page.get_by_role("tab", name="Investigate", exact=True).click()
+        page.get_by_role("tab", name="Explore", exact=True).click()
+        expect(child).to_have_attribute("aria-pressed", "true")
         assert page.evaluate(
             "document.querySelector('#analysis-view') === window.nativeMemoryEvidenceGrid"
         )
@@ -190,9 +279,8 @@ def test_explore_filters_and_resets_the_canvas_without_crossing_run_scope(server
         ).to_be_visible()
         assert anchor.bounding_box()["width"] == before
 
-        page.get_by_role("combobox", name="Run", exact=True).select_option("second")
         with page.expect_request(f"{endpoint}/runs/second/explore?scope=source"):
-            page.get_by_role("tab", name="Explore", exact=True).click()
+            page.get_by_role("combobox", name="Run", exact=True).select_option("second")
         page.get_by_role("combobox", name="Run", exact=True).select_option("run")
         entered[0].fulfill(
             json={"nodes": [{"id": "stale", "name": "wrong-run", "pid": 1}], "edges": []}

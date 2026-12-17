@@ -10525,6 +10525,76 @@ class Library:
         return view
 
     @_case_operation(grid_read=True)
+    def memory_record_page(self, identifier, index, recorded_path, query, after, limit):
+        """Read a small page of published memory rows in source order."""
+        case = self._recorded_case(identifier, index, recorded_path)
+        limit = min(limit, case.settings.page_size)
+        with case.operation():
+            headers = column_labels(case)
+            pid = re.fullmatch(r"pid:([0-9]{1,10})", query, re.IGNORECASE)
+            if pid:
+                columns = [
+                    case.column(i)
+                    for i, header in enumerate(case.headers)
+                    if re.sub(r"[^a-z0-9]", "", header.casefold())
+                    in {"pid", "processid", "tgid", "ownerpid"}
+                ]
+                if not columns:
+                    return [], False
+                where = (
+                    " WHERE ("
+                    + " OR ".join(f"TRY_CAST({column} AS DOUBLE) = ?" for column in columns)
+                    + ")"
+                )
+                args = [int(pid[1])] * len(columns)
+            else:
+                where, args = case.where(View(search=query))
+            where += " AND" if where else " WHERE"
+            ids = [
+                row[0]
+                for row in case.db.execute(
+                    "SELECT __row_id FROM events"
+                    + where
+                    + " __row_id > ? ORDER BY __row_id LIMIT ?",
+                    [*args, after, limit + 1],
+                ).fetchall()
+            ]
+            if not ids:
+                return [], False
+            # Read bounded excerpts only, even when a plugin emitted multi-megabyte cells.
+            columns = [
+                (label, case.column(i))
+                for i, label in enumerate(headers)
+                if not label.startswith("__")
+            ]
+            display = columns[:16]
+            match_columns = columns if query and not pid else []
+            projections = [f"left(CAST({column} AS VARCHAR), 240)" for _, column in display]
+            bindings = []
+            for _, column in match_columns:
+                value = f"CAST({column} AS VARCHAR)"
+                match = f"strpos(lower({value}), ?)"
+                projections.append(
+                    f"CASE WHEN {match} > 0 THEN substr({value}, greatest({match} - 32, 1), 192) END"
+                )
+                bindings.extend([query.lower(), query.lower()])
+            selected = ", ".join(["__row_id", *projections])
+            rows = case.db.execute(
+                f"SELECT {selected} FROM events WHERE __row_id IN (SELECT unnest(?::BIGINT[])) ORDER BY __row_id",
+                [*bindings, ids[:limit]],
+            ).fetchall()
+            previews = []
+            for row_id, *values in rows:
+                fields = {label[:120]: value for (label, _), value in zip(display, values) if value}
+                matches = [
+                    (label[:120], value)
+                    for (label, _), value in zip(match_columns, values[len(display) :])
+                    if value
+                ][:4]
+                previews.append({"row_id": row_id, "fields": fields, "matches": matches})
+            return previews, len(ids) > limit
+
+    @_case_operation(grid_read=True)
     def rows(
         self,
         identifier: str,

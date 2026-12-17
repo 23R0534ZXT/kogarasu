@@ -251,12 +251,16 @@
   <div class="work">
     <div class="pane">
       <section id="memory-view" role="tabpanel" aria-labelledby="tab-memory" tabindex="0" style="display:none">
-        <div class="filterbar">
-          <label for="memory-source">Image</label><select class="select" id="memory-source"></select>
-          <label for="memory-run">Run</label><select class="select" id="memory-run"></select>
-          <button type="button" class="btn" id="memory-add">Add image…</button>
-          <button type="button" class="btn" id="memory-run-open">Run analysis…</button>
-          <button type="button" class="btn" id="memory-back-results" hidden>Results</button>
+        <div class="filterbar memory-context">
+          <div class="memory-context-field">
+            <label for="memory-source">Image</label><select class="select" id="memory-source"></select>
+            <button type="button" class="btn" id="memory-add">Add image…</button>
+          </div>
+          <div class="memory-context-field">
+            <label for="memory-run">Run</label><select class="select" id="memory-run"></select>
+            <button type="button" class="btn memory-primary" id="memory-run-open">Run analysis…</button>
+          </div>
+          <button type="button" class="btn" id="memory-back-results" hidden>← Back to results</button>
           <span class="info" id="memory-active-result"></span>
         </div>
         <div class="subtabs" id="memory-tabs" role="tablist" aria-label="Memory workspace">
@@ -264,65 +268,104 @@
           <button type="button" class="subtab" id="memory-explore" role="tab" aria-selected="false" aria-controls="memory-explore-view" tabindex="-1">Explore</button>
           <button type="button" class="subtab" id="memory-files-tab" role="tab" aria-selected="false" aria-controls="memory-files" tabindex="-1">Extracted files</button>
         </div>
-        <div class="filterbar" id="memory-image-tools" role="group" aria-label="Memory image actions">
-          <button type="button" class="btn" id="memory-archive-open">Browse archive…</button>
-          <button type="button" class="btn" id="memory-edit-label">Edit image label…</button>
-          <button type="button" class="btn" id="memory-remove-source">Remove image…</button>
-          <button type="button" class="btn" id="memory-track-indicator">Track indicator…</button>
-          <button type="button" class="btn" id="memory-symbols-open">Symbols…</button>
-          <button type="button" class="btn" id="memory-yara-library-open">YARA library…</button>
-          <button type="button" class="btn" id="memory-refresh">Refresh</button>
+        <div class="memory-run-strip" id="memory-run-strip">
+          <details id="memory-image-menu">
+            <summary class="btn">Image tools</summary>
+            <div id="memory-image-tools" role="group" aria-label="Memory image actions">
+              <button type="button" class="btn" id="memory-archive-open">Browse archive…</button>
+              <button type="button" class="btn" id="memory-edit-label">Edit image label…</button>
+              <button type="button" class="btn" id="memory-remove-source">Remove image…</button>
+              <button type="button" class="btn" id="memory-track-indicator">Track indicator…</button>
+              <button type="button" class="btn" id="memory-symbols-open">Symbols…</button>
+              <button type="button" class="btn" id="memory-yara-library-open">YARA library…</button>
+              <button type="button" class="btn" id="memory-refresh">Refresh</button>
+              <div id="memory-image-provenance" hidden></div>
+            </div>
+          </details>
+          <p class="note" id="memory-source-meta"></p>
+          <div class="filterbar" id="memory-run-tools" hidden>
+            <progress id="memory-progress" aria-label="Memory analysis progress" max="100" hidden></progress>
+            <span class="info" id="memory-run-progress" role="status"></span>
+            <button type="button" class="btn" id="memory-pause" hidden>Pause</button>
+            <button type="button" class="btn" id="memory-resume" hidden>Resume</button>
+            <button type="button" class="btn" id="memory-add-matching-symbols" hidden>Add matching symbols…</button>
+            <button type="button" class="btn" id="memory-cancel" hidden>Cancel run</button>
+            <button type="button" class="btn" id="memory-open-timeline" hidden>Open in Timeline</button>
+            <button type="button" class="btn" id="memory-open-journal">Run journal…</button>
+            <button type="button" class="btn" id="memory-rerun">Run again…</button>
+            <button type="button" class="btn" id="memory-retry-incomplete" hidden>Retry incomplete checks…</button>
+            <button type="button" class="btn" id="memory-clear-yara" hidden>Clear YARA results…</button>
+          </div>
         </div>
-        <p class="note" id="memory-source-meta"></p>
         <p class="note" id="memory-status" role="status">Open a case to analyse a memory image.</p>
-        <div class="filterbar" id="memory-run-tools" hidden>
-          <progress id="memory-progress" aria-label="Memory analysis progress" max="100" hidden></progress>
-          <span class="info" id="memory-run-progress" role="status"></span>
-          <button type="button" class="btn" id="memory-pause" hidden>Pause</button>
-          <button type="button" class="btn" id="memory-resume" hidden>Resume</button>
-          <button type="button" class="btn" id="memory-add-matching-symbols" hidden>Add matching symbols…</button>
-          <button type="button" class="btn" id="memory-cancel" hidden>Cancel run</button>
-          <button type="button" class="btn" id="memory-open-timeline" hidden>Open in Timeline</button>
-          <button type="button" class="btn" id="memory-open-journal">Run journal…</button>
-          <button type="button" class="btn" id="memory-rerun">Run again…</button>
-          <button type="button" class="btn" id="memory-retry-incomplete" hidden>Retry incomplete checks…</button>
-          <button type="button" class="btn" id="memory-clear-yara" hidden>Clear YARA results…</button>
-        </div>
         <section id="memory-explore-view" role="tabpanel" aria-labelledby="memory-explore" hidden>
-          <div class="filterbar">
-            <input id="memory-explore-filter" class="search" type="search" aria-label="Filter processes" placeholder="Name, PID, address…">
-            <select id="memory-explore-kind" class="select" aria-label="Graph record type" hidden></select>
-            <button type="button" class="btn" id="memory-explore-neighborhood" aria-pressed="false" disabled>Show related</button>
-            <label id="memory-explore-depth-label" hidden>Depth <select id="memory-explore-depth" class="select" aria-label="Relationship depth">
-              <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
-            </select></label>
-            <button type="button" class="btn" id="memory-explore-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
-            <output id="memory-explore-zoom" aria-label="Zoom level">100%</output>
-            <button type="button" class="btn" id="memory-explore-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
-            <button type="button" class="btn" id="memory-explore-fit">Fit graph</button>
-            <button type="button" class="btn" id="memory-explore-reset">Reset view</button>
-          </div>
-          <div class="memory-explore-summary">
-            <p class="note" id="memory-explore-status" role="status"></p>
-            <span class="memory-explore-key" id="memory-explore-lineage-key" hidden>Recorded parent</span>
-            <span class="memory-explore-key" id="memory-explore-artifact-key" hidden>Linked artifact</span>
-          </div>
-          <div class="memory-explore-workspace">
-            <div class="memory-explore-canvas" id="memory-explore-canvas" role="region" aria-label="Process graph canvas" tabindex="0"
-              title="Drag the background to pan. Use + or − to zoom. Arrow keys move between nodes.">
-              <div id="memory-explore-world"><div id="memory-explore-stage">
-                <svg id="memory-explore-edges" aria-hidden="true"><defs><marker id="memory-edge-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L6 3 L0 6 Z"/></marker></defs><g></g></svg>
-                <div id="memory-explore-nodes"></div>
-              </div></div>
+          <div id="memory-graph-content">
+            <div class="filterbar memory-graph-toolbar">
+              <button type="button" class="btn" id="memory-record-browser-open" aria-expanded="false" aria-controls="memory-record-browser">All plugin records</button>
+              <input id="memory-explore-filter" class="search" type="search" aria-label="Filter processes" placeholder="Name, PID, address…">
+              <select id="memory-explore-kind" class="select" aria-label="Graph record type" hidden></select>
+              <button type="button" class="btn" id="memory-explore-neighborhood" aria-pressed="false" disabled>Show related</button>
+              <label id="memory-explore-depth-label" hidden>Depth <select id="memory-explore-depth" class="select" aria-label="Relationship depth">
+                <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+              </select></label>
+              <div class="memory-graph-controls" role="group" aria-label="Graph display">
+                <select id="memory-explore-layout" class="select" aria-label="Graph layout">
+                  <option value="lineage">Process lineage</option><option value="map">Relationship map</option>
+                </select>
+                <button type="button" class="btn" id="memory-explore-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+                <output id="memory-explore-zoom" aria-label="Zoom level">100%</output>
+                <button type="button" class="btn" id="memory-explore-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+                <button type="button" class="btn" id="memory-explore-fit">Fit graph</button>
+                <button type="button" class="btn" id="memory-explore-reset">Reset view</button>
+                <button type="button" class="btn" id="memory-explore-reload">Refresh graph</button>
+              </div>
             </div>
-            <div class="memory-explore-sidebar">
-              <aside id="memory-explore-detail" aria-label="Selected process"></aside>
-              <div class="gridwrap memory-explore-list"><div class="gridbody"><table aria-label="Memory graph records">
-                <thead><tr><th>Record</th><th>PID</th><th>Recorded parent</th><th>Offset</th></tr></thead>
-                <tbody id="memory-explore-rows"></tbody>
-              </table></div></div>
+            <div class="memory-explore-workspace">
+              <div class="memory-explore-canvas" id="memory-explore-canvas" role="region" aria-label="Process graph canvas" tabindex="0"
+                title="Drag the background to pan. Use + or − to zoom. Arrow keys move between nodes.">
+                <div id="memory-explore-world"><div id="memory-explore-stage">
+                  <svg id="memory-explore-edges" aria-hidden="true"><defs><marker id="memory-edge-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L6 3 L0 6 Z"/></marker></defs><g></g></svg>
+                  <div id="memory-explore-nodes"></div>
+                </div></div>
+              </div>
+              <div class="memory-explore-sidebar">
+                <aside id="memory-explore-detail" aria-label="Selected process"></aside>
+                <div class="gridwrap memory-explore-list"><div class="gridbody"><table aria-label="Memory graph records">
+                  <thead><tr><th>Record</th><th>PID</th><th>Recorded parent</th><th>Offset</th></tr></thead>
+                  <tbody id="memory-explore-rows"></tbody>
+                </table></div></div>
+              </div>
+            </div>
+            <div class="memory-explore-summary">
+              <p class="note" id="memory-explore-status" role="status"></p>
+              <span class="memory-graph-pages" id="memory-graph-pages" hidden>
+                <button type="button" class="btn" id="memory-graph-prev" aria-label="Previous graph page">‹</button>
+                <span id="memory-graph-page"></span>
+                <button type="button" class="btn" id="memory-graph-next" aria-label="Next graph page">›</button>
+              </span>
+              <span class="memory-explore-key" id="memory-explore-lineage-key" hidden>Recorded parent</span>
+              <span class="memory-explore-key" id="memory-explore-artifact-key" hidden>Linked artifact</span>
             </div>
           </div>
+          <section id="memory-record-browser" aria-label="Published plugin records" hidden>
+            <form class="filterbar" id="memory-record-form">
+              <button type="button" class="btn" id="memory-record-browser-back">← Graph</button>
+              <select id="memory-record-plugin" class="select" aria-label="Published plugin result">
+                <option value="">All plugin results</option>
+              </select>
+              <input id="memory-record-query" class="search" type="search" maxlength="240" aria-label="Search all plugin records" placeholder="Search published fields…">
+              <button type="submit" class="btn">Search records</button>
+            </form>
+            <div class="gridwrap"><div class="gridbody" id="memory-record-grid"><table aria-label="Published plugin records">
+              <thead><tr><th>Plugin result</th><th>Row</th><th>Record preview</th><th>Actions</th></tr></thead>
+              <tbody id="memory-record-rows"></tbody>
+            </table></div></div>
+            <div class="filterbar memory-record-pager">
+              <output class="info" id="memory-record-status" aria-live="polite"></output>
+              <button type="button" class="btn" id="memory-record-prev">Previous records</button>
+              <button type="button" class="btn" id="memory-record-next">Next records</button>
+            </div>
+          </section>
         </section>
         <section id="memory-files" role="tabpanel" aria-labelledby="memory-files-tab" hidden>
           <label class="memory-files-scope"><input type="checkbox" id="memory-files-all"> All runs for this image</label>
@@ -333,6 +376,13 @@
           </table></div></div>
         </section>
         <section id="memory-investigate-view" role="tabpanel" aria-labelledby="memory-investigate">
+          <div class="filterbar" id="memory-result-tools" hidden>
+            <input id="memory-result-filter" type="search" class="search" aria-label="Filter plugin results" placeholder="Filter plugins…">
+            <select id="memory-result-scope" class="select" aria-label="Plugin result status">
+              <option value="">All results</option><option value="open">With a grid</option><option value="issues">With issues</option>
+            </select>
+            <output class="info" id="memory-result-count" aria-live="polite"></output>
+          </div>
           <details id="memory-statistics" hidden>
             <summary>Plugin statistics</summary>
             <p class="note" id="memory-statistics-status" role="status"></p>
@@ -344,6 +394,7 @@
               </table>
             </div></div>
           </details>
+          <p class="note" id="memory-result-empty" hidden></p>
           <div class="gridwrap" id="memory-results" hidden>
             <div class="gridbody">
               <table aria-label="Memory results">
@@ -357,6 +408,7 @@
       <div class="analysis-bar" id="analysis-bar">
         <div class="pane-tabs" id="pane-tabs"></div>
         <div class="analysis-tools">
+          <button type="button" class="btn" id="memory-return-explore" hidden>← Back to Explore</button>
           <select class="select" id="import-layout" aria-label="Analysis layout" title="How the results are laid out">
             <option value="" disabled hidden>Mixed layouts</option>
             <option value="files">one grid per file</option>
@@ -3624,6 +3676,7 @@
 <script src="static/report-studio.js"></script>
 <script src="static/disk-explorer.js"></script>
 <script src="static/memory-explore.js"></script>
+<script src="static/memory-explore-records.js"></script>
 <script src="static/memory-archive.js"></script>
 <script src="static/memory-journal.js"></script>
 <script src="static/memory-indicators.js"></script>

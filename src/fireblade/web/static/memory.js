@@ -2,7 +2,8 @@
 const memoryWorkspace = (() => {
   let caseId, snapshot, sourceId, runId, openedResult, revision = 0;
   let poll, opening = 0, imageRequest, configuration, transition;
-  let exploreRequest, symbolRequest, ruleLibrary, filesOpen = false;
+  let exploreRequest, symbolRequest, ruleLibrary, exploreEvidence = false;
+  let workspaceTab = "memory-investigate";
   const workspaceTabs = ["memory-investigate", "memory-explore", "memory-files-tab"];
   let timelineOpening;
   let sourceRemoval, sourceLabel;
@@ -32,6 +33,10 @@ const memoryWorkspace = (() => {
     onImported: source => {
       sourceId = source.id;
       runId = openedResult = exploreRequest = undefined;
+      exploreEvidence = false;
+      workspaceTab = "memory-investigate";
+      $("memory-result-filter").value = $("memory-result-scope").value = "";
+      opening++;
       showTab("memory");
     },
   });
@@ -63,6 +68,8 @@ const memoryWorkspace = (() => {
     const show = gridVisible();
     $("memory-view").dataset.gridVisible = String(show);
     $("memory-back-results").hidden = !show;
+    $("memory-return-explore").hidden = !exploreEvidence || active()
+      || $("tab-analyses").getAttribute("aria-selected") !== "true";
     $("memory-active-result").textContent = show ? openedResult.title || openedResult.plugin_id : "";
     const grid = $("analysis-view");
     grid.setAttribute("aria-labelledby", show ? "tab-memory" : "tab-analyses");
@@ -89,47 +96,28 @@ const memoryWorkspace = (() => {
     runId = selectOptions($("memory-run"), runs(), runId, item => [item.operation, item.status, item.created]
       .filter(Boolean).join(" · "), "No runs");
     const source = currentSource();
-    if (!source) filesOpen = false;
     $("memory-source").title = source?.name || "";
-    $("memory-source-meta").textContent = source && !gridVisible() ? [source.label && `Acquisition: ${source.name}`,
-      source.os, `${source.size.toLocaleString()} bytes`,
-      source.sha256 && `SHA-256 ${source.sha256}`, source.archive && `Archive member ${source.archive.member}`,
-      source.archive?.sha256 && `Archive SHA-256 ${source.archive.sha256}`].filter(Boolean).join(" · ") : "";
+    const meta = $("memory-source-meta");
+    const size = source?.size;
+    const platform = { windows: "Windows", linux: "Linux" }[source?.os] || source?.os;
+    const sizeLabel = size >= 1024 ** 3 ? `${(size / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 })} GiB`
+      : size >= 1024 ** 2 ? `${(size / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`
+      : size == null ? "" : `${size.toLocaleString()} bytes`;
+    meta.textContent = source && !gridVisible()
+      ? [platform, sizeLabel, source.archive?.member].filter(Boolean).join(" · ") : "";
+    const provenance = $("memory-image-provenance");
+    provenance.textContent = source ? [source.name, size == null ? "" : `${size.toLocaleString()} bytes`,
+      source.sha256 && `SHA-256 ${source.sha256}`, source.archive?.member,
+      source.archive?.sha256 && `Archive SHA-256 ${source.archive.sha256}`].filter(Boolean).join("\n") : "";
+    provenance.hidden = !provenance.textContent;
     const run = currentRun();
     const results = run?.results || [];
-    const rows = $("memory-result-rows");
-    rows.replaceChildren();
-    for (const result of results) {
-      const { plugin_id: plugin, title, status, row_count: count, error } = result;
-      const row = rows.insertRow();
-      const output = row.insertCell();
-      const removed = result.removed_at || run.removed_at;
-      if (hasAnalysis(result) && !removed) {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "btn";
-        button.textContent = title || plugin;
-        button.setAttribute("aria-label", `Open ${button.textContent}`);
-        button.addEventListener("click", () => openResult(result));
-        output.append(button);
-      } else output.textContent = title || plugin;
-      row.insertCell().textContent = removed ? "Removed" : memoryJournal.label(status);
-      row.insertCell().textContent = count ?? "";
-      const details = row.insertCell();
-      details.textContent = [error, removed && `Removed ${removed}`].filter(Boolean).join(" · ");
-      details.title = details.textContent;
-      const download = row.insertCell();
-      if (result.file && plugin && !removed) {
-        const link = document.createElement("a");
-        const attempt = Number.isSafeInteger(result.attempt) ? `?attempt=${result.attempt}` : "";
-        link.href = url(`${endpoint()}/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(plugin)}/download${attempt}`);
-        link.textContent = "Download CSV";
-        link.setAttribute("aria-label", `Download CSV for ${title || plugin}`);
-        download.append(link);
-      }
+    if ((!source && workspaceTab === "memory-files-tab") || (!run && workspaceTab === "memory-explore")) {
+      workspaceTab = "memory-investigate";
     }
+    renderResults(run);
     syncGrid();
-    const selectedTab = exploreRequest ? "memory-explore" : filesOpen ? "memory-files-tab" : "memory-investigate";
+    const selectedTab = workspaceTab;
     for (const id of workspaceTabs) {
       const tab = $(id), selected = id === selectedTab;
       tab.setAttribute("aria-selected", String(selected));
@@ -138,8 +126,9 @@ const memoryWorkspace = (() => {
     }
     const investigate = selectedTab === "memory-investigate" && !gridVisible();
     $("memory-investigate-view").hidden = !investigate;
-    $("memory-image-tools").hidden = !investigate;
-    $("memory-results").hidden = !results.length;
+    $("memory-image-menu").hidden = !caseId || gridVisible();
+    if ($("memory-image-menu").hidden) $("memory-image-menu").open = false;
+    $("memory-run-strip").hidden = !caseId || (!run && gridVisible());
     $("memory-refresh").disabled = !caseId;
     $("memory-add").disabled = !caseId;
     $("memory-add").textContent = currentTransfer() ? "Image import…" : "Add image…";
@@ -180,7 +169,7 @@ const memoryWorkspace = (() => {
     $("memory-open-timeline").disabled = Boolean(timelineOpening);
     $("memory-explore").disabled = !run;
     $("memory-files-tab").disabled = !source;
-    $("memory-explore-view").hidden = !exploreRequest || gridVisible();
+    $("memory-explore-view").hidden = workspaceTab !== "memory-explore" || gridVisible();
     renderStatistics();
     renderFiles(run);
     $("memory-status").textContent = !caseId ? "Open a case to analyse a memory image."
@@ -192,12 +181,80 @@ const memoryWorkspace = (() => {
       : run?.error !== resolution?.message ? run?.error || "" : "";
   }
 
+  function renderResults(run) {
+    const results = run?.results || [];
+    const rows = $("memory-result-rows");
+    const filter = $("memory-result-filter").value.trim().toLowerCase();
+    const scope = $("memory-result-scope").value;
+    const visible = results.filter(result => {
+      const removed = result.removed_at || run.removed_at;
+      return (!filter || [result.title, result.plugin_id, result.category].some(value =>
+        String(value ?? "").toLowerCase().includes(filter)))
+        && (scope !== "open" || hasAnalysis(result) && !removed)
+        && (scope !== "issues" || partialOutcomes.has(result.status));
+    });
+    const focused = document.activeElement?.dataset.memoryResult;
+    rows.replaceChildren();
+    for (const result of visible) {
+      const { plugin_id: plugin, title, status, row_count: count, error } = result;
+      const row = rows.insertRow();
+      const output = row.insertCell();
+      const removed = result.removed_at || run.removed_at;
+      if (hasAnalysis(result) && !removed) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "memory-result-link";
+        button.textContent = title || plugin;
+        button.setAttribute("aria-label", `Open ${button.textContent}`);
+        button.dataset.memoryResult = result.recorded_path || String(result.analysis_index);
+        button.addEventListener("click", () => openResult(result));
+        output.append(button);
+      } else output.textContent = title || plugin;
+      const state = document.createElement("span");
+      state.className = "memory-result-status";
+      state.dataset.state = removed ? "removed" : partialOutcomes.has(status) ? "issue" : status;
+      state.textContent = removed ? "Removed" : memoryJournal.label(status);
+      row.insertCell().append(state);
+      row.insertCell().textContent = count ?? "";
+      const details = row.insertCell();
+      details.textContent = [error, removed && `Removed ${removed}`].filter(Boolean).join(" · ");
+      details.title = details.textContent;
+      const download = row.insertCell();
+      if (result.file && plugin && !removed) {
+        const link = document.createElement("a");
+        const attempt = Number.isSafeInteger(result.attempt) ? `?attempt=${result.attempt}` : "";
+        link.href = url(`${endpoint()}/runs/${encodeURIComponent(runId)}/results/${encodeURIComponent(plugin)}/download${attempt}`);
+        link.textContent = "Download CSV";
+        link.setAttribute("aria-label", `Download CSV for ${title || plugin}`);
+        download.append(link);
+      }
+    }
+    $("memory-result-tools").hidden = !results.length;
+    $("memory-results").hidden = !visible.length;
+    $("memory-result-count").textContent = `${visible.length} of ${results.length} results`;
+    const empty = $("memory-result-empty");
+    empty.hidden = !run || Boolean(visible.length);
+    empty.textContent = results.length ? "No plugin results match these filters."
+      : "This run has no published plugin results yet.";
+    if (focused !== undefined) focusResult(focused);
+  }
+
+  function focusResult(resultKey) {
+    const button = [...$("memory-result-rows").querySelectorAll("[data-memory-result]")]
+      .find(control => control.dataset.memoryResult === resultKey);
+    if (button && !$("memory-investigate-view").hidden) button.focus({ preventScroll: true });
+    else $("memory-investigate").focus({ preventScroll: true });
+  }
+
   function setCase(id) {
     if (caseId === id) return;
     caseId = id;
     snapshot = undefined;
     sourceId = runId = openedResult = undefined;
-    filesOpen = false;
+    workspaceTab = "memory-investigate";
+    exploreEvidence = false;
+    $("memory-result-filter").value = $("memory-result-scope").value = "";
+    $("memory-image-menu").open = false;
     $("memory-files-all").checked = false;
     $("memory-statistics").open = false;
     archiveIds.clear();
@@ -228,6 +285,10 @@ const memoryWorkspace = (() => {
       if (request !== revision || caseId !== state.openCase?.id) return;
       snapshot = details;
       render();
+      if (workspaceTab === "memory-explore"
+          && (exploreRequest?.runId !== runId || exploreRequest?.sourceId !== sourceId)) {
+        loadExplore(exploreRequest?.mode || "source");
+      }
       if (symbolRequest) renderSymbols();
       renderActiveOperations();
     } catch (error) {
@@ -256,10 +317,11 @@ const memoryWorkspace = (() => {
       }
       if (!current()) return;
       if (!analysis) throw new Error("This result's analysis is unavailable in the case.");
-      if (!await selectReviewAnalysis(analysis.index) || !current()) return;
+      const gridLoaded = analysis.index === state.analysis && state.payload
+        && state.columnContext === gridSourceKey();
+      if ((!gridLoaded && !await selectReviewAnalysis(analysis.index)) || !current()) return;
       openedResult = result;
-      filesOpen = false;
-      exploreRequest = undefined;
+      workspaceTab = "memory-investigate";
       render();
       $("analysis-view").focus();
     } catch (error) {
@@ -362,7 +424,7 @@ const memoryWorkspace = (() => {
       (item.files || []).filter(file => !file.removed_at).map(file => ({ run: item, file })),
     );
     const section = $("memory-files");
-    section.hidden = !filesOpen || !currentSource() || gridVisible();
+    section.hidden = workspaceTab !== "memory-files-tab" || !currentSource() || gridVisible();
     if (section.hidden) return;
     const files = $("memory-files-all").checked ? inventory : inventory.filter(entry => entry.run.id === run?.id);
     const bytes = files.reduce((size, { file }) => size + (file.size ?? 0), 0);
@@ -430,7 +492,10 @@ const memoryWorkspace = (() => {
       await apiDelete(file ? `${target}/files/${encodeURIComponent(file.id)}` : target);
       if (caseId !== owner) return;
       if (!file) {
-        if (runId === run.id) openedResult = exploreRequest = undefined;
+        if (runId === run.id) {
+          workspaceTab = "memory-investigate";
+          resetRunView();
+        }
         await openCase(owner, null, false, undefined, true);
       }
       await refresh();
@@ -501,7 +566,9 @@ const memoryWorkspace = (() => {
       await apiDelete(`${endpoint(request.owner)}/sources/${encodeURIComponent(request.source.id)}`);
       if (caseId !== request.owner) return;
       if (sourceId === request.source.id) {
-        sourceId = runId = openedResult = exploreRequest = undefined;
+        sourceId = runId = undefined;
+        workspaceTab = "memory-investigate";
+        resetRunView();
       }
       archiveIds.delete(request.source.id);
       if (sourceRemoval === request) dialog.classList.remove("show");
@@ -532,20 +599,25 @@ const memoryWorkspace = (() => {
 
   function selectWorkspaceTab(id) {
     if ($(id).disabled) return;
+    if (id === workspaceTab && !openedResult && id !== "memory-explore") return;
+    const previous = openedResult;
     opening++;
     openedResult = undefined;
-    filesOpen = id === "memory-files-tab";
-    if (id === "memory-explore") {
-      if (!exploreRequest) loadExplore("source");
+    workspaceTab = id;
+    if (id === "memory-explore" && !exploreRequest) {
+      loadExplore("source");
       return;
     }
-    exploreRequest = undefined;
     render();
+    if (id === "memory-investigate" && previous) {
+      focusResult(previous.recorded_path || String(previous.analysis_index));
+    }
   }
 
   async function loadExplore(mode) {
     const run = currentRun();
     if (!run) return;
+    workspaceTab = "memory-explore";
     const request = exploreRequest = { caseId, runId: run.id, sourceId, sourceSha: currentSource()?.sha256, mode };
     const current = () => exploreRequest === request && state.openCase?.id === request.caseId
       && runId === request.runId && sourceId === request.sourceId;
@@ -553,6 +625,11 @@ const memoryWorkspace = (() => {
     render();
     memoryExplore.setScope(mode, next => { if (current()) loadExplore(next); });
     memoryExplore.clear("Reading process relationships…");
+    memoryExploreRecords.configure(
+      `${endpoint(request.caseId)}/runs/${encodeURIComponent(run.id)}/explore/records?scope=${mode}`,
+      reference => exploreReference(request, reference),
+      target => openExploreSource(request, target, current),
+    );
     try {
       const graph = await api(`${endpoint(request.caseId)}/runs/${encodeURIComponent(run.id)}/explore?scope=${mode}`);
       if (!current()) return;
@@ -589,7 +666,9 @@ const memoryWorkspace = (() => {
   }
 
   async function openExploreSource(scope, target, current) {
-    if (!active() || !current()) return;
+    if (!active() || workspaceTab !== "memory-explore" || !current()) return;
+    const navigation = ++opening;
+    const pending = () => navigation === opening && current();
     const find = () => state.openCase?.analyses.find(item => {
       if (item.recorded_path !== target.recordedPath || item.unavailable_destination) return false;
       if (!target.acrossRuns) return true;
@@ -602,13 +681,17 @@ const memoryWorkspace = (() => {
         const refreshPath = target.acrossRuns ? currentAnalysis()?.recorded_path : target.recordedPath;
         await openCase(scope.caseId, refreshPath, false, undefined, true);
       }
-      if (!current() || !active()) return;
+      if (!pending() || !active() || workspaceTab !== "memory-explore") return;
       const analysis = find();
       if (!analysis) throw new Error("This process source no longer has a published grid in the case.");
       const proof = verifiedSource(scope.caseId, analysis.index, target.rowId, target.recordedPath);
-      await openGridRecord(analysis.index, target.rowId, "Memory Explore", {
-        ...proof, current: () => current() && proof.current(),
+      const row = await openGridRecord(analysis.index, target.rowId, "Memory Explore", {
+        ...proof, current: () => pending() && proof.current(),
       });
+      if (row && pending()) {
+        exploreEvidence = true;
+        syncGrid();
+      }
     } catch (error) {
       if (current()) say(error.message, true);
     }
@@ -1417,25 +1500,49 @@ const memoryWorkspace = (() => {
     }
   }
 
-  $("memory-source").addEventListener("change", event => {
+  function resetRunView() {
     opening++;
-    sourceId = event.target.value;
-    runId = openedResult = exploreRequest = undefined;
+    openedResult = exploreRequest = undefined;
+    exploreEvidence = false;
+    $("memory-result-filter").value = $("memory-result-scope").value = "";
     render();
+    if (workspaceTab === "memory-explore") loadExplore("source");
+  }
+
+  $("memory-source").addEventListener("change", event => {
+    sourceId = event.target.value;
+    runId = undefined;
+    resetRunView();
   });
   $("memory-run").addEventListener("change", event => {
-    opening++;
     runId = event.target.value;
-    openedResult = exploreRequest = undefined;
-    render();
+    resetRunView();
   });
+  $("memory-result-filter").addEventListener("input", () => renderResults(currentRun()));
+  $("memory-result-scope").addEventListener("change", () => renderResults(currentRun()));
   $("memory-files-all").addEventListener("change", () => renderFiles(currentRun()));
   $("memory-statistics").addEventListener("toggle", () => renderStatistics());
   $("memory-statistics-retry").addEventListener("click", () => renderStatistics(true));
-  $("memory-back-results").addEventListener("click", () => {
-    openedResult = undefined;
-    render();
-    $("memory-run").focus();
+  $("memory-back-results").addEventListener("click", () => selectWorkspaceTab("memory-investigate"));
+  $("memory-explore-reload").addEventListener("click", () => loadExplore(exploreRequest?.mode || "source"));
+  $("memory-return-explore").addEventListener("click", () => {
+    showTab("memory");
+    selectWorkspaceTab("memory-explore");
+    if (!memoryExploreRecords.focus()) memoryExplore.focusSelection();
+  });
+  const imageMenu = $("memory-image-menu");
+  imageMenu.addEventListener("click", event => {
+    if (event.target.closest("#memory-image-tools button")) imageMenu.open = false;
+  });
+  document.addEventListener("click", event => {
+    if (imageMenu.open && !imageMenu.contains(event.target)) imageMenu.open = false;
+  });
+  imageMenu.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !imageMenu.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    imageMenu.open = false;
+    imageMenu.querySelector("summary").focus();
   });
   $("memory-refresh").addEventListener("click", refresh);
   $("memory-add").addEventListener("click", () => openAdd());

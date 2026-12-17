@@ -16,10 +16,12 @@ const memoryExplore = (() => {
   filter.before(scope);
   const kind = $("memory-explore-kind");
   const depth = $("memory-explore-depth");
+  const layout = $("memory-explore-layout");
   const related = $("memory-explore-neighborhood");
   const rows = $("memory-explore-rows");
-  const maxVisible = 240;
-  const nodeWidth = 176, nodeHeight = 43, inset = 16, columnGap = 54, rowGap = 13;
+  const pageSize = 96;
+  const previous = $("memory-graph-prev"), next = $("memory-graph-next");
+  const nodeWidth = 158, nodeHeight = 44, inset = 16, columnGap = 36, rowGap = 16;
   const typeNames = { process: "Process", socket: "Connection", module: "Module", file: "File", context: "Context" };
   const linkBasis = { "process-offset": "Matching process offset", "pid-and-time": "Matching PID and time",
     "pid-and-name": "Matching PID and name", "pid-name-and-time": "Matching PID, name and time" };
@@ -36,6 +38,7 @@ const memoryExplore = (() => {
   };
   const label = node => node.pid == null || node.kind !== "process" ? node.name : `${node.name} · PID ${node.pid}`;
   let model, geometry, selected, focused, neighborhood, zoom = 1, drag;
+  let page = 0, supplemental;
   let controls = new Map(), visible = [];
 
   function indexRecords(payload) {
@@ -45,7 +48,9 @@ const memoryExplore = (() => {
         if (typeof entry.id !== "string" || !entry.id || records.has(entry.id)) continue;
         const type = isProcess ? "process" : entry.kind;
         const name = String(entry.name || `Unknown ${typeNames[type]?.toLowerCase() || "record"}`);
-        records.set(entry.id, { ...entry, name, kind: type });
+        const terms = [name, entry.pid, entry.ppid, entry.offset, ...Object.values(entry.fields || {})];
+        records.set(entry.id, { ...entry, name, kind: type,
+          terms: terms.map(value => String(value ?? "").toLowerCase()) });
       }
     }
     const edges = [], adjacencies = new Map(), incoming = new Map(), outgoing = new Map();
@@ -86,20 +91,22 @@ const memoryExplore = (() => {
     const query = filter.value.trim().toLowerCase();
     const type = kind.value;
     const candidates = scope ? [...scope].map(id => model.records.get(id)) : [...model.records.values()];
-    const matches = candidates.filter(node => {
-      if (type && node.kind !== type) return false;
-      if (!query) return true;
-      return [node.name, node.pid, node.ppid, node.offset, ...(Object.values(node.fields || {}).slice(0, 20))]
-        .some(value => String(value ?? "").toLowerCase().includes(query));
-    });
-    const chosen = new Map(matches.slice(0, maxVisible).map(node => [node.id, node]));
+    const matches = candidates.filter(node =>
+      (!type || node.kind === type) && (!query || node.terms.some(term => term.includes(query))));
+    const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+    page = Math.min(page, pages - 1);
+    const chosen = new Map(matches.slice(page * pageSize, (page + 1) * pageSize).map(node => [node.id, node]));
     if (query || type) {
-      for (const node of matches.slice(0, maxVisible)) {
+      for (const node of [...chosen.values()]) {
         for (const edge of model.incoming.get(node.id) || []) {
-          if (chosen.size < maxVisible) chosen.set(edge.source, model.records.get(edge.source));
+          if (chosen.size < pageSize) chosen.set(edge.source, model.records.get(edge.source));
         }
       }
     }
+    $("memory-graph-pages").hidden = pages <= 1;
+    $("memory-graph-page").textContent = `${page + 1} / ${pages}`;
+    previous.disabled = page === 0;
+    next.disabled = page + 1 >= pages;
     return { nodes: [...chosen.values()], count: matches.length };
   }
 
@@ -134,16 +141,91 @@ const memoryExplore = (() => {
     return { positions, width, height };
   }
 
+  function positionMap(nodes, edges) {
+    if (!nodes.length) return positionGraph(nodes, edges);
+    const points = nodes.map(({ id }, index) => {
+      const angle = index * Math.PI * (3 - Math.sqrt(5));
+      const radius = 54 * Math.sqrt(index);
+      return { id, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, dx: 0, dy: 0 };
+    });
+    const byId = new Map(points.map(point => [point.id, point]));
+    const links = edges.map(({ source, target }) => [byId.get(source), byId.get(target)]);
+    for (let step = 0; step < 48; step++) {
+      for (const point of points) {
+        point.dx = -point.x * .045;
+        point.dy = -point.y * .045;
+      }
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i];
+        for (let j = i + 1; j < points.length; j++) {
+          const b = points[j], x = a.x - b.x, y = a.y - b.y;
+          const weight = 2400 / Math.max(100, x * x + y * y);
+          a.dx += x * weight; b.dx -= x * weight;
+          a.dy += y * weight; b.dy -= y * weight;
+        }
+      }
+      for (const [a, b] of links) {
+        const x = b.x - a.x, y = b.y - a.y;
+        const distance = Math.max(1, Math.hypot(x, y));
+        const weight = (distance - 160) * .16 / distance;
+        a.dx += x * weight; b.dx -= x * weight;
+        a.dy += y * weight; b.dy -= y * weight;
+      }
+      const movement = 26 * (1 - step / 56);
+      for (const point of points) {
+        point.x += Math.max(-movement, Math.min(movement, point.dx));
+        point.y += Math.max(-movement, Math.min(movement, point.dy));
+      }
+    }
+    // Keep every card clickable, including disconnected records in a dense graph.
+    const occupied = new Set();
+    for (const point of points) {
+      const column = Math.round(point.x / (nodeWidth + 24));
+      let row = Math.round(point.y / (nodeHeight + 18));
+      while (occupied.has(`${column}:${row}`)) row++;
+      occupied.add(`${column}:${row}`);
+      point.x = column * (nodeWidth + 24);
+      point.y = row * (nodeHeight + 18);
+    }
+    const minX = Math.min(...points.map(point => point.x));
+    const minY = Math.min(...points.map(point => point.y));
+    const positions = new Map(points.map(point => [point.id, { x: point.x - minX + inset, y: point.y - minY + inset }]));
+    return {
+      positions,
+      width: Math.max(...points.map(point => point.x)) - minX + nodeWidth + 2 * inset,
+      height: Math.max(...points.map(point => point.y)) - minY + nodeHeight + 2 * inset,
+    };
+  }
+
+  function connectorPath(from, to, mapped) {
+    if (mapped) {
+      const dx = to.x - from.x, dy = to.y - from.y;
+      const scale = 1 / Math.max(Math.abs(dx) / (nodeWidth / 2), Math.abs(dy) / (nodeHeight / 2));
+      const x = nodeWidth / 2, y = nodeHeight / 2;
+      return `M ${from.x + x + dx * scale} ${from.y + y + dy * scale} L ${to.x + x - dx * scale} ${to.y + y - dy * scale}`;
+    }
+    const start = from.x + nodeWidth, end = to.x;
+    const y1 = from.y + nodeHeight / 2, y2 = to.y + nodeHeight / 2;
+    const bend = Math.max(12, (end - start) / 2);
+    return `M ${start} ${y1} C ${start + bend} ${y1}, ${end - bend} ${y2}, ${end} ${y2}`;
+  }
+
   function paintZoom(next = zoom, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
     if (!geometry) return;
-    const x = (canvas.scrollLeft + anchorX) / zoom, y = (canvas.scrollTop + anchorY) / zoom;
+    const x = (canvas.scrollLeft + anchorX - stage.offsetLeft) / zoom;
+    const y = (canvas.scrollTop + anchorY - stage.offsetTop) / zoom;
     zoom = Math.min(2.5, Math.max(.25, next));
+    const width = Math.ceil(geometry.width * zoom), height = Math.ceil(geometry.height * zoom);
+    const left = Math.max(0, Math.floor((canvas.clientWidth - width) / 2));
+    const top = Math.max(0, Math.floor((canvas.clientHeight - height) / 2));
     stage.style.width = `${geometry.width}px`;
     stage.style.height = `${geometry.height}px`;
+    stage.style.left = `${left}px`;
+    stage.style.top = `${top}px`;
     stage.style.transform = `scale(${zoom})`;
-    world.style.width = `${geometry.width * zoom}px`;
-    world.style.height = `${geometry.height * zoom}px`;
-    canvas.scrollTo(x * zoom - anchorX, y * zoom - anchorY);
+    world.style.width = `${width + left}px`;
+    world.style.height = `${height + top}px`;
+    canvas.scrollTo(x * zoom + left - anchorX, y * zoom + top - anchorY);
     $("memory-explore-zoom").value = `${Math.round(zoom * 100)}%`;
   }
 
@@ -152,7 +234,8 @@ const memoryExplore = (() => {
     visible = nodes;
     const ids = new Set(nodes.map(node => node.id));
     const edges = model.edges.filter(edge => ids.has(edge.source) && ids.has(edge.target));
-    geometry = positionGraph(nodes, edges);
+    const mapped = layout.value === "map";
+    geometry = mapped ? positionMap(nodes, edges) : positionGraph(nodes, edges);
     controls = new Map();
     layer.replaceChildren();
     wires.replaceChildren();
@@ -161,11 +244,12 @@ const memoryExplore = (() => {
     for (const node of nodes) {
       const option = button(label(node), () => select(node.id, true));
       option.className = "memory-explore-node";
+      option.dataset.kind = node.kind;
       option.setAttribute("aria-label", label(node));
       option.title = label(node);
       const name = document.createElement("strong"), meta = document.createElement("span");
       name.textContent = node.name;
-      meta.textContent = [typeNames[node.kind] || node.kind, node.pid == null ? "" : `PID ${node.pid}`, node.offset].filter(Boolean).join(" · ");
+      meta.textContent = [typeNames[node.kind] || node.kind, node.pid == null ? "" : `PID ${node.pid}`].filter(Boolean).join(" · ");
       option.replaceChildren(name, meta);
       const { x, y } = geometry.positions.get(node.id);
       Object.assign(option.style, { left: `${x}px`, top: `${y}px`, width: `${nodeWidth}px`, height: `${nodeHeight}px` });
@@ -182,10 +266,7 @@ const memoryExplore = (() => {
     for (const edge of edges) {
       const from = geometry.positions.get(edge.source), to = geometry.positions.get(edge.target);
       const connector = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      const start = from.x + nodeWidth, end = to.x;
-      const y1 = from.y + nodeHeight / 2, y2 = to.y + nodeHeight / 2;
-      const bend = Math.max(12, (end - start) / 2);
-      connector.setAttribute("d", `M ${start} ${y1} C ${start + bend} ${y1}, ${end - bend} ${y2}, ${end} ${y2}`);
+      connector.setAttribute("d", connectorPath(from, to, mapped));
       connector.dataset.source = edge.source;
       connector.dataset.target = edge.target;
       connector.dataset.relation = edge.type === "parent" ? "parent" : "entity";
@@ -199,8 +280,8 @@ const memoryExplore = (() => {
       model.records.size ? `${nodes.length} of ${model.records.size} records shown · ${edges.length} relationships`
         : "No process or artifact records to explore.",
       model.latestPerPlugin ? "Latest per plugin · Default parameters preferred" : "",
-      count > maxVisible ? "Refine the filter to see more records" : "",
-      model.truncated ? "Some results could not be included" : "",
+      count > pageSize ? `${count.toLocaleString()} matching records · use graph pages` : "",
+      model.truncated ? "Some results could not be included in this graph preview · browse all plugin records" : "",
     ].filter(Boolean).join(" · ");
   }
 
@@ -221,11 +302,16 @@ const memoryExplore = (() => {
   }
 
   function paintSelection() {
+    const neighbors = new Set(model.adjacencies.get(selected) || []);
     for (const [id, control] of controls) {
+      control.classList.toggle("is-neighbor", neighbors.has(id));
       control.tabIndex = id === focused ? 0 : -1;
       control.setAttribute("aria-pressed", String(id === selected));
     }
     for (const wire of wires.children) wire.dataset.related = selected === wire.dataset.source || selected === wire.dataset.target;
+    rows.querySelector(".sel")?.classList.remove("sel");
+    const selectedRow = visible.findIndex(node => node.id === selected);
+    rows.rows[selectedRow]?.classList.add("sel");
     const node = model.records.get(selected);
     detail.replaceChildren();
     detail.setAttribute("aria-label", node?.kind && node.kind !== "process" ? "Selected artifact" : "Selected process");
@@ -257,6 +343,9 @@ const memoryExplore = (() => {
       properties.append(term, description);
     }
     detail.append(properties);
+    if (/^\d{1,10}$/.test(String(node.pid ?? ""))) {
+      addLinks("Plugin records", [button(`Find records with PID ${node.pid}`, () => memoryExploreRecords.browsePid(node.pid))]);
+    }
     addLinks("Recorded parent", parents.map(edge => linkButton(edge, edge.source)));
     const parentProof = reportedParent?.reference && model.reference(reportedParent.reference);
     if (parentProof) {
@@ -276,6 +365,7 @@ const memoryExplore = (() => {
   function select(id, focus = false) {
     if (!model.records.has(id)) return;
     if (!controls.has(id)) {
+      page = 0;
       filter.value = kind.value = "";
       neighborhood = true;
     }
@@ -288,9 +378,43 @@ const memoryExplore = (() => {
     }
   }
 
+  function focusSelection() {
+    (controls.get(focused) || canvas).focus({ preventScroll: true });
+  }
+
+  function focusRecord(item, reference, openSource) {
+    if (!model) show({}, reference, openSource);
+    if (supplemental) model.records.delete(supplemental);
+    supplemental = undefined;
+    const proof = item.reference;
+    const existing = [...model.records.values()].find(node => (node.rows || []).some(row =>
+      row.run_id === proof.run_id && row.plugin === proof.plugin && row.attempt === proof.attempt
+      && row.recorded_path === proof.recorded_path && row.row_id === proof.row_id));
+    if (existing) {
+      select(existing.id, true);
+      return;
+    }
+    // A row outside the preview is an evidence node. It has no graph edge unless
+    // the relationship builder has already verified that relationship.
+    const fields = Object.fromEntries(Object.entries(item.fields).map(([key, value]) =>
+      [key.toLowerCase().replace(/[^a-z0-9]/g, ""), value]));
+    const name = fields.path || fields.filename || fields.name || fields.imagefilename
+      || fields.process || fields.comm || `${item.title} · row ${item.row_id}`;
+    supplemental = `published:${item.result}:${item.row_id}`;
+    model.records.set(supplemental, {
+      id: supplemental, kind: item.kind, name, pid: fields.pid,
+      fields: item.fields, rows: [proof], terms: [name.toLowerCase()],
+    });
+    controls.delete(supplemental);
+    select(supplemental, true);
+  }
+
   function reset() {
+    if (model && supplemental) model.records.delete(supplemental);
+    supplemental = undefined;
     filter.value = kind.value = "";
     depth.value = "2";
+    page = 0;
     selected = focused = undefined;
     neighborhood = false;
     if (model) {
@@ -301,7 +425,10 @@ const memoryExplore = (() => {
   }
 
   function clear(message) {
-    model = geometry = undefined;
+    model = geometry = supplemental = undefined;
+    $("memory-graph-pages").hidden = true;
+    controls.clear();
+    visible = [];
     layer.replaceChildren();
     wires.replaceChildren();
     rows.replaceChildren();
@@ -315,6 +442,7 @@ const memoryExplore = (() => {
   }
 
   function show(payload, reference, openSource) {
+    supplemental = undefined;
     model = { ...indexRecords(payload), truncated: payload.truncated, reference, openSource,
       latestPerPlugin: payload.result_policy === "latest_published_prefer_default_parameters" };
     const types = [...new Set([...model.records.values()].map(item => item.kind))];
@@ -351,22 +479,43 @@ const memoryExplore = (() => {
     else if (event.key === "ArrowLeft" || event.key === "ArrowRight") canvas.scrollBy(event.key === "ArrowLeft" ? -80 : 80, 0);
   }
 
-  filter.addEventListener("input", () => { if (model) paintGraph(); });
-  kind.addEventListener("change", () => { if (model) paintGraph(); });
-  depth.addEventListener("change", () => { if (model) paintGraph(); });
+  new ResizeObserver(() => {
+    if (canvas.clientWidth && canvas.clientHeight && geometry) paintZoom();
+  }).observe(canvas);
+
+  function changePage(position) {
+    if (!model) return;
+    page = position;
+    paintGraph();
+  }
+  filter.addEventListener("input", () => changePage(0));
+  kind.addEventListener("change", () => changePage(0));
+  depth.addEventListener("change", () => changePage(0));
+  previous.addEventListener("click", () => changePage(page - 1));
+  next.addEventListener("click", () => changePage(page + 1));
   related.addEventListener("click", () => {
     if (!model || !selected) return;
     neighborhood = !neighborhood;
+    page = 0;
+    if (neighborhood) filter.value = kind.value = "";
     paintGraph();
-    canvas.scrollTo(0, 0);
+    controls.get(selected)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   $("memory-explore-in").addEventListener("click", () => paintZoom(zoom * 1.25));
   $("memory-explore-out").addEventListener("click", () => paintZoom(zoom / 1.25));
   $("memory-explore-reset").addEventListener("click", reset);
-  $("memory-explore-fit").addEventListener("click", () => {
+  function fit(minZoom = .25) {
     if (!geometry) return;
-    paintZoom(Math.min(1, canvas.clientWidth / geometry.width, canvas.clientHeight / geometry.height), 0, 0);
+    const scale = Math.min(1, canvas.clientWidth / geometry.width, canvas.clientHeight / geometry.height);
+    paintZoom(Math.max(scale, minZoom), 0, 0);
     canvas.scrollTo(0, 0);
+  }
+  $("memory-explore-fit").addEventListener("click", () => fit());
+  layout.addEventListener("change", () => {
+    if (!model) return;
+    paintGraph();
+    fit(.7);
+    controls.get(selected)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   view.addEventListener("keydown", event => { if (canvas.contains(event.target)) navigate(event); });
   canvas.addEventListener("wheel", event => {
@@ -385,5 +534,5 @@ const memoryExplore = (() => {
     if (drag?.id === event.pointerId) canvas.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY);
   });
   canvas.addEventListener("lostpointercapture", () => { drag = undefined; canvas.classList.remove("is-panning"); });
-  return { clear, show, setScope };
+  return { clear, show, setScope, focusSelection, focusRecord };
 })();

@@ -25,7 +25,7 @@ function createMemoryArchiveWorkflow({ endpoint, currentCaseId, onCatalog, onImp
 
   function close() {
     reset();
-    $("memory-archive-open").focus();
+    $("memory-image-menu").querySelector("summary").focus();
   }
 
   function updateSelection() {
