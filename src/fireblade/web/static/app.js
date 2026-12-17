@@ -4873,7 +4873,9 @@ function rowSelected(id) {
 
 function paintSelection() {
   $("body").querySelectorAll("tr[data-row]").forEach((node) => {
-    node.classList.toggle("sel", rowSelected(node.dataset.row));
+    const selected = rowSelected(node.dataset.row);
+    node.classList.toggle("sel", selected);
+    node.querySelector("[data-row-select]")?.setAttribute("aria-pressed", String(selected));
     node.querySelectorAll("td[data-cell]").forEach(cell => {
       cell.classList.toggle("cell-selected", cellSelected(node.dataset.row, cell.dataset.cell));
       cell.classList.toggle("activecell", activeCell?.id === node.dataset.row && activeCell.column === Number(cell.dataset.cell));
@@ -10713,11 +10715,15 @@ function renderGrid(deferColumns = false, announce = true) {
   }
 
   const clipped = document.documentElement.classList.contains("rowclip");
+  const wrapSettings = gridWrapSettings();
+  const wrapColumns = Object.keys(wrapSettings.gridWrap).length || Object.keys(wrapSettings.caseWrap).length
+    ? columnKeysForReview() : null;
   const tagPalette = new Map(quickMarks().map(mark => [mark.code, markColours(mark)]));
   const booleanFields = booleanColumns();
   const { roles, providerColumn } = gridFieldRoles(state.columns);
   const dataRows = state.rows.map((row) => {
     const id = row[0];
+    const rowId = String(id), selected = rowSelected(id);
     const evidence = alertEvidence.columnsForRow(id);
     // Column 0 is the row identifier: it gets its own cell, after the checkbox one.
     const rowNotes = notesForRow(id);
@@ -10726,6 +10732,7 @@ function renderGrid(deferColumns = false, announce = true) {
     const rule = matched && matched.length ? state.ruleSet[matched[0]] : null;
     const cells = shown.map(({ index }) => {
       if (index === undefined) return '<td class="column-spacer"></td>';
+      const wrap = index && wrapColumns ? cellWrapSetting(wrapSettings, wrapColumns[index], rowId) : undefined;
       const value = row[index];
       const text = value === undefined ? "…" : value === null || value === ""
         ? "∅"
@@ -10733,6 +10740,7 @@ function renderGrid(deferColumns = false, announce = true) {
       const noted = rowNotes[String(index - 1)];
       const cls = [value === null || value === "" ? "cellnull" : (index === 0 ? "rowid" : ""),
                    noted ? "noted" : "", evidence?.has(index - 1) ? "alert-evidence-match" : "",
+                   wrap === true ? "grid-wrap-text" : wrap === false ? "grid-nowrap-text" : "",
                    cellSelected(id, index - 1) ? "cell-selected" : "",
                    activeCell?.id === String(id) && activeCell.column === index - 1 ? "activecell" : ""
       ].filter(Boolean).join(" ");
@@ -10744,7 +10752,7 @@ function renderGrid(deferColumns = false, announce = true) {
       const painted = visual ? ` style="${visual.style}"`
         : (cellRule ? ` style="${ruleCss(rule)}"` : "");
       // Wrapped but not fitted: the text lives in a box as tall as the row.
-      const [open, close] = clipped ? ['<div class="clip">', "</div>"] : ["", ""];
+      const [open, close] = clipped && wrap === undefined ? ['<div class="clip">', "</div>"] : ["", ""];
       const meaning = artifactValueLabel(roles.get(index), value, row[providerColumn]);
       const content = (state.highlight || state.search) ? markText(text, [state.highlight, state.search])
         : booleanFields.has(index - 1) ? renderBoolean(text) : escapeHtml(text);
@@ -10764,10 +10772,11 @@ function renderGrid(deferColumns = false, announce = true) {
       && (rule.target === null || rule.target === undefined);
     const paint = (plain ? ruleCss(rule) : "") + (quick ? ";" + tagRowStyle(tagPalette.get(quick.code) || defaultTagColours) : "");
     const style = paint ? ` style="${paint}"` : "";
-    return `<tr data-row="${escapeHtml(String(id))}" class="${rowSelected(id) ? "sel" : ""}${quick ? " tagged-row" : ""}"${style}>
-      <td class="markcell"><button class="cb${quick ? " quick-mark" : ""}${bookmark ? " marked" : ""}" type="button"
+    return `<tr data-row="${escapeHtml(rowId)}" class="${selected ? "sel" : ""}${quick ? " tagged-row" : ""}"${style}>
+      <td class="markcell"><div class="grid-row-controls"><button data-row-select type="button"
+        aria-label="Select row ${escapeHtml(rowId)}" aria-pressed="${selected}" title="Select row"></button><button class="cb${quick ? " quick-mark" : ""}${bookmark ? " marked" : ""}" type="button"
         title="${escapeHtml(note || [quick?.label, bookmark && "Bookmarked", markHelp].filter(Boolean).join(" · "))}"
-        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark, tagPalette.size))}" aria-description="${markHelp}">${quick ? escapeHtml(quick.code || "●") : ""}</button></td>
+        aria-label="${escapeHtml(rowMarkLabel(id, quick, bookmark, tagPalette.size))}" aria-description="${markHelp}">${quick ? escapeHtml(quick.code || "●") : ""}</button></div></td>
       <td class="grid-note-column"><button type="button" class="grid-note-button" data-row-note aria-label="Edit row note"
         title="${escapeHtml(note || "Edit row note")}">${escapeHtml(note) || '<span class="grid-note-empty" aria-hidden="true">✎</span>'}</button></td>${cells}</tr>`;
   });
@@ -12162,6 +12171,16 @@ function wire() {
     if (columnTipHeader && !columnTipHeader.contains(e.relatedTarget)) dismissColumnTip();
   });
   $("gridbody").addEventListener("scroll", dismissColumnTip, { passive: true });
+  $("gridbody").addEventListener("wheel", event => {
+    const box = event.currentTarget;
+    if (event.ctrlKey || !event.cancelable || box.scrollWidth <= box.clientWidth) return;
+    const mode = event.deltaMode;
+    const horizontal = event.deltaX || (event.shiftKey ? event.deltaY : 0);
+    if (!horizontal || (!event.shiftKey && Math.abs(horizontal) < Math.abs(event.deltaY))) return;
+    const unit = mode === 1 ? rowHeightPrefs().rows : mode === 2 ? box.clientWidth : 1;
+    event.preventDefault();
+    box.scrollLeft += horizontal * unit;
+  }, { passive: false });
   $("head").addEventListener("contextmenu", dismissColumnTip);
   $("head").addEventListener("focusin", event => {
     const header = event.target.closest("th[data-column]");
@@ -12447,6 +12466,10 @@ function wire() {
     $("grid-menu-target").textContent = [tr && `Row ${tr.dataset.row}`, field].filter(Boolean).join(" · ");
     menu.dataset.columnOnly = String(Boolean(header));
     const column = Number(contextCell);
+    if (hasValue) menu.querySelector('[data-act="wrap-cell"]').textContent =
+      gridContextWrapEnabled("cell", column, tr.dataset.row) ? "Unwrap this cell" : "Wrap this cell";
+    if (header || hasValue) menu.querySelector('[data-act="wrap-column"]').textContent =
+      gridContextWrapEnabled("column", column) ? "Unwrap this column" : "Wrap this column";
     menu.querySelector('[data-act="pin-column"]').textContent = state.pinned.has(column) ? "Unpin left" : "Pin left";
     menu.querySelector('[data-act="pin-column-right"]').textContent = state.pinnedRight.has(column) ? "Unpin right" : "Pin right";
     // The two EVTX actions only mean something in an alert analysis.
@@ -12498,6 +12521,11 @@ function wire() {
     }
     const tr = event.target.closest("tr[data-row]");
     if (!tr) return;
+    if (event.target.closest("[data-row-select]")) {
+      contextCell = null;
+      selectRow(tr, event);
+      return;
+    }
     if (event.target.closest("[data-row-note]")) {
       await editGridRowNote(tr);
       return;
@@ -13582,6 +13610,8 @@ async function act(name, node) {
     case "pin-column-right": pinFromCell("right"); break;
     case "hide-column": hideFromCell(); break;
     case "hide-case-column": await hideFromCell(true); break;
+    case "wrap-cell": toggleGridContextWrap("cell"); break;
+    case "wrap-column": toggleGridContextWrap("column"); break;
     case "unmark-selection": await markSelection(false); break;
     case "group-column": openCurrentGrouping(); break;
     case "row-height": openRowHeight(); break;

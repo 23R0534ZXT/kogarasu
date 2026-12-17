@@ -7,6 +7,15 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.1] — 2026-12-17
+
+- Wrap long analysis values by cell, column, grid or case from the grid toolbar
+  and context menus.
+- Select full rows with a separate indicator beside the quick-tag control.
+- Scroll wide grids with horizontal trackpad gestures and Shift-wheel.
+- Restore results from the four Windows GUI memory plugins on interactive
+  Windows 10 captures with matching kernel symbols.
+
 ## [0.17.0] — 2026-12-16
 
 - Add a **Memory** workspace for Windows and Linux captures in Kogarasu Host.
@@ -720,7 +729,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.7...v0.17.0
 [0.16.7]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.6...v0.16.7
 [0.16.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.5...v0.16.6

@@ -128,7 +128,7 @@ def test_the_grid_filters_searches_and_clears(page):
 
 def test_bookmarking_a_row_makes_it_the_only_row_of_the_bookmark_view(page):
     _open(page, "access.log")
-    page.locator("#body tr[data-row] .markcell button").nth(2).click(modifiers=["Shift"])
+    page.locator("#body tr[data-row] .markcell .cb").nth(2).click(modifiers=["Shift"])
     page.wait_for_function(
         "document.querySelectorAll('#body .cb.on, #body .cb.checked, #body .cb.marked').length > 0",
         timeout=8000,

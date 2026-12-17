@@ -1,6 +1,6 @@
 # [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.0](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.0)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.1](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.1)
 
 [![GitHub stars](https://img.shields.io/github/stars/23R0534ZXT/kogarasu?style=flat-square&logo=github&logoColor=F5EEE2&label=stars&labelColor=18191B&color=E76B50)](https://github.com/23R0534ZXT/kogarasu/stargazers)
 [![Approximate README badge loads](https://hits.sh/github.com/23R0534ZXT/kogarasu/README.svg?style=flat-square&label=README%20loads&color=E76B50&labelColor=18191B)](https://hits.sh/ "Approximate badge loads, not unique visitors; affected by GitHub caching")
@@ -16,6 +16,20 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+
+## Analysis grid in 0.17.1
+
+Use **Wrap text…** next to **Source details** to show long values on multiple
+lines for a column, the current grid or the entire case. Right-click a column
+header or a cell to wrap it directly. The browser remembers these choices for
+each case.
+
+Click the arrow at the left of a record to select the whole row. Shift-click
+selects a range, and Ctrl-click adds or removes an individual row. Scroll wide
+grids sideways with your trackpad or with Shift and the scroll wheel.
+
+The release also fixes `WindowStations`, `DeskScan`, `Desktops` and `Windows`
+when analysing interactive Windows 10 sessions. [Windows memory qualification](https://github.com/23R0534ZXT/kogarasu/actions/runs/49916446052)
 
 ## Memory forensics in 0.17.0
 

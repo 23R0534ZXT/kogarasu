@@ -151,14 +151,118 @@ function reviewFamilyKey() {
     ? "fireblade.familyColumns." + item.family : "";
 }
 
+const reviewColumnKeys = new WeakMap();
 function columnKeysForReview() {
+  if (reviewColumnKeys.has(state.columns)) return reviewColumnKeys.get(state.columns);
   const counts = new Map();
-  return state.columns.map((name, index) => {
+  const keys = state.columns.map((name, index) => {
     if (!index) return "row-number";
     const count = (counts.get(name) || 0) + 1;
     counts.set(name, count);
     return JSON.stringify([name, count]);
   });
+  reviewColumnKeys.set(state.columns, keys);
+  return keys;
+}
+
+function readWrapSetting(key) {
+  try { return JSON.parse(browserPreferences.getItem(key)) || {}; }
+  catch (_) { return {}; }
+}
+
+function gridWrapSettings() {
+  const caseKey = `fireblade.gridWrap.${state.openCase?.id}`;
+  const item = currentAnalysis();
+  const gridKey = `${caseKey}.${JSON.stringify(item?.recorded_path || item?.path || state.analysis)}`;
+  return { caseKey, gridKey, caseWrap: readWrapSetting(caseKey), gridWrap: readWrapSetting(gridKey) };
+}
+
+function cellWrapSetting(settings, columnKey, row) {
+  return settings.gridWrap[JSON.stringify([row, columnKey])] ?? settings.gridWrap[columnKey]
+    ?? settings.gridWrap.all ?? settings.caseWrap[columnKey] ?? settings.caseWrap.all;
+}
+
+function wrapSettingTarget(scope, column, row) {
+  const { caseKey, gridKey } = gridWrapSettings();
+  const columnKey = column == null ? null : columnKeysForReview()[column + 1];
+  if (scope === "cell") return [gridKey, JSON.stringify([row, columnKey])];
+  if (scope === "column") return [gridKey, columnKey];
+  if (scope === "case-column") return [caseKey, columnKey];
+  return [scope === "case" ? caseKey : gridKey, "all"];
+}
+
+function saveWrapSetting(scope, column, row, enabled) {
+  const [key, entry] = wrapSettingTarget(scope, column, row);
+  const settings = readWrapSetting(key);
+  if (enabled === null) delete settings[entry];
+  else settings[entry] = enabled;
+  if (Object.keys(settings).length) browserPreferences.setItem(key, JSON.stringify(settings));
+  else browserPreferences.removeItem(key);
+
+  // Keep the first visible record in place when rows above it grow or shrink.
+  const before = gridWindowGeometry();
+  const top = before?.rowTop(before.firstVisible);
+  renderGrid(false, false);
+  const after = before && gridWindowGeometry();
+  if (after) $("gridbody").scrollTop += (after.rowTop(before.firstVisible) - top) / after.scale;
+}
+
+function gridContextWrapEnabled(scope, column, row) {
+  const settings = gridWrapSettings();
+  const key = columnKeysForReview()[column + 1];
+  const prefs = rowHeightPrefs();
+  return cellWrapSetting(settings, key, scope === "cell" ? row : null) ?? (prefs.wrap || prefs.fit);
+}
+
+function toggleGridContextWrap(scope) {
+  const column = contextColumnIndex(), row = contextRow?.dataset.row;
+  if (column === null || column < 0 || column >= state.columns.length - 1 || (scope === "cell" && !row)) return;
+  saveWrapSetting(scope, column, row, !gridContextWrapEnabled(scope, column, row));
+}
+
+function openGridWrap(trigger) {
+  const grid = capturedGrid();
+  const scope = $("grid-wrap-scope"), column = $("grid-wrap-column"), mode = $("grid-wrap-mode");
+  const find = $("grid-wrap-find"), apply = $("grid-wrap-apply");
+  const row = activeCell?.id, cellColumn = activeCell?.column;
+  const columns = state.columns.slice(1);
+  const cellOption = scope.querySelector('[value="cell"]');
+  cellOption.disabled = !row;
+  cellOption.textContent = row ? `Selected cell · Row ${row}` : "Selected cell";
+  find.value = "";
+  scope.value = "grid";
+  const selectedColumn = () => scope.value === "cell" ? cellColumn : Number(column.value);
+  const sync = () => {
+    const columnScope = ["column", "case-column"].includes(scope.value);
+    $("grid-wrap-find-field").hidden = !columnScope || columns.length <= 100;
+    $("grid-wrap-column-field").hidden = !columnScope;
+    apply.disabled = mode.disabled = columnScope && column.selectedIndex < 0;
+    const [key, entry] = wrapSettingTarget(scope.value, selectedColumn(), row);
+    const enabled = readWrapSetting(key)[entry];
+    mode.value = typeof enabled === "boolean" ? String(enabled) : "inherit";
+  };
+  const updateColumns = (preferred) => {
+    const matches = [], query = find.value.trim().toLowerCase();
+    for (let index = 0; index < columns.length && matches.length < 100; index++) {
+      if (columns[index].toLowerCase().includes(query)) matches.push(new Option(columns[index], index));
+    }
+    if (!query && preferred >= matches.length && columns[preferred]) matches.push(new Option(columns[preferred], preferred));
+    column.replaceChildren(...matches);
+    if (matches.some(option => Number(option.value) === preferred)) column.value = String(preferred);
+    sync();
+  };
+  find.oninput = () => updateColumns(Number(column.value));
+  scope.onchange = column.onchange = sync;
+  $("grid-wrap-form").onsubmit = event => {
+    event.preventDefault();
+    if (apply.disabled) return;
+    if (grid.current()) saveWrapSetting(scope.value, selectedColumn(), row, mode.value === "inherit" ? null : mode.value === "true");
+    closeModals();
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+  };
+  updateColumns(cellColumn ?? 0);
+  $("grid-wrap-modal").classList.add("show");
+  scope.focus();
 }
 
 function familyDisplay(stored) {
@@ -203,6 +307,7 @@ function renderGridPreferences(item) {
   $("pane-tabs").insertAdjacentHTML("beforeend", `
     <button class="ptab grid-preferences${firstVisit ? " first-visit" : ""}" type="button" data-grid-preferences
       title="${firstVisit ? "Set and save the column layout for this artifact family" : "Arrange, hide or restore columns"}">Grid preferences</button>
+    <button class="btn grid-wrap-button" type="button" data-grid-wrap aria-haspopup="dialog">Wrap text…</button>
     <button class="btn grid-source" type="button" data-grid-provenance title="${escapeHtml(source)}">${escapeHtml(isFamily || input.storage_format ? source : "Source details")}</button>`);
 }
 
@@ -1268,6 +1373,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("family-save").onclick = saveFamilyDisplay;
   $("pane-tabs").addEventListener("click", event => {
     if (event.target.closest("[data-grid-preferences]")) openColumnManager();
+    const wrap = event.target.closest("[data-grid-wrap]");
+    if (wrap) openGridWrap(wrap);
     if (event.target.closest("[data-grid-provenance]")) openIntegrity();
   });
   $("grid-hidden-columns").onclick = () => {

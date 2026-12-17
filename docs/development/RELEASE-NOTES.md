@@ -1,3 +1,17 @@
+# Kogarasu 0.17.1 — A more readable analysis grid
+
+**Wrap text…** adds line breaks on screen for long values. Apply it to a column,
+the current grid or the entire case. A right-click on a header or cell gives
+direct access to its wrap setting. Preferences are saved in the browser by case.
+
+The arrow on the left selects the entire row without adding a tag or bookmark.
+Use Shift-click for a range or Ctrl-click to add or remove a row. Sideways
+trackpad gestures and Shift-wheel move across wide grids.
+
+`WindowStations`, `DeskScan`, `Desktops` and `Windows` now return the expected
+results from the interactive Windows 10 test capture with matching kernel
+symbols. The same Docker command runs Host with these updates.
+
 # Kogarasu 0.17.0 — Memory forensics in Host
 
 Open **Memory** in a case to investigate Windows and Linux memory images. Attach

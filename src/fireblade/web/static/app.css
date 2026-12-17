@@ -583,6 +583,7 @@ body.dropping{outline:2px dashed var(--accent);outline-offset:-6px}
 #row-menu button.item {width:100%;display:block;text-align:left;background:transparent;color:inherit;border:0;border-radius:3px;padding:4px 8px;font-family:inherit;line-height:1.25}
 #row-menu button.item:is(:hover,:focus-visible) {background:var(--sel);color:var(--sel-text)}
 #row-menu [hidden] {display:none!important}
+#analysis-view>.gridwrap {min-width:0}
 #gridbody {min-width:0;overscroll-behavior-x:contain;touch-action:pan-x pan-y pinch-zoom}
 @media (max-width:480px) { .grid-menu-sections {grid-template-columns:1fr} }
 /* How each analysis is read on the timeline: detected, a named column, two
@@ -1121,7 +1122,11 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #workspace-back:disabled { opacity: .5; cursor: default; }
 .grid-preferences { border-bottom: 0; cursor: pointer; }
 .grid-preferences.first-visit { color: var(--accent-dark); font-weight: 600; }
-.grid-source { max-width: min(33%, 310px); margin: auto 5px auto auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-tabs .ptab-with-close { flex-shrink: 1; min-width: 32px; }
+.grid-wrap-button { margin: auto 0 auto auto; flex: none; }
+.grid-source { min-width: 0; max-width: min(33%, 310px); margin: auto 5px auto 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#grid-wrap-form select { min-width: 0; max-width: 100%; }
+#grid-wrap-form .row[hidden] { display: none; }
 .mark-settings {
   border: 0; background: var(--header); color: var(--text); cursor: pointer;
   padding: 0 4px; line-height: 17px;
@@ -1271,6 +1276,14 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .merged-source-list dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 
 #grid { min-width: 100%; }
+#grid tbody td.grid-wrap-text { white-space: pre-wrap; overflow-wrap: anywhere; text-overflow: clip; }
+#grid tbody td.grid-nowrap-text { white-space: nowrap; }
+#grid .markcell { padding-inline: 1px; }
+.grid-row-controls { display: flex; align-items: center; }
+.grid-row-controls .cb { flex: 0 0 auto; }
+[data-row-select] { flex: 0 0 9px; display: grid; place-items: center; height: 16px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+[data-row-select]::before { content: ""; border: 3px solid transparent; border-right: 0; border-left: 4px solid currentColor; }
+[data-row-select]:is(:hover,:focus-visible,[aria-pressed=true]) { color: var(--accent-dark); }
 #grid th[data-drop-side="before"] { box-shadow: inset 3px 0 var(--accent-dark); }
 #grid th[data-drop-side="after"] { box-shadow: inset -3px 0 var(--accent-dark); }
 #grid .grid-note-column { position: sticky; left: 30px; background: var(--window); z-index: 2; }

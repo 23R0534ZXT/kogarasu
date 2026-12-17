@@ -161,7 +161,7 @@ def test_tag_colour_count_and_source_are_visible_in_browser(evidence):
     root, _, _, _ = evidence
     with serving(root) as base, browser_page(base, "Row tags") as page:
         page.set_default_timeout(5000)
-        mark = page.locator('#body tr[data-row="1"] .markcell button')
+        mark = page.locator('#body tr[data-row="1"] .markcell .cb')
         mark.click()
         page.get_by_role("button", name="Quick tag for row 1, High").wait_for()
         cell = page.locator('#body tr[data-row="1"] td[data-cell="0"]')

@@ -1428,6 +1428,7 @@
     <section data-context="cell" aria-label="Cell value">
       <h4>Cell value</h4>
       <button type="button" class="item" data-act="cell-json">Show the whole cell…</button>
+      <button type="button" class="item" data-act="wrap-cell">Wrap this cell</button>
       <button type="button" class="item" data-act="copy-value">Copy this value</button>
       <button type="button" class="item" data-act="copy-cells" hidden>Copy selected cells</button>
       <button type="button" class="item" data-act="filter-value">Filter on this value</button>
@@ -1445,6 +1446,7 @@
       <button type="button" class="item" data-act="pin-column-right">Pin right</button>
       <button type="button" class="item" data-act="column-first">Move next to row number</button>
       <button type="button" class="item" data-act="fit-column">Fit column to contents</button>
+      <button type="button" class="item" data-act="wrap-column">Wrap this column</button>
       <button type="button" class="item" data-act="hide-column">Hide column in this grid</button>
       <button type="button" class="item" data-act="hide-case-column">Hide column in this case</button>
     </section>
@@ -2128,6 +2130,36 @@
       <button class="btn" data-act="ask-cancel">Cancel</button>
     </div>
   </div>
+</div>
+
+<div class="modal" id="grid-wrap-modal">
+  <form class="dialog" id="grid-wrap-form" role="dialog" aria-modal="true" aria-labelledby="grid-wrap-title" style="--dialog-width:380px">
+    <h3 id="grid-wrap-title">Wrap text</h3>
+    <div class="body">
+      <div class="row"><label for="grid-wrap-scope">Apply to</label>
+        <select id="grid-wrap-scope">
+          <option value="grid">All columns in this grid</option>
+          <option value="column">One column in this grid</option>
+          <option value="case">All columns in this case</option>
+          <option value="case-column">One column across this case</option>
+          <option value="cell">Selected cell</option>
+        </select></div>
+      <div class="row" id="grid-wrap-find-field" hidden><label for="grid-wrap-find">Find a column</label>
+        <input type="text" id="grid-wrap-find"></div>
+      <div class="row" id="grid-wrap-column-field" hidden><label for="grid-wrap-column">Column</label>
+        <select id="grid-wrap-column"></select></div>
+      <div class="row"><label for="grid-wrap-mode">Text wrapping</label>
+        <select id="grid-wrap-mode">
+          <option value="inherit">Use default</option>
+          <option value="true">Wrap</option>
+          <option value="false">Keep on one line</option>
+        </select></div>
+    </div>
+    <div class="foot">
+      <button class="btn" type="submit" id="grid-wrap-apply">Apply</button>
+      <button class="btn" type="button" data-act="settings-close">Cancel</button>
+    </div>
+  </form>
 </div>
 
 <div class="modal" id="rowheight-modal">

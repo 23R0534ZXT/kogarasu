@@ -163,7 +163,7 @@ def test_continuous_columns_group_parents_and_marks(server):
         page.click("#grid-group-back")
         page.wait_for_function("state.path.length === 1 && state.grouped && rowsRequest === null")
         page.locator("#body tr[data-group]").first.locator(".group-focus").click()
-        mark = page.locator("#body .markcell button").first
+        mark = page.locator("#body .markcell .cb").first
         mark.click()
         page.get_by_role("button", name="Quick tag for row 1, High").wait_for()
         mark.click(modifiers=["Shift"])

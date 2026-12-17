@@ -37,7 +37,7 @@ def test_cell_range_and_noncontiguous_copy(page):
 
 
 def test_mark_modifiers_select_rows_without_marking_the_range(page):
-    marks = page.locator("#body tr[data-row] .markcell button")
+    marks = page.locator("#body tr[data-row] .markcell .cb")
     marks.nth(0).click()
     expect(marks.nth(0)).to_have_text("H")
     marks.nth(3).click(modifiers=["Shift"])
@@ -58,6 +58,110 @@ def test_mark_modifiers_select_rows_without_marking_the_range(page):
     dialog.get_by_role("button", name="Clear quick tag").click()
     expect(page.locator("#body .quick-mark")).to_have_count(0)
     expect(page.locator("#body tr.sel")).to_have_count(3)
+
+
+def test_row_arrow_selects_only_and_supports_the_keyboard(page):
+    arrows = page.locator("#body tr[data-row] [data-row-select]")
+    arrows.first.press("Space")
+    expect(arrows.first).to_have_attribute("aria-pressed", "true")
+    expect(cell(page, 0, 0)).to_have_css("background-color", "rgb(204, 232, 255)")
+    arrows.nth(2).click(modifiers=["Shift"])
+    expect(page.locator("#body tr.sel")).to_have_count(3)
+    arrows.nth(1).click(modifiers=["Control"])
+    expect(arrows.nth(1)).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#body tr.sel")).to_have_count(2)
+    expect(page.locator("#body .quick-mark, #body .cb.marked")).to_have_count(0)
+    cell(page, 0, 0).click()
+    expect(arrows.first).to_have_attribute("aria-pressed", "false")
+
+
+def test_wrap_scope_context_overrides_and_reload(server):
+    from _browser import browser_page
+    from conftest import make_case
+
+    name = "Wrapped grid settings"
+    value = "C:/" + "longpathsegment" * 32
+    make_case(server, name, f"Path,Detail,Origin\n{value},first row,A\n{value},second row,B\n")
+    with browser_page(server[0], name) as page:
+        path, other_path, detail = cell(page, 0, 0), cell(page, 1, 0), cell(page, 0, 1)
+        origin = cell(page, 0, 2)
+        height = path.bounding_box()["height"]
+        header = page.get_by_role("button", name="Sort by Path", exact=True)
+        header.click(button="right")
+        page.get_by_role("button", name="Wrap this column", exact=True).click()
+        expect(path).to_have_css("white-space", "pre-wrap")
+        expect(other_path).to_have_css("white-space", "pre-wrap")
+        expect(detail).to_have_css("white-space", "nowrap")
+        assert path.bounding_box()["height"] > height
+        assert path.text_content() == value
+
+        path.click(button="right")
+        page.get_by_role("button", name="Unwrap this cell", exact=True).click()
+        expect(path).to_have_css("white-space", "nowrap")
+        expect(other_path).to_have_css("white-space", "pre-wrap")
+
+        page.get_by_role("button", name="Wrap text…").click()
+        dialog = page.get_by_role("dialog", name="Wrap text")
+        expect(dialog.get_by_label("Column", exact=True)).to_be_hidden()
+        dialog.get_by_label("Apply to").select_option("column")
+        dialog.get_by_label("Column", exact=True).select_option(label="Detail")
+        dialog.get_by_label("Text wrapping").select_option("true")
+        dialog.get_by_role("button", name="Apply", exact=True).click()
+        expect(detail).to_have_css("white-space", "pre-wrap")
+        expect(path).to_have_css("white-space", "nowrap")
+        expect(origin).to_have_css("white-space", "nowrap")
+
+        page.get_by_role("button", name="Wrap text…").click()
+        dialog.get_by_label("Apply to").select_option("case")
+        dialog.get_by_label("Text wrapping").select_option("true")
+        dialog.get_by_role("button", name="Apply", exact=True).click()
+        expect(detail).to_have_css("white-space", "pre-wrap")
+        expect(path).to_have_css("white-space", "nowrap")
+        expect(origin).to_have_css("white-space", "pre-wrap")
+
+        page.get_by_role("button", name="Wrap text…").click()
+        dialog.get_by_label("Text wrapping").select_option("false")
+        dialog.get_by_role("button", name="Apply", exact=True).click()
+        expect(origin).to_have_css("white-space", "nowrap")
+        expect(detail).to_have_css("white-space", "pre-wrap")
+        page.get_by_role("button", name="Wrap text…").click()
+        dialog.get_by_label("Text wrapping").select_option("inherit")
+        dialog.get_by_role("button", name="Apply", exact=True).click()
+        expect(origin).to_have_css("white-space", "pre-wrap")
+
+        page.reload()
+        page.get_by_role("tab", name="Cases", exact=True).click()
+        page.get_by_role("cell", name=name, exact=True).dblclick()
+        expect(path).to_have_css("white-space", "nowrap")
+        expect(other_path).to_have_css("white-space", "pre-wrap")
+        expect(detail).to_have_css("white-space", "pre-wrap")
+        path.click()
+        page.get_by_role("button", name="Wrap text…").click()
+        dialog.get_by_label("Apply to").select_option("cell")
+        dialog.get_by_label("Text wrapping").select_option("inherit")
+        dialog.get_by_role("button", name="Apply", exact=True).click()
+        expect(path).to_have_css("white-space", "pre-wrap")
+
+
+def test_grid_wheel_keeps_horizontal_and_vertical_gestures(page):
+    page.set_viewport_size({"width": 850, "height": 700})
+    grid = page.locator("#gridbody")
+    page.wait_for_function("""() => {
+      const box = document.getElementById('gridbody');
+      return box.scrollWidth - box.clientWidth > 150;
+    }""")
+    grid.hover()
+    page.mouse.wheel(250, 35)
+    page.wait_for_function("document.getElementById('gridbody').scrollLeft > 150")
+    page.mouse.wheel(-250, 0)
+    page.wait_for_function("document.getElementById('gridbody').scrollLeft === 0")
+    page.mouse.wheel(0, 120)
+    page.wait_for_function("document.getElementById('gridbody').scrollTop > 60")
+    assert grid.evaluate("box => box.scrollLeft") == 0
+    page.keyboard.down("Shift")
+    page.mouse.wheel(0, 180)
+    page.keyboard.up("Shift")
+    page.wait_for_function("document.getElementById('gridbody').scrollLeft > 100")
 
 
 def test_full_cell_remains_available_in_collapsed_detail_strip(page):
