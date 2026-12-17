@@ -108,7 +108,7 @@ Elles ne sont pas redistribuées dans Fireblade. Le rapport mesure les SHA-256 d
 fichiers fournis localement avant et après la comparaison ; sans manifeste de
 référence épinglé, il ne vérifie pas leur attribution à cette révision amont et
 l'indique explicitement. Les fixtures publiques suivent la licence du dépôt
-amont (AGPL-3.0), indépendamment du code MIT de Fireblade.
+amont (AGPL-3.0).
 
 Les deux fichiers sains totalisent 18 238 entrées : tous leurs champs décodés
 correspondent à `journalctl`. Le fichier `unused.journal` altère un lien de tableau

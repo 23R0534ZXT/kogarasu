@@ -1,6 +1,6 @@
 # [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.9](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.9)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.10](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.10)
 
 [![GitHub stars](https://img.shields.io/github/stars/23R0534ZXT/kogarasu?style=flat-square&logo=github&logoColor=F5EEE2&label=stars&labelColor=18191B&color=E76B50)](https://github.com/23R0534ZXT/kogarasu/stargazers)
 [![Approximate README badge loads](https://hits.sh/github.com/23R0534ZXT/kogarasu/README.svg?style=flat-square&label=README%20loads&color=E76B50&labelColor=18191B)](https://hits.sh/ "Approximate badge loads, not unique visitors; affected by GitHub caching")
@@ -16,6 +16,15 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+
+## Cross-case search and YARA library fixes in 0.17.10
+
+- **Cross-case search** keeps your current case open while you review matches
+  from other cases. Open a result or choose its source to switch cases.
+- **YARA library** loads saved rules before enabling the editor, so the
+  initial load can no longer erase a rule you are entering.
+
+Kogarasu 0.17.10 is the first release under [GNU AGPL v3](LICENSE).
 
 ## 24-hour timestamps and filter history cleanup in 0.17.9
 
@@ -703,5 +712,11 @@ the [Host workflow](.github/workflows/host.yml). [Contribution guide](CONTRIBUTI
 
 ## License
 
-Kogarasu is distributed under the [MIT license](LICENSE). Bundled readers and third-party
+Starting with 0.17.10, Kogarasu is distributed under the
+[GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only).
+Copyright © 2026 Maxime Maurin. Earlier releases carry their
+[original MIT license](licenses/Kogarasu-MIT.txt). Bundled readers and
 dependencies retain their [respective licenses](licenses/THIRD_PARTY.md).
+
+Each [release](https://github.com/23R0534ZXT/kogarasu/releases) provides the
+corresponding source archive for its Docker images and offline package.

@@ -25,6 +25,7 @@ on:
       - 'integrations/volweb-worker/**'
       - 'LICENSE'
       - 'licenses/THIRD_PARTY.md'
+      - 'licenses/Kogarasu-MIT.txt'
       - 'scripts/fetch_readers.py'
       - 'scripts/fetch_memory_worker.py'
       - 'scripts/install_archive_tools.py'

@@ -92,8 +92,9 @@ COPY --from=shellbags /out/Shellbags /opt/fireblade/tools/Shellbags
 COPY --from=memory_worker /opt/kogarasu/volweb-worker /opt/kogarasu/volweb-worker
 
 COPY pyproject.toml README.md ./
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --chmod=0644 LICENSE ./LICENSE
-COPY --chmod=0644 licenses/THIRD_PARTY.md ./licenses/THIRD_PARTY.md
+COPY --chmod=0644 licenses/THIRD_PARTY.md licenses/Kogarasu-MIT.txt ./licenses/
 # Only what the service imports. plugin_host (129 MB) and ui (Qt) stay out.
 COPY src/fireblade/__init__.py ./src/fireblade/
 COPY src/fireblade/core ./src/fireblade/core

@@ -4074,14 +4074,21 @@ function showHelp(name) {
       "Analysis > Export the layout… saves the layout to a file.",
     ]],
     licenses: ["Licences", [
-      "Kogarasu Host — internal edition. Python, FastAPI, DuckDB, openpyxl and PySide6",
-      "(the desktop edition only) are distributed under their own licences; the case data",
-      "never leaves the machine that serves it.",
+      "Kogarasu Host is distributed under the GNU Affero General Public License, version 3.",
+      "Bundled readers and dependencies retain their respective licences.",
     ]],
   };
   const page = pages[name];
   $("help-title").textContent = page[0];
   $("help-body").innerHTML = page[1].map((line) => `<p>${escapeHtml(line)}</p>`).join("");
+  if (name === "licenses") {
+    const repository = "https://github.com/23R0534ZXT/kogarasu";
+    const version = /^Kogarasu (\d+\.\d+\.\d+) ·/.exec($("version").textContent)?.[1];
+    const source = document.createElement("a");
+    source.href = version ? `${repository}/archive/refs/tags/v${version}.tar.gz` : repository;
+    source.textContent = "Get the source code";
+    $("help-body").append(source);
+  }
   $("help-modal").classList.add("show");
 }
 

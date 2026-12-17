@@ -10,10 +10,12 @@ dans leurs répertoires dans l'image.
 
 ## Licences et sources du worker mémoire
 
-La licence MIT de Kogarasu (`LICENSE`) et le registre des composants tiers
-(`licenses/THIRD_PARTY.md`) sont consultables à la racine du paquet extrait et
-couverts par `SHA256SUMS`. Ces chemins relatifs sont aussi disponibles sous
-`/app` dans l'image Host.
+La licence GNU AGPL v3 de Kogarasu (`LICENSE`), la notice MIT antérieure
+(`licenses/Kogarasu-MIT.txt`) et le registre des composants tiers
+(`licenses/THIRD_PARTY.md`) sont disponibles dans le paquet extrait et vérifiés
+par `SHA256SUMS`. Ces fichiers se trouvent aussi sous `/app` dans l'image Host.
+L'archive des sources correspondantes est disponible sur la [page de la version](https://github.com/23R0534ZXT/kogarasu/releases)
+indiquée dans le fichier `version` du paquet.
 
 L'image contient les sources et licences du worker mémoire dans
 `/opt/kogarasu/volweb-worker/upstream/`. Les archives livrées sont

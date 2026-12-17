@@ -321,7 +321,8 @@ def run_check(app, report_path):
                     resource_path(relative).is_file(), f"Ressource du tutoriel absente : {relative}"
                 )
             expect(
-                "MIT License" in resource_path("LICENSE").read_text(encoding="utf-8"),
+                "GNU AFFERO GENERAL PUBLIC LICENSE"
+                in resource_path("LICENSE").read_text(encoding="utf-8"),
                 "La licence du projet n’est pas intégrée.",
             )
             if report["frozen"]:

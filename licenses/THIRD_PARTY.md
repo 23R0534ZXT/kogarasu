@@ -1,10 +1,13 @@
 # Notices des composants tiers
 
-Le code de Fireblade est distribué sous la licence MIT conservée dans le fichier LICENSE du dépôt et intégrée au programme.
+Le code de Kogarasu (Fireblade) est distribué sous la licence GNU AGPL v3 à
+partir de la version 0.17.10. Le fichier `LICENSE` contient le texte complet.
+Copyright © 2026 Maxime Maurin. La notice MIT des versions antérieures est
+conservée dans `Kogarasu-MIT.txt`.
 
 Le fichier Windows intègre aussi des composants dont les licences restent distinctes : Python, DuckDB, PySide6 Essentials, Shiboken6, Qt, openpyxl, xlrd, et-xmlfile et le chargeur PyInstaller. La construction collecte les notices fournies dans les distributions installées, la licence Python et les métadonnées de version. Le menu Aide → Licences les affiche dans le programme.
 
-Les bibliothèques nécessaires du runtime Microsoft Visual C++ sont aussi intégrées au binaire Windows. Elles restent soumises aux conditions Microsoft et ne sont pas placées sous la licence MIT du projet : https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files
+Les bibliothèques nécessaires du runtime Microsoft Visual C++ sont aussi intégrées au binaire Windows. Elles restent soumises aux [conditions de redistribution de Microsoft](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files).
 
 Les roues PySide6 Essentials et Shiboken6 déclarent : `LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`. Les textes correspondants et l’exception Qt sont conservés dans `qt/`, à partir du dépôt officiel :
 

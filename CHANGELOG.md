@@ -7,6 +7,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.10] — 2026-12-17
+
+- Keep the active case open when a cross-case search finds matches in other cases.
+- Load saved YARA rules before enabling the library editor.
+- Distribute Kogarasu under GNU AGPL v3 with the original MIT notice retained for earlier releases.
+
 ## [0.17.9] — 2026-12-17
 
 - Display AM/PM timestamps in 24-hour format and sort them chronologically in the analysis grid.
@@ -783,6 +789,7 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
 [Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.10]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.9...v0.17.10
 [0.17.9]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.8...v0.17.9
 [0.17.8]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.7...v0.17.8
 [0.17.7]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.6...v0.17.7

@@ -83,6 +83,7 @@ def test_help_and_license_texts_are_available_without_a_source_browser(qt_applic
     assert "Regrouper" in collected[0] and "Fireblade.exe" in collected[0]
     assert "Référence de toutes les commandes" in collected[1]
     assert anchors == ["Parcours guidé"]
+    assert "GNU AFFERO GENERAL PUBLIC LICENSE" in collected[2]
     assert "MIT License" in collected[2] and "GNU LESSER GENERAL PUBLIC LICENSE" in collected[2]
     set_language(previous)
 

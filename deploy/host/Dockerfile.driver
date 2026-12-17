@@ -30,6 +30,9 @@ COPY requirements-driver.txt ./
 RUN pip install --no-cache-dir -r requirements-driver.txt
 
 COPY pyproject.toml README.md ./
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
+COPY --chmod=0644 LICENSE ./LICENSE
+COPY --chmod=0644 licenses/THIRD_PARTY.md licenses/Kogarasu-MIT.txt ./licenses/
 # Only what the driver imports: the core modules that describe and destroy a case.
 COPY src/fireblade/__init__.py ./src/fireblade/
 COPY src/fireblade/core ./src/fireblade/core

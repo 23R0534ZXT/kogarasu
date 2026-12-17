@@ -626,4 +626,4 @@ The linked guides currently use French, matching the application interface.
 
 ## License
 
-Fireblade's code is licensed under [MIT](../../LICENSE). Dependencies and engines retain their respective licenses, including Hayabusa's AGPL. Notices are available through **Aide → Licences**, and bundled Hayabusa sources can be exported from **Aide → Exporter les sources Hayabusa…**. See [third-party licenses](../../licenses/THIRD_PARTY.md).
+Kogarasu's code is licensed under [GNU AGPL v3](../../LICENSE) from version 0.17.10. Dependencies and engines retain their respective licenses, including Hayabusa's AGPL. Notices are available through **Aide → Licences**, and bundled Hayabusa sources can be exported from **Aide → Exporter les sources Hayabusa…**. See [third-party licenses](../../licenses/THIRD_PARTY.md).

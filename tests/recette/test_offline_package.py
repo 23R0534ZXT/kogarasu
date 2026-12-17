@@ -53,7 +53,7 @@ esac
     ]
     with tarfile.open(archive, "r:gz") as package:
         manifest = package.extractfile(f"{bundle}/SHA256SUMS").read().decode("ascii").splitlines()
-        for name in ("LICENSE", "licenses/THIRD_PARTY.md"):
+        for name in ("LICENSE", "licenses/THIRD_PARTY.md", "licenses/Kogarasu-MIT.txt"):
             entry = package.getmember(f"{bundle}/{name}")
             notice = package.extractfile(entry).read()
             assert entry.mode == 0o644

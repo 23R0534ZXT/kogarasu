@@ -40,11 +40,12 @@ install -m 0644 "$root/deploy/offline/relay.py" "$bundle/relay.py"
 install -m 0644 "$root/deploy/offline/README.md" "$bundle/README.md"
 install -m 0644 "$root/LICENSE" "$bundle/LICENSE"
 install -D -m 0644 "$root/licenses/THIRD_PARTY.md" "$bundle/licenses/THIRD_PARTY.md"
+install -m 0644 "$root/licenses/Kogarasu-MIT.txt" "$bundle/licenses/Kogarasu-MIT.txt"
 install -m 0644 "$root/examples/demo.csv" "$bundle/demo.csv"
 (
     cd "$bundle"
     sha256sum image.tar image-id version install.sh relay.py README.md \
-        LICENSE licenses/THIRD_PARTY.md demo.csv > SHA256SUMS
+        LICENSE licenses/THIRD_PARTY.md licenses/Kogarasu-MIT.txt demo.csv > SHA256SUMS
 )
 # Save a single portable, compressed release asset plus a detached transport checksum.
 archive="$name.tar.gz"

@@ -1,3 +1,15 @@
+# Kogarasu 0.17.10 — Cross-case search and YARA library fixes
+
+Cross-case search keeps the current case open while showing results from other
+cases. Select a source or open its evidence row when you want to switch cases.
+
+The YARA library loads saved rules before enabling the editor. This preserves
+new rule text even when the initial load takes longer.
+
+Kogarasu now ships under [GNU AGPL v3](https://github.com/23R0534ZXT/kogarasu/blob/v0.17.10/LICENSE).
+The [source archive](https://github.com/23R0534ZXT/kogarasu/archive/refs/tags/v0.17.10.tar.gz)
+matches this release's Docker images and offline package.
+
 # Kogarasu 0.17.9 — 24-hour timestamps and filter history cleanup
 
 AM/PM timestamps display in 24-hour format in the analysis grid. Click a
