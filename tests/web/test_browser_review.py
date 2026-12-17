@@ -354,7 +354,7 @@ def test_timeline_assumes_a_source_zone_only_for_dates_without_offsets(server):
         )
         command(page, "close-case")
         page.click("#tab-cases")
-        page.get_by_text(name, exact=True).dblclick()
+        page.get_by_role("cell", name=name, exact=True).dblclick()
         page.click("#tab-timeline")
         page.get_by_text("Source clocks", exact=True).click()
         page.get_by_text("2 without a source offset · using Europe/Paris", exact=False).wait_for()

@@ -281,9 +281,7 @@ def test_portable_collections_keep_import_receipts(host):
 
 def test_derived_clock_then_bookmark_refreshes_timeline(host):
     lib, cid, root = host
-    source = _csv(
-        root / "source.csv", ["Ticks", "Description"], [["2026-07-02 01:00:00", "Record"]]
-    )
+    source = _csv(root / "source.csv", ["Ticks", "Description"], [["1782954000", "Record"]])
     lib.import_source(cid, source)
     assert lib.timeline(cid, include_undated=True)["extent"]["dated"] == 0
     lib.add_derived(
@@ -293,7 +291,7 @@ def test_derived_clock_then_bookmark_refreshes_timeline(host):
             "operation": "timestamp",
             "name": "Timestamp",
             "columns": ["Ticks"],
-            "format": "iso",
+            "format": "unix_s",
             "timezone": "UTC",
         },
     )

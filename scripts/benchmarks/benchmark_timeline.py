@@ -30,6 +30,9 @@ EXPORT_HEADERS = [
     "Fuseau_UTC_supposé",
     "SHA256_source_à_l_import",
     "Champ_de_date",
+    "Clock_status",
+    "Clock_zone",
+    "UTC_offset_seconds",
 ]
 
 
@@ -142,6 +145,9 @@ def main():
                         display_time += f".{n % 1000:09d}"
                     assert row[0] == display_time + " UTC" and row[4] == timestamp(n), (
                         "Export timestamp differs"
+                    )
+                    assert row[10:] == ["Timestamp", "explicit", "UTC", "0"], (
+                        "Export clock metadata differs"
                     )
                     assert (
                         Path(row[1]) == case.path

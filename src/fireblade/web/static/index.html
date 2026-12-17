@@ -1968,7 +1968,7 @@
   <div class="dialog" role="dialog" aria-labelledby="memory-yara-library-title" aria-modal="true" style="--dialog-width:650px">
     <h3 id="memory-yara-library-title">YARA library</h3>
     <form id="memory-yara-library-form">
-      <div class="body">
+      <fieldset class="body" id="memory-yara-library-fields" aria-label="Rule editor">
         <div class="row"><label for="memory-yara-kind">Library</label><select id="memory-yara-kind"><option value="rules">Rules</option><option value="sets">Rule sets</option></select></div>
         <div class="row"><label for="memory-yara-item">Saved item</label><select id="memory-yara-item"><option value="">New item</option></select></div>
         <div class="row"><label for="memory-yara-name">YARA name</label><input id="memory-yara-name" maxlength="255" required></div>
@@ -1977,7 +1977,7 @@
         <div class="row" id="memory-yara-import-row"><label for="memory-yara-import">Load a rule file</label><input id="memory-yara-import" type="file" accept=".yar,.yara"></div>
         <div class="row" id="memory-yara-members-row" hidden><label for="memory-yara-members">Rules in set</label><select id="memory-yara-members" size="6" multiple></select></div>
         <p class="note" id="memory-yara-library-status" role="status"></p>
-      </div>
+      </fieldset>
       <div class="foot">
         <button type="submit" class="btn" id="memory-yara-save">Save</button>
         <button type="button" class="btn" id="memory-yara-copy" disabled>Copy as…</button>

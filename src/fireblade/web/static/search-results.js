@@ -148,7 +148,7 @@ const searchResults = (() => {
         })))
     };
     if (!previous || (entry.source && !entry.sources.some(item => sourceKey(item) === entry.source))) {
-      const firstGrid = entry.sources.find(item => !item.analysis.closed);
+      const firstGrid = entry.sources.find(item => item.caseId === origin && !item.analysis.closed);
       entry.source = firstGrid ? sourceKey(firstGrid) : "";
     }
     items.delete(key);

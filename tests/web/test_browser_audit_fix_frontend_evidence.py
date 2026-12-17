@@ -97,10 +97,10 @@ def test_search_opens_a_kept_closed_record_only_after_explicit_reopen(server):
         command(page, "global-search")
         page.fill("#global-text", "Retained note")
         page.locator('#search-modal [data-act="global-run"]').click()
-        row = page.locator("#search-result-rows tr[data-search-result]", has_text="Retained note")
-        expect(row).to_be_visible(timeout=10000)
+        expect(page.locator("#global-summary")).to_contain_text("1 hit(s)")
         page.keyboard.press("Escape")
-        row.locator("[data-search-open]").click()
+        row = page.locator("#search-result-native #body tr[data-row]", has_text="Retained note")
+        row.get_by_role("button", name="Open source row").click(timeout=15000)
         expect(page.locator("#source-row-list")).to_contain_text("Retained note")
         assert len(page.request.get(f"{server[0]}/api/cases/{case}").json()["analyses"]) == 1
         expect(page.locator("#source-row-grid")).to_have_text("Reopen source in Analyses")

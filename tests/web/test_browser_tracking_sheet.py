@@ -349,13 +349,14 @@ def test_long_text_wraps_and_can_be_collapsed_without_losing_its_content(journal
     page.locator("#tracking-sheet-editor").fill(long_text)
     page.locator("#tracking-sheet-editor").press("Enter")
     expect(cell).to_have_text(long_text)
-    expect(page.get_by_label("Wrap text", exact=True)).to_be_checked()
+    wrap = page.get_by_role("checkbox", name="Wrap text", exact=True)
+    expect(wrap).to_be_checked()
     wrapped = cell.evaluate("cell => cell.getBoundingClientRect().height")
     assert wrapped > 60
-    page.get_by_label("Wrap text", exact=True).uncheck()
+    wrap.uncheck()
     assert cell.evaluate("cell => cell.getBoundingClientRect().height") < wrapped
     assert cell.evaluate("cell => cell.scrollWidth > cell.clientWidth")
     cell.click()
     expect(page.locator("#tracking-sheet-value")).to_have_value(long_text.strip())
-    page.get_by_label("Wrap text", exact=True).check()
+    wrap.check()
     assert cell.evaluate("cell => cell.getBoundingClientRect().height") == wrapped

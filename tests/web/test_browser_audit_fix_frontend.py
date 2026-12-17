@@ -21,7 +21,7 @@ def test_toggling_the_last_selection_off_leaves_no_action_targets(server, column
         _settled(page)
         target = cell(page, 0, column)
         target.click()
-        target.click(modifiers=["Control"])
+        target.click(modifiers=["Control"] if column == -1 else ["Control", "Alt"])
         expect(page.locator("#body tr.sel, #body td.cell-selected")).to_have_count(0)
         # Even keyboard-triggered actions must refuse to act on a deselected row.
         page.evaluate("markSelection(true)")

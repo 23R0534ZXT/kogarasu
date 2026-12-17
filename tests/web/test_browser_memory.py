@@ -776,10 +776,14 @@ def test_memory_yara_library_saves_a_reusable_rule(server):
     identifier = make_case(server, name, "Hostname,Account\nWK-03,analyst\n")
     endpoint = f"{server[0]}/api/cases/{identifier}/memory"
     rules = []
+    initial = []
 
     def library(route):
         if route.request.method == "GET":
-            route.fulfill(json={"rules": rules, "sets": []})
+            if not initial:
+                initial.append(route)
+            else:
+                route.fulfill(json={"rules": rules, "sets": []})
         else:
             fields = route.request.post_data_json
             assert fields == {
@@ -813,8 +817,12 @@ def test_memory_yara_library_saves_a_reusable_rule(server):
         )
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.locator("#memory-image-menu > summary").click()
-        page.get_by_role("button", name="YARA library…", exact=True).click(timeout=1500)
+        with page.expect_request(f"{endpoint}/yara-rules"):
+            page.get_by_role("button", name="YARA library…", exact=True).click(timeout=1500)
         dialog = page.get_by_role("dialog", name="YARA library")
+        expect(dialog.get_by_label("YARA name", exact=True)).to_be_disabled()
+        expect(dialog.get_by_role("button", name="Save", exact=True)).to_be_disabled()
+        initial[0].fulfill(json={"rules": [], "sets": []})
         dialog.get_by_label("YARA name", exact=True).fill("Training rule")
         dialog.get_by_label("Rule source", exact=True).fill("rule Lab { condition: true }")
         dialog.get_by_role("button", name="Save", exact=True).click()

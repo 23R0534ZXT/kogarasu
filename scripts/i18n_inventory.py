@@ -305,6 +305,10 @@ CODE_LIKE = re.compile(
     r"|regexp_|try_cast|::|\bFROM\b|\bWHERE\b|\*/"
 )
 FILE_LIKE = re.compile(r"\*\.[A-Za-z]|^[.\\/]|[A-Za-z]:\\")
+# These literal tables and patterns are consumed by the timestamp parser.
+PARSER_CONSTANTS = {
+    os.path.join("core", "timestamps.py"): {"_MONTHS", "_WORD", "_DATE_SEPARATOR"},
+}
 
 
 def looks_french(text):
@@ -360,7 +364,14 @@ def strings_in(path):
         tree = ast.parse(source)
     except SyntaxError:
         return []
-    docstrings = set()
+    data_names = PARSER_CONSTANTS.get(os.path.relpath(path, ROOT), ())
+    nondisplay = {
+        id(value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id in data_names for target in node.targets)
+        for value in ast.walk(node.value)
+    }
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             body = getattr(node, "body", [])
@@ -370,7 +381,7 @@ def strings_in(path):
                 and isinstance(body[0].value, ast.Constant)
                 and isinstance(body[0].value.value, str)
             ):
-                docstrings.add(id(body[0].value))
+                nondisplay.add(id(body[0].value))
 
     parents = {}
     for node in ast.walk(tree):
@@ -379,11 +390,7 @@ def strings_in(path):
 
     found = []
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and id(node) in docstrings
-        ):
+        if id(node) in nondisplay:
             continue
         # A literal piece of an f-string is not a label of its own: the whole
         # f-string is handled below, as a template with {} holes.

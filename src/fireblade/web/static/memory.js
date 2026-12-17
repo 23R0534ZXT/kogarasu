@@ -1288,18 +1288,22 @@ const memoryWorkspace = (() => {
     }
   }
 
-  function openLibrary() {
+  async function openLibrary() {
     if (!caseId) return;
-    ruleLibrary = { caseId, data: {}, busy: false };
+    const request = ruleLibrary = { caseId, data: {}, busy: true };
+    const fields = $("memory-yara-library-fields");
     $("memory-yara-kind").value = "rules";
     $("memory-yara-import").value = "";
-    $("memory-yara-save").disabled = false;
-    $("memory-yara-github").disabled = state.offline !== false;
+    fields.disabled = $("memory-yara-save").disabled = $("memory-yara-github").disabled = true;
     $("memory-yara-github").title = state.offline === true ? "Available in online Host sessions" : "";
     libraryStatus().textContent = "Loading rules…";
     selectLibraryItem();
     $("memory-yara-library-modal").classList.add("show");
-    loadLibrary();
+    await loadLibrary();
+    if (ruleLibrary !== request) return;
+    request.busy = false;
+    fields.disabled = $("memory-yara-save").disabled = false;
+    $("memory-yara-github").disabled = state.offline !== false;
   }
 
   async function saveLibrary(event) {
