@@ -224,6 +224,8 @@ def test_menus_save_and_export_the_open_analysis(page):
 
 
 def test_filter_history_restores_column_and_edits_advanced_filters(server):
+    import json
+
     from _browser import browser_page
     from conftest import make_case
     from playwright.sync_api import expect
@@ -265,6 +267,39 @@ def test_filter_history_restores_column_and_edits_advanced_filters(server):
         page.get_by_role("button", name="Filter history…", exact=True).click()
         expect(history.get_by_role("row").filter(has_text="Closed")).to_contain_text("Active")
         expect(saved_advanced).to_contain_text("Inactive")
+
+        with page.expect_download() as downloaded:
+            saved_advanced.get_by_role("button", name="Export filter", exact=True).click()
+        single = json.loads(downloaded.value.path().read_text())
+        assert downloaded.value.suggested_filename == "kogarasu-filter.json"
+        assert single == {
+            "format": "fireblade-filters",
+            "version": 1,
+            "filters": [
+                {
+                    "kind": "advanced",
+                    "condition": {
+                        "logic": "and",
+                        "children": [{"column": 1, "operator": "contains", "value": "Opened"}],
+                    },
+                    "columns": {"1": "Activity"},
+                    "active": False,
+                }
+            ],
+        }
+        with page.expect_download() as downloaded:
+            history.get_by_role("button", name="Export history", exact=True).click()
+        assert downloaded.value.suggested_filename == "kogarasu-filter-history.json"
+        exported = json.loads(downloaded.value.path().read_text())["filters"]
+        assert exported[0]["condition"]["children"][0]["value"] == "Closed"
+        assert exported[0]["active"] is True
+        assert single["filters"][0] in exported
+        assert {
+            "kind": "column",
+            "condition": {"column": 0, "operator": "contains", "value": "Alice"},
+            "columns": {"0": "User"},
+            "active": False,
+        } in exported
 
         page.reload()
         page.get_by_role("tab", name="Cases", exact=True).click()

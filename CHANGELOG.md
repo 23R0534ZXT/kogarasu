@@ -7,6 +7,13 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.8] — 2026-12-17
+
+- Select an entire row from a cell’s context menu or toggle it with Ctrl+click
+  (Command+click on macOS).
+- Add individual cells to a selection with Ctrl+Alt+click or Command+Option+click.
+- Export a single saved filter or the grid’s full filter history as JSON.
+
 ## [0.17.7] — 2026-12-17
 
 - Save applied column filters and advanced expressions automatically.
@@ -770,6 +777,7 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
 [Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.8]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.7...v0.17.8
 [0.17.7]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.6...v0.17.7
 [0.17.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.5...v0.17.6
 [0.17.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.4...v0.17.5

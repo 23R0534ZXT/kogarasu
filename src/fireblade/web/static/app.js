@@ -12645,7 +12645,13 @@ function wire() {
       contextRow = tr;
       const column = Number(cell.dataset.cell);
       if (column >= 0) {
-        selectCell(tr, column, event);
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+          contextCell = null;
+          $("analysis-view").focus({ preventScroll: true });
+          selectRow(tr, event);
+        } else {
+          selectCell(tr, column, event);
+        }
         return;
       }
     }
@@ -13243,8 +13249,8 @@ function wire() {
     const command = event.ctrlKey || event.metaKey;
     const shortcut = keyboardShortcuts.match(event);
     const onTimeline = !document.querySelector(".modal.show") &&
-      (event.target.closest?.("#timeline-view") || ($("tab-timeline").classList.contains("active") &&
-        !event.target.closest?.("#analysis-view")));
+      !event.target.closest?.("#analysis-view") &&
+      (event.target.closest?.("#timeline-view") || $("tab-timeline").classList.contains("active"));
     const editing = event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable=false])");
     const onGrid = !document.querySelector(".modal.show") &&
       (event.target.closest?.("#analysis-view, #groupbar") ||
@@ -13817,6 +13823,14 @@ async function act(name, node) {
     case "case-history": await openCaseHistory(node?.closest("#cases-view") ? state.selectedCase : state.openCase?.id); break;
     case "rule-add": await addRule(); break;
     case "pivot": await runPivot(); break;
+    case "select-entire-row":
+      if (contextRow?.isConnected) {
+        contextCell = null;
+        window.getSelection()?.removeAllRanges();
+        $("analysis-view").focus({ preventScroll: true });
+        await selectRow(contextRow, {});
+      }
+      break;
     case "copy-row": await copySelectedRows(); break;
     case "copy-cells": await copySelectedCells(); break;
     case "cell-json": showCellJson(); break;

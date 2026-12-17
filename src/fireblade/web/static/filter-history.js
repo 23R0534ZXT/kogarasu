@@ -2,6 +2,7 @@
 const filterHistory = (() => {
   const panel = $("filter-history-modal"), list = $("filter-history-rows");
   const status = $("filter-history-status");
+  const exportHistory = $("filter-history-export");
   const writes = new Map();
   let dialog = null;
 
@@ -36,19 +37,43 @@ const filterHistory = (() => {
     return dialog === opened && panel.classList.contains("show") && opened.grid.current();
   }
 
+  function entryState(entry) {
+    const available = Object.entries(entry.columns).every(([index, name]) =>
+      state.columns[Number(index) + 1] === name);
+    const active = available && (entry.kind === "advanced"
+      ? Boolean(state.expression && same(state.expression, entry.condition))
+      : state.filters.some(filter => same(filter, entry.condition)));
+    return {available, active};
+  }
+
+  function download(opened, entries, suffix) {
+    if (!opened || !visible(opened) || !entries.length) return;
+    const payload = {
+      format: "fireblade-filters",
+      version: 1,
+      filters: entries.map(entry => ({
+        kind: entry.kind, condition: entry.condition, columns: entry.columns, active: entryState(entry).active,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], {type: "application/json"});
+    const link = document.createElement("a");
+    const href = URL.createObjectURL(blob);
+    link.href = href;
+    link.download = `kogarasu-${suffix}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+
   function render(opened, entries) {
     if (!visible(opened)) return;
     opened.entries = entries;
+    exportHistory.disabled = !entries.length;
     status.textContent = entries.length ? "" : "Applied filters will appear here.";
     list.replaceChildren();
     for (const entry of entries) {
       const advanced = entry.kind === "advanced";
       const condition = entry.condition;
-      const available = Object.entries(entry.columns).every(([index, name]) =>
-        state.columns[Number(index) + 1] === name);
-      const active = available && (advanced
-        ? Boolean(state.expression && same(state.expression, condition))
-        : state.filters.some(filter => same(filter, condition)));
+      const {available, active} = entryState(entry);
       const row = list.insertRow();
       row.insertCell().textContent = advanced ? "Advanced" : "Column";
       const description = row.insertCell();
@@ -76,6 +101,13 @@ const filterHistory = (() => {
         };
         actions.append(edit);
       }
+      const exportButton = document.createElement("button");
+      exportButton.type = "button";
+      exportButton.className = "btn";
+      exportButton.textContent = "Export";
+      exportButton.setAttribute("aria-label", "Export filter");
+      exportButton.onclick = () => download(opened, [entry], "filter");
+      actions.append(exportButton);
     }
   }
 
@@ -114,6 +146,7 @@ const filterHistory = (() => {
     const opened = dialog = {grid, path, key, entries: []};
     list.replaceChildren();
     status.textContent = "Reading filter history…";
+    exportHistory.disabled = true;
     panel.classList.add("show");
     try {
       const response = await api(path);
@@ -150,6 +183,8 @@ const filterHistory = (() => {
     writes.set(key, write);
     return applied;
   }
+
+  exportHistory.addEventListener("click", () => download(dialog, dialog?.entries || [], "filter-history"));
 
   return {
     open,

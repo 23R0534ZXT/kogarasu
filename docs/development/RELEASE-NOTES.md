@@ -1,3 +1,13 @@
+# Kogarasu 0.17.8 — Row selection and filter exports
+
+Choose **Select entire row** from a cell’s context menu. **Ctrl+click**
+(**Command+click** on macOS) adds or removes the cell’s row from the current
+selection. **Ctrl+Alt+click** (**Command+Option+click** on macOS) extends an
+individual cell selection.
+
+**Filter history** exports individual filters or the full history as JSON.
+The file includes column names, filter conditions and active status.
+
 # Kogarasu 0.17.7 — Filter history in the analysis grid
 
 Applied column filters and advanced expressions are saved as you work.

@@ -12,9 +12,9 @@ def test_cell_range_and_noncontiguous_copy(page):
     cell(page, 0, 1).click()
     cell(page, 1, 2).click(modifiers=["Shift"])
     expect(page.locator("#body td.cell-selected")).to_have_count(4)
-    cell(page, 0, 2).click(modifiers=["Control"])
+    cell(page, 0, 2).click(modifiers=["Control", "Alt"])
     expect(page.locator("#body td.cell-selected")).to_have_count(3)
-    cell(page, 2, 2).click(modifiers=["Control"])
+    cell(page, 2, 2).click(modifiers=["Control", "Alt"])
     expect(page.locator("#body td.cell-selected")).to_have_count(4)
     page.keyboard.press("Control+c")
     page.wait_for_function(
@@ -34,6 +34,28 @@ def test_cell_range_and_noncontiguous_copy(page):
     assert page.evaluate("navigator.clipboard.readText()") == "\n".join(
         "\t".join(row) for row in expected
     )
+
+
+def test_cell_context_menu_and_control_click_select_entire_rows(page):
+    first = cell(page, 0, 1)
+    first.click()
+    expect(page.locator("#body td.cell-selected")).to_have_count(1)
+    first.click(button="right")
+    page.get_by_role("button", name="Select entire row", exact=True).click()
+    expect(page.locator("#body td.cell-selected")).to_have_count(0)
+    expect(first.locator("..")).to_have_class("sel")
+    expect(cell(page, 0, 2)).to_have_css("background-color", "rgb(204, 232, 255)")
+
+    second = cell(page, 1, 2)
+    second.click(modifiers=["Control"])
+    expect(page.locator("#body tr.sel")).to_have_count(2)
+    expect(second.locator("..")).to_have_class("sel")
+    first.click(modifiers=["Control"])
+    expect(page.locator("#body tr.sel")).to_have_count(1)
+    expect(second.locator("..")).to_have_class("sel")
+    expect(page.locator("#body .quick-mark, #body .cb.marked")).to_have_count(0)
+    page.keyboard.press("Control+c")
+    expect(page.locator("#status")).to_contain_text("1 row(s) copied as a table")
 
 
 def test_mark_modifiers_select_rows_without_marking_the_range(page):
