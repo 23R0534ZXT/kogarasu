@@ -7,6 +7,13 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.3] — 2026-12-17
+
+- Detect additional timestamp columns and parse common forensic export formats.
+- Show original values, UTC conversions and applied offsets in **Source clock**.
+- Configure the assumed source zone and numeric date order. Flag repeated or
+  skipped local times and conflicts with a column's declared zone.
+
 ## [0.17.2] — 2026-12-17
 
 - Open search hits in the native analysis grid with the source's columns,
@@ -736,7 +743,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/23R0534ZXT/kogarasu/compare/v0.16.7...v0.17.0

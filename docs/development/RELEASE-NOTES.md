@@ -1,3 +1,15 @@
+# Kogarasu 0.17.3 — Forensic timestamps and source clocks
+
+**Timeline** reads more forensic timestamps, including `Process Creation Time`,
+English and French month names, and explicit UTC offsets. **Source clock** shows
+the original text alongside its UTC conversion and the offset applied.
+
+Set an IANA source zone or a fixed UTC offset for values without an offset.
+Choose day/month/year or month/day/year when the export uses an ambiguous numeric
+format. Repeated local hours are labelled and shown at their later occurrence.
+Skipped local hours and offsets that conflict with a column's declared zone are
+flagged and left unplaced. Timeline exports include the clock status and offset.
+
 # Kogarasu 0.17.2 — Native search results and analysis timelines
 
 **Search results** opens matching records in the **Analyses** grid with the
