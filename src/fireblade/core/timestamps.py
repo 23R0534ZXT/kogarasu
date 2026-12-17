@@ -53,17 +53,49 @@ _YEAR_FIRST = r"([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})"
 _YEAR_LAST = r"([0-9]{1,2})[/.-]([0-9]{1,2})[/.-]([0-9]{4})"
 _MONTH_FIRST = rf"({_WORD}) +([0-9]{{1,2}}),? +([0-9]{{4}})"
 _DAY_FIRST = rf"([0-9]{{1,2}}) +({_WORD}) +([0-9]{{4}})"
+_DATE_FORMS = "|".join(
+    pattern.replace("(", "(?:") for pattern in (_YEAR_FIRST, _YEAR_LAST, _MONTH_FIRST, _DAY_FIRST)
+)
+_DATE_SEPARATOR = r"(?:, +| +(?:at|à) +|[ T]+)"
+_MERIDIEM = r"[AP]\.?M\.?"
+_CLOCK_REST = rf":{_MINUTE}(?::{_MINUTE}(?:[.,][0-9]+)?)?"
+_CLOCK_HOUR = r"(?:0?[1-9]|1[0-2])"
+_CLOCK_24H = rf"(?:[01]?[0-9]|2[0-3]){_CLOCK_REST}"
+_CLOCK_SPACE = r"[ \x{00a0}\x{202f}]"
+_CLOCK_ZONE = rf"(?:Z|[A-Z]{{2,5}}|{_IANA}|(?:UTC|GMT)? *[+-][0-9:]+)(?: +\([A-Za-z][A-Za-z ]*\))?"
+_MERIDIEM_VALUE = (
+    rf"(?i)^((?:(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? +)?"
+    rf"(?:{_DATE_FORMS}){_DATE_SEPARATOR})?)"
+    rf"({_CLOCK_HOUR})({_CLOCK_REST}){_CLOCK_SPACE}*({_MERIDIEM})"
+    rf"({_CLOCK_SPACE}*{_CLOCK_ZONE})?$"
+)
+_MERIDIEM_DISPLAY = re.compile(_MERIDIEM_VALUE.replace(_CLOCK_SPACE, "[ \u00a0\u202f]"))
 _CALENDAR = (
-    rf"(?i)^({_YEAR_FIRST.replace('(', '(?:')}|{_YEAR_LAST.replace('(', '(?:')}|"
-    rf"{_MONTH_FIRST.replace('(', '(?:')}|{_DAY_FIRST.replace('(', '(?:')})"
-    r"(?:(?: +(?:at|à) +|[ T]+)([0-9]{1,2}):([0-5][0-9])"
-    r"(?::([0-5][0-9])(?:[.,]([0-9]{1,9}0*))?)? *(AM|PM)?"
+    rf"(?i)^({_DATE_FORMS})"
+    rf"(?:{_DATE_SEPARATOR}([0-9]{{1,2}}):([0-5][0-9])"
+    rf"(?::([0-5][0-9])(?:[.,]([0-9]{{1,9}}0*))?)? *({_MERIDIEM})?"
     r" *([^ ]+(?: +[^ ]+)?)?)?$"
 )
 _ISO_FAST = (
     rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}(?:[ T]{_HOUR}:{_MINUTE}:{_MINUTE}"
     rf"(?:[.,][0-9]{{1,9}}0*)?(?:Z|[+-]{_HOUR}:{_MINUTE}(?::{_MINUTE})?)?)?"
 )
+
+
+def meridiem_display(value):
+    """Return a 24-hour grid label for a source clock with an AM/PM marker."""
+    if not isinstance(value, str) or len(value) > 256 or ":" not in value:
+        return None
+    match = _MERIDIEM_DISPLAY.fullmatch(value.strip())
+    if not match:
+        return None
+    prefix, hour, rest, marker, zone = match.groups()
+    clock = f"{int(hour) % 12 + (12 if marker[0].upper() == 'P' else 0):02d}{rest}"
+    return prefix + clock + (" " + zone.strip() if zone else "")
+
+
+def has_meridiem_sql(column):
+    return f"length({column}) <= 256 AND regexp_full_match(trim({column}), '{_MERIDIEM_VALUE}')"
 
 
 def sql_let(value, name, body):
@@ -290,7 +322,7 @@ def calendar_text_sql(column, date_order="auto"):
     hours = (
         f"CASE WHEN fb_calendar.meridiem='' AND {hour} <= 23 THEN {hour} "
         f"WHEN fb_calendar.meridiem<>'' AND {hour} BETWEEN 1 AND 12 THEN "
-        f"({hour} % 12) + CASE WHEN upper(fb_calendar.meridiem)='PM' THEN 12 ELSE 0 END END"
+        f"({hour} % 12) + CASE WHEN upper(left(fb_calendar.meridiem,1))='P' THEN 12 ELSE 0 END END"
     )
     parsed = sql_let(
         f"regexp_extract({text}, '{_CALENDAR}', ['day','hour','minute','second','fraction','meridiem','zone'])",
@@ -317,6 +349,26 @@ def timestamp_key(column, instant=None):
         f"cast(epoch_us({instant}) AS HUGEINT)*1000 + "
         f"try_cast(right(rpad(regexp_extract({column}, '{_FRACTION}',1),9,'0'),3) AS HUGEINT)"
     )
+
+
+def timestamp_order_key(column):
+    """Sort calendar instants exactly, and support standalone AM/PM clocks."""
+    reading = f"regexp_extract(trim({column}), '{_MERIDIEM_VALUE}', ['day','hour','rest','marker','zone'])"
+    hour = "try_cast(fb_time.hour AS INTEGER) % 12"
+    standalone = sql_let(
+        reading,
+        "fb_time",
+        "CASE WHEN fb_time.day='' THEN "
+        "epoch_ns(try_cast(lpad(cast("
+        f"({hour} + CASE WHEN upper(left(fb_time.marker,1))='P' THEN 12 ELSE 0 END)"
+        " AS VARCHAR),2,'0') || replace(fb_time.rest,',','.') AS TIME_NS)) "
+        f"ELSE NULL END",
+    )
+    plain = (
+        f"CASE WHEN regexp_full_match(trim({column}), '{_CLOCK_24H}') "
+        f"THEN epoch_ns(try_cast(replace({column},',','.') AS TIME_NS)) END"
+    )
+    return f"coalesce({timestamp_key(column)}, {standalone}, {plain})"
 
 
 def calendar_clock_sql(column, assumed_zone, declared_zone=None, date_order="auto"):

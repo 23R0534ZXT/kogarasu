@@ -1,6 +1,6 @@
 # [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.8](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.8)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.9](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.9)
 
 [![GitHub stars](https://img.shields.io/github/stars/23R0534ZXT/kogarasu?style=flat-square&logo=github&logoColor=F5EEE2&label=stars&labelColor=18191B&color=E76B50)](https://github.com/23R0534ZXT/kogarasu/stargazers)
 [![Approximate README badge loads](https://hits.sh/github.com/23R0534ZXT/kogarasu/README.svg?style=flat-square&label=README%20loads&color=E76B50&labelColor=18191B)](https://hits.sh/ "Approximate badge loads, not unique visitors; affected by GitHub caching")
@@ -16,6 +16,18 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+
+## 24-hour timestamps and filter history cleanup in 0.17.9
+
+The analysis grid displays AM/PM timestamps in 24-hour format and sorts
+them chronologically in both directions. Hover over a converted cell to
+see the original value.
+
+In **Filter history**, use **Delete** to remove one entry or **Clear history**
+to empty the current grid’s history. Applied filters stay active.
+
+Open **Help → Keyboard shortcuts** to assign **Unpin left** and **Unpin right**
+or find shortcuts for row selection, text wrapping and the grid timeline.
 
 ## Row selection and filter exports in 0.17.8
 

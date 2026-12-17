@@ -3,6 +3,7 @@ const filterHistory = (() => {
   const panel = $("filter-history-modal"), list = $("filter-history-rows");
   const status = $("filter-history-status");
   const exportHistory = $("filter-history-export");
+  const clearHistory = $("filter-history-clear");
   const writes = new Map();
   let dialog = null;
 
@@ -68,6 +69,7 @@ const filterHistory = (() => {
     if (!visible(opened)) return;
     opened.entries = entries;
     exportHistory.disabled = !entries.length;
+    clearHistory.disabled = !entries.length || opened.deleting;
     status.textContent = entries.length ? "" : "Applied filters will appear here.";
     list.replaceChildren();
     for (const entry of entries) {
@@ -80,12 +82,14 @@ const filterHistory = (() => {
       description.textContent = describe(condition, entry.columns);
       description.title = description.textContent;
       row.insertCell().textContent = !available ? "Columns changed" : active ? "Active" : "Inactive";
-      const actions = row.insertCell();
+      const actions = document.createElement("div");
+      actions.className = "filter-history-actions";
+      row.insertCell().append(actions);
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "btn";
       toggle.textContent = active ? "Deactivate" : "Activate";
-      toggle.disabled = !available;
+      toggle.disabled = !available || opened.deleting;
       toggle.onclick = () => applySaved(opened, entry, active);
       actions.append(toggle);
       if (advanced) {
@@ -93,7 +97,7 @@ const filterHistory = (() => {
         edit.type = "button";
         edit.className = "btn";
         edit.textContent = "Edit";
-        edit.disabled = !available;
+        edit.disabled = !available || opened.deleting;
         edit.onclick = () => {
           if (!visible(opened)) return;
           closeModals();
@@ -108,6 +112,14 @@ const filterHistory = (() => {
       exportButton.setAttribute("aria-label", "Export filter");
       exportButton.onclick = () => download(opened, [entry], "filter");
       actions.append(exportButton);
+      const deleteButton = document.createElement("button");
+      deleteButton.type = "button";
+      deleteButton.className = "btn";
+      deleteButton.textContent = "Delete";
+      deleteButton.setAttribute("aria-label", "Delete filter from history");
+      deleteButton.disabled = opened.deleting || !entry.id;
+      deleteButton.onclick = () => remove(opened, entry.id);
+      actions.append(deleteButton);
     }
   }
 
@@ -143,10 +155,11 @@ const filterHistory = (() => {
     const grid = capturedGrid();
     const key = gridSourceKey();
     const path = `${grid.path}/filter-history${recordedQuery(grid.recordedPath)}`;
-    const opened = dialog = {grid, path, key, entries: []};
+    const opened = dialog = {grid, path, key, entries: [], deleting: false};
     list.replaceChildren();
     status.textContent = "Reading filter history…";
     exportHistory.disabled = true;
+    clearHistory.disabled = true;
     panel.classList.add("show");
     try {
       const response = await api(path);
@@ -156,35 +169,67 @@ const filterHistory = (() => {
     }
   }
 
+  function queueWrite(key, action) {
+    const previous = writes.get(key);
+    const write = Promise.resolve(previous).catch(() => {}).then(action).finally(() => {
+      if (writes.get(key) === write) writes.delete(key);
+    });
+    writes.set(key, write);
+    return write;
+  }
+
+  function showHistory(key, entries) {
+    if (dialog?.key !== key || !visible(dialog)) return;
+    dialog.receivedWrite = true;
+    render(dialog, entries);
+  }
+
+  async function remove(opened, id) {
+    if (!opened || !visible(opened) || opened.deleting) return;
+    if (!id && !window.confirm("Clear all saved filters for this grid? Applied filters stay active.")) return;
+    opened.deleting = true;
+    clearHistory.disabled = true;
+    list.querySelectorAll("button").forEach(button => { button.disabled = true; });
+    try {
+      await queueWrite(opened.key, async () => {
+        const path = id ? `${opened.path}&filter_id=${encodeURIComponent(id)}` : opened.path;
+        const response = await apiDelete(path);
+        opened.deleting = false;
+        showHistory(opened.key, response.filters);
+      });
+    } catch (error) {
+      opened.deleting = false;
+      if (visible(opened)) {
+        render(opened, opened.entries);
+        status.textContent = error.message;
+      }
+    }
+  }
+
   async function apply(kind, conditions) {
     if (!currentAnalysis()) return loadRows(true);
     const grid = capturedGrid(), key = gridSourceKey();
     const path = `${grid.path}/filter-history${recordedQuery(grid.recordedPath)}`;
     const entries = conditions.filter(condition => condition && !hasExactSourceCondition(condition))
       .map(condition => ({kind, condition: structuredClone(condition), columns: columnsFor(condition)}));
-    const previous = writes.get(key);
     const applied = loadRows(true);
     if (!entries.length) return applied;
-    const write = (async () => {
-      if (!await applied || !grid.current()) return;
-      await previous;
-      for (const entry of entries) {
-        const response = await apiPost(path, entry);
-        if (dialog?.key === key && visible(dialog)) {
-          dialog.receivedWrite = true;
-          render(dialog, response.filters);
+    queueWrite(key, async () => {
+      try {
+        if (!await applied || !grid.current()) return;
+        for (const entry of entries) {
+          const response = await apiPost(path, entry);
+          showHistory(key, response.filters);
         }
+      } catch (error) {
+        if (grid.current()) say(`Filter applied. History could not save it: ${error.message}`, true);
       }
-    })().catch(error => {
-      if (grid.current()) say(`Filter applied. History could not save it: ${error.message}`, true);
-    }).finally(() => {
-      if (writes.get(key) === write) writes.delete(key);
     });
-    writes.set(key, write);
     return applied;
   }
 
   exportHistory.addEventListener("click", () => download(dialog, dialog?.entries || [], "filter-history"));
+  clearHistory.addEventListener("click", () => remove(dialog));
 
   return {
     open,

@@ -192,3 +192,46 @@ def test_process_clock_visible_in_grid_timeline_and_source_zone_is_editable(serv
         expect(panel.locator("#grid-timeline-axis")).to_contain_text("00:18:58")
         expect(panel.locator("#grid-timeline-axis")).to_contain_text("02:42:06")
         expect(page.locator("#body")).to_contain_text("December 11, 2026 at 04:42:06 UTC+02:00")
+
+
+def test_grid_formats_and_sorts_meridiem_clocks(server):
+    from playwright.sync_api import expect
+
+    name = "AM and PM grid clocks"
+    original = "2026-12-11 1:15:00 p.m. UTC+02:00"
+    _case(
+        server,
+        name,
+        "UTC",
+        [
+            f"{original},1:15 p.m.",
+            "2026-12-11 12:00:00 PM Z,12:00 PM",
+            "2026-12-11 12:00:00 AM Z,12:00 AM",
+            "2026-12-11 09:00:00Z,09:00",
+            "2026-12-11 04:00:00 PM Z,Release at 4:00 PM",
+        ],
+    )
+    with browser_page(server[0], name) as page:
+        rows = page.locator("#body tr[data-row]")
+        dates = rows.locator('td[data-cell="0"]')
+        times = rows.locator('td[data-cell="1"]')
+        expect(dates.first).to_have_text("2026-12-11 13:15:00 UTC+02:00")
+        expect(dates.first).to_have_attribute("title", original)
+        expect(times.first).to_have_text("13:15")
+        expect(times.last).to_have_text("Release at 4:00 PM")
+        header = page.get_by_role("button", name="Sort by Timestamp", exact=True)
+        header.click()
+        expect(dates).to_have_text(
+            [
+                "2026-12-11 00:00:00 Z",
+                "2026-12-11 09:00:00Z",
+                "2026-12-11 13:15:00 UTC+02:00",
+                "2026-12-11 12:00:00 Z",
+                "2026-12-11 16:00:00 Z",
+            ]
+        )
+        ascending = dates.all_text_contents()
+        header.click()
+        expect(dates).to_have_text(ascending[::-1])
+        page.get_by_role("button", name="Sort by Label", exact=True).click()
+        expect(times).to_have_text(["00:00", "09:00", "12:00", "13:15", "Release at 4:00 PM"])

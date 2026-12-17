@@ -7,6 +7,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.9] — 2026-12-17
+
+- Display AM/PM timestamps in 24-hour format and sort them chronologically in the analysis grid.
+- Delete one saved filter or clear the grid’s history while keeping current filters active.
+- Refresh the shortcut list and add configurable **Unpin left** and **Unpin right** commands.
+
 ## [0.17.8] — 2026-12-17
 
 - Select an entire row from a cell’s context menu or toggle it with Ctrl+click
@@ -777,6 +783,7 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
 [Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.9]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.8...v0.17.9
 [0.17.8]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.7...v0.17.8
 [0.17.7]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.6...v0.17.7
 [0.17.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.5...v0.17.6

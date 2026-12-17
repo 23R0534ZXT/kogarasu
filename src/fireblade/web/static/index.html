@@ -1494,7 +1494,7 @@
     <h3 id="pin-field-title">Pin a column</h3>
     <div class="body">
       <div id="pin-fields-tools" class="row" hidden>
-        <input id="pin-fields-search" type="search" aria-label="Find a column to pin" placeholder="Find a column">
+        <input id="pin-fields-search" type="search" aria-label="Find a column" placeholder="Find a column">
         <button id="pin-fields-prev" type="button" class="btn">Previous</button>
         <span id="pin-fields-range"></span>
         <button id="pin-fields-next" type="button" class="btn">Next</button>
@@ -2306,8 +2306,23 @@
       <select class="select" id="shortcut-command"></select>
       <label for="shortcut-keys">Key combination</label>
       <input class="search" id="shortcut-keys" readonly placeholder="Press Ctrl or Alt with a letter or number">
-      <span class="note">On macOS, Command also works as Ctrl. Shortcuts are saved in this browser.
-        In a grouped analysis grid, Ctrl+K collapses groups and Ctrl+M expands groups. Outside the grid, Ctrl+K opens the command palette by default. Grid copy applies only while working in the grid.</span>
+      <span class="note">On macOS, Command also works as Ctrl. Shortcuts are saved in this browser.</span>
+      <details>
+        <summary>Assigned shortcuts</summary>
+        <ul id="shortcut-assigned"></ul>
+      </details>
+      <details>
+        <summary>Built-in shortcuts</summary>
+        <ul>
+          <li><kbd>Ctrl</kbd> + click a cell to toggle its entire row.</li>
+          <li><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + click to add or remove a cell.</li>
+          <li><kbd>Ctrl+C</kbd> copies selected cells, rows or Timeline evidence.</li>
+          <li><kbd>Ctrl+K</kbd> collapses groups when the grouped grid has focus. It opens Commands elsewhere by default.</li>
+          <li><kbd>Ctrl+M</kbd> expands groups in a grouped grid.</li>
+          <li><kbd>/</kbd> focuses Search records. <kbd>Alt+←</kbd> returns to the previous workspace view.</li>
+          <li><kbd>F5</kbd> refreshes the case list.</li>
+        </ul>
+      </details>
       <div id="shortcut-feedback" role="status" aria-live="polite"></div>
     </div>
     <div class="foot">
@@ -2466,6 +2481,7 @@
       </div></div>
     </div>
     <div class="foot">
+      <button type="button" class="btn" id="filter-history-clear" disabled>Clear history</button>
       <button type="button" class="btn" id="filter-history-export" disabled>Export history</button>
       <button class="btn" data-act="settings-close">Close</button>
     </div>

@@ -1655,7 +1655,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #filter-history-modal table{min-width:500px}
 #filter-history-modal th:first-child{width:7em}
 #filter-history-modal th:nth-child(3){width:9em}
-#filter-history-modal th:nth-child(4){width:17em}
+#filter-history-modal th:nth-child(4){width:23em}
 #filter-history-modal td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
-#filter-history-modal td:last-child .btn{margin-right:4px}
+.filter-history-actions{display:flex;flex-wrap:wrap;gap:4px}
 #filter-history-status:empty{display:none}

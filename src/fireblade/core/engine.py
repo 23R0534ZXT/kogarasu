@@ -63,6 +63,7 @@ class Case:
         self._finalizing_transaction = False
         self.cancelled = threading.Event()
         self._page_cache_key = None
+        self._meridiem_columns = {}
         self._bookmark_revision = 0
         self._outline_key = None
         self._source_index_tried = False
@@ -766,6 +767,7 @@ class Case:
                     self.db.execute("COMMIT")
                     self.db.execute("SET enable_external_access=false")
                 self.info, self.headers = info, headers
+                self._meridiem_columns.clear()
                 return info
             except BaseException:
                 self._rollback_import()
@@ -1011,6 +1013,7 @@ class Case:
                     self.db.execute("ROLLBACK")
                 raise
             self.headers, self.derived = headers, planned
+            self._meridiem_columns.clear()
             self._page_cache_key = self._outline_key = None
             self._source_index_tried = False
         return headers
@@ -1291,6 +1294,18 @@ class Case:
             f"ELSE try_cast({column} AS DECIMAL(38,10)) END"
         )
 
+    def has_meridiem(self, index):
+        from fireblade.core.timestamps import has_meridiem_sql
+
+        with self.operation():
+            if index not in self._meridiem_columns:
+                match = has_meridiem_sql(self.column(index))
+                self._meridiem_columns[index] = (
+                    self.db.execute(f"SELECT 1 FROM events WHERE {match} LIMIT 1").fetchone()
+                    is not None
+                )
+            return self._meridiem_columns[index]
+
     def order(self, view):
         keys = view.sorts or (
             [SortKey(view.sort_column, view.sort_type, view.descending)]
@@ -1307,9 +1322,9 @@ class Case:
             if key.kind == "number":
                 col = self.numeric_expression(col)
             elif key.kind == "timestamp":
-                from fireblade.core.timestamps import timestamp_key
+                from fireblade.core.timestamps import timestamp_order_key
 
-                col = timestamp_key(col)
+                col = timestamp_order_key(col)
             parts.append(f"{col} {'DESC' if key.descending else 'ASC'} NULLS LAST")
         return " ORDER BY " + ", ".join(parts + ["__row_id"])
 

@@ -1002,6 +1002,15 @@ def create_app(
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.delete("/api/cases/{identifier}/analyses/{index}/filter-history")
+    def remove_filter_history(
+        identifier: str,
+        index: int,
+        recorded_path: str,
+        filter_id: str | None = Query(default=None, pattern=r"^[a-f0-9]{64}$"),
+    ):
+        return library.remove_filter_history(identifier, index, recorded_path, filter_id)
+
     @app.get("/api/cases/{identifier}/analyses/{index}/views")
     def views(identifier: str, index: int):
         return library.views(identifier, index)

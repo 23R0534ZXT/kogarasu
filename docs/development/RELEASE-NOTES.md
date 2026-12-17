@@ -1,3 +1,15 @@
+# Kogarasu 0.17.9 — 24-hour timestamps and filter history cleanup
+
+AM/PM timestamps display in 24-hour format in the analysis grid. Click a
+column header to sort chronologically in either direction. Hover over a
+converted cell to see the original source value.
+
+**Filter history** now lets you delete an entry or clear the current grid's
+history. Applied filters stay active.
+
+**Help → Keyboard shortcuts** lists recent grid actions and selection
+gestures. Assign your own shortcuts to **Unpin left** and **Unpin right**.
+
 # Kogarasu 0.17.8 — Row selection and filter exports
 
 Choose **Select entire row** from a cell’s context menu. **Ctrl+click**

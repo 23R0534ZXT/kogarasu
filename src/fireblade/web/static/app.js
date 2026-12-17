@@ -5325,12 +5325,16 @@ function groupFromCell() {
   loadRows(true);
 }
 
-function pinFromCell(side = "left", toggle = true) {
+function pinFromCell(side = "left") {
   const column = contextColumnIndex();
   if (column === null) { say("Right-click a cell first", true); return; }
+  const pinned = side === "left" ? state.pinned : state.pinnedRight;
+  setColumnPin(column, side, !pinned.has(column));
+}
+
+function setColumnPin(column, side, pinned) {
   const set = side === "left" ? state.pinned : state.pinnedRight;
   const other = side === "left" ? state.pinnedRight : state.pinned;
-  const pinned = !toggle || !set.has(column);
   if (pinned) { set.add(column); other.delete(column); } else set.delete(column);
   saveLayoutSoon();
   renderGrid();
@@ -10805,9 +10809,9 @@ function renderGrid(deferColumns = false, announce = true) {
       if (index === undefined) return '<td class="column-spacer"></td>';
       const wrap = index && wrapColumns ? cellWrapSetting(wrapSettings, wrapColumns[index], rowId) : undefined;
       const value = row[index];
-      const text = value === undefined ? "…" : value === null || value === ""
-        ? "∅"
-        : String(value); // the server has already written the date columns the way Preferences asked
+      const clock = state.payload?.clock_display?.[rowId]?.[index];
+      const text = clock ?? (value === undefined ? "…" : value === null || value === ""
+        ? "∅" : String(value));
       const noted = rowNotes[String(index - 1)];
       const cls = [value === null || value === "" ? "cellnull" : (index === 0 ? "rowid" : ""),
                    noted ? "noted" : "", evidence?.has(index - 1) ? "alert-evidence-match" : "",
@@ -10815,7 +10819,7 @@ function renderGrid(deferColumns = false, announce = true) {
                    cellSelected(id, index - 1) ? "cell-selected" : "",
                    activeCell?.id === String(id) && activeCell.column === index - 1 ? "activecell" : ""
       ].filter(Boolean).join(" ");
-      const title = noted ? ` title="${escapeHtml(noted)}"` : "";
+      const title = noted || clock ? ` title="${escapeHtml([noted, clock && value].filter(Boolean).join("\n"))}"` : "";
       const visual = rule ? visualCell(rule, index - 1, row[index]) : null;
       // A rule aimed at one cell colours that cell and leaves the row alone.
       const cellRule = rule && rule.target !== null && rule.target !== undefined
@@ -11298,26 +11302,34 @@ function moveColumn(header, direction) {
   openColumnManager();
 }
 
-function pinActiveColumn(side) {
+function pinActiveColumn(side, pin = true) {
+  if (!$("analysis-view").getClientRects().length || !state.columns.length) return;
+  const pinned = side === "left" ? state.pinned : state.pinnedRight;
   const column = contextColumnIndex();
-  if (column !== null && column >= 0 && column < state.columns.length - 1) {
-    pinFromCell(side, false);
+  if (column !== null && column >= 0 && column < state.columns.length - 1
+      && (pin || pinned.has(column))) {
+    setColumnPin(column, side, pin);
     return;
   }
   const select = $("pin-field");
-  const columns = visibleColumns().filter(item => item.index > 0).map(item => item.index - 1);
-  if (!columns.length) return;
+  const columns = pin
+    ? visibleColumns().filter(item => item.index > 0).map(item => item.index - 1)
+    : [...pinned];
+  if (!columns.length) {
+    if (!pin) say(`No columns pinned on the ${side}`);
+    return;
+  }
   const label = col => state.columns[col + 1];
   pageColumnChoices("pin-fields", columns, label, page => {
     select.replaceChildren(...page.map(col => new Option(label(col), String(col))));
     $("pin-field-apply").disabled = page.length === 0;
   });
-  $("pin-field-title").textContent = `Pin a column to the ${side}`;
+  $("pin-field-title").textContent = pin ? `Pin a column to the ${side}` : `Unpin a column from the ${side}`;
   $("pin-field-modal").classList.add("show");
+  $("pin-field-apply").textContent = pin ? "Pin" : "Unpin";
   $("pin-field-apply").onclick = () => {
-    contextCell = Number(select.value);
     closeModals();
-    pinFromCell(side, false);
+    setColumnPin(Number(select.value), side, pin);
   };
   select.focus();
 }
@@ -13247,7 +13259,6 @@ function wire() {
 
   document.addEventListener("keydown", (event) => {
     const command = event.ctrlKey || event.metaKey;
-    const shortcut = keyboardShortcuts.match(event);
     const onTimeline = !document.querySelector(".modal.show") &&
       !event.target.closest?.("#analysis-view") &&
       (event.target.closest?.("#timeline-view") || $("tab-timeline").classList.contains("active"));
@@ -13255,6 +13266,7 @@ function wire() {
     const onGrid = !document.querySelector(".modal.show") &&
       (event.target.closest?.("#analysis-view, #groupbar") ||
         (event.target === document.body && ($("tab-analyses").getAttribute("aria-selected") === "true" || memoryWorkspace.gridVisible())));
+    const shortcut = keyboardShortcuts.match(event, onGrid);
     if (onTimeline && !editing && shortcut === "mark-selection") {
       event.preventDefault();
       const record = selectedTimelineEvidence();
@@ -13286,7 +13298,7 @@ function wire() {
     if (shortcut) {
       event.preventDefault();
       if (shortcut.startsWith("view:")) showTab(shortcut.slice(5));
-      else act(shortcut).catch((error) => say(error.message, true));
+      else if (!keyboardShortcuts.clickControl(shortcut)) act(shortcut).catch((error) => say(error.message, true));
       return;
     }
     if (event.key === "F5") { event.preventDefault(); loadCases(); }
@@ -13691,6 +13703,8 @@ async function act(name, node) {
     }
     case "pin-active-left": pinActiveColumn("left"); break;
     case "pin-active-right": pinActiveColumn("right"); break;
+    case "unpin-active-left": pinActiveColumn("left", false); break;
+    case "unpin-active-right": pinActiveColumn("right", false); break;
     case "pin-column": pinFromCell("left"); break;
     case "graph-node-save": await saveGraphNode(); break;
     case "alert-context": await showAlertContext(state.analysis, selectedAlertRow(node)); break;

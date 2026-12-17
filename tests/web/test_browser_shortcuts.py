@@ -86,3 +86,48 @@ def test_command_shortcut_after_closing_the_focused_search(page):
       send({key: 'k', ctrlKey: true});
     }""")
     page.locator("#palette-modal.show").wait_for(timeout=3000)
+
+
+def test_shortcuts_unpin_each_side_and_list_recent_grid_commands(page):
+    from playwright.sync_api import expect
+
+    commands = page.get_by_label("Command to bind")
+    keys = page.get_by_label("Key combination")
+    command(page, "shortcuts", menu="help")
+    for action in (
+        "filter-history",
+        "grid-timeline",
+        "grid-wrap",
+        "select-entire-row",
+        "view:memory",
+    ):
+        assert commands.locator(f'option[value="{action}"]').count() == 1
+    page.get_by_text("Built-in shortcuts", exact=True).click()
+    expect(page.get_by_text("toggle its entire row", exact=False)).to_be_visible()
+    for action, chord in (
+        ("unpin-active-left", "Alt+Shift+g"),
+        ("unpin-active-right", "Alt+Shift+h"),
+    ):
+        commands.select_option(action)
+        keys.press(chord)
+        page.get_by_role("button", name="Save shortcut", exact=True).click()
+        expect(page.locator("#shortcut-feedback")).to_contain_text(" uses ")
+    page.keyboard.press("Escape")
+
+    row = page.locator("#body tr[data-row]").first
+    left = row.locator('[data-cell="1"]')
+    right = row.locator('[data-cell="3"]')
+    left.click(button="right")
+    page.locator('#row-menu [data-act="pin-column"]').click()
+    right.click(button="right")
+    page.locator('#row-menu [data-act="pin-column-right"]').click()
+    left.click()
+    page.keyboard.press("Alt+Shift+g")
+    expect(page.locator("#head th[data-column].pinned-left")).to_have_count(0)
+    expect(page.locator("#head th[data-column].pinned-right")).to_have_count(1)
+    page.keyboard.press("Alt+Shift+h")
+    chooser = page.locator("#pin-field-modal")
+    expect(chooser).to_be_visible()
+    expect(chooser.locator("select option")).to_have_count(1)
+    chooser.get_by_role("button", name="Unpin", exact=True).click()
+    expect(page.locator("#head th[data-column].pinned-right")).to_have_count(0)

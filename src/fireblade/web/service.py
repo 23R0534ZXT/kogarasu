@@ -2381,6 +2381,32 @@ class Library:
         case = self._case_for(identifier, index, fields=fields)
         return {"filters": self._read_filter_history(identifier, fields, case)}
 
+    def _write_filter_history(self, identifier, fields, case, history):
+        if scope := fields.get("filter_history_scope"):
+
+            def save(workspace):
+                if not isinstance(workspace.get("result_filter_history"), dict):
+                    workspace["result_filter_history"] = {}
+                workspace["result_filter_history"][scope] = history
+
+            case_workspace.mutate(self.library.folder(identifier), save)
+        else:
+            self._save_presentation_view(
+                identifier, case, self.FILTER_HISTORY_VIEW, View(header_state=json.dumps(history))
+            )
+
+    @_case_operation
+    def remove_filter_history(self, identifier, index, recorded_path, filter_id=None):
+        fields = self._assert_recorded_path(identifier, index, recorded_path)
+        case = self._case_for(identifier, index, fields=fields)
+        previous = self._read_filter_history(identifier, fields, case)
+        history = (
+            [] if filter_id is None else [item for item in previous if item.get("id") != filter_id]
+        )
+        if history != previous:
+            self._write_filter_history(identifier, fields, case, history)
+        return {"filters": history}
+
     @_case_operation
     def remember_filter(self, identifier, index, recorded_path, payload):
         from fireblade.web import filter_history
@@ -2398,21 +2424,7 @@ class Library:
         previous = self._read_filter_history(identifier, fields, case)
         history = filter_history.append(previous, item)
         if history is not previous:
-            if scope := fields.get("filter_history_scope"):
-
-                def save(workspace):
-                    if not isinstance(workspace.get("result_filter_history"), dict):
-                        workspace["result_filter_history"] = {}
-                    workspace["result_filter_history"][scope] = history
-
-                case_workspace.mutate(self.library.folder(identifier), save)
-            else:
-                self._save_presentation_view(
-                    identifier,
-                    case,
-                    self.FILTER_HISTORY_VIEW,
-                    View(header_state=json.dumps(history)),
-                )
+            self._write_filter_history(identifier, fields, case, history)
         return {"filters": history}
 
     # -- saved views -------------------------------------------------------
@@ -2477,6 +2489,7 @@ class Library:
             ],
             footer_mode=str(fields.get("footer_mode") or "hidden"),
             show_total=fields.get("show_total") is not False,
+            resolve_meridiem_sort=False,
         )
         saved.highlight = str(fields.get("highlight") or "")
         return saved
@@ -10778,6 +10791,7 @@ class Library:
         total_summaries: list[tuple] | None = None,
         footer_mode: str = "hidden",
         show_total: bool = True,
+        resolve_meridiem_sort: bool = True,
     ) -> View:
         """The desktop's View, from the parameters the page sends: one builder for rows and exports."""
         view = View(search=search or "", filters=[], bookmarks_only=bool(bookmarks_only))
@@ -10818,6 +10832,15 @@ class Library:
             if kind not in ("text", "number", "timestamp"):
                 raise ServiceError("Unknown sort type.")
         if keys:
+            if resolve_meridiem_sort:
+                keys = [
+                    (
+                        column,
+                        flag,
+                        "timestamp" if kind == "text" and case.has_meridiem(int(column)) else kind,
+                    )
+                    for column, flag, kind in keys
+                ]
             view.sort_column, view.descending = int(keys[0][0]), bool(keys[0][1])
             view.sort_type = keys[0][2]
             view.sorts = [SortKey(int(column), kind, bool(flag)) for column, flag, kind in keys]
@@ -11221,6 +11244,19 @@ class Library:
             projection = column_window()
         if projection is not None and not projected:
             rows = [[row[i] for i in projection] for row in rows]
+        clock_display = {}
+        if not grouped and date_format != "custom":
+            from fireblade.core.timestamps import meridiem_display
+
+            indices = projection if projection is not None else range(len(labels))
+            for row in rows:
+                clocks = {
+                    index: label
+                    for index, value in zip(indices[1:], row[1:])
+                    if (label := meridiem_display(value)) is not None
+                }
+                if clocks:
+                    clock_display[str(row[0])] = clocks
         recmd = grid_review.recmd_columns(case.headers)
         visible_ids = [] if grouped else [row[0] for row in page]
         row_marks, has_row_tags = grid_review.marks(
@@ -11237,6 +11273,7 @@ class Library:
             "recmd_columns": recmd,
             "rows": rows,
             "projection": projection,
+            **({"clock_display": clock_display} if clock_display else {}),
             # which colour rule each row of the page answers to, and what each rule paints
             "styles": styles,
             "rule_set": rule_set,

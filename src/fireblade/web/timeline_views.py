@@ -172,6 +172,9 @@ def stored_identity(identity):
     return sorted(json.dumps(item, ensure_ascii=True) for item in identity)
 
 
+_INDEX_VERSION = 3
+
+
 def save_index(store):
     store.db.execute(
         "CREATE TABLE IF NOT EXISTS host_index_metadata (id INTEGER PRIMARY KEY, payload VARCHAR)"
@@ -181,7 +184,7 @@ def save_index(store):
         [
             json.dumps(
                 {
-                    "version": 2,
+                    "version": _INDEX_VERSION,
                     "choices": store.host_choices,
                     "identity": stored_identity(store.host_identity),
                     "files": store.host_files,
@@ -212,7 +215,7 @@ def load_index(store, entries, choices):
     files = sorted({entry[field] for entry in entries for field in ("path", "grid_path")})
     stamps = [list(stamp) if stamp is not None else None for stamp in file_stamps(files)]
     if (
-        metadata.get("version") != 2
+        metadata.get("version") != _INDEX_VERSION
         or metadata["choices"] != choices
         or metadata["identity"] != stored_identity({input_identity(entry) for entry in entries})
         or metadata["files"] != files
