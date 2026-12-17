@@ -1,3 +1,5 @@
+[![Kogarasu Host workspace in the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
+
 # Kogarasu Host
 
 Kogarasu is an open-source digital forensics workspace for incident responders.
@@ -144,8 +146,6 @@ six hours. Review changes in the [published release notes](https://github.com/23
 ## Workspace preview
 
 Kogarasu takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
-
-[![Kogarasu Host workspace in the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
 ### Network diagrams and artifact reviews in 0.16.3
 
