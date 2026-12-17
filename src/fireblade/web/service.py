@@ -5943,6 +5943,7 @@ class Library:
         descending: bool = False,
         rows_only: bool = False,
         reuse_only: bool = False,
+        analysis_scope: tuple[int, str] | None = None,
     ) -> dict:
         """Counts the case's rows over time with the desktop's own TimelineStore.
 
@@ -5961,6 +5962,7 @@ class Library:
             live=live,
             rebuild=rebuild,
             reuse_only=reuse_only,
+            analysis_scope=analysis_scope,
         )
         if store is None:
             return {"needs_build": True}
@@ -6048,6 +6050,7 @@ class Library:
         live: dict | None = None,
         rebuild: bool = False,
         reuse_only: bool = False,
+        analysis_scope: tuple[int, str] | None = None,
     ):
         """The built index for this case and these date readings, cached (``rebuild`` reads it again)."""
         if dates is not None and not isinstance(dates, dict):
@@ -6062,14 +6065,29 @@ class Library:
             choices,
             bool(respect_filters),
             json.dumps(live, sort_keys=True) if respect_filters and live else "",
+            analysis_scope,
         )
         store = None if rebuild else self._timelines.get(key)
         if store and store.host_stamps == timeline_views.file_stamps(store.host_files):
             return store
         entries = self._timeline_entries(data, active_grids=bool(dates))
+        if analysis_scope is not None:
+            entries = [
+                entry
+                for entry in entries
+                if (entry["index"], entry["recorded_path"]) == analysis_scope
+            ]
+            if not entries:
+                raise ServiceError(
+                    "The source analysis changed. Refresh the grid before opening its timeline."
+                )
         if not entries:
             raise ServiceError("This case holds no analysis.")
-        cache = folder / "timeline-index.duckdb" if not dates and not respect_filters else None
+        cache = (
+            folder / "timeline-index.duckdb"
+            if analysis_scope is None and not dates and not respect_filters
+            else None
+        )
         if cache is not None and (
             cache.is_symlink() or cache.with_suffix(".duckdb.wal").is_symlink()
         ):
@@ -6176,7 +6194,11 @@ class Library:
             if cache is not None:
                 timeline_views.save_index(store)
             for old, previous in list(self._timelines.items()):
-                if old[0] == identifier and bool(previous.host_cache) == bool(cache):
+                if (
+                    old[0] == identifier
+                    and (old[-1] is None) == (analysis_scope is None)
+                    and bool(previous.host_cache) == bool(cache)
+                ):
                     self._timelines.pop(old).close()
             if cache is not None:
                 # Recover any WAL left by an interrupted Host before replacing its index.
@@ -6950,6 +6972,7 @@ class Library:
                 if (
                     key[:2] == (identifier, data["revision"])
                     and not key[3]
+                    and key[-1] is None
                     and not json.loads(key[2])[1]
                     and store.host_stamps == timeline_views.file_stamps(store.host_files)
                 ):

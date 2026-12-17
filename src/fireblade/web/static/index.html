@@ -370,6 +370,7 @@
           <button class="btn" id="search-submit">Search</button>
           <button class="btn" id="clear">Clear the filters</button>
           <button class="btn" id="bookmarks-only" title="Review bookmarks in this grid or across the case">Bookmarks</button>
+          <button class="btn" id="grid-timeline-toggle" aria-controls="grid-timeline" aria-expanded="false" disabled>Timeline</button>
           <button class="btn" id="details-toggle" aria-controls="details" aria-expanded="true">Row details</button>
         </div>
         <div class="groupbar" id="groupbar">
@@ -385,6 +386,22 @@
         </div>
 
         <div class="gridwrap">
+          <section id="grid-timeline" aria-label="Analysis timeline" hidden>
+            <div class="grid-timeline-tools">
+              <strong id="grid-timeline-source"></strong>
+              <span id="grid-timeline-status" role="status"></span>
+              <button type="button" class="btn" id="grid-timeline-retry" hidden>Retry</button>
+            </div>
+            <div class="timeline-hist" id="grid-timeline-bars" aria-label="Events over time" hidden></div>
+            <div id="grid-timeline-axis" class="grid-timeline-axis" hidden></div>
+            <div id="grid-timeline-events" class="grid-timeline-tools" hidden>
+              <button class="btn" id="grid-timeline-previous" type="button" aria-label="Previous timeline records">‹</button>
+              <select id="grid-timeline-row" class="select" aria-label="Record in selected interval"></select>
+              <button class="btn" id="grid-timeline-next" type="button" aria-label="Next timeline records">›</button>
+              <button class="btn" id="grid-timeline-jump" type="button">Select row</button>
+              <button class="btn" id="grid-timeline-clear" type="button">Clear interval</button>
+            </div>
+          </section>
           <div class="gridbody" id="gridbody">
             <table id="grid">
               <colgroup id="cols"></colgroup>
@@ -413,8 +430,6 @@
 
       <div id="search-results-view" role="tabpanel" aria-labelledby="tab-search-results" tabindex="0"
            style="display:none;flex-direction:column;flex:1;min-height:0">
-        <div class="panel-title"><h2>Search result grids</h2>
-          <p>Read-only matching records with links to their original evidence.</p></div>
         <div class="filterbar search-result-controls">
           <label for="search-result-history">Search</label>
           <select id="search-result-history" class="select"></select>
@@ -425,6 +440,8 @@
           <div class="grow"></div>
           <span id="search-result-status" role="status"></span>
         </div>
+        <div id="search-result-native" hidden></div>
+        <div id="search-result-overview" hidden>
         <div class="gridwrap"><div class="gridbody" id="search-result-body">
           <table id="search-result-table">
             <colgroup><col style="width:140px"><col style="width:160px"><col style="width:72px">
@@ -438,6 +455,7 @@
           <button class="btn" id="search-result-prev" disabled>Previous</button>
           <button class="btn" id="search-result-next" disabled>Next</button>
           <span class="info" id="search-result-page"></span>
+        </div>
         </div>
       </div>
 
@@ -3590,5 +3608,6 @@
 <script src="static/memory.js"></script>
 <script src="static/review.js"></script>
 <script src="static/search-results.js"></script>
+<script src="static/grid-timeline.js"></script>
 </body>
 </html>

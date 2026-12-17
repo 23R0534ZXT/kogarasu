@@ -1,3 +1,14 @@
+# Kogarasu 0.17.2 — Native search results and analysis timelines
+
+**Search results** opens matching records in the **Analyses** grid with the
+source's columns, grouping, filters, sorting and evidence actions. Switch
+sources from the result toolbar or choose **All matches · overview** to review
+hits across sources and cases.
+
+**Timeline** above the grid shows the dates of the open analysis. Click an
+interval to browse its events and select the original row. The panel follows
+the active artifact and uses the case's timeline clocks.
+
 # Kogarasu 0.17.1 — A more readable analysis grid
 
 **Wrap text…** adds line breaks on screen for long values. Apply it to a column,

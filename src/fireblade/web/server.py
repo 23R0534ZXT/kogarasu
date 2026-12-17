@@ -1483,6 +1483,31 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/analyses/{index}/timeline")
+    def analysis_timeline(
+        identifier: str,
+        index: int,
+        recorded_path: str = Query(min_length=1),
+        bins: int = Query(48, ge=1, le=120),
+        start: int | None = None,
+        end: int | None = None,
+        offset: int = Query(0, ge=0),
+        rows_only: bool = False,
+    ):
+        try:
+            return library.timeline(
+                identifier,
+                analysis_scope=(index, recorded_path),
+                bins=bins,
+                start=start,
+                end=end,
+                offset=offset,
+                rows_only=rows_only,
+                include_undated=not rows_only and start is None and end is None,
+            )
+        except (ServiceError, ValueError, OSError, KeyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/cases/{identifier}/timeline/range")
     def timeline_range(identifier: str, start: str, end: str):
         from fireblade.core.timestamps import range_bound

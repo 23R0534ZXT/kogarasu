@@ -1,13 +1,56 @@
-/* Separate, paged result grids. Searches never become editable copies of evidence. */
+/* Search history and cross-source overview, with the shared grid for an open source. */
 "use strict";
 const searchResults = (() => {
   const pageSize = 50, maxHistory = 8, maxCases = 5;
   const histories = new Map();
-  let caseId = null, active = null, sequence = 0;
+  let caseId = null, active = null, sequence = 0, pending = false, bound = null, overview = null;
 
   const history = () => histories.get(caseId) || new Map();
   const searchKey = (scope, term) => JSON.stringify([scope, term]);
   const sourceKey = item => JSON.stringify([item.caseId, item.analysis.recorded_path]);
+  const activeTab = () => $("tab-search-results").classList.contains("active");
+  const selectedSource = () => active?.sources.find(item => sourceKey(item) === active.source);
+  const canMount = () => bound && bound.entry === active && bound.key === gridSourceKey()
+    && bound.source === active.source && active.valid;
+
+  function syncGrid() {
+    const target = $("search-result-native"), panel = $("search-results-view");
+    const bar = $("analysis-bar"), grid = $("analysis-view");
+    const mounted = activeTab() && canMount();
+    target.hidden = !mounted;
+    $("search-result-overview").hidden = !active?.valid || Boolean(selectedSource() && !selectedSource().analysis.closed);
+    if (mounted) {
+      const moved = grid.parentElement !== target;
+      if (moved) target.append(bar, grid);
+      bar.hidden = false;
+      grid.style.display = "flex";
+      grid.setAttribute("aria-labelledby", "tab-search-results");
+      $("import-layout").hidden = true;
+      if (moved) renderGrid(false, false);
+    } else if (grid.parentElement === target) {
+      panel.before(bar, grid);
+      bar.hidden = true;
+      grid.style.display = "none";
+      grid.setAttribute("aria-labelledby", "tab-analyses");
+      $("import-layout").hidden = false;
+    }
+  }
+
+  function unbind() {
+    bound = null;
+    syncGrid();
+  }
+
+  function leaveGrid() {
+    if (!activeTab()) return;
+    if (pending === "source") { sequence++; pending = false; }
+    if ($("analysis-view").parentElement === $("search-result-native")) {
+      $("search-results-view").before($("analysis-bar"), $("analysis-view"));
+      $("search-result-native").hidden = true;
+      $("import-layout").hidden = false;
+    }
+  }
+
   function updatePicker() {
     const choices = $("search-result-history");
     choices.replaceChildren(...[...history()].reverse().map(([key, item]) =>
@@ -22,6 +65,8 @@ const searchResults = (() => {
     caseId = id;
     if (changedEvidence) histories.delete(id);
     active = [...history().values()].at(-1) || null;
+    pending = false;
+    unbind();
     updatePicker();
     if (!active) {
       $("search-results-view").style.display = "none";
@@ -35,7 +80,7 @@ const searchResults = (() => {
 
   function installSourceChoices() {
     const picker = $("search-result-source");
-    picker.replaceChildren(new Option("All matching analyses", ""),
+    picker.replaceChildren(new Option("All matches · overview", ""),
       ...active.sources.map(item => new Option(
         (active.scope === "library" ? item.caseName + " · " : "") +
           item.analysis.label + (item.analysis.closed ? " · closed" : "") + " (" + item.analysis.count.toLocaleString() + ")", sourceKey(item))));
@@ -49,7 +94,7 @@ const searchResults = (() => {
     const signature = JSON.stringify((payload.cases || [payload]).map(result => result.cache_id));
     const previous = items.get(key);
     const entry = {
-      key, scope, term: payload.text, total: payload.total, source: "", offset: 0,
+      key, scope, term: payload.text, total: payload.total, source: previous?.source ?? "", offset: 0,
       skipped: payload.skipped || [],
       unavailable: (payload.cases || [payload]).flatMap(result => result.unavailable || []), signature,
       pages: cached && previous?.signature === signature ? previous.pages : new Map(), cached, valid: true,
@@ -58,6 +103,10 @@ const searchResults = (() => {
           caseId: result.case, caseName: result.case_name, analysis
         })))
     };
+    if (!previous || (entry.source && !entry.sources.some(item => sourceKey(item) === entry.source))) {
+      const firstGrid = entry.sources.find(item => !item.analysis.closed);
+      entry.source = firstGrid ? sourceKey(firstGrid) : "";
+    }
     items.delete(key);
     items.set(key, entry);
     while (items.size > maxHistory) items.delete(items.keys().next().value);
@@ -65,15 +114,75 @@ const searchResults = (() => {
     histories.set(origin, items);
     while (histories.size > maxCases) histories.delete(histories.keys().next().value);
     active = entry;
+    pending = false;
     updatePicker();
     installSourceChoices();
     $("global-show-grid").disabled = false;
+    const loading = activate ? showSelection() : null;
     if (activate) showTab("search-results");
-    return showPage(0);
+    return loading;
   }
 
   function sources() {
     return active.source ? active.sources.filter(item => sourceKey(item) === active.source) : active.sources;
+  }
+
+  function showSummary(item) {
+    $("search-result-status").textContent = `${item.total.toLocaleString()} hits` + (item.cached ? " · Cached search" : "")
+      + (item.skipped.length ? ` · ${item.skipped.length} unreadable case(s)` : "")
+      + (item.unavailable.length ? ` · ${item.unavailable.length} unavailable analysis(es): ${item.unavailable.map(entry => entry.label).join(", ")}` : "");
+  }
+
+  async function showSelection(offset = 0) {
+    if (!active?.valid) return;
+    const entry = active, match = selectedSource();
+    pending = false;
+    unbind();
+    if (!match || match.analysis.closed) return showPage(offset);
+    const request = ++sequence;
+    const current = () => request === sequence && active === entry;
+    pending = "source";
+    $("search-result-source").disabled = false;
+    $("search-result-status").textContent = "Opening matching grid…";
+    try {
+      const detail = await api(`/api/cases/${match.caseId}?include_headers=false`);
+      if (!current()) return;
+      const path = match.analysis.recorded_path;
+      const source = detail.analyses.find(item => item.recorded_path === path);
+      if (!source || source.unavailable_destination) throw new Error("This source changed or is unavailable. Refresh search.");
+      const local = state.openCase?.analyses.find(item => item.recorded_path === path);
+      if (state.openCase?.id !== match.caseId || local?.index !== source.index) {
+        if (!await openCase(match.caseId, path, false, undefined, false, {current}) || !current()) return;
+      }
+      const target = state.openCase?.analyses.find(item => item.recorded_path === path);
+      if (!target) throw new Error("The original analysis changed. Refresh search.");
+      state.analysis = target.index;
+      resetAnalysisQuery();
+      state.search = entry.term;
+      $("search").value = entry.term;
+      $("search-scope").value = "analysis";
+      renderTree();
+      if (!await loadRows(true)) throw new Error("Could not read the matching grid. Refresh search.");
+      if (!current()) return;
+      bound = {entry, key: gridSourceKey(), source: sourceKey(match)};
+      showSummary(entry);
+      syncGrid();
+    } catch (error) {
+      if (current()) $("search-result-status").textContent = error.message;
+    } finally {
+      if (current()) pending = false;
+    }
+  }
+
+  function enterGrid() {
+    syncGrid();
+    if (pending || !active?.valid) return;
+    const source = selectedSource();
+    if (source && !source.analysis.closed) {
+      if (!canMount() || state.search !== active.term) showSelection();
+    } else if (overview?.entry !== active || overview.source !== active.source) {
+      showPage(active.offset);
+    }
   }
 
   function renderRows(rows, term) {
@@ -109,6 +218,7 @@ const searchResults = (() => {
   async function showPage(offset = 0) {
     if (!active?.valid) return;
     const item = active, request = ++sequence, selected = sources();
+    overview = {entry: item, source: item.source};
     const total = selected.reduce((sum, source) => sum + source.analysis.count, 0);
     const start = Math.min(Math.max(0, offset), Math.max(0, Math.floor((total - 1) / pageSize) * pageSize));
     item.offset = start;
@@ -158,9 +268,7 @@ const searchResults = (() => {
       body.inert = false;
       $("search-result-body").scrollTop = 0;
       $("search-result-page").textContent = total ? `${start + 1}–${start + rows.length} of ${total.toLocaleString()} rows` : "0 rows";
-      info.textContent = `${item.total.toLocaleString()} hits` + (item.cached ? " · Cached search" : "")
-        + (item.skipped.length ? ` · ${item.skipped.length} unreadable case(s)` : "")
-        + (item.unavailable.length ? ` · ${item.unavailable.length} unavailable analysis(es): ${item.unavailable.map(entry => entry.label).join(", ")}` : "");
+      showSummary(item);
       prev.disabled = start === 0;
       next.disabled = start + rows.length >= total;
     } catch (error) {
@@ -180,6 +288,9 @@ const searchResults = (() => {
     installSourceChoices();
     const revision = ++sequence, id = caseId;
     entry.valid = false;
+    overview = null;
+    pending = "history";
+    unbind();
     $("search-result-source").disabled = true;
     $("search-result-prev").disabled = $("search-result-next").disabled = true;
     $("search-result-page").textContent = "";
@@ -200,15 +311,17 @@ const searchResults = (() => {
       if (signature !== entry.signature) return register(id, entry.scope, probe.result, true,
         $("tab-search-results").classList.contains("active"));
       entry.valid = entry.cached = true;
-      return showPage(entry.offset);
+      return activeTab() ? showSelection(entry.offset) : null;
     } catch (error) {
       if (current()) $("search-result-status").textContent = error.message + " Refresh search.";
+    } finally {
+      if (current()) pending = false;
     }
   }
 
   $("search-result-history").onchange = event => selectSearch(event.target.value);
   $("search-result-source").onchange = event => {
-    if (active) { active.source = event.target.value; showPage(0); }
+    if (active) { active.source = event.target.value; pending = false; showSelection(); }
   };
   $("search-result-prev").onclick = () => active && showPage(active.offset - pageSize);
   $("search-result-next").onclick = () => active && showPage(active.offset + pageSize);
@@ -222,7 +335,7 @@ const searchResults = (() => {
     closeModals();
     if (active) showTab("search-results");
   };
-  return { register, setCase };
+  return { register, setCase, enterGrid, leaveGrid, gridTerm: () => activeTab() && canMount() ? active.term : "" };
 })();
 
 /* A result can outlive the grid index that produced it. Re-resolve by recorded

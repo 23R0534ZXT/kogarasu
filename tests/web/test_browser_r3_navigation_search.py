@@ -91,6 +91,18 @@ def test_case_search_opens_a_reusable_grid_with_source_rows(server):
         page.locator("#search-modal [data-act='settings-close']").click()
         result = page.locator("#search-results-view")
         expect(result).to_be_visible()
+        bravo = result.locator("#search-result-source option", has_text="Bravo.csv").get_attribute(
+            "value"
+        )
+        result.locator("#search-result-source").select_option(bravo)
+        expect(result.locator("#body")).to_contain_text("Bravo evidence Needle")
+        expect(result.locator("#body")).not_to_contain_text("Charlie evidence Needle")
+        result.get_by_role("button", name="Sort by Label", exact=True).click(button="right")
+        page.get_by_role("button", name="Group by this column", exact=True).click()
+        expect(result.locator("#group-chips")).to_contain_text("Label")
+        expect(result.locator("#body")).to_contain_text("Bravo")
+
+        result.locator("#search-result-source").select_option("")
         expect(result.locator("tbody tr[data-search-result]")).to_have_count(3)
         expect(result.locator("tbody")).to_contain_text("Bravo evidence Needle")
         expect(result.locator("tbody")).to_contain_text("Charlie evidence Needle")
@@ -169,6 +181,7 @@ def test_search_link_keeps_original_record_after_another_session_closes_a_grid(s
         page.click("#search-submit")
         expect(page.locator("#global-summary")).to_contain_text("3 hit(s)")
         page.locator("#search-modal [data-act='settings-close']").click()
+        page.select_option("#search-result-source", "")
         # Another client closes Alpha; subsequent analysis indexes now name different files.
         httpx.delete(f"{base}/api/cases/{case}/analyses/{first['index']}").raise_for_status()
         row = page.locator("#search-result-rows tr").filter(has_text="Bravo evidence Needle")
@@ -244,13 +257,13 @@ def test_pending_search_page_never_exposes_previous_query_rows(server):
         page.click("#search-submit")
         expect(page.locator("#global-summary")).to_contain_text("1 hit(s)")
         page.locator("#search-modal [data-act='settings-close']").click()
-        expect(page.locator("#search-result-rows")).to_contain_text("OnlyFirst")
+        expect(page.locator("#search-result-native #body")).to_contain_text("OnlyFirst")
         page.evaluate(
             """() => {
               const fetch = window.fetch;
               window.fetch = async (path, options) => {
                 const response = await fetch(path, options);
-                if (String(path).includes('/search?') && new URL(path, location.href).searchParams.has('index')) {
+                if (String(path).includes('/rows?') && new URL(path, location.href).searchParams.get('search') === 'Needle') {
                   await new Promise(resolve => { window.releaseSearchPage = resolve; });
                 }
                 return response;
@@ -262,12 +275,11 @@ def test_pending_search_page_never_exposes_previous_query_rows(server):
         page.click('#search-modal [data-act="global-run"]')
         page.wait_for_function("Boolean(window.releaseSearchPage)")
         page.locator("#search-modal [data-act='settings-close']").click()
-        expect(page.locator("#search-result-rows")).not_to_contain_text("OnlyFirst")
-        assert page.locator("#search-result-rows").evaluate("node => node.inert")
+        expect(page.locator("#search-result-native")).to_be_hidden()
+        expect(page.locator("#search-result-status")).to_contain_text("Opening matching grid")
         page.evaluate("releaseSearchPage()")
-        expect(page.locator("#search-result-rows tr[data-search-result]")).to_have_count(50)
-        assert not page.locator("#search-result-rows").evaluate("node => node.inert")
-        expect(page.locator("#search-result-page")).to_have_text("1–50 of 70 rows")
+        expect(page.locator("#search-result-native #body tr[data-row]")).to_have_count(70)
+        expect(page.locator("#search-result-native #pageinfo")).to_contain_text("1–70 / 70")
 
 
 def test_saved_search_requires_refresh_after_evidence_changes(server):
@@ -296,4 +308,76 @@ def test_saved_search_requires_refresh_after_evidence_changes(server):
         page.click("#search-result-refresh")
         expect(page.locator("#global-summary")).to_contain_text("2 hit(s)")
         page.locator("#search-modal [data-act='settings-close']").click()
+        page.select_option("#search-result-source", "")
         expect(page.locator("#search-result-rows tr[data-search-result]")).to_have_count(2)
+
+
+def test_library_search_can_use_the_real_grid_in_another_case(server):
+    name = "Library native grid origin"
+    first = make_case(server, name, "Local,Host\nLibraryNeedle,origin\n")
+    other = make_case(server, "Library native grid target", "Foreign,Host\nLibraryNeedle,remote\n")
+    with browser_page(server[0], name) as page:
+        page.select_option("#search-scope", "library")
+        page.fill("#search", "LibraryNeedle")
+        page.click("#search-submit")
+        expect(page.locator("#global-summary")).to_contain_text("2 hit(s)")
+        page.locator("#search-modal [data-act='settings-close']").click()
+        source = page.locator("#search-result-source")
+        remote = source.locator("option", has_text="Library native grid target").get_attribute(
+            "value"
+        )
+        source.select_option(remote)
+        expect(page.locator("#search-result-native #body")).to_contain_text("remote")
+        expect(page.get_by_role("button", name="Sort by Foreign", exact=True)).to_be_visible()
+        assert page.evaluate("state.openCase.id") == other
+        local = source.locator("option", has_text=name).get_attribute("value")
+        source.select_option(local)
+        expect(page.locator("#search-result-native #body")).to_contain_text("origin")
+        assert page.evaluate("state.openCase.id") == first
+
+
+def test_timeline_above_the_grid_follows_the_open_analysis_and_selects_evidence(server):
+    base, _, evidence = server
+    name = "Timeline above the analysis grid"
+    identifier = make_case(server, name)
+    folder = evidence / identifier
+    (folder / "Dated.csv").write_text(
+        "Date,Message\n2026-04-04T08:00:00Z,first evidence\n2026-04-06T10:00:00Z,second evidence\n"
+    )
+    (folder / "Other.csv").write_text("Date,Message\n2026-08-08T11:00:00Z,other evidence\n")
+    (folder / "Untimed.csv").write_text("Device,State\nLaptop,offline\n")
+    httpx.post(
+        f"{base}/api/cases/{identifier}/import",
+        json={"source": str(folder), "organization": "files"},
+        timeout=60,
+    ).raise_for_status()
+    detail = httpx.get(f"{base}/api/cases/{identifier}").raise_for_status().json()
+    analyses = {item["label"]: item for item in detail["analyses"]}
+    with browser_page(base, name) as page:
+        page.locator("#tree [data-analysis]", has_text="Dated.csv").click()
+        expect(page.locator("#body")).to_contain_text("second evidence")
+        timeline = page.get_by_role("region", name="Analysis timeline")
+        expect(timeline).to_be_hidden()
+        page.locator("#grid-timeline-toggle").click()
+        expect(timeline).to_be_visible()
+        expect(page.locator("#grid-timeline-status")).to_contain_text("2 dated record(s)")
+        expect(page.locator("#grid-timeline-axis")).not_to_contain_text("08-08")
+        assert timeline.bounding_box()["y"] < page.locator("#gridbody").bounding_box()["y"]
+        timeline.locator("#grid-timeline-bars button").last.click()
+        expect(page.locator("#grid-timeline-row option")).to_have_count(1)
+        page.locator("#grid-timeline-jump").click()
+        expect(page.locator("#body tr.sel")).to_contain_text("second evidence")
+        page.locator("#tree [data-analysis]", has_text="Other.csv").click()
+        expect(page.locator("#grid-timeline-status")).to_contain_text("1 dated record(s)")
+        expect(page.locator("#grid-timeline-axis")).to_contain_text("08-08")
+        page.locator("#tree [data-analysis]", has_text="Untimed.csv").click()
+        expect(page.locator("#grid-timeline-status")).to_contain_text("No usable timestamps")
+        expect(page.locator("#grid-timeline-bars")).to_be_hidden()
+        page.locator("#grid-timeline-toggle").click()
+        expect(timeline).to_be_hidden()
+
+    stale = httpx.get(
+        f"{base}/api/cases/{identifier}/analyses/{analyses['Dated.csv']['index']}/timeline",
+        params={"recorded_path": analyses["Other.csv"]["recorded_path"]},
+    )
+    assert stale.status_code == 400

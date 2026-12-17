@@ -2774,7 +2774,7 @@ function syncCaseLayout(detail, changedCase = false) {
   }
 }
 
-async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false) {
+async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false, searchNavigation = null) {
   const revision = ++caseOpenRevision;
   try {
     const kept = state.cases.find((item) => item.id === identifier);
@@ -2785,7 +2785,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       return;
     }
     const detail = await api(`/api/cases/${identifier}?include_headers=false`);
-    if (revision !== caseOpenRevision) return false;
+    if (revision !== caseOpenRevision || (searchNavigation && !searchNavigation.current())) return false;
     const changedCase = state.openCase?.id !== detail.id;
     const workspaceTab = preserveTab && !changedCase
       ? $("doctabs").querySelector(".tab.active")?.dataset.tab : null;
@@ -2794,7 +2794,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
       return false;
     }
     try { await migrateSourceClocks(detail); } catch (error) { say(error.message, true); }
-    if (revision !== caseOpenRevision) return false;
+    if (revision !== caseOpenRevision || (searchNavigation && !searchNavigation.current())) return false;
     detail.closed = [];
     state.selectedCase = identifier;
     const previousAnalyses = state.openCase?.analyses || [];
@@ -2806,7 +2806,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     }
     state.openCase = detail;
     if (changedCase) memoryWorkspace.setCase(detail.id);
-    searchResults.setCase(detail.id, !changedCase && analysisPathsChanged);
+    if (!searchNavigation) searchResults.setCase(detail.id, !changedCase && analysisPathsChanged);
     updateCaseSummary(detail);
     const keepTimeline = familyLayout && !changedCase && Boolean(timelineState.payload);
     const timelineVisible = keepTimeline && $("tab-timeline").classList.contains("active");
@@ -2860,7 +2860,8 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     syncCaseLayout(detail, changedCase);
     $("casecombo-label").textContent = detail.name || "Case";
     $("resume-investigation").hidden = false;
-    showTab(timelineVisible ? "timeline" : workspaceTab || "analyses");
+    const restoredTab = workspaceTab === "search-results" && $("tab-search-results").hidden ? null : workspaceTab;
+    showTab(searchNavigation ? "search-results" : timelineVisible ? "timeline" : restoredTab || "analyses");
     renderTree();
     if (familyLayout) {
       const tree = $("tree");
@@ -3451,6 +3452,7 @@ function beginGridTransition(source) {
 }
 
 function resetAnalysisQuery() {
+  gridTimeline.invalidate();
   groupHeaderPage = 0;
   treeNavigationRevision++;
   rowsRequest?.abort();
@@ -3498,7 +3500,9 @@ function resetAnalysisQuery() {
 /* "Reset the view": the desktop's reset: no filter, no sort, no group, nothing hidden or pinned. */
 function resetView() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
+  const searchTerm = searchResults.gridTerm();
   resetAnalysisQuery();
+  state.search = $("search").value = searchTerm;
   resetHiddenColumns();
   state.pinned = new Set(); state.pinnedRight = new Set(); state.widths = {}; state.colOrder = [];
   saveLayoutSoon();
@@ -3540,11 +3544,11 @@ async function openAddFilter() {
    filters, the advanced filter (the date windows live there) and the bookmarks-only switch. */
 function clearEveryFilter() {
   state.filters = [];
-  state.search = "";
+  state.search = searchResults.gridTerm();
   state.expression = null;
   state.bookmarksOnly = false;
   state.offset = 0;
-  $("search").value = "";
+  $("search").value = state.search;
   $("bookmarks-only").classList.remove("active");
   $("expr-root").innerHTML = "";
   $("expr-root").appendChild(exprGroupNode({ logic: "and", children: [] }, 0));
@@ -9072,7 +9076,7 @@ async function tagSelectedTimelineRow() {
   }
 }
 
-async function openGridRecord(index, rowId, origin = "Timeline", verified = null) {
+async function openGridRecord(index, rowId, origin = "Timeline", verified = null, workspace = "analyses") {
   if (!state.openCase) return;
   const caseId = state.openCase.id;
   const entry = state.openCase.analyses.find(item => item.index === index);
@@ -9084,7 +9088,7 @@ async function openGridRecord(index, rowId, origin = "Timeline", verified = null
   }
   const current = () => state.openCase?.id === caseId && state.analysis === index &&
     (!verified || verified.current());
-  showTab("analyses");
+  showTab(workspace);
   if (state.analysis !== index) {
     state.analysis = index;
     resetAnalysisQuery();
@@ -9097,7 +9101,7 @@ async function openGridRecord(index, rowId, origin = "Timeline", verified = null
     try {
       if (!await loadRows(false, true, false, { source_row: rowId }, verified)) return;
     } catch (error) {
-      if (!current() || !error.message.includes("No matching event in the current view")) throw error;
+      if (verified?.preserveFilters || !current() || !error.message.includes("No matching event in the current view")) throw error;
       rememberReviewPlace();
       resetAnalysisQuery();
       cleared = true;
@@ -9949,6 +9953,7 @@ async function reopenAnalysis(position) {
 }
 
 function renderPaneTabs() {
+  gridTimeline.sync();
   if (!state.openCase) { $("pane-tabs").innerHTML = ""; return; }
   const current = currentAnalysis();
   $("pane-tabs").innerHTML = current
@@ -11092,6 +11097,7 @@ function showTab(name) {
   const choice = choices.find(item => item.dataset.findingView === name);
   const selected = choice ? findings : tabs.find(tab => tab !== findings && tab.dataset.tab === name);
   if (!selected) return;
+  if (name !== "search-results") searchResults.leaveGrid();
   if ($("doctabs").querySelector(".tab.active")?.dataset.tab !== name) rememberReviewPlace();
   findings.dataset.tab = choice ? name : "findings";
   $("findings-label").textContent = choice ? choice.textContent : "Findings";
@@ -11104,7 +11110,7 @@ function showTab(name) {
   }
   const focused = document.activeElement;
   const split = copyPrefs.timeline !== "tab" && ["analyses", "timeline"].includes(name) && state.openCase;
-  const pane = $("analysis-bar").parentElement;
+  const pane = $("search-results-view").parentElement;
   pane.classList.toggle("split-timeline", Boolean(split));
   pane.dataset.timelineSide = copyPrefs.timeline;
   $("analysis-bar").hidden = name !== "analyses" && !split;
@@ -11126,6 +11132,7 @@ function showTab(name) {
     $("timeline-view").style.display = "flex";
   }
   memoryWorkspace.syncGrid();
+  if (name === "search-results") searchResults.enterGrid();
   if (tabs.includes(focused) || previousPanel?.style.display === "none") {
     selected.focus({ preventScroll: true });
   }
