@@ -1,6 +1,6 @@
 # [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.6](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.6)
+**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.7](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.7)
 
 [![GitHub stars](https://img.shields.io/github/stars/23R0534ZXT/kogarasu?style=flat-square&logo=github&logoColor=F5EEE2&label=stars&labelColor=18191B&color=E76B50)](https://github.com/23R0534ZXT/kogarasu/stargazers)
 [![Approximate README badge loads](https://hits.sh/github.com/23R0534ZXT/kogarasu/README.svg?style=flat-square&label=README%20loads&color=E76B50&labelColor=18191B)](https://hits.sh/ "Approximate badge loads, not unique visitors; affected by GitHub caching")
@@ -16,6 +16,13 @@ It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
 - **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
 
 [Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+
+## Filter history in 0.17.7
+
+Kogarasu saves applied column filters and advanced expressions for each grid.
+Open **Filter history** to see what is active, reuse a previous filter, or edit
+an advanced expression in the filter builder. The history stays with the case
+when you close the browser or reopen an analysis.
 
 ## Search results and Timeline grids in 0.17.6
 

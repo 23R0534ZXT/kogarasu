@@ -1,3 +1,14 @@
+# Kogarasu 0.17.7 — Filter history in the analysis grid
+
+Applied column filters and advanced expressions are saved as you work.
+Open **Filter history** in the grid toolbar to see which conditions are active,
+reactivate an earlier filter or turn it off. Use **Edit** on an advanced
+expression to reopen it in the filter builder.
+
+The history is stored with the case and remains available after you reopen
+the application. Applying an earlier column filter replaces the current
+condition on that column.
+
 # Kogarasu 0.17.6 — Native grids for search and timeline results
 
 **All matches · overview** opens cross-source search results in the native

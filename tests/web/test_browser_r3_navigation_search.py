@@ -156,6 +156,12 @@ def test_all_matches_scrolls_and_filters_the_native_grid(server):
             "final evidence"
         )
         expect(result.locator("#body tr[data-row]")).to_have_count(1)
+        result.get_by_role("button", name="Filter history…", exact=True).click()
+        history = page.get_by_role("dialog", name="Filter history")
+        expect(history.get_by_role("row").filter(has_text="final evidence")).to_contain_text(
+            "Active"
+        )
+        history.get_by_role("button", name="Close", exact=True).click()
         result.get_by_role("button", name="Sort by Analysis", exact=True).click(button="right")
         page.get_by_role("button", name="Group by this column", exact=True).click()
         expect(result.locator("#group-chips")).to_contain_text("Analysis")

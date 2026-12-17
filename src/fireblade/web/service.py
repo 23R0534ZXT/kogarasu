@@ -36,6 +36,7 @@ from pathlib import Path
 
 import duckdb
 
+from fireblade.core import case_workspace
 from fireblade.core.case_destruction import case_output_path, case_outputs
 from fireblade.core.catscale import unread_members
 from fireblade.core.collection import (
@@ -2350,6 +2351,70 @@ class Library:
             ),
         }
 
+    FILTER_HISTORY_VIEW = "__fireblade_filter_history__"
+
+    def _read_filter_history(self, identifier, fields, case):
+        if scope := fields.get("filter_history_scope"):
+            workspace = case_workspace.load(self.library.folder(identifier))
+            histories = workspace.get("result_filter_history")
+            data = histories.get(scope) if isinstance(histories, dict) else None
+        else:
+            with case.lock:
+                view = case.view(self.FILTER_HISTORY_VIEW)
+            data = json.loads(view.header_state) if view and view.header_state else None
+        return (
+            [
+                item
+                for item in data
+                if isinstance(item, dict)
+                and item.get("kind") in ("column", "advanced")
+                and isinstance(item.get("condition"), dict)
+                and isinstance(item.get("columns"), dict)
+            ]
+            if isinstance(data, list)
+            else []
+        )
+
+    @_case_operation(grid_read=True)
+    def filter_history(self, identifier, index, recorded_path):
+        fields = self._assert_recorded_path(identifier, index, recorded_path)
+        case = self._case_for(identifier, index, fields=fields)
+        return {"filters": self._read_filter_history(identifier, fields, case)}
+
+    @_case_operation
+    def remember_filter(self, identifier, index, recorded_path, payload):
+        from fireblade.web import filter_history
+
+        fields = self._assert_recorded_path(identifier, index, recorded_path)
+        case = self._case_for(identifier, index, fields=fields)
+        item = filter_history.entry(payload, column_labels(case))
+        condition = item["condition"]
+        if item["kind"] == "advanced":
+            self._view_from(case, expression=condition)
+        else:
+            self._view_from(
+                case, filters=[(condition["column"], condition["operator"], condition["value"])]
+            )
+        previous = self._read_filter_history(identifier, fields, case)
+        history = filter_history.append(previous, item)
+        if history is not previous:
+            if scope := fields.get("filter_history_scope"):
+
+                def save(workspace):
+                    if not isinstance(workspace.get("result_filter_history"), dict):
+                        workspace["result_filter_history"] = {}
+                    workspace["result_filter_history"][scope] = history
+
+                case_workspace.mutate(self.library.folder(identifier), save)
+            else:
+                self._save_presentation_view(
+                    identifier,
+                    case,
+                    self.FILTER_HISTORY_VIEW,
+                    View(header_state=json.dumps(history)),
+                )
+        return {"filters": history}
+
     # -- saved views -------------------------------------------------------
 
     @_case_operation
@@ -4065,6 +4130,7 @@ class Library:
                 "timestamps": [],
                 "display_timezone": "UTC",
                 "result_grid": True,
+                "filter_history_scope": "timeline" if label == "Timeline events" else "search",
             }
             expired = []
             for key, fields in list(self._result_grids.items()):

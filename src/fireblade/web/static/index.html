@@ -117,6 +117,7 @@
       <div class="item" data-act="expression-andor">Advanced filter (AND / OR / NOT)…</div>
       <div class="item" data-act="filter-active-cell">Filter on the active cell</div>
       <div class="item" data-act="add-filter">Add a filter…</div>
+      <div class="item" data-act="filter-history">Filter history…</div>
       <div class="item" data-act="clear-filters">Clear the filters</div>
       <div class="sep"></div>
       <div class="item" data-act="global-search">Search across every analysis…<span class="key">Ctrl+F</span></div>
@@ -428,6 +429,7 @@
           <input class="search" id="search" aria-label="Search records" placeholder="Text, IP, path, hash…  Enter to search">
           <button class="btn" id="search-submit">Search</button>
           <button class="btn" id="clear">Clear the filters</button>
+          <button class="btn" id="filter-history-open" data-act="filter-history">Filter history…</button>
           <button class="btn" id="bookmarks-only" title="Review bookmarks in this grid or across the case">Bookmarks</button>
           <button class="btn" id="grid-timeline-toggle" aria-controls="grid-timeline" aria-expanded="false" disabled>Timeline</button>
           <button class="btn" id="details-toggle" aria-controls="details" aria-expanded="true">Row details</button>
@@ -2450,6 +2452,24 @@
   </div>
 </div>
 
+<div class="modal" id="filter-history-modal">
+  <div class="dialog" aria-labelledby="filter-history-title" style="width:min(840px,94vw)">
+    <h3 id="filter-history-title">Filter history</h3>
+    <div class="body">
+      <p class="note" id="filter-history-status" role="status"></p>
+      <div class="gridwrap"><div class="gridbody">
+        <table aria-label="Saved filters">
+          <thead><tr><th>Type</th><th>Filter</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="filter-history-rows"></tbody>
+        </table>
+      </div></div>
+    </div>
+    <div class="foot">
+      <button class="btn" data-act="settings-close">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="expression-modal">
   <div class="dialog" style="width:min(880px,94vw)">
     <h3>Advanced filter</h3>
@@ -3671,6 +3691,7 @@
 <script src="static/memory-indicators.js"></script>
 <script src="static/memory.js"></script>
 <script src="static/review.js"></script>
+<script src="static/filter-history.js"></script>
 <script src="static/search-results.js"></script>
 <script src="static/grid-timeline.js"></script>
 </body>

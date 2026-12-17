@@ -221,3 +221,59 @@ def test_menus_save_and_export_the_open_analysis(page):
     page.keyboard.press("Escape")
     command(page, "profiles-plugins")
     page.locator(".modal.show").get_by_text("Profiles and compatibility", exact=True).wait_for()
+
+
+def test_filter_history_restores_column_and_edits_advanced_filters(server):
+    from _browser import browser_page
+    from conftest import make_case
+    from playwright.sync_api import expect
+
+    title = "Automatic grid filter history"
+    make_case(server, title, "User,Activity\nAlice,Opened\nBob,Closed\nClaire,Opened\n")
+    with browser_page(server[0], title) as page:
+        grid = page.locator("#analysis-view")
+        user_filter = page.get_by_role("textbox", name="Filter User", exact=True)
+        user_filter.fill("Alice")
+        user_filter.press("Enter")
+        expect(grid.locator("#body tr[data-row]")).to_have_count(1)
+        page.get_by_role("button", name="Filter history…", exact=True).click()
+        history = page.get_by_role("dialog", name="Filter history")
+        saved = history.get_by_role("row").filter(has_text="Alice")
+        expect(saved).to_contain_text("Active")
+        saved.get_by_role("button", name="Deactivate", exact=True).click()
+        expect(grid.locator("#body tr[data-row]")).to_have_count(3)
+        saved.get_by_role("button", name="Activate", exact=True).click()
+        expect(grid.locator("#body tr[data-row]")).to_have_count(1)
+        history.get_by_role("button", name="Close", exact=True).click()
+        page.get_by_role("button", name="Clear the filters", exact=True).click()
+
+        page.locator('.m[data-menu="filters"]').click()
+        page.locator('[data-act="expression-andor"]').click()
+        advanced = page.locator("#expression-modal")
+        advanced.get_by_role("combobox", name="Condition column").select_option(label="Activity")
+        advanced.locator("[data-expr-value]").fill("Opened")
+        advanced.get_by_role("button", name="Apply", exact=True).click()
+        expect(grid.locator("#body tr[data-row]")).to_have_count(2)
+        page.get_by_role("button", name="Filter history…", exact=True).click()
+        saved_advanced = history.get_by_role("row").filter(has_text="Opened")
+        expect(saved_advanced).to_contain_text("Active")
+        saved_advanced.get_by_role("button", name="Edit", exact=True).click()
+        expect(advanced.locator("[data-expr-value]")).to_have_value("Opened")
+        advanced.locator("[data-expr-value]").fill("Closed")
+        advanced.get_by_role("button", name="Apply", exact=True).click()
+        expect(grid.locator("#body")).to_contain_text("Bob")
+        page.get_by_role("button", name="Filter history…", exact=True).click()
+        expect(history.get_by_role("row").filter(has_text="Closed")).to_contain_text("Active")
+        expect(saved_advanced).to_contain_text("Inactive")
+
+        page.reload()
+        page.get_by_role("tab", name="Cases", exact=True).click()
+        page.get_by_role("cell", name=title, exact=True).dblclick()
+        expect(page.locator("#body tr[data-row]")).to_have_count(3)
+        page.get_by_role("button", name="Filter history…", exact=True).click()
+        expect(history.get_by_role("row").filter(has_text="Alice")).to_contain_text("Inactive")
+        history.get_by_role("row").filter(has_text="Closed").get_by_role(
+            "button", name="Activate", exact=True
+        ).click()
+        expect(page.locator("#body tr[data-row]")).to_have_count(1)
+        expect(page.locator("#body")).to_contain_text("Bob")

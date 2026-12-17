@@ -1650,3 +1650,12 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .sheet-column-setting input[type=text]{flex:1;min-width:140px}
 .sheet-column-setting input[type=number]{width:75px}
 .sheet-column-setting label{display:flex;gap:4px;align-items:center;font-size:12px}
+
+#filter-history-modal .gridwrap{margin:0;min-height:90px;max-height:58vh}
+#filter-history-modal table{min-width:500px}
+#filter-history-modal th:first-child{width:7em}
+#filter-history-modal th:nth-child(3){width:9em}
+#filter-history-modal th:nth-child(4){width:13em}
+#filter-history-modal td:nth-child(2){white-space:normal;overflow-wrap:anywhere}
+#filter-history-modal td:last-child .btn{margin-right:4px}
+#filter-history-status:empty{display:none}

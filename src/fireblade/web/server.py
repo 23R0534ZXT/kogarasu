@@ -991,6 +991,17 @@ def create_app(
         except (ServiceError, ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/cases/{identifier}/analyses/{index}/filter-history")
+    def filter_history(identifier: str, index: int, recorded_path: str):
+        return library.filter_history(identifier, index, recorded_path)
+
+    @app.post("/api/cases/{identifier}/analyses/{index}/filter-history")
+    def remember_filter(identifier: str, index: int, recorded_path: str, payload: dict):
+        try:
+            return library.remember_filter(identifier, index, recorded_path, payload)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/cases/{identifier}/analyses/{index}/views")
     def views(identifier: str, index: int):
         return library.views(identifier, index)

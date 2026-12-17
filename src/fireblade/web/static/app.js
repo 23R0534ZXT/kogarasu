@@ -3217,6 +3217,7 @@ const EXPR_OPERATORS = [
   ["after", "Date ≥ (ISO)"], ["before", "Date ≤ (ISO)"], ["date_before", "Date < (ISO)"],
   ["date_after", "Date > (ISO)"], ["date_eq", "Date equals"], ["date_ne", "Date differs"],
   ["text_gt", "Text >"], ["text_ge", "Text ≥"], ["text_lt", "Text <"], ["text_le", "Text ≤"],
+  ["one_of", "One of these values"],
   ["expression", "Named expression"],
 ];
 const EXPR_MAX_DEPTH = 3;
@@ -3234,6 +3235,9 @@ function hasExactSourceCondition(condition) {
 
 function exprConditionNode(condition = {}) {
   const row = document.createElement("div");
+  const operators = condition.operator && !EXPR_OPERATORS.some(([code]) => code === condition.operator)
+    ? [...EXPR_OPERATORS, [condition.operator, condition.operator]]
+    : EXPR_OPERATORS;
   row.className = "row expr-row";
   row.dataset.kind = "condition";
   if (isExactSourceCondition(condition)) {
@@ -3242,8 +3246,8 @@ function exprConditionNode(condition = {}) {
       + '<button class="btn" data-expr-remove title="Remove this condition">✕</button>';
   } else row.innerHTML = `<select data-expr-col aria-label="Condition column">${state.columns.slice(1).map((name, index) =>
       `<option value="${index}" ${index === (condition.column ?? 0) ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>
-    <select data-expr-op aria-label="Condition operator">${EXPR_OPERATORS.map(([code, label]) =>
-      `<option value="${code}" ${code === (condition.operator || "contains") ? "selected" : ""}>${label}</option>`).join("")}</select>
+    <select data-expr-op aria-label="Condition operator">${operators.map(([code, label]) =>
+      `<option value="${escapeHtml(code)}" ${code === (condition.operator || "contains") ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select>
     <input data-expr-value value="${escapeHtml(condition.value ?? "")}" placeholder="value">
     <button class="btn" data-expr-remove title="Remove this condition">✕</button>`;
   row.querySelector("[data-expr-remove]").addEventListener("click", () => {
@@ -3325,27 +3329,28 @@ function readExpressionGroup(node) {
 /* "Text expression…": Contains([Column], 'text') And [ID] >= 10, parsed by the desktop's own parser. */
 async function openTextExpression() {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
+  const grid = capturedGrid();
   const text = await ask({
     title: "Filter expression",
     label: "Expression",
     note: "Syntax: Contains([Column], 'text') And [ID] >= 10. Functions: Contains, Iif, InRange, DateTimeFromParts, AddTimeSpan, GetYear…" });
-  if (text === null || !text.trim()) return;
+  if (text === null || !text.trim() || !grid.current()) return;
   try {
-    const payload = await apiPost(`/api/cases/${state.openCase.id}/analyses/${state.analysis}/filter-text`, { text });
+    const payload = await apiPost(`${grid.path}/filter-text`, {text});
+    if (!grid.current()) return;
     state.filters = [];
     state.expression = payload.expression;
-    await loadRows(true);
-    say(`Text expression applied: ${state.total} row(s)`);
+    if (await filterHistory.advanced() && grid.current()) say(`Text expression applied: ${state.total} row(s)`);
   } catch (error) {
     say(error.message, true);
   }
 }
 
-function openExpressionDialog() {
+function openExpressionDialog(preset = state.expression) {
   if (!state.columns.length) { say("Open an analysis first", true); return; }
   let group = { logic: "and", children: [] };
-  if (state.expression && Array.isArray(state.expression.children) && state.expression.children.length) {
-    group = state.expression;
+  if (preset && Array.isArray(preset.children) && preset.children.length) {
+    group = preset;
   }
   const root = $("expr-root");
   root.innerHTML = "";
@@ -3359,7 +3364,7 @@ function applyExpression() {
   const expression = readExpressionGroup(root);
   state.expression = expression.children.length ? expression : null;
   closeModals();
-  loadRows(true);
+  filterHistory.advanced();
   const count = state.expression ? countConditions(state.expression) : 0;
   say(state.expression
     ? `Advanced filter: ${count} condition(s), ${state.expression.logic.toUpperCase()} at the top`
@@ -3536,7 +3541,7 @@ async function openAddFilter() {
   state.filters = state.filters.filter((item) => item.column !== column);
   if (value.trim()) state.filters.push({ column, operator: "contains", value: value.trim() });
   state.offset = 0;
-  loadRows(true);
+  filterHistory.column(column);
   say(`Filter added on ${state.columns[column + 1]}`);
 }
 
@@ -4825,7 +4830,7 @@ async function addDateCondition() {
     for (const atom of atoms) expression.children.push(atom);
     state.expression = expression;
     closeModals();
-    if (!await loadRows(true)) return;
+    if (!await filterHistory.advanced()) return;
     commandResult(`Date filter: ${$("date-column").selectedOptions[0].textContent} · ${label} · ${state.total} results`);
   } catch (error) {
     say(error.message, true);
@@ -5294,7 +5299,7 @@ function filterFromCell(operator) {
   }
   const input = document.querySelector(`input[data-filter="${column}"]`);
   if (input) input.value = value;
-  loadRows(true);
+  filterHistory.column(column);
   say(`${operator === "ne" ? "Excluding" : "Filtering on"} ${state.columns[column + 1]} ${operator === "ne" ? "≠" : "="} ${value || "(empty)"}`);
 }
 
@@ -12489,7 +12494,7 @@ function wire() {
     if (event.key !== "Enter") return;
     event.preventDefault();
     clearTimeout(filterTimer);
-    loadRows(true);
+    filterHistory.column(Number(input.dataset.filter));
   });
 
   $("head").addEventListener("click", (event) => {
@@ -12511,7 +12516,7 @@ function wire() {
       state.filters.push({ column, ...parsed });
     }
     clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => loadRows(true), 320);
+    filterTimer = setTimeout(() => filterHistory.column(column), 320);
   });
 
   $("grid").addEventListener("contextmenu", (event) => {
@@ -13779,6 +13784,7 @@ async function act(name, node) {
     case "report-drafts": await openReportDrafts(); break;
     case "columns": openColumnManager(); break;
     case "preferences": await openPreferences(); break;
+    case "filter-history": await filterHistory.open(); break;
     case "expr-apply": applyExpression(); break;
     case "expr-clear":
       state.expression = null;

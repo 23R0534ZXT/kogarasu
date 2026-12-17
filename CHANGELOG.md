@@ -7,6 +7,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.7] — 2026-12-17
+
+- Save applied column filters and advanced expressions automatically.
+- Add **Filter history** to the grid with activation, deactivation and editing
+  for advanced expressions.
+
 ## [0.17.6] — 2026-12-17
 
 - Use the native Analyses grid for **All matches · overview**, with continuous scrolling, grouping, filters and source-row links.
@@ -764,6 +770,7 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
 [Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.7]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.6...v0.17.7
 [0.17.6]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.5...v0.17.6
 [0.17.5]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...v0.17.4

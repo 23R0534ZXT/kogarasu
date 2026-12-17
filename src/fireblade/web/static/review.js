@@ -302,7 +302,7 @@ function renderGridPreferences(item) {
   const key = reviewFamilyKey();
   const firstVisit = key && !reviewSetting(key, null);
   const input = item.source_info || {};
-  const isFamily = input.parser === "organized" || /\/results\/organisation-/.test(item.source.replaceAll("\\", "/"));
+  const isFamily = input.parser === "organized" || /\/results\/organisation-/.test((item.source || "").replaceAll("\\", "/"));
   const source = isFamily || input.storage_format ? "Merged source files" : item.source || "Source unavailable";
   $("pane-tabs").insertAdjacentHTML("beforeend", `
     <button class="ptab grid-preferences${firstVisit ? " first-visit" : ""}" type="button" data-grid-preferences
@@ -868,7 +868,7 @@ function applyColumnValues() {
   state.filters = state.filters.filter(item => item.column !== facet.column);
   if (facet.checked.size) state.filters.push({ column: facet.column, operator: "one_of", value });
   closeModals();
-  loadRows(true);
+  filterHistory.column(facet.column);
 }
 
 const sourceTree = new Map();
