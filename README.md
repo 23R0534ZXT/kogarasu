@@ -1,212 +1,19 @@
-# [![Kogarasu Host 0.16.3 · Every trace. One coherent case. · Watch the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
+# Kogarasu Host
 
-**[Join the Discord](https://discord.gg/fgya5rSsnU)** · [Run Kogarasu](#quick-start) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [What's new in 0.17.10](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.10)
+Kogarasu is an open-source digital forensics workspace for incident responders.
+Investigate Windows artifacts, Linux logs, disk images and memory captures in one case.
+Trace findings back to the original evidence and export client reports in English or French.
 
-[![GitHub stars](https://img.shields.io/github/stars/23R0534ZXT/kogarasu?style=flat-square&logo=github&logoColor=F5EEE2&label=stars&labelColor=18191B&color=E76B50)](https://github.com/23R0534ZXT/kogarasu/stargazers)
-[![Approximate README badge loads](https://hits.sh/github.com/23R0534ZXT/kogarasu/README.svg?style=flat-square&label=README%20loads&color=E76B50&labelColor=18191B)](https://hits.sh/ "Approximate badge loads, not unique visitors; affected by GitHub caching")
-[![Release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest)
-[![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml)
-[![Container build](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/containers.yml)
+[Quick start](#quick-start) · [Watch the demo](https://23r0534zxt.github.io/kogarasu/demo/) · [Feature catalog](https://23r0534zxt.github.io/kogarasu/) · [Discord](https://discord.gg/fgya5rSsnU)
 
-Kogarasu Host is an open-source digital forensics workspace for incident responders.
-It takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
+[![Latest release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest) [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml) · [AGPL v3](#license)
 
-- **Work locally.** Open Windows artifacts, Linux logs, disk images and tabular exports in one case.
-- **Trace findings to their source.** Jump from a timeline event or tagged observation to the exact record. Keep tags, notes and bookmarks through layout changes and case handoffs.
-- **Share evidence with context.** Review findings, mask sensitive values and export a client report in English or French.
+## What's new in 0.17.10
 
-[Quick start](#quick-start) · [Architecture](#one-container-per-case) · [Investigation workflow](#investigation-workflow) · [Deployment](deploy/host/README.md) · [Reader coverage](docs/host/LINUX-READERS.md) · [Qualification](#qualification-and-scope) · [Release notes](docs/development/RELEASE-NOTES.md)
+- **Cross-case search** keeps your current case open while you review matches from other cases.
+- **YARA library** loads saved rules before enabling the editor, preserving new rule text during startup.
 
-## Cross-case search and YARA library fixes in 0.17.10
-
-- **Cross-case search** keeps your current case open while you review matches
-  from other cases. Open a result or choose its source to switch cases.
-- **YARA library** loads saved rules before enabling the editor, so the
-  initial load can no longer erase a rule you are entering.
-
-Kogarasu 0.17.10 is the first release under [GNU AGPL v3](LICENSE).
-
-## 24-hour timestamps and filter history cleanup in 0.17.9
-
-The analysis grid displays AM/PM timestamps in 24-hour format and sorts
-them chronologically in both directions. Hover over a converted cell to
-see the original value.
-
-In **Filter history**, use **Delete** to remove one entry or **Clear history**
-to empty the current grid’s history. Applied filters stay active.
-
-Open **Help → Keyboard shortcuts** to assign **Unpin left** and **Unpin right**
-or find shortcuts for row selection, text wrapping and the grid timeline.
-
-## Row selection and filter exports in 0.17.8
-
-Right-click a cell and choose **Select entire row** to select its row. Use
-**Ctrl+click** (**Command+click** on macOS) to add or remove a row from the
-selection. Use **Ctrl+Alt+click** (**Command+Option+click** on macOS) to add
-individual cells to a selection.
-
-In **Filter history**, use **Export** for a single filter or **Export history**
-for all saved filters in the grid. The JSON includes each filter’s conditions,
-column names and active status.
-
-## Filter history in 0.17.7
-
-Kogarasu saves applied column filters and advanced expressions for each grid.
-Open **Filter history** to see what is active, reuse a previous filter, or edit
-an advanced expression in the filter builder. The history stays with the case
-when you close the browser or reopen an analysis.
-
-## Search results and Timeline grids in 0.17.6
-
-**All matches · overview** uses the Analyses grid across sources and cases.
-Scroll through the matches, sort and group them, filter each column and open
-the original evidence row directly.
-
-Choose **Analyses grid** in **Timeline** to use the same controls for events
-in the current scope. The chart, lanes and source clocks stay available.
-When a timeline builds in the background, you can continue browsing and
-filtering open analyses.
-
-## Explore memory evidence in 0.17.5
-
-Open **All plugin records** in **Explore** to search and browse published plugin
-grids from the selected run or all runs for the same capture. Filter by plugin
-result, search across fields or find records sharing a process ID. Open any
-available match at its source row or bring it onto the graph. The graph and
-record browser load results page by page.
-
-**Investigate** groups secondary image actions in **Image tools** and makes
-plugin results easier to scan and filter. Return from a result grid to its
-plugin, or jump back to the same selection in **Explore** after opening evidence.
-
-## Memory investigation in 0.17.4
-
-**Investigate** opens plugin results in the native analysis grid. **Explore**
-maps process relationships and linked artifacts. **Extracted files** lists
-files from the selected run or all runs for the image.
-
-The **Artifacts** tree names memory collections after the image and labels
-each result with its plugin name. Expand a branch to see all its artifacts.
-
-## Forensic timestamps in 0.17.3
-
-**Timeline** recognizes more timestamp columns and export formats, including
-`Process Creation Time` and dates such as `December 11, 2026 at 01:18:58`.
-Open **Source clock** to inspect the original value, its UTC conversion and
-the offset applied. You can set the source time zone for values without an
-offset and choose the order for ambiguous numeric dates.
-
-## Search results and analysis timelines in 0.17.2
-
-**Search results** opens the matching records in the same grid as **Analyses**.
-Choose a source to work with its own columns, group rows, sort, filter or export.
-**All matches · overview** shows hits across sources in one place.
-
-Use **Timeline** above an analysis grid to see the dates of the open source.
-Click a bar to browse records in that interval and select a row in the grid.
-The panel follows the analysis when you open another artifact.
-
-## Analysis grid in 0.17.1
-
-Use **Wrap text…** next to **Source details** to show long values on multiple
-lines for a column, the current grid or the entire case. Right-click a column
-header or a cell to wrap it directly. The browser remembers these choices for
-each case.
-
-Click the arrow at the left of a record to select the whole row. Shift-click
-selects a range, and Ctrl-click adds or removes an individual row. Scroll wide
-grids sideways with your trackpad or with Shift and the scroll wheel.
-
-The release also fixes `WindowStations`, `DeskScan`, `Desktops` and `Windows`
-when analysing interactive Windows 10 sessions. [Windows memory qualification](https://github.com/23R0534ZXT/kogarasu/actions/runs/49916446052)
-
-## Memory forensics in 0.17.0
-
-Open a case and select **Memory → Add image…**, or use **Analyse as memory
-image…** on an imported file. Attach or upload a Windows or Linux memory image,
-including images stored in supported archives. Select **Symbols…** to import
-matching ISF files or symbol packs, then choose plugins in **Run analysis…**.
-Use **Select all** to choose every available artifact plugin in one action.
-
-- Sort, filter and group plugin results in the native analysis grid, or export them as CSV.
-- Follow process, network and file relationships in **Explore** and jump to their evidence rows.
-- Review memory events in **Timeline**, scan with case-local YARA rules and export indicators as STIX.
-- Retain the source fingerprint, archive member and analysis provenance in the case and portable handoffs.
-
-The **Memory** workspace is included in the Host image run by the existing [Quick start](#quick-start).
-
-## Import destinations and faster collections in 0.16.7
-
-Choose a mounted partition or external drive in **Destination** when importing a
-file or folder. A case can contain imports stored on several drives. Reconnect
-a drive under its registered name to reopen its analyses or resume an import.
-Text parsing and collection indexing do less repeated work. [Mounting a destination](deploy/host/README.md#storage-for-imports)
-
-## Collection imports and wide grids in 0.16.6
-
-New imports open by artifact family. You can inspect verified records while the
-import runs and see a read-only preview when you first build the combined grid.
-On the same public 50,100-file folder, import time fell from 424.52 to
-358.52 seconds in paired browser runs. The first combined grid took 50.085 seconds
-for 2,391,756 rows and 146,003 fields. [Release notes and comparison conditions](docs/development/RELEASE-NOTES.md)
-
-## Large collection performance in 0.16.5
-
-Large folders are imported with bounded parallel work and cheaper provenance-preserving
-checkpoints. The artifact-family and combined layouts use native, compact materialization
-and reuse verified grids on subsequent switches, rather than rebuilding the entire
-collection. The browser and Desktop source now render bounded grid/tree windows.
-
-See the [performance qualification](docs/validation/reports/large-collection-performance.md)
-and [reproducible collection benchmark](docs/development/BENCHMARK-COLLECTION.md). The
-qualification includes genuine Windows artifacts and large synthetic scale tests, but
-does not claim an end-to-end physical 100 GB folder test on the 32 GiB development VM.
-
-## Reliability and offline operation in 0.16.4
-
-The maintenance release incorporates the earlier Host corrections, a repository-wide reliability review and the air-gapped Host distribution. It improves evidence import and provenance, case continuity, investigation and report workflows, and reader and qualification tooling. See the [release notes](docs/development/RELEASE-NOTES.md), [qualification record](docs/validation/reports/0.16.4.md) and [offline installation guide](deploy/offline/README.md).
-
-## Network diagrams and artifact reviews in 0.16.3
-
-The fourth container revision restored the compact Qt-inspired workspace style: lists, toolbars and property panes follow the active palette without changing saved cases, diagrams or reports.
-
-**Findings → Attack graph → My graphs**: draw a network from a template or a blank canvas, import custom components, link nodes to evidence, and save or export in SVG/PNG.
-
-[![A segmented training network in My graphs, with a custom Team appliance symbol connected to its gateway](docs/assets/host/my-graphs-network.webp)](docs/assets/host/my-graphs-network.webp)
-
-[Open the exported network diagram (PNG)](docs/assets/host/network-inventory-export.png)
-
-<details>
-<summary>View the same saved diagram in the dark theme</summary>
-
-[![The segmented network in the dark theme, with the selected Team appliance and its component properties](docs/assets/host/my-graphs-network-dark.webp)](docs/assets/host/my-graphs-network-dark.webp)
-
-</details>
-
-| Hide a grid column | Resume an artifact review |
-| --- | --- |
-| Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open the floating **Checklist** in the top-right corner of any workspace. Review the artifact families present in the case alongside the 35 guide checks by platform, status or follow-up; jump to related evidence and use **Save and next**. |
-| [![Dragging the Collector column to the hide target above a synthetic process inventory](docs/assets/host/grid-drag-to-hide.webp)](docs/assets/host/grid-drag-to-hide.webp) | [![Synthetic case checklist showing flagged artifact reviews, status counts and related evidence areas](docs/assets/host/checklist-review-queue.webp)](docs/assets/host/checklist-review-queue.webp) |
-
-## Client report studio
-
-Confirm observations in **Actions & tracking → Investigation log**, then open **Case → Client report drafts…**. Prepare, edit, review and deliver client reports without leaving Kogarasu.
-
-[![Editing two confirmed observations in Kogarasu, with the source file and row beside each observation, section controls above and saved revision at right](docs/assets/host/report-studio.webp)](docs/assets/host/report-studio.webp)
-
-| Prepare | Edit | Review | Deliver |
-| --- | --- | --- | --- |
-| Set scope, analyst and language; preview confirmed observations with source citations. | Format text and tables, reorder sections and insert page breaks. | Mask sensitive values or replace them with aliases; refresh the saved preview. | Export PDF, HTML, DOCX or editable ODT. Import a revised ODT as a separate draft. |
-
-Only confirmed observations enter the chronology. Raw alerts, false positives and unresolved records remain in the technical case. Optional detection summaries are labelled unvalidated.
-
-| Review the scope before creating a draft | Check the masked copy before delivery |
-| --- | --- |
-| [![A synthetic case review counts two cited observations and shows why other records stay in the investigation](docs/assets/host/report-studio-scope.webp)](docs/assets/host/report-studio-scope.webp) | [![Client preview with a synthetic client alias, the review acknowledgement and four export formats](docs/assets/host/report-studio-delivery.webp)](docs/assets/host/report-studio-delivery.webp) |
-
-## Discord community
-
-**[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)** — try a sample case, report issues, share DFIR workflows and collaborate on improvements.
+[0.17.10 release notes and downloads](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.10)
 
 ## Quick start
 
@@ -333,6 +140,50 @@ An already stopped Host stays stopped. For the Driver, offline installations and
 
 The optional update notice checks GitHub's public releases API and caches the result for
 six hours. Review changes in the [published release notes](https://github.com/23R0534ZXT/kogarasu/releases).
+
+## Workspace preview
+
+Kogarasu takes its name from the Japanese sword **Kogarasu Maru (小烏丸)**.
+
+[![Kogarasu Host workspace in the product film](docs/assets/host/kogarasu-product-cover.webp)](https://23r0534zxt.github.io/kogarasu/demo/)
+
+### Network diagrams and artifact reviews in 0.16.3
+
+The fourth container revision restored the compact Qt-inspired workspace style: lists, toolbars and property panes follow the active palette without changing saved cases, diagrams or reports.
+
+**Findings → Attack graph → My graphs**: draw a network from a template or a blank canvas, import custom components, link nodes to evidence, and save or export in SVG/PNG.
+
+[![A segmented training network in My graphs, with a custom Team appliance symbol connected to its gateway](docs/assets/host/my-graphs-network.webp)](docs/assets/host/my-graphs-network.webp)
+
+[Open the exported network diagram (PNG)](docs/assets/host/network-inventory-export.png)
+
+<details>
+<summary>View the same saved diagram in the dark theme</summary>
+
+[![The segmented network in the dark theme, with the selected Team appliance and its component properties](docs/assets/host/my-graphs-network-dark.webp)](docs/assets/host/my-graphs-network-dark.webp)
+
+</details>
+
+| Hide a grid column | Resume an artifact review |
+| --- | --- |
+| Drag a data-column header to the strip at the top of **Analyses**. The strip names the column before you release it. Use **Hidden columns** to restore it. | Open the floating **Checklist** in the top-right corner of any workspace. Review the artifact families present in the case alongside the 35 guide checks by platform, status or follow-up; jump to related evidence and use **Save and next**. |
+| [![Dragging the Collector column to the hide target above a synthetic process inventory](docs/assets/host/grid-drag-to-hide.webp)](docs/assets/host/grid-drag-to-hide.webp) | [![Synthetic case checklist showing flagged artifact reviews, status counts and related evidence areas](docs/assets/host/checklist-review-queue.webp)](docs/assets/host/checklist-review-queue.webp) |
+
+### Client report studio
+
+Confirm observations in **Actions & tracking → Investigation log**, then open **Case → Client report drafts…**. Prepare, edit, review and deliver client reports without leaving Kogarasu.
+
+[![Editing two confirmed observations in Kogarasu, with the source file and row beside each observation, section controls above and saved revision at right](docs/assets/host/report-studio.webp)](docs/assets/host/report-studio.webp)
+
+| Prepare | Edit | Review | Deliver |
+| --- | --- | --- | --- |
+| Set scope, analyst and language; preview confirmed observations with source citations. | Format text and tables, reorder sections and insert page breaks. | Mask sensitive values or replace them with aliases; refresh the saved preview. | Export PDF, HTML, DOCX or editable ODT. Import a revised ODT as a separate draft. |
+
+Only confirmed observations enter the chronology. Raw alerts, false positives and unresolved records remain in the technical case. Optional detection summaries are labelled unvalidated.
+
+| Review the scope before creating a draft | Check the masked copy before delivery |
+| --- | --- |
+| [![A synthetic case review counts two cited observations and shows why other records stay in the investigation](docs/assets/host/report-studio-scope.webp)](docs/assets/host/report-studio-scope.webp) | [![Client preview with a synthetic client alias, the review acknowledgement and four export formats](docs/assets/host/report-studio-delivery.webp)](docs/assets/host/report-studio-delivery.webp) |
 
 ## One container per case
 
@@ -701,6 +552,159 @@ For a targeted run, `tests/web/test_browser_lifecycle.py` exercises case creatio
 import, save and erasure on temporary data. Set `FIREBLADE_CHROMIUM` to use a locally
 installed browser. Image-specific checks use the Docker image and reference pack described in
 the [Host workflow](.github/workflows/host.yml). [Contribution guide](CONTRIBUTING.md)
+
+## Previous releases
+
+See the [changelog](CHANGELOG.md) and [full release notes](docs/development/RELEASE-NOTES.md) for version history.
+
+<details>
+<summary>Highlights from 0.16.4 to 0.17.9</summary>
+
+### 24-hour timestamps and filter history cleanup in 0.17.9
+
+The analysis grid displays AM/PM timestamps in 24-hour format and sorts
+them chronologically in both directions. Hover over a converted cell to
+see the original value.
+
+In **Filter history**, use **Delete** to remove one entry or **Clear history**
+to empty the current grid’s history. Applied filters stay active.
+
+Open **Help → Keyboard shortcuts** to assign **Unpin left** and **Unpin right**
+or find shortcuts for row selection, text wrapping and the grid timeline.
+
+### Row selection and filter exports in 0.17.8
+
+Right-click a cell and choose **Select entire row** to select its row. Use
+**Ctrl+click** (**Command+click** on macOS) to add or remove a row from the
+selection. Use **Ctrl+Alt+click** (**Command+Option+click** on macOS) to add
+individual cells to a selection.
+
+In **Filter history**, use **Export** for a single filter or **Export history**
+for all saved filters in the grid. The JSON includes each filter’s conditions,
+column names and active status.
+
+### Filter history in 0.17.7
+
+Kogarasu saves applied column filters and advanced expressions for each grid.
+Open **Filter history** to see what is active, reuse a previous filter, or edit
+an advanced expression in the filter builder. The history stays with the case
+when you close the browser or reopen an analysis.
+
+### Search results and Timeline grids in 0.17.6
+
+**All matches · overview** uses the Analyses grid across sources and cases.
+Scroll through the matches, sort and group them, filter each column and open
+the original evidence row directly.
+
+Choose **Analyses grid** in **Timeline** to use the same controls for events
+in the current scope. The chart, lanes and source clocks stay available.
+When a timeline builds in the background, you can continue browsing and
+filtering open analyses.
+
+### Explore memory evidence in 0.17.5
+
+Open **All plugin records** in **Explore** to search and browse published plugin
+grids from the selected run or all runs for the same capture. Filter by plugin
+result, search across fields or find records sharing a process ID. Open any
+available match at its source row or bring it onto the graph. The graph and
+record browser load results page by page.
+
+**Investigate** groups secondary image actions in **Image tools** and makes
+plugin results easier to scan and filter. Return from a result grid to its
+plugin, or jump back to the same selection in **Explore** after opening evidence.
+
+### Memory investigation in 0.17.4
+
+**Investigate** opens plugin results in the native analysis grid. **Explore**
+maps process relationships and linked artifacts. **Extracted files** lists
+files from the selected run or all runs for the image.
+
+The **Artifacts** tree names memory collections after the image and labels
+each result with its plugin name. Expand a branch to see all its artifacts.
+
+### Forensic timestamps in 0.17.3
+
+**Timeline** recognizes more timestamp columns and export formats, including
+`Process Creation Time` and dates such as `December 11, 2026 at 01:18:58`.
+Open **Source clock** to inspect the original value, its UTC conversion and
+the offset applied. You can set the source time zone for values without an
+offset and choose the order for ambiguous numeric dates.
+
+### Search results and analysis timelines in 0.17.2
+
+**Search results** opens the matching records in the same grid as **Analyses**.
+Choose a source to work with its own columns, group rows, sort, filter or export.
+**All matches · overview** shows hits across sources in one place.
+
+Use **Timeline** above an analysis grid to see the dates of the open source.
+Click a bar to browse records in that interval and select a row in the grid.
+The panel follows the analysis when you open another artifact.
+
+### Analysis grid in 0.17.1
+
+Use **Wrap text…** next to **Source details** to show long values on multiple
+lines for a column, the current grid or the entire case. Right-click a column
+header or a cell to wrap it directly. The browser remembers these choices for
+each case.
+
+Click the arrow at the left of a record to select the whole row. Shift-click
+selects a range, and Ctrl-click adds or removes an individual row. Scroll wide
+grids sideways with your trackpad or with Shift and the scroll wheel.
+
+The release also fixes `WindowStations`, `DeskScan`, `Desktops` and `Windows`
+when analysing interactive Windows 10 sessions. [Windows memory qualification](https://github.com/23R0534ZXT/kogarasu/actions/runs/49916446052)
+
+### Memory forensics in 0.17.0
+
+Open a case and select **Memory → Add image…**, or use **Analyse as memory
+image…** on an imported file. Attach or upload a Windows or Linux memory image,
+including images stored in supported archives. Select **Symbols…** to import
+matching ISF files or symbol packs, then choose plugins in **Run analysis…**.
+Use **Select all** to choose every available artifact plugin in one action.
+
+- Sort, filter and group plugin results in the native analysis grid, or export them as CSV.
+- Follow process, network and file relationships in **Explore** and jump to their evidence rows.
+- Review memory events in **Timeline**, scan with case-local YARA rules and export indicators as STIX.
+- Retain the source fingerprint, archive member and analysis provenance in the case and portable handoffs.
+
+The **Memory** workspace is included in the Host image run by the existing [Quick start](#quick-start).
+
+### Import destinations and faster collections in 0.16.7
+
+Choose a mounted partition or external drive in **Destination** when importing a
+file or folder. A case can contain imports stored on several drives. Reconnect
+a drive under its registered name to reopen its analyses or resume an import.
+Text parsing and collection indexing do less repeated work. [Mounting a destination](deploy/host/README.md#storage-for-imports)
+
+### Collection imports and wide grids in 0.16.6
+
+New imports open by artifact family. You can inspect verified records while the
+import runs and see a read-only preview when you first build the combined grid.
+On the same public 50,100-file folder, import time fell from 424.52 to
+358.52 seconds in paired browser runs. The first combined grid took 50.085 seconds
+for 2,391,756 rows and 146,003 fields. [Release notes and comparison conditions](docs/development/RELEASE-NOTES.md)
+
+### Large collection performance in 0.16.5
+
+Large folders are imported with bounded parallel work and cheaper provenance-preserving
+checkpoints. The artifact-family and combined layouts use native, compact materialization
+and reuse verified grids on subsequent switches, rather than rebuilding the entire
+collection. The browser and Desktop source now render bounded grid/tree windows.
+
+See the [performance qualification](docs/validation/reports/large-collection-performance.md)
+and [reproducible collection benchmark](docs/development/BENCHMARK-COLLECTION.md). The
+qualification includes genuine Windows artifacts and large synthetic scale tests, but
+does not claim an end-to-end physical 100 GB folder test on the 32 GiB development VM.
+
+### Reliability and offline operation in 0.16.4
+
+The maintenance release incorporates the earlier Host corrections, a repository-wide reliability review and the air-gapped Host distribution. It improves evidence import and provenance, case continuity, investigation and report workflows, and reader and qualification tooling. See the [release notes](docs/development/RELEASE-NOTES.md), [qualification record](docs/validation/reports/0.16.4.md) and [offline installation guide](deploy/offline/README.md).
+
+</details>
+
+## Discord community
+
+**[Join the Kogarasu Discord](https://discord.gg/fgya5rSsnU)** — try a sample case, report issues, share DFIR workflows and collaborate on improvements.
 
 ## Documentation
 
