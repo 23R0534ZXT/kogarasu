@@ -3611,7 +3611,7 @@ function treeEncodingCandidates(node) {
 function treeDeleteCandidate(node) {
   if (!node || !state.openCase) return null;
   const rawIndex = node.dataset.treeMatchIndex ?? node.dataset.sourceIndex ?? node.dataset.analysis;
-  if (rawIndex === undefined || node.hasAttribute("data-source-more")) return null;
+  if (rawIndex === undefined) return null;
   const item = analysisAt(Number(rawIndex));
   if (!item?.collection?.key || item.unavailable_destination || item.source_deleted) return null;
   let files = item.tree_source_files || [{path: item.source_info?.path || item.source, label: item.label}];
@@ -9441,40 +9441,15 @@ function timelineDrag(box, hist) {
 /* ---------- artifacts tree ---------- */
 
 /* Browse a collection by original folders, artifact family, or analysis. */
-const TREE_PAGE_SIZE = 250;
-const TREE_FILE_PAGE_SIZE = 100;
-const TREE_GROUP_PAGE_SIZE = 30;
-const TREE_LEAF_BUDGET = 1500;
+const TREE_LARGE_GROUP = 250;
+const TREE_FILE_MATCH_CACHE_THRESHOLD = 100;
 const treeFolderNames = new Intl.Collator(undefined, {numeric: true});
 let treeSearchTimer = null;
 const treeState = {
   mode: "folders", collapsed: new Set(), initialized: new Set(), caseId: null,
-  pages: new Map(), renderedCase: null, term: "", analyses: null,
+  renderedCase: null, term: "", analyses: null,
   filtered: null, grouped: null, fileMatches: new WeakMap(), selectedSource: null,
 };
-
-function treeOffset(key, total, size) {
-  return Math.min(treeState.pages.get(key) || 0, Math.max(0, Math.floor((total - 1) / size) * size));
-}
-
-function treePage(items, key, size, active = null) {
-  const offset = treeOffset(key, items.length, size);
-  const page = items.slice(offset, offset + size);
-  if (active && !page.includes(active)) page.push(active);
-  return page;
-}
-
-function treePageControls(key, total, depth, size = TREE_PAGE_SIZE) {
-  const offset = treeOffset(key, total, size);
-  const button = (direction, target, label) =>
-    `<button type="button" class="node tree-source" data-tree-${direction}="${escapeHtml(key)}" data-tree-offset="${target}"
-      style="padding-left:${20 + depth * 12}px">${label}</button>`;
-  const previous = offset ? button("prev", Math.max(0, offset - size),
-    `Previous ${Math.min(size, offset).toLocaleString()}…`) : "";
-  const next = offset + size < total ? button("more", offset + size,
-    `Next ${Math.min(size, total - offset - size).toLocaleString()}… (${(total - offset - size).toLocaleString()} remaining)`) : "";
-  return previous + next;
-}
 
 function treeMatchesFile(file, term) {
   return [file.path, file.label, file.folders?.join("/")].some(value => String(value || "").toLowerCase().includes(term));
@@ -9490,7 +9465,7 @@ function mergedSupportingGrid(item) {
 function treeFileMatches(item) {
   if (!treeState.term) return [];
   const files = (item.tree_source_files || []).filter(file => !file.deleted);
-  if (files.length <= TREE_FILE_PAGE_SIZE) return files.filter(file => treeMatchesFile(file, treeState.term));
+  if (files.length <= TREE_FILE_MATCH_CACHE_THRESHOLD) return files.filter(file => treeMatchesFile(file, treeState.term));
   let matches = treeState.fileMatches.get(item);
   if (!matches) {
     matches = files.filter(file => treeMatchesFile(file, treeState.term));
@@ -9544,19 +9519,17 @@ async function changeFamilyLayout(index) {
   }
 }
 
-function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true, fileSize = TREE_FILE_PAGE_SIZE, matchFiles = true) {
+function treeLeaf(item, depth, label = item.tree_label || item.label, controls = true, matchFiles = true) {
   const term = treeState.term;
-  const fileKey = `sources|${item.index}`;
   const matches = matchFiles ? treeFileMatches(item) : [];
   if (matches.length) {
     // A reassembled grid can contain hundreds of sources. A filename search exposes only the
     // matching original files, opening the merged grid with its exact source-file filter.
-    return treePage(matches, fileKey, fileSize).map(file => `<button type="button" class="node child tree-source"
+    return matches.map(file => `<button type="button" class="node child tree-source"
       data-tree-match="${escapeHtml(file.path)}" data-tree-match-index="${item.index}"
       style="padding-left:${20 + depth * 12}px" title="${escapeHtml(file.label)}">
       <span class="nlabel">${escapeHtml(file.label.split(/[\\\\/]/).at(-1) || file.path)}</span>
-      <small>${Number(file.rows).toLocaleString()}</small></button>`).join("")
-      + treePageControls(fileKey, matches.length, depth, fileSize);
+      <small>${Number(file.rows).toLocaleString()}</small></button>`).join("");
   }
   // Full source paths remain available through the source-files menu. Avoid
   // copying every path into an invisible DOM tooltip for a collection grid.
@@ -9578,11 +9551,8 @@ function treeGroup(key, label, depth, open, active = false, action = "") {
       <span class="caret">${open ? "▼" : "▷"}</span><span class="nlabel">${escapeHtml(label)}</span>${action}</div>`;
 }
 
-function treeGridLeaves(members, key, depth, controls = true, size = TREE_PAGE_SIZE, active = null, fileSize = TREE_FILE_PAGE_SIZE) {
-  // Navigation from the timeline, bookmarks or search may target a grid beyond
-  // the mounted page. Reveal that grid without constructing all earlier nodes.
-  return treePage(members, key, size, active).map(item => treeLeaf(item, depth, undefined, controls, fileSize)).join("")
-    + treePageControls(key, members.length, depth, size);
+function treeGridLeaves(members, depth, controls = true) {
+  return members.map(item => treeLeaf(item, depth, undefined, controls)).join("");
 }
 
 function treeCollections(analyses) {
@@ -9682,14 +9652,8 @@ function treeSelectedSource() {
     ? selected : null;
 }
 
-function treeSplitFamilies(owner, active, budget) {
-  if (!owner.splitFamilies.size) return "";
-  const groups = [...owner.splitFamilies.values()];
-  const pageKey = `split-families|${owner.key}`;
-  const current = active?.family_layout?.split ? owner.splitFamilies.get(splitFamilyTreeKey(active)) : null;
-  const page = treePage(groups, pageKey, TREE_GROUP_PAGE_SIZE, current);
-  const size = Math.max(1, Math.min(TREE_FILE_PAGE_SIZE, Math.floor(budget / Math.max(1, page.length))));
-  return page.map(group => {
+function treeSplitFamilies(owner, active) {
+  return [...owner.splitFamilies.values()].map(group => {
     const {key, members} = group;
     const first = members[0];
     const selected = members.includes(active) ? active : null;
@@ -9697,37 +9661,30 @@ function treeSplitFamilies(owner, active, budget) {
     const heading = treeGroup(key, `${first.family} (${first.family_layout.files})`, 1,
       open, Boolean(selected), familyLayoutButton(first));
     if (!open) return heading;
-    return heading + treePage(members, key, size, selected).map(item =>
+    return heading + members.map(item =>
       `<button type="button" class="node child tree-source${item === selected ? " sel" : ""}"
         data-split-analysis="${item.index}" style="padding-left:44px"
         title="${escapeHtml(item.source || item.path)}"><span class="nlabel">${escapeHtml(item.tree_label || item.label)}</span></button>`
-    ).join("") + treePageControls(key, members.length, 2, size);
-  }).join("") + treePageControls(pageKey, groups.length, 1, TREE_GROUP_PAGE_SIZE);
+    ).join("");
+  }).join("");
 }
 
-function treeFolderHtml(folder, depth, budget, active) {
+function treeFolderHtml(folder, depth, active) {
   const children = folder.sortedChildren ||= [...folder.children.values()].sort((a, b) => treeFolderNames.compare(a.name, b.name));
-  const size = Math.max(1, Math.min(TREE_GROUP_PAGE_SIZE, Math.floor(budget / 2)));
-  const branches = treePage(children, folder.key, size, children.find(child => child.analyses.has(active?.index)));
-  const leafSize = Math.max(1, Math.min(TREE_PAGE_SIZE, Math.floor(budget / (branches.length + 1))));
   const html = [];
-  for (const child of branches) {
+  for (const child of children) {
     if (!treeState.initialized.has(child.key)) {
       treeState.initialized.add(child.key);
       if (!child.analyses.has(active?.index) && (depth > 2 || children.length > 8)) treeState.collapsed.add(child.key);
     }
     const open = Boolean(treeState.term) || !treeState.collapsed.has(child.key);
     html.push(treeGroup(child.key, child.name, depth, open, child.analyses.has(active?.index)));
-    if (open) html.push(treeFolderHtml(child, depth + 1, leafSize, active));
+    if (open) html.push(treeFolderHtml(child, depth + 1, active));
   }
-  html.push(treePageControls(folder.key, children.length, depth, size));
-  const leafKey = `grids|${folder.key}`;
   const leafName = leaf => leaf.file?.name || leaf.item.tree_label || leaf.item.label;
   const leaves = folder.sortedLeaves ||= folder.leaves.sort((a, b) => treeFolderNames.compare(leafName(a), leafName(b)));
-  const grid = leaves.find(leaf => !leaf.file && leaf.item === active);
   const selected = treeSelectedSource();
-  const selectedLeaf = selected && leaves.find(leaf => leaf.item.index === selected.index && leaf.file?.path === selected.path);
-  for (const {item, file} of treePage(leaves, leafKey, leafSize, selectedLeaf || grid)) {
+  for (const {item, file} of leaves) {
     if (file) {
       const name = file.name || file.label.split(/[\\/]/).at(-1);
       const current = item.index === selected?.index && file.path === selected.path;
@@ -9736,10 +9693,9 @@ function treeFolderHtml(folder, depth, budget, active) {
         title="${escapeHtml(`${file.label}\n${item.label}`)}"><span class="nlabel">${escapeHtml(name)}</span>
         <small>${Number(file.rows).toLocaleString()}</small></button>`);
     } else {
-      html.push(treeLeaf(item, depth, undefined, !item.family_layout?.split, TREE_FILE_PAGE_SIZE, false));
+      html.push(treeLeaf(item, depth, undefined, !item.family_layout?.split, false));
     }
   }
-  html.push(treePageControls(leafKey, leaves.length, depth, leafSize));
   return html.join("");
 }
 
@@ -9747,12 +9703,11 @@ function treeHtml(analyses) {
   const collections = treeCollections(analyses);
   const html = [];
   const searching = Boolean(treeState.term);
-  const narrowSearch = searching && analyses.length <= TREE_PAGE_SIZE;
+  const narrowSearch = searching && analyses.length <= TREE_LARGE_GROUP;
   const selected = currentAnalysis();
   const activeOwner = collections.find(owner => owner.key === (selected?.collection?.key || ""));
   const active = activeOwner?.members.includes(selected) ? selected : null;
-  const roots = treePage(collections, "collections", TREE_GROUP_PAGE_SIZE, active ? activeOwner : null);
-  for (const owner of roots) {
+  for (const owner of collections) {
     const rootKey = `c|${owner.key}`;
     if (collections.length > 8 && !treeState.initialized.has(rootKey)) {
       treeState.initialized.add(rootKey);
@@ -9760,10 +9715,7 @@ function treeHtml(analyses) {
     }
   }
   const rootOpen = owner => narrowSearch || !treeState.collapsed.has(`c|${owner.key}`);
-  const rootBudget = Math.max(1, Math.floor(TREE_LEAF_BUDGET / Math.max(1, roots.filter(rootOpen).length)));
-  const fileSize = searching ? Math.max(1, Math.min(TREE_FILE_PAGE_SIZE,
-    Math.floor(TREE_LEAF_BUDGET / Math.max(1, analyses.length)))) : TREE_FILE_PAGE_SIZE;
-  for (const owner of roots) {
+  for (const owner of collections) {
     const key = owner.key;
     const rootActive = owner === activeOwner && Boolean(active);
     const rootKey = `c|${key}`;
@@ -9774,37 +9726,32 @@ function treeHtml(analyses) {
     if (treeState.mode === "folders") {
       const folders = treeFolderIndex(owner);
       if (folders.children.size) {
-        html.push(treeSplitFamilies(owner, rootActive ? active : null, Math.min(TREE_PAGE_SIZE, rootBudget)));
-        html.push(treeFolderHtml(folders, 1, rootBudget, rootActive ? active : null));
+        html.push(treeSplitFamilies(owner, rootActive ? active : null));
+        html.push(treeFolderHtml(folders, 1, rootActive ? active : null));
         continue;
       }
     }
     if (treeState.mode === "flat") {
-      html.push(treeSplitFamilies(owner, rootActive ? active : null, Math.min(TREE_PAGE_SIZE, rootBudget)));
-      html.push(treeGridLeaves(owner.members, `grids|${rootKey}`, 1, true,
-        Math.min(TREE_PAGE_SIZE, rootBudget), rootActive ? active : null, fileSize));
+      html.push(treeSplitFamilies(owner, rootActive ? active : null));
+      html.push(treeGridLeaves(owner.members, 1));
       continue;
     }
-    const familyPageKey = `families|${rootKey}`;
     const activeFamily = rootActive ? owner.families.get(active.family || "Other artifacts") : null;
-    const families = treePage(owner.groups, familyPageKey, TREE_GROUP_PAGE_SIZE, activeFamily);
+    const families = owner.groups;
     const familyKeyFor = family => `f|${key}|${family}`;
     const groupedFamily = group => group.members.length > 1 || mergedSupportingGrid(group.members[0]);
     for (const group of families) {
       const familyKey = familyKeyFor(group.family);
-      if (groupedFamily(group) && (group.family === "Supporting files" || group.members.length > TREE_PAGE_SIZE || owner.groups.length > 8)
+      if (groupedFamily(group) && (group.family === "Supporting files" || group.members.length > TREE_LARGE_GROUP || owner.groups.length > 8)
           && !treeState.initialized.has(familyKey)) {
         treeState.initialized.add(familyKey);
         if (group !== activeFamily) treeState.collapsed.add(familyKey);
       }
     }
-    const familyOpenFor = group => !groupedFamily(group)
-      || narrowSearch || !treeState.collapsed.has(familyKeyFor(group.family));
-    const leafSize = Math.min(TREE_PAGE_SIZE, Math.max(1, Math.floor(rootBudget / Math.max(1, families.filter(familyOpenFor).length))));
     for (const { family, members, oneGrid } of families) {
       if (members.length === 1 && !mergedSupportingGrid(members[0])) {
         const item = members[0];
-        html.push(treeLeaf(item, 1, undefined, true, fileSize));
+        html.push(treeLeaf(item, 1));
         continue;
       }
       const familyKey = familyKeyFor(family);
@@ -9813,12 +9760,9 @@ function treeHtml(analyses) {
       const first = members[0];
       html.push(treeGroup(familyKey, `${family} (${members.length})`, 1, familyOpen,
         familyActive, oneGrid ? familyLayoutButton(first) : ""));
-      if (familyOpen) html.push(treeGridLeaves(members, `grids|${familyKey}`, 2, !oneGrid,
-        leafSize, familyActive ? active : null, fileSize));
+      if (familyOpen) html.push(treeGridLeaves(members, 2, !oneGrid));
     }
-    html.push(treePageControls(familyPageKey, owner.groups.length, 1, TREE_GROUP_PAGE_SIZE));
   }
-  html.push(treePageControls("collections", collections.length, 0, TREE_GROUP_PAGE_SIZE));
   return html.join("");
 }
 
@@ -9838,13 +9782,11 @@ function renderTree() {
     treeState.caseId = state.openCase.id;
     treeState.collapsed.clear();
     treeState.initialized.clear();
-    treeState.pages.clear();
     treeState.selectedSource = null;
   }
   const term = ($("tree-search").value || "").trim().toLowerCase();
   if (treeState.term !== term || treeState.renderedCase !== state.openCase
       || treeState.analyses !== state.openCase.analyses) {
-    treeState.pages.clear();
     treeState.filtered = treeState.grouped = null;
     treeState.fileMatches = new WeakMap();
   }
@@ -9852,7 +9794,7 @@ function renderTree() {
   treeState.renderedCase = state.openCase;
   treeState.analyses = state.openCase.analyses;
   const analyses = !term ? treeState.analyses : treeState.filtered ||= treeState.analyses.filter((item) =>
-    [item.label, item.tree_label, item.family, item.family_layout?.label, item.source, item.tree_folders?.join("/")]
+    [item.label, item.tree_label, item.family, item.family_layout?.label, item.collection?.name, item.source, item.tree_folders?.join("/")]
       .some((value) => String(value || "").toLowerCase().includes(term))
       || (item.tree_sources || []).some(value => String(value || "").toLowerCase().includes(term))
       || treeFileMatches(item).length);
@@ -9863,14 +9805,13 @@ function renderTree() {
     syncLayoutAvailability();
     return;
   }
-  const closedPage = treePage(closed, "closed", TREE_PAGE_SIZE);
   tree.innerHTML = treeHtml(analyses) +
     (closed.length ? '<div class="node grp closed-group"><span class="caret">▷</span>Closed (kept in the case)</div>'
-      + closedPage.map((item) => `
+      + closed.map((item) => `
       <div class="node child closed" data-reopen="${item.index}"
            title="Open this analysis again — ${escapeHtml(item.source || item.path)}">
         <span class="caret"></span><span class="nlabel">${escapeHtml(item.label)}</span>
-      </div>`).join("") + treePageControls("closed", closed.length, 1) : "");
+      </div>`).join("") : "");
   syncLayoutAvailability();
 }
 
@@ -12148,13 +12089,6 @@ function wire() {
 
   $("tree").addEventListener("click", (event) => {
     const treeRevision = ++treeNavigationRevision;
-    const more = event.target.closest("[data-tree-more], [data-tree-prev]");
-    if (more) {
-      const key = more.dataset.treeMore || more.dataset.treePrev;
-      treeState.pages.set(key, Number(more.dataset.treeOffset) || 0);
-      renderTree();
-      return;
-    }
     const closed = event.target.closest("[data-reopen]");
     if (closed) { reopenAnalysis(Number(closed.dataset.reopen)); return; }
     const matchedFile = event.target.closest("[data-tree-match]");
@@ -12180,7 +12114,6 @@ function wire() {
   $("tree-mode").value = treeState.mode;
   $("tree-mode").addEventListener("change", (event) => {
     treeState.mode = event.target.value;
-    treeState.pages.clear();
     try { browserPreferences.setItem("fireblade.treeMode", treeState.mode); } catch (_) { /* kept for this page */ }
     renderTree();
   });

@@ -35,8 +35,8 @@ def _evidence_with_bookmarks(server, name):
     return identifier
 
 
-def test_large_collection_tree_mounts_pages_without_rebuilding_on_selection(server):
-    name = "Paged collection tree"
+def test_large_collection_tree_shows_all_grids_without_rebuilding_on_selection(server):
+    name = "Complete collection tree"
     make_case(server, name, "Label\nEvidence\n")
     with browser_page(server[0], name) as page:
         # Exercise the browser with the shape of a large files-layout collection
@@ -60,28 +60,24 @@ def test_large_collection_tree_mounts_pages_without_rebuilding_on_selection(serv
             selected: document.querySelector("#tree .sel")?.dataset.analysis
           };
         }""")
-        assert mounted == {"count": 250, "retained": True, "selected": "1"}
-        page.locator("#tree [data-tree-more]").click()
-        expect(page.locator("#tree [data-analysis]")).to_have_count(251)
-        expect(page.locator('#tree [data-analysis="250"]')).to_be_visible()
-        expect(page.locator('#tree [data-analysis="0"]')).to_have_count(0)
-        page.locator("#tree [data-tree-prev]").click()
-        expect(page.locator("#tree [data-analysis]")).to_have_count(250)
+        assert mounted == {"count": 50000, "retained": True, "selected": "1"}
+        expect(page.locator('#tree [data-analysis="49999"]')).to_be_visible()
+        expect(page.locator("#tree [data-tree-more], #tree [data-tree-prev]")).to_have_count(0)
         page.fill("#tree-search", "Grid 49999.evtx")
         expect(page.locator("#tree [data-analysis]")).to_have_count(1)
         expect(page.locator("#tree [data-analysis]")).to_contain_text("Grid 49999")
         page.fill("#tree-search", "")
-        expect(page.locator("#tree [data-analysis]")).to_have_count(250)
+        expect(page.locator("#tree [data-analysis]")).to_have_count(50000)
         page.evaluate("""() => {
           state.analysis = 49999;
           renderTreeSelection();
         }""")
         expect(page.locator("#tree .sel")).to_contain_text("Grid 49999")
-        expect(page.locator("#tree [data-analysis]")).to_have_count(251)
+        expect(page.locator("#tree [data-analysis]")).to_have_count(50000)
 
 
-def test_combined_grid_source_search_mounts_bounded_matches(server):
-    name = "Paged collection source matches"
+def test_combined_grid_source_search_shows_all_matches(server):
+    name = "Complete collection source matches"
     make_case(server, name, "Label\nEvidence\n")
     with browser_page(server[0], name) as page:
         page.evaluate("""() => {
@@ -94,18 +90,14 @@ def test_combined_grid_source_search_mounts_bounded_matches(server):
         }""")
         assert len(page.locator("#tree [data-analysis]").get_attribute("title")) < 2000
         page.fill("#tree-search", "Source-")
-        expect(page.locator("#tree [data-tree-match]")).to_have_count(100)
-        page.locator("#tree [data-tree-more]").click()
-        expect(page.locator("#tree [data-tree-match]")).to_have_count(100)
-        expect(page.locator("#tree [data-tree-match]").first).to_contain_text("Source-100.evtx")
-        page.locator("#tree [data-tree-prev]").click()
-        expect(page.locator("#tree [data-tree-match]").first).to_contain_text("Source-0.evtx")
+        expect(page.locator("#tree [data-tree-match]")).to_have_count(50000)
+        expect(page.locator("#tree [data-tree-match]").last).to_contain_text("Source-49999.evtx")
         page.fill("#tree-search", "Source-49999.evtx")
         expect(page.locator("#tree [data-tree-match]")).to_have_count(1)
         expect(page.locator("#tree [data-tree-match]")).to_contain_text("Source-49999.evtx")
 
 
-def test_expanding_many_collections_and_families_stays_bounded(server):
+def test_expanding_many_collections_and_families_shows_each_grid(server):
     name = "50k grids across many collections"
     make_case(server, name, "Label\nEvidence\n")
     with browser_page(server[0], name) as page:
@@ -121,11 +113,10 @@ def test_expanding_many_collections_and_families_stays_bounded(server):
           }));
           renderTree();
         }""")
-        assert page.locator("#tree .node").count() < 100
+        expect(page.locator('#tree [data-group-key^="c|"]')).to_have_count(50)
+        expect(page.locator("#tree [data-analysis]")).to_have_count(20)
         page.click("#tree-expand")
-        # Even an explicit Expand all reveals groups/pages, not 50,000 DOM leaves.
-        assert page.locator("#tree [data-analysis]").count() <= 1500
-        assert page.locator("#tree .node").count() < 4000
+        expect(page.locator("#tree [data-analysis]")).to_have_count(50000)
         page.fill("#tree-search", "Grid 49999.evtx")
         expect(page.locator("#tree [data-analysis]")).to_have_count(1)
         expect(page.locator("#tree [data-analysis]")).to_contain_text("Grid 49999")
@@ -133,7 +124,7 @@ def test_expanding_many_collections_and_families_stays_bounded(server):
         page.wait_for_function("treeState.term === ''")
         page.evaluate("state.analysis = 49999; renderTreeSelection()")
         expect(page.locator("#tree .sel")).to_contain_text("Grid 49999")
-        assert page.locator("#tree [data-analysis]").count() <= 1501
+        expect(page.locator("#tree [data-analysis]")).to_have_count(50000)
 
 
 def test_slow_empty_column_scan_does_not_block_grid_or_paint_a_stale_view(server):

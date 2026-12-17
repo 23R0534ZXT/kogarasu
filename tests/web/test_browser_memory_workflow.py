@@ -723,6 +723,7 @@ def test_memory_retires_extractions_and_yara_outputs_without_erasing_the_receipt
         expect(page.get_by_role("row").filter(has_text="triage.txt")).to_have_count(0)
         assert file["removed_at"] == "2026-11-02T08:00:00Z"
         page.get_by_role("combobox", name="Run", exact=True).select_option("scan")
+        page.get_by_role("tab", name="Investigate", exact=True).click()
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_role("button", name="Clear YARA results…", exact=True).click()
         scan_row = page.get_by_role("row").filter(has_text="YARA matches")

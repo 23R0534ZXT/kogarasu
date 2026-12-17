@@ -75,6 +75,9 @@ def test_memory_results_use_native_filters_groups_sort_and_row_identity(memory_c
     sorted_rows = library.rows(case_id, index, sort=0, sort_type="number")
     assert [row[0] for row in sorted_rows["rows"]] == [2, 3, 1]
     [analysis] = library.case(case_id)["analyses"]
+    assert analysis["label"] == analysis["tree_label"] == "Processes"
+    assert analysis["collection"]["name"] == "Memory · workstation.raw · Run 1"
+    assert analysis["collection"]["key"] == f"memory-{RUN}-1"
     assert analysis["source_info"]["memory"] == {
         "run_id": RUN,
         "attempt": 1,

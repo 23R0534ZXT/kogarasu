@@ -1,3 +1,14 @@
+# Kogarasu 0.17.4 — Clearer memory investigations
+
+Choose an image and a run in **Memory**. Use **Investigate** to open plugin
+results in the native analysis grid, **Explore** to follow process relationships
+and linked artifacts, and **Extracted files** to review files from one run or
+the whole image.
+
+Memory collections in **Artifacts** use the image name and run number. Each
+grid uses its plugin name. Expand a branch to see all entries and search
+across the tree by image, plugin or source name.
+
 # Kogarasu 0.17.3 — Forensic timestamps and source clocks
 
 **Timeline** reads more forensic timestamps, including `Process Creation Time`,

@@ -557,6 +557,8 @@ class Library:
         summary["collection_count"] = len(summary["collections"])
         collection_cache = {}
         family_profiles = {}
+        memory_runs = {}
+        memory_names = {}
         owners = {}
         for entry in summary["collections"]:
             directory = Path(entry["path"])
@@ -565,6 +567,14 @@ class Library:
                 continue
             metadata = self._collection_tree_info(directory, key=key)
             collection_cache[key] = metadata
+            if (memory := metadata["memory"]) and isinstance(run_id := memory.get("run_id"), str):
+                source_id = str((memory.get("source") or {}).get("id") or metadata["name"])
+                runs = memory_runs.setdefault(source_id, {})
+                run = runs.setdefault(run_id, len(runs) + 1)
+                name = f"{metadata['name']} · Run {run}"
+                if isinstance(attempt := memory.get("attempt"), int) and attempt > 1:
+                    name += f" · Attempt {attempt}"
+                memory_names[key] = name
             if metadata["folders"]:
                 entry["folders"] = metadata["folders"]
             owners.update(dict.fromkeys(metadata["documents"], key))
@@ -586,7 +596,13 @@ class Library:
                 if owner
                 else {"key": "", "name": "Analyses outside a collection"}
             )
-            item["family"] = self._family_of(item, family_profiles)
+            if key in memory_names:
+                item["collection"]["name"] = memory_names[key]
+            if isinstance(item["source_info"].get("memory"), dict):
+                item["family"] = "Memory results"
+                item["tree_label"] = self._label(item["source_info"], item["label"])
+            else:
+                item["family"] = self._family_of(item, family_profiles)
             if folders := owner.get("grid_folders", {}).get(item["recorded_path"]):
                 item["tree_folders"] = folders
             action = owner.get("family_controls", {}).get(item["recorded_path"])
@@ -655,6 +671,7 @@ class Library:
         documents = []
         deleted_sources = {}
         dependencies = None
+        memory = None
         try:
             metadata = json.loads(report.read_text(encoding="utf-8"))
             deleted_sources = {
@@ -692,13 +709,22 @@ class Library:
             if metadata.get("organization_failures"):
                 originals = {doc["path"] for doc in metadata.get("raw_documents") or []}
                 layout = "files" if all(path in originals for path in documents) else "mixed"
-            if source:
+            if metadata.get("kind") == "memory":
+                name = "Memory"
+                identity = metadata.get("memory")
+                if isinstance(identity, dict) and isinstance(image := identity.get("source"), dict):
+                    memory = identity
+                    filename = Path(str(image.get("name") or "").replace("\\", "/")).name
+                    if filename:
+                        name = f"Memory · {filename}"
+            elif source:
                 name = Path(str(source).replace("\\", "/")).name or key
         except (OSError, ValueError, AttributeError):
             pass
         result = {
             "key": key,
             "name": name,
+            "memory": memory,
             "layout": layout,
             "supporting": supporting,
             "family_controls": family_controls,
@@ -908,6 +934,8 @@ class Library:
             if counts[entry["label"]] < 2:
                 continue
             info = entry["source_info"]
+            if isinstance(info.get("memory"), dict):
+                continue
             name = Library._output_name(info)
             # the reader's own word for a table is not what an analyst reads
             name = OUTPUT_NAMES.get(name, english.english_text(name))
@@ -919,7 +947,7 @@ class Library:
         for entry in entries:
             groups.setdefault(entry["label"], []).append(entry)
         for label, same in groups.items():
-            if len(same) < 2:
+            if len(same) < 2 or any(isinstance(e["source_info"].get("memory"), dict) for e in same):
                 continue
             parents = [
                 Path(str((e["source_info"] or {}).get("path", "")).replace("\\", "/")).parent.name
@@ -970,6 +998,9 @@ class Library:
         are two analyses, and the tree must not show the same name twice.
         """
         if isinstance(source, dict):
+            if isinstance(memory := source.get("memory"), dict):
+                plugin = str(memory.get("plugin_id") or "").rsplit(".", 1)[-1]
+                return str(source.get("label") or plugin or "Memory result")
             raw = str(source.get("path", "") or "")
             if raw:
                 name = Path(raw.replace("\\", "/")).name
@@ -10042,7 +10073,13 @@ class Library:
             case, filters=filters, **{key: context[key] for key in fields if key in context}
         )
         result = grid_review.facets(
-            case, column, view, context.get("path") or (), text[:500], offset
+            case,
+            column,
+            view,
+            context.get("path") or (),
+            text[:500],
+            offset,
+            all_values=source_files,
         )
         if source_files:
             result["column"] = column

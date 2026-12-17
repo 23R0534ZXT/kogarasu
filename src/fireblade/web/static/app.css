@@ -142,6 +142,11 @@ body{
 #memory-view{flex:1;min-width:0;min-height:0;flex-direction:column}
 #memory-view[data-grid-visible="true"]{flex:0 0 auto}
 #memory-view>.filterbar{border-bottom:1px solid var(--border)}
+#memory-tabs{flex:0 0 auto;overflow-x:auto}
+#memory-tabs .subtab{flex:0 0 auto;font-family:inherit;color:inherit;white-space:nowrap;cursor:pointer}
+#memory-tabs .subtab:disabled{opacity:.55;cursor:default}
+#memory-investigate-view:not([hidden]),#memory-files:not([hidden]){display:flex;flex:1;min-height:0;flex-direction:column}
+#memory-image-tools[hidden]{display:none}
 #memory-view .select{max-width:min(36vw,30em)}
 #memory-status,#memory-source-meta,#memory-explore-status{margin:5px 8px}
 #memory-status:empty,#memory-source-meta:empty,#memory-explore-status:empty,#memory-results[hidden],#memory-explore-view[hidden],#memory-files[hidden]{display:none}
@@ -165,13 +170,14 @@ body{
 #indicator-rows .indicator-source-button{max-width:100%;display:inline-block;overflow:hidden;text-overflow:ellipsis}
 #indicator-rows .indicator-source-description{margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere}
 #memory-indicator-modal .foot{flex-wrap:wrap}
-#memory-files,#memory-statistics{margin:4px 6px;max-height:24vh;overflow:auto}
-:is(#memory-files,#memory-statistics)>summary{cursor:pointer;padding:3px 4px}
+#memory-files{margin:4px 6px}
+#memory-statistics{margin:4px 6px;max-height:24vh;overflow:auto}
+#memory-statistics>summary{cursor:pointer;padding:3px 4px}
 #memory-statistics-grid[hidden],#memory-statistics-status:empty{display:none}
 #memory-statistics .note,#memory-statistics-retry{margin:3px 6px}
 #memory-statistics table{min-width:520px}
 #memory-files .memory-files-scope{display:inline-flex;align-items:center;gap:4px;margin:2px 6px 5px}
-#memory-files .gridwrap,#memory-symbol-modal .gridwrap{min-height:45px;max-height:24vh}
+#memory-symbol-modal .gridwrap{min-height:45px;max-height:24vh}
 #memory-files table{min-width:780px}
 #memory-files th:nth-child(2){width:7em}
 #memory-files th:nth-child(5){width:14em}

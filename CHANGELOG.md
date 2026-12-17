@@ -7,6 +7,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.17.4] — 2026-12-17
+
+- Organize Memory into **Investigate**, **Explore** and **Extracted files**.
+- Name memory collections after their image and run, and grids after their plugin.
+- Show all entries in expanded Artifacts tree branches and source file lists.
+
 ## [0.17.3] — 2026-12-17
 
 - Detect additional timestamp columns and parse common forensic export formats.
@@ -744,6 +750,7 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
 [Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[0.17.4]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.0...v0.17.1

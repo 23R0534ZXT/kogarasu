@@ -255,16 +255,23 @@
           <label for="memory-source">Image</label><select class="select" id="memory-source"></select>
           <label for="memory-run">Run</label><select class="select" id="memory-run"></select>
           <button type="button" class="btn" id="memory-add">Add image…</button>
+          <button type="button" class="btn" id="memory-run-open">Run analysis…</button>
+          <button type="button" class="btn" id="memory-back-results" hidden>Results</button>
+          <span class="info" id="memory-active-result"></span>
+        </div>
+        <div class="subtabs" id="memory-tabs" role="tablist" aria-label="Memory workspace">
+          <button type="button" class="subtab active" id="memory-investigate" role="tab" aria-selected="true" aria-controls="memory-investigate-view">Investigate</button>
+          <button type="button" class="subtab" id="memory-explore" role="tab" aria-selected="false" aria-controls="memory-explore-view" tabindex="-1">Explore</button>
+          <button type="button" class="subtab" id="memory-files-tab" role="tab" aria-selected="false" aria-controls="memory-files" tabindex="-1">Extracted files</button>
+        </div>
+        <div class="filterbar" id="memory-image-tools" role="group" aria-label="Memory image actions">
           <button type="button" class="btn" id="memory-archive-open">Browse archive…</button>
           <button type="button" class="btn" id="memory-edit-label">Edit image label…</button>
           <button type="button" class="btn" id="memory-remove-source">Remove image…</button>
-          <button type="button" class="btn" id="memory-run-open">Run analysis…</button>
           <button type="button" class="btn" id="memory-track-indicator">Track indicator…</button>
           <button type="button" class="btn" id="memory-symbols-open">Symbols…</button>
           <button type="button" class="btn" id="memory-yara-library-open">YARA library…</button>
           <button type="button" class="btn" id="memory-refresh">Refresh</button>
-          <button type="button" class="btn" id="memory-back-results" hidden>Results</button>
-          <span class="info" id="memory-active-result"></span>
         </div>
         <p class="note" id="memory-source-meta"></p>
         <p class="note" id="memory-status" role="status">Open a case to analyse a memory image.</p>
@@ -275,25 +282,13 @@
           <button type="button" class="btn" id="memory-resume" hidden>Resume</button>
           <button type="button" class="btn" id="memory-add-matching-symbols" hidden>Add matching symbols…</button>
           <button type="button" class="btn" id="memory-cancel" hidden>Cancel run</button>
-          <button type="button" class="btn" id="memory-explore" aria-expanded="false">Explore</button>
           <button type="button" class="btn" id="memory-open-timeline" hidden>Open in Timeline</button>
           <button type="button" class="btn" id="memory-open-journal">Run journal…</button>
           <button type="button" class="btn" id="memory-rerun">Run again…</button>
           <button type="button" class="btn" id="memory-retry-incomplete" hidden>Retry incomplete checks…</button>
           <button type="button" class="btn" id="memory-clear-yara" hidden>Clear YARA results…</button>
         </div>
-        <details id="memory-statistics" hidden>
-          <summary>Plugin statistics</summary>
-          <p class="note" id="memory-statistics-status" role="status"></p>
-          <button type="button" class="btn" id="memory-statistics-retry" hidden>Retry statistics</button>
-          <div class="gridwrap" id="memory-statistics-grid" hidden><div class="gridbody">
-            <table aria-label="Plugin outcomes by category">
-              <thead><tr><th>Category</th><th>Plugins</th><th>Complete</th><th>No rows</th><th>Failed</th><th>Timed out</th><th>Rows</th></tr></thead>
-              <tbody id="memory-statistics-rows"></tbody>
-            </table>
-          </div></div>
-        </details>
-        <section id="memory-explore-view" aria-label="Memory exploration" hidden>
+        <section id="memory-explore-view" role="tabpanel" aria-labelledby="memory-explore" hidden>
           <div class="filterbar">
             <input id="memory-explore-filter" class="search" type="search" aria-label="Filter processes" placeholder="Name, PID, address…">
             <select id="memory-explore-kind" class="select" aria-label="Graph record type" hidden></select>
@@ -329,23 +324,35 @@
             </div>
           </div>
         </section>
-        <details id="memory-files" hidden>
-          <summary>Extracted files</summary>
+        <section id="memory-files" role="tabpanel" aria-labelledby="memory-files-tab" hidden>
           <label class="memory-files-scope"><input type="checkbox" id="memory-files-all"> All runs for this image</label>
           <output class="note" id="memory-files-total" aria-label="Extracted files total"></output>
           <div class="gridwrap"><div class="gridbody"><table aria-label="Extracted files">
             <thead><tr><th>File</th><th>Bytes</th><th>SHA-256</th><th>Analysis</th><th>Generated (UTC)</th><th>Actions</th></tr></thead>
             <tbody id="memory-file-rows"></tbody>
           </table></div></div>
-        </details>
-        <div class="gridwrap" id="memory-results" hidden>
-          <div class="gridbody">
-            <table aria-label="Memory results">
-              <thead><tr><th>Plugin</th><th>Status</th><th>Rows</th><th>Details</th><th>Export</th></tr></thead>
-              <tbody id="memory-result-rows"></tbody>
-            </table>
+        </section>
+        <section id="memory-investigate-view" role="tabpanel" aria-labelledby="memory-investigate">
+          <details id="memory-statistics" hidden>
+            <summary>Plugin statistics</summary>
+            <p class="note" id="memory-statistics-status" role="status"></p>
+            <button type="button" class="btn" id="memory-statistics-retry" hidden>Retry statistics</button>
+            <div class="gridwrap" id="memory-statistics-grid" hidden><div class="gridbody">
+              <table aria-label="Plugin outcomes by category">
+                <thead><tr><th>Category</th><th>Plugins</th><th>Complete</th><th>No rows</th><th>Failed</th><th>Timed out</th><th>Rows</th></tr></thead>
+                <tbody id="memory-statistics-rows"></tbody>
+              </table>
+            </div></div>
+          </details>
+          <div class="gridwrap" id="memory-results" hidden>
+            <div class="gridbody">
+              <table aria-label="Memory results">
+                <thead><tr><th>Plugin</th><th>Status</th><th>Rows</th><th>Details</th><th>Export</th></tr></thead>
+                <tbody id="memory-result-rows"></tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        </section>
       </section>
       <div class="analysis-bar" id="analysis-bar">
         <div class="pane-tabs" id="pane-tabs"></div>

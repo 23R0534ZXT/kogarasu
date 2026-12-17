@@ -331,10 +331,22 @@ def test_memory_explore_uses_recorded_parent_links(server):
             ),
         )
         page.get_by_role("tab", name="Memory", exact=True).click()
-        page.get_by_role("button", name="Explore", exact=True).click(timeout=1500)
+        page.get_by_role("tab", name="Explore", exact=True).click(timeout=1500)
         row = page.get_by_role("row").filter(has_text="inventory.exe")
         expect(row).to_contain_text("explorer.exe (1600)")
         expect(row).to_contain_text("0xff30")
+        explore = page.get_by_role("tab", name="Explore", exact=True)
+        expect(explore).to_have_attribute("aria-selected", "true")
+        explore.press("ArrowRight")
+        expect(page.get_by_role("tab", name="Extracted files", exact=True)).to_have_attribute(
+            "aria-selected", "true"
+        )
+        expect(page.get_by_role("table", name="Extracted files", exact=True)).to_contain_text(
+            "No extracted files in this run."
+        )
+        page.get_by_role("tab", name="Investigate", exact=True).click()
+        expect(page.locator("#memory-explore-view")).to_be_hidden()
+        expect(page.locator("#memory-files")).to_be_hidden()
 
 
 def test_memory_keeps_published_rows_available_when_some_plugins_fail(server):

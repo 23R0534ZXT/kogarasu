@@ -883,37 +883,35 @@ function treeSourceChildren(item, depth) {
   const key = treeSourceKey(item);
   const entry = sourceTree.get(key);
   if (!entry?.open) return "";
+  const deleted = new Set((item.tree_source_files || []).filter(file => file.deleted).map(file => file.path));
   const files = entry.values.map(([file, count], index) =>
-    item.tree_source_files?.some(source => source.path === file && source.deleted) ? "" :
+    deleted.has(file) ? "" :
     `<button type="button" class="node tree-source" style="padding-left:${20 + depth * 12}px" data-source-index="${item.index}"
       data-source-file="${index}" title="${escapeHtml(file)}"><span class="nlabel">${escapeHtml(file.split(/[\\/]/).at(-1) || "(source unavailable)")}</span>
       <small>${count.toLocaleString()}</small></button>`).join("");
-  return files + (entry.loading ? '<div class="node">Reading source files…</div>' : "")
-    + (entry.next != null ? `<button class="node tree-source" style="padding-left:${20 + depth * 12}px"
-      data-source-index="${item.index}" data-source-more>More files…</button>` : "");
+  return files + (entry.loading ? '<div class="node">Reading source files…</div>' : "");
 }
 
-async function expandTreeSources(index, offset = 0) {
+async function expandTreeSources(index) {
   const id = state.openCase?.id;
   if (!id) return;
   const key = treeSourceKey(index);
   if (!key) return;
-  let entry = sourceTree.get(key);
-  if (!offset && entry?.open) { entry.open = false; renderTree(); return; }
-  if (!offset) {
-    entry = { open: true, loading: true, values: [], next: null };
-    sourceTree.set(key, entry);
-  } else if (!entry || entry.loading) return;
-  entry.loading = true;
-  entry.next = null;
+  const previous = sourceTree.get(key);
+  if (previous && (previous.loading || previous.column !== undefined)) {
+    previous.open = !previous.open;
+    renderTree();
+    return;
+  }
+  const entry = { open: true, loading: true, values: [] };
+  sourceTree.set(key, entry);
   renderTree();
   try {
-    const result = await apiPost(`/api/cases/${id}/analyses/${index}/column-values`, { offset, recorded_path: analysisAt(index)?.recorded_path });
-    if (sourceTree.get(key) !== entry) return;
-    entry.values.push(...result.values);
+    const result = await apiPost(`/api/cases/${id}/analyses/${index}/column-values`, { recorded_path: analysisAt(index)?.recorded_path });
+    entry.values = result.values;
     entry.column = result.column;
-    entry.next = result.next;
   } catch (error) {
+    entry.open = false;
     if (state.openCase?.id === id) say(error.message, true);
   } finally {
     entry.loading = false;
@@ -1492,7 +1490,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const index = Number(file.dataset.sourceIndex);
     const entry = sourceTree.get(treeSourceKey(index));
     if (!entry) return;
-    if (file.hasAttribute("data-source-more")) { expandTreeSources(index, entry.next); return; }
     const [value] = entry.values[Number(file.dataset.sourceFile)];
     selectReviewAnalysis(index, entry.column == null ? null : { column: entry.column, operator: "one_of", value: JSON.stringify([value]) });
   });

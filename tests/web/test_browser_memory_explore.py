@@ -76,7 +76,7 @@ def memory_case(server, name):
 
 def open_explore(page):
     page.get_by_role("tab", name="Memory", exact=True).click()
-    page.get_by_role("button", name="Explore", exact=True).click()
+    page.get_by_role("tab", name="Explore", exact=True).click()
     return page.get_by_role("region", name="Process graph canvas")
 
 
@@ -192,12 +192,12 @@ def test_explore_filters_and_resets_the_canvas_without_crossing_run_scope(server
 
         page.get_by_role("combobox", name="Run", exact=True).select_option("second")
         with page.expect_request(f"{endpoint}/runs/second/explore?scope=source"):
-            page.get_by_role("button", name="Explore", exact=True).click()
+            page.get_by_role("tab", name="Explore", exact=True).click()
         page.get_by_role("combobox", name="Run", exact=True).select_option("run")
         entered[0].fulfill(
             json={"nodes": [{"id": "stale", "name": "wrong-run", "pid": 1}], "edges": []}
         )
-        page.get_by_role("button", name="Explore", exact=True).click()
+        page.get_by_role("tab", name="Explore", exact=True).click()
         expect(anchor).to_be_visible()
         expect(canvas.get_by_text("wrong-run", exact=True)).to_have_count(0)
 

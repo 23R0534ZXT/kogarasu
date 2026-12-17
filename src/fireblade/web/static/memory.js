@@ -2,7 +2,8 @@
 const memoryWorkspace = (() => {
   let caseId, snapshot, sourceId, runId, openedResult, revision = 0;
   let poll, opening = 0, imageRequest, configuration, transition;
-  let exploreRequest, symbolRequest, ruleLibrary;
+  let exploreRequest, symbolRequest, ruleLibrary, filesOpen = false;
+  const workspaceTabs = ["memory-investigate", "memory-explore", "memory-files-tab"];
   let timelineOpening;
   let sourceRemoval, sourceLabel;
   let statisticsRequest;
@@ -88,6 +89,7 @@ const memoryWorkspace = (() => {
     runId = selectOptions($("memory-run"), runs(), runId, item => [item.operation, item.status, item.created]
       .filter(Boolean).join(" · "), "No runs");
     const source = currentSource();
+    if (!source) filesOpen = false;
     $("memory-source").title = source?.name || "";
     $("memory-source-meta").textContent = source && !gridVisible() ? [source.label && `Acquisition: ${source.name}`,
       source.os, `${source.size.toLocaleString()} bytes`,
@@ -127,7 +129,17 @@ const memoryWorkspace = (() => {
       }
     }
     syncGrid();
-    $("memory-results").hidden = gridVisible() || !results.length || Boolean(exploreRequest);
+    const selectedTab = exploreRequest ? "memory-explore" : filesOpen ? "memory-files-tab" : "memory-investigate";
+    for (const id of workspaceTabs) {
+      const tab = $(id), selected = id === selectedTab;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      tab.classList.toggle("active", selected);
+    }
+    const investigate = selectedTab === "memory-investigate" && !gridVisible();
+    $("memory-investigate-view").hidden = !investigate;
+    $("memory-image-tools").hidden = !investigate;
+    $("memory-results").hidden = !results.length;
     $("memory-refresh").disabled = !caseId;
     $("memory-add").disabled = !caseId;
     $("memory-add").textContent = currentTransfer() ? "Image import…" : "Add image…";
@@ -167,7 +179,7 @@ const memoryWorkspace = (() => {
     $("memory-open-timeline").hidden = !timelinePaths(run).length;
     $("memory-open-timeline").disabled = Boolean(timelineOpening);
     $("memory-explore").disabled = !run;
-    $("memory-explore").setAttribute("aria-expanded", String(Boolean(exploreRequest)));
+    $("memory-files-tab").disabled = !source;
     $("memory-explore-view").hidden = !exploreRequest || gridVisible();
     renderStatistics();
     renderFiles(run);
@@ -185,6 +197,7 @@ const memoryWorkspace = (() => {
     caseId = id;
     snapshot = undefined;
     sourceId = runId = openedResult = undefined;
+    filesOpen = false;
     $("memory-files-all").checked = false;
     $("memory-statistics").open = false;
     archiveIds.clear();
@@ -245,6 +258,7 @@ const memoryWorkspace = (() => {
       if (!analysis) throw new Error("This result's analysis is unavailable in the case.");
       if (!await selectReviewAnalysis(analysis.index) || !current()) return;
       openedResult = result;
+      filesOpen = false;
       exploreRequest = undefined;
       render();
       $("analysis-view").focus();
@@ -298,7 +312,7 @@ const memoryWorkspace = (() => {
     const section = $("memory-statistics"), grid = $("memory-statistics-grid");
     const status = $("memory-statistics-status"), button = $("memory-statistics-retry");
     const rows = $("memory-statistics-rows"), owner = caseId, image = currentSource()?.id;
-    section.hidden = !image || gridVisible() || Boolean(exploreRequest);
+    section.hidden = !image || $("memory-investigate-view").hidden;
     if (statisticsRequest && (statisticsRequest.owner !== owner || statisticsRequest.image !== image)) {
       statisticsRequest.controller.abort();
       statisticsRequest = undefined;
@@ -348,7 +362,8 @@ const memoryWorkspace = (() => {
       (item.files || []).filter(file => !file.removed_at).map(file => ({ run: item, file })),
     );
     const section = $("memory-files");
-    section.hidden = !inventory.length || gridVisible();
+    section.hidden = !filesOpen || !currentSource() || gridVisible();
+    if (section.hidden) return;
     const files = $("memory-files-all").checked ? inventory : inventory.filter(entry => entry.run.id === run?.id);
     const bytes = files.reduce((size, { file }) => size + (file.size ?? 0), 0);
     const count = files.length;
@@ -358,7 +373,7 @@ const memoryWorkspace = (() => {
     if (summary.textContent !== total) summary.textContent = total;
     const rows = $("memory-file-rows");
     rows.replaceChildren();
-    if (!files.length && !section.hidden) {
+    if (!files.length) {
       const empty = rows.insertRow().insertCell();
       empty.colSpan = 6;
       empty.className = "cellnull";
@@ -515,9 +530,17 @@ const memoryWorkspace = (() => {
     return null;
   }
 
-  function explore() {
-    if (exploreRequest) { exploreRequest = undefined; render(); return; }
-    loadExplore("source");
+  function selectWorkspaceTab(id) {
+    if ($(id).disabled) return;
+    opening++;
+    openedResult = undefined;
+    filesOpen = id === "memory-files-tab";
+    if (id === "memory-explore") {
+      if (!exploreRequest) loadExplore("source");
+      return;
+    }
+    exploreRequest = undefined;
+    render();
   }
 
   async function loadExplore(mode) {
@@ -1468,7 +1491,19 @@ const memoryWorkspace = (() => {
   $("memory-retry-incomplete").addEventListener("click", () => openConfiguration(currentRun(), true));
   $("memory-run-form").addEventListener("submit", startRun);
   $("memory-run-operation").addEventListener("change", () => configureOperation());
-  $("memory-explore").addEventListener("click", explore);
+  for (const id of workspaceTabs) $(id).addEventListener("click", () => selectWorkspaceTab(id));
+  $("memory-tabs").addEventListener("keydown", event => {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+    if (!keys.includes(event.key)) return;
+    const tabs = workspaceTabs.filter(id => !$(id).disabled);
+    const current = tabs.indexOf(event.target.id);
+    if (current < 0) return;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+      : (current + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+    event.preventDefault();
+    selectWorkspaceTab(tabs[next]);
+    $(tabs[next]).focus();
+  });
   $("memory-open-timeline").addEventListener("click", openRunTimeline);
   $("memory-open-journal").addEventListener("click", () => {
     const run = currentRun();

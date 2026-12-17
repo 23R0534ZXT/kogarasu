@@ -529,7 +529,7 @@ def column_stats(case, column, where, args):
     return {"rows": rows, "filled": filled, "distinct": distinct}
 
 
-def facets(case, column, view=None, path=(), text="", offset=0):
+def facets(case, column, view=None, path=(), text="", offset=0, *, all_values=False):
     if not 0 <= column < len(case.headers):
         raise ValueError("Choose a column in this analysis.")
     value = f"coalesce(CAST({case.column(column)} AS VARCHAR), '')"
@@ -537,13 +537,13 @@ def facets(case, column, view=None, path=(), text="", offset=0):
     if text:
         where += (" AND " if where else " WHERE ") + f"contains(lower({value}), lower(?))"
         args.append(text)
+    query = f"SELECT {value} AS value, count(*) AS hits FROM events{where} GROUP BY 1 ORDER BY hits DESC, value"
+    if all_values:
+        with case.operation():
+            return {"values": case.db.execute(query, args).fetchall(), "next": None}
     offset = max(0, int(offset))
     with case.operation():
-        rows = case.db.execute(
-            f"SELECT {value} AS value, count(*) AS hits FROM events{where} "
-            "GROUP BY 1 ORDER BY hits DESC, value LIMIT 101 OFFSET ?",
-            [*args, offset],
-        ).fetchall()
+        rows = case.db.execute(f"{query} LIMIT 101 OFFSET ?", [*args, offset]).fetchall()
     return {"values": rows[:100], "next": offset + 100 if len(rows) > 100 else None}
 
 
