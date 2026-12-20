@@ -147,6 +147,7 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
         "cases",
         "imports",
         "disks",
+        "recovery",
         "memory",
         "analyses",
         "timeline",
@@ -191,6 +192,10 @@ def test_the_last_workspace_tab_is_reachable_in_a_narrow_window(page):
     page.keyboard.press("Home")
     page.keyboard.press("ArrowRight")
     page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowRight")
+    assert strip.get_by_role("tab", name="Files & recovery").evaluate(
+        "(el) => el === document.activeElement"
+    )
     page.keyboard.press("ArrowRight")
     assert memory_tab.evaluate("(el) => el === document.activeElement")
     page.keyboard.press("ArrowRight")

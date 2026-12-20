@@ -40,7 +40,7 @@ jobs:
       - name: System libraries (the suite imports Qt, headless)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libgl1 libreoffice-writer fonts-liberation gnupg openssl
+          sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libgl1 libreoffice-writer fonts-liberation gnupg openssl sleuthkit
       - name: Install pinned archive decoders
         run: |
           python scripts/install_archive_tools.py --dest "$RUNNER_TEMP/kogarasu-archive-tools"

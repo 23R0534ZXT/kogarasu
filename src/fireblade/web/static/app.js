@@ -1156,13 +1156,19 @@ async function runTask(kind, params, title, caseId = state.openCase?.id, context
       if (payload.status === "cancelling") operation.stopRequested = true;
       updateOperation(operation, payload);
       if (payload.status === "done") {
-        finishOperation(operation, `${title}: completed`);
+        const outcome = kind === "recovery" && payload.result?.status && payload.result.status !== "complete"
+          ? payload.result.status : "completed";
+        finishOperation(operation, `${title}: ${outcome}`);
+        return payload.result;
+      }
+      if (kind === "recovery" && payload.status === "limited") {
+        finishOperation(operation, `${title}: stopped at a limit`);
         return payload.result;
       }
       if (payload.status === "failed") throw new Error(payload.error || "The task failed");
       if (payload.status === "cancelled") {
         finishOperation(operation, `${title}: stopped`);
-        return null;
+        return kind === "recovery" ? payload.result : null;
       }
     }
   } catch (error) {
@@ -2806,6 +2812,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     }
     state.openCase = detail;
     if (changedCase) memoryWorkspace.setCase(detail.id);
+    if (changedCase) recoveryWorkspace.setCase(detail.id);
     if (!searchNavigation) searchResults.setCase(detail.id, !changedCase && analysisPathsChanged);
     updateCaseSummary(detail);
     const keepTimeline = familyLayout && !changedCase && Boolean(timelineState.payload);
@@ -2901,6 +2908,7 @@ function closeCase({ discardConfirmed = false } = {}) {
   const searchVisible = $("tab-search-results").classList.contains("active");
   state.openCase = null;
   memoryWorkspace.setCase(null);
+  recoveryWorkspace.setCase(null);
   if (displayedOperation) closeModals();
   $("retry-modal").classList.remove("show");
   $("analyses-modal").classList.remove("show");
@@ -11146,7 +11154,7 @@ function syncArtifacts() {
   const scale = Number(getComputedStyle(app).zoom) || 1;
   const compact = document.documentElement.clientWidth / scale <= 560;
   app.classList.toggle("compact-workspace", compact);
-  const browsingDisk = $("tab-disks").getAttribute("aria-selected") === "true";
+  const browsingDisk = ["tab-disks", "tab-recovery"].some(id => $(id).getAttribute("aria-selected") === "true");
   const available = Boolean(state.openCase) && !browsingDisk;
   $("artifacts-toggle").hidden = browsingDisk;
   const treeShown = copyPrefs.treeVisible ?? !compact;
@@ -11231,6 +11239,7 @@ function showTab(name) {
   if (name === "graph" && state.openCase) buildGraph();
   if (name === "imports" && state.openCase) loadImports();
   if (name === "disks") loadDiskExplorer();
+  if (name === "recovery") recoveryWorkspace.enter(state.openCase?.id);
   if (name === "memory") memoryWorkspace.enter(state.openCase?.id);
   if (name === "actions" && state.openCase) {
     loadActions();

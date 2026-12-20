@@ -54,6 +54,18 @@ Les images QCOW2 compressées avec Zstandard utilisent aussi
 [backports.zstd](https://pypi.org/project/backports.zstd/) (PSF-2.0) sur
 Python 3.11–3.13. Les notices de sa roue sont collectées avec les autres composants.
 
+### Deleted file recovery in the Host image
+
+The Host invokes The Sleuth Kit as separate read-only `fls`, `icat` and `mmls`
+commands supplied by Debian's `sleuthkit` and `libtsk` packages. Their code includes
+CPL-1.0, IBM-PL-1.0 and component-specific licences; the complete Debian copyright
+and licence notices remain at `/usr/share/doc/sleuthkit/copyright` and the installed
+`libtsk` package's copyright file. The corresponding source is available from the
+Debian source package `sleuthkit` for the image's Debian release and from
+[The Sleuth Kit upstream](https://github.com/sleuthkit/sleuthkit).
+EWF decoding uses the existing Dissect components described above. The bounded
+PNG/JPEG/PDF signature carver is Kogarasu code under the repository licence.
+
 ### Chainsaw in the Host image
 
 The separate Chainsaw 2.18.1 command and its native Windows event rules are distributed

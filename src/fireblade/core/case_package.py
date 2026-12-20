@@ -19,6 +19,7 @@ from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.investigations import IMPORT_DESTINATIONS_RECORD, now
 from fireblade.core.models import AnalysisSnapshot, View
 from fireblade.core.paths import ensure_export_destination, protected_destination
+from fireblade.core.recovery_manifest import MAX_RECORD_BYTES, validate_record
 from fireblade.core.sessions import MAX_SESSION_BYTES, compact_view, encoded_session_json
 
 MAX_FILES = 50_000
@@ -613,6 +614,92 @@ def _assert_memory_removals_finished(case_folder):
             )
 
 
+def _recovery_storage(relative):
+    parts = _memory_parts(relative)
+    return bool(parts and parts[0] == "recovery")
+
+
+def _recovery_folder(folder):
+    """Find one recovery store, including earlier portable case-extra nesting."""
+    roots = []
+    while True:
+        root = folder / "recovery"
+        if root.exists() or root.is_symlink():
+            if root.is_symlink() or not root.is_dir() or root.resolve() != root:
+                raise ValueError("Invalid recovery directory in this case.")
+            roots.append(root)
+        extra = folder / "case-extra"
+        if not extra.is_dir() or extra.is_symlink():
+            break
+        folder = extra
+    if len(roots) > 1:
+        raise ValueError("Several recovery directories are present; preserve them separately.")
+    return roots[0] if roots else None
+
+
+def _recovery_files(folder, member_hashes=None):
+    """Validate durable receipts without touching historical evidence paths.
+
+    At export the archive writer verifies every output hash while streaming it.
+    At import the already verified package hashes must also match each receipt.
+    Staging is never a durable result, even if it happens to contain a manifest.
+    """
+    root = _recovery_folder(folder)
+    if root is None:
+        return []
+    files = []
+    for run in sorted(root.iterdir()):
+        check_cancelled()
+        if re.fullmatch(r"\.[0-9a-f]{32}\.tmp", run.name):
+            continue
+        if (
+            not re.fullmatch(r"[0-9a-f]{32}", run.name)
+            or run.is_symlink()
+            or not run.is_dir()
+            or run.resolve() != run
+        ):
+            raise ValueError("Invalid recovery run directory in this case.")
+        receipt = run / "manifest.json"
+        if (
+            receipt.is_symlink()
+            or not receipt.is_file()
+            or receipt.stat().st_size > MAX_RECORD_BYTES
+        ):
+            raise ValueError("Invalid recovery manifest in this case.")
+        encoded = receipt.read_bytes()
+        manifest = validate_record(json.loads(encoded), run.name)
+        files.append((receipt, hashlib.sha256(encoded).hexdigest()))
+        names = set()
+        for output in manifest["files"]:
+            name = safe_member(output["path"])
+            digest = output["sha256"]
+            if name.casefold() in names:
+                raise ValueError("Duplicate portable recovery output path.")
+            names.add(name.casefold())
+            path = run / name
+            if (
+                path.is_symlink()
+                or path.resolve() != path
+                or not path.is_file()
+                or path.stat().st_size != output["size"]
+            ):
+                raise ValueError("Recovery output is missing, linked, or has changed size: " + name)
+            if (
+                member_hashes is not None
+                and member_hashes.get(path.relative_to(folder).as_posix()) != digest
+            ):
+                raise ValueError("Recovery output fingerprint does not match its manifest: " + name)
+            files.append((path, digest))
+    return files
+
+
+def _restore_recovery_directory(destination):
+    root = _recovery_folder(destination)
+    target = destination / "recovery"
+    if root is not None and root != target:
+        root.rename(target)
+
+
 def export_package(
     library,
     data,
@@ -986,6 +1073,11 @@ def export_package(
                 add(archive, state, "timeline-state.json")
             if include_case_files or include_extra_files:
                 folder = library.folder(data["id"])
+                recovery_files = _recovery_files(folder)
+                recovery_root = _recovery_folder(folder)
+                for path, digest in recovery_files:
+                    member = "case-extra/recovery/" + path.relative_to(recovery_root).as_posix()
+                    add(archive, path, member, digest)
                 if include_sources and (folder / "memory").exists():
                     # Host memory receipts live outside evidence, and raw images remain optional.
                     from fireblade.web.memory_sources import MemorySources
@@ -1032,8 +1124,9 @@ def export_package(
                         relative.parts[0] == ".upload-staging"
                         or _memory_run_work(relative)
                         or _memory_evidence(relative)
+                        or _recovery_storage(relative)
                     ):
-                        continue  # Package memory evidence only via its verified source receipt.
+                        continue  # Memory and recovery use their verified durable receipts above.
                     upload = _upload_evidence(relative)
                     if relative.parts[0] == ".export-templates" or (
                         upload and not include_unregistered_evidence
@@ -1237,6 +1330,7 @@ def import_package(library, source, *, max_bytes=None):
             files = manifest["files"]
             members = {item["path"] for item in files}
             member_hashes = {item["path"]: item["sha256"] for item in files}
+            _recovery_files(staging, member_hashes)
             documents = manifest["documents"]
             if not isinstance(documents, list):
                 raise ValueError("Nombre d’analyses invalide")
@@ -1270,9 +1364,15 @@ def import_package(library, source, *, max_bytes=None):
                 member = safe_member(member)
                 if member not in members and not any(m.startswith(member + "/") for m in members):
                     raise ValueError("Référence de déplacement non déclarée")
-                mapping[old] = str(destination / member)
+                relocated_member = (
+                    Path(*_memory_parts(PurePosixPath(member)))
+                    if _recovery_storage(PurePosixPath(member))
+                    else Path(member)
+                )
+                mapping[old] = str(destination / relocated_member)
             for child in staging.iterdir():
                 shutil.move(str(child), destination / child.name)
+            _restore_recovery_directory(destination)
             memory_paths = None
             memory_publications = {}
             if _restore_memory_directories(destination):
@@ -1283,7 +1383,11 @@ def import_package(library, source, *, max_bytes=None):
             original_infos = {}
             for path in destination.rglob("*.timeline"):
                 relative = path.relative_to(destination)
-                if _upload_evidence(relative) or relative.parts[0] in ("sources", "working"):
+                if (
+                    _upload_evidence(relative)
+                    or _recovery_storage(relative)
+                    or relative.parts[0] in ("sources", "working")
+                ):
                     continue
                 original_infos[str(path)] = _rebind_analysis(path, mapping)
             from fireblade.core.ioc_results import HuntStore

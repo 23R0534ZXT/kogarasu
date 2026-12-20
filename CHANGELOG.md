@@ -7,6 +7,13 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-20
+
+- Simplify recovery with a Qt-style image chooser, graphical partition selection, file-family filters and a tabbed inspector with sanitized image previews.
+- Expand carving to 17 image, document, archive, executable and forensic-artifact structures, retaining partial-result warnings and format-specific limits.
+- Add a Qt-style **Files & recovery** workspace for deleted-file extraction and bounded file-type candidate carving from RAW and EWF images.
+- Retain source fingerprints, extraction provenance, partial-run warnings and verified outputs in portable case handoffs.
+
 ## [0.17.10] — 2026-12-17
 
 - Keep the active case open when a cross-case search finds matches in other cases.

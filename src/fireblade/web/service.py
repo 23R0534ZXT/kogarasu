@@ -338,7 +338,10 @@ class Library:
                 or any(
                     job.get("identifier") == identifier
                     and not job.get("finished")
-                    and (not imports_only or job.get("kind") in ("import", "disk", "memory"))
+                    and (
+                        not imports_only
+                        or job.get("kind") in ("import", "disk", "memory", "recovery")
+                    )
                     for job in self._jobs.values()
                 )
                 or (not imports_only and identifier in self._downloads.values())
@@ -9720,8 +9723,13 @@ class Library:
                 with cancellation_scope(job["cancel"]):
                     job["result"] = work(note)
                 with self._lock:
-                    job["status"] = "done"
-                    job["progress"]["percent"] = 100.0
+                    outcome = (
+                        (job.get("result") or {}).get("status") if kind == "recovery" else None
+                    )
+                    job["status"] = outcome if outcome in ("cancelled", "limited") else "done"
+                    job["progress"]["percent"] = (
+                        None if outcome in ("cancelled", "limited") else 100.0
+                    )
                     if kind in ("reorganize", "family-layout"):
                         job["progress"]["done"] = job["progress"]["total"]
                     job["progress"]["message"] = job["progress"].get("message") or "Done"
@@ -9752,6 +9760,11 @@ class Library:
 
     def _task_work(self, identifier: str, kind: str, payload: dict):
         """The callable a task runs, bound to the method the window already knows."""
+        if kind == "recovery":
+            from fireblade.web import recovery
+
+            options = recovery.options(payload)
+            return lambda note: recovery.execute(self, identifier, options, progress=note)
         if kind == "process-lineage":
             from fireblade.web.process_lineage import request_options
 
