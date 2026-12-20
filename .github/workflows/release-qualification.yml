@@ -123,6 +123,41 @@ jobs:
           python -m scripts.qualification.release_0181_images --kind host
           --image kogarasu-host:qualification-${{ github.run_id }}-${{ github.run_attempt }}
           --out artifacts/qualification-remaining/host
+      - name: Build and install the offline candidate from this exact clean image
+        env:
+          CANDIDATE_IMAGE: kogarasu-host:qualification-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          export TMPDIR="$RUNNER_TEMP/qualification-offline-work"
+          mkdir -p "$TMPDIR" "$RUNNER_TEMP/qualification-offline-candidate"
+          out="$RUNNER_TEMP/qualification-offline-candidate"
+          scripts/build_offline_package.sh "$CANDIDATE_IMAGE" 0.18.1 "$out" \
+            2>&1 | tee artifacts/qualification-remaining/host/offline-build.log
+          scripts/test_offline_package.sh "$out/kogarasu-offline-v0.18.1-linux-amd64.tar.gz" \
+            2>&1 | tee artifacts/qualification-remaining/host/offline-test.log
+          python - <<'PY'
+          import hashlib, json, os, subprocess, tarfile
+          from pathlib import Path
+          archive = Path(os.environ['RUNNER_TEMP']) / 'qualification-offline-candidate/kogarasu-offline-v0.18.1-linux-amd64.tar.gz'
+          with archive.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          recorded = Path(str(archive) + '.sha256').read_text().split()[0]
+          assert digest == recorded
+          with tarfile.open(archive, 'r:gz') as package:
+              image_id = package.extractfile(archive.name.removesuffix('.tar.gz') + '/image-id').read().decode().strip()
+          actual = subprocess.check_output(['docker', 'image', 'inspect', '-f', '{{.Id}}', os.environ['CANDIDATE_IMAGE']], text=True).strip()
+          assert image_id == actual
+          result = {'passed': True, 'commit': os.environ['GITHUB_SHA'], 'image_id': image_id,
+                    'version': '0.18.1', 'standard_installer': True, 'sha256': digest, 'bytes': archive.stat().st_size}
+          Path('artifacts/qualification-remaining/host/offline-result.json').write_text(json.dumps(result, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-offline-linux-amd64
+          path: ${{ runner.temp }}/qualification-offline-candidate/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -212,6 +247,11 @@ jobs:
               if expected is not None:
                   assert data['executed'] == expected, (name, data)
               summary['receipts'][name] = data
+          offline = json.loads(Path('proofs/qualification-host/offline-result.json').read_text())
+          assert offline['passed'] and offline['standard_installer'], offline
+          assert offline['commit'] == summary['commit'], offline
+          assert offline['image_id'] == summary['receipts']['host']['image_id'], offline
+          summary['receipts']['offline'] = offline
           Path('qualification-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
           PY
       - uses: actions/upload-artifact@v4

@@ -12,8 +12,24 @@ from fireblade.core import external_archives
 from fireblade.core.errors import OperationCancelled
 
 
-def _system_bsdtar():
+def _configured_bsdtar():
+    # This optional Windows backend is an administrator-selected executable,
+    # never discovered beside evidence or through the current directory/PATH.
+    configured = os.environ.get("FIREBLADE_BSDTAR")
+    if configured:
+        path = Path(configured)
+        try:
+            if path.is_absolute() and path.name.casefold() == "bsdtar.exe" and path.is_file():
+                return path.resolve()
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def _system_bsdtar(kind=None):
     if os.name == "nt":
+        if kind == "7zip" and (configured := _configured_bsdtar()) is not None:
+            return configured
         root = os.environ.get("SystemRoot")
         if root and Path(root).is_absolute():
             path = Path(root) / "System32" / "tar.exe"
@@ -27,7 +43,7 @@ def _verified_members(reader, members, remaining, safe, stack):
     # Avoid a second large in-memory directory for exceptionally large archives.
     if reader.header_encrypted or not 16 <= len(members) <= 32768:
         return None
-    tar = _system_bsdtar()
+    tar = _system_bsdtar(reader.kind)
     if tar is None:
         return None
     total = sum(member.size for member in members)

@@ -138,8 +138,8 @@ try:
             ["gpg", "--version"], ["openssl", "version"],
             ["/opt/fireblade/archive-tools/7zz", "i"],
             ["/opt/fireblade/archive-tools/age", "--version"],
-            ["/opt/fireblade/tools/Hayabusa/hayabusa", "--version"],
-            ["/opt/fireblade/tools/Chainsaw/chainsaw", "--version"],
+            ["/opt/fireblade/tools/Hayabusa/hayabusa", "dfir-timeline", "--help"],
+            ["/opt/fireblade/tools/Chainsaw/chainsaw", "--help"],
         ):
             command(args)
         manifest = json.loads(Path("/app/config/forensic-toolchain.json").read_text())

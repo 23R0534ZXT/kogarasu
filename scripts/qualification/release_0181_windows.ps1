@@ -206,6 +206,13 @@ print(json.dumps({
     $evidence.python = $probeJson | ConvertFrom-Json
     Invoke-Checked -File $pythonPath -Arguments @("-m", "pip", "freeze", "--all") -Log (Join-Path $output "python-packages.txt")
 
+    & (Join-Path $PSScriptRoot "release_0181_bsdtar.ps1") -Python $pythonPath -EvidenceOut (Join-Path $output "native-bsdtar")
+    if (-not $env:FIREBLADE_BSDTAR) { throw "The native LZMA-capable bsdtar backend was not configured." }
+    $evidence.native_bsdtar = [ordered]@{
+        path = $env:FIREBLADE_BSDTAR
+        sha256 = (Get-FileHash -LiteralPath $env:FIREBLADE_BSDTAR -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+
     # Preserve the actual native decoder inputs and outputs for the strict solid
     # archive test. This diagnostic never changes decoder selection or test code.
     $solidArchiveProbe = @'
@@ -228,11 +235,12 @@ if os.name != "nt" or sys.platform != "win32":
 folder = Path(sys.argv[1]) / "solid-7zip-diagnostic"
 folder.mkdir()
 seven_zip = external_archives.tool("7zz")
-native_tar = solid_archives._system_bsdtar()
+native_tar = solid_archives._system_bsdtar("7zip")
 report = {
     "diagnostic_only": True,
     "seven_zip": seven_zip,
-    "system_bsdtar": str(native_tar) if native_tar else None,
+    "selected_bsdtar": str(native_tar) if native_tar else None,
+    "configured_bsdtar": os.environ.get("FIREBLADE_BSDTAR"),
     "path_tar": shutil.which("tar"),
     "path_bsdtar": shutil.which("bsdtar"),
     "commands": {},

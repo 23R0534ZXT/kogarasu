@@ -424,7 +424,7 @@ def _run(
         if os.name == "nt":
             executable = Path(args[0])
             system_tar = Path(os.environ.get("SystemRoot", "")) / "System32" / "tar.exe"
-            if executable.stem.casefold() in ("7z", "7zz") or (
+            if executable.stem.casefold() in ("7z", "7zz", "bsdtar") or (
                 system_tar.is_absolute() and executable == system_tar
             ):
                 return _windows_decoder(args, maximum, check, password, output, env)
