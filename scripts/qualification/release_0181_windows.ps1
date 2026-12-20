@@ -206,6 +206,134 @@ print(json.dumps({
     $evidence.python = $probeJson | ConvertFrom-Json
     Invoke-Checked -File $pythonPath -Arguments @("-m", "pip", "freeze", "--all") -Log (Join-Path $output "python-packages.txt")
 
+    # Preserve the actual native decoder inputs and outputs for the strict solid
+    # archive test. This diagnostic never changes decoder selection or test code.
+    $solidArchiveProbe = @'
+import dataclasses
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import traceback
+from contextlib import ExitStack
+from pathlib import Path
+
+from fireblade.core import archives, external_archives, solid_archives
+
+if os.name != "nt" or sys.platform != "win32":
+    raise SystemExit("The solid archive diagnostic requires native Windows")
+folder = Path(sys.argv[1]) / "solid-7zip-diagnostic"
+folder.mkdir()
+seven_zip = external_archives.tool("7zz")
+native_tar = solid_archives._system_bsdtar()
+report = {
+    "diagnostic_only": True,
+    "seven_zip": seven_zip,
+    "system_bsdtar": str(native_tar) if native_tar else None,
+    "path_tar": shutil.which("tar"),
+    "path_bsdtar": shutil.which("bsdtar"),
+    "commands": {},
+    "verification_events": [],
+}
+try:
+    report["generic_bsdtar_discovery"] = external_archives.tool("bsdtar")
+except ValueError as error:
+    report["generic_bsdtar_discovery_error"] = str(error)
+
+def capture(name, arguments):
+    completed = subprocess.run(arguments, cwd=folder, capture_output=True, timeout=60)
+    (folder / (name + ".stdout")).write_bytes(completed.stdout)
+    (folder / (name + ".stderr")).write_bytes(completed.stderr)
+    report["commands"][name] = {
+        "arguments": list(map(str, arguments)),
+        "returncode": completed.returncode,
+        "stdout_bytes": len(completed.stdout),
+        "stderr_bytes": len(completed.stderr),
+    }
+    return completed
+
+def trace_verified(frame, event, argument):
+    if frame.f_code is solid_archives._verified_members.__code__:
+        if event == "return":
+            report["verification_events"].append({
+                "event": event,
+                "line": frame.f_lineno,
+                "returned": "verified_reader" if callable(argument) else repr(argument),
+            })
+        elif event == "exception":
+            report["verification_events"].append({
+                "event": event,
+                "line": frame.f_lineno,
+                "type": argument[0].__name__,
+                "message": str(argument[1]),
+            })
+    return trace_verified
+
+try:
+    expected = {"tree/empty": b""}
+    (folder / "tree/sub").mkdir(parents=True)
+    (folder / "tree/empty").touch()
+    for number in range(20):
+        name = f"tree/sub/file-{number:02}.txt"
+        expected[name] = f"Data {number:02} ".encode() * 1100
+        (folder / name).write_bytes(expected[name])
+    source = folder / "solid.7z"
+    created = capture("7zip-create", [seven_zip, "a", "-t7z", "-ms=on", source, "tree"])
+    created.check_returncode()
+    capture("7zip-listing", [
+        seven_zip, "l", "-slt", "-ba", "-sccUTF-8", "-bsp0", "-bse2", "--", source
+    ])
+    capture("7zip-canonical", [seven_zip, "x", "-so", "-bso0", "-bsp0", "-bse2", "--", source])
+    if native_tar:
+        tar_arguments = [str(native_tar), "--format=gnutar", "-cf", "-", "--", "@" + str(source)]
+        labelled = capture("system-tar", tar_arguments)
+        (folder / "system-tar.tar").write_bytes(labelled.stdout)
+        try:
+            with tarfile.open(fileobj=io.BytesIO(labelled.stdout), mode="r:") as table:
+                report["tar_members"] = [
+                    {"name": item.name, "size": item.size, "type": item.type.decode("ascii")}
+                    for item in table
+                ]
+        except tarfile.TarError as error:
+            report["tar_read_error"] = str(error)
+        code, diagnostic, spool = external_archives._run(tar_arguments, 8 * 1024**2, lambda: None)
+        with spool:
+            (folder / "system-tar-bounded.stdout").write_bytes(spool.read())
+        (folder / "system-tar-bounded.stderr").write_bytes(diagnostic)
+        report["bounded_tar_returncode"] = code
+    reader = external_archives.ExternalArchive(
+        source, source.name, None, lambda: None, 100, kind="7zip"
+    )
+    members = reader.members()
+    report["members"] = [dataclasses.asdict(member) for member in members]
+    sys.settrace(trace_verified)
+    try:
+        with ExitStack() as stack:
+            verified = solid_archives._verified_members(
+                reader, members, 8 * 1024**2, archives._safe, stack
+            )
+            report["batch_verified"] = verified is not None
+            if verified is not None:
+                report["verified_payloads_match"] = True
+                for member in members:
+                    if not member.directory:
+                        with verified(member) as incoming:
+                            payload = incoming.read()
+                        if payload != expected[member.name.replace("\\", "/")]:
+                            report["verified_payloads_match"] = False
+    finally:
+        sys.settrace(None)
+except Exception:
+    report["exception"] = traceback.format_exc()
+finally:
+    (folder / "diagnostic.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+print(json.dumps(report, indent=2))
+'@
+    Invoke-Checked -File $pythonPath -Arguments @("-c", $solidArchiveProbe, $output) -Log (Join-Path $output "solid-7zip-diagnostic.log")
+
     $buildRoot = Join-Path $repoRoot "build/qualification-0.18.1-windows"
     if (Test-Path -LiteralPath $buildRoot) { Remove-Item -LiteralPath $buildRoot -Recurse -Force }
     New-Item -ItemType Directory -Path $buildRoot -Force | Out-Null

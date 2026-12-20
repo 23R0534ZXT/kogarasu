@@ -123,9 +123,18 @@ def main(argv=None):
         (out / "runtime.json").write_text(json.dumps(runtime, indent=2) + "\n", encoding="utf-8")
         (out / "expected.json").write_text(json.dumps(expected, indent=2) + "\n", encoding="utf-8")
         junit = out / "tests.xml"
-        if junit.exists():
-            raise ValueError("Use a fresh output directory; an earlier JUnit result exists")
-        command = [sys.executable, "-m", "pytest", "-vv", "-ra", f"--junitxml={junit}"]
+        fixtures = out / "pytest"
+        if junit.exists() or fixtures.exists():
+            raise ValueError("Use a fresh output directory; earlier test evidence exists")
+        command = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-vv",
+            "-ra",
+            f"--junitxml={junit}",
+            f"--basetemp={fixtures}",
+        ]
         if args.noconftest:
             command.append("--noconftest")
         command.extend(expected)

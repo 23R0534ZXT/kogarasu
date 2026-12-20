@@ -105,8 +105,8 @@ RUN useradd --create-home --uid 10001 fireblade \
     && mkdir -p /data/cases /data/import-destinations \
     && chown -R fireblade:fireblade /data
 # A local checkout can have a restrictive umask. The application stays root-owned,
-# and the runtime user needs to read the Python package and the browser assets.
-RUN chmod -R a+rX /app/src
+# and the runtime user needs to read the Python package, browser assets and licences.
+RUN chmod -R a+rX /app/src /app/licenses
 # The pack is downloaded as root: the service reads it as the fireblade user, and a
 # dll it cannot stat is a reader it reports missing.
 RUN chmod -R a+rX,go-w /opt/fireblade/tools
