@@ -103,7 +103,7 @@ for path in sorted(folder.glob("*.tar.gz")):
         "-DENABLE_OPENSSL=OFF", "-DENABLE_MBEDTLS=OFF", "-DENABLE_NETTLE=OFF",
         "-DENABLE_LIBXML2=OFF", "-DENABLE_BSDXML=OFF", "-DENABLE_EXPAT=OFF",
         "-DENABLE_WIN32_XMLLITE=OFF", "-DENABLE_ICONV=OFF", "-DENABLE_PCREPOSIX=OFF",
-        "-DENABLE_PCRE2POSIX=OFF", "-DENABLE_LIBGCC=OFF"
+        "-DENABLE_PCRE2POSIX=OFF"
     ) -LogName "libarchive-configure.log"
     Invoke-BuildChecked -Arguments @("--build", $archiveBuild, "--config", "Release", "--target", "bsdtar", "--parallel", "2") -LogName "libarchive-build.log"
     $binary = Join-Path $archiveBuild "bin/Release/bsdtar.exe"
