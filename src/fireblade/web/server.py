@@ -2671,6 +2671,9 @@ def create_app(
             {"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None)
         )
 
+    from fireblade.web.recovery_routes import recovery_router
+
+    app.include_router(recovery_router(library))
     app.include_router(memory_router(library, memory_worker))
     app.state.library = library
     return app

@@ -1,0 +1,7 @@
+# Recovery workbench: graphical workflow and broad file carving
+
+Keep Kogarasu's compact Qt/Fusion visual language: square native controls, group boxes, split panes, item views, small icons and existing light/dark palette. Preserve all recovery features and case/request lifecycle guards.
+
+Use a three-step setup with visible case-image selection and editable Host path, native radio methods, graphical partition choices, and retained advanced geometry/budgets. Present results by type with counts, selectable rows and a tabbed inspector (Preview, Text, Hex, Details). Render PNG/JPEG previews only after verified, bounded server decoding and metadata-free reencoding; never execute recovered files or render active HTML/SVG/PDF. Stale responses must not affect another case, run or selection. Support keyboard navigation and narrow screens.
+
+User explicitly asks to expand carving beyond pictures: include executables, archives, documents and forensic artifacts. Use a central advertised format registry with explicit framing and uncertainty descriptions, bounded parser/streaming behavior, true logical offsets and byte-exact output. Deleted filesystem recovery already supports arbitrary file types. Signature carving supports recognized structures, not arbitrary unknown file types or reconstruction of overwritten bytes. Preserve partial/cancelled/limited status and source provenance. Every advertised format needs a synthetic byte-exact regression plus malformed/truncated/budget coverage.

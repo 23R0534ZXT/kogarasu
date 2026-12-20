@@ -197,6 +197,7 @@
       <button type="button" class="tab" data-tab="cases" id="tab-cases" role="tab" aria-controls="cases-view" aria-selected="false" tabindex="-1">Cases</button>
       <button type="button" class="tab" data-tab="imports" id="tab-imports" role="tab" aria-controls="imports-view" aria-selected="false" tabindex="-1">Imports</button>
       <button type="button" class="tab" data-tab="disks" id="tab-disks" role="tab" aria-controls="disks-view" aria-selected="false" tabindex="-1">Disk explorer</button>
+      <button type="button" class="tab" data-tab="recovery" id="tab-recovery" role="tab" aria-controls="recovery-view" aria-selected="false" tabindex="-1">Files &amp; recovery</button>
       <button type="button" class="tab" data-tab="memory" id="tab-memory" role="tab" aria-controls="memory-view" aria-selected="false" tabindex="-1">Memory</button>
     </div>
     <div class="tab-group" role="presentation">
@@ -873,6 +874,88 @@
           </div>
         </div>
         <div class="disk-footer"><code id="image-path">/</code><span class="note" id="image-status" role="status"></span></div>
+      </div>
+
+      <div id="recovery-view" role="tabpanel" aria-labelledby="tab-recovery" tabindex="0" style="display:none">
+        <div class="recovery-toolbar" role="toolbar" aria-label="Recovery tools">
+          <h2><span data-recovery-icon="disk"></span> Files &amp; recovery</h2>
+          <button type="button" class="btn" id="recovery-new" aria-controls="recovery-setup" aria-expanded="true"><span data-recovery-icon="run"></span> New recovery</button>
+          <button type="button" class="btn" id="recovery-browse" aria-label="Browse existing files in Disk explorer" title="Browse existing files in Disk explorer"><span data-recovery-icon="folder"></span> Disk explorer</button>
+          <button type="button" class="btn" id="recovery-jobs"><span data-recovery-icon="jobs"></span> Jobs</button>
+        </div>
+        <div class="recovery-workbench">
+          <aside id="recovery-setup" aria-label="Recovery setup">
+            <form id="recovery-form" class="recovery-form">
+              <div class="recovery-setup-fields">
+              <fieldset class="recovery-step"><legend><span class="recovery-step-number">1</span> Source image</legend>
+                <label for="recovery-source-list">Case images</label>
+                <select id="recovery-source-list" class="select" size="3" aria-label="Case images"><option value="">No images in this case</option></select>
+                <div class="recovery-source-label"><span data-recovery-icon="disk"></span><span id="recovery-source-name">Choose an image</span><span class="note">Read-only</span></div>
+                <details id="recovery-manual-source" open><summary>Use another image…</summary>
+                  <label for="recovery-source">Image on Host</label><input class="search" id="recovery-source" placeholder="/evidence/disk.E01" maxlength="4096" required>
+                  <p class="note">Enter its mounted path. RAW, E01 and split images are supported.</p>
+                </details>
+              </fieldset>
+              <fieldset class="recovery-step"><legend><span class="recovery-step-number">2</span> What to look for</legend>
+                <input type="hidden" id="recovery-operation" value="deleted">
+                <label class="recovery-method"><input type="radio" name="recovery-method" id="recovery-method-deleted" aria-label="Recover deleted files" value="deleted" checked><span data-recovery-icon="restore"></span><span><strong>Recover deleted files</strong><small>Use names and paths from the file system.</small></span></label>
+                <label class="recovery-method"><input type="radio" name="recovery-method" id="recovery-method-carve" aria-label="Find by file type" value="carve"><span data-recovery-icon="search"></span><span><strong>Find by file type</strong><small>Look for signatures, even without a file name.</small></span></label>
+                <p class="note" id="recovery-method-note"></p>
+                <div id="recovery-filesystem">
+                  <div class="recovery-partition-tools"><label for="recovery-partition">Detected partition</label><button type="button" class="btn" id="recovery-detect">Find partitions</button></div>
+                  <select class="select" id="recovery-partition" aria-label="Detected partition" disabled><option value="">File system at sector 0</option></select>
+                  <div id="recovery-partition-map" aria-label="Detected partitions"></div>
+                </div>
+                <fieldset id="recovery-formats" hidden><legend>File types</legend><div id="recovery-format-groups"></div></fieldset>
+              </fieldset>
+              <details id="recovery-options"><summary>Advanced options</summary>
+                <details id="recovery-geometry"><summary>Partition and sector settings</summary><div class="recovery-inputs">
+                  <label>Partition sector offset<input type="number" id="recovery-offset" min="0" max="9007199254740991" step="1" value="0" required></label>
+                  <label>Sector size<select class="select" id="recovery-sector-size" aria-label="Sector size"><option value="512">512 bytes</option><option value="4096">4096 bytes</option></select></label>
+                </div></details>
+                <details id="recovery-limits"><summary>Recovery limits</summary><div class="recovery-inputs">
+                  <label>Maximum files<input type="number" id="recovery-max-files" min="1" max="10000" step="1" value="1000" required></label>
+                  <label>Maximum file size (MiB)<input type="number" id="recovery-max-file" min="1" max="1024" step="1" value="64" required></label>
+                  <label>Maximum total size (MiB)<input type="number" id="recovery-max-total" min="1" max="8192" step="1" value="512" required></label>
+                </div></details>
+              </details>
+              </div>
+              <fieldset class="recovery-step recovery-launch"><legend><span class="recovery-step-number">3</span> Recover into this case</legend>
+                <div id="recovery-ready" class="note">Choose a source image first.</div>
+                <button type="submit" class="btn" id="recovery-start" disabled><span data-recovery-icon="run"></span> Start recovery</button>
+                <p class="note" id="recovery-capabilities" role="status"></p>
+              </fieldset>
+            </form>
+          </aside>
+          <div class="recovery-output">
+            <div class="filterbar recovery-history"><label for="recovery-run">Recovery run</label><select class="select" id="recovery-run" disabled><option value="">No recovery runs</option></select><button type="button" class="btn" id="recovery-refresh" title="Refresh recovery runs" aria-label="Refresh recovery runs" disabled><span data-recovery-icon="refresh"></span></button><button type="button" class="btn" id="recovery-manifest" disabled><span data-recovery-icon="properties"></span> Download JSON manifest</button></div>
+            <div id="recovery-run-summary"></div>
+            <div id="recovery-results">
+              <div class="filterbar recovery-result-tools"><input type="search" class="search" id="recovery-filter" aria-label="Filter recovered files" placeholder="Search recovered files…" maxlength="500"></div>
+              <div id="recovery-kinds" class="recovery-kinds" role="group" aria-label="File types"></div>
+              <div class="recovery-result-panes">
+                <div class="recovery-file-pane"><div class="gridwrap recovery-grid"><table aria-label="Recovered file candidates"><thead><tr><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Size</th><th scope="col">Original location</th></tr></thead><tbody id="recovery-entries"></tbody></table><div id="recovery-no-results" class="recovery-empty"><span data-recovery-icon="files"></span><strong>Your recovered files appear here</strong><span>Choose an image, choose a method, then start recovery.</span><span class="note">Results and their source references stay with this case.</span></div></div>
+                  <div class="pager"><button type="button" class="btn" id="recovery-prev" aria-label="Previous recovery page" disabled>Previous</button><span id="recovery-range" role="status"></span><button type="button" class="btn" id="recovery-next" aria-label="Next recovery page" disabled>Next</button></div>
+                </div>
+                <aside id="recovery-inspector" aria-label="File inspector">
+                  <div id="recovery-inspector-empty" class="recovery-empty"><span data-recovery-icon="file"></span><strong>Select a recovered file</strong><span>Preview it here and inspect its source details.</span></div>
+                  <section id="recovery-selection" aria-label="Selected recovered file" hidden>
+                    <div class="recovery-selection-title"><span id="recovery-selected-icon"></span><h3 id="recovery-selected-name"></h3></div>
+                    <p class="note" id="recovery-file-state"></p>
+                    <button type="button" class="btn" id="recovery-download"><span data-recovery-icon="download"></span> Download selected file</button>
+                    <div class="subtabs" role="tablist" aria-label="Recovered file view"><button type="button" class="subtab active" role="tab" id="recovery-tab-preview" aria-selected="true" aria-controls="recovery-panel-preview" data-recovery-tab="preview">Preview</button><button type="button" class="subtab" role="tab" id="recovery-tab-text" aria-selected="false" aria-controls="recovery-panel-text" data-recovery-tab="text" tabindex="-1">Text</button><button type="button" class="subtab" role="tab" id="recovery-tab-hex" aria-selected="false" aria-controls="recovery-panel-hex" data-recovery-tab="hex" tabindex="-1">Hex</button><button type="button" class="subtab" role="tab" id="recovery-tab-details" aria-selected="false" aria-controls="recovery-panel-details" data-recovery-tab="details" tabindex="-1">Details</button></div>
+                    <div id="recovery-panel-preview" role="tabpanel" aria-labelledby="recovery-tab-preview"><div class="recovery-visual-preview"><img id="recovery-image-preview" alt="Recovered image preview" hidden><div id="recovery-preview-placeholder"></div></div><p class="note" id="recovery-image-note"></p></div>
+                    <div id="recovery-panel-text" role="tabpanel" aria-labelledby="recovery-tab-text" hidden><pre id="recovery-preview-text" tabindex="0"></pre></div>
+                    <div id="recovery-panel-hex" role="tabpanel" aria-labelledby="recovery-tab-hex" hidden><pre id="recovery-preview-hex" tabindex="0"></pre></div>
+                    <div id="recovery-panel-details" role="tabpanel" aria-labelledby="recovery-tab-details" hidden><dl id="recovery-provenance"></dl></div>
+                    <p class="note" id="recovery-preview-status" role="status"></p>
+                  </section>
+                </aside>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="note recovery-status" id="recovery-status" role="status">Open a case to recover files.</p>
       </div>
 
       <div id="imports-view" role="tabpanel" aria-labelledby="tab-imports" tabindex="0" style="display:none;flex-direction:column;flex:1;min-height:0">
@@ -3702,6 +3785,7 @@
 <script src="static/report-drafts.js"></script>
 <script src="static/report-studio.js"></script>
 <script src="static/disk-explorer.js"></script>
+<script src="static/recovery.js"></script>
 <script src="static/memory-explore.js"></script>
 <script src="static/memory-explore-records.js"></script>
 <script src="static/memory-archive.js"></script>

@@ -1,3 +1,28 @@
+# Kogarasu 0.18.0 — Graphical file recovery and carving
+
+Open **Files & recovery** in a case to recover deleted filesystem entries or find
+file candidates in an acquired RAW, split RAW or EWF image. Select the image,
+choose the method and start recovery. The workspace keeps Kogarasu's Qt-style
+controls, with graphical partition choices, file-family filters and a tabbed
+inspector. Advanced geometry and storage limits remain available.
+
+File-type carving recognizes 17 structures: PNG, JPEG, GIF, BMP, PDF, RTF, ZIP,
+RAR, 7-Zip, GZIP, Windows PE executables, ELF, SQLite, EVTX, registry hives,
+uncompressed Prefetch and LNK. Deleted filesystem extraction uses Sleuth Kit and
+is independent of file type. Office Open XML containers are recovered as ZIP.
+
+Inspect bounded text/hex, sanitized image previews and full source details.
+Verified downloads, source fingerprints, logical offsets or deleted-entry
+metadata, output hashes and warnings stay with the case through portable
+handoffs. Sources remain read-only and recovered content is not executed.
+
+Carved files remain candidates. Unsupported structures, fragmentation and
+overwritten data can prevent recovery; ambiguous or truncated outputs carry
+partial status and warnings. Processing is bounded by the recorded time, scan
+and retained-output limits. See the [recovery guide](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.0/docs/host/RECOVERY.md)
+and [qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.0/docs/validation/reports/20261220-recovery-workbench.md)
+for support, checks and limitations.
+
 # Kogarasu 0.17.10 — Cross-case search and YARA library fixes
 
 Cross-case search keeps the current case open while showing results from other

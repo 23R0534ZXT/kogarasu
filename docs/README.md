@@ -8,6 +8,7 @@ guides describe the Windows interface and its bundled tools.
 | Task | Guide |
 | --- | --- |
 | Start Host and investigate a sample CSV | [Quick start](../README.md#quick-start) |
+| Recover deleted files and carve candidates | [Files & recovery](host/RECOVERY.md) |
 | Import and review a case | [Investigation workflow](../README.md#investigation-workflow) · [Host guide](host/README.md) |
 | Build, isolate or upgrade an installation | [Deployment guide](../deploy/host/README.md) |
 | Check a reader or a known limit | [Reader coverage](host/LINUX-READERS.md) · [Host status](host/STATUS.md) |

@@ -10,12 +10,12 @@ Trace findings back to the original evidence and export client reports in Englis
 
 [![Latest release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest) [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml) · [AGPL v3](#license)
 
-## What's new in 0.17.10
+## What's new in 0.18.0
 
-- **Cross-case search** keeps your current case open while you review matches from other cases.
-- **YARA library** loads saved rules before enabling the editor, preserving new rule text during startup.
+- **Files & recovery** extracts deleted entries and carves 17 image, document, archive, executable and forensic-artifact structures from acquired disk images.
+- **Graphical recovery** keeps the Qt-style interface, with source and partition selection, family filters, image previews and a detailed inspector.
 
-[0.17.10 release notes and downloads](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.17.10)
+[0.18.0 release notes and downloads](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.18.0)
 
 ## Quick start
 
@@ -389,6 +389,20 @@ Select **Analyse image…** to run the artifact readers and add their grids to
 also appear in Disk explorer after the scan completes. For NTFS, the explorer
 can browse accessible `$Extend` entries and preview or collect `$UsnJrnl:$J`.
 
+## Recover deleted files and carve candidates
+
+Open **Files & recovery** to extract deleted filesystem entries through Sleuth Kit
+or carve 17 recognized image, document, archive, executable and forensic-artifact structures from the whole logical image. Recovery accepts
+RAW and EWF images, including their numbered segments, and retains source fingerprints,
+original paths/inodes or byte offsets, output SHA-256 hashes and per-file warnings.
+Choose file and byte limits before starting; cancellation and limited runs retain
+their completed outputs and honest status in the case and portable handoffs.
+
+Carved candidates are not validated documents, and deleted bytes may have been
+overwritten, fragmented or discarded by TRIM. Filter files by family, inspect the graphical or text/hex preview and use
+verified attachment downloads for further analysis. See the [recovery guide](docs/host/RECOVERY.md)
+for source support, filesystem and EWF limits, storage budgets and result meanings.
+
 ## Document templates and local inference
 
 In **Cases → Case information**, record the analyst and describe what each archive contains.
@@ -463,7 +477,7 @@ layout, hardware and available resources. See the [0.10.1 qualification](docs/va
 | Interface language | English. |
 | Erasure | Quick erase performs filesystem deletion. DoD modes verify the final overwrite. SSDs, journaling filesystems and snapshots can retain copies. |
 | Access control | Local, single-analyst operation. Bind the Docker port to loopback. |
-| Acquisition | Host reads supported images and artifacts. Use dedicated tools for disk imaging, carving, decryption and OCR. |
+| Acquisition | Host reads supported images and artifacts and offers bounded file-type candidate carving. Use dedicated tools for disk imaging, broader recovery, decryption and OCR. |
 | Detections | Treat alerts and inferred links as leads and verify them against the original records. |
 | Plug-ins and paths | .NET plug-ins run with the user's rights. Windows paths beyond 260 characters may require `LongPathsEnabled=1`. |
 
