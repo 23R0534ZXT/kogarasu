@@ -1,0 +1,223 @@
+name: 0.18.1 remaining release qualification
+
+# This branch qualifies an unpublished candidate. Nothing here creates release
+# tags, updates a registry, or calls the publication workflows.
+on:
+  push:
+    branches: [release/0.18.1-audit]
+    paths-ignore: ['docs/**', '*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: release-qualification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: 19 native Windows checks
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      QT_QPA_PLATFORM: windows
+      FIREBLADE_TEST_SMB: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install source test dependencies
+        run: >-
+          python -m pip install --only-binary=:all: -r requirements/development.txt
+      - name: Prepare real native tools and execute all 19 required checks
+        shell: pwsh
+        run: ./scripts/qualification/release_0181_windows.ps1 -ExpectedHead '${{ github.sha }}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-windows
+          overwrite: true
+          path: artifacts/qualification-remaining/windows/
+          if-no-files-found: error
+          retention-days: 30
+
+  kernel:
+    name: Actual Landlock filesystem and network isolation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the sandbox's system dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libseccomp2
+          python -m pip install 'pytest>=8,<10'
+      - name: Require actual Landlock ABI 3 or newer on the host kernel
+        run: >-
+          python -m scripts.qualification.release_0181_kernel
+          --report artifacts/qualification-remaining/kernel/kernel.json
+      - name: Execute the required sandbox test and reject skips
+        run: >-
+          python -m scripts.qualification.release_0181 --scope kernel --noconftest
+          --out artifacts/qualification-remaining/kernel
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-kernel
+          overwrite: true
+          path: artifacts/qualification-remaining/kernel/
+          if-no-files-found: error
+          retention-days: 30
+
+  host:
+    name: Clean production Host Dockerfile build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record fresh runner storage and Docker runtime
+        run: |
+          mkdir -p artifacts/qualification-remaining/host
+          df -h | tee artifacts/qualification-remaining/host/disk-before.txt
+          docker info | tee artifacts/qualification-remaining/host/docker-before.txt
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the unchanged production Dockerfile without build cache
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          no-cache: true
+          pull: true
+          push: false
+          load: true
+          tags: kogarasu-host:qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          labels: |
+            org.opencontainers.image.version=0.18.1
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Verify the exact runtime, source inventory, readers and worker
+        run: >-
+          python -m scripts.qualification.release_0181_images --kind host
+          --image kogarasu-host:qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          --out artifacts/qualification-remaining/host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-host
+          overwrite: true
+          path: artifacts/qualification-remaining/host/
+          if-no-files-found: error
+          retention-days: 30
+
+  driver:
+    name: Clean production Driver Dockerfile build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record fresh runner storage and Docker runtime
+        run: |
+          mkdir -p artifacts/qualification-remaining/driver
+          df -h | tee artifacts/qualification-remaining/driver/disk-before.txt
+          docker info | tee artifacts/qualification-remaining/driver/docker-before.txt
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the unchanged Driver Dockerfile without build cache
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/host/Dockerfile.driver
+          platforms: linux/amd64
+          no-cache: true
+          pull: true
+          push: false
+          load: true
+          tags: kogarasu-driver:qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          labels: |
+            org.opencontainers.image.version=0.18.1
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Verify Driver source, service and local Docker connection
+        run: >-
+          python -m scripts.qualification.release_0181_images --kind driver
+          --image kogarasu-driver:qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          --out artifacts/qualification-remaining/driver
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qualification-driver
+          overwrite: true
+          path: artifacts/qualification-remaining/driver/
+          if-no-files-found: error
+          retention-days: 30
+
+  qualification:
+    name: All remaining validations must succeed
+    runs-on: ubuntu-24.04
+    if: always()
+    needs: [windows, kernel, host, driver]
+    steps:
+      - name: Require every platform and clean build to finish successfully
+        env:
+          QUALIFICATION_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          results = json.loads(os.environ['QUALIFICATION_RESULTS'])
+          failures = {name: job['result'] for name, job in results.items() if job['result'] != 'success'}
+          assert not failures, failures
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: qualification-*
+          path: proofs
+      - name: Reconcile required passing receipts against this commit
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          summary = {'commit': os.environ['GITHUB_SHA'], 'passed': True, 'receipts': {}}
+          for name, expected in [('windows', 19), ('kernel', 1), ('host', None), ('driver', None)]:
+              path = Path('proofs') / ('qualification-' + name) / 'result.json'
+              data = json.loads(path.read_text())
+              assert data['passed'] is True, (name, data)
+              assert data['commit'] == summary['commit'], (name, data)
+              if expected is not None:
+                  assert data['executed'] == expected, (name, data)
+              summary['receipts'][name] = data
+          Path('qualification-summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualification-complete
+          overwrite: true
+          path: qualification-summary.json
+          if-no-files-found: error
+          retention-days: 30

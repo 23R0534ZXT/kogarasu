@@ -1,0 +1,28 @@
+{
+  "version": "0.18.1",
+  "audited_commit": "3a6533d2f8963c1c73c0f1b453ed0322b92d347d",
+  "windows": [
+    "tests/core/test_native_batches.py::test_evtx_summary_validates_localized_record_counts[\\xa0-oem]",
+    "tests/core/test_external_archives_windows.py::test_installed_7zip_reads_ordinary_cab_and_7z",
+    "tests/core/test_external_archives_windows.py::test_windows_pipes_enforce_bounds_and_cancellation",
+    "tests/core/test_external_archives_windows.py::test_failed_windows_7zip_member_keeps_no_corrupt_output",
+    "tests/core/test_external_archives_windows.py::test_windows_encrypted_headers_verify_before_returning_members",
+    "tests/core/test_external_archives_windows.py::test_windows_decoder_discovery_ignores_files_in_current_directory",
+    "tests/core/test_external_archives_windows.py::test_solid_cab_reads_named_verified_members_together",
+    "tests/core/test_external_archives_windows.py::test_solid_7zip_reads_named_members_including_nested_directories",
+    "tests/core/test_external_archives_windows.py::test_solid_7zip_retries_individually_on_crc_mismatch",
+    "tests/core/test_external_archives_windows.py::test_solid_cab_retries_individually_if_decoders_disagree[bytes]",
+    "tests/core/test_external_archives_windows.py::test_solid_cab_retries_individually_if_decoders_disagree[missing_name]",
+    "tests/core/test_external_archives_windows.py::test_solid_cab_preserves_shared_budget_and_cancels_before_publication",
+    "tests/web/test_upload_folder.py::test_sibling_mkdir_during_windows_upload_path_resolution",
+    "tests/web/test_upload_folder.py::test_extended_upload_parent_requires_a_matching_physical_ancestor",
+    "tests/core/test_audit_fix_ingestion_plugins.py::test_dictionary_reader_keeps_the_union_and_nonnull_types[FIREBLADE_LEGACY_PLUGIN_HOST-FIREBLADE_LEGACY_PLUGIN_FIXTURE-LegacyDictionaryReader]",
+    "tests/core/test_native_windows_storage.py::test_windows_extended_long_unicode_paths",
+    "tests/core/test_native_windows_storage.py::test_actual_unc_import_export_reopen_and_source_alias_protection",
+    "tests/windows/test_native.py::test_default_case_directory_is_user_local_appdata",
+    "tests/windows/test_native.py::test_windows_locked_export_keeps_existing_file"
+  ],
+  "kernel": [
+    "tests/test_memory_worker_sandbox.py::test_worker_reads_its_dump_and_symbols_and_denies_another_cases_data_and_network"
+  ]
+}
