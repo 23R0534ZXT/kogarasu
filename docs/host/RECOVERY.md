@@ -51,6 +51,13 @@ every arbitrary file or reconstruct overwritten data.
 
 Framing uses signatures, container records or declared extents. It does not execute
 an executable, follow a shortcut, extract archive members or validate a finding.
+PNG framing follows chunk lengths through a zero-length IEND chunk, so IEND-like
+bytes inside IDAT or ancillary metadata do not terminate the file. A truncated
+chunk or checksum remains partial; the framing does not validate chunk checksums
+or decoded pixels. JPEG framing follows segment lengths and entropy-coded scans,
+keeping EXIF thumbnails, comments and other metadata within the outer image.
+An embedded thumbnail's EOI marker does not terminate the outer JPEG. These
+structural boundaries do not establish content integrity or authenticity.
 PE DOS-to-PE header offsets must fit the 8 MiB metadata budget. ELF extended
 numbering remains partial. PE/ELF overlays may be absent. PDF framing stops at the
 first EOF marker, so later incremental revisions may be absent. Office Open XML is recovered as a ZIP container;
@@ -101,16 +108,25 @@ image as well.
 | One output file | 64 MiB | 1 GiB |
 | Total retained output | 512 MiB | 8 GiB |
 
-Recovery shares a 600-second budget across source fingerprinting, analysis and
-output verification/publication. Fingerprinting a large source can consume this
-budget before extraction begins. The engine also limits scanning to 16 GiB, each
+Recovery shares a 600-second acquisition budget across source fingerprinting and
+analysis. Fingerprinting a large source can consume this budget before extraction
+begins. Completed outputs then have a separate, bounded 120-second finalization
+budget for full fingerprint verification, copying and verification of the case
+copy. Both limits are recorded in the receipt. Finalization does not extend the
+image scan or its acquisition budgets. The engine also limits scanning to 16 GiB, each
 Sleuth Kit process to 120 seconds, captured filesystem metadata to 8 MiB and parsed
 metadata entries to 20,000. A large image can therefore yield a bounded subset even
 when the case has ample free space. Later download verification performs an
 additional read outside the recovery run's budget.
 
 Use the running job's **Stop** control to cancel. Completed outputs remain available;
-an unfinished extraction can be discarded. A run that hits a limit is labelled
+an unfinished extraction or an incompletely verified copy can be discarded. If
+finalization stops, outputs already fully verified remain available. A final source
+identity check still runs after cancellation or a time limit; a changed source
+invalidates every output from that run. If a later copy fails with an I/O error
+and the receipt can still be persisted, completed verified files remain listed
+in the failed run. Persistent storage exhaustion that also prevents receipt
+writes is outside this guarantee. A run that hits a limit is labelled
 `limited`; cancellation is labelled `cancelled`. Retained partial files carry their
 own warnings. These states remain visible in run history and the JSON manifest.
 An interrupted Host session remains identifiable after reopening the case.

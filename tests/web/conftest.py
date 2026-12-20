@@ -58,8 +58,23 @@ if FOLDER:
                 if response.request.resource_type != "document" or response.status != 200:
                     return
                 try:
-                    if response.request.frame == page.main_frame:
-                        record["document_hashes"].add(hashlib.sha1(response.body()).hexdigest())
+                    if response.request.frame != page.main_frame:
+                        return
+                    headers = response.headers
+                    disposition = (
+                        headers.get("content-disposition", "").split(";", 1)[0].strip().casefold()
+                    )
+                    if disposition == "attachment":
+                        return  # A native download does not replace the rendered Host page.
+                    content_type = (
+                        headers.get("content-type", "").split(";", 1)[0].strip().casefold()
+                    )
+                    if not content_type:
+                        record["document_error"] = True  # Do not certify an unknown document type.
+                        return
+                    if content_type not in ("text/html", "application/xhtml+xml"):
+                        return
+                    record["document_hashes"].add(hashlib.sha1(response.body()).hexdigest())
                 except Exception:  # noqa: BLE001 - an unverifiable page must not count as coverage
                     record["document_error"] = True
 

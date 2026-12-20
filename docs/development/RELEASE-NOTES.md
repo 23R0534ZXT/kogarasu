@@ -1,3 +1,43 @@
+# Kogarasu 0.18.1 — Case continuity and analyst workflow corrections
+
+This maintenance release follows an independent campaign of new failure and
+cross-feature scenarios, rather than relying only on the existing regression suite.
+See the [qualification record](../validation/reports/0.18.1.md) for measured coverage
+and platform limits. Successful tests do not certify the absence of all defects.
+
+- **Archive and resume:** a local import whose files were parsed before its session
+  commit failed now travels in the archive before local storage is released. Verified
+  portable source directories also remain eligible for subsequent archival.
+- **Files & recovery:** fully verified outputs survive a stop or scan deadline.
+  Publication has a separate bounded 120-second verification budget. JPEG metadata
+  thumbnails and PNG ancillary chunks no longer truncate the parent image. Switching
+  from an empty carving selection to deleted-entry recovery works normally.
+  A later output-copy failure also preserves completed verified copies when the
+  receipt remains writable; a changed source still invalidates every output.
+- **YARA library:** downloaded rule text preserves edits entered while loading.
+  Saving waits for successful loading, freezes the editor during the write and keeps
+  responses from a prior selection or case from changing the current editor.
+- **Memory exploration:** record action buttons wrap within their column. Both
+  Show on graph and Open source row remain reachable, including records beyond
+  the initial graph preview and later record pages.
+- **Desktop compatibility:** grids with pinned panels initialize under Qt 6.12
+  without hanging. The panels retain synchronized scrolling and selection, and
+  return keyboard focus to the main grid when clicked. Keyboard navigation from
+  a pinned column selects and copies the new row rather than the previous one,
+  while preserving Ctrl/Shift selection. Shift-click ranges also stay consistent
+  across the central and pinned panels and after changing pinned columns.
+- **Search and Timeline:** Save case and Save session work while a temporary overview
+  grid is open. The saved session retains the original analysis, view and display.
+- **Grid and filters:** added provenance names use free suffixes when source fields
+  have the same names. Legacy analyses gain stable, distinct display names on opening
+  without rewriting source metadata or shifting column indices. Advanced filters
+  accept signed minimum literals such as `-32768s` and `-9223372036854775808L`.
+  Typed arguments retain their declared CLR type after positive, negative and
+  nested signs, as checked against the real managed host.
+- **Help and qualification tools:** memory and recovery features lead to their own
+  workspaces. The visual tour traverses visible tabs by identity and ignores controls
+  hidden inside closed disclosure widgets.
+
 # Kogarasu 0.18.0 — Graphical file recovery and carving
 
 Open **Files & recovery** in a case to recover deleted filesystem entries or find

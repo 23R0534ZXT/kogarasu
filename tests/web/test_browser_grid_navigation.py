@@ -35,6 +35,14 @@ def _evidence_with_bookmarks(server, name):
     return identifier
 
 
+def _wait_for_tree_search(page, term):
+    # Large trees apply the input in a deferred render. Wait for that render's
+    # requested term before asserting the complete set of mounted leaves.
+    page.wait_for_function(
+        "term => treeSearchTimer === null && treeState.term === term", arg=term.lower()
+    )
+
+
 def test_large_collection_tree_shows_all_grids_without_rebuilding_on_selection(server):
     name = "Complete collection tree"
     make_case(server, name, "Label\nEvidence\n")
@@ -64,9 +72,11 @@ def test_large_collection_tree_shows_all_grids_without_rebuilding_on_selection(s
         expect(page.locator('#tree [data-analysis="49999"]')).to_be_visible()
         expect(page.locator("#tree [data-tree-more], #tree [data-tree-prev]")).to_have_count(0)
         page.fill("#tree-search", "Grid 49999.evtx")
+        _wait_for_tree_search(page, "Grid 49999.evtx")
         expect(page.locator("#tree [data-analysis]")).to_have_count(1)
         expect(page.locator("#tree [data-analysis]")).to_contain_text("Grid 49999")
         page.fill("#tree-search", "")
+        _wait_for_tree_search(page, "")
         expect(page.locator("#tree [data-analysis]")).to_have_count(50000)
         page.evaluate("""() => {
           state.analysis = 49999;
@@ -90,9 +100,11 @@ def test_combined_grid_source_search_shows_all_matches(server):
         }""")
         assert len(page.locator("#tree [data-analysis]").get_attribute("title")) < 2000
         page.fill("#tree-search", "Source-")
+        _wait_for_tree_search(page, "Source-")
         expect(page.locator("#tree [data-tree-match]")).to_have_count(50000)
         expect(page.locator("#tree [data-tree-match]").last).to_contain_text("Source-49999.evtx")
         page.fill("#tree-search", "Source-49999.evtx")
+        _wait_for_tree_search(page, "Source-49999.evtx")
         expect(page.locator("#tree [data-tree-match]")).to_have_count(1)
         expect(page.locator("#tree [data-tree-match]")).to_contain_text("Source-49999.evtx")
 

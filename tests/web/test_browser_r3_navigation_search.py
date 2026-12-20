@@ -367,7 +367,27 @@ def test_library_search_can_use_the_real_grid_in_another_case(server):
     with browser_page(server[0], name) as page:
         page.select_option("#search-scope", "library")
         page.fill("#search", "LibraryNeedle")
-        page.click("#search-submit")
+        with page.expect_response(
+            lambda response: response.url == f"{server[0]}/api/cases/{first}/tasks"
+            and response.request.method == "POST"
+            and response.request.post_data_json.get("kind") == "search-library"
+        ) as started:
+            page.click("#search-submit")
+        assert started.value.ok
+        job = started.value.json()["job"]
+        # This module's case library grows between tests. The search is a real
+        # background job; its completion precedes the short UI content assertion.
+        page.wait_for_function(
+            "owner => ![...activeOperations.values()].some(operation => "
+            "operation.caseId === owner && operation.taskKind === 'search-library')",
+            arg=first,
+        )
+        terminal = page.request.get(f"{server[0]}/api/tasks/{job}")
+        assert terminal.ok
+        result = terminal.json()
+        assert result["status"] == "done", result
+        assert result["result"]["total"] == 2
+        assert {case["case"] for case in result["result"]["cases"]} == {first, other}
         expect(page.locator("#global-summary")).to_contain_text("2 hit(s)")
         page.locator("#search-modal [data-act='settings-close']").click()
         source = page.locator("#search-result-source")

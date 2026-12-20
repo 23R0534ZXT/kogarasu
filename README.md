@@ -10,12 +10,14 @@ Trace findings back to the original evidence and export client reports in Englis
 
 [![Latest release](https://img.shields.io/github/v/release/23R0534ZXT/kogarasu)](https://github.com/23R0534ZXT/kogarasu/releases/latest) [![Host validation](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml/badge.svg?branch=main)](https://github.com/23R0534ZXT/kogarasu/actions/workflows/host.yml) · [AGPL v3](#license)
 
-## What's new in 0.18.0
+## What's new in 0.18.1
 
-- **Files & recovery** extracts deleted entries and carves 17 image, document, archive, executable and forensic-artifact structures from acquired disk images.
-- **Graphical recovery** keeps the Qt-style interface, with source and partition selection, family filters, image previews and a detailed inspector.
+- **Recovery** retains fully verified outputs when stopped and preserves JPEG thumbnails and PNG metadata inside the recovered image.
+- **Case archives** preserve imports awaiting publication, including portable source directories.
+- **Analyst workflows** preserve YARA edits during loading and saving, and save cases and sessions from search and timeline overviews.
+- **Grid filters** distinguish source columns from homonymous provenance fields and accept signed numeric limits.
 
-[0.18.0 release notes and downloads](https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.18.0)
+[0.18.1 release notes](docs/development/RELEASE-NOTES.md) · [Qualification](docs/validation/reports/0.18.1.md)
 
 ## Quick start
 

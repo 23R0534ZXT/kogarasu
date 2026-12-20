@@ -2,6 +2,10 @@
 
 Le moteur est Python + DuckDB + Qt. Un hôte .NET autonome exécute les lecteurs TLE installés reconnus par en-tête et les fonctions choisies par l’utilisateur. Aucun serveur ni `eval` Python n’est ajouté. Les fichiers d’origine restent en lecture seule ; leur empreinte et leur schéma d’acquisition ne sont jamais remplacés par les colonnes dérivées.
 
+Les imports de collections ajoutent les colonnes `Fireblade_ArtifactSource` et `Fireblade_Parser` lorsqu’une provenance est fournie. Si une colonne source porte déjà l’un de ces noms, seule la nouvelle colonne reçoit le premier suffixe libre `_1`, `_2`, etc., sans distinction de casse. Les noms et les valeurs des colonnes source conservent leurs positions ; les filtres et exports peuvent adresser chaque colonne séparément.
+
+À l’ouverture d’une analyse 0.18.0 comportant ces doublons, les libellés de provenance sont distingués en mémoire, également en lecture seule. Les noms des colonnes dérivées déjà présentes réservent leurs suffixes. Les métadonnées d’acquisition, les données et les indices des vues et annotations enregistrées restent inchangés.
+
 ## Expressions
 
 Le parseur produit un arbre contrôlé, puis du SQL paramétré. Les identifiants proviennent du schéma, les fonctions d’un registre explicite. Les valeurs invalides dans les conversions donnent NULL. Les expressions ont des limites de taille/profondeur pour empêcher un fichier de configuration de bloquer l’interface.
@@ -91,7 +95,7 @@ La qualification ajoute des objets avec état privé, cycles/références partag
 
 ## Critères avancés, nouveau lot
 
-La grammaire ajoute les champs simples sans crochets, l’échappement `@` des mots réservés, les caractères suffixés `c`, les GUID entre accolades, les suffixes numériques `s/b/f/m/d/L/UL` et les constantes `#!…!#` de date/heure seules. Les GUID ne sont comparables que par égalité/différence. Les limites de types entiers et flottants sont vérifiées. Les `DateOnly`/`TimeOnly` fournis par un lecteur CLR moderne gardent leur représentation ISO et leurs ticks ; les arguments de fonctions .NET conservent aussi les types de constantes déclarés. Le CLR4 ne fournit pas les types `DateOnly`/`TimeOnly` natifs.
+La grammaire ajoute les champs simples sans crochets, l’échappement `@` des mots réservés, les caractères suffixés `c`, les GUID entre accolades, les suffixes numériques `s/b/f/m/d/L/UL` et les constantes `#!…!#` de date/heure seules. Les GUID ne sont comparables que par égalité/différence. Les limites de types entiers et flottants sont vérifiées, y compris les minima signés `-32768s` et `-9223372036854775808L`. Les `DateOnly`/`TimeOnly` fournis par un lecteur CLR moderne gardent leur représentation ISO et leurs ticks ; les arguments de fonctions .NET conservent aussi les types de constantes déclarés. Le CLR4 ne fournit pas les types `DateOnly`/`TimeOnly` natifs.
 
 Le compilateur de collections distingue les scopes de lambdas. `[Collection][condition]` et `[Collection][]` deviennent des tests d’existence ; `[^.Champ]` et les préfixes successifs `^.^.` accèdent aux parents. Les champs numériques JSON sont comparés numériquement aux parents ; les chaînes JSON restent textuelles. Les dépendances aux colonnes parentes sont incluses dans l’évaluation paginée des couleurs et l’adaptation des règles partagées. La migration XML renomme les alias de colonnes du contexte racine sans renommer les propriétés des objets enfants.
 

@@ -23,14 +23,14 @@ FORMAT_CATALOG = {
             "PNG image",
             "images",
             "png",
-            "PNG signature through IEND marker; integrity unverified.",
+            "PNG chunk lengths through the zero-length IEND chunk; content and checksums remain unverified.",
         ),
         _entry(
             "jpeg",
             "JPEG image",
             "images",
             "jpg",
-            "JPEG signature through EOI marker; integrity unverified.",
+            "JPEG segments and entropy-coded scans through EOI; embedded thumbnails stay inside their metadata segment.",
         ),
         _entry(
             "gif", "GIF image", "images", "gif", "GIF records and sub-blocks through the trailer."
@@ -332,6 +332,92 @@ class GifFrame(SequenceFrame):
             self.skip(data[0], lambda _: self.take(1, self.subblock))
         else:
             self.take(1, self.record)
+
+
+class PngFrame(SequenceFrame):
+    """Walk chunk extents without treating bytes inside a payload as markers."""
+
+    def __init__(self):
+        super().__init__()
+        self.skip(8, lambda _: self.next_chunk())
+
+    def next_chunk(self):
+        self.take(8, self.chunk_header)
+
+    def chunk_header(self, data):
+        length = int.from_bytes(data[:4], "big")
+        kind = data[4:8]
+        if length > 2**31 - 1 or not kind.isalpha():
+            raise InvalidHeader("Invalid PNG chunk length or type.")
+        if kind == b"IEND" and length:
+            raise InvalidHeader("PNG IEND chunk must have zero payload length.")
+        # Skip the checksum as part of the extent without interpreting it as
+        # evidence of integrity. A short payload or checksum stays partial.
+        self.skip(length + 4, lambda _: self.finish() if kind == b"IEND" else self.next_chunk())
+
+
+class JpegFrame(SequenceFrame):
+    """Skip length-delimited metadata before looking for markers in scan data."""
+
+    def __init__(self):
+        super().__init__()
+        self.scanning = False
+        self.scan_after_payload = False
+        self.skip(2, lambda _: self.next_marker())
+
+    def next_marker(self):
+        self.take(1, self.marker_prefix)
+
+    def marker_prefix(self, data):
+        if data != b"\xff":
+            raise InvalidHeader("JPEG segment has no marker prefix.")
+        self.take(1, self.marker)
+
+    def marker(self, data):
+        marker = data[0]
+        if marker == 0xFF:  # Marker fill bytes.
+            self.take(1, self.marker)
+        elif marker == 0xD9:
+            self.finish()
+        elif marker in (0x00, 0xD8):
+            raise InvalidHeader("Unexpected JPEG stuffed byte or nested image marker.")
+        elif marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            self.next_marker()
+        else:
+            self.scan_after_payload = marker == 0xDA or (marker == 0xDC and self.scan_after_payload)
+            self.scanning = False
+            self.take(2, self.segment_size)
+
+    def segment_size(self, data):
+        length = int.from_bytes(data, "big")
+        if length < 2:
+            raise InvalidHeader("JPEG segment is shorter than its length field.")
+        self.skip(length - 2, lambda _: self.after_payload())
+
+    def after_payload(self):
+        self.scanning = self.scan_after_payload
+        if not self.scanning:
+            self.next_marker()
+
+    def feed(self, data):
+        if self.scanning:
+            index = data.find(b"\xff")
+            if index < 0:
+                return Step(len(data))
+            if index:
+                return Step(index)
+            if len(data) < 2:
+                return Step(0)
+            if data[1] == 0x00 or 0xD0 <= data[1] <= 0xD7:
+                return Step(2)  # Escaped entropy byte or restart marker.
+            if data[1] == 0xFF:
+                return Step(1)
+            # DNL can occur inside an entropy-coded segment; every other
+            # length-delimited marker returns to marker parsing until SOS.
+            self.scan_after_payload = data[1] == 0xDC
+            self.next_marker()
+            self.scanning = False
+        return super().feed(data)
 
 
 class RtfFrame:
@@ -943,9 +1029,9 @@ def create_frame(kind, data):
     if len(data) < minimum:
         return None
     if kind == "png":
-        return FooterFrame(b"\0\0\0\0IEND\xaeB`\x82", 8)
+        return PngFrame()
     if kind == "jpeg":
-        return FooterFrame(b"\xff\xd9", 2)
+        return JpegFrame()
     if kind == "pdf":
         return FooterFrame(
             b"%%EOF", 5, ["The first PDF EOF marker may omit later incremental revisions."]

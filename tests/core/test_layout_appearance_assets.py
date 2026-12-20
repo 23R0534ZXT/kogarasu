@@ -134,26 +134,22 @@ def test_high_priority_is_imported_and_persisted_for_rows_and_rules(tmp_path, op
 
 @pytest.mark.parametrize("format", ["PNG", "JPEG", "BMP", "GIF"])
 def test_raster_wrappers_are_canonicalized_without_following_metadata(format):
-    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-    from PySide6.QtGui import QColor, QImage, QImageWriter
+    from io import BytesIO
 
-    if format.encode().lower() not in [
-        bytes(x).lower() for x in QImageWriter.supportedImageFormats()
-    ]:
-        pytest.skip("Image encoder unavailable; decoding remains guarded by Qt")
-    image = QImage(5, 7, QImage.Format_RGB32)
-    image.fill(QColor("blue"))
-    data = QByteArray()
-    stream = QBuffer(data)
-    stream.open(QIODevice.WriteOnly)
-    assert image.save(stream, format)
+    from PIL import Image
+    from PySide6.QtGui import QImage
+
+    # Exercise Qt's decoder independently of its encoder capabilities (notably GIF).
+    data = BytesIO()
+    Image.new("RGB", (5, 7), "blue").save(data, format=format)
     envelope = (
         b"\x00\x01\x00\x00\x00\xff\xff\xff\xff"
         + b"System.Drawing.Bitmap"
-        + bytes(data)
+        + data.getvalue()
         + b"C:/never-follow-this-file"
     )
     normalized = normalize_image(base64.b64encode(envelope).decode())
     decoded = QImage.fromData(image_bytes(normalized))
-    assert decoded.size() == image.size() and decoded.pixelColor(2, 2).blue() > 200
+    assert (decoded.width(), decoded.height()) == (5, 7)
+    assert decoded.pixelColor(2, 2).blue() > 200
     assert image_bytes(normalized).startswith(b"\x89PNG")

@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 import httpx
 import pytest
+from _audit import pick_import_source
 from _browser import browser_page
 from conftest import make_case
 from playwright.sync_api import expect
@@ -186,9 +187,9 @@ def test_import_evidence_registers_a_memory_image(server):
     endpoint = f"{server[0]}/api/cases/{identifier}/memory"
 
     with browser_page(server[0], name) as page:
-        page.get_by_role("button", name="Import evidence", exact=True).click()
-        page.get_by_role("button", name="Analyse a memory image…", exact=True).click(timeout=1500)
+        pick_import_source(page, "memory-import")
         dialog = page.get_by_role("dialog", name="Add memory image")
+        expect(dialog).to_be_visible()
         dialog.get_by_label("Memory image file").set_input_files(
             {
                 "name": "WK-03.raw",
@@ -196,7 +197,12 @@ def test_import_evidence_registers_a_memory_image(server):
                 "buffer": b"dummyRAM",
             }
         )
-        dialog.get_by_role("button", name="Add image", exact=True).click()
+        with page.expect_response(
+            lambda response: response.url.startswith(endpoint + "/sources?")
+            and response.request.method == "POST"
+        ) as imported:
+            dialog.get_by_role("button", name="Add image", exact=True).click()
+        assert imported.value.status == 201
         expect(page.get_by_role("tab", name="Memory", exact=True)).to_have_attribute(
             "aria-selected", "true"
         )

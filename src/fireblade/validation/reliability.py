@@ -78,7 +78,7 @@ def verify_mixed_cases(app, directory, settings=None, pack=None, browser_evidenc
         index = next(
             i
             for i, doc in enumerate(window.documents)
-            if Path(doc.source_info["path"]).name == "WebCache.csv"
+            if Path(doc.source_info["path"]).stem == "WebCache"
         )
         window.switch_document(index)
         settle()

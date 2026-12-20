@@ -26,6 +26,7 @@ LINT = r"""
 () => {
   const out = [];
   const visible = (el) => {
+    if (el.checkVisibility && !el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" &&
@@ -287,10 +288,10 @@ def run(
             page.locator("#body tr[data-row]").first.locator("td[data-cell]").first.click()
             tour.shot("row selected")
             # the tabs
-            for tab in page.eval_on_selector_all(
-                ".tabs .tab", "els => els.map(e => e.innerText.trim())"
+            for identity, tab in page.eval_on_selector_all(
+                ".tabs .tab:visible", "els => els.map(e => [e.id, e.innerText.trim()])"
             ):
-                page.click(f'.tabs .tab:text-is("{tab}")')
+                page.locator("#" + identity).click()
                 page.wait_for_timeout(900)
                 tour.shot(f"tab {tab}")
             page.click('.tabs .tab:text-is("Analyses")')
@@ -303,7 +304,9 @@ def run(
             if tabs_only:
                 return tour
             # every menu, every command
-            menus = page.eval_on_selector_all(".menubar .m", "els => els.map(e => e.dataset.menu)")
+            menus = page.eval_on_selector_all(
+                ".menubar .m[data-menu]", "els => els.map(e => e.dataset.menu)"
+            )
             for menu in menus:
                 page.click(f'.menubar .m[data-menu="{menu}"]')
                 tour.shot(f"menu {menu}")

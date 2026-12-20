@@ -113,6 +113,7 @@
 #memory-record-browser th:first-child { width: 20%; }
 #memory-record-browser th:nth-child(2) { width: 4em; }
 #memory-record-browser th:last-child { width: 15em; }
+#memory-record-browser td:last-child { white-space: normal; }
 #memory-record-browser td:last-child .btn { margin: 0 3px 0 0; }
 #memory-record-plugin { max-width: min(42vw, 26em); }
 .memory-record-pager { border-bottom: 0; border-top: 1px solid var(--border-soft); }

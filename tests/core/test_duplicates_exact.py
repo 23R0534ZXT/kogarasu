@@ -2,7 +2,20 @@
 
 from pathlib import Path
 
+import pytest
+
 from fireblade.core.collection import Collection
+from fireblade.core.i18n import current_language, set_language
+
+
+@pytest.fixture
+def report_language(request):
+    previous = current_language()
+    set_language(request.param)
+    try:
+        yield request.param
+    finally:
+        set_language(previous)
 
 
 def entry(tmp_path, name, body, folder="a"):
@@ -114,7 +127,14 @@ def test_a_legacy_digest_index_does_not_merge_different_empty_channels(tmp_path)
     assert copy["duplicate_of"] == first["path"]
 
 
-def test_distinct_empty_evtx_channels_have_separate_persisted_index_entries(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("report_language", "empty_reason"),
+    [("en", "Empty log: no entry"), ("fr", "Journal vide : aucune entrée")],
+    indirect=["report_language"],
+)
+def test_distinct_empty_evtx_channels_have_separate_persisted_index_entries(
+    tmp_path, monkeypatch, report_language, empty_reason
+):
     from fireblade.core.collection import ToolPack
     from fireblade.core.import_index import load
     from fireblade.core.settings import Settings
@@ -148,7 +168,7 @@ def test_distinct_empty_evtx_channels_have_separate_persisted_index_entries(tmp_
     logs = {Path(item["path"]): item for item in report["files"]}
     assert set(logs) == {first, second, copy}
     assert logs[second]["status"] == "attention"
-    assert "Empty log" in logs[second]["reason"]
+    assert logs[second]["reason"] == empty_reason
     security = [logs[path] for path in (first, copy)]
     assert sorted(item["status"] for item in security) == ["attention", "duplicate"]
     assert len(parsed) == 2

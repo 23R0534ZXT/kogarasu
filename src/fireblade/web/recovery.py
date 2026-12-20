@@ -44,6 +44,9 @@ REGISTRY_NAMES = frozenset(
 )
 MAX_THUMBNAIL_BYTES = 16 * 1024**2
 MAX_THUMBNAIL_PIXELS = 16_000_000
+# Acquisition has its own 600 s budget. Final verification/copying gets at most
+# another two minutes so a scan reaching its limit can retain completed files.
+MAX_PUBLICATION_SECONDS = 120
 
 
 def now():
@@ -90,6 +93,9 @@ def options(payload):
         raise ValueError("Sector size must be 512 or 4096 bytes.")
     supported = FORMAT_CATALOG
     formats = payload.get("formats", list(supported))
+    if result["operation"] == "deleted" and formats == []:
+        # A previous carving selection has no bearing on filesystem recovery.
+        formats = list(supported)
     if (
         not isinstance(formats, list)
         or not 1 <= len(formats) <= len(supported)
@@ -186,8 +192,10 @@ def catalogue(library, identifier):
         {"source": item["source"], "name": item["name"]}
         for item in load(library.library.folder(identifier)).get("disk_images", [])
     ]
+    available = recovery.capabilities()
+    available["limits"]["max_publication_seconds"] = MAX_PUBLICATION_SECONDS
     return {
-        "capabilities": recovery.capabilities(),
+        "capabilities": available,
         "images": images,
         "runs": sorted(runs, key=lambda row: row.get("created") or "", reverse=True),
     }
@@ -271,44 +279,64 @@ def execute(library, identifier, given, progress=None):
         "requested": requested,
     }
     atomic_json(folder / "manifest.json", receipt)
+    publication_error = None
     try:
-        receipt["source"]["segments"] = fingerprints(source, progress, deadline=deadline)
-        atomic_json(folder / "manifest.json", receipt)
-        result = recovery.run_recovery(
-            source, staging, **requested, progress=progress, deadline=deadline
-        )
-        same_source(source, receipt["source"]["segments"])
-        # Copy from the verified descriptor, never reopen a staging pathname for publication.
-        for entry in result["files"]:
-            with verified_file(
-                staging, entry, deadline=deadline, cancel=result.get("status") != "cancelled"
-            ) as stream:
-                with (folder / entry["path"]).open("xb") as target:
-                    while block := stream.read(1024**2):
-                        if result.get("status") != "cancelled" and job_cancelled():
-                            raise OperationCancelled()
-                        if time.monotonic() >= deadline:
-                            raise RecoveryLimit(
-                                "The recovery time limit was reached during publication."
-                            )
-                        target.write(block)
-            with verified_file(
-                folder, entry, deadline=deadline, cancel=result.get("status") != "cancelled"
-            ):
-                pass
-        same_source(source, receipt["source"]["segments"])
-        if job_cancelled() and result.get("status") != "cancelled":
-            result["status"] = "cancelled"
-            result["warnings"].append(
-                "Stopped after verification; completed outputs were retained."
+        try:
+            receipt["source"]["segments"] = fingerprints(source, progress, deadline=deadline)
+            atomic_json(folder / "manifest.json", receipt)
+            result = recovery.run_recovery(
+                source, staging, **requested, progress=progress, deadline=deadline
             )
-        receipt.update(result)
-    except RecoveryLimit as exc:
-        receipt["status"] = "limited"
-        receipt["warnings"].append(str(exc))
-    except OperationCancelled:
-        receipt["status"] = "cancelled"
-        receipt["warnings"].append("Stopped before publication; no unverified output was retained.")
+            same_source(source, receipt["source"]["segments"])
+            receipt.update({key: value for key, value in result.items() if key != "files"})
+            receipt["limits"]["max_publication_seconds"] = MAX_PUBLICATION_SECONDS
+            publication_deadline = time.monotonic() + MAX_PUBLICATION_SECONDS
+            if progress:
+                progress("Verifying and retaining completed recovery outputs…")
+            # Copy from the verified descriptor. Add a reference only after the
+            # durable copy has also passed its entire size/fingerprint check.
+            for entry in result["files"]:
+                with verified_file(
+                    staging,
+                    entry,
+                    deadline=publication_deadline,
+                    cancel=result.get("status") != "cancelled",
+                ) as stream:
+                    with (folder / entry["path"]).open("xb") as target:
+                        while block := stream.read(1024**2):
+                            if result.get("status") != "cancelled" and job_cancelled():
+                                raise OperationCancelled()
+                            if time.monotonic() >= publication_deadline:
+                                raise RecoveryLimit(
+                                    "The recovery publication time limit was reached."
+                                )
+                            target.write(block)
+                with verified_file(
+                    folder,
+                    entry,
+                    deadline=publication_deadline,
+                    cancel=result.get("status") != "cancelled",
+                ):
+                    pass
+                receipt["files"].append(entry)
+            if job_cancelled() and result.get("status") != "cancelled":
+                receipt["status"] = "cancelled"
+                receipt["warnings"].append(
+                    "Stopped after verification; completed outputs were retained."
+                )
+        except RecoveryLimit as exc:
+            receipt["status"] = "limited"
+            receipt["warnings"].append(str(exc))
+        except OperationCancelled:
+            receipt["status"] = "cancelled"
+            receipt["warnings"].append("Stopped; only fully verified outputs were retained.")
+        except OSError as exc:
+            receipt["status"] = "failed"
+            receipt["error"] = str(exc)[:2000]
+            publication_error = exc
+        # A stop during copying must never bypass the final evidence check.
+        if receipt["source"]["segments"]:
+            same_source(source, receipt["source"]["segments"])
     except Exception as exc:
         receipt["status"] = "failed"
         receipt["error"] = str(exc)[:2000]
@@ -320,12 +348,14 @@ def execute(library, identifier, given, progress=None):
     finally:
         receipt["finished"] = now()
         atomic_json(folder / "manifest.json", receipt)
-        if not receipt["files"]:
-            for item in folder.iterdir():
-                if item.name != "manifest.json" and item.is_file():
-                    item.unlink()
+        retained = {entry["path"] for entry in receipt["files"]}
+        for item in folder.iterdir():
+            if item.name != "manifest.json" and item.name not in retained and item.is_file():
+                item.unlink()
         if staging.is_dir() and not staging.is_symlink():
             shutil.rmtree(staging)
+    if publication_error is not None:
+        raise publication_error
     return summary(receipt)
 
 

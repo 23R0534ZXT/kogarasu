@@ -7,6 +7,20 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.18.1] — 2026-12-20
+
+- Preserve imports awaiting session publication when archiving a case, and accept verified portable source directories during subsequent archival.
+- Retain fully verified recovered files after cancellation, a scan deadline or a later publication I/O failure; frame JPEG segments and PNG chunks without stopping at embedded terminators.
+- Allow deleted-file recovery after deselecting carving formats, while rejecting an empty carving selection clearly.
+- Preserve YARA edits during source loading and prevent edits from being discarded by a pending save or a stale response.
+- Keep both memory-record actions visible and clickable when they need to wrap inside the Actions column.
+- Avoid a Desktop startup hang with Qt 6.12 while preserving pinned-grid scrolling, selection and keyboard focus.
+- Keep keyboard selection and copied rows aligned after navigation from a pinned Desktop column, including Ctrl/Shift navigation.
+- Preserve Shift-click range selection and copied evidence when moving between the central and pinned Desktop panes or changing pinned columns.
+- Save cases and native sessions from search and timeline result grids without persisting their temporary analysis identifiers or settings.
+- Keep homonymous provenance columns addressable in new and legacy analyses, accept signed minimum values and preserve declared CLR types through signed and nested numeric expressions.
+- Make Memory and Files & recovery discoverable and reachable from Help, and repair the visual audit's traversal of conditional tabs.
+
 ## [0.18.0] — 2026-12-20
 
 - Simplify recovery with a Qt-style image chooser, graphical partition selection, file-family filters and a tabbed inspector with sanitized image previews.
@@ -795,7 +809,8 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.3...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.18.0...v0.18.1
 [0.17.10]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.9...v0.17.10
 [0.17.9]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.8...v0.17.9
 [0.17.8]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.7...v0.17.8

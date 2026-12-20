@@ -112,9 +112,9 @@ def elf_fixture(bits=64, endian="<"):
 
 def fixture(kind):
     if kind == "png":
-        return b"\x89PNG\r\n\x1a\nDATA\0\0\0\0IEND\xaeB`\x82"
+        return b"\x89PNG\r\n\x1a\n\0\0\0\x04tEXtDATA\0\0\0\0\0\0\0\0IEND\xaeB`\x82"
     if kind == "jpeg":
-        return b"\xff\xd8\xff\xe0DATA\xff\xd9"
+        return b"\xff\xd8\xff\xe0\x00\x06DATA\xff\xd9"
     if kind == "gif":
         # A semicolon inside image data must not be mistaken for the trailer.
         return b"GIF89a\x01\0\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02;!\0;"

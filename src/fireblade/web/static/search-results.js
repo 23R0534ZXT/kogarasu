@@ -6,7 +6,9 @@ const resultGrid = (() => {
 
   function select(entry) {
     release();
-    previous = {caseId: state.openCase.id, analysis: state.analysis, view: structuredClone(currentViewFields()), live: liveView()};
+    previous = {caseId: state.openCase.id, analysis: state.analysis,
+      recordedPath: analysisAt(state.analysis)?.recorded_path,
+      view: structuredClone(currentViewFields()), display: structuredClone(currentDisplay()), live: liveView()};
     selected = entry;
     state.analysis = entry.index;
     resetAnalysisQuery();
@@ -38,7 +40,14 @@ const resultGrid = (() => {
     }
   }
 
-  return {analysis, select, release, openSource, originLive: () => previous?.live};
+  function originSession() {
+    if (!analysis(state.analysis)) return null;
+    const source = analysisAt(previous.analysis);
+    if (!source || source.recorded_path !== previous.recordedPath) return null;
+    return {analysis: source.index, view: structuredClone(previous.view), display: structuredClone(previous.display)};
+  }
+
+  return {analysis, select, release, openSource, originLive: () => previous?.live, originSession};
 })();
 
 const searchResults = (() => {

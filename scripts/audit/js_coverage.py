@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
+from fireblade.web.browser_assets import version_browser_assets
 from scripts.audit.control_tracking import TRACK
 
 STATIC = Path(__file__).resolve().parents[2] / "src/fireblade/web/static"
@@ -81,7 +82,7 @@ def touched(folder: Path) -> set[str]:
     keys: set[str] = set()
     touched.valid = touched.stale = 0
     revision = build_hash()
-    html_hash = _current_hash("index.html")
+    html_hash = _current_document_hash()
     for path in sorted(folder.glob("*.json")):
         document = json.loads(path.read_text(encoding="utf-8"))
         hashes = document.get("hashes", {}) if isinstance(document, dict) else {}
@@ -100,6 +101,16 @@ def touched(folder: Path) -> set[str]:
         touched.valid += 1
         keys.update(document.get("touched", []))
     return keys
+
+
+def _current_document_hash() -> str | None:
+    path = STATIC / "index.html"
+    if not path.is_file():
+        return None
+    # The browser captures the served shell, whose local asset URLs include
+    # content revisions. Hash the same rendering as the Host index route.
+    page = version_browser_assets(path.read_text(encoding="utf-8"), STATIC)
+    return hashlib.sha1(page.encode("utf-8")).hexdigest()
 
 
 def _current_hash(name: str) -> str | None:

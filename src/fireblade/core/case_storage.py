@@ -4,7 +4,7 @@ import hashlib
 import json
 import shutil
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from fireblade.core.case_package import (
     _collection_inputs,
@@ -15,6 +15,20 @@ from fireblade.core.case_package import (
 from fireblade.core.investigations import now
 from fireblade.core.layout import write_json
 from fireblade.core.sessions import read_session
+
+
+def _local_collections(folder):
+    """Durable Host/Desktop imports can precede their case-session commit."""
+    for directory, pattern, prefix in (
+        ("collections", "*", ""),
+        ("Collectes", "*", "desktop-collection-"),
+        ("Disks", "*/collection", "disk-"),
+        ("Disques", "*/collection", "desktop-disk-"),
+    ):
+        for path in sorted((folder / directory).glob(pattern)):
+            if (path / "collection.json").is_file():
+                name = path.parent.name if directory in ("Disks", "Disques") else path.name
+                yield {"path": str(path), "name": prefix + name}
 
 
 def archive_and_release(
@@ -37,20 +51,23 @@ def archive_and_release(
         data = library.read(identifier)
         if data.get("storage_archive"):
             raise ValueError("Ce case est déjà conservé en archive.")
-        if extra_collections:
-            registered = {Path(entry["path"]).resolve() for entry in data["collections"]}
-            data["collections"].extend(
-                entry
-                for entry in extra_collections
-                if Path(entry["path"]).resolve() not in registered
-            )
-            library.validate(data)
+        # A parsed import has its own committed receipt before the case session
+        # is published. Archive those local receipts too: otherwise their grids
+        # are omitted from the package and then removed with the case folder.
+        registered = {Path(entry["path"]).resolve() for entry in data["collections"]}
+        for entry in (*_local_collections(folder), *extra_collections):
+            path = Path(entry["path"]).resolve()
+            if path not in registered:
+                registered.add(path)
+                data["collections"].append(entry)
+        library.validate(data)
         # Original acquisitions outside a case are left alone. Only the
         # explicitly managed evidence directory is eligible for local source
         # release, and its recorded files must all travel in the verified archive.
         required_sources = {}
         provenance = folder / "package-provenance.json"
         verified_members = {}
+        portable_directories = set()
         if provenance.is_file():
             from fireblade.core.case_package import MAX_MANIFEST, safe_member
 
@@ -62,6 +79,16 @@ def archive_and_release(
                     safe_member(item["path"]): item["sha256"]
                     for item in manifest.get("files", [])
                     if item["path"].startswith(("sources/", "working/"))
+                }
+                parents = {
+                    parent.as_posix()
+                    for member in verified_members
+                    for parent in PurePosixPath(member).parents
+                }
+                portable_directories = {
+                    safe_member(member)
+                    for member in manifest.get("relocation", {}).values()
+                    if member in parents
                 }
 
         def local_source(value, generated=(), expected=None):
@@ -79,7 +106,9 @@ def archive_and_release(
             )
             portable_hash = verified_members.get(member)
             managed = _upload_member(path, folder, external_folders) or (
-                portable_hash and path == resolved and not path.is_symlink()
+                (portable_hash or (member in portable_directories and path.is_dir()))
+                and path == resolved
+                and not path.is_symlink()
             )
             if not (managed or any(resolved.is_relative_to(root) for root in generated)):
                 raise ValueError(

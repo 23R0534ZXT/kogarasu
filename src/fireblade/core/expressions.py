@@ -469,6 +469,21 @@ class Compiler:
             if node.kind == "date":
                 value.date_ns = self.nanoseconds(Value("?", "text", [node.value]))
             return value
+        if node.kind == "unary" and node.value in ("+", "-"):
+            literal, levels, negations = node, 0, 0
+            while literal.kind == "unary" and literal.value in ("+", "-"):
+                levels += 1
+                negations += literal.value == "-"
+                literal = literal.children[0]
+            if literal.kind == "typed_number":
+                # Apply the signs before checking a minimum's magnitude, and
+                # retain the declared CLR type in the complete emitted value.
+                raw, tag = literal.value
+                if tag == "u64" and negations:
+                    raise ValueError("Une constante UInt64 ne peut être négative")
+                self.nodes += levels - 1
+                signed = ("-" if negations % 2 else "") + raw
+                return self.emit(Node("typed_number", (signed, tag)), depth + levels)
         args = [self.emit(child, depth + 1) for child in node.children]
         if node.kind == "unary":
             value = args[0]

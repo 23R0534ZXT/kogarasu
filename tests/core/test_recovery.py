@@ -12,8 +12,10 @@ import pytest
 from fireblade.core.errors import cancellation_scope
 from tests.core.test_disk import LOG, fat_image, two_partition_image
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"unverified PNG bytes" + b"\0\0\0\0IEND\xaeB`\x82"
-JPEG = b"\xff\xd8\xff\xe0" + b"unverified JPEG bytes" + b"\xff\xd9"
+PNG = (
+    b"\x89PNG\r\n\x1a\n\0\0\0\x14tEXt" + b"unverified PNG bytes\0\0\0\0" + b"\0\0\0\0IEND\xaeB`\x82"
+)
+JPEG = b"\xff\xd8\xff\xe0\x00\x17" + b"unverified JPEG bytes" + b"\xff\xd9"
 PDF = b"%PDF-1.7\nunverified PDF bytes\n%%EOF"
 
 

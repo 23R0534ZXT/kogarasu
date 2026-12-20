@@ -2289,7 +2289,8 @@ async function saveCase() {
   // screen is the layout of the analysis in view, so that is written now, and said.
   if (!state.openCase) { say("No case is open", true); return; }
   const identifier = state.openCase.id;
-  const payload = state.openCase.analyses.length
+  const origin = resultGrid.originSession();
+  const payload = origin ? {analysis: origin.analysis, display: origin.display} : state.openCase.analyses.length && !currentAnalysis()?.result_grid
     ? { analysis: state.analysis, display: currentDisplay() } : {};
   try {
     await flushLayouts();
@@ -3852,9 +3853,11 @@ async function uploadPortableCase(event) {
 async function saveSession() {
   if (!state.openCase) { say("Open a case first", true); return; }
   try {
-    const saved = await apiPost(`/api/cases/${state.openCase.id}/session`, {
+    // Search/timeline overviews are temporary grids, outside the saved session.
+    const current = resultGrid.originSession() || (currentAnalysis()?.result_grid ? {} : {
       analysis: state.analysis, view: currentViewFields(), display: currentDisplay(),
     });
+    const saved = await apiPost(`/api/cases/${state.openCase.id}/session`, current);
     const bytes = Uint8Array.from(atob(saved.content), (char) => char.charCodeAt(0));
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));

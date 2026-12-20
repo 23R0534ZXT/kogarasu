@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack, nullcontext
 
-from PySide6.QtCore import QModelIndex, Qt, QTimer
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPersistentModelIndex, Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHeaderView, QTreeView
 
 from fireblade.ui.grid import GridDelegate
@@ -16,6 +16,8 @@ class PinnedTree(QTreeView):
         self._positioning = False
         self._widths = {}
         self._panel_columns = {}
+        self._selection_anchor = QPersistentModelIndex()
+        self._anchor_selection_model = None
         from fireblade.ui.row_heights import RowHeights
 
         self.row_heights = RowHeights(self)
@@ -27,6 +29,8 @@ class PinnedTree(QTreeView):
         self.right_frozen.setIndentation(0)
         self.right_frozen.setTreePosition(0)
         self.header().sectionResized.connect(self.columns_changed)
+        for view in (self, *self.frozen_views):
+            view.pressed.connect(self._selection_anchor_changed)
 
     def setHeader(self, header):
         super().setHeader(header)
@@ -60,6 +64,65 @@ class PinnedTree(QTreeView):
             else self
         )
 
+    def keyPressEvent(self, event):
+        # A pinned current column is hidden here. Let its visible view compute
+        # row selection, preserving the original column and Ctrl/Shift event.
+        previous = self.currentIndex()
+        panel = self.frozen_for(previous.column())
+        if panel is not self and event.key() in (
+            Qt.Key_Up,
+            Qt.Key_Down,
+            Qt.Key_Home,
+            Qt.Key_End,
+            Qt.Key_PageUp,
+            Qt.Key_PageDown,
+        ):
+            QTreeView.keyPressEvent(panel, event)
+        else:
+            panel = self
+            super().keyPressEvent(event)
+        current = self.currentIndex()
+        if current != previous and not (
+            panel.selectionCommand(current, event) & QItemSelectionModel.Current
+        ):
+            self._selection_anchor_changed(current, previous, force=True)
+
+    @staticmethod
+    def _visible_index(view, index):
+        if not index.isValid() or not view.isColumnHidden(index.column()):
+            return index
+        header = view.header()
+        for visual in range(header.count()):
+            column = header.logicalIndex(visual)
+            if not view.isColumnHidden(column):
+                return index.siblingAtColumn(column)
+        return QModelIndex()
+
+    def _selection_anchor_changed(self, current, previous=QModelIndex(), *, force=False):
+        if not force and self.selectionCommand(current, None) & QItemSelectionModel.Current:
+            return
+        self._selection_anchor = QPersistentModelIndex(current)
+        self._restore_anchor_geometry()
+
+    def _restore_anchor_geometry(self):
+        anchor = QModelIndex(self._selection_anchor)
+        if not anchor.isValid() or anchor.model() is not self.model():
+            return
+        # Qt keeps a private range anchor per view. Its column must be visible
+        # there, while the shared current index and selection remain untouched.
+        for view in (self, *self.frozen_views):
+            local = self._visible_index(view, anchor)
+            if not local.isValid():
+                continue
+            mode, auto_scroll = view.selectionMode(), view.hasAutoScroll()
+            view.setSelectionMode(QTreeView.NoSelection)
+            view.setAutoScroll(False)
+            try:
+                QTreeView.currentChanged(view, local, local)
+            finally:
+                view.setAutoScroll(auto_scroll)
+                view.setSelectionMode(mode)
+
     def make_panel(self):
         panel = QTreeView(self)
         panel._pinned_tree = self
@@ -78,7 +141,10 @@ class PinnedTree(QTreeView):
         panel.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         panel.header().setSectionResizeMode(QHeaderView.Interactive)
         panel.header().setStretchLastSection(False)
-        panel.setFocusProxy(self)
+        # An ancestor focus proxy makes Shiboken 6.12 loop on child getters.
+        # Keep pinned-cell keyboard navigation on the owning view instead.
+        panel.setFocusPolicy(Qt.NoFocus)
+        panel.clicked.connect(lambda _index: self.setFocus(Qt.MouseFocusReason))
         panel.setIndentation(16)
         self.verticalScrollBar().valueChanged.connect(panel.verticalScrollBar().setValue)
         panel.verticalScrollBar().valueChanged.connect(self.verticalScrollBar().setValue)
@@ -90,6 +156,15 @@ class PinnedTree(QTreeView):
         return panel
 
     def setModel(self, model):
+        if self._anchor_selection_model is not None:
+            try:
+                self._anchor_selection_model.currentChanged.disconnect(
+                    self._selection_anchor_changed
+                )
+            except (RuntimeError, TypeError):
+                pass
+        self._anchor_selection_model = None
+        self._selection_anchor = QPersistentModelIndex()
         self._panel_columns.clear()
         if hasattr(self, "frozen"):
             for panel in self.frozen_views:
@@ -98,6 +173,8 @@ class PinnedTree(QTreeView):
         if model is not None:
             for panel in self.frozen_views:
                 panel.setSelectionModel(self.selectionModel())
+            self._anchor_selection_model = self.selectionModel()
+            self._anchor_selection_model.currentChanged.connect(self._selection_anchor_changed)
             model.modelReset.connect(lambda: QTimer.singleShot(0, self.position_pins))
             model.modelReset.connect(self.row_heights.schedule)
         self.set_pins([])
@@ -155,6 +232,7 @@ class PinnedTree(QTreeView):
         for panel in self.frozen_views:
             panel.doItemsLayout()
             panel.viewport().update()
+        self._restore_anchor_geometry()
 
     def reset_columns(self):
         """Restore the initial logical order and widths without per-section UI work."""

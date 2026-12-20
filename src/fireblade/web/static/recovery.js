@@ -290,7 +290,7 @@ const recoveryWorkspace = (() => {
     }
     const formats = [...value.enabledFormats || []];
     if (isCarving() && !formats.length) { status("Select at least one file type."); return; }
-    const payload = { source: $("recovery-source").value.trim(), operation: $("recovery-operation").value, offset: isCarving() ? 0 : Number($("recovery-offset").value), sector_size: Number($("recovery-sector-size").value), formats,
+    const payload = { source: $("recovery-source").value.trim(), operation: $("recovery-operation").value, offset: isCarving() ? 0 : Number($("recovery-offset").value), sector_size: Number($("recovery-sector-size").value), ...(isCarving() ? { formats } : {}),
       max_files: Number($("recovery-max-files").value), max_file_bytes: Number($("recovery-max-file").value) * MIB, max_total_bytes: Number($("recovery-max-total").value) * MIB };
     value.busy = true; $("recovery-manual-source").open = false; updateControls(); status("Recovery is running. Use Jobs for progress or Stop.");
     let result, failure = "";

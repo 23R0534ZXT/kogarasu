@@ -35,6 +35,20 @@ from fireblade.core.summaries import (
 from fireblade.core.timestamps import stat_time
 
 
+def _provenance_headers(headers, names, reserved=()):
+    """Append addressable provenance labels while retaining source positions."""
+    headers = list(headers)
+    occupied = {name.casefold() for name in (*headers, *reserved)}
+    for name in names:
+        candidate, number = name, 1
+        while candidate.casefold() in occupied:
+            candidate = f"{name}_{number}"
+            number += 1
+        headers.append(candidate)
+        occupied.add(candidate.casefold())
+    return headers
+
+
 class Case:
     PAGE_SIZE = Settings().page_size
 
@@ -111,6 +125,22 @@ class Case:
             self.headers = list(self.info["headers"])
             row = self.db.execute("SELECT value FROM metadata WHERE key='derived'").fetchone()
             self.derived = json.loads(row[0]) if row else []
+            provenance_names = [
+                name
+                for key, name in (
+                    ("artifact", "Fireblade_ArtifactSource"),
+                    ("parser", "Fireblade_Parser"),
+                )
+                if self.info.get(key)
+            ]
+            if provenance_names and self.headers[-len(provenance_names) :] == provenance_names:
+                # 0.18.0 could append duplicate labels. Repair the display schema
+                # in memory, retaining the original acquisition metadata/sessions.
+                self.headers = _provenance_headers(
+                    self.headers[: -len(provenance_names)],
+                    provenance_names,
+                    [d["name"] for d in self.derived],
+                )
             self.headers += [d["name"] for d in self.derived]
             self.migrate_bookmarks()
             from fireblade.core.plugin_registry import restore_functions
@@ -729,7 +759,9 @@ class Case:
                                     progress,
                                     provenance_columns,
                                 )
-                headers = list(headers) + extra_names
+                # Reader output can already contain our provenance labels. Keep
+                # every source field addressable and name only the added fields.
+                headers = _provenance_headers(headers, extra_names)
                 count = self.db.execute("SELECT count(*) FROM events").fetchone()[0]
                 progress("Vérification de l’intégrité de la source…")
                 after_sha = digest()
@@ -958,7 +990,7 @@ class Case:
         if not definitions or len(self.derived) + len(definitions) > 64:
             raise ValueError("De 1 à 64 colonnes dérivées par analyse")
         planned = self.derived + definitions
-        headers = list(self.info["headers"])
+        headers = self.headers[: len(self.info["headers"])]
         sql = 'SELECT * FROM "__fireblade_source_events"'
         for definition in planned:
             name = definition.get("name") if isinstance(definition, dict) else None

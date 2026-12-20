@@ -1237,6 +1237,17 @@ const memoryWorkspace = (() => {
   const libraryStatus = () => $("memory-yara-library-status");
   const libraryKind = () => $("memory-yara-kind").value;
   const libraryPath = id => `${endpoint(id)}/yara-${libraryKind()}`;
+  const librarySaveBlocked = request => request.busy || request.selection?.loading || request.selection?.failed;
+
+  function syncLibrarySave(request) {
+    if (ruleLibrary === request) $("memory-yara-save").disabled = Boolean(librarySaveBlocked(request));
+  }
+
+  function setLibraryBusy(request, busy) {
+    request.busy = busy;
+    if (ruleLibrary === request) $("memory-yara-library-fields").disabled = busy;
+    syncLibrarySave(request);
+  }
 
   async function loadLibrary(id = "", message = "") {
     const request = ruleLibrary;
@@ -1245,8 +1256,8 @@ const memoryWorkspace = (() => {
       request.data = await api(`${endpoint(request.caseId)}/yara-rules`);
       if (ruleLibrary !== request) return;
       if (configuration) configuration.yaraLoaded = false;
-      await selectLibraryItem(id);
-      if (ruleLibrary === request) libraryStatus().textContent = message;
+      const loaded = await selectLibraryItem(id);
+      if (ruleLibrary === request && loaded) libraryStatus().textContent = message;
     } catch (error) {
       if (ruleLibrary === request) libraryStatus().textContent = error.message;
     } finally {
@@ -1263,6 +1274,8 @@ const memoryWorkspace = (() => {
     const select = $("memory-yara-item");
     select.replaceChildren(new Option("New item", ""), ...items.map(item => new Option(item.name, item.id)));
     const item = items.find(entry => entry.id === id);
+    const selection = request.selection = { loading: Boolean(item && rules), edited: false, failed: false };
+    const current = () => ruleLibrary === request && request.selection === selection;
     select.value = item?.id || "";
     $("memory-yara-source-row").hidden = $("memory-yara-import-row").hidden = !rules;
     $("memory-yara-members-row").hidden = rules;
@@ -1277,14 +1290,31 @@ const memoryWorkspace = (() => {
     $("memory-yara-delete").disabled = !item;
     $("memory-yara-members").replaceChildren(...(request.data.rules || []).filter(entry => entry.enabled !== false)
       .map(entry => new Option(entry.name, entry.id, false, item?.rules?.some(member => member.id === entry.id))));
-    if (!item || !rules) return;
+    syncLibrarySave(request);
+    if (!item || !rules) {
+      libraryStatus().textContent = "";
+      return true;
+    }
+    libraryStatus().textContent = "Reading rule source…";
     try {
       const response = await hostFetch(`${libraryPath(request.caseId)}/${encodeURIComponent(id)}/download`);
       if (!response.ok) await apiJson(response);
       const source = await response.text();
-      if (ruleLibrary === request && libraryKind() === kind && select.value === id) textarea.value = source;
+      if (!current()) return false;
+      if (!selection.edited) textarea.value = source;
+      libraryStatus().textContent = selection.edited ? "Rule source read. Your edits were kept." : "";
+      return true;
     } catch (error) {
-      if (ruleLibrary === request && select.value === id) libraryStatus().textContent = error.message;
+      if (current()) {
+        selection.failed = true;
+        libraryStatus().textContent = `${error.message} Select the rule again to retry.`;
+      }
+      return false;
+    } finally {
+      if (current()) {
+        selection.loading = false;
+        syncLibrarySave(request);
+      }
     }
   }
 
@@ -1301,15 +1331,14 @@ const memoryWorkspace = (() => {
     $("memory-yara-library-modal").classList.add("show");
     await loadLibrary();
     if (ruleLibrary !== request) return;
-    request.busy = false;
-    fields.disabled = $("memory-yara-save").disabled = false;
+    setLibraryBusy(request, false);
     $("memory-yara-github").disabled = state.offline !== false;
   }
 
   async function saveLibrary(event) {
     event.preventDefault();
     const request = ruleLibrary;
-    if (!request || request.busy) return;
+    if (!request || librarySaveBlocked(request)) return;
     const id = $("memory-yara-item").value;
     const name = $("memory-yara-name").value.trim();
     const enabled = $("memory-yara-enabled").checked;
@@ -1318,8 +1347,7 @@ const memoryWorkspace = (() => {
       : { rule_ids: [...$("memory-yara-members").selectedOptions].map(option => option.value) };
     const local = request.localRule;
     const preserveOrigin = rules && !id && enabled && local && name === local.name && fields.text === local.text;
-    request.busy = true;
-    $("memory-yara-save").disabled = true;
+    setLibraryBusy(request, true);
     try {
       const saved = preserveOrigin
         ? await api(`${libraryPath(request.caseId)}/import?${new URLSearchParams({ name: local.file.name })}`, {
@@ -1330,8 +1358,7 @@ const memoryWorkspace = (() => {
     } catch (error) {
       if (ruleLibrary === request) libraryStatus().textContent = error.message;
     } finally {
-      request.busy = false;
-      if (ruleLibrary === request) $("memory-yara-save").disabled = false;
+      setLibraryBusy(request, false);
     }
   }
 
@@ -1356,7 +1383,7 @@ const memoryWorkspace = (() => {
     const title = libraryKind() === "rules" ? "Copy YARA rule" : "Copy YARA rule set";
     const name = (await ask({ title, label: "New name", value: `${$("memory-yara-name").value} copy` }))?.trim();
     if (!name || ruleLibrary !== request || $("memory-yara-item").value !== id) return;
-    request.busy = true;
+    setLibraryBusy(request, true);
     $("memory-yara-copy").disabled = true;
     try {
       const saved = await apiPost(`${path}/${encodeURIComponent(id)}/copy`, { name });
@@ -1364,7 +1391,7 @@ const memoryWorkspace = (() => {
     } catch (error) {
       if (ruleLibrary === request) libraryStatus().textContent = error.message;
     } finally {
-      request.busy = false;
+      setLibraryBusy(request, false);
       if (ruleLibrary === request) $("memory-yara-copy").disabled = !$("memory-yara-item").value;
     }
   }
@@ -1376,7 +1403,7 @@ const memoryWorkspace = (() => {
     const address = (await ask({ title: "Import YARA rules from GitHub", label: "Public GitHub URL",
       note: "Enter a public repository or a direct link to a .yar or .yara file." }))?.trim();
     if (!address || ruleLibrary !== request) return;
-    request.busy = true;
+    setLibraryBusy(request, true);
     control.disabled = true;
     libraryStatus().textContent = "Importing rules…";
     try {
@@ -1391,7 +1418,7 @@ const memoryWorkspace = (() => {
     } catch (error) {
       if (ruleLibrary === request) libraryStatus().textContent = error.message;
     } finally {
-      request.busy = false;
+      setLibraryBusy(request, false);
       if (ruleLibrary === request) control.disabled = state.offline !== false;
     }
   }
@@ -1635,6 +1662,9 @@ const memoryWorkspace = (() => {
   $("memory-symbol-form").addEventListener("submit", addSymbols);
   $("memory-yara-library-open").addEventListener("click", openLibrary);
   $("memory-yara-library-form").addEventListener("submit", saveLibrary);
+  $("memory-yara-source").addEventListener("input", () => {
+    if (ruleLibrary?.selection) ruleLibrary.selection.edited = true;
+  });
   $("memory-yara-kind").addEventListener("change", () => selectLibraryItem());
   $("memory-yara-item").addEventListener("change", event => selectLibraryItem(event.target.value));
   $("memory-yara-import").addEventListener("change", importRuleText);

@@ -270,7 +270,8 @@ def test_case_empty_column_action_applies_even_after_grid_exceptions(server):
 
 def test_hidden_columns_can_apply_to_one_grid_or_the_whole_case(server):
     name = "Column hiding scopes"
-    make_case(server, name, "Language,ApplicationName,SHA1\n1033,Example,abc\n")
+    identifier = make_case(server, name, "Language,ApplicationName,SHA1\n1033,Example,abc\n")
+    endpoint = f"{server[0]}/api/cases/{identifier}"
     make_case(server, "Separate visibility case", "SHA1,ApplicationName\ndef,Other\n")
     with browser_page(server[0], name) as page:
         import_more(page, server, "second.csv", "SHA1,ApplicationName,Language\ndef,Other,1036\n")
@@ -304,8 +305,23 @@ def test_hidden_columns_can_apply_to_one_grid_or_the_whole_case(server):
         page.locator("#tree [data-analysis]").filter(has_text="second.csv").click()
         expect(page.locator("#body tr[data-row]")).to_contain_text(["1036"])
         page.get_by_role("button", name="Hidden columns (1)", exact=True).click()
-        page.get_by_role("checkbox", name="Show ApplicationName", exact=True).check()
+        restore = page.get_by_role("checkbox", name="Show ApplicationName", exact=True)
+        expect(restore).not_to_be_checked()
+        with page.expect_response(
+            lambda response: response.url == endpoint + "/column-visibility"
+            and response.request.method == "PATCH"
+        ) as restored:
+            # Restoring removes this control from the hidden-only list, so check's
+            # same-element postcondition can race that intentional removal.
+            restore.click()
+        assert restored.value.ok
+        assert restored.value.json()["hidden_columns"] == []
+        expect(restore).to_have_count(0)
+        assert httpx.get(endpoint).raise_for_status().json()["hidden_columns"] == []
         page.locator("#columns-modal").get_by_role("button", name="Close", exact=True).click()
+        expect(
+            page.get_by_role("button", name="Sort by ApplicationName", exact=True)
+        ).to_be_visible()
         page.locator("#tree [data-analysis]").filter(has_text="events.csv").click()
         expect(page.locator("#body tr[data-row]")).to_contain_text(["1033"])
         expect(
