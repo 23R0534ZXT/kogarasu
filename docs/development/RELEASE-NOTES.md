@@ -5,6 +5,10 @@ cross-feature scenarios, rather than relying only on the existing regression sui
 See the [qualification record](../validation/reports/0.18.1.md) for measured coverage
 and platform limits. Successful tests do not certify the absence of all defects.
 
+The [native CI qualification](../validation/reports/0.18.1-ci.md) passed all
+19 Windows checks, the kernel isolation check, clean Host and Driver builds,
+and the standard offline installation at the same source revision.
+
 - **Archive and resume:** a local import whose files were parsed before its session
   commit failed now travels in the archive before local storage is released. Verified
   portable source directories also remain eligible for subsequent archival.
@@ -26,6 +30,11 @@ and platform limits. Successful tests do not certify the absence of all defects.
   a pinned column selects and copies the new row rather than the previous one,
   while preserving Ctrl/Shift selection. Shift-click ranges also stay consistent
   across the central and pinned panels and after changing pinned columns.
+- **Native Windows archives:** verified solid 7-Zip batch reading can use an
+  explicitly configured LZMA-capable `bsdtar.exe`. Windows' system TAR may lack
+  this codec. CAB keeps its system decoder, and individual-member fallback remains
+  available. See the [native qualification recipe](../../scripts/qualification/README.md).
+- **Clean Host images:** the service user can read the bundled licence notices.
 - **Search and Timeline:** Save case and Save session work while a temporary overview
   grid is open. The saved session retains the original analysis, view and display.
 - **Grid and filters:** added provenance names use free suffixes when source fields

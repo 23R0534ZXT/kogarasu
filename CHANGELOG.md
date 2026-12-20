@@ -17,6 +17,8 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Avoid a Desktop startup hang with Qt 6.12 while preserving pinned-grid scrolling, selection and keyboard focus.
 - Keep keyboard selection and copied rows aligned after navigation from a pinned Desktop column, including Ctrl/Shift navigation.
 - Preserve Shift-click range selection and copied evidence when moving between the central and pinned Desktop panes or changing pinned columns.
+- Keep bundled licence notices readable by the Host service user in a clean Docker build.
+- Support an explicitly configured native bsdtar with LZMA for verified Windows solid 7-Zip batch reading, retaining the existing individual-member fallback.
 - Save cases and native sessions from search and timeline result grids without persisting their temporary analysis identifiers or settings.
 - Keep homonymous provenance columns addressable in new and legacy analyses, accept signed minimum values and preserve declared CLR types through signed and nested numeric expressions.
 - Make Memory and Files & recovery discoverable and reachable from Help, and repair the visual audit's traversal of conditional tabs.
