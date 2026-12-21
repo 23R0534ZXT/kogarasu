@@ -144,6 +144,7 @@ def main():
                 (args.out / "matrix.json").write_text(
                     json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
+    print(json.dumps(results, ensure_ascii=False, indent=2), flush=True)
     validate_matrix(results)
 
 

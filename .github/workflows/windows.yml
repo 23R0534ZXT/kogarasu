@@ -68,7 +68,6 @@ jobs:
         # The whole development set: the suite imports the web driver, which needs
         # fastapi and httpx. A missing one is a collection error for every test.
       - name: Install Chromium for optional browser checks
-        if: ${{ inputs.full_validation }}
         shell: pwsh
         run: |
           python -m pip install "playwright>=1.48,<2"
