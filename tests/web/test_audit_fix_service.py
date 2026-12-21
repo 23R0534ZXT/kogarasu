@@ -151,7 +151,7 @@ def test_distinct_external_analyses_keep_distinct_annotations(host):
     assert lib.rows(cid, 0)["row_marks"]
     assert lib.rows(cid, 1)["row_marks"] == {}
     [event] = case_workspace.load(lib.library.folder(cid))["evidence_events"]
-    assert event["origin"]["record"] == str(root / "One" / "analysis.duckdb")
+    assert event["origin"]["record"] == (root / "One" / "analysis.duckdb").as_posix()
 
 
 def test_replaced_analysis_is_not_read_from_old_handle(host):
@@ -162,6 +162,9 @@ def test_replaced_analysis_is_not_read_from_old_handle(host):
     replacement = _snapshot(
         root / "replacement.duckdb", _csv(root / "Two.csv", ["Record"], [["Two"]])
     )
+    # NTFS refuses replacement while DuckDB holds the file. Retain the cached
+    # Case and its old identity so the real stale-handle branch is still tested.
+    lib._open[cid, 0].close()
     os.replace(replacement.path, original.path)
     with pytest.raises(ServiceError, match="source file changed"):
         lib.rows(cid, 0)

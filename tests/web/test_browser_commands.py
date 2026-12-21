@@ -1398,9 +1398,9 @@ def test_the_imports_list_export_follows_the_active_filter(page, server, tmp_pat
     downloaded.value.save_as(str(target))
     with target.open(encoding="utf-8-sig", newline="") as stream:
         exported = list(csv.DictReader(stream))
-    assert [(entry["path"].rsplit("/", 1)[-1], entry["parked"]) for entry in exported] == [
-        ("notes.txt", "yes")
-    ]
+    assert [
+        (entry["path"].replace("\\", "/").rsplit("/", 1)[-1], entry["parked"]) for entry in exported
+    ] == [("notes.txt", "yes")]
 
 
 def test_a_file_parked_from_the_report_leaves_the_list_and_is_found_under_parked(page, server):

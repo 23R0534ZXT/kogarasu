@@ -2,12 +2,18 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("bash") is None,
+    reason="Container promotion exercises its Ubuntu Bash workflow and executable POSIX stubs",
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGES = [
@@ -39,6 +45,8 @@ root = Path(os.environ["TEST_PROMOTION_DIR"])
 args = sys.argv[1:]
 state = json.loads((root / "registry.json").read_text())
 if args[:3] == ["buildx", "imagetools", "inspect"]:
+    with (root / "inspections.jsonl").open("a", encoding="utf-8") as log:
+        log.write(json.dumps(args) + "\\n")
     ref = args[3]
     if "--format" in args:
         commit = "b" * 40 if os.environ["TEST_CHANGED_SOURCE"] == "1" and "/kagarasu-host:" in ref else "a" * 40
@@ -84,6 +92,15 @@ else:
         timeout=30,
     )
     actual = json.loads((tmp_path / "registry.json").read_text())
+    inspections = tmp_path / "inspections.jsonl"
+    assert inspections.is_file(), result.stdout + result.stderr
+    inspected_sources = [
+        call[3]
+        for line in inspections.read_text(encoding="utf-8").splitlines()
+        if "--format" in (call := json.loads(line))
+    ]
+    expected_sources = [f"{registry}/{image}:0.16.7-r9" for image in IMAGES]
+    assert inspected_sources == (expected_sources[:4] if changed_source else expected_sources)
     if changed_source:
         assert result.returncode != 0
         assert actual == state

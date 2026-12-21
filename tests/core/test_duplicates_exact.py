@@ -1,5 +1,6 @@
 """Duplicates are decided on content, and a look-alike is told apart from a copy."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -152,7 +153,7 @@ def test_distinct_empty_evtx_channels_have_separate_persisted_index_entries(
     (pack / "EvtxECmd").mkdir(parents=True)
     (pack / "EvtxECmd" / "EvtxECmd.dll").touch()
     (pack / "dotnet").mkdir()
-    (pack / "dotnet" / "dotnet").touch()
+    (pack / "dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")).touch()
     index = tmp_path / "index"
     collection = Collection(
         root, tmp_path / "work", ToolPack(pack), settings=Settings(threads=1), index_folder=index

@@ -138,7 +138,7 @@ def test_registry_companions_qualify_the_identity(tmp_path, monkeypatch):
     (pack / "RECmd" / "BatchExamples").mkdir()
     (pack / "RECmd" / "BatchExamples" / "Kroll_Batch.reb").touch()
     (pack / "dotnet").mkdir()
-    (pack / "dotnet" / "dotnet").touch()
+    (pack / "dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")).touch()
 
     # Only the external engine is doubled. It returns the ordinary reader CSV
     # reflecting the benign companion the command was invoked on.

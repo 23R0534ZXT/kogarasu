@@ -162,8 +162,10 @@ def test_fixed_dataset_cli_rejects_a_different_size(tmp_path, monkeypatch):
 def test_qualification_preserves_original_readonly_mode_on_failure(tmp_path):
     path = tmp_path / "sample.txt"
     path.write_text("ordinary sample", encoding="utf-8")
-    original = stat.S_IMODE(path.stat().st_mode) & ~stat.S_IWUSR
-    path.chmod(original)
+    path.chmod(stat.S_IMODE(path.stat().st_mode) & ~stat.S_IWUSR)
+    # Windows chmod exposes a read-only attribute, not independent POSIX bits.
+    original = stat.S_IMODE(path.stat().st_mode)
+    assert not original & stat.S_IWUSR
     assert hasattr(qualify, "readonly_input")
     try:
         with pytest.raises(RuntimeError, match="simulated"):

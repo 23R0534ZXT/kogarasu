@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -81,6 +82,7 @@ def external_args(tmp_path, **oracle_changes):
     ]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="Host memory acquisition uses POSIX storage")
 @pytest.mark.parametrize("external", [False, True], ids=["public-fixture", "independent-oracle"])
 def test_recipe_uses_real_host_routes_with_a_fake_worker(tmp_path, monkeypatch, capsys, external):
     worker = tmp_path / "worker.py"

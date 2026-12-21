@@ -116,7 +116,9 @@ def main(argv) -> int:
         if item is None:
             return 1
         mount = flag(item["args"], "-v")
-        source, _, destination = mount.partition(":")
+        # CaseContainer emits SOURCE:/data/library without an optional mode.
+        # Keep a Windows source's drive colon in this supported fixture form.
+        source, _, destination = mount.rpartition(":")
         print(item["id"], item["state"], item["image_id"], sep="\n")
         print(json.dumps(item["labels"]))
         print(json.dumps([{"Source": source, "Destination": destination, "Type": "bind"}]))

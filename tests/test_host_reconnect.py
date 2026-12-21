@@ -2,11 +2,17 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("bash") is None,
+    reason="Host reconnect exercises the Linux Bash/findmnt and POSIX uid deployment contract",
+)
 
 UPDATE = Path(__file__).resolve().parents[1] / "deploy/host/update.sh"
 

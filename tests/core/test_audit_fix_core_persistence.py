@@ -470,7 +470,7 @@ def test_unverified_portable_original_path_does_not_claim_exact_reference(
 
 @pytest.mark.parametrize("recorded", [None, "", "b" * 64, {"a" * 64: True}])
 def test_portable_alias_requires_matching_recorded_digest(recorded):
-    from fireblade.core.alert_context import _reference_paths
+    from fireblade.core.alert_context import _reference_paths, path_key
 
     old, new = "/prior/source.evtx", "/copied/source.evtx"
     known = "a" * 64
@@ -479,7 +479,7 @@ def test_portable_alias_requires_matching_recorded_digest(recorded):
         "portable_source_relocation": {old: {"path": new, "sha256": known}},
     }
     paths, ambiguous = _reference_paths(report, [old])
-    assert paths == {old} and not ambiguous
+    assert paths == {path_key(old)} and not ambiguous
 
 
 def test_portable_alias_does_not_choose_between_conflicting_historical_receipts():

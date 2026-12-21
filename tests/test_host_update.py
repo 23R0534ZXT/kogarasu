@@ -2,9 +2,15 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("bash") is None,
+    reason="Host update exercises the Linux Bash/findmnt deployment contract",
+)
 
 
 @pytest.mark.parametrize("arguments", [[], ["Invest", "/not-mounted"]])

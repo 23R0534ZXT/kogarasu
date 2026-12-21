@@ -30,7 +30,7 @@ PROBE = textwrap.dedent(
     window = Window(require_case=False)
     print("window-constructed", flush=True)
 
-    def settle():
+    def settle(ready=lambda: True):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             app.processEvents()
@@ -39,10 +39,17 @@ PROBE = textwrap.dedent(
                 and not window.pool.activeThreadCount()
                 and (window.model is None or not window.model.jobs)
                 and not window.tabs.pending
+                and ready()
             ):
                 return
             time.sleep(0.005)
-        raise AssertionError("Pinned-grid work did not settle")
+        tree = window.tree
+        states = [
+            (view.verticalScrollBar().maximum(), (view.viewport().width(), view.viewport().height()),
+             view.model().rowCount() if view.model() is not None else None)
+            for view in (tree, tree.frozen, tree.right_frozen)
+        ]
+        raise AssertionError(f"Pinned-grid work/layout did not settle: {states}")
 
     source = work / "ordinary.csv"
     source.write_text(
@@ -65,6 +72,8 @@ PROBE = textwrap.dedent(
         assert all(panel.isVisible() for panel in panels)
         assert all(panel.model() is window.model for panel in panels)
         assert all(panel.selectionModel() is tree.selectionModel() for panel in panels)
+        # Native window geometry arrives after the queued model work finishes.
+        settle(lambda: min(view.verticalScrollBar().maximum() for view in (tree, *panels)) > 20)
         assert min(view.verticalScrollBar().maximum() for view in (tree, *panels)) > 20
 
         for origin, value in ((tree, 12), (tree.right_frozen, 20), (tree.frozen, 7)):

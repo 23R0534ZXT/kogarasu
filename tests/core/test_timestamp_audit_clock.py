@@ -2,6 +2,7 @@
 
 import csv
 import os
+import sys
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -55,8 +56,13 @@ def test_direct_import_receipt_records_original_pre_read_acquisition_times(tmp_p
         assert range_bound(receipt["accessed"], "UTC") == original.st_atime_ns
         assert range_bound(receipt["modified"], "UTC") == original.st_mtime_ns
         assert start <= datetime.fromisoformat(receipt["collected"]) <= finish
-        if hasattr(original, "st_birthtime"):
+        if hasattr(original, "st_birthtime_ns"):
+            assert range_bound(receipt["created"], "UTC") == original.st_birthtime_ns
+        elif hasattr(original, "st_birthtime"):
             assert receipt["created"] is not None
+        elif sys.platform == "win32":
+            # Before Python 3.12, Windows creation time is exposed as st_ctime.
+            assert range_bound(receipt["created"], "UTC") == original.st_ctime_ns
         else:
             assert receipt["created"] is None
     finally:

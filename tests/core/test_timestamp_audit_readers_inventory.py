@@ -3,16 +3,19 @@ import os
 import struct
 
 from fireblade.core import generic_files
+from fireblade.core.timestamps import range_bound
 
 
 def test_standalone_binary_inventory_retains_nanoseconds(tmp_path):
     source = tmp_path / "sample.bin"
     source.write_bytes(b"\x00\x01\x02")
     os.utime(source, ns=(1_700_000_000_000_000_000, 1_700_000_000_123_456_789))
+    # NTFS stores 100 ns units; retain the exact timestamp the filesystem recorded.
+    stored_mtime_ns = source.stat().st_mtime_ns
     result = generic_files.parse(source, tmp_path)
     with open(result["outputs"][0]["csv"], newline="") as stream:
         [row] = csv.DictReader(stream)
-    assert row["Modified (UTC)"] == "2023-11-14T22:13:20.123456789+00:00"
+    assert range_bound(row["Modified (UTC)"], "UTC") == stored_mtime_ns
 
 
 def test_inventory_uses_acquisition_clocks_for_rows_and_receipts(tmp_path):
