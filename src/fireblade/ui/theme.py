@@ -6,17 +6,17 @@ from PySide6.QtGui import QColor, QFontDatabase, QPalette
 STYLE = """
 QWidget { color: #202020; }
 QMenuBar, QMenu { background: #f0f0f0; color: #202020; }
-QMenuBar::item:disabled, QMenu::item:disabled { color: #686868; }
+QMenuBar::item:disabled, QMenu::item:disabled { color: #606060; }
 QMenuBar::item:selected, QMenu::item:selected { background: #cce8ff; color: #101010; }
 QToolBar { spacing: 4px; padding: 2px; border-bottom: 1px solid #bcbcbc; }
 QPushButton, QToolButton, QCheckBox, QLabel, QTabBar { color: #202020; }
-QPushButton:disabled, QToolButton:disabled, QCheckBox:disabled, QLabel:disabled { color: #686868; }
+QPushButton:disabled, QToolButton:disabled, QCheckBox:disabled, QLabel:disabled { color: #606060; }
 QLineEdit, QComboBox, QTreeView, QPlainTextEdit, QTextBrowser, QListWidget, QTableWidget {
     background: white; color: #202020; alternate-background-color: #f6f6f6;
     border: 1px solid #b5b5b5;
     selection-background-color: #cce8ff; selection-color: #101010;
 }
-QLineEdit:disabled, QComboBox:disabled { background: #eeeeee; color: #686868; }
+QLineEdit:disabled, QComboBox:disabled { background: #eeeeee; color: #606060; }
 QHeaderView::section { background: #eeeeee; color: #202020; padding: 3px 5px; border: 0; border-right: 1px solid #c5c5c5; border-bottom: 1px solid #b5b5b5; }
 """
 
@@ -36,7 +36,7 @@ def theme_palette(theme="light", overrides=None):
         QPalette.HighlightedText: "#101010",
         QPalette.ToolTipBase: "#ffffe1",
         QPalette.ToolTipText: "#202020",
-        QPalette.PlaceholderText: "#686868",
+        QPalette.PlaceholderText: "#606060",
         QPalette.BrightText: "#202020",
         QPalette.Link: "#0645ad",
         QPalette.LinkVisited: "#663399",
@@ -50,7 +50,7 @@ def theme_palette(theme="light", overrides=None):
             "#cce8ff": "#315b7d",
             "#101010": "#ffffff",
             "#ffffe1": "#35352b",
-            "#686868": "#b0b0b0",
+            "#606060": "#b0b0b0",
             "#0645ad": "#80bfff",
             "#663399": "#c6a2ee",
         }
@@ -77,7 +77,7 @@ def theme_palette(theme="light", overrides=None):
         palette.setColor(
             QPalette.Disabled,
             role,
-            QColor(("#d0d0d0" if overrides else "#b0b0b0") if theme == "dark" else "#686868"),
+            QColor(("#d0d0d0" if overrides else "#b0b0b0") if theme == "dark" else "#606060"),
         )
     stylesheet = STYLE
     if theme == "dark":
@@ -110,7 +110,7 @@ def theme_palette(theme="light", overrides=None):
         base = roles[P.Base]
         text = roles[P.Text]
         disabled = QColor(base).lighter(160).name() if theme == "dark" else "#eeeeee"
-        muted = "#d0d0d0" if theme == "dark" else "#686868"
+        muted = "#d0d0d0" if theme == "dark" else "#606060"
         stylesheet += f"\nQPushButton:disabled, QToolButton:disabled, QCheckBox:disabled, QLabel:disabled, QMenuBar::item:disabled, QMenu::item:disabled {{ color: {muted}; }}\nQHeaderView::section {{ background: {window}; color: {text}; }}\nQLineEdit:disabled, QComboBox:disabled {{ background: {disabled}; color: {muted}; }}\nQToolTip {{ background: {base}; color: {text}; }}"
     return palette, stylesheet
 
