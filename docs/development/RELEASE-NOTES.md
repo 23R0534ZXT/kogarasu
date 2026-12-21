@@ -74,6 +74,9 @@ claim or a throughput prediction for other collections. Existing 64-GiB work and
 256-MiB ordinary archived-member limits remain explicit. Large GNU-sparse lastlog
 records are read through stored extents rather than expanded zero holes.
 
+See the [release qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/0.18.2-ci.md)
+for the Windows, kernel, clean-image and offline-installation results.
+
 # Kogarasu 0.18.1 — Case continuity and analyst workflow corrections
 
 This maintenance release follows an independent campaign of new failure and
