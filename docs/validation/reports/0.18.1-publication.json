@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "version": "0.18.1",
+  "published": true,
+  "release": {
+    "id": 490962895,
+    "tag": "v0.18.1",
+    "url": "https://github.com/23R0534ZXT/kogarasu/releases/tag/v0.18.1",
+    "published_at": "2026-12-21T09:26:02Z",
+    "draft": false,
+    "prerelease": false,
+    "release_commit": "3347fefe95b915715ca1c52b9757bbf9202da5d6",
+    "annotated_tag_object": "b8d006e10e4e5ce0789769d43ecd3a9918e738d9",
+    "notes_use_absolute_links": true
+  },
+  "qualified_runtime_commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
+  "documentation_only_release_followup": true,
+  "qualification_runs": [
+    {
+      "id": 50763910442,
+      "scope": "19 native Windows checks, actual kernel isolation, clean Host/Driver and standard offline installation",
+      "conclusion": "success"
+    },
+    {
+      "id": 50763909252,
+      "scope": "Complete Host core/API and Chromium, public fixtures, 22 real-image GUI cases and actual five-phase Driver lifecycle",
+      "conclusion": "success",
+      "attempt": 2
+    }
+  ],
+  "publication_workflows": [
+    {
+      "id": 50769678865,
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50769678865",
+      "conclusion": "success"
+    },
+    {
+      "id": 50769678895,
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50769678895",
+      "conclusion": "success",
+      "required_jobs": {
+        "Host image": "success",
+        "Driver image": "success",
+        "Qualify and attach the air-gapped Host package": "success"
+      },
+      "conditional_jobs_skipped": [
+        "Backfill an existing release with a qualified offline package",
+        "Promote qualified revision to version tags",
+        "Promote tested container revision"
+      ]
+    }
+  ],
+  "registry": {
+    "host": "ghcr.io/23r0534zxt/kogarasu:0.18.1",
+    "host_digest": "sha256:0afc7cd6eb3f279fb8d655a54a9db94d079294a7d19d77780eb968470d420018",
+    "driver": "ghcr.io/23r0534zxt/kogarasu-driver:0.18.1",
+    "driver_digest": "sha256:5fa68fc1e95525bfcc5246f79dba183f56a8e931056f63176a52db81fe16d8dd",
+    "architecture": "linux/amd64",
+    "oci_version": "0.18.1",
+    "oci_revision": "3347fefe95b915715ca1c52b9757bbf9202da5d6",
+    "alias_tag_combinations_verified": 18
+  },
+  "published_driver_readback": {
+    "actual_version_tag_pulled": true,
+    "files_verified": 191,
+    "health_version": "0.18.1",
+    "library_http_200": true,
+    "docker_cli": "29.0.0",
+    "daemon_connection": true,
+    "owned_container_removed": true,
+    "environment": "Cloud rootless Docker VFS; separate post-publication readback, not native CI qualification."
+  },
+  "offline": {
+    "archive": {
+      "id": 915037712,
+      "name": "kogarasu-offline-v0.18.1-linux-amd64.tar.gz",
+      "url": "https://github.com/23R0534ZXT/kogarasu/releases/download/v0.18.1/kogarasu-offline-v0.18.1-linux-amd64.tar.gz",
+      "bytes": 612457514,
+      "sha256": "ed99d8dc0cce37558c44a9adca0b6c9692b32a62e53983db353cec1353a862b1"
+    },
+    "checksum": {
+      "id": 915037709,
+      "name": "kogarasu-offline-v0.18.1-linux-amd64.tar.gz.sha256",
+      "url": "https://github.com/23R0534ZXT/kogarasu/releases/download/v0.18.1/kogarasu-offline-v0.18.1-linux-amd64.tar.gz.sha256",
+      "bytes": 110,
+      "sha256": "cc401d76b1c259091ae2b666e6f1d936872e4de5a8c62cf2ec4241f314176442",
+      "downloaded_locally_and_matched": true
+    },
+    "exact_published_host_digest_pulled_in_ci": "sha256:0afc7cd6eb3f279fb8d655a54a9db94d079294a7d19d77780eb968470d420018",
+    "fresh_standard_installation_passed": true,
+    "checks": [
+      "archive and embedded checksums",
+      "tampering rejected",
+      "isolated network",
+      "readers",
+      "investigation",
+      "export",
+      "replacement persistence",
+      "same embedded Host image"
+    ],
+    "large_archive_locally_downloaded": false,
+    "verification_scope": "The actual archive was generated, installed and investigated on the publication CI runner before upload. Its GitHub asset digest matches the downloaded checksum companion. No local full-archive readback is claimed."
+  },
+  "notes": "The native Desktop edition remains frozen at 0.7.9; this release publishes Host, Driver and Linux/amd64 offline assets. Earlier audit snapshots and candidate fingerprints retain their historical scope."
+}
