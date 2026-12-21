@@ -288,6 +288,8 @@ def test_a_cached_analysis_handle_cannot_name_an_atomically_replaced_source(tmp_
     import os
     import shutil
 
+    from fireblade.core.analysis_storage import connect_analysis
+
     root = tmp_path / "cases"
     with TestClient(create_app(root)) as client:
         case = create(client, "Open grid")
@@ -304,14 +306,23 @@ def test_a_cached_analysis_handle_cannot_name_an_atomically_replaced_source(tmp_
         client.get(case + f"/analyses/{item['analysis']}/rows").raise_for_status()
         original = root / case.rsplit("/", 1)[1] / item["record"]
         replacement = original.with_suffix(".copy")
+        library = client.app.state.library
+        key = (case.rsplit("/", 1)[1], item["analysis"])
+        cached = library._open[key]
+        identity = cached.review_source_identity
+        # NTFS needs the connection closed; retain the cached Case and old identity.
+        cached.close()
+        assert library._open[key] is cached and cached.review_source_identity == identity
+        proof = {k: item[k] for k in ("record", "line", "proof")}
+        client.post(base + "/source", json=proof).raise_for_status()
+        digest = hashlib.sha256(original.read_bytes()).digest()
         shutil.copy2(original, replacement)
         os.replace(replacement, original)
-        assert (
-            client.post(
-                base + "/source", json={k: item[k] for k in ("record", "line", "proof")}
-            ).status_code
-            == 409
-        )
+        assert hashlib.sha256(original.read_bytes()).digest() == digest
+        # Reattach storage without refreshing the cached Case or its recorded identity.
+        cached.db = connect_analysis(original)
+        assert library._open[key] is cached and cached.review_source_identity == identity
+        assert client.post(base + "/source", json=proof).status_code == 409
         _, after = all_items(client, base, "execution")
         assert after == []
 
