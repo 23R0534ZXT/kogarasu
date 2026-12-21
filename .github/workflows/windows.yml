@@ -42,14 +42,15 @@ jobs:
 
   tests:
     if: ${{ !inputs.profile_only }}
-    name: Windows / Python ${{ matrix.python }}
+    name: Windows / Python ${{ matrix.python }} / ${{ matrix.group }}
     runs-on: windows-latest
-    # The source command already takes about 27 minutes, excluding provisioning.
+    # Each runner executes one complete source group within the existing limit.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         python: ${{ fromJSON(inputs.full_validation && '["3.11","3.12","3.13"]' || '["3.12"]') }}
+        group: [core, desktop, browser-1, browser-2, browser-3, browser-4, other]
     env:
       QT_QPA_PLATFORM: windows
       PYTHONUTF8: '1'
@@ -97,19 +98,19 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $writer | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Full source suite (full_validation adds the 3.11/3.13 matrix)
+      - name: Source group (full_validation adds the 3.11/3.13 matrix)
         shell: pwsh
         run: |
           # Writer's PATH entry also contains its own unrelated Python runtime.
           $python = Join-Path $env:pythonLocation "python.exe"
           & $python -c "import sys; print(sys.executable)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $python -m pytest -q --junitxml=artifacts/windows-source-tests.xml
+          & $python -m scripts.windows.source_suite --group "${{ matrix.group }}" --out "artifacts/windows-source-python-${{ matrix.python }}-${{ matrix.group }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows-tests-python-${{ matrix.python }}
+          name: Windows-tests-python-${{ matrix.python }}-${{ matrix.group }}
           path: artifacts/
           retention-days: 14
 
