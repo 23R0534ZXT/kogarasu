@@ -3,6 +3,7 @@
 import errno
 import time
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -112,8 +113,15 @@ def test_partial_local_publication_keeps_external_inputs_through_transport_and_r
         source.mkdir()
         first = source / "01.csv"
         second = source / "02.csv"
-        first.write_text('ID,Text\n001,"alpha,quoted"\n', encoding="utf-8")
-        second.write_text('ID,Text\n9007199254740993,"beta\ncontinued"\n', encoding="utf-8")
+        sources = (
+            (first, 'ID,Text\n001,"alpha,quoted"\n'),
+            (second, 'ID,Text\n9007199254740993,"beta\ncontinued"\n'),
+        )
+        source_hashes = {}
+        for path, content in sources:
+            path.write_text(content, encoding="utf-8", newline="")
+            assert path.read_bytes() == content.encode("utf-8")
+            source_hashes[path.name] = sha256(content.encode("utf-8")).hexdigest()
         read = Collection._read_entry
 
         def stop_second(collection, path, entry):
@@ -152,6 +160,11 @@ def test_partial_local_publication_keeps_external_inputs_through_transport_and_r
         assert _visible_rows(library, identifier) == expected
         [receipt] = library.imports(identifier)["collections"]
         assert not receipt["resumable"] and receipt["counts"] == {"complete": 2}
+        reports, _ = library._recorded_import_reports(library.library.folder(identifier))
+        [(_, report)] = reports
+        assert {
+            Path(entry["path"]).name: entry["sha256"] for entry in report["files"]
+        } == source_hashes
 
         saved = library.save_case(identifier)
         session = library.save_session(identifier)

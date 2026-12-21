@@ -49,11 +49,13 @@ def test_the_driver_starts_from_the_files_the_dockerfile_copies(tmp_path):
         "runpy.run_module('fireblade.web.agency', run_name='__main__')"
     )
     # -I: nothing of this repository is on the path but the tree the image would hold.
+    # Isolation ignores PYTHONUTF8; pin both ends of the captured help pipe.
     run = subprocess.run(
-        [sys.executable, "-I", "-c", code],
+        [sys.executable, "-I", "-X", "utf8", "-c", code],
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=120,
     )
     assert run.returncode == 0, run.stderr[-800:]
