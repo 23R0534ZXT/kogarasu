@@ -316,7 +316,9 @@ def test_import_destination_holds_upload_and_analysis(empty_page, server, tmp_pa
     page = empty_page
     _, cases, _ = server
     identifier = page.evaluate("state.openCase.id")
-    destination = cases / ".import-storage" / "Invest-Drive"
+    # Other cases keep cached handles; detach only this parameter's own volume.
+    drive = f"Invest-{int(folder)}"
+    destination = cases / ".import-storage" / drive
     destination.mkdir(parents=True, exist_ok=True)
     if folder:
         source = tmp_path / "Collection"
@@ -328,7 +330,7 @@ def test_import_destination_holds_upload_and_analysis(empty_page, server, tmp_pa
             archive.writestr("Collection/Logs/sample.csv", "Name,Value\nAlice,001\n")
 
     pick_import_source(page, "import-folder" if folder else "import-file")
-    page.select_option("#import-destination", "Invest-Drive")
+    page.select_option("#import-destination", drive)
     page.wait_for_function(
         "document.getElementById('import-space').textContent.includes('Available destination:')"
     )
@@ -368,10 +370,8 @@ def test_import_destination_holds_upload_and_analysis(empty_page, server, tmp_pa
         try:
             page.evaluate("openCase(state.openCase.id)")
             pick_import_source(page, "import-file")
-            page.wait_for_selector(
-                "#import-destination option[value='Invest-Drive']", state="attached"
-            )
-            assert page.locator("#import-destination option[value='Invest-Drive']").is_disabled()
+            page.wait_for_selector(f"#import-destination option[value='{drive}']", state="attached")
+            assert page.locator(f"#import-destination option[value='{drive}']").is_disabled()
             page.select_option("#import-destination", "Spare-Drive")
             page.set_input_files(
                 "#preview-input",
@@ -385,10 +385,7 @@ def test_import_destination_holds_upload_and_analysis(empty_page, server, tmp_pa
             page.wait_for_function(
                 "state.openCase.analyses.length === 2 && state.openCase.analyses[1].found"
             )
-            assert (
-                page.evaluate("state.openCase.analyses[0].unavailable_destination")
-                == "Invest-Drive"
-            )
+            assert page.evaluate("state.openCase.analyses[0].unavailable_destination") == drive
             page.locator("#body").get_by_text("Bob", exact=True).wait_for()
         finally:
             detached.rename(destination)
