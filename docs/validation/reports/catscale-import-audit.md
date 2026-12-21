@@ -333,7 +333,34 @@ false-zero Windows latency measurements by using the high-resolution interval
 clock, and generated-file accounting by using the API's explicit receipt flag.
 The latency threshold and source-integrity assertions are unchanged. The Qt focus
 probe waits for its original scrollbar-range precondition within the existing
-deadline; native confirmation belongs to the new Windows jobs. The follow-up
-changes tests, CI and qualification tools; application and worker source remain
-byte-identical to the qualified `6f96f8ab` runtime. Final source-job results are
-tracked on [PR #61](https://github.com/23R0534ZXT/kogarasu/pull/61).
+deadline; the three sharded Windows Desktop jobs subsequently passed 488 cases
+each. That follow-up changed tests, CI and qualification tools while preserving
+the qualified `6f96f8ab` application and worker trees. Final source-job results
+are tracked on [PR #61](https://github.com/23R0534ZXT/kogarasu/pull/61).
+
+
+## Native Windows Writer profile correction
+
+A subsequent [native diagnostic](https://github.com/23R0534ZXT/kogarasu/actions/runs/50892468157)
+found that PDF and ODT export succeeded with a 57-character private profile path,
+but failed with a 156-character case-scoped profile: Writer returned zero with
+no output file or diagnostic text. The executable was already `soffice.COM`,
+LibreOffice 26.8.3.1. In [two isolated controls](https://github.com/23R0534ZXT/kogarasu/actions/runs/50895117675),
+both deep exports succeeded when only the `UserInstallation` argument changed
+to a 34-character private profile; document and output directories stayed deep.
+Original failures remain preserved as failures.
+
+The correction gives each conversion a separate private system-temporary profile.
+DOCX input and converted output stay beside the final report, preserving atomic
+publication on the same volume. Filters, document generation, the 180-second
+renderer deadline, error handling and ODT list-style processing stay unchanged.
+Eight new PDF/ODT cases first failed against the previous code, then passed with
+the correction, including renderer refusal, timeout, publication failure,
+previous-deliverable retention and temporary-directory cleanup.
+
+The native candidate must still pass the normal Windows source matrix and fresh
+Host qualification. Diagnostic runs confine their default temporary directory
+to a private short root for observation; their reports explicitly do not certify
+standard operating-system temporary-directory settings. Normal source jobs do
+not apply this diagnostic override. The performance target and archive limits
+above remain unchanged.
