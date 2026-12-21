@@ -42,7 +42,7 @@ Stable CatScale CSV schemas avoid an unnecessary rewrite, journal DATA objects
 use a bounded per-file cache, and direct native journals avoid a redundant temporary
 copy. Source verification and bounded archive processing remain in place. These
 changes do **not** establish the requested 10×
-import speedup. See the [CatScale audit](../validation/reports/catscale-import-audit.md)
+import speedup. See the [CatScale audit](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/catscale-import-audit.md)
 for the pinned public corpus, full-row comparison, measured timings and remaining limits.
 
 Windows destruction certificates flush through a writable handle. File identity
@@ -53,6 +53,22 @@ captions also have more contrast at small system font sizes, including Silver.
 External archive commands use bounded Windows pipe handling instead of POSIX pipe
 polling. Alert evidence also resolves relocated Windows paths consistently after
 exporting and importing a case.
+
+PDF and ODT export keep a private Writer profile outside deeply nested case paths.
+This fixes silent Windows conversion failures while keeping report publication
+atomic on the destination volume. A failed conversion or publication retains the
+previous deliverable.
+
+On narrow screens, Files & recovery keeps its status below the workspace content.
+The status no longer covers the JSON-manifest download button; file and manifest
+downloads remain reachable in both themes.
+
+The pinned public collection was independently checked across all 212,631 rows,
+5,158,311 cells and 111,779 dated clocks. Controlled benchmark medians were 1.158×
+for complete import and 1.445× for the native journal parser; these are not a 10×
+claim or a throughput prediction for other collections. Existing 64-GiB work and
+256-MiB ordinary archived-member limits remain explicit. Large GNU-sparse lastlog
+records are read through stored extents rather than expanded zero holes.
 
 # Kogarasu 0.18.1 — Case continuity and analyst workflow corrections
 

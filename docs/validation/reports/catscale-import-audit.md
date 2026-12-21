@@ -364,3 +364,19 @@ to a private short root for observation; their reports explicitly do not certify
 standard operating-system temporary-directory settings. Normal source jobs do
 not apply this diagnostic override. The performance target and archive limits
 above remain unchanged.
+
+
+## Recovery workspace on narrow screens
+
+The final Host browser campaign exposed a status row covering the JSON-manifest
+download button after switching the recovery inspector on a narrow viewport.
+The mobile workbench inherited a shrinking flex allocation while its content
+remained visible outside that allocation. Giving this workbench natural vertical
+flow at the existing 980-pixel breakpoint leaves the status after the content.
+Wide-screen flex behavior stays unchanged.
+
+The regression retains real recovery, source hashes and downloaded bytes. Eight
+native hit checks and eight actual file/manifest downloads cover 1,400- and
+390-pixel widths in both themes. The original failing flow and an actual status
+interception at a nearby viewport height remain preserved as evidence; clicking
+is not forced and no pointer interception or timeout is suppressed.
