@@ -28,6 +28,8 @@ are not invented from those names.
 | French stat fields were inferred from sample order, favoring access time; date-only fields could be missed | Prefer modification, access, metadata change, then birth time; preserve explicit choices, UTC offsets and nanoseconds, missing-clock fallbacks, reopen and export |
 | Parseable `Collecte` metadata could be selected as an event clock | Exclude it from automatic discovery only for recognizable CatScale receipts; ordinary native CSV clocks and explicit selections remain available |
 | Bash/Zsh epoch strings were not usable as calendar clocks | Retain the original epoch and add `Horodatage UTC`; normalize a shared history timestamp once per block |
+| Complete Apache/ctime dates put the year after the time and were left unplaced | Parse the calendar ordering without rewriting the source; retain nanoseconds, explicit offsets and the analyst's chosen source timezone |
+| Eight-field `utmpdump` records were mistaken for kernel uptime seconds | Read the actual ISO timestamp and named accounting fields; retain padded originals, reject malformed candidates and match report hints without hostname collisions |
 | Unix socket peer columns were shifted | Preserve local/peer addresses and label their numeric identifiers as local/remote inodes, separately from IP ports |
 | Native `u_seq`, `icmp6` and `v_str` records stayed raw | Honor the declared Netid layout and retain the complete source line |
 | Hostnames or custom undated `OUTFILE` values containing reader tokens selected another reader | Match the actual collector report suffix; arbitrary prefixes do not change its format |
@@ -36,6 +38,7 @@ are not invented from those names.
 | The eight-stage archive cap stopped deep inputs | Allow 32 decoding stages, enough for ten compressed TARs with unknown suffixes inside an outer ZIP; preserve bounded limits and explicit unread outcomes |
 | Every family wrote a wide CSV and rewrote it to remove empty columns | Write stable schemas directly; stream schema-growth segments once into the canonical column union |
 | Shared systemd DATA objects were repeatedly read and decoded | Cache at most 4,096 objects per invocation, with 4 MiB accounted retained data plus bounded dictionary overhead; fields over 64 KiB are not cached; logical entry expansion accounting is unchanged |
+| Already-extracted native journals were copied to temporary storage before decoding | Reuse only the original regular seekable top-level source; charge its complete size and retain record/object budgets, cancellation and before/after source checksums |
 
 The archive tests check each side branch, deepest log, independent CSV, binary
 fingerprint and link disposition, including ten TAR.GZ wrappers all named `.blob`.
@@ -56,21 +59,60 @@ runtime and measurements are `c3a7c6b399947afa99288a5e0bcecaaf244f99fa`.
 The oracle opens every original analysis and compares every cell by source path,
 physical line/span or native record offset. It does not compare just a first page.
 The comparison was repeated on core commit
-`232f7385e54ec28480a9a3364dab2c81f7f60997` after the suffix/subtype corrections:
-the complete result and cell fingerprints were identical. The corrected cell digest is
-`9341542054fc7d008f15c23521a262a8457de756e927f215366adcabf7957109`.
+`232f7385e54ec28480a9a3364dab2c81f7f60997` after the suffix/subtype corrections,
+then again on `3d519765d58b697900db6a02000cfacd99e91f8d` after the additional
+clock and direct-journal corrections. The final pass checks all 63 raw documents
+and 5,158,311 named cells. It derives expected corrected cells independently
+from the original socket reports and eight-field `utmpdump` text, rather than
+ignoring an allowed set of changed fields. Its expected and actual cell digests
+match:
+`0f48496288232b1bf98c4e376832b943fff5cddfa25a7c06c4cc926caf8a72ca`.
 
 | Check | Result |
 | --- | --- |
 | Imported records before / after | 212,631 / 212,631 |
 | Lost, duplicated or unexpectedly added records | 0 |
-| Rows with audited field corrections | 146 socket rows |
+| Rows with audited field corrections | 146 socket rows and five `utmpdump` rows |
 | Other unexpected cell differences | 0 |
 | Raw text / source / physical references | Preserved for every record |
 | Top-level text/CSV physical-line accounting | 140,481 lines across 58 files, no gaps or duplicate coverage, including multiline record spans |
 
 The remaining raw records are retained and reported, rather than claimed as
 fully structured. Journal hash/seal verification is outside the reader's existing scope.
+
+## Complete public-clock audit
+
+The final independent oracle checked every one of the 83,945 official stat records,
+17,514 live native journal entries, 51 Apache date headers and five `utmpdump`
+records against the original source bytes. It computed integer UTC nanoseconds
+independently, compared selected fields and timezone provenance, and found no
+mismatches in those 101,515 dated references. This includes 12,738 stat clocks with
+nonzero submicrosecond digits. `Collecte` was never selected across all 151,156 rows
+of the two corresponding artifact analyses.
+
+Extending this audit to every other invalid clock identified 51 complete Apache
+dates and five `utmpdump` records needing corrections. All 25,129 affected raw
+records were independently traced to original standalone or archive bytes. The
+other 23,699 yearless Syslog clocks and 1,374 genuine kernel uptime clocks lack
+an absolute calendar anchor and remain unplaced. The new reader/calendar cases
+cover all 56 corrected clocks, malformed input, explicit and selected zones,
+nanosecond precision and misleading filename prefixes. The final UTC timeline has
+111,779 dated rows, 25,073 partial/relative clocks left unplaced and 14,304 rows
+without an event clock. A separate Europe/Paris timeline verifies all 51 Apache
+dates under the selected source zone while native and `utmpdump` explicit clocks
+remain fixed.
+
+A separate extension derives every remaining dated clock from the original
+payloads: 7,372 dpkg records, 1,922 ISO Syslog records, 854 application records,
+31 zoned MySQL records, 48 HTTP records, 28 VMware records, eight qualified
+glibc-LE wtmp records and one qualified glibc-LE lastlog record. All 10,264 rows
+match both existing UTC and Europe/Paris indices (20,528 exact tuple checks).
+Combined independent coverage is therefore **all 111,779 dated timeline rows**:
+101,580 explicit clocks and 10,199 analyst-source-zone clocks, with zero errors.
+The original wtmp and utmpdump snapshots contain two differing event values;
+each remains faithful to its own bytes rather than being forced to agree.
+The seven non-Apache wget diagnostic lines in `apache2/error.log` remain raw and
+unchanged.
 
 ## Performance evidence and open target
 
@@ -82,6 +124,24 @@ cache state, not statistical guarantees.
 | --- | ---: | ---: | ---: |
 | Public collection, all 65 files / 212,631 rows | 29.78 s | 22.54 s | 1.32× |
 | Synthetic CatScale timeline, 100,000 rows | 10.87 s | 8.16 s after CSV change | 1.33× |
+
+A later controlled local campaign uses exact source snapshots of the baseline
+and corrected `3d519765` runtime, one parsing thread and 1,024 MiB. Each workload
+has a warmup per version followed by three alternating measurements per version.
+The table below gives medians; it does not extrapolate to the user's acquisition.
+
+| Repeated workload | Baseline median | Corrected median | Ratio |
+| --- | ---: | ---: | ---: |
+| Complete Collection import, the same 65 files / 212,631 rows | 36.786 s | 31.770 s | 1.158× |
+| Parser only, real 16 MiB native journal / 17,489 rows | 5.080 s | 3.514 s | 1.445× |
+
+All 16 warmup/measured captures were read back and checked. Source/evidence
+fingerprints agree, each version's full semantic fingerprint is stable, and the
+journal's semantics agree between versions. Peak transient output was below
+333 MiB. Each new timing output was removed only after verified capture; original
+corpus and reference outputs remain. A preceding harness-only exit race was
+corrected and its incomplete campaign is excluded from these medians. **The 10×
+target remains unmet.**
 
 A separate ZIP with 500 tiny CatScale files and one independent CSV took 26.13 s
 through the baseline core and 31.72 s through the Host service. Profiling located
@@ -95,13 +155,65 @@ standard/compact layouts, supported compressions, corrupt first references and
 capacity/entry-budget boundaries. All imported journal cells also match in the
 full public-corpus oracle.
 
+The direct-journal regression uses a real 2 MiB native source with unused arena
+space. Its decoder reads fewer than 16 KiB and writes no spool bytes. The complete
+source length is still charged before decoding, and Collection still hashes the
+source before and after parsing. Archived, compressed, nonseekable and export
+inputs retain the existing spool and compression-verification order. This is a
+bounded I/O-work improvement, not a measured 10× end-to-end result.
+
+## The reported 1 GB / 70 GB acquisition
+
+The user reports approximately 1 GB compressed and 70 GB decompressed. Validation
+uses pinned public and synthetic collections. The reported expanded size alone
+does not establish the acquisition's physical data size or its import duration.
+
+A new whole-Collection test imports an outer ZIP containing a real GNU-sparse
+TAR.GZ plus an independent CSV. Its `lastlog` is 75,044,000,292 logical bytes with
+two far-UID accounting records, but occupies only 8,192 physical bytes. Both
+records retain exact dates, offsets, raw bytes and provenance; all sources finish
+without an inventory fallback. The test observes 4,964 sparse-member bytes read,
+10,752 gzip bytes read and 299,008 output bytes allocated. It first probes sparse
+filesystem support with at most 1 MiB, and fails immediately if a reader attempts
+to traverse a large zero hole. This verifies sparse handling, not 1 GB throughput.
+
+Expanded end-to-end fixtures cover the exact `CatScale_Output` and `CatScale Output`
+root aliases, opaque container names, ten opaque TAR.GZ wrappers and independent
+branches. A first whole-ZIP delegation attempt failed a native-CSV counterexample
+and was replaced with generic extraction that retains the collector family in a
+fixed staging context. Per-child dispatch preserves structured CSV and SQLite rows;
+a genuine workbook keeps the existing binary-inventory treatment, rather than
+being misread as CatScale text. Member labels and evidence provenance stay relative
+to the extraction root. Named archives already owned by the CatScale decoder retain
+their existing family-reader semantics: an ordinary CSV there may remain raw text,
+rather than becoming an independent native table. This is not a claim that every
+native file type receives a separate parser at every depth.
+
+The final routing/sparse matrix passes 29 cases, including a public encrypted RAR
+and a rotated GNU-sparse `lastlog.1`. The rotated member now follows the same
+lastlog-name rule as the existing binary reader and retains the two independently
+specified UID/date/offset records. `lastlogger.1` remains refused without reading
+its large logical body. The glibc record layout and sparse extent checks are unchanged.
+
+The generic archive inventory and each CatScale invocation still have a 64 GiB
+work budget (68,719,476,736 bytes). TAR traversal and leaf reads both consume work,
+and nesting adds wrapper work. Ordinary archived CatScale members larger than
+256 MiB are explicitly skipped. Native CatScale sparse `lastlog` uses stored
+record extents instead of its logical size; generic sparse archive members follow
+different, explicitly reported refusal rules. A true 70 GB of ordinary expanded
+bytes cannot be certified as a complete single-job import under these unchanged
+limits. A larger-input design needs explicit resource and resume semantics;
+raising a constant is not a validated solution.
+
 ## Validation and release gate
 
 The new tests exercise real parsers, databases, source fingerprints, archive
 decoders and Chromium import → timeline → CSV export. Resource regressions count
 actual serialization or DATA-read work rather than imposing machine-specific times.
-All 67 new CatScale cases passed together, without skips, including the actual RAR
-decoder and Chromium. This targeted result is distinct from the final whole-project gate.
+All 129 new CatScale cases passed as part of a 424-case combined regression run,
+without skips, including the actual RAR decoder and Chromium. The runtime was
+frozen at `3d519765d58b697900db6a02000cfacd99e91f8d`; formatting and lint also passed.
+This targeted result is distinct from the final whole-project gate.
 The complete suite and native CI must pass on the final candidate before publication;
 their live results are attached to [draft PR #61](https://github.com/23R0534ZXT/kogarasu/pull/61).
 
@@ -115,6 +227,59 @@ bytes, complete ZIP readback and relocated executable checks remain verified;
 non-BMP rule stems shorten at whole-character boundaries. The focused build,
 archive and replay validation passed 47 cases. Native execution is a separate CI gate.
 
+An auxiliary Windows build at `c7327974a421e654c8b9830bb5f07de029049fc8`
+passed all 47 relocated executable checks, all 43 checks of the 3-GiB workload,
+and all four checks with 320 analyses. Its visual matrix exposed two probe bugs:
+the actual tab bar inside `WorkspaceTabs` was not measured, and readable muted
+dark text was filtered out before the contrast test. Reviewed real-Qt regressions
+correct these measurements while preserving the 4.5:1 contrast and five-pixel
+requirements. These results precede the final clock/direct-journal changes and
+do not qualify the final candidate by themselves.
+
+The full Windows source matrix timed out with unresolved failures. Three proven
+provisioning defects are corrected: byte-preserving checkout, an editable project
+installation for child processes, and one absolute browser directory exported
+before installation and testing. The source-job time budget now includes room
+for setup and reporting. No suite is skipped or ignored to obtain a green result.
+Linux core CI also timed out while downloading system packages, before tests ran.
+Fresh final-candidate CI is required; the earlier failures are not counted as passes.
+
+Native diagnostics subsequently isolated a real Windows shared-core refusal:
+Python 3.12's path and handle `st_ctime_ns` values differed while both explicit
+birth times matched. Identity now uses that explicit creation time only on
+Windows; POSIX change-time checks, missing-birth fallback, all six identity slots,
+source hashes and link/replacement refusals remain. A separate real-PDF regression
+fixes flushing a certificate through a read-only Windows handle. Focused tests
+pass. A diagnostic-only native Python 3.12.10 run at `31ef1e8f` subsequently
+completed the actual three-pass operation, verified and deleted its private
+fixture, and observed all 23 identity calls. This confirms the creation-time
+correction on Windows; it does not replace full source/EXE qualification.
+
+A separate Windows decoder defect sent commands other than 7z/bsdtar through
+POSIX pipe polling and then masked the failure with an unavailable `killpg` call.
+All launchable Windows decoders now use the existing bounded pipe transport;
+raw or empty stdin and isolated GnuPG home settings remain intact. Ten new
+real-process tests verify input, output/diagnostic limits, cancellation and cleanup.
+Modes requiring separate POSIX password descriptors are explicitly refused before
+launch on Windows; no substitute secret channel was introduced.
+
+Windows alert evidence had a second independently reproduced identity mismatch:
+direct paths were normalized, but paths resolved through package aliases retained
+native separators and case. Common normalization fixes sparse-manifest joins while
+preserving case-sensitive POSIX paths and refusal of aliases outside the case.
+Twelve lexical path cases and both existing layout modes with two full package
+cycles pass locally. The complete native Windows path is assessed separately by the
+source/EXE workflows linked from the PR, rather than certified by these lexical tests.
+
+The complete local GUI campaign at `23c24d2f` recorded 484 passes, four skips and
+one Silver disabled-caption failure. Fresh-process captures confirmed marginal
+light muted text, not font pollution. The minimal style correction increases
+contrast from 4.60 to 5.46 at the same 9-point system font; the dark replacement
+remains unchanged. All 24 gallery themes plus focused font/palette/refusal cases
+pass, with 81 further checks at three display scales. The appearance measurement
+thresholds remain unchanged. The earlier failed GUI run is retained as diagnostic
+evidence rather than counted as full final qualification.
+
 One replay unit test needed the same simulated disk-availability precondition as
 the adjacent tiny-file tests. Its integrity scenario otherwise stopped at the
 production 8-GiB safety margin on a loaded workspace. Only the test precondition
@@ -125,8 +290,11 @@ acquisition manifest, format inventory, RED/GREEN logs, profiles, complete row
 oracle and the interrupted pre-review run. A review correction narrowed the
 `Collecte` exclusion to CatScale receipts and added a native-CSV counterexample.
 The earlier run and a subsequent run during ongoing source edits were stopped;
-neither counts as final immutable-tree qualification. Final validation uses a
-fresh frozen checkout state after all review corrections.
+neither counts as final immutable-tree qualification. A later frozen `e5502512`
+run was gracefully interrupted after 4,574 passes and 153 skips when the expanded
+public audit found the additional Apache and `utmpdump` defects. Its results are
+retained as partial evidence. Final global CI and GUI qualification must use the
+corrected code; the old-state campaign does not qualify those later changes.
 
 The actual user collection was not provided. This public corpus and archive
 matrix cannot establish compatibility, completeness or 10× performance for every

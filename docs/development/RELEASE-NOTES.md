@@ -25,17 +25,34 @@ CatScale file timelines now choose the recorded modification date before access,
 metadata-change and birth dates. Explicit analyst choices remain honored. Collection
 metadata does not become an event date, and Bash/Zsh Unix epochs also have a usable
 UTC clock. Original timestamp strings, offsets, nanoseconds and raw lines remain available.
+Complete Apache dates with a trailing year and `utmpdump` ISO timestamps now enter
+the timeline with their source timezone semantics. Partial Syslog dates and kernel
+uptime values remain visible without an invented calendar date.
 
 Recursive imports cover ten nested ZIP/TAR/TAR.GZ containers, including misleading
 extensions and RAR members. The finite limit is now 32 decoding stages; byte and
 member limits still apply and unread members remain explicit. Unix socket addresses
 and inodes are separated correctly, hostname and custom output-prefix tokens no longer select the wrong
 reader, and hash paths keep significant trailing spaces.
+Exact `CatScale_Output` and `CatScale Output` roots are recognized. Generic archive
+extraction retains their collector context while keeping independent CSV and SQLite
+tables on their normal readers.
 
-Stable CatScale CSV schemas avoid an unnecessary rewrite, and journal DATA objects
-use a bounded per-file cache. These changes do **not** establish the requested 10×
+Stable CatScale CSV schemas avoid an unnecessary rewrite, journal DATA objects
+use a bounded per-file cache, and direct native journals avoid a redundant temporary
+copy. Source verification and bounded archive processing remain in place. These
+changes do **not** establish the requested 10×
 import speedup. See the [CatScale audit](../validation/reports/catscale-import-audit.md)
 for the pinned public corpus, full-row comparison, measured timings and remaining limits.
+
+Windows destruction certificates flush through a writable handle. File identity
+uses the explicit Windows creation timestamp where available, avoiding false
+replacement refusals caused by Python 3.12 path/handle ctime differences. Source
+fingerprints and replacement/link/change checks remain in place. Muted light-theme
+captions also have more contrast at small system font sizes, including Silver.
+External archive commands use bounded Windows pipe handling instead of POSIX pipe
+polling. Alert evidence also resolves relocated Windows paths consistently after
+exporting and importing a case.
 
 # Kogarasu 0.18.1 — Case continuity and analyst workflow corrections
 
