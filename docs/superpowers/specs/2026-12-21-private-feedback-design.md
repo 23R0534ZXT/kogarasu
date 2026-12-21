@@ -12,7 +12,7 @@ that address belongs in hosted server configuration, never the public repository
 
 Feedback opens an in-app English dialog: Bug / Suggestion, a message (1–10,000
 characters), an optional reply email, and Send / Close. Nothing is sent until
-Envoyer is clicked. Only these fields, the application version and a random
+Send is clicked. Only these fields, the application version and a random
 submission identifier leave the machine. Ordinary network metadata still reaches the hosting provider. No case names, paths, evidence, logs,
 screenshots or attachments are collected. A receipt confirms stored delivery.
 Failures retain the draft and permit an explicit retry. The same submission ID
