@@ -294,12 +294,7 @@ class DriverSession:
         self.page.set_default_timeout(30000)
         self.page.set_default_navigation_timeout(300000)
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
-        self.page.on(
-            "response",
-            lambda response: self.failed.append({"status": response.status, "url": response.url})
-            if response.status >= 400 and "/api/" in response.url
-            else None,
-        )
+        self.page.on("response", self.record_failed_response)
         self.page.goto(self.base + "/")
         self.expect(
             self.page.get_by_role("heading", name="Case library", exact=True)
@@ -308,6 +303,26 @@ class DriverSession:
 
     def screenshot(self, name):
         self.page.screenshot(path=str(self.out / name), full_page=True)
+
+    def record_failed_response(self, response):
+        if response.status < 400 or "/api/" not in response.url:
+            return
+        failure = {
+            "status": response.status,
+            "url": response.url,
+            "method": response.request.method,
+        }
+        if (
+            response.status == 404
+            and response.request.method == "GET"
+            and "/api/import-jobs/" in urlsplit(response.url).path
+            and urlsplit(response.url).path.endswith("/preview")
+        ):
+            try:
+                failure["body"] = response.json()
+            except Exception:  # noqa: BLE001 — unreadable evidence remains an unexpected failure
+                pass
+        self.failed.append(failure)
 
     def create(self, key):
         name = f"Driver real 0181 {key} {uuid4().hex[:6]}"
@@ -412,7 +427,11 @@ class DriverSession:
         self.page.click("#preview-import")
         self.expect(self.page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
         assert self.page.locator("#body tr[data-row]").count() == 2
-        self.assert_source_hash(key)
+        report = self.assert_source_hash(key)
+        [collection] = report["collections"]
+        job = collection["name"].removeprefix("import-")
+        self.cases[key]["import_job"] = self.api(key, "/api/import-jobs/" + job)
+        self.cases[key]["import_collection"] = collection
         self.cases[key]["import_verified"] = True
         tree_close = self.page.get_by_role("button", name="Close directory tree", exact=True)
         if tree_close.is_visible():
@@ -427,6 +446,7 @@ class DriverSession:
         files = [source for collection in report["collections"] for source in collection["files"]]
         self.write("import-" + key + ".json", report)
         assert len(files) == 1 and files[0]["sha256"] == self.cases[key]["sha256"], files
+        return report
 
     def close_and_release(self, key):
         self.command("close-case")
@@ -625,13 +645,76 @@ def _prefixed_export(live):
     content = target.read_text(encoding="utf-8-sig")
     assert len(list(csv.reader(content.splitlines()))) == 3
     assert "DRIVER-ALPHA" in content and "DRIVER-BETA" in content and "DRIVER-GAMMA" not in content
-    assert not live.errors and not live.failed, {"errors": live.errors, "failed": live.failed}
+    _assert_no_api_failures(live)
     live.record(
         "prefixed_export_verified",
         url=response.value.url,
         download_blob_url=value.url,
         sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
     )
+
+
+def _assert_no_api_failures(live):
+    expected, unexpected = [], []
+    for failure in live.failed:
+        target = expected if _completed_import_preview_expiration(live, failure) else unexpected
+        target.append(failure)
+    # Keep every raw failure; only this documented, independently verified race
+    # belongs to the preview lifecycle rather than to a failed import.
+    live.write(
+        "import-preview-lifecycle.json",
+        {
+            "failed_api_responses": live.failed,
+            "expected_preview_expirations": expected,
+            "unexpected_api_responses": unexpected,
+            "completed_imports": live.cases,
+        },
+    )
+    assert not live.errors and not unexpected, {
+        "errors": live.errors,
+        "failed": live.failed,
+        "unexpected": unexpected,
+    }
+
+
+def _completed_import_preview_expiration(live, failure):
+    if (
+        failure.get("status") != 404
+        or failure.get("method") != "GET"
+        or failure.get("body") != {"detail": "The verified import preview is unavailable."}
+    ):
+        return False
+    for case in live.cases.values():
+        job = case.get("import_job") or {}
+        result = job.get("result") or {}
+        collection = case.get("import_collection") or {}
+        sources = collection.get("files") or []
+        identifier = job.get("job")
+        if not identifier or failure.get("url") != (
+            f"{live.base}/case/{case['id']}/api/import-jobs/{identifier}/preview"
+        ):
+            continue
+        return bool(
+            case.get("import_verified")
+            and job.get("status") == "complete"
+            and job.get("finished")
+            and job.get("preview_available") is False
+            and result.get("status") == "complete"
+            and result.get("analyses") == 1
+            and result.get("read_files") == 1
+            and result.get("failed_files") == 0
+            and Path(result.get("collection", "")).name == "import-" + identifier
+            and collection.get("name") == "import-" + identifier
+            and collection.get("status") == "complete"
+            and collection.get("analyses") == 1
+            and collection.get("publication_pending") is False
+            and not collection.get("publication_error")
+            and collection.get("failed_files") == 0
+            and len(sources) == 1
+            and sources[0].get("status") == "complete"
+            and sources[0].get("sha256") == case.get("sha256")
+        )
+    return False
 
 
 def test_real_driver_lifecycle_preserves_notes_and_isolates_cases(
