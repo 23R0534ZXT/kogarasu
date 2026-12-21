@@ -252,6 +252,8 @@ not sign the user into that service. It does not create public GitHub Issues.
 credentials, paths, query parameters or fragments). Setting it to an empty value
 disables delivery. `FIREBLADE_OFFLINE=1` refuses delivery before any external
 connection. The Driver forwards both explicit settings when creating case containers.
+Both supplied Compose deployments pass through these variables: an unset receiver
+uses the project default, while an explicitly empty receiver disables delivery.
 Recreate existing case containers after changing their environment settings.
 Online delivery honors configured HTTPS proxy/CA settings and does not follow
 redirects. See [the receiver source and deployment contract](../feedback/README.md).

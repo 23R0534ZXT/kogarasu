@@ -13353,14 +13353,16 @@ let feedbackAvailable = false;
 let feedbackSending = false;
 let feedbackSubmission = null;
 let feedbackStatusRevision = 0;
+let feedbackNoticeSource = "";
 
 function feedbackDraft() {
   return { kind: $("feedback-kind").value, message: $("feedback-message").value, contact: $("feedback-contact").value.trim() };
 }
 
-function feedbackNotice(text, error = false) {
+function feedbackNotice(text, error = false, source = "delivery") {
   $("feedback-result").textContent = text;
   $("feedback-result").classList.toggle("is-error", error);
+  feedbackNoticeSource = source;
 }
 
 function updateFeedbackForm() {
@@ -13375,9 +13377,21 @@ function updateFeedbackForm() {
 }
 
 function feedbackDraftChanged() {
-  if (!feedbackSending && feedbackSubmission && feedbackSubmission.fingerprint !== JSON.stringify(feedbackDraft())) feedbackSubmission = null;
   if (!feedbackSending && feedbackAvailable) feedbackNotice("");
   updateFeedbackForm();
+}
+
+function waitForFeedbackClose() {
+  const modal = $("feedback-modal");
+  if (!modal.classList.contains("show")) return Promise.resolve();
+  return new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (modal.classList.contains("show")) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
+  });
 }
 
 async function openFeedback() {
@@ -13387,13 +13401,14 @@ async function openFeedback() {
   updateFeedbackForm();
   const revision = ++feedbackStatusRevision;
   try {
-    const status = await api("/api/feedback/status");
+    const status = await api("/api/feedback/status", { redirect: "error" });
     if (revision !== feedbackStatusRevision) return;
     feedbackAvailable = status.available === true;
-    if (status.offline) feedbackNotice("Offline mode: sending needs an Internet connection. You can copy your message and send it later.");
-    else if (!feedbackAvailable) feedbackNotice("The feedback service is not configured. Your text remains available.", true);
+    if (status.offline) feedbackNotice("Offline mode: sending needs an Internet connection. You can copy your message and send it later.", false, "availability");
+    else if (!feedbackAvailable) feedbackNotice("The feedback service is not configured. Your text remains available.", true, "availability");
+    else if (feedbackNoticeSource === "availability") feedbackNotice("");
   } catch (_) {
-    if (revision === feedbackStatusRevision) feedbackNotice("Could not check the feedback service. Close this window and try again; your text is kept.", true);
+    if (revision === feedbackStatusRevision) feedbackNotice("Could not check the feedback service. Close this window and try again; your text is kept.", true, "availability");
   }
   updateFeedbackForm();
 }
@@ -13412,7 +13427,10 @@ async function sendFeedback() {
   feedbackNotice("Sending your feedback…");
   updateFeedbackForm();
   try {
-    const receipt = await apiPost("/api/feedback", submitted.payload);
+    const receipt = await api("/api/feedback", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(submitted.payload), redirect: "error",
+    });
     if (receipt.received !== true || !/^[0-9a-f]{32}$/.test(receipt.id || "")) throw Error("The service did not confirm delivery. Your text is kept.");
     const unchanged = JSON.stringify(feedbackDraft()) === submitted.fingerprint;
     if (unchanged) {

@@ -479,8 +479,10 @@ async function openEvidenceFragment() {
   try {
     const query = new URLSearchParams({ record, line });
     const proof = await api(`/api/cases/${id}/tracking/source?${query}`);
+    await waitForFeedbackClose();
     if (location.hash !== fragment) return;
     if (state.openCase?.id !== id && !await openCase(id, proof.analysis)) return;
+    await waitForFeedbackClose();
     if (location.hash === fragment && state.openCase?.id === id) {
       await openSourceRow(proof.analysis, proof.row_id, false, params.getAll("field"), proof);
     }

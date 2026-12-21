@@ -19,6 +19,8 @@ services:
       - "${FIREBLADE_PLUGINS:-./plugins}:/data/plugins"
     environment:
       TZ: "${TZ:-Europe/Paris}"
+      FIREBLADE_FEEDBACK_URL:
+      FIREBLADE_OFFLINE:
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4).status==200 else 1)"]

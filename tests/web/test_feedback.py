@@ -299,3 +299,25 @@ def test_total_delivery_deadline_bounds_a_trickling_response(client_factory, mon
         response = client.post("/api/feedback", json=payload())
     assert response.status_code == 504
     assert len(seen) == 1
+
+
+def test_streamed_oversize_without_content_length_is_rejected(client_factory, monkeypatch):
+    seen = transport(monkeypatch)
+    app = client_factory().app
+
+    async def request():
+        async def chunks():
+            for size in (32000, 16000, 2000):
+                yield b"x" * size
+
+        async with ASYNC_CLIENT(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            return await client.post(
+                "/api/feedback", content=chunks(), headers={"Content-Type": "application/json"}
+            )
+
+    response = asyncio.run(request())
+    assert "content-length" not in response.request.headers
+    assert response.status_code == 413
+    assert not seen

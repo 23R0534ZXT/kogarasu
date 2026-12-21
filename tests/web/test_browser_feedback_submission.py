@@ -2,8 +2,13 @@
 
 import os
 import re
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlencode
 
+import httpx
 import pytest
+from conftest import make_case
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
@@ -19,6 +24,47 @@ def feedback_browser():
             yield browser
         finally:
             browser.close()
+
+
+@pytest.fixture
+def redirect_target():
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Headers", "content-type")
+            self.end_headers()
+
+        def respond(self):
+            if self.command == "POST":
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            requests.append(self.command)
+            body = b'{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","received":true,"available":true}'
+            self.send_response(200)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = respond
+        do_POST = respond
+
+    target = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=target.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{target.server_port}/target", requests
+    finally:
+        target.shutdown()
+        target.server_close()
+        thread.join(timeout=5)
 
 
 def open_page(browser, server):
@@ -269,3 +315,163 @@ def test_feedback_form_and_errors_fit_both_palettes(feedback_browser, server, th
         path = Path(folder)
         path.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(path / f"feedback-form-{theme}-{width}.png"))
+
+
+def test_undone_edit_keeps_the_uncertain_submission_id(feedback_browser, server):
+    _context, page = open_form(feedback_browser, server)
+    sent = []
+
+    def receive(route):
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=503, json={"detail": "Delivery is not confirmed."})
+
+    page.route("**/api/feedback", receive)
+    field = page.get_by_label("Your message", exact=True)
+    field.fill("Keep this exact message")
+    send = page.get_by_role("button", name="Send", exact=True)
+    send.click()
+    expect(page.locator("#feedback-result")).to_contain_text("not confirmed")
+    field.press("End")
+    field.press("a")
+    field.press("Backspace")
+    send.click()
+    expect(page.locator("#feedback-result")).to_contain_text("not confirmed")
+    assert len(sent) == 2
+    assert sent[0] == sent[1]
+
+
+@pytest.mark.parametrize("cancel_link", [False, True])
+def test_evidence_startup_waits_for_feedback_without_stealing_focus(
+    feedback_browser, server, cancel_link
+):
+    identifier = make_case(server, "Feedback linked source", "Host,Description\nLAB,Linked proof\n")
+    detail = httpx.get(f"{server[0]}/api/cases/{identifier}").raise_for_status().json()
+    entry = detail["analyses"][0]
+    proof = (
+        httpx.get(
+            f"{server[0]}/api/cases/{identifier}/timeline/row/0/1",
+            params={"recorded_path": entry["recorded_path"]},
+        )
+        .raise_for_status()
+        .json()
+    )
+    fragment = urlencode({"evidence": identifier, **proof["reference"]})
+    context = feedback_browser.new_context(viewport={"width": 1100, "height": 800})
+    pending = []
+
+    def hold_first_source(route):
+        if not pending:
+            pending.append(route)
+        else:
+            route.continue_()
+
+    context.route("**/tracking/source?*", hold_first_source)
+    context.route("https://github.com/**", lambda route: route.abort())
+    page = context.new_page()
+    available(page)
+    page.goto(server[0] + "/#" + fragment)
+    with page.expect_request("**/tracking/source?*"):
+        page.locator('#feedback-intro [data-act="feedback-open"]').click()
+    field = page.get_by_label("Your message", exact=True)
+    field.fill("A draft while the source link loads")
+    assert len(pending) == 1
+    pending[0].continue_()
+    page.wait_for_load_state("networkidle")
+    dialog = page.get_by_role("dialog", name="Send feedback", exact=True)
+    expect(dialog).to_be_visible()
+    expect(page.locator("#source-row-modal")).not_to_be_visible()
+    expect(field).to_be_focused()
+    for key in ("Tab", "Shift+Tab"):
+        page.keyboard.press(key)
+        assert dialog.evaluate("node => node.contains(document.activeElement)")
+    if cancel_link:
+        page.evaluate("location.hash = ''")
+    page.keyboard.press("Escape")
+    expect(dialog).not_to_be_visible()
+    if cancel_link:
+        page.wait_for_load_state("networkidle")
+        expect(page.locator("#source-row-modal")).not_to_be_visible()
+    else:
+        expect(page.locator("#source-row-modal")).to_be_visible()
+        expect(page.locator("#source-row-list")).to_contain_text("Linked proof")
+
+
+@pytest.mark.parametrize("code", [307, 308])
+def test_feedback_post_refuses_redirects_and_preserves_retry(
+    feedback_browser, server, redirect_target, code
+):
+    _context, page = open_form(feedback_browser, server)
+    target, redirected = redirect_target
+    sent = []
+
+    def receive(route):
+        sent.append(route.request.post_data_json)
+        if len(sent) == 1:
+            route.fulfill(status=code, headers={"Location": target})
+        else:
+            route.fulfill(status=503, json={"detail": "Delivery is not confirmed."})
+
+    page.route("**/api/feedback", receive)
+    field = page.get_by_label("Your message", exact=True)
+    field.fill("A draft that must stay on the configured route")
+    send = page.get_by_role("button", name="Send", exact=True)
+    send.click()
+    page.wait_for_function("""() => {
+        const text = document.getElementById('feedback-result').textContent;
+        return text && text !== 'Sending your feedback…';
+    }""")
+    assert not redirected
+    expect(field).to_have_value("A draft that must stay on the configured route")
+    expect(send).to_be_enabled()
+    send.click()
+    expect(page.locator("#feedback-result")).to_contain_text("not confirmed")
+    assert sent[0] == sent[1]
+
+
+@pytest.mark.parametrize("code", [307, 308])
+def test_feedback_status_refuses_redirects(feedback_browser, server, redirect_target, code):
+    _context, page = open_page(feedback_browser, server)
+    acknowledge(page)
+    target, redirected = redirect_target
+    page.route(
+        "**/api/feedback/status",
+        lambda route: route.fulfill(status=code, headers={"Location": target}),
+    )
+    page.locator("#feedback-button").click()
+    page.get_by_label("Your message", exact=True).fill("No redirected status check")
+    page.wait_for_load_state("networkidle")
+    assert not redirected
+    expect(page.get_by_role("button", name="Send", exact=True)).to_be_disabled()
+    expect(page.locator("#feedback-result")).to_contain_text("Could not check")
+
+
+def test_recovered_status_clears_only_the_availability_error(feedback_browser, server):
+    _context, page = open_page(feedback_browser, server)
+    acknowledge(page)
+    checks = []
+
+    def status(route):
+        checks.append(route.request)
+        if len(checks) == 1:
+            route.fulfill(status=503, json={"detail": "Temporarily unavailable"})
+        else:
+            route.fulfill(json={"available": True, "configured": True, "offline": False})
+
+    page.route("**/api/feedback/status", status)
+    page.locator("#feedback-button").click()
+    expect(page.locator("#feedback-result")).to_contain_text("Could not check")
+    page.get_by_role("button", name="Close", exact=True).click()
+    page.locator("#feedback-button").click()
+    page.wait_for_load_state("networkidle")
+    expect(page.locator("#feedback-result")).to_have_text("")
+    page.get_by_label("Your message", exact=True).fill("Keep the delivery error")
+    page.route(
+        "**/api/feedback",
+        lambda route: route.fulfill(status=503, json={"detail": "Delivery is not confirmed."}),
+    )
+    page.get_by_role("button", name="Send", exact=True).click()
+    expect(page.locator("#feedback-result")).to_contain_text("not confirmed")
+    page.get_by_role("button", name="Close", exact=True).click()
+    page.locator("#feedback-button").click()
+    page.wait_for_load_state("networkidle")
+    expect(page.locator("#feedback-result")).to_contain_text("not confirmed")

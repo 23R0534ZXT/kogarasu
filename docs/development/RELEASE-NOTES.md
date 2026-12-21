@@ -14,6 +14,9 @@ The startup invitation and public feedback form are now in English. They retain
 Kogarasu's classic Qt appearance, keyboard navigation and compact layouts.
 The Driver forwards explicit feedback receiver and offline settings when creating
 case containers; existing containers need recreation after an environment change.
+Both Compose deployments honor these settings. Feedback refuses redirects, keeps
+the same retry identity after undone edits, and waits before opening linked evidence
+so keyboard focus stays in the form.
 
 See the [acceptance record](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/private-feedback.md)
 and [receiver source](https://github.com/23R0534ZXT/kogarasu/tree/v0.18.2/deploy/feedback).

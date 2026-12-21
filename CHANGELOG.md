@@ -12,6 +12,7 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 - Send feedback directly from Kogarasu without a GitHub account, using an optional reply email and a private maintainer inbox; retain failed drafts and deduplicate explicit retries.
 - Show the startup invitation and public feedback form in English, with classic Qt styling and no automatically attached case data.
 - Propagate explicit feedback receiver and offline settings from the Driver to case Hosts.
+- Preserve retry identity after undone edits, keep linked evidence from interrupting feedback, honor delivery settings in Compose, and refuse browser redirects.
 
 ## [0.18.1] — 2026-12-21
 

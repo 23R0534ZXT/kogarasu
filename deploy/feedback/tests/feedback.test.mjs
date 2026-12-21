@@ -203,6 +203,16 @@ test("10,000 multibyte characters fit and streamed oversized JSON is rejected", 
   assert.equal(response.status, 413);
 });
 
+test("only the exact JSON media type is accepted, with optional parameters", async () => {
+  const f = await fixture();
+  for (const media of ["application/jsonp", "application/json-seq", "application/json-invalid"]) {
+    const response = await f.request("/api/feedback", { method: "POST", body: { ...f.submission(), challenge: await f.challenge() }, headers: { "Content-Type": media } });
+    assert.equal(response.status, 415, media);
+  }
+  const response = await f.request("/api/feedback", { method: "POST", body: { ...f.submission(), challenge: await f.challenge() }, headers: { "Content-Type": "Application/JSON; charset=utf-8" } });
+  assert.equal(response.status, 201);
+});
+
 test("a challenge is required, expires and cannot be consumed twice", async () => {
   const f = await fixture(), payload = f.submission();
   assert.equal((await f.request("/api/feedback", { method: "POST", body: payload })).status, 400);
