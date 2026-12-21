@@ -266,6 +266,9 @@ def verify_analysis(path):
     return dict(status="ok", rows=rows, expected=expected)
 
 
+_JSON_PUBLICATION_LOCK = threading.Lock()
+
+
 def atomic_json(path, value):
     path = Path(path)
     temporary = None
@@ -307,7 +310,8 @@ def atomic_json(path, value):
                 stream.write("}")
             else:
                 json.dump(value, stream, ensure_ascii=False, indent=2)
-        os.replace(temporary, path)
+        with _JSON_PUBLICATION_LOCK:
+            os.replace(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
