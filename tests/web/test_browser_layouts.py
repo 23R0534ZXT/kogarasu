@@ -12,7 +12,7 @@ import threading
 
 import pytest
 from _audit import pick_import_source
-from _browser import serving  # noqa: E402
+from _browser import dismiss_feedback, serving  # noqa: E402
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright  # noqa: E402
@@ -46,6 +46,7 @@ def browser_page(host):
     page.on("pageerror", lambda error: page.errors.append(str(error)))
     page.goto(base + "/")
     page.wait_for_selector("#menubar")
+    dismiss_feedback(page)
     yield page
     assert not page.errors, page.errors
     browser.close()

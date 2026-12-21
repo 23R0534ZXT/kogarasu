@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Thread
 
 import pytest
+from _browser import dismiss_feedback
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
@@ -40,6 +41,7 @@ def search(directory, query, term):
 def test_help_search_works_before_a_case_is_open_and_returns_keyboard_focus(browser, server):
     page = browser.new_page()
     page.goto(server[0])
+    dismiss_feedback(page)
     page.get_by_role("button", name="Help", exact=True).click()
     start = page.get_by_role("searchbox", name="Search all features")
     expect(start).to_be_visible(timeout=2000)
@@ -120,6 +122,7 @@ def test_public_directory_at_project_prefix_filters_and_reflows(browser, tmp_pat
 def test_keyboard_help_navigates_to_the_search_box_and_an_available_command(browser, server):
     page = browser.new_page()
     page.goto(server[0])
+    dismiss_feedback(page)
     help_button = page.get_by_role("button", name="Help", exact=True)
     help_button.focus()
     help_button.press("Enter")
@@ -151,6 +154,7 @@ def test_help_opens_case_information_for_the_selected_case_then_the_open_case(br
     identifier = make_case(server, "Directory review")
     page = browser.new_page()
     page.goto(server[0])
+    dismiss_feedback(page)
     page.get_by_role("tab", name="Cases", exact=True).click()
     row = page.locator(f'tr[data-case="{identifier}"]')
     row.click()

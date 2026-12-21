@@ -7,8 +7,9 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
-## [0.18.1] — 2026-12-20
+## [0.18.1] — 2026-12-21
 
+- Add a prominent classic-style Feedback button beside Checklist and a startup invitation to report bugs or suggest improvements.
 - Preserve imports awaiting session publication when archiving a case, and accept verified portable source directories during subsequent archival.
 - Retain fully verified recovered files after cancellation, a scan deadline or a later publication I/O failure; frame JPEG segments and PNG chunks without stopping at embedded terminators.
 - Allow deleted-file recovery after deselecting carving formats, while rejecting an empty carving selection clearly.

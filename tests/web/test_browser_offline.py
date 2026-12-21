@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from _audit import command, pick_import_source
-from _browser import serving
+from _browser import dismiss_feedback, serving
 
 playwright_api = pytest.importorskip("playwright.sync_api")
 DEMO = Path(__file__).resolve().parents[2] / "examples" / "demo.csv"
@@ -37,6 +37,7 @@ def test_offline_ui_without_external_browser_requests(monkeypatch, tmp_path):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(base + "/")
+            dismiss_feedback(page)
             playwright_api.expect(page.locator("#version")).to_contain_text("Offline")
             assert page.locator("#update-bar").is_hidden()
             page.click('.tabs .tab:text-is("Cases")')

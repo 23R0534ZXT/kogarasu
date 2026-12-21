@@ -5,7 +5,7 @@ import os
 import httpx
 import pytest
 from _audit import cell, command, pick_import_source
-from _browser import browser_page
+from _browser import browser_page, dismiss_feedback
 from conftest import make_case
 from playwright.sync_api import expect, sync_playwright
 
@@ -165,6 +165,7 @@ def test_blocked_browser_storage_still_loads_cases_and_changes_zoom(server):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(server[0])
+            dismiss_feedback(page)
             # Library data must be usable even if every preference write/lookup fails.
             page.click("#tab-cases")
             expect(page.locator("#cases-body")).to_contain_text("No browser storage", timeout=3000)

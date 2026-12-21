@@ -12,6 +12,10 @@ and the standard offline installation at the same source revision.
 - **Archive and resume:** a local import whose files were parsed before its session
   commit failed now travels in the archive before local storage is released. Verified
   portable source directories also remain eligible for subsequent archival.
+- **Feedback:** a raised gold button beside Checklist opens the project's GitHub
+  Issues page. A startup invitation explains how to report bugs and suggest
+  improvements; dismissal lasts for the browser-tab session. Feedback is available
+  before a case is opened and does not attach case contents automatically.
 - **Files & recovery:** fully verified outputs survive a stop or scan deadline.
   Publication has a separate bounded 120-second verification budget. JPEG metadata
   thumbnails and PNG ancillary chunks no longer truncate the parent image. Switching

@@ -1,7 +1,7 @@
 """New 0.18.1 report studio paths with changed settings and reviewed delivery."""
 
 import httpx
-from _browser import browser_page
+from _browser import browser_page, dismiss_feedback
 from conftest import make_case
 from playwright.sync_api import expect
 
@@ -164,6 +164,7 @@ def test_two_tabs_copy_all_sections_of_conflicted_edits_without_overwriting_the_
         second.on("pageerror", lambda error: first.errors.append(str(error)))
         second.goto(server[0] + "/")
         second.wait_for_selector("#menubar")
+        dismiss_feedback(second)
         second.get_by_role("tab", name="Cases", exact=True).click()
         second.locator("#cases-body tr").filter(has_text=name).dblclick()
         expect(second.locator("#casecombo-label")).to_have_text(name)

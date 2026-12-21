@@ -116,6 +116,13 @@ def container_serving(root, image):
         subprocess.run(["docker", "rm", "-f", name], check=True, capture_output=True, timeout=30)
 
 
+def dismiss_feedback(page):
+    """Acknowledge the real startup invitation before an unrelated UI scenario."""
+    intro = page.locator("#feedback-intro")
+    if intro.is_visible():
+        intro.get_by_role("button", name="J'ai compris", exact=True).click()
+
+
 @contextlib.contextmanager
 def browser_page(url, case_name, width=1400, height=850, wait_rows=True):
     """A page on the Host with `case_name` open on its Analyses tab; errors are collected.
@@ -142,6 +149,7 @@ def browser_page(url, case_name, width=1400, height=850, wait_rows=True):
     try:
         page.goto(url + "/")
         page.wait_for_selector("#menubar")
+        dismiss_feedback(page)
         page.click('.tabs .tab:text-is("Cases")')
         page.dblclick(f'tr:has(td:text-is("{case_name}")) td >> nth=0')
         if wait_rows:

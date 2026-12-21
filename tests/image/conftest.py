@@ -133,6 +133,9 @@ def browse():
         try:
             page.goto(URL + "/")
             page.wait_for_selector("#menubar")
+            page.locator("#feedback-intro").get_by_role(
+                "button", name="J'ai compris", exact=True
+            ).click()
             page.click('.tabs .tab:text-is("Cases")')
             page.dblclick(f'tr:has(td:text-is("{case_name}")) td >> nth=0')
             page.wait_for_function(

@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 import pytest
 from _audit import command
-from _browser import serving  # noqa: E402
+from _browser import dismiss_feedback, serving  # noqa: E402
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # noqa: E402
@@ -169,6 +169,7 @@ def page(driver):
     )
     page.goto(f"{base}/case/{identifier}/")
     page.wait_for_selector("#menubar")
+    dismiss_feedback(page)
     yield page
     assert not page.errors, page.errors
     browser.close()
@@ -400,6 +401,24 @@ def test_the_driver_explains_where_to_import_a_portable_case(page):
     page.get_by_role("tab", name="Cases").click()
     page.locator('.case-library-actions [data-act="import-portable"]').click()
     expect(page.locator("#status")).to_contain_text("standalone Host")
+
+
+def test_slow_initial_case_load_keeps_the_tab_chosen_after_the_invitation(page, driver):
+    base, _live, identifier, _tmp = driver
+    fresh = page.context.browser.new_page()
+    detail_url = f"{base}/case/{identifier}/api/cases/{identifier}?include_headers=false"
+    held = []
+    fresh.route(detail_url, lambda route: held.append(route))
+    fresh.goto(f"{base}/case/{identifier}/")
+    with fresh.expect_request(detail_url):
+        dismiss_feedback(fresh)
+    fresh.get_by_role("tab", name="Cases", exact=True).click()
+    expect(fresh.locator("#tab-cases")).to_have_attribute("aria-selected", "true")
+    assert len(held) == 1
+    with fresh.expect_response(detail_url):
+        held[0].continue_()
+    expect(fresh.locator("#casecombo-label")).to_have_text("Container case")
+    expect(fresh.locator("#tab-cases")).to_have_attribute("aria-selected", "true")
 
 
 @pytest.mark.parametrize(

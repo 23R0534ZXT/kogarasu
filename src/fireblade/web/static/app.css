@@ -38,11 +38,16 @@ body{
 .app{display:flex;flex-direction:column;height:calc(100vh / var(--ui-scale));height:calc(100dvh / var(--ui-scale));zoom:var(--ui-scale)}
 
 /* menu bar */
-.menubar{display:flex;align-items:stretch;background:#202b38;color:#f2f4f7;min-height:30px;flex:0 0 auto;position:relative}
+.menubar{display:flex;flex-wrap:wrap;align-items:stretch;background:#202b38;color:#f2f4f7;min-height:30px;flex:0 0 auto;position:relative}
 .product-name{display:flex;align-items:center;gap:7px;padding:0 13px 0 8px;margin-right:5px;border-right:1px solid #58626e;font-size:13px;font-weight:650;letter-spacing:.02em}
 .product-name img{display:block}
 .compact-workspace .product-name{padding:0 5px;margin:0}
 .compact-workspace .product-name span{display:none}
+.menubar-actions{display:flex;align-items:stretch;flex:none;margin-inline-start:auto}
+#feedback-button{height:26px;min-width:90px;flex:none;margin:2px 5px;padding:0 12px;border:1px solid #80651c;border-radius:2px;background:#f4ce69;color:#211b0d;font-size:12px;font-weight:700;box-shadow:inset 1px 1px #fff9da,inset -1px -1px #b58b2d;cursor:pointer}
+#feedback-button:hover{background:#ffdf88;border-color:#654a0b}
+#feedback-button:active{background:#e5b944;box-shadow:inset 1px 1px #9a7220,inset -1px -1px #fff0ba}
+#feedback-button:focus-visible{outline:2px solid #fff;outline-offset:1px}
 .menubar .m{padding:3px 9px;line-height:24px;cursor:default}
 .menubar .m:hover,.menubar .m.open{background:var(--sel);color:var(--sel-text)}
 .menubar .m:focus-visible,.menu .item:focus-visible{outline:2px solid var(--accent-dark);outline-offset:-2px}
@@ -449,6 +454,9 @@ tbody tr.sel td .cb{border-color:var(--accent-dark)}
 .dialog{background:var(--window);border:1px solid var(--menu-border);border-radius:5px;box-shadow:0 10px 32px rgba(0,0,0,.26);min-width:min(var(--dialog-width,340px),calc(100% - 16px));max-width:calc(100% - 16px);padding:0}
 .dialog h3{margin:0;padding:8px 12px;font-size:13px;font-weight:650;background:var(--header);border-bottom:1px solid var(--border)}
 .dialog .body{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+#feedback-intro .dialog{--dialog-width:470px;width:min(470px,calc(100vw - 16px));border-radius:2px}
+#feedback-intro .body{line-height:1.55}
+#feedback-intro p{margin:0}
 .dialog .row{display:flex;align-items:center;gap:10px;font-size:12px}
 #ask-profile-row[hidden],#ask-identity-row[hidden]{display:none}
 #palette-colours[hidden]{display:none}

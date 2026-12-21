@@ -2781,7 +2781,7 @@ function syncCaseLayout(detail, changedCase = false) {
   }
 }
 
-async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false, searchNavigation = null) {
+async function openCase(identifier, analysisIndex = null, familyLayout = false, onDiscardCanceled, preserveTab = false, searchNavigation = null, initialNavigation = false) {
   const revision = ++caseOpenRevision;
   try {
     const kept = state.cases.find((item) => item.id === identifier);
@@ -2868,7 +2868,10 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     syncCaseLayout(detail, changedCase);
     $("casecombo-label").textContent = detail.name || "Case";
     $("resume-investigation").hidden = false;
-    const restoredTab = workspaceTab === "search-results" && $("tab-search-results").hidden ? null : workspaceTab;
+    // Startup's case request may finish after the analyst has already chosen a tab.
+    const requestedTab = initialNavigation && tabChosen
+      ? $("doctabs").querySelector(".tab.active")?.dataset.tab : workspaceTab;
+    const restoredTab = requestedTab === "search-results" && $("tab-search-results").hidden ? null : requestedTab;
     showTab(searchNavigation ? "search-results" : timelineVisible ? "timeline" : restoredTab || "analyses");
     renderTree();
     if (familyLayout) {
@@ -11998,7 +12001,7 @@ function wireDialogAccessibility() {
     const first = controls[0] || dialog;
     const last = controls.at(-1) || dialog;
     const active = document.activeElement;
-    if (event.shiftKey ? (active === first || active === dialog) : active === last) {
+    if (!dialog.contains(active) || (event.shiftKey ? (active === first || active === dialog) : active === last)) {
       event.preventDefault();
       (event.shiftKey ? last : first).focus();
     }
@@ -13341,7 +13344,25 @@ function wire() {
   });
 }
 
+let feedbackIntroResolve = null;
+
+function showFeedbackWelcome() {
+  try {
+    if (window.sessionStorage.getItem("kogarasu-feedback-intro") === "dismissed") return Promise.resolve();
+  } catch (_) { /* The invitation must work when browser storage is unavailable. */ }
+  $("feedback-button").focus({ preventScroll: true });
+  $("feedback-intro").classList.add("show");
+  return new Promise(resolve => { feedbackIntroResolve = resolve; });
+}
+
 function closeModals({ progressTransition = false } = {}) {
+  if (feedbackIntroResolve) {
+    const resolve = feedbackIntroResolve;
+    feedbackIntroResolve = null;
+    try { window.sessionStorage.setItem("kogarasu-feedback-intro", "dismissed"); }
+    catch (_) { /* Closing the invitation never depends on browser storage. */ }
+    resolve();
+  }
   if (!progressTransition) modalDismissRevision++;
   if (displayedOperation) paintProgressPreview(null);
   displayedOperation = null;
@@ -13911,6 +13932,11 @@ async function act(name, node) {
       $("about-modal").classList.add("show");
       break;
     case "about-close": closeModals(); break;
+    case "feedback-open":
+      closeModals();
+      window.open("https://github.com/23R0534ZXT/kogarasu/issues/new", "_blank", "noopener,noreferrer");
+      break;
+    case "feedback-close": closeModals(); break;
     case "toggle-artifacts":
       changeDock("tree", $("artifacts").hidden ? copyPrefs.tree : "hidden");
       break;
@@ -13955,6 +13981,7 @@ async function boot() {
   applyRowHeight();
   populateRuleOperators();
   wire();
+  await showFeedbackWelcome();
   loadHostOptions();
   try {
     const health = await api("/health");
@@ -13968,7 +13995,7 @@ async function boot() {
   window.addEventListener("hashchange", openEvidenceFragment);
   if (location.hash.startsWith("#evidence=")) await openEvidenceFragment();
   if (!tabChosen && state.cases.some((item) => item.id === linkedCase)) {
-    await openCase(linkedCase);
+    await openCase(linkedCase, null, false, undefined, false, null, true);
   }
   if (!tabChosen) showTab(state.cases.length === 1 ? "analyses" : "cases");
   tabChosen = false;

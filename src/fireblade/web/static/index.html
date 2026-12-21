@@ -32,9 +32,13 @@
     <div class="m" data-menu="help"><span class="mnemonic">H</span>elp</div>
     <button type="button" class="btn" id="artifacts-toggle" data-act="toggle-artifacts"
       aria-controls="artifacts" aria-expanded="false">Artifacts</button>
-    <button type="button" id="checklist-toggle" class="m" aria-label="Investigation checklist" aria-controls="artifact-checklist" aria-expanded="false" disabled>
-      Checklist <span id="checklist-badge">—</span>
-    </button>
+    <div class="menubar-actions">
+      <button type="button" id="checklist-toggle" class="m" aria-label="Investigation checklist" aria-controls="artifact-checklist" aria-expanded="false" disabled>
+        Checklist <span id="checklist-badge">—</span>
+      </button>
+      <button type="button" id="feedback-button" class="btn" data-act="feedback-open"
+        title="Signaler un bug ou proposer une amélioration sur GitHub (nouvel onglet)">Feedback</button>
+    </div>
 
     <div class="menu" data-for="case">
       <div class="item" data-act="new-case">New case…</div>
@@ -3741,6 +3745,22 @@
       <button class="btn" data-act="group-apply">Apply grouping</button>
       <button class="btn" data-act="group-remove">Remove grouping</button>
       <button class="btn" data-act="settings-close">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="feedback-intro" lang="fr">
+  <div class="dialog" aria-describedby="feedback-intro-message">
+    <h3>Kogarasu a besoin de vous</h3>
+    <div class="body" id="feedback-intro-message">
+      <p>Kogarasu est encore jeune et évolue très vite. Il a besoin de vous pour progresser !</p>
+      <p>Utilisez le bouton <strong>Feedback</strong> pour signaler un bug ou proposer une amélioration.
+        Vos retours seront examinés au plus vite. Restez à l'affût des nouvelles versions.</p>
+      <p class="note">Le feedback ouvre GitHub dans un nouvel onglet.</p>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-act="feedback-open">Feedback</button>
+      <button type="button" class="btn" data-act="feedback-close" data-initial-focus>J'ai compris</button>
     </div>
   </div>
 </div>
