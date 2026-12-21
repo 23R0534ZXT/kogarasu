@@ -1278,15 +1278,33 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             is_journal = prefix.startswith(b"LPKSHHRH")
             is_export = prefix.startswith((b"__CURSOR=", b"__REALTIME_TIMESTAMP="))
             if is_journal or is_export:
-                # Native systemd journals contain a random-access object index. Use
-                # the existing bounded reader with an anonymous, disk-backed spool.
+                # Only a plain native journal can reuse the selected regular
+                # source. Archived/decompressed streams and export envelopes
+                # still finish their verified spool before any row is decoded.
                 entry.update(
                     kind="systemd journal" if is_journal else "Journal export", rows=0, raw_rows=0
                 )
-                with SpooledTemporaryFile(max_size=1024 * 1024) as spool:
-                    for data in chunks(incoming):
-                        spool.write(data)
-                        report_progress(path)
+                direct_journal = (
+                    is_journal
+                    and depth == 0
+                    and stream is source_stream
+                    and stream.seekable()
+                    and stat.S_ISREG(os.fstat(stream.fileno()).st_mode)
+                )
+                with (
+                    nullcontext(stream)
+                    if direct_journal
+                    else SpooledTemporaryFile(max_size=1024 * 1024)
+                ) as spool:
+                    if direct_journal:
+                        # Account for the complete physical source, including
+                        # unreferenced padding, exactly as the former copy did.
+                        spool.seek(0, os.SEEK_END)
+                        budget.consume(spool.tell())
+                    else:
+                        for data in chunks(incoming):
+                            spool.write(data)
+                            report_progress(path)
                     spool.seek(0)
                     decoder = linux_logs.journal_rows if is_journal else linux_logs.export_rows
                     for row in decoder(spool):
