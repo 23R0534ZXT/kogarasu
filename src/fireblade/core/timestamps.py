@@ -76,6 +76,10 @@ _CALENDAR = (
     rf"(?::([0-5][0-9])(?:[.,]([0-9]{{1,9}}0*))?)? *({_MERIDIEM})?"
     r" *([^ ]+(?: +[^ ]+)?)?)?$"
 )
+_CTIME_ORDER = (
+    rf"(?i)^({_WORD} +[0-9]{{1,2}}) +({_HOUR}:{_MINUTE}:{_MINUTE}"
+    rf"(?:[.,][0-9]{{1,9}}0*)?) +([0-9]{{4}})( +.+)?$"
+)
 _ISO_FAST = (
     rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}(?:[ T]{_HOUR}:{_MINUTE}:{_MINUTE}"
     rf"(?:[.,][0-9]{{1,9}}0*)?(?:Z|[+-]{_HOUR}:{_MINUTE}(?::{_MINUTE})?)?)?"
@@ -316,6 +320,9 @@ def calendar_text_sql(column, date_order="auto"):
     text = rf"regexp_replace({text}, '([+-][0-9]{{1,2}}(?::?[0-9]{{2}})?) +\([A-Za-z][A-Za-z ]*\)$', '\1')"
     # CSVs and RFC-style exports may carry a weekday before the calendar date.
     text = f"regexp_replace({text}, '(?i)^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),? +', '')"
+    # Apache/ctime records put the year after the clock. Reorder only the
+    # parsing expression; the source cell and its fractional digits stay intact.
+    text = rf"regexp_replace({text}, '{_CTIME_ORDER}', '\1 \3 \2\4')"
     day = _calendar_day_sql("fb_calendar.day", date_order)
     time_zone = _calendar_zone_sql(r"trim(regexp_replace(fb_calendar.zone, '^\((.*)\)$', '\1'))")
     hour = "try_cast(fb_calendar.hour AS INTEGER)"

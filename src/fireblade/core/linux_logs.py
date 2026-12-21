@@ -290,6 +290,67 @@ def text_fields(text, path=""):
             "Octets": web[7],
             "Détail": web[8],
         }
+    if stripped.startswith("["):
+        # util-linux utmpdump prints eight bracketed fields: type, PID, ID,
+        # user, line, host, address, ISO time. The type is not seconds since boot.
+        dump = re.fullmatch(
+            r"\[(-?\d{1,5})\] +\[(-?\d{1,10})\]" + r" +\[([^\]\r\n]*)\]" * 6,
+            stripped,
+        )
+        if dump:
+            parts = dump.groups()
+            stamp = parts[7]
+            valid = (
+                0 <= int(parts[0]) <= 9
+                and -(2**31) <= int(parts[1]) < 2**31
+                and re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d"
+                    r"(?:[.,]\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+                    stamp,
+                )
+            )
+            if valid:
+                try:
+                    datetime.fromisoformat(stamp)
+                    ipaddress.ip_address(parts[6].strip())
+                except ValueError:
+                    valid = False
+            if valid:
+                return {
+                    "Format": "utmpdump",
+                    "Événement": parts[0],
+                    "PID": parts[1],
+                    "Utilisateur": parts[3].rstrip(),
+                    "Chemin": parts[4].rstrip(),
+                    "Hôte": parts[5].rstrip(),
+                    "Adresse distante": parts[6].strip(),
+                    "Horodatage": stamp,
+                    "Champs": encoded(
+                        dict(
+                            zip(
+                                (
+                                    "ut_type",
+                                    "ut_pid",
+                                    "ut_id",
+                                    "ut_user",
+                                    "ut_line",
+                                    "ut_host",
+                                    "ut_addr_v6",
+                                    "ut_tv",
+                                ),
+                                parts,
+                                strict=True,
+                            )
+                        )
+                    ),
+                }
+        name = plain_name(path)
+        if (
+            re.match(r"\[-?\d+\](?: +\[[^\]\r\n]*\]){7}", stripped)
+            or name in ("utmpdump", "utmpdump.txt", "last-utmpdump.txt")
+            or name.endswith("-last-utmpdump.txt")
+        ):
+            return {}  # A malformed report remains raw, including its original clock text.
     kernel = (
         re.match(r"^\[\s*(\d+(?:\.\d+)?)\]\s*(.*)", stripped) if stripped.startswith("[") else None
     )
