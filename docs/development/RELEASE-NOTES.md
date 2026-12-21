@@ -59,6 +59,10 @@ This fixes silent Windows conversion failures while keeping report publication
 atomic on the destination volume. A failed conversion or publication retains the
 previous deliverable.
 
+Concurrent receipt writers now serialize the final atomic replacement on Windows.
+Receipt encoding remains parallel; failed publication keeps the previous receipt
+and reports the error.
+
 On narrow screens, Files & recovery keeps its status below the workspace content.
 The status no longer covers the JSON-manifest download button; file and manifest
 downloads remain reachable in both themes.
