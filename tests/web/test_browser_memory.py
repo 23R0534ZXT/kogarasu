@@ -36,6 +36,7 @@ def test_empty_memory_workspace_keeps_controls_and_status_stacked(server):
         assert not legacy, f"The workspace requested assets retained from older releases: {legacy}"
         page.get_by_role("tab", name="Cases", exact=True).click()
         page.get_by_role("cell", name=name, exact=True).dblclick()
+        expect(page.locator("#casecombo-label")).to_have_text(name)
         page.get_by_role("tab", name="Memory", exact=True).click()
         memory = page.get_by_role("tabpanel", name="Memory", exact=True)
         status = memory.get_by_text("No memory image in this case.", exact=True)
