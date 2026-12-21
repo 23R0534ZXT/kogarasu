@@ -374,6 +374,7 @@ def test_driver_library_discloses_erasure_controls_on_demand_at_compact_width(pa
 def test_new_case_from_the_workspace_opens_in_its_own_driver_volume(page, driver):
     base, live, original, _tmp = driver
     expect(page.locator("#casecombo-label")).to_have_text("Container case")
+
     page.locator('.menubar [data-menu="case"]').click()
     page.locator('.menu.show [data-act="new-case"]').click()
     expect(page.locator("#case-modal")).to_be_visible()
@@ -470,3 +471,23 @@ def test_library_form_creates_a_case_in_its_display_zone(page, driver):
     case = next(item for item in live.cases()["cases"] if item["name"] == "Paris response")
     assert case["display_timezone"] == "Europe/Paris"
     expect(link).to_have_attribute("href", f"/case/{case['id']}/")
+
+
+def test_feedback_submission_uses_the_driver_case_prefix(page, driver):
+    base, _live, identifier, _tmp = driver
+    target = f"{base}/case/{identifier}/api/feedback"
+    sent = []
+
+    def receive(route):
+        sent.append((route.request.url, route.request.post_data_json))
+        route.fulfill(status=201, json={"id": "b" * 32, "received": True})
+
+    page.route(target, receive)
+    page.locator("#feedback-button").click()
+    page.get_by_label("Your message", exact=True).fill("A Driver feedback message")
+    page.get_by_role("button", name="Send", exact=True).click()
+    expect(page.locator("#feedback-result")).to_contain_text("was received")
+    assert len(sent) == 1 and sent[0][0] == target
+    assert sent[0][1]["message"] == "A Driver feedback message"
+    assert set(sent[0][1]) == {"kind", "message", "contact", "submission_id"}
+    assert not page.failed

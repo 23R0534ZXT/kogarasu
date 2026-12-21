@@ -37,7 +37,7 @@
         Checklist <span id="checklist-badge">—</span>
       </button>
       <button type="button" id="feedback-button" class="btn" data-act="feedback-open"
-        title="Signaler un bug ou proposer une amélioration sur GitHub (nouvel onglet)">Feedback</button>
+        title="Report a bug or suggest an improvement">Feedback</button>
     </div>
 
     <div class="menu" data-for="case">
@@ -3749,18 +3749,43 @@
   </div>
 </div>
 
-<div class="modal" id="feedback-intro" lang="fr">
+<div class="modal" id="feedback-intro" lang="en">
   <div class="dialog" aria-describedby="feedback-intro-message">
-    <h3>Kogarasu a besoin de vous</h3>
+    <h3>Kogarasu needs your feedback</h3>
     <div class="body" id="feedback-intro-message">
-      <p>Kogarasu est encore jeune et évolue très vite. Il a besoin de vous pour progresser !</p>
-      <p>Utilisez le bouton <strong>Feedback</strong> pour signaler un bug ou proposer une amélioration.
-        Vos retours seront examinés au plus vite. Restez à l'affût des nouvelles versions.</p>
-      <p class="note">Le feedback ouvre GitHub dans un nouvel onglet.</p>
+      <p>Kogarasu is still young and evolving quickly. It needs your help to improve!</p>
+      <p>Use the <strong>Feedback</strong> button to report a bug or suggest an improvement.
+        Your feedback will be reviewed as soon as possible. Keep an eye out for new releases.</p>
+      <p class="note">Send feedback directly from Kogarasu. No account is required.</p>
     </div>
     <div class="foot">
       <button type="button" class="btn" data-act="feedback-open">Feedback</button>
-      <button type="button" class="btn" data-act="feedback-close" data-initial-focus>J'ai compris</button>
+      <button type="button" class="btn" data-act="feedback-close" data-initial-focus>Got it</button>
+    </div>
+  </div>
+</div>
+<div class="modal" id="feedback-modal" lang="en">
+  <div class="dialog" aria-describedby="feedback-privacy">
+    <h3>Send feedback</h3>
+    <div class="body">
+      <p id="feedback-privacy">Send a bug report or suggestion to Kogarasu’s private inbox. No account is required.
+        Only what you enter and the Kogarasu version are sent. Case contents, paths, logs and screenshots are not attached.
+        Please leave investigation data out of your message.</p>
+      <label class="feedback-field" for="feedback-kind">Type
+        <select id="feedback-kind"><option value="bug">Bug</option><option value="suggestion">Suggestion</option></select>
+      </label>
+      <label class="feedback-field" for="feedback-message">Your message
+        <textarea id="feedback-message" rows="7" maxlength="20000" spellcheck="false" aria-describedby="feedback-count" data-initial-focus></textarea>
+      </label>
+      <div id="feedback-count" class="note">0 / 10000</div>
+      <label class="feedback-field" for="feedback-contact">Reply email (optional)
+        <input id="feedback-contact" type="email" maxlength="254" autocomplete="off">
+      </label>
+      <p id="feedback-result" role="status" aria-live="polite"></p>
+    </div>
+    <div class="foot">
+      <button type="button" class="btn" data-act="feedback-form-close">Close</button>
+      <button type="button" class="btn" id="feedback-send" data-act="feedback-send" disabled>Send</button>
     </div>
   </div>
 </div>

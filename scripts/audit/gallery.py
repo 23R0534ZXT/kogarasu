@@ -274,7 +274,7 @@ def run(
             invitation = page.locator("#feedback-intro")
             if invitation.is_visible():
                 tour.shot("startup feedback invitation")
-                invitation.get_by_role("button", name="J'ai compris", exact=True).click()
+                invitation.get_by_role("button", name="Got it", exact=True).click()
             page.wait_for_timeout(1200)
             tour.shot("start")
             page.click('.tabs .tab:text-is("Cases")')

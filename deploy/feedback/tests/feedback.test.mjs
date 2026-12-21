@@ -126,6 +126,22 @@ test("owner email bootstraps exactly one stable Site identity", async () => {
   assert.equal((await f.request("/api/inbox", { headers: owner })).status, 200);
 });
 
+test("concurrent owner bootstrap binds only one stable identity", async () => {
+  const f = await fixture();
+  const identities = ["first-owner", "second-owner"];
+  const results = await Promise.all(identities.map(id => f.request("/api/inbox", { headers: { ...owner, "oai-authenticated-user-id": id } })));
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 403]);
+  const row = f.db.prepare("SELECT value FROM settings WHERE key='owner_id'").get();
+  assert.ok(identities.includes(row.value));
+});
+
+test("concurrent reuse of one challenge publishes only one distinct message", async () => {
+  const f = await fixture(), challenge = await f.challenge();
+  const results = await Promise.all([f.submission(), f.submission()].map(value => f.request("/api/feedback", { method: "POST", body: { ...value, challenge } })));
+  assert.deepEqual(results.map(r => r.status).sort(), [201, 400]);
+  assert.equal(f.db.prepare("SELECT count(*) AS n FROM feedback").get().n, 1);
+});
+
 test("missing admin configuration fails closed", async () => {
   const f = await fixture();
   delete f.env.FEEDBACK_OWNER_EMAIL;

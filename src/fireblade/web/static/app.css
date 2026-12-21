@@ -1788,3 +1788,11 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #recovery-ready span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:980px){#recovery-setup{overflow:visible}.recovery-form{display:block;height:auto}.recovery-setup-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;overflow:visible}.recovery-setup-fields>#recovery-options{grid-column:1 / -1}.recovery-launch{margin:0 7px 7px}}
 @media(max-width:650px){.recovery-setup-fields{display:block}}
+
+#feedback-modal .dialog { width: min(520px, calc(100vw - 16px)); border-radius: 2px; }
+#feedback-modal .feedback-field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+#feedback-modal textarea { width: 100%; min-height: 120px; resize: vertical; font: inherit; }
+#feedback-modal input, #feedback-modal select { font: inherit; }
+#feedback-modal .is-error { color: var(--status-error); }
+#feedback-result { min-height: 2.5em; overflow-wrap: anywhere; }
+#feedback-send { font-weight: 700; }

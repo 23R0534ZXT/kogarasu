@@ -1,3 +1,23 @@
+# Kogarasu 0.18.2 — Direct feedback without an account
+
+The gold **Feedback** button opens a form inside Kogarasu. Send a bug report or
+suggestion without a GitHub or ChatGPT account. A reply email is optional.
+Messages go to the project's private maintainer inbox, with a receipt after
+storage; they are not published as GitHub Issues.
+
+Only the entered feedback and Kogarasu version are sent after **Send**. Case
+contents, paths, logs and screenshots are not attached. Failed deliveries retain
+the draft, and retrying an unchanged submission does not create duplicates.
+Offline mode keeps the text available and prevents delivery.
+
+The startup invitation and public feedback form are now in English. They retain
+Kogarasu's classic Qt appearance, keyboard navigation and compact layouts.
+The Driver forwards explicit feedback receiver and offline settings when creating
+case containers; existing containers need recreation after an environment change.
+
+See the [acceptance record](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/private-feedback.md)
+and [receiver source](https://github.com/23R0534ZXT/kogarasu/tree/v0.18.2/deploy/feedback).
+
 # Kogarasu 0.18.1 — Case continuity and analyst workflow corrections
 
 This maintenance release follows an independent campaign of new failure and

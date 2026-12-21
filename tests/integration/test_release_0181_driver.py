@@ -26,6 +26,7 @@ import pytest
 from fireblade import __version__
 
 NOTE = "Driver lifecycle: synthetic annotation retained after recreation"
+FEEDBACK_RECEIVER = "https://feedback-qualification.example.invalid"
 pytestmark = pytest.mark.skipif(
     not (
         os.environ.get("FIREBLADE_DRIVER_TEST_IMAGE")
@@ -146,7 +147,7 @@ class DriverSession:
             "--format",
             '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
             '"status":{{json .State.Status}},"labels":{{json .Config.Labels}},'
-            '"mounts":{{json .Mounts}}}',
+            '"mounts":{{json .Mounts}},"environment":{{json .Config.Env}}}',
             reference,
             check=False,
         )
@@ -154,6 +155,16 @@ class DriverSession:
             assert "No such" in result.stderr, result.stderr
             return None
         value = json.loads(result.stdout)
+        value["environment"] = {
+            key: content
+            for entry in value["environment"]
+            for key, _, content in [entry.partition("=")]
+            if key in {"FIREBLADE_FEEDBACK_URL", "FIREBLADE_OFFLINE"}
+        }
+        assert value["environment"] == {
+            "FIREBLADE_FEEDBACK_URL": FEEDBACK_RECEIVER,
+            "FIREBLADE_OFFLINE": "1",
+        }, value["environment"]
         labels = value["labels"]
         identifier = labels.get("fireblade.case")
         assert (
@@ -226,6 +237,10 @@ class DriverSession:
             "DOCKER_HOST=unix:///var/run/docker.sock",
             "-e",
             "FIREBLADE_UPDATE_CHECK=off",
+            "-e",
+            "FIREBLADE_FEEDBACK_URL=" + FEEDBACK_RECEIVER,
+            "-e",
+            "FIREBLADE_OFFLINE=1",
             self.driver_image,
             "python",
             "-m",
@@ -323,7 +338,7 @@ class DriverSession:
         self.page.wait_for_load_state()
         invitation = self.page.locator("#feedback-intro")
         if invitation.is_visible():
-            invitation.get_by_role("button", name="J'ai compris", exact=True).click()
+            invitation.get_by_role("button", name="Got it", exact=True).click()
         self.expect(self.page.locator("#casecombo-label")).to_have_text(case["name"], timeout=60000)
         self.expect(self.page).to_have_url(self.base + "/case/" + case["id"] + "/")
         containers = self.owned_cases()
@@ -337,6 +352,21 @@ class DriverSession:
             "case_opened", key=key, container=item["id"], generation=len(old), simultaneous=1
         )
         assert self.api(key, "/health")["version"] == __version__
+        assert self.api(key, "/api/feedback/status") == {
+            "available": False,
+            "offline": True,
+            "configured": True,
+        }
+        denied = self.client.post(
+            "/case/" + case["id"] + "/api/feedback",
+            json={
+                "submission_id": uuid4().hex,
+                "kind": "bug",
+                "message": "Offline qualification must not send this message",
+                "contact": "",
+            },
+        )
+        assert denied.status_code == 409, denied.text
         css = (
             self.client.get("/case/" + case["id"] + "/static/memory-explore.css")
             .raise_for_status()

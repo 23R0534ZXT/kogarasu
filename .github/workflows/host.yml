@@ -54,6 +54,16 @@ jobs:
       - name: Formatting
         if: matrix.suite == 'core'
         run: python -m ruff format --check src scripts tests
+      - uses: actions/setup-node@v4
+        if: matrix.suite == 'core'
+        with:
+          node-version: '24'
+      - name: Private feedback receiver contracts and build
+        if: matrix.suite == 'core'
+        run: |
+          node --test deploy/feedback/tests/feedback.test.mjs
+          node deploy/feedback/scripts/build.mjs
+          node deploy/feedback/scripts/validate.mjs
       - name: Lint
         if: matrix.suite == 'core'
         run: python -m ruff check src scripts tests

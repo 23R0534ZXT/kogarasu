@@ -54,7 +54,7 @@
 
 **Interfaces:** `feedback-open` opens the form; `feedback-send` posts via the existing relative `api()` helper. Existing `showFeedbackWelcome()` dismissal behavior remains. Dialog draft/receipt state is independent of case loading.
 
-- [ ] Write real Chromium regressions and observe the old GitHub-link behavior fail the new form contract.
-- [ ] Implement the classic Qt form, explicit sending/confirmation/failure states and retained drafts; update the welcome copy and the two old navigation contracts to the agreed behavior.
+- [x] Write real Chromium regressions and observe the old GitHub-link behavior fail the new form contract.
+- [x] Implement the classic Qt form, explicit sending/confirmation/failure states and retained drafts; update the welcome copy and the two old navigation contracts to the agreed behavior.
 - [ ] Verify startup race, both palettes, compact layout, keyboard, network failures, duplicate clicks, explicit retry, private-field minimization, Driver prefix and offline refusal. Run relevant neighboring suites and the established complete Host workflow.
 - [ ] Obtain one fresh whole-branch review, address demonstrated important findings with RED→GREEN tests, and record accepted scope and live deployment limits. Leave the feature branch reviewable; no replacement of the published 0.18.1.
