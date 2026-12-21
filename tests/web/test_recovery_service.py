@@ -5,6 +5,7 @@ import json
 import time
 
 import pytest
+from _host_requirements import requires_posix_host_store
 from fastapi.testclient import TestClient
 
 from fireblade.web.server import create_app
@@ -79,6 +80,7 @@ def test_catalogue_requires_a_real_case(recovery_case):
     assert client.get(f"/api/cases/{'b' * 32}/recovery").status_code == 404
 
 
+@requires_posix_host_store
 def test_run_retains_fingerprints_and_verified_preview_download(recovery_case, monkeypatch):
     run, source = make_run(recovery_case, monkeypatch)
     client, _, identifier, _ = recovery_case
@@ -102,6 +104,7 @@ def test_run_retains_fingerprints_and_verified_preview_download(recovery_case, m
     assert client.get(base + f"/files/{entry['id']}/download").status_code == 200
 
 
+@requires_posix_host_store
 def test_changed_output_is_never_previewed_or_downloaded(recovery_case, monkeypatch):
     run, _ = make_run(recovery_case, monkeypatch)
     client, library, identifier, _ = recovery_case
@@ -113,6 +116,7 @@ def test_changed_output_is_never_previewed_or_downloaded(recovery_case, monkeypa
     assert client.get(base + "/preview").status_code == 409
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize(
     "options",
     [
@@ -139,6 +143,7 @@ def test_task_rejects_bad_options_before_launch(recovery_case, options):
     assert response.status_code == 400
 
 
+@requires_posix_host_store
 def test_changed_source_refuses_output_publication(recovery_case, monkeypatch):
     from fireblade.core import recovery
 
@@ -158,6 +163,7 @@ def test_changed_source_refuses_output_publication(recovery_case, monkeypatch):
     assert listing["runs"][0]["total_files"] == 0
 
 
+@requires_posix_host_store
 def test_interrupted_receipt_and_symlink_paths(recovery_case):
     client, library, identifier, folder = recovery_case
     store = library.library.folder(identifier) / "recovery"
@@ -182,6 +188,7 @@ def test_interrupted_receipt_and_symlink_paths(recovery_case):
     assert client.get(f"/api/cases/{identifier}/recovery/{'d' * 32}/manifest").status_code == 400
 
 
+@requires_posix_host_store
 def test_output_symlink_and_receipt_traversal_are_refused(recovery_case, monkeypatch):
     run, _ = make_run(recovery_case, monkeypatch)
     client, library, identifier, directory = recovery_case
@@ -199,6 +206,7 @@ def test_output_symlink_and_receipt_traversal_are_refused(recovery_case, monkeyp
     assert client.get(base + "/preview").status_code == 400
 
 
+@requires_posix_host_store
 def test_cancellation_keeps_completed_verified_results(recovery_case, monkeypatch):
     from fireblade.core import recovery
 
@@ -238,6 +246,7 @@ def test_active_recovery_blocks_export_and_erasure(recovery_case):
         library._jobs.pop("recovery-reservation")
 
 
+@requires_posix_host_store
 def test_native_carving_through_real_task_and_reopen(recovery_case):
     client, library, identifier, directory = recovery_case
     original = b"%PDF-1.7\nSynthetic test content\n%%EOF"
@@ -259,6 +268,7 @@ def test_native_carving_through_real_task_and_reopen(recovery_case):
         assert reopened.get(base + "/files").json()["total"] == 1
 
 
+@requires_posix_host_store
 def test_missing_partition_engine_has_actionable_error(recovery_case, monkeypatch):
     from fireblade.core import recovery
 
@@ -276,6 +286,7 @@ def test_missing_partition_engine_has_actionable_error(recovery_case, monkeypatc
     assert "Sleuth Kit" in response.json()["detail"]
 
 
+@requires_posix_host_store
 def test_another_active_run_does_not_hide_interrupted_receipt(recovery_case):
     client, library, identifier, _ = recovery_case
     folder = library.library.folder(identifier) / "recovery" / ("c" * 32)
@@ -303,6 +314,7 @@ def test_another_active_run_does_not_hide_interrupted_receipt(recovery_case):
         library._jobs.pop("new-recovery")
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize("entry", [None, "invalid", {"size": "wrong"}])
 def test_malformed_receipt_is_unavailable_not_server_error(recovery_case, entry):
     client, library, identifier, _ = recovery_case
@@ -324,6 +336,7 @@ def test_malformed_receipt_is_unavailable_not_server_error(recovery_case, entry)
     assert client.get(f"/api/cases/{identifier}/recovery/{folder.name}/files").status_code == 400
 
 
+@requires_posix_host_store
 def test_source_fingerprint_uses_the_run_time_budget(recovery_case, monkeypatch):
     from fireblade.core import recovery
 
@@ -337,6 +350,7 @@ def test_source_fingerprint_uses_the_run_time_budget(recovery_case, monkeypatch)
     assert task["result"]["total_files"] == 0
 
 
+@requires_posix_host_store
 def test_active_download_reserves_case_until_response_finishes(recovery_case, monkeypatch):
     import threading
 
@@ -375,6 +389,7 @@ def test_active_download_reserves_case_until_response_finishes(recovery_case, mo
     library._require_idle_case(identifier)
 
 
+@requires_posix_host_store
 def test_source_change_during_output_verification_retracts_publication(recovery_case, monkeypatch):
     from contextlib import contextmanager
 
@@ -400,6 +415,7 @@ def test_source_change_during_output_verification_retracts_publication(recovery_
     assert run["total_files"] == 0
 
 
+@requires_posix_host_store
 def test_partition_spool_is_owned_by_the_case_and_removed(recovery_case, monkeypatch):
     from fireblade.core import recovery
 
@@ -422,6 +438,7 @@ def test_partition_spool_is_owned_by_the_case_and_removed(recovery_case, monkeyp
     assert list((library.library.folder(identifier) / "recovery").iterdir()) == []
 
 
+@requires_posix_host_store
 def test_cancel_after_extraction_is_observed_during_publication(recovery_case, monkeypatch):
     from fireblade.core import recovery
 
@@ -443,6 +460,7 @@ def test_cancel_after_extraction_is_observed_during_publication(recovery_case, m
     assert task["progress"]["percent"] is None
 
 
+@requires_posix_host_store
 def test_stop_after_last_output_verification_never_reports_complete(recovery_case, monkeypatch):
     from contextlib import contextmanager
 
@@ -473,6 +491,7 @@ def test_stop_after_last_output_verification_never_reports_complete(recovery_cas
     assert task["result"]["total_files"] == 1
 
 
+@requires_posix_host_store
 def test_all_carving_families_flow_through_jobs_counts_and_verified_downloads(recovery_case):
     from tests.core.test_carving_formats import fixture
 

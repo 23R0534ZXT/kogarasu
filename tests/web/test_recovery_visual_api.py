@@ -7,6 +7,7 @@ import struct
 import zlib
 
 import pytest
+from _host_requirements import requires_posix_host_store
 from fastapi.testclient import TestClient
 from PIL import Image, PngImagePlugin
 
@@ -67,6 +68,7 @@ def encoded_image(format):
     return output.getvalue()
 
 
+@requires_posix_host_store
 def test_options_use_supported_format_registry_for_defaults_and_validation(tmp_path, monkeypatch):
     catalog = {key: {} for key in ("png", "jpeg", "pdf", "pe", "zip")}
     monkeypatch.setattr(recovery, "FORMAT_CATALOG", catalog)
@@ -80,6 +82,7 @@ def test_options_use_supported_format_registry_for_defaults_and_validation(tmp_p
         recovery.options({"source": str(source), "formats": ["INVALID"]})
 
 
+@requires_posix_host_store
 def test_counts_follow_text_before_kind_and_pagination_without_changing_manifest(visual_case):
     client, _, _ = visual_case
     base, folder, rows = store_run(
@@ -149,6 +152,7 @@ def test_file_type_uses_name_or_explicit_format(name, format, kind):
     assert recovery.file_type({"name": name, "format": format}) == kind
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize("format", ["PNG", "JPEG", "GIF", "BMP"])
 def test_thumbnail_is_sanitized_bounded_png_and_leaves_original_unchanged(visual_case, format):
     client, library, identifier = visual_case
@@ -180,6 +184,7 @@ def test_thumbnail_is_sanitized_bounded_png_and_leaves_original_unchanged(visual
     assert library.library.folder(identifier).is_dir()
 
 
+@requires_posix_host_store
 def test_animated_gif_thumbnail_contains_only_first_frame(visual_case):
     client, _, _ = visual_case
     output = io.BytesIO()
@@ -208,6 +213,7 @@ def test_animated_gif_thumbnail_contains_only_first_frame(visual_case):
     assert (folder / rows[0]["path"]).read_bytes() == original
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize(
     ("name", "data", "status"),
     [
@@ -226,6 +232,7 @@ def test_thumbnail_rejects_unsupported_and_malformed_content(visual_case, name, 
     assert (folder / rows[0]["path"]).read_bytes() == data
 
 
+@requires_posix_host_store
 def test_thumbnail_checks_dimensions_before_decoding(visual_case, monkeypatch):
     client, _, _ = visual_case
     original = encoded_image("PNG")
@@ -240,6 +247,7 @@ def test_thumbnail_checks_dimensions_before_decoding(visual_case, monkeypatch):
     assert client.get(base + f"/files/{rows[0]['id']}/thumbnail").status_code == 413
 
 
+@requires_posix_host_store
 def test_thumbnail_bounds_compressed_input_and_rejects_tampering(visual_case):
     client, _, _ = visual_case
     original = encoded_image("PNG")
@@ -256,6 +264,7 @@ def test_thumbnail_bounds_compressed_input_and_rejects_tampering(visual_case):
     assert client.get(base + f"/files/{rows[1]['id']}/thumbnail").status_code == 409
 
 
+@requires_posix_host_store
 def test_thumbnail_decode_holds_case_operation_guard(visual_case, monkeypatch):
     client, library, _ = visual_case
     base, _, rows = store_run(visual_case, [{"name": "picture.png", "data": encoded_image("PNG")}])

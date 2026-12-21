@@ -4,11 +4,13 @@ import errno
 from pathlib import Path
 
 import pytest
+from _host_requirements import requires_posix_host_store
 
 from fireblade.web import recovery
 from fireblade.web.service import Library
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize("error_number", [errno.ENOSPC, errno.EIO])
 @pytest.mark.parametrize("source_changed", [False, True])
 def test_publication_write_error_preserves_verified_prefix_only_if_source_unchanged(

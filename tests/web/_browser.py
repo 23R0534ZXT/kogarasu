@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from _host_requirements import requires_posix_host_store as requires_posix_host_store
 
 pytest.importorskip("playwright.sync_api")
 uvicorn = pytest.importorskip("uvicorn")
@@ -20,13 +21,6 @@ uvicorn = pytest.importorskip("uvicorn")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from fireblade.web.server import create_app  # noqa: E402
-
-# Real memory/recovery API scenarios use Host's secure Linux-container store.
-requires_posix_host_store = pytest.mark.skipif(
-    not all(hasattr(os, name) for name in ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK"))
-    or not {os.open, os.mkdir, os.rename, os.unlink}.issubset(getattr(os, "supports_dir_fd", ())),
-    reason="Host memory/recovery store needs POSIX no-follow directory handles and dir_fd",
-)
 
 
 def free_port():

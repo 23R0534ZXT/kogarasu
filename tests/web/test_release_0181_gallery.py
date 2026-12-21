@@ -1,6 +1,7 @@
 """The visual audit must reach workspaces after conditionally hidden tabs."""
 
 import pytest
+from _host_requirements import requires_posix_host_store
 from conftest import make_case
 
 from scripts.audit.gallery import run
@@ -8,6 +9,7 @@ from scripts.audit.gallery import run
 pytest.importorskip("playwright.sync_api")
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize("tabs_only", [True, False])
 def test_visual_audit_reaches_timeline_and_tracking_without_search_history(
     server, tmp_path, tabs_only

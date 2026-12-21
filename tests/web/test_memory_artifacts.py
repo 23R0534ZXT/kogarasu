@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 import httpx
 import pytest
+from _host_requirements import requires_posix_host_store
 
 from fireblade.core.case_workspace import add_ioc, load
 from fireblade.core.ioc_hunt import indicator
@@ -265,6 +266,7 @@ def test_github_rule_zip_bounds_the_entire_directory_before_import(
     assert store.list_rules() == []
 
 
+@requires_posix_host_store
 def test_github_import_limits_a_pinned_tree_to_its_path_components(tmp_path, artifacts_module):
     anchor = "f" * 40
     url = f"https://github.com/Example/test/tree/{anchor}/tests/data"
@@ -295,6 +297,7 @@ def test_github_import_limits_a_pinned_tree_to_its_path_components(tmp_path, art
     assert result["skipped"] == []
 
 
+@requires_posix_host_store
 def test_github_pinned_tree_rejects_a_zip_with_different_commit(tmp_path, artifacts_module):
     archive = BytesIO()
     with ZipFile(archive, "w") as package:
