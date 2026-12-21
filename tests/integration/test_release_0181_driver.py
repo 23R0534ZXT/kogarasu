@@ -407,12 +407,13 @@ class DriverSession:
             "#preview-input",
             {"name": "driver-" + key + ".csv", "mimeType": "text/csv", "buffer": content},
         )
-        self.page.wait_for_function("!document.getElementById('preview-import').disabled")
+        self.expect(self.page.locator("#preview-import")).to_be_enabled(timeout=60000)
         self.page.select_option("#import-layout", "files")
         self.page.click("#preview-import")
-        self.page.wait_for_function("state.total === 2", timeout=60000)
+        self.expect(self.page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
         assert self.page.locator("#body tr[data-row]").count() == 2
         self.assert_source_hash(key)
+        self.cases[key]["import_verified"] = True
         tree_close = self.page.get_by_role("button", name="Close directory tree", exact=True)
         if tree_close.is_visible():
             tree_close.click()
@@ -482,7 +483,14 @@ class DriverSession:
                 self.record("case_volumes_copied_for_review", path=str(destination))
                 self.write(
                     "physical-source-readback.json",
-                    _assert_acquisition_readback(self.out, self.cases),
+                    _assert_acquisition_readback(
+                        self.out,
+                        {
+                            key: case
+                            for key, case in self.cases.items()
+                            if case.get("import_verified")
+                        },
+                    ),
                 )
                 result = self.docker("logs", self.driver_name, check=False)
                 (self.out / "driver-server.log").write_text(result.stdout + result.stderr)
@@ -533,11 +541,11 @@ def _create_import_search_note_save(live):
     page = live.page
     page.fill("#search", "DRIVER-ALPHA")
     page.press("#search", "Enter")
-    page.wait_for_function("state.total === 1")
+    live.expect(page.locator("#body tr[data-row]")).to_have_count(1, timeout=60000)
     live.expect(page.locator("#body")).to_contain_text("DRIVER-ALPHA")
     live.screenshot("03-prefixed-search-one-row.png")
     page.click("#clear")
-    page.wait_for_function("state.total === 2")
+    live.expect(page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
     page.locator("#body tr[data-row]").first.locator('td[data-cell="1"]').click()
     page.fill("#note-input", NOTE)
     page.click("#note-save")
@@ -566,7 +574,7 @@ def _create_import_search_note_save(live):
 
 def _reopen_saved_case(live):
     live.open("A")
-    live.page.wait_for_function("state.total === 2")
+    live.expect(live.page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
     live.expect(live.page.locator("#body .cb.marked")).to_have_attribute("title", NOTE)
     assert len(live.generations["A"]) == 2 and live.generations["A"][0] != live.generations["A"][1]
     assert (
@@ -590,7 +598,7 @@ def _second_case_and_reconnection(live, record_testsuite_property):
     live.screenshot("06-second-case-isolated.png")
     live.close_and_release("B")
     live.open("A")
-    live.page.wait_for_function("state.total === 2")
+    live.expect(live.page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
     live.expect(live.page.locator("#body")).to_contain_text("DRIVER-ALPHA")
     live.expect(live.page.locator("#body")).not_to_contain_text("DRIVER-GAMMA")
     live.expect(live.page.locator("#body .cb.marked")).to_have_attribute("title", NOTE)
@@ -681,6 +689,8 @@ def test_real_driver_lifecycle_preserves_notes_and_isolates_cases(
             function(live, *extra)
             phases.append({"phase": name, "status": "passed"})
             live.write("phases.json", phases)
+        assert set(live.cases) == {"A", "B"}
+        assert all(case.get("import_verified") for case in live.cases.values())
         record_testsuite_property("driver_runtime_phases", json.dumps(phases))
     finally:
         live.cleanup()

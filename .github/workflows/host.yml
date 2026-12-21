@@ -221,5 +221,9 @@ jobs:
             artifacts/recette.json
             artifacts/driver-lifecycle.xml
             artifacts/driver-lifecycle-qualified.json
-            artifacts/driver-lifecycle/
+            artifacts/driver-lifecycle/run-*/*.json
+            artifacts/driver-lifecycle/run-*/*.png
+            artifacts/driver-lifecycle/run-*/*.txt
+            artifacts/driver-lifecycle/run-*/*.zip
+            artifacts/driver-lifecycle/run-*/proofs/
           retention-days: 30
