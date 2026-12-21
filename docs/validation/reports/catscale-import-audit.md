@@ -55,6 +55,10 @@ The baseline is `b1f151f17902670ac9fe878a77f086e9de6866c6`; the initial correcte
 runtime and measurements are `c3a7c6b399947afa99288a5e0bcecaaf244f99fa`.
 The oracle opens every original analysis and compares every cell by source path,
 physical line/span or native record offset. It does not compare just a first page.
+The comparison was repeated on core commit
+`232f7385e54ec28480a9a3364dab2c81f7f60997` after the suffix/subtype corrections:
+the complete result and cell fingerprints were identical. The corrected cell digest is
+`9341542054fc7d008f15c23521a262a8457de756e927f215366adcabf7957109`.
 
 | Check | Result |
 | --- | --- |
@@ -96,14 +100,33 @@ full public-corpus oracle.
 The new tests exercise real parsers, databases, source fingerprints, archive
 decoders and Chromium import → timeline → CSV export. Resource regressions count
 actual serialization or DATA-read work rather than imposing machine-specific times.
+All 67 new CatScale cases passed together, without skips, including the actual RAR
+decoder and Chromium. This targeted result is distinct from the final whole-project gate.
 The complete suite and native CI must pass on the final candidate before publication;
 their live results are attached to [draft PR #61](https://github.com/23R0534ZXT/kogarasu/pull/61).
+
+Native Windows qualification also exposed two build/test infrastructure failures:
+Writer's directory shadowed setup-python's executable, and a 188-unit upstream
+map member exceeded the legacy 160-unit archive policy. The workflow now selects
+the intended Python executable explicitly. Build qualification derives a separate
+contractual path budget from concrete absolute extraction roots, bounded to 259
+UTF-16 units. Default and independent-rule budgets remain 160. All resource names,
+bytes, complete ZIP readback and relocated executable checks remain verified;
+non-BMP rule stems shorten at whole-character boundaries. The focused build,
+archive and replay validation passed 47 cases. Native execution is a separate CI gate.
+
+One replay unit test needed the same simulated disk-availability precondition as
+the adjacent tiny-file tests. Its integrity scenario otherwise stopped at the
+production 8-GiB safety margin on a loaded workspace. Only the test precondition
+changed; real copy, mutation detection and production space checks remain intact.
 
 Local diagnostic material is retained under `artifacts/catscale-performance/`:
 acquisition manifest, format inventory, RED/GREEN logs, profiles, complete row
 oracle and the interrupted pre-review run. A review correction narrowed the
 `Collecte` exclusion to CatScale receipts and added a native-CSV counterexample.
-The earlier run was stopped and does not count as a complete suite result.
+The earlier run and a subsequent run during ongoing source edits were stopped;
+neither counts as final immutable-tree qualification. Final validation uses a
+fresh frozen checkout state after all review corrections.
 
 The actual user collection was not provided. This public corpus and archive
 matrix cannot establish compatibility, completeness or 10× performance for every

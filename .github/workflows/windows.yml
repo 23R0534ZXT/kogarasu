@@ -87,7 +87,11 @@ jobs:
       - name: Full source suite (full_validation adds the 3.11/3.13 matrix)
         shell: pwsh
         run: |
-          python -m pytest -q --junitxml=artifacts/windows-source-tests.xml
+          # Writer's PATH entry also contains its own unrelated Python runtime.
+          $python = Join-Path $env:pythonLocation "python.exe"
+          & $python -c "import sys; print(sys.executable)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python -m pytest -q --junitxml=artifacts/windows-source-tests.xml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
