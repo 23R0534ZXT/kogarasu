@@ -400,7 +400,7 @@ def write(target, document, *, pdf=False):
             from fireblade.core.pdf_export import html_to_pdf
 
             html_to_pdf(document["html"], temporary, title="Procès-verbal de destruction")
-            with temporary.open("rb") as stream:
+            with temporary.open("r+b") as stream:
                 os.fsync(stream.fileno())
         os.replace(temporary, target)
         return str(target)
