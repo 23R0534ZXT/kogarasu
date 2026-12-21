@@ -119,6 +119,19 @@ def test_toolbar_sheet_edits_keep_filtered_origins_and_refresh_export_the_saved_
     original_bytes = source.read_bytes()
     with browser_page(server[0], name, height=1050) as page:
         page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        # Measure the browser/OS clipboard transport independently of the app.
+        expected_clipboard = page.evaluate(
+            """async text => {
+              await navigator.clipboard.writeText(text);
+              const native = await navigator.clipboard.readText();
+              await navigator.clipboard.writeText("");
+              return native;
+            }""",
+            '"Keep\n""literal"" text"',
+        )
+        [[pasted_literal]] = list(
+            csv.reader(StringIO(expected_clipboard, newline=""), delimiter="\t")
+        )
         _log(page, sheet=True)
         page.locator("#tracking-machine-filter").fill("WK-1")
         expect(page.locator("#tracking-count")).to_have_text("1–2 of 2 observations")
@@ -127,17 +140,23 @@ def test_toolbar_sheet_edits_keep_filtered_origins_and_refresh_export_the_saved_
         expect(_cell(page, outside)).to_have_count(0)
 
         _cell(page, first).click()
+        assert _event(endpoint, first)["comment"] == literal
         page.locator("#tracking-sheet-copy").click()
         expect(page.locator("#tracking-sheet-status")).to_have_text("Selected cells copied")
-        assert page.evaluate("navigator.clipboard.readText()") == '"Keep\n""literal"" text"'
+        assert page.evaluate("navigator.clipboard.readText()") == expected_clipboard
+        assert _event(endpoint, first)["comment"] == literal
+        page.evaluate("navigator.clipboard.writeText('')")
         page.locator("#tracking-sheet-cut").click()
         expect(_cell(page, first)).to_have_text("")
         assert _event(endpoint, first)["comment"] == ""
+        assert page.evaluate("navigator.clipboard.readText()") == expected_clipboard
         page.locator("#tracking-sheet-paste").click()
-        expect(_cell(page, first)).to_have_text(literal)
+        expect(_cell(page, first)).to_have_text(pasted_literal)
+        assert _event(endpoint, first)["comment"] == pasted_literal
         _cell(page, second).click()
         page.locator("#tracking-sheet-paste").click()
-        expect(_cell(page, second)).to_have_text(literal)
+        expect(_cell(page, second)).to_have_text(pasted_literal)
+        assert _event(endpoint, second)["comment"] == pasted_literal
 
         page.locator("#tracking-sheet-details").click()
         dialog = page.get_by_role("dialog", name="Tag observation", exact=True)
@@ -151,7 +170,8 @@ def test_toolbar_sheet_edits_keep_filtered_origins_and_refresh_export_the_saved_
         _cell(page, first).click()
         _cell(page, second).click(modifiers=["Shift"])
         page.locator("#tracking-sheet-fill").click()
-        expect(_cell(page, second)).to_have_text(literal)
+        expect(_cell(page, second)).to_have_text(pasted_literal)
+        assert _event(endpoint, second)["comment"] == pasted_literal
         _cell(page, second).click()
         page.locator("#tracking-sheet-clear").click()
         expect(_cell(page, second)).to_have_text("")
@@ -168,7 +188,7 @@ def test_toolbar_sheet_edits_keep_filtered_origins_and_refresh_export_the_saved_
                         "id": first,
                         "field": "comment",
                         "value": "Externally refreshed 00042",
-                        "expected": literal,
+                        "expected": pasted_literal,
                     }
                 ],
             },

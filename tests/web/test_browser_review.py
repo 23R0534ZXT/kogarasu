@@ -1,6 +1,7 @@
 """Review source records, scroll large grids and navigate grouped investigation views."""
 
 import csv
+from pathlib import Path
 
 import httpx
 from _audit import command
@@ -71,8 +72,9 @@ def test_recmd_batch_exports_can_be_grouped_sorted_and_filtered(tmp_path):
         files = page.locator('#body tr[data-group-depth="0"]')
         files.first.wait_for()
         assert sorted(
-            files.evaluate_all("rows => rows.map(row => row.dataset.value.split('/').at(-1))")
-        ) == sorted(sources)
+            Path(value)
+            for value in files.evaluate_all("rows => rows.map(row => row.dataset.value)")
+        ) == sorted(evidence / name for name in sources)
 
         review.click()
         dialog.get_by_role("button", name="Sort by category").click()

@@ -1,5 +1,7 @@
 """Rapid navigation and source-backed search contracts for the r3 Host."""
 
+from pathlib import Path
+
 import httpx
 from _browser import browser_page
 from conftest import make_case
@@ -21,10 +23,40 @@ def _collection(server, title, mode):
     return case, detail["analyses"]
 
 
+def _analysis_for_source(analyses, source):
+    [analysis] = [item for item in analyses if Path(item["source"]) == source]
+    return analysis
+
+
+def _complete_search_overview(page, case, action):
+    with page.expect_response(
+        lambda response: response.url == f"{page.url.rstrip('/')}/api/cases/{case}/tasks"
+        and response.request.method == "POST"
+        and response.request.post_data_json.get("kind") == "search-overview"
+    ) as started:
+        action()
+    assert started.value.ok, started.value.text()
+    job = started.value.json()["job"]
+    # Building the overview is a real background task, before the short UI checks.
+    page.wait_for_function(
+        "owner => ![...activeOperations.values()].some(operation => "
+        "operation.caseId === owner && operation.taskKind === 'search-overview')",
+        arg=case,
+    )
+    terminal = page.request.get(f"{page.url.rstrip('/')}/api/tasks/{job}")
+    assert terminal.ok, terminal.text()
+    result = terminal.json()
+    assert result["status"] == "done", result
+    assert result["result"]["result_grid"] is True
+
+
 def test_analysis_switch_never_blanks_or_accepts_a_stale_response(server):
     name = "Rapid analysis switching R3"
-    _, analyses = _collection(server, name, "files")
-    by_name = {item["source"].rsplit("/", 1)[-1]: item["index"] for item in analyses}
+    case, analyses = _collection(server, name, "files")
+    by_name = {
+        filename: _analysis_for_source(analyses, server[2] / case / filename)["index"]
+        for filename in ("Alpha.csv", "Bravo.csv", "Charlie.csv")
+    }
     with browser_page(server[0], name) as page:
         page.locator(f'#tree [data-analysis="{by_name["Alpha.csv"]}"]').click()
         expect(page.locator("#body")).to_contain_text("Alpha evidence Needle")
@@ -82,7 +114,7 @@ def test_tree_search_only_shows_matching_file_within_combined_grid(server):
 
 def test_case_search_opens_a_reusable_grid_with_source_rows(server):
     name = "Result grid R3"
-    _collection(server, name, "files")
+    case, _ = _collection(server, name, "files")
     with browser_page(server[0], name) as page:
         page.select_option("#search-scope", "case")
         page.fill("#search", "Needle")
@@ -102,7 +134,9 @@ def test_case_search_opens_a_reusable_grid_with_source_rows(server):
         expect(result.locator("#group-chips")).to_contain_text("Label")
         expect(result.locator("#body")).to_contain_text("Bravo")
 
-        result.locator("#search-result-source").select_option("")
+        _complete_search_overview(
+            page, case, lambda: result.locator("#search-result-source").select_option("")
+        )
         expect(result.locator("#search-result-native #body tr[data-row]")).to_have_count(3)
         expect(result.locator("#body")).to_contain_text("Bravo evidence Needle")
         expect(result.locator("#body")).to_contain_text("Charlie evidence Needle")
@@ -115,7 +149,7 @@ def test_case_search_opens_a_reusable_grid_with_source_rows(server):
         with page.expect_response(
             lambda response: "/search/cached?" in response.url and response.status == 200
         ) as cached:
-            page.click("#search-submit")
+            _complete_search_overview(page, case, lambda: page.click("#search-submit"))
         assert cached.value.json()["cached"] is True
         page.locator("#search-modal [data-act='settings-close']").click()
         expect(result.locator("#search-result-native #body tr[data-row]")).to_have_count(3)
@@ -220,7 +254,7 @@ def test_search_link_keeps_original_record_after_another_session_closes_a_grid(s
     base = server[0]
     title = "Search identity after session change"
     case, entries = _collection(server, title, "files")
-    first = next(item for item in entries if item["source"].endswith("/Alpha.csv"))
+    first = _analysis_for_source(entries, server[2] / case / "Alpha.csv")
     with browser_page(base, title) as page:
         page.select_option("#search-scope", "case")
         page.fill("#search", "Needle")
@@ -286,8 +320,8 @@ def test_tree_navigation_refuses_wrong_analysis_index_after_other_session_change
     base = server[0]
     title = "Refuse stale tree index"
     case, entries = _collection(server, title, "files")
-    first = next(item for item in entries if item["source"].endswith("/Alpha.csv"))
-    bravo = next(item for item in entries if item["source"].endswith("/Bravo.csv"))
+    first = _analysis_for_source(entries, server[2] / case / "Alpha.csv")
+    bravo = _analysis_for_source(entries, server[2] / case / "Bravo.csv")
     with browser_page(base, title) as page:
         httpx.delete(f"{base}/api/cases/{case}/analyses/{first['index']}").raise_for_status()
         page.locator(f'#tree [data-analysis="{bravo["index"]}"]').click()

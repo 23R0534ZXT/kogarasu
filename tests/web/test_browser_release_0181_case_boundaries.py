@@ -158,13 +158,23 @@ def _assert_stored_notes(base, spec):
 
 
 def _copy_and_export(page, spec, tmp_path, *, headers=True):
+    expected_rows = [spec["headers"], spec["values"]] if headers else [spec["values"]]
+    expected = StringIO(newline="")
+    csv.writer(expected, delimiter="\t", lineterminator="\n").writerows(expected_rows)
+    # Clipboard transport may use native newlines; exports retain source text.
+    expected_clipboard = page.evaluate(
+        """async text => {
+          await navigator.clipboard.writeText(text);
+          const native = await navigator.clipboard.readText();
+          await navigator.clipboard.writeText("");
+          return native;
+        }""",
+        expected.getvalue().removesuffix("\n"),
+    )
     page.locator("#body tr[data-row='1'] [data-row-select]").click()
     command(page, "copy-row")
     expect(page.locator("#status")).to_contain_text("1 row(s) copied as a table")
-    copied = list(
-        csv.reader(StringIO(page.evaluate("navigator.clipboard.readText()")), delimiter="\t")
-    )
-    assert copied == ([spec["headers"], spec["values"]] if headers else [spec["values"]])
+    assert page.evaluate("navigator.clipboard.readText()") == expected_clipboard
     with page.expect_download() as downloaded:
         command(page, "export-csv")
     exported = tmp_path / (spec["id"] + ".csv")
