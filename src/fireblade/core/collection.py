@@ -36,6 +36,7 @@ from fireblade.core.import_index import update as update_index
 from fireblade.core.import_index import usable as usable_index_receipt
 from fireblade.core.import_journal import ImportJournal
 from fireblade.core.models import View
+from fireblade.core.paths import resolved_directory_inside
 from fireblade.core.sessions import collection_session_payload
 from fireblade.core.settings import (
     Settings,
@@ -483,7 +484,16 @@ def _identify_header(path, magic):
         return ["RecentFileCacheParser"]
     if magic.startswith(b"SQLite format 3\0"):
         return ["SQLECmd"]
+    from fireblade.core.archives import ZIP_DOCUMENT_SUFFIXES, zip_document_kind
     from fireblade.core.catscale import kind, recognized
+
+    document_kind = ZIP_DOCUMENT_SUFFIXES.get(path.suffix.casefold())
+    if (
+        document_kind
+        and magic.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+        and zip_document_kind(path) == document_kind
+    ):
+        return []
 
     if recognized(path) and (
         path.suffix.casefold() not in (".csv", ".tsv")
@@ -2130,6 +2140,7 @@ class Collection:
             checked += 1
             try:
                 prefix = binary = None
+                collector_family = None
                 inventory_sample = None
                 if future is None:
                     observed = source.lstat()
@@ -2181,17 +2192,23 @@ class Collection:
                             inventory_samples[source] = inventory_sample
                     kept.append((source, entry))
                     continue
-                # Only dedicated collection/log readers own entire named archives.
-                # A coincidental filename suggesting a different artifact type must
-                # not prevent traversal of a genuine archive.
-                if (
-                    not volumes
-                    and archive_kind not in external_archives.KINDS
-                    and archive_kind == archives.named_archive_kind(source)
-                    and any(reader in ("CatScale", "LinuxLogs") for reader in identify(source))
-                ):
-                    kept.append((source, entry))
-                    continue
+                # Dedicated collection/log readers own their named archives.
+                # Other containers retain per-member native dispatch while
+                # carrying their collector family into the staging directory.
+                if not volumes and archive_kind not in external_archives.KINDS:
+                    readers = identify(source, prefix=prefix)
+                    named_reader = archive_kind == archives.named_archive_kind(source) and any(
+                        reader in ("CatScale", "LinuxLogs") for reader in readers
+                    )
+                    if named_reader:
+                        kept.append((source, entry))
+                        continue
+                if catscale.recognized(source):
+                    family = catscale.location(source)[0]
+                    collector_family = next(
+                        (key for key, title in catscale.FAMILIES.items() if title == family),
+                        None,
+                    )
             except OperationCancelled:
                 raise
             except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile) as exc:
@@ -2212,6 +2229,16 @@ class Collection:
             fresh = not where.exists() and not where.is_symlink()
             self.progress("Opening the archive: " + label)
             try:
+                if collector_family is not None:
+                    base = where
+                    where = base / "catscale_out" / collector_family
+                    for directory in (base, base / "catscale_out", where):
+                        if directory.is_symlink() or (
+                            hasattr(directory, "is_junction") and directory.is_junction()
+                        ):
+                            raise ValueError("Linked archive staging directory refused")
+                    if not resolved_directory_inside(where.resolve(), base.resolve()):
+                        raise ValueError("Archive context lies outside its staging directory")
                 files, problems, member_times = self._read_archive(
                     source, where, label, budget, entry
                 )

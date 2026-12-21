@@ -30,7 +30,9 @@ from fireblade.core.encodings import filesystem_display
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.protected_zip import archive_error_status
 
-COLLECTION_ROOTS = frozenset(("catscale_out", "fsecure-out", "fsecure_out"))
+COLLECTION_ROOTS = frozenset(
+    ("catscale_out", "catscale_output", "catscale output", "fsecure-out", "fsecure_out")
+)
 INVENTORY_FAMILY = "Inventaire des fichiers CatScale"
 UNREAD_STATUSES = frozenset(("skipped", "unsupported", "error"))
 TAR_SUFFIXES = tuple(suffix for suffix in archives.SUFFIXES if suffix != ".zip")
@@ -276,9 +278,9 @@ def endpoint(value):
     return address.strip("[]"), port
 
 
-def records(lines, path, warnings, *, headers=None):
+def records(lines, path, warnings, *, headers=None, mode=None):
     """Yield physical line references and parsed fields; failed matches remain raw."""
-    mode = kind(path)
+    mode = mode or kind(path)
     stem = _report_stem(path)
     columns = None
     section = ""
@@ -709,6 +711,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
 
     csv.field_size_limit(2**31 - 1)
     source, output = Path(source), Path(output)
+    source_family = location(source)[0]
     outputs = {}
     writers = {}
     used = {}
@@ -934,7 +937,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             raw_rows=0,
         )
         members.append(entry)
-        family = location(path)[0] or "Collecte CatScale"
+        family = location(path)[0] or source_family or "Collecte CatScale"
         found_host, found_collection = identity(path)
         report_progress(path, force=True)
         try:
@@ -996,7 +999,9 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                                 read(incoming, member_path, depth + 1)
                             members[before].update(size=item.size, stored_size=stored)
                             continue
-                        if item.isfile() and PurePosixPath(item.name).name.casefold() == "lastlog":
+                        if item.isfile() and re.fullmatch(
+                            r"lastlog(?:[.-].*)?", PurePosixPath(item.name).name.casefold()
+                        ):
                             try:
                                 sparse_lastlog(archive, item, member_path, stored, extents)
                                 continue
@@ -1101,7 +1106,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     def read(stream, path, depth=0):
         check_cancel()
         report_progress(path, force=True)
-        family = location(path)[0] or "Collecte CatScale"
+        family = location(path)[0] or source_family or "Collecte CatScale"
         entry = dict(path=path, status="pending")
         members.append(entry)
         name = path.casefold()
@@ -1272,6 +1277,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 return
             # Peek without assuming seek support on streamed tar members.
             mode = kind(path)
+            if mode == "text" and family == "Journaux et connexions":
+                mode = "logs"
             encoding = bom_encoding(prefix)
             from fireblade.core import linux_logs
 
@@ -1364,7 +1371,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             headers = []
             lines = AlignedLines(incoming, encoding) if encoding else incoming
             for row in records(
-                numbered_lines(lines, budget, encoding), path, warnings, headers=headers
+                numbered_lines(lines, budget, encoding), path, warnings, headers=headers, mode=mode
             ):
                 observed_host = row.get("Hôte", "")
                 if observed_host and record_host and observed_host != record_host:
