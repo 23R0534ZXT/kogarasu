@@ -62,7 +62,12 @@ def test_real_collection_is_partitioned_once_and_only_selected_files_are_run(sui
     assert manifest["files"] == manifest["groups"]["other"]
     assert manifest["status"] == "passed" and manifest["exit_code"] == 0
     assert manifest["python_executable"] == sys.executable
-    assert manifest["command"][-len(manifest["files"]) :] == manifest["files"]
+    assert manifest["command"][1:4] == ["-m", "pytest", "tests"]
+    assert set(manifest["selected_nodeids"]) == {
+        "tests/web/test_api.py::test_api",
+        "tests/new_category/test_new.py::test_new",
+        "tests/alternate_test.py::test_alternate",
+    }
     cases = list(ET.parse(manifest["junit"]).iter("testcase"))
     assert {case.get("name") for case in cases if case.find("skipped") is None} == {
         "test_api",
@@ -79,7 +84,9 @@ def test_group_failure_is_reported_without_hiding_pytest_exit_code(suite, tmp_pa
     assert manifest["files"] == ["tests/core/test_core.py"]
     assert manifest["status"] == "failed" and manifest["exit_code"] == 1
     cases = list(ET.parse(manifest["junit"]).iter("testcase"))
-    assert len(cases) == 1 and cases[0].find("failure") is not None
+    failures = [case for case in cases if case.find("failure") is not None]
+    assert len(failures) == 1 and failures[0].get("name") == "test_core"
+    assert manifest["selected_nodeids"] == ["tests/core/test_core.py::test_core"]
 
 
 def test_browser_files_are_distributed_deterministically_without_other_tests(suite, tmp_path):
@@ -89,7 +96,10 @@ def test_browser_files_are_distributed_deterministically_without_other_tests(sui
     assert all(len(manifest["groups"][f"browser-{number}"]) == 1 for number in range(1, 5))
     assert manifest["files"] == ["tests/web/test_browser_a.py"]
     cases = list(ET.parse(manifest["junit"]).iter("testcase"))
-    assert [case.get("name") for case in cases] == ["test_browser_a"]
+    assert [case.get("name") for case in cases if case.find("skipped") is None] == [
+        "test_browser_a"
+    ]
+    assert manifest["selected_nodeids"] == ["tests/web/test_browser_a.py::test_browser_a"]
 
 
 def test_empty_group_cannot_fall_back_to_running_the_whole_suite(tmp_path):
@@ -104,3 +114,47 @@ def test_empty_group_cannot_fall_back_to_running_the_whole_suite(tmp_path):
     assert result.returncode != 0
     assert manifest["files"] == [] and manifest["status"] == "empty"
     assert not marker.exists()
+
+
+def test_group_preserves_root_collection_with_homonymous_conftest_imports(suite, tmp_path):
+    root, expected = suite
+    (root / "tests/__init__.py").touch()
+    (root / "tests/conftest.py").write_text('ROOT_SETTING = "root"\n')
+    image = root / "tests/image"
+    image.mkdir()
+    (image / "conftest.py").write_text('SERVER_PACK = "/image-evidence"\n')
+    (image / "test_reader.py").write_text(
+        "from conftest import SERVER_PACK\n"
+        'def test_image_reader(): assert SERVER_PACK == "/image-evidence"\n'
+    )
+    (root / "tests/web/conftest.py").write_text('WEB_SETTING = "web"\n')
+    (root / "tests/web/test_api.py").write_text(
+        'from conftest import WEB_SETTING\ndef test_api(): assert WEB_SETTING == "web"\n'
+    )
+
+    result, manifest = run_group(root, "other", tmp_path / "reports")
+
+    assert manifest["collection_exit_code"] == 0
+    assert result.returncode == 0, result.stdout + result.stderr
+    flattened = [path for files in manifest["groups"].values() for path in files]
+    assert Counter(flattened) == Counter(
+        {path: 1 for path in expected | {"tests/image/test_reader.py"}}
+    )
+    cases = list(ET.parse(manifest["junit"]).iter("testcase"))
+    assert {case.get("name") for case in cases if case.find("skipped") is None} == {
+        "test_api",
+        "test_new",
+        "test_alternate",
+        "test_image_reader",
+    }
+
+
+def test_root_collection_errors_are_not_hidden_by_group_selection(suite, tmp_path):
+    root, _ = suite
+    (root / "tests/test_invalid.py").write_text("def invalid(:\n")
+
+    result, manifest = run_group(root, "browser-1", tmp_path / "reports")
+
+    assert result.returncode == manifest["collection_exit_code"] == 2
+    assert manifest["status"] == "collection_failed" and manifest["exit_code"] == 2
+    assert "SyntaxError" in result.stdout

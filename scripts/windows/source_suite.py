@@ -9,12 +9,36 @@ import sys
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath
 
+import pytest
+
 GROUPS = ("core", "desktop", "browser-1", "browser-2", "browser-3", "browser-4", "other")
 
 
-def collect_files(root, log):
-    import pytest
+def pytest_addoption(parser):
+    parser.addoption("--windows-source-manifest", type=Path)
 
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    report = config.getoption("--windows-source-manifest")
+    if report is None:
+        return
+    manifest = json.loads(report.read_text(encoding="utf-8"))
+    root = Path(manifest["root"])
+    files = set(manifest["files"])
+    selected, deselected = [], []
+    for item in items:
+        target = selected if item.path.relative_to(root).as_posix() in files else deselected
+        target.append(item)
+    items[:] = selected
+    config.hook.pytest_deselected(items=deselected)
+    manifest.update(
+        selected_nodeids=[item.nodeid for item in selected], deselected_count=len(deselected)
+    )
+    report.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+
+def collect_files(root, log):
     files = set()
 
     class Inventory:
@@ -61,9 +85,22 @@ def main(argv=None):
     groups = partition(root, files)
     selected = groups[args.group]
     junit = out / f"windows-source-{args.group}.xml"
-    command = [sys.executable, "-m", "pytest", "-q", f"--junitxml={junit}", *selected]
+    report = out / f"windows-source-{args.group}-manifest.json"
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests",
+        "-q",
+        f"--junitxml={junit}",
+        "-p",
+        "scripts.windows.source_suite",
+        "--windows-source-manifest",
+        str(report),
+    ]
     manifest = dict(
         group=args.group,
+        root=str(root),
         head=os.environ.get("GITHUB_SHA"),
         python_executable=sys.executable,
         python_version=platform.python_version(),
@@ -75,7 +112,6 @@ def main(argv=None):
         junit=str(junit),
         status="collecting",
     )
-    report = out / f"windows-source-{args.group}-manifest.json"
 
     def write_report(status, exit_code=None):
         manifest.update(status=status, exit_code=exit_code)
@@ -93,7 +129,14 @@ def main(argv=None):
     print(
         json.dumps(dict(group=args.group, files=len(selected), total_files=len(files))), flush=True
     )
-    code = subprocess.run(command, cwd=root).returncode
+    # Keep root-directory collection: explicit file arguments preload sibling
+    # conftests and change what existing `from conftest import ...` resolves to.
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = os.pathsep.join(
+        filter(None, (str(Path(__file__).resolve().parents[2]), environment.get("PYTHONPATH")))
+    )
+    code = subprocess.run(command, cwd=root, env=environment).returncode
+    manifest = json.loads(report.read_text(encoding="utf-8"))
     write_report("passed" if code == 0 else "failed", code)
     return code
 
