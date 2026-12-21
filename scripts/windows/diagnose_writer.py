@@ -81,6 +81,41 @@ def output_files(folder):
 
 
 @contextmanager
+def redirect_profile(root, profile):
+    """Diagnostic control only: copy argv and redirect its one private profile argument."""
+    root, profile = root.resolve(), profile.resolve()
+    if not profile.is_relative_to(root):
+        raise ValueError("The controlled profile must remain inside the private fixture root")
+    original = subprocess.run
+    rewrites = []
+
+    def controlled(*args, **kwargs):
+        command = args[0] if args else kwargs.get("args")
+        if not isinstance(command, (list, tuple)) or "--convert-to" not in command:
+            return original(*args, **kwargs)
+        if conversion_info(command, root) is None:
+            raise ValueError("Profile controls require private source, output and profile paths")
+        indexes = [i for i, arg in enumerate(command) if arg.startswith("-env:UserInstallation=")]
+        if len(indexes) != 1:
+            raise ValueError("A profile control requires exactly one UserInstallation argument")
+        actual = list(command)
+        actual[indexes[0]] = "-env:UserInstallation=" + profile.as_uri()
+        rewrites.append(
+            dict(original_argv=list(command), actual_argv=actual, argument_index=indexes[0])
+        )
+        if args:
+            return original(actual, *args[1:], **kwargs)
+        options = dict(kwargs, args=actual)
+        return original(**options)
+
+    subprocess.run = controlled
+    try:
+        yield rewrites
+    finally:
+        subprocess.run = original
+
+
+@contextmanager
 def observe_subprocess(root):
     """Delegate every call unchanged; observe only conversion paths within this fixture root."""
     original = subprocess.run
@@ -164,6 +199,31 @@ def verify_output(target, output):
                 raise ValueError("Diagnostic conversion did not produce an ODT document")
 
 
+def profile_control(root, folder, output_format):
+    target = folder / ("report." + output_format)
+    profile = root / ("control-" + output_format)
+    case = dict(
+        location="api-depth",
+        format=output_format,
+        target=path_info(target),
+        scope="diagnostic control only; baseline results are unchanged",
+    )
+    started = time.monotonic()
+    # The outer observer must receive the actual argv after the one-argument control.
+    with observe_subprocess(root) as commands:
+        with redirect_profile(root, profile) as rewrites:
+            try:
+                getattr(client_documents, output_format)(
+                    MARKUP, "Private Writer diagnostic", target
+                )
+                verify_output(target, output_format)
+                case.update(status="passed", bytes=target.stat().st_size)
+            except Exception as error:
+                case.update(status="failed", exception=exception_info(error))
+    case.update(seconds=round(time.monotonic() - started, 4), rewrites=rewrites, commands=commands)
+    return case
+
+
 def diagnose(output):
     candidates = {
         name: shutil.which(name)
@@ -178,6 +238,7 @@ def diagnose(output):
         writer_selected=candidates["soffice"] or candidates["libreoffice"],
         status="running",
         cases=[],
+        profile_controls=[],
     )
     output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -214,6 +275,16 @@ def diagnose(output):
                         case.update(status="failed", exception=exception_info(error))
                 case.update(seconds=round(time.monotonic() - started, 4), commands=commands)
                 report["cases"].append(case)
+                save()
+        baseline = {(case["location"], case["format"]): case["status"] for case in report["cases"]}
+        if all(
+            baseline["short", fmt] == "passed" and baseline["api-depth", fmt] == "failed"
+            for fmt in ("pdf", "odt")
+        ):
+            for output_format in ("pdf", "odt"):
+                report["profile_controls"].append(
+                    profile_control(root, locations["api-depth"], output_format)
+                )
                 save()
     report["status"] = (
         "passed" if all(case["status"] == "passed" for case in report["cases"]) else "failed"

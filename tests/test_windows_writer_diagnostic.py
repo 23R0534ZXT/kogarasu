@@ -168,3 +168,64 @@ def test_source_harness_requires_exactly_three_real_successes(tmp_path, outcome)
     assert report["expected_nodeids"] == nodes
     assert Path(report["log"]).is_file() and Path(report["junit"]).is_file()
     assert not Path(report["private_fixture_root"]).exists()
+
+
+@pytest.mark.parametrize("keyword_args", [False, True])
+def test_profile_control_copies_only_profile_argument_and_outer_observer_sees_it(
+    tmp_path, monkeypatch, keyword_args
+):
+    folder = tmp_path / "deep" / "reports"
+    folder.mkdir(parents=True)
+    arguments = conversion_arguments(
+        folder,
+        sys.executable,
+        "-c",
+        "import json,sys; print(json.dumps(sys.argv[1:])); sys.exit(6)",
+    )
+    before = list(arguments)
+    profile = tmp_path / "control-profile"
+    real_run = subprocess.run
+    forwarded = []
+
+    def run(*args, **kwargs):
+        result = real_run(*args, **kwargs)
+        forwarded.append((args[0] if args else kwargs["args"], kwargs, result))
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    environment = dict(os.environ)
+    options = dict(capture_output=True, timeout=5, env=environment)
+    with diagnose_writer.observe_subprocess(tmp_path) as records:
+        with diagnose_writer.redirect_profile(tmp_path, profile) as rewrites:
+            result = (
+                subprocess.run(args=arguments, **options)
+                if keyword_args
+                else subprocess.run(arguments, **options)
+            )
+
+    actual, passed_options, returned = forwarded[0]
+    index = next(i for i, arg in enumerate(before) if arg.startswith("-env:UserInstallation="))
+    assert arguments == before and actual is not arguments
+    assert [i for i, (old, new) in enumerate(zip(before, actual, strict=True)) if old != new] == [
+        index
+    ]
+    assert actual[index] == "-env:UserInstallation=" + profile.as_uri()
+    assert passed_options["env"] is environment and passed_options["timeout"] == 5
+    assert result is returned and result.returncode == 6
+    assert json.loads(result.stdout) == actual[3:]
+    assert records[0]["argv"] == actual == rewrites[0]["actual_argv"]
+    assert rewrites[0]["original_argv"] == before
+    assert records[0]["source"]["path"] == str(folder / "report.docx")
+    assert records[0]["output_directory"]["path"] == str(folder)
+    assert subprocess.run is run
+
+
+def test_profile_control_refuses_a_nonprivate_profile_before_changing_run(tmp_path):
+    original = subprocess.run
+    outside = tmp_path.parent / (tmp_path.name + "-outside")
+
+    with pytest.raises(ValueError, match="private"):
+        with diagnose_writer.redirect_profile(tmp_path, outside):
+            pytest.fail("A control must not use a profile outside the private fixture root")
+
+    assert subprocess.run is original and not outside.exists()
