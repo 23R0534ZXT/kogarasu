@@ -1,4 +1,6 @@
 import csv
+import io
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -77,3 +79,22 @@ def test_history_reuses_the_current_explicit_epoch_without_reconverting_every_co
     assert {row["Horodatage UTC"] for row in rows[:501]} == {"2024-02-07T09:10:11+00:00"}
     assert {row["Horodatage UTC"] for row in rows[501:]} == {"2024-02-07T09:10:12+00:00"}
     assert observed == ["1707297011", "1707297012"]
+
+
+def test_bash_history_never_becomes_zsh_due_to_its_parent_archive_name(tmp_path):
+    source = tmp_path / "catscale_zsh_history-capture.tar.gz"
+    text = ": 1707297011:0;/usr/bin/date -u"
+    payload = (text + "\n").encode()
+    with tarfile.open(source, "w:gz") as archive:
+        member = tarfile.TarInfo("catscale_out/User_Files/home/demo/.bash_history")
+        member.size = len(payload)
+        archive.addfile(member, io.BytesIO(payload))
+    output = tmp_path / "parsed"
+    output.mkdir()
+    report = catscale.parse(source, output)
+    with Path(report["outputs"][0]["csv"]).open(encoding="utf-8", newline="") as incoming:
+        (row,) = list(csv.DictReader(incoming))
+    assert row["Commande"] == text
+    assert not row.get("Horodatage") and not row.get("Horodatage UTC")
+    assert row["Texte brut"] == text
+    assert row["Source"].endswith("!/catscale_out/User_Files/home/demo/.bash_history")

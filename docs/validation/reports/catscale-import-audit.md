@@ -30,7 +30,8 @@ are not invented from those names.
 | Bash/Zsh epoch strings were not usable as calendar clocks | Retain the original epoch and add `Horodatage UTC`; normalize a shared history timestamp once per block |
 | Unix socket peer columns were shifted | Preserve local/peer addresses and label their numeric identifiers as local/remote inodes, separately from IP ports |
 | Native `u_seq`, `icmp6` and `v_str` records stayed raw | Honor the declared Netid layout and retain the complete source line |
-| Hostnames containing `hashes` or `processes` selected another reader | Use the dated collector output suffix |
+| Hostnames or custom undated `OUTFILE` values containing reader tokens selected another reader | Match the actual collector report suffix; arbitrary prefixes do not change its format |
+| Parent or output-prefix names could change environment records into commands, or Bash commands into dated Zsh history | Select these subtypes from the actual leaf report name; retain the complete original Bash command and avoid an invented UTC date |
 | Hash paths lost trailing whitespace | Parse the original line without stripping significant path characters |
 | The eight-stage archive cap stopped deep inputs | Allow 32 decoding stages, enough for ten compressed TARs with unknown suffixes inside an outer ZIP; preserve bounded limits and explicit unread outcomes |
 | Every family wrote a wide CSV and rewrote it to remove empty columns | Write stable schemas directly; stream schema-growth segments once into the canonical column union |
@@ -41,6 +42,12 @@ fingerprint and link disposition, including ten TAR.GZ wrappers all named `.blob
 Real RAR5 fixtures are read with their published test password and every plaintext
 line is reconstructed and fingerprinted. Reading plaintext as raw data is a valid,
 explicit outcome; it is not mislabelled as binary inventory.
+
+The official 123 output templates were also checked with thirteen dated and
+undated prefixes (1,599 dispatch combinations). Their expected reader modes remain
+unchanged. The exact suffix registry retains the collector's six PS filename
+variants, four netstat variants, `lsof-list-open-files`, and the tested `lsof-anP`
+alias. Real payload regressions cover the prefix collisions and subtype errors.
 
 ## Full public-corpus comparison
 

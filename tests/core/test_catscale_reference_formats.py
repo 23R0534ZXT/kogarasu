@@ -15,8 +15,9 @@ import pytest
 from fireblade.core import catscale
 
 
-def import_text(tmp_path, suffix, text, *, host="reference"):
-    source = tmp_path / "catscale_out" / "Process_and_Network" / (host + "-20230813-1347-" + suffix)
+def import_text(tmp_path, suffix, text, *, host="reference", outfile=None):
+    prefix = outfile + "-" if outfile is not None else host + "-20230813-1347-"
+    source = tmp_path / "catscale_out" / "Process_and_Network" / (prefix + suffix)
     source.parent.mkdir(parents=True)
     source.write_text(text + "\n", encoding="utf-8")
     output = tmp_path / "out"
@@ -106,3 +107,60 @@ def test_ss_format_comes_from_the_output_suffix_even_when_hostname_contains_toke
     assert row["Adresse distante"] == "198.51.100.10" and row["Port distant"] == "5000"
     assert row["Hôte"] == host and row["Texte brut"] == raw
     assert row["Source"] == str(source) and row["Ligne"] == "2"
+
+
+@pytest.mark.parametrize(
+    "outfile", ["hashes-capture", "processes-capture", "full-timeline-capture"]
+)
+def test_custom_outfile_without_a_date_uses_the_actual_report_suffix(tmp_path, outfile):
+    header = "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process"
+    raw = 'tcp ESTAB 0 0 192.0.2.10:22 198.51.100.10:5000 users:(("demo",pid=42,fd=3))'
+    source, report, rows = import_text(
+        tmp_path, "ss-anepo.txt", header + "\n" + raw, outfile=outfile
+    )
+    assert report["structured"] == 1 and report["raw"] == 0
+    (row,) = rows
+    assert row["Type"] == "ss" and row["Protocole"] == "tcp"
+    assert row["Adresse distante"] == "198.51.100.10" and row["Port distant"] == "5000"
+    assert row["Texte brut"] == raw and row["Source"] == str(source)
+
+
+@pytest.mark.parametrize(
+    "outfile",
+    ["hashes-capture", "processes-capture", "links-capture", "processes", "netstat", "lsof"],
+)
+def test_custom_outfile_tokens_do_not_override_generic_report_text(tmp_path, outfile):
+    source, report, rows = import_text(
+        tmp_path, "release.txt", "NAME=Reference Linux", outfile=outfile
+    )
+    assert report["structured"] == 1 and report["raw"] == 0
+    (row,) = rows
+    assert (row["Type"], row["Clé"], row["Valeur"]) == ("text", "NAME", "Reference Linux")
+    assert row["Texte brut"] == "NAME=Reference Linux" and row["Source"] == str(source)
+
+
+@pytest.mark.parametrize("outfile", [None, "hashes-capture"])
+def test_official_lsof_long_suffix_keeps_its_declared_table(tmp_path, outfile):
+    header = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME"
+    raw = "demo 42 root cwd DIR 8,1 4096 123 /tmp/demo directory"
+    source, report, rows = import_text(
+        tmp_path, "lsof-list-open-files.txt", header + "\n" + raw, outfile=outfile
+    )
+    assert report["structured"] == 1 and report["raw"] == 0
+    (row,) = rows
+    assert row["Type"] == "lsof" and row["PID"] == "42"
+    assert row["Commande"] == "demo" and row["Chemin"] == "/tmp/demo directory"
+    assert row["Texte brut"] == raw and row["Source"] == str(source)
+    assert report["members"][0]["headers"] == [{"line": 1, "text": header}]
+
+
+def test_process_environment_does_not_inherit_cmdline_from_its_custom_prefix(tmp_path):
+    text = "==> /proc/42/environ <==\nPATH=/usr/bin"
+    source, report, rows = import_text(
+        tmp_path, "process-environment.txt", text, outfile="cmdline-capture"
+    )
+    assert report["structured"] == 2 and report["raw"] == 0
+    row = rows[1]
+    assert row.get("Valeur") == "PATH=/usr/bin" and not row.get("Commande")
+    assert row["PID"] == "42" and row["Chemin"] == "/proc/42/environ"
+    assert row["Texte brut"] == "PATH=/usr/bin" and row["Source"] == str(source)

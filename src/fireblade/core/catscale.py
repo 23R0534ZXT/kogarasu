@@ -202,6 +202,15 @@ def identity(path):
     return "", ""
 
 
+def _report_stem(path):
+    name = PurePosixPath(str(path).replace("\\", "/")).name.casefold()
+    return PurePosixPath(name.removesuffix(".decompressed")).stem.lstrip(".")
+
+
+def _has_report_suffix(stem, suffix):
+    return stem == suffix or stem.endswith("-" + suffix)
+
+
 def kind(path):
     name = PurePosixPath(str(path).replace("\\", "/")).name.casefold()
     # A hostname can itself contain a reader token (for example hashes-node).
@@ -213,8 +222,13 @@ def kind(path):
         return "apt-log"
     if re.fullmatch(r"dpkg\.log(?:\.\d+)?", name):
         return "dpkg-log"
+    stem = _report_stem(name)
     for token, label in [
-        ("processes-", "processes"),
+        ("processes-axwwso", "processes"),
+        ("processes-auxsww", "processes"),
+        ("processes-auxww", "processes"),
+        ("processes-ef", "processes"),
+        ("processes-e", "processes"),
         ("process-details", "proc-status"),
         ("processhashes", "hashes"),
         ("hashes", "hashes"),
@@ -222,8 +236,12 @@ def kind(path):
         ("binhashes", "hashes"),
         ("exec-perm-files", "hashes"),
         ("ss-anepo", "ss"),
-        ("netstat-", "netstat"),
-        ("lsof-", "lsof"),
+        ("netstat-pvwanoee", "netstat"),
+        ("netstat-pvtanoee", "netstat"),
+        ("netstat-antup", "netstat"),
+        ("netstat-an", "netstat"),
+        ("lsof-list-open-files", "lsof"),
+        ("lsof-anp", "lsof"),
         ("full-timeline", "timeline"),
         ("deb-package-verify", "dpkg-verify"),
         ("deb-packages", "dpkg-list"),
@@ -238,11 +256,13 @@ def kind(path):
         ("bashhistory", "history"),
         ("zsh_history", "history"),
     ]:
-        if token in name:
+        # Custom OUTFILE values need not contain a date and can contain
+        # another reader's name. Match the report suffix, not its prefix.
+        if _has_report_suffix(stem, token):
             return label
     if name in ("passwd", "shadow", "group"):
         return name
-    if "links" in name:
+    if _has_report_suffix(stem, "links"):
         return "links"
     if location(path)[0] == "Journaux et connexions":
         return "logs"
@@ -259,6 +279,7 @@ def endpoint(value):
 def records(lines, path, warnings, *, headers=None):
     """Yield physical line references and parsed fields; failed matches remain raw."""
     mode = kind(path)
+    stem = _report_stem(path)
     columns = None
     section = ""
     owner = ""
@@ -320,9 +341,9 @@ def records(lines, path, warnings, *, headers=None):
                 fields = {
                     "Chemin": section,
                     "PID": match[1] if match else "",
-                    "Commande" if "cmdline" in str(path).casefold() else "Valeur": raw.replace(
-                        "\0", " ␀ "
-                    ),
+                    "Commande"
+                    if _has_report_suffix(stem, "process-cmdline")
+                    else "Valeur": raw.replace("\0", " ␀ "),
                 }
         elif mode in ("processes", "lsof"):
             if (
@@ -555,7 +576,7 @@ def records(lines, path, warnings, *, headers=None):
         elif mode == "history":
             extended = (
                 re.fullmatch(r": (\d+):(\d+);(.*)", raw)
-                if "zsh_history" in str(path).casefold()
+                if _has_report_suffix(stem, "zsh_history")
                 else None
             )
             if extended:

@@ -29,7 +29,7 @@ UTC clock. Original timestamp strings, offsets, nanoseconds and raw lines remain
 Recursive imports cover ten nested ZIP/TAR/TAR.GZ containers, including misleading
 extensions and RAR members. The finite limit is now 32 decoding stages; byte and
 member limits still apply and unread members remain explicit. Unix socket addresses
-and inodes are separated correctly, hostname tokens no longer select the wrong
+and inodes are separated correctly, hostname and custom output-prefix tokens no longer select the wrong
 reader, and hash paths keep significant trailing spaces.
 
 Stable CatScale CSV schemas avoid an unnecessary rewrite, and journal DATA objects
