@@ -74,6 +74,18 @@ def test_opening_a_case_creates_one_container_over_that_volume(driver, tmp_path)
     assert len([call for call in calls(tmp_path) if call[0] == "run"]) == 1
 
 
+def test_case_hosts_inherit_explicit_feedback_receiver_and_offline_mode(
+    driver, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FIREBLADE_FEEDBACK_URL", "https://feedback.example.test")
+    monkeypatch.setenv("FIREBLADE_OFFLINE", "1")
+    identifier = driver.create("Private feedback case")["id"]
+    driver.open(identifier)
+    [launched] = [call for call in calls(tmp_path) if call[0] == "run"]
+    assert "FIREBLADE_FEEDBACK_URL=https://feedback.example.test" in launched
+    assert "FIREBLADE_OFFLINE=1" in launched
+
+
 def test_the_ceiling_stops_the_oldest_case_container(driver):
     first, second, third = (driver.create(name)["id"] for name in ("First", "Second", "Third"))
     driver.open(first)

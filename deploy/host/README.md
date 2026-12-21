@@ -234,3 +234,24 @@ It opens every case in the library and counts its rows: a real number from a rea
 DuckDB file, with no browser involved.
 
 > What the Host's tests verify, and what they do not: [`../../docs/host/STATUS.md`](../../docs/host/STATUS.md).
+
+## Direct feedback
+
+The gold Feedback button opens an English form inside Kogarasu. A user can send
+a bug report or suggestion without a GitHub or ChatGPT account. The optional
+reply email, entered message/type, application version and random submission ID
+are sent only after Send. No case names, source paths, evidence, logs or screenshots
+are attached. A receipt confirms stored delivery; failures keep the draft.
+
+The project's receiver stores reports in the maintainer's protected inbox at
+https://kogarasu-feedback-23r.tuftedmill16.chatgpt.site/inbox. Reading or managing
+that inbox requires the maintainer's configured ChatGPT identity. Sending does
+not sign the user into that service. It does not create public GitHub Issues.
+
+`FIREBLADE_FEEDBACK_URL` optionally sets a different receiver HTTPS origin (without
+credentials, paths, query parameters or fragments). Setting it to an empty value
+disables delivery. `FIREBLADE_OFFLINE=1` refuses delivery before any external
+connection. The Driver forwards both explicit settings when creating case containers.
+Recreate existing case containers after changing their environment settings.
+Online delivery honors configured HTTPS proxy/CA settings and does not follow
+redirects. See [the receiver source and deployment contract](../feedback/README.md).

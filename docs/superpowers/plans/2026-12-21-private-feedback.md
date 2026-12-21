@@ -44,9 +44,9 @@
 
 **Interfaces:** `feedback_router(version: str) -> APIRouter` adds `GET /api/feedback/status` and `POST /api/feedback`; it consumes the collector interface from Task 1. `FIREBLADE_FEEDBACK_URL` overrides the fixed published collector origin on the server only.
 
-- [ ] Write and run failing API tests for successful forwarding, explicit field minimization, bad bodies, offline no-transport, TLS URL requirements, redirect refusal, failed delivery and stable retry IDs.
-- [ ] Implement the router with bounded input/response handling and timeout; include it in Host and run the complete API tests green.
-- [ ] Verify a real local Host sends a synthetic message into the deployed collector. Commit and record the receipt.
+- [x] Write and run failing API tests for successful forwarding, explicit field minimization, bad bodies, offline no-transport, TLS URL requirements, redirect refusal, failed delivery and stable retry IDs.
+- [x] Implement the router with bounded input/response handling and timeout; include it in Host and run the complete API tests green.
+- [x] Verify a real local Host sends a synthetic message into the deployed collector. Commit and record the receipt.
 
 ### Task 3: In-app dialog and complete qualification
 

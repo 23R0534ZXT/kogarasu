@@ -501,13 +501,17 @@ class Agency:
 
     def container(self, identifier: str, *, existing_name: str = "") -> CaseContainer:
         self.volumes.folder(identifier)  # validated here, not in a docker argument
+        environment = {"FIREBLADE_CERTIFICATES": str(self.host_certificates)}
+        for key in ("FIREBLADE_FEEDBACK_URL", "FIREBLADE_OFFLINE"):
+            if key in os.environ:
+                environment[key] = os.environ[key]
         case = CaseContainer(
             self.docker,
             identifier,
             volume=self.host_volumes / identifier,
             image=self.image,
             network=self.network,
-            env={"FIREBLADE_CERTIFICATES": str(self.host_certificates)},
+            env=environment,
         )
         # Pre-0.15 containers used a short, daemon-wide name. Adopt one only if
         # its role, full case ID and actual library bind mount all belong here.
