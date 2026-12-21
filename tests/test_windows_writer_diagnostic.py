@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -229,3 +230,51 @@ def test_profile_control_refuses_a_nonprivate_profile_before_changing_run(tmp_pa
             pytest.fail("A control must not use a profile outside the private fixture root")
 
     assert subprocess.run is original and not outside.exists()
+
+
+@pytest.mark.parametrize("fail_inside", [False, True])
+def test_private_temp_root_confines_defaults_and_restores_none_on_every_exit(
+    tmp_path, monkeypatch, fail_inside
+):
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    caught = False
+    try:
+        with diagnose_writer.private_temp_root(tmp_path) as scope:
+            with tempfile.TemporaryDirectory(prefix="allocated-") as temporary:
+                allocated = Path(temporary)
+                assert allocated.parent == tmp_path
+            if fail_inside:
+                raise RuntimeError("Private scope probe")
+    except RuntimeError as error:
+        assert str(error) == "Private scope probe"
+        caught = True
+
+    assert caught == fail_inside and tempfile.tempdir is None
+    assert not allocated.exists() and scope["standard_system_temp"] is False
+
+
+def test_observer_sees_default_allocated_profile_outside_the_deep_case_unchanged(tmp_path):
+    folder = tmp_path / "case" / ("0" * 32) / "reports"
+    folder.mkdir(parents=True)
+    source = folder / "report.docx"
+    source.write_bytes(b"public fixture")
+    with diagnose_writer.private_temp_root(tmp_path):
+        with tempfile.TemporaryDirectory(prefix="profile-") as temporary:
+            profile = Path(temporary)
+            arguments = [
+                sys.executable,
+                "-c",
+                "pass",
+                "-env:UserInstallation=" + profile.as_uri(),
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                str(folder),
+                str(source),
+            ]
+            with diagnose_writer.observe_subprocess(tmp_path) as records:
+                result = subprocess.run(arguments, capture_output=True, timeout=5)
+            assert result.returncode == 0 and records[0]["argv"] == arguments
+            assert records[0]["profile"]["path"] == str(profile)
+            assert profile.parent == tmp_path and not profile.is_relative_to(folder)
+    assert not profile.exists()

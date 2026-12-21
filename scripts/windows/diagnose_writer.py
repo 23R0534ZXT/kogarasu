@@ -81,6 +81,24 @@ def output_files(folder):
 
 
 @contextmanager
+def private_temp_root(root):
+    """Keep default temporary allocations observable inside this diagnostic's private root."""
+    root = root.resolve()
+    if not root.is_dir():
+        raise ValueError("The private temporary root must already exist")
+    original = tempfile.tempdir
+    tempfile.tempdir = str(root)
+    try:
+        yield dict(
+            root=str(root),
+            standard_system_temp=False,
+            scope="Diagnostic temporary-file defaults confined to a private root; standard OS defaults are not qualified",
+        )
+    finally:
+        tempfile.tempdir = original
+
+
+@contextmanager
 def redirect_profile(root, profile):
     """Diagnostic control only: copy argv and redirect its one private profile argument."""
     root, profile = root.resolve(), profile.resolve()
@@ -245,9 +263,13 @@ def diagnose(output):
     def save():
         output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-    with tempfile.TemporaryDirectory(prefix="fw-", dir=os.environ.get("RUNNER_TEMP")) as temporary:
+    with (
+        tempfile.TemporaryDirectory(prefix="fw-", dir=os.environ.get("RUNNER_TEMP")) as temporary,
+        private_temp_root(Path(temporary)) as temporary_scope,
+    ):
         root = Path(temporary).resolve()
         report["private_fixture_root"] = str(root)
+        report["temporary_root_scope"] = temporary_scope
         save()
         report["version"] = writer_version(report["writer_selected"], root)
         save()
@@ -305,12 +327,19 @@ def source_failures(output):
     report = dict(
         status="running", expected_nodeids=list(SOURCE_TESTS), log=str(log), junit=str(junit)
     )
-    with tempfile.TemporaryDirectory(prefix="fwt-", dir=os.environ.get("RUNNER_TEMP")) as temporary:
+    with (
+        tempfile.TemporaryDirectory(prefix="fwt-", dir=os.environ.get("RUNNER_TEMP")) as temporary,
+        private_temp_root(Path(temporary)) as temporary_scope,
+    ):
         root = Path(temporary).resolve()
         basetemp = root / "AppData/Local/Temp/pytest-of-runneradmin/pytest-0"
         basetemp.parent.mkdir(parents=True)
         arguments = ["-q", *SOURCE_TESTS, f"--basetemp={basetemp}", f"--junitxml={junit}"]
-        report.update(private_fixture_root=str(root), pytest_arguments=arguments)
+        report.update(
+            private_fixture_root=str(root),
+            temporary_root_scope=temporary_scope,
+            pytest_arguments=arguments,
+        )
         with observe_subprocess(root) as commands:
             report["commands"] = commands
             output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
