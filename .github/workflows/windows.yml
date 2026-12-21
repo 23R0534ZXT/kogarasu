@@ -292,7 +292,7 @@ jobs:
           retention-days: 14
 
   writer_diagnostic:
-    name: Native Windows receipt publication diagnostic
+    name: Native Windows legacy dictionary reader qualification
     if: ${{ inputs.writer_diagnostic }}
     runs-on: windows-latest
     timeout-minutes: 15
@@ -305,9 +305,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
           cache: pip
           cache-dependency-path: requirements/development.txt
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Install locked development dependencies
         shell: pwsh
         run: |
@@ -315,21 +318,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --no-deps -e .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify native concurrent receipt publication
+      - name: Qualify the exact legacy dictionary reader with real Framework helpers
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force artifacts/atomic-publication | Out-Null
-          python -m pytest -q tests/core/test_audit_fix_ingestion_collection.py::test_atomic_receipt_writes_do_not_share_a_temporary_path tests/core/test_atomic_json_publication.py --junitxml=artifacts/atomic-publication/pytest.xml
-          $testsExit = $LASTEXITCODE
-          python scripts/windows/probe_atomic_json.py --out artifacts/atomic-publication/probe.json
-          $probeExit = $LASTEXITCODE
-          if ($testsExit -ne 0) { exit $testsExit }
-          exit $probeExit
+          & ./scripts/windows/qa_legacy_dictionary.ps1 -RepoRoot $env:GITHUB_WORKSPACE -Python (Join-Path $env:pythonLocation 'python.exe') -Out artifacts/legacy-dictionary-targeted -ExpectedHead $env:GITHUB_SHA
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows-atomic-publication-py311
-          path: artifacts/atomic-publication/
+          name: Windows-legacy-dictionary-targeted
+          path: |
+            artifacts/legacy-dictionary-targeted/*.json
+            artifacts/legacy-dictionary-targeted/*.xml
+            artifacts/legacy-dictionary-targeted/*.log
+            artifacts/legacy-dictionary-targeted/*.binlog
+            artifacts/legacy-dictionary-targeted/pytest-temp/**/*.csv
           retention-days: 14
 
   identity_diagnostic:
