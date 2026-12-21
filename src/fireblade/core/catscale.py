@@ -264,6 +264,9 @@ def records(lines, path, warnings, *, headers=None):
     owner = ""
     block = None
     history_time = ""
+    history_epoch, history_utc = None, ""
+    if mode == "history":
+        from fireblade.core.linux_log_formats import utc_time
     if mode == "logs":
         from fireblade.core.linux_log_formats import enrich
         from fireblade.core.linux_logs import TextLogDecoder
@@ -574,9 +577,10 @@ def records(lines, path, warnings, *, headers=None):
             if fields:
                 fields = enrich(fields, raw)
         if mode == "history" and fields.get("Horodatage"):
-            from fireblade.core.linux_log_formats import utc_time
-
-            fields["Horodatage UTC"] = utc_time(fields["Horodatage"], epoch=True)
+            if fields["Horodatage"] != history_epoch:
+                history_epoch = fields["Horodatage"]
+                history_utc = utc_time(history_epoch, epoch=True)
+            fields["Horodatage UTC"] = history_utc
         if not fields and mode in ("text", "systemd"):
             if re.fullmatch(r"\[[^\]]+\]", text):
                 section = text[1:-1]

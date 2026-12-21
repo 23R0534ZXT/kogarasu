@@ -297,11 +297,20 @@ def discover_time_columns(case, preferred=()):
     starts = (1, max(1, rows // 2 - 7), max(1, rows - 15))
     sample = sorted({row for start in starts for row in range(start, min(rows + 1, start + 16))})
     # CatScale's collection receipt is metadata, including when it contains a
-    # full calendar value. It must not replace an absent or date-only event.
+    # full calendar value. Ordinary CSVs may legitimately call an event clock
+    # Collecte, so limit this exclusion to the reader or its saved row schema.
+    names = normalized_headers(case.headers)
+    catscale = case.info.get("parser") == "CatScale" or {
+        "type",
+        "lecture",
+        "famille",
+        "source",
+        "ligne",
+    } <= set(names)
     remaining = [
         i
-        for i, name in enumerate(normalized_headers(case.headers))
-        if i not in named and name != "collecte"
+        for i, name in enumerate(names)
+        if i not in named and not (catscale and name == "collecte")
     ]
     for offset in range(0, len(remaining), 64):
         case.check_cancelled()

@@ -57,3 +57,23 @@ def test_undated_shell_history_never_borrows_a_collection_date(tmp_path):
         (row,) = list(csv.DictReader(incoming))
     assert row["Collecte"] == "20240209-1000"
     assert not row.get("Horodatage") and not row.get("Horodatage UTC")
+
+
+def test_history_reuses_the_current_explicit_epoch_without_reconverting_every_command(monkeypatch):
+    from fireblade.core import linux_log_formats
+
+    normalize = linux_log_formats.utc_time
+    observed = []
+
+    def observe(value, epoch=False):
+        observed.append(value)
+        return normalize(value, epoch=epoch)
+
+    monkeypatch.setattr(linux_log_formats, "utc_time", observe)
+    text = ["#1707297011", *[f"/usr/bin/echo command-{n}" for n in range(500)]]
+    text += ["#1707297012", "/usr/bin/date -u"]
+    rows = list(catscale.records(enumerate(text, 1), "catscale_out/User_Files/.bash_history", []))
+    assert [row["Texte brut"] for row in rows] == text
+    assert {row["Horodatage UTC"] for row in rows[:501]} == {"2024-02-07T09:10:11+00:00"}
+    assert {row["Horodatage UTC"] for row in rows[501:]} == {"2024-02-07T09:10:12+00:00"}
+    assert observed == ["1707297011", "1707297012"]

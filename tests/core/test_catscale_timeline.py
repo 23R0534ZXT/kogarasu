@@ -114,9 +114,12 @@ def test_existing_french_catscale_date_only_columns_are_discovered(tmp_path, hea
     source = tmp_path / "legacy-catscale.csv"
     with source.open("w", encoding="utf-8", newline="") as output:
         writer = csv.writer(output)
-        writer.writerow([header, "Collecte", "Chemin"])
-        writer.writerow(["2024-02-07", "2024-02-09 10:00:00", "/home/user/legacy"])
-        writer.writerow(["-", "2024-02-09 10:00:00", "/home/user/undated"])
+        writer.writerow(
+            [header, "Collecte", "Chemin", "Type", "Lecture", "Famille", "Source", "Ligne"]
+        )
+        receipt = ["timeline", "Structured", "Fichiers et chronologie", "legacy/full-timeline.csv"]
+        writer.writerow(["2024-02-07", "2024-02-09 10:00:00", "/home/user/legacy", *receipt, "1"])
+        writer.writerow(["-", "2024-02-09 10:00:00", "/home/user/undated", *receipt, "2"])
     case = Case(tmp_path / "legacy.timeline")
     try:
         info = case.import_csv(source)
@@ -157,6 +160,20 @@ def test_explicit_clock_choice_overrides_catscale_automatic_preferences(
     with timeline([document], columns={document.path: choice}) as store:
         (row,) = store.page()["rows"]
         assert (row[2], row[8]) == (expected, header)
+
+
+def test_native_collection_event_date_keeps_automatic_discovery(tmp_path):
+    source = tmp_path / "sample-collection.csv"
+    source.write_text("Collecte,Échantillon\n2024-02-07 10:10:11,sample-1\n", encoding="utf-8")
+    case = Case(tmp_path / "sample.timeline")
+    try:
+        info = case.import_csv(source)
+    finally:
+        case.close()
+    document = AnalysisSnapshot(str(case.path), info, View(), b"")
+    with timeline([document]) as store:
+        (row,) = store.page()["rows"]
+        assert (row[2], row[8]) == (1707300611000000000, "Collecte")
 
 
 @pytest.mark.parametrize(

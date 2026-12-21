@@ -1,4 +1,4 @@
-# Kogarasu 0.18.2 — Direct feedback without an account
+# Kogarasu 0.18.2 — Direct feedback and CatScale corrections
 
 The gold **Feedback** button opens a form inside Kogarasu. Send a bug report or
 suggestion without a GitHub or ChatGPT account. A reply email is optional.
@@ -20,6 +20,22 @@ so keyboard focus stays in the form.
 
 See the [acceptance record](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/private-feedback.md)
 and [receiver source](https://github.com/23R0534ZXT/kogarasu/tree/v0.18.2/deploy/feedback).
+
+CatScale file timelines now choose the recorded modification date before access,
+metadata-change and birth dates. Explicit analyst choices remain honored. Collection
+metadata does not become an event date, and Bash/Zsh Unix epochs also have a usable
+UTC clock. Original timestamp strings, offsets, nanoseconds and raw lines remain available.
+
+Recursive imports cover ten nested ZIP/TAR/TAR.GZ containers, including misleading
+extensions and RAR members. The finite limit is now 32 decoding stages; byte and
+member limits still apply and unread members remain explicit. Unix socket addresses
+and inodes are separated correctly, hostname tokens no longer select the wrong
+reader, and hash paths keep significant trailing spaces.
+
+Stable CatScale CSV schemas avoid an unnecessary rewrite, and journal DATA objects
+use a bounded per-file cache. These changes do **not** establish the requested 10×
+import speedup. See the [CatScale audit](../validation/reports/catscale-import-audit.md)
+for the pinned public corpus, full-row comparison, measured timings and remaining limits.
 
 # Kogarasu 0.18.1 — Case continuity and analyst workflow corrections
 
