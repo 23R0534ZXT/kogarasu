@@ -87,7 +87,7 @@ def test_observer_records_inflight_private_renderer_before_restoring_run(tmp_pat
 
     monkeypatch.setattr(subprocess, "run", run)
     arguments = conversion_arguments(
-        tmp_path, sys.executable, "-c", "import time; time.sleep(0.1); print('done')"
+        tmp_path, sys.executable, "-c", "import sys,time; time.sleep(0.1); sys.stdout.buffer.write(b'done\\n')"
     )
     with ThreadPoolExecutor(max_workers=1) as pool:
         with diagnose_writer.observe_subprocess(tmp_path) as records:
