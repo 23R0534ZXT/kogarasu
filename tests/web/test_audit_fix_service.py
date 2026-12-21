@@ -941,10 +941,17 @@ def test_shutdown_refuses_a_reservation_still_reading_case_metadata(host, monkey
 
 def test_finished_task_cache_is_bounded(host, monkeypatch):
     import time
+    from itertools import count
+    from types import SimpleNamespace
+
+    from fireblade.web import service
 
     lib, cid, _ = host
     _save(lib, cid, _sources(host, ("One",)))
     monkeypatch.setattr(lib, "MAX_FINISHED_JOBS", 2, raising=False)
+    # Equal completion ticks are ordered by UUID, not by submission order.
+    ticks = count()
+    monkeypatch.setattr(service, "clock", SimpleNamespace(monotonic=lambda: next(ticks) / 1000))
     jobs = []
     for _ in range(3):
         job = lib.start_task(cid, "search", {"text": "One"})["job"]
@@ -955,7 +962,7 @@ def test_finished_task_cache_is_bounded(host, monkeypatch):
             if result["finished"]:
                 break
             time.sleep(0.02)
-        assert result["status"] == "done"
+        assert result["finished"] and result["status"] == "done"
     with pytest.raises(ServiceError, match="does not exist"):
         lib.task(jobs[0])
     assert lib.task(jobs[-1])["result"]["total"] == 1
