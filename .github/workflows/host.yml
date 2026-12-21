@@ -9,6 +9,11 @@ on:
     branches: [main]
     paths-ignore: ['docs/**', '*.md', 'licenses/**']
   workflow_dispatch:
+    inputs:
+      clean_images:
+        description: Rebuild the Host and Driver images with fresh base images and no build cache
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -115,6 +120,8 @@ jobs:
         with:
           context: .
           file: deploy/host/Dockerfile.driver
+          no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
+          pull: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
           load: true
           tags: fireblade-driver:ci
       - name: The driver starts
@@ -144,6 +151,8 @@ jobs:
         with:
           context: .
           file: Dockerfile
+          no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
+          pull: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
           load: true
           tags: fireblade:ci
           cache-from: type=gha,scope=host
@@ -185,6 +194,8 @@ jobs:
         with:
           context: .
           file: deploy/host/Dockerfile.driver
+          no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
+          pull: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
           load: true
           tags: fireblade-driver:ci
           cache-from: type=gha,scope=driver
