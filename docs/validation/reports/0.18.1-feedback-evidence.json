@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.18.1",
-  "validated_commit": "a850cd7db9f516208c6ac92d902e4809299020cd",
+  "validated_commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
   "native_and_clean_build_run": {
-    "id": 50759944658,
-    "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658",
+    "id": 50763910442,
+    "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763910442",
     "status": "completed",
     "conclusion": "success"
   },
@@ -16,106 +16,106 @@
       "errors": 0,
       "duplicates": 0,
       "source_python_modules_verified": 271,
-      "junit_sha256": "300a13a687c465ec834526419df4c847c99ac5bb8f5a8ee0659b7d0e08dc45f9",
+      "junit_sha256": "32c70d85ff7b8e1b73aa09c9616765912d801bc1c9b4a8acaf0987de3e37c8f2",
       "results": [
         {
           "nodeid": "tests/core/test_native_batches.py::test_evtx_summary_validates_localized_record_counts[\\xa0-oem]",
           "status": "passed",
-          "seconds": "0.072"
+          "seconds": "0.092"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_installed_7zip_reads_ordinary_cab_and_7z",
           "status": "passed",
-          "seconds": "0.146"
+          "seconds": "0.211"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_windows_pipes_enforce_bounds_and_cancellation",
           "status": "passed",
-          "seconds": "0.019"
+          "seconds": "0.031"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_failed_windows_7zip_member_keeps_no_corrupt_output",
           "status": "passed",
-          "seconds": "0.041"
+          "seconds": "0.062"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_windows_encrypted_headers_verify_before_returning_members",
           "status": "passed",
-          "seconds": "0.136"
+          "seconds": "0.190"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_windows_decoder_discovery_ignores_files_in_current_directory",
           "status": "passed",
-          "seconds": "0.001"
+          "seconds": "0.002"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_reads_named_verified_members_together",
           "status": "passed",
-          "seconds": "0.116"
+          "seconds": "0.212"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_solid_7zip_reads_named_members_including_nested_directories",
           "status": "passed",
-          "seconds": "0.069"
+          "seconds": "0.113"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_solid_7zip_retries_individually_on_crc_mismatch",
           "status": "passed",
-          "seconds": "0.423"
+          "seconds": "0.626"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_retries_individually_if_decoders_disagree[bytes]",
           "status": "passed",
-          "seconds": "0.397"
+          "seconds": "0.597"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_retries_individually_if_decoders_disagree[missing_name]",
           "status": "passed",
-          "seconds": "0.383"
+          "seconds": "0.574"
         },
         {
           "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_preserves_shared_budget_and_cancels_before_publication",
           "status": "passed",
-          "seconds": "0.070"
+          "seconds": "0.110"
         },
         {
           "nodeid": "tests/web/test_upload_folder.py::test_sibling_mkdir_during_windows_upload_path_resolution",
           "status": "passed",
-          "seconds": "0.002"
+          "seconds": "0.004"
         },
         {
           "nodeid": "tests/web/test_upload_folder.py::test_extended_upload_parent_requires_a_matching_physical_ancestor",
           "status": "passed",
-          "seconds": "0.002"
+          "seconds": "0.003"
         },
         {
           "nodeid": "tests/core/test_audit_fix_ingestion_plugins.py::test_dictionary_reader_keeps_the_union_and_nonnull_types[FIREBLADE_LEGACY_PLUGIN_HOST-FIREBLADE_LEGACY_PLUGIN_FIXTURE-LegacyDictionaryReader]",
           "status": "passed",
-          "seconds": "0.293"
+          "seconds": "0.448"
         },
         {
           "nodeid": "tests/core/test_native_windows_storage.py::test_windows_extended_long_unicode_paths",
           "status": "passed",
-          "seconds": "0.081"
+          "seconds": "0.143"
         },
         {
           "nodeid": "tests/core/test_native_windows_storage.py::test_actual_unc_import_export_reopen_and_source_alias_protection",
           "status": "passed",
-          "seconds": "8.902"
+          "seconds": "8.244"
         },
         {
           "nodeid": "tests/windows/test_native.py::test_default_case_directory_is_user_local_appdata",
           "status": "passed",
-          "seconds": "1.375"
+          "seconds": "2.761"
         },
         {
           "nodeid": "tests/windows/test_native.py::test_windows_locked_export_keeps_existing_file",
           "status": "passed",
-          "seconds": "0.071"
+          "seconds": "0.111"
         }
       ],
       "bsdtar_version": "bsdtar 3.8.11 - libarchive 3.8.11 liblzma/5.8.5 cng/2.0 libb2/bundled",
-      "bsdtar_sha256": "c338963bfee9f935340fcb6c3afba97777fee809c6cf8e08f3a823da1562e417",
+      "bsdtar_sha256": "0e647c8799013394134b5e2fa3759832392bddfbf67e419f691beeb99e7fbbf5",
       "native_batch_verified": true
     },
     "kernel": {
@@ -125,12 +125,12 @@
       "errors": 0,
       "duplicates": 0,
       "source_python_modules_verified": 271,
-      "junit_sha256": "cf7fc2675fcc256646a07120d125c9b51714010c7f9ff1e25d33d47c7c139ba9",
+      "junit_sha256": "a906b40cb145091bfdcb7b0ddf7c94d774aa845d6e1c3f8df9897c9fd8955c52",
       "results": [
         {
           "nodeid": "tests/test_memory_worker_sandbox.py::test_worker_reads_its_dump_and_symbols_and_denies_another_cases_data_and_network",
           "status": "passed",
-          "seconds": "0.035"
+          "seconds": "0.029"
         }
       ],
       "landlock_abi": 8,
@@ -138,7 +138,7 @@
     },
     "host": {
       "passed": true,
-      "image_id": "sha256:653c506633b79c823442716eace4ef6b09a9ac806d8e6c611ab1a33b2d34ad8d",
+      "image_id": "sha256:36c2f2d1c94a8a2aee00f2f4b90f398b24c7bd2d3adae522d0303570030c3901",
       "files_verified": 250,
       "worker_files_verified": 13,
       "clean_no_cache_pull_build": true,
@@ -146,7 +146,7 @@
     },
     "driver": {
       "passed": true,
-      "image_id": "sha256:49d413b794584e61c63d8c9047fb858148a3ada0cb8ae430e8ccc1fe6083ebe1",
+      "image_id": "sha256:264bbc3e4593c922ba56f53c114d60cedd61d4ab98ad08c34a57223d30cee007",
       "files_verified": 191,
       "worker_files_verified": 0,
       "clean_no_cache_pull_build": true,
@@ -154,67 +154,67 @@
     },
     "offline": {
       "passed": true,
-      "commit": "a850cd7db9f516208c6ac92d902e4809299020cd",
-      "image_id": "sha256:653c506633b79c823442716eace4ef6b09a9ac806d8e6c611ab1a33b2d34ad8d",
+      "commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
+      "image_id": "sha256:36c2f2d1c94a8a2aee00f2f4b90f398b24c7bd2d3adae522d0303570030c3901",
       "version": "0.18.1",
       "standard_installer": true,
-      "sha256": "143fca64d5c1a8a921d5f310f5555bb621483987cf0d000a923502a3dd3c23c9",
-      "bytes": 607817731
+      "sha256": "b12e3e75b61d0315904495d2044ec6061a07a6a4b58e26e0d58245786725b311",
+      "bytes": 607796275
     }
   },
   "artifacts": [
     {
-      "id": 17420507455,
+      "id": 17422480369,
+      "name": "qualification-kernel",
+      "size_in_bytes": 16680,
+      "digest": "sha256:3967ace27f7011725c1864f225628cfa7c816d8b7f22c0bd1923c6e4cc4b77dc",
+      "expires_at": "2027-01-20T08:51:24Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763910442/artifacts/17422480369",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17421864743,
+      "name": "qualification-complete",
+      "size_in_bytes": 2050,
+      "digest": "sha256:5ffae85fd0d5b788559fa2d94347a79707a3951e566281a24bb5de134d73a563",
+      "expires_at": "2027-01-20T08:58:54Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763910442/artifacts/17421864743",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17421223093,
+      "name": "qualification-host",
+      "size_in_bytes": 168589,
+      "digest": "sha256:6063f0f8153170b6698a965952983ffea8517e721e68f774258cfe0de5420ea6",
+      "expires_at": "2027-01-20T08:54:44Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763910442/artifacts/17421223093",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17421063568,
       "name": "candidate-offline-linux-amd64",
-      "size_in_bytes": 603805514,
-      "digest": "sha256:d3400a449be2e8d5974632fa4352e18f9a0afc0f787ab2bd6473ca3d51b0a876",
-      "expires_at": "2026-12-28T08:30:13Z",
-      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420507455",
+      "size_in_bytes": 603753126,
+      "digest": "sha256:e54ab94682f0208ce70bfb0595129e7636f13ed7c0bc66013a7f7bb8d5a13df2",
+      "expires_at": "2026-12-28T08:54:26Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763910442/artifacts/17421063568",
       "zip_verified_locally": false
     },
     {
-      "id": 17420442149,
-      "name": "qualification-windows",
-      "size_in_bytes": 1550166,
-      "digest": "sha256:26cac9d1258e047dcb68f4e310eaa78bcfd7b6db51e2e05ba8af0c672f342160",
-      "expires_at": "2027-01-20T08:30:53Z",
-      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420442149",
-      "zip_verified_locally": true
-    },
-    {
-      "id": 17420228312,
-      "name": "qualification-host",
-      "size_in_bytes": 168513,
-      "digest": "sha256:a0cc5f292bc8d46ba781e9e4999567619fcbc3d8b8441a9904daa1cf10215557",
-      "expires_at": "2027-01-20T08:30:29Z",
-      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420228312",
-      "zip_verified_locally": true
-    },
-    {
-      "id": 17420147420,
-      "name": "qualification-complete",
-      "size_in_bytes": 2050,
-      "digest": "sha256:538a36fead5b4f9b77cf9b92cb0f2180bba9c33314251cbaa3bee9c7ca71f539",
-      "expires_at": "2027-01-20T08:31:03Z",
-      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420147420",
-      "zip_verified_locally": true
-    },
-    {
-      "id": 17419634655,
-      "name": "qualification-kernel",
-      "size_in_bytes": 16683,
-      "digest": "sha256:120550b1ec56769a3c2a8768b93e645e20961f2901ca63bdbf2c45e2c727f80f",
-      "expires_at": "2027-01-20T08:26:17Z",
-      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17419634655",
-      "zip_verified_locally": true
-    },
-    {
-      "id": 17418924712,
+      "id": 17421058737,
       "name": "qualification-driver",
-      "size_in_bytes": 85072,
-      "digest": "sha256:afe5481a26594c88e6f16a206290da28048cde48fae063c0bb6b18f43104b20a",
-      "expires_at": "2027-01-20T08:26:36Z",
-      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17418924712",
+      "size_in_bytes": 85091,
+      "digest": "sha256:6f75533e0c8bd41dd781462008618fffaef901a37558329f3c2cee753da6ad44",
+      "expires_at": "2027-01-20T08:51:49Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763910442/artifacts/17421058737",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17420839562,
+      "name": "qualification-windows",
+      "size_in_bytes": 1551980,
+      "digest": "sha256:7f54a52172c0a66e46e2fabe7191334e67a980c6a40ff57fafc1311203ecafb3",
+      "expires_at": "2027-01-20T08:58:41Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763910442/artifacts/17420839562",
       "zip_verified_locally": true
     }
   ],
@@ -228,13 +228,16 @@
     "tests/test_memory_worker_sandbox.py": "a75b075605b8bf43e16c2ffe21b7e71185e6fb537d1c91ab9bd3abfc1d137b26"
   },
   "local_browser_campaign": {
-    "junit": "artifacts/publication-0.18.1/feedback-qualified-final.xml",
-    "passed": 65,
+    "junit_files": [
+      "artifacts/publication-0.18.1/feedback-entrypoints-qualified.xml",
+      "artifacts/publication-0.18.1/feedback-driver-shared-qualified.xml"
+    ],
+    "passed": 24,
     "skipped": 0,
     "failures": 0,
-    "warnings": 51,
-    "seconds": 213.91,
-    "new_feedback_cases": 17,
+    "warnings": 11,
+    "seconds_sum": 175.98,
+    "new_feedback_cases": 19,
     "new_driver_navigation_cases": 1,
     "new_cases": [
       {
@@ -247,7 +250,15 @@
       },
       {
         "classname": "tests.web.test_browser_release_0181_feedback",
-        "name": "test_blocked_session_storage_does_not_block_startup"
+        "name": "test_dismissal_is_shared_with_a_new_tool_tab_in_the_same_browser_session"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_blocked_session_storage_does_not_block_startup[True]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_blocked_session_storage_does_not_block_startup[False]"
       },
       {
         "classname": "tests.web.test_browser_release_0181_feedback",
@@ -313,35 +324,305 @@
   },
   "wheel": {
     "wheel": "artifacts/qualification-0.18.1/dist/fireblade_forensics-0.18.1-py3-none-any.whl",
-    "sha256": "4656e9130ebb34bd0e86e7e4c98c96c61f22f7c0cdc1c488ad44019b6cef9c2c",
+    "sha256": "37987a13eebb759890bf0bd25837d25c51030397f322620c6b7628174c86f447",
     "version": "0.18.1",
-    "source_commit": "a850cd7db9f516208c6ac92d902e4809299020cd",
+    "source_commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
     "expected_files": 318,
     "missing": [],
     "extra": [],
     "mismatches": [],
-    "timestamp": "2026-12-21T08:29:52.234382+00:00",
-    "scope": "Python modules and declared static assets; Feedback candidate, not publication."
+    "scope": "Feedback shared-session candidate. No dependency synchronization or installation."
   },
   "complete_host_workflow": {
-    "id": 50759944048,
-    "status": "cancellation_requested",
-    "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944048",
-    "failed_jobs": [
+    "id": 50763909252,
+    "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50763909252",
+    "source_commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
+    "status": "completed",
+    "conclusion": "success",
+    "attempt": 2,
+    "failed_attempt_reason": "First attempt: Microsoft Ubuntu apt repository HTTP 403 while preparing Playwright, before image GUI and Driver lifecycle tests; failed job retried unchanged.",
+    "jobs": [
       {
-        "name": "Host tests (core)",
-        "passed": 4523,
-        "failed": 3,
-        "skipped": 146
+        "id": 156664385044,
+        "name": "Host tests (browser-1)",
+        "status": "completed",
+        "conclusion": "success"
       },
       {
+        "id": 156664385200,
+        "name": "Recette on the real image",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156664385459,
+        "name": "Host tests (browser-3)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156664386444,
+        "name": "Driver image starts",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156664386812,
+        "name": "Host tests (browser-4)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156664465287,
+        "name": "Host tests (core)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156664472747,
         "name": "Host tests (browser-2)",
-        "passed": 192,
-        "failed": 1,
-        "skipped": 1
+        "status": "completed",
+        "conclusion": "success"
       }
     ],
-    "reason": "Startup welcome was repeated in new evidence tabs; visual tour did not acknowledge it. Correction verified locally and awaits a new candidate CI."
+    "core": {
+      "passed": 4526,
+      "skipped": 146,
+      "failed": 0,
+      "errors": 0,
+      "warnings": 1132,
+      "seconds": 1079.54
+    },
+    "extended_archives": {
+      "passed": 33
+    },
+    "browser": {
+      "validated_commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
+      "shards": [
+        {
+          "shard": 1,
+          "cases": 293,
+          "passed": 293
+        },
+        {
+          "shard": 2,
+          "cases": 209,
+          "passed": 208,
+          "skipped": 1
+        },
+        {
+          "shard": 3,
+          "cases": 186,
+          "passed": 186
+        },
+        {
+          "shard": 4,
+          "cases": 221,
+          "passed": 221
+        }
+      ],
+      "distinct_ci_identities": 909,
+      "ci_passed": 908,
+      "ci_skipped": 1,
+      "same_case_writer_replay_passed": 1,
+      "remaining_browser_identities_without_a_pass": 0,
+      "skipped_case": {
+        "classname": "tests.web.test_browser_release_0181_report_controls",
+        "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy"
+      },
+      "scope": "Four independently downloaded GitHub artifact ZIP digests checked; exact JUnit identity matched to separate actual Writer replay. Historical coverage percentages are not extrapolated."
+    },
+    "image_gui": {
+      "passed": 22,
+      "skipped": 0,
+      "failed": 0,
+      "seconds": 40.85,
+      "command": "python -m pytest tests/image -q -p no:cacheprovider --confcutdir=tests/image"
+    },
+    "real_driver": {
+      "commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
+      "passed": true,
+      "executed": 1,
+      "skipped": 0,
+      "junit_classname": "tests.integration.test_release_0181_driver",
+      "junit_name": "test_real_driver_lifecycle_preserves_notes_and_isolates_cases",
+      "junit_sha256": "a85afc471d29b41599b066346bb0bbcc1b46f616bac323002218f07aa763776f",
+      "phases": [
+        {
+          "phase": "images_and_library",
+          "status": "passed"
+        },
+        {
+          "phase": "create_import_search_note_save",
+          "status": "passed"
+        },
+        {
+          "phase": "reopen_saved_case",
+          "status": "passed"
+        },
+        {
+          "phase": "second_case_and_reconnection",
+          "status": "passed"
+        },
+        {
+          "phase": "prefixed_export",
+          "status": "passed"
+        }
+      ],
+      "physical_acquisitions_compared": 2,
+      "source_sha256": [
+        "18ab95d362123918149746afd8372753c0d342542dd6d0d62b040f293c49d286",
+        "0bedf499d0080a6213df3511a5bba85e960c02900be0485b5b7aae78d72fb18c"
+      ],
+      "browser_errors": 0,
+      "failed_api_responses": 0,
+      "cleanup_errors": 0,
+      "recipe": {
+        "scenarios": 8,
+        "verdicts": {
+          "pass": 54,
+          "known-limit": 1
+        },
+        "known_limits": [
+          {
+            "scenario": "windows-shellbags",
+            "name": "no-file-in-error",
+            "expected": 0,
+            "actual": 1,
+            "verdict": "known-limit",
+            "note": "Pinned dirty UsrClass.dat without transaction logs: RECmd refused it and Shellbags reported a readable-base warning; 523 rows retained. Partial read."
+          }
+        ]
+      },
+      "recipe_sha256": "34e0d2129977db7b95075bdeb05ef6aace85b92d478eb6421d9e29023206ca4c",
+      "artifact": {
+        "root": "artifacts/publication-0.18.1/host-ci/recette-proof",
+        "id": 17422699771,
+        "size": 6298617,
+        "sha": "710199f0170d0fa8a4a2ded3c075d7928290c28de19041dc7b8e0073965593e4",
+        "verified": true
+      }
+    },
+    "proof_artifacts": [
+      {
+        "id": 17423045027,
+        "name": "Host-test-results-browser-3",
+        "size_in_bytes": 19345061,
+        "digest": "sha256:878eb489f44a34a568dc71a63c50affdef5da47484193f7b9ee18e795efb3cb7"
+      },
+      {
+        "id": 17422845654,
+        "name": "Host-test-results-browser-2",
+        "size_in_bytes": 18643677,
+        "digest": "sha256:23c4cbd0290126491a60a28fecab21cf7cade3b29d33467376244e24ea61530b"
+      },
+      {
+        "id": 17422699771,
+        "name": "Recette-report",
+        "size_in_bytes": 6298617,
+        "digest": "sha256:710199f0170d0fa8a4a2ded3c075d7928290c28de19041dc7b8e0073965593e4"
+      },
+      {
+        "id": 17422536413,
+        "name": "Host-test-results-browser-1",
+        "size_in_bytes": 35633282,
+        "digest": "sha256:f2e56d11967e450a5e95a34c829518970a76e6af750e0a2f72bf544533de60dc"
+      },
+      {
+        "id": 17422108424,
+        "name": "Host-test-results-core",
+        "size_in_bytes": 101422,
+        "digest": "sha256:6aa1bd679eda534d4348728aad5f066d9c672e60221b28529d7d0ea7798c5338"
+      },
+      {
+        "id": 17420929962,
+        "name": "Host-test-results-browser-4",
+        "size_in_bytes": 25475404,
+        "digest": "sha256:14600c96cd8dfcc8509e0994b15c94a5e7f6d0d6af36b54af8261260d6f6656e"
+      }
+    ]
   },
-  "published": false
+  "supplemental_writer_roundtrip": {
+    "commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "pytest",
+      "tests/web/test_browser_release_0181_report_controls.py::test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy",
+      "-q",
+      "--basetemp=/workspace/kogarasu/artifacts/publication-0.18.1/writer-current/pytest",
+      "--junitxml=/workspace/kogarasu/artifacts/publication-0.18.1/writer-current/tests.xml"
+    ],
+    "environment": {
+      "FIREBLADE_REPORT_CONTROLS_URL": "http://127.0.0.1:40699",
+      "FIREBLADE_REPORT_CONTROL_ARTIFACTS": "/workspace/kogarasu/artifacts/publication-0.18.1/writer-current/outputs",
+      "FIREBLADE_CHROMIUM": "/usr/bin/chromium"
+    },
+    "libreoffice_version": "LibreOfficeDev 26.8.0.0.alpha0 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5",
+    "returncode": 0,
+    "server_stopped": true,
+    "case_identity": {
+      "classname": "tests.web.test_browser_release_0181_report_controls",
+      "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy"
+    },
+    "passed": 1,
+    "skipped": 0,
+    "seconds": 9.085,
+    "source_sha256": {
+      "src/fireblade/web/static/index.html": "49085051a605ec5cd48a08f0683aeb1a98716879dabaa88102dc3eaf273bb61f",
+      "src/fireblade/web/static/app.css": "20331a6ad84232eb99ea439163801c92161f9da4820f5f784e5ef2f2b98b7c27",
+      "src/fireblade/web/static/app.js": "82af5c565f4a79ab5feee1856c3a637ad29a6853f57a62ae5d7d20abe941de82"
+    },
+    "output_sha256": {
+      "masked-writer-source.odt": "41494f1ee6dffdbdb98118360ddfedecd5ac4694ce88573c945b1e755a614e49",
+      "writer-approved-copy.pdf": "cfd698d093c1c3c923a8f1d33dc51ca6b00942f8c46a01d6168898ecdd914545"
+    }
+  },
+  "browser_skip_reconciliation": {
+    "validated_commit": "a2f901e6cfa8eed241e0e84c5415b0814d0ed69d",
+    "shards": [
+      {
+        "shard": 1,
+        "cases": 293,
+        "passed": 293
+      },
+      {
+        "shard": 2,
+        "cases": 209,
+        "passed": 208,
+        "skipped": 1
+      },
+      {
+        "shard": 3,
+        "cases": 186,
+        "passed": 186
+      },
+      {
+        "shard": 4,
+        "cases": 221,
+        "passed": 221
+      }
+    ],
+    "distinct_ci_identities": 909,
+    "ci_passed": 908,
+    "ci_skipped": 1,
+    "same_case_writer_replay_passed": 1,
+    "remaining_browser_identities_without_a_pass": 0,
+    "skipped_case": {
+      "classname": "tests.web.test_browser_release_0181_report_controls",
+      "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy"
+    },
+    "scope": "Four independently downloaded GitHub artifact ZIP digests checked; exact JUnit identity matched to separate actual Writer replay. Historical coverage percentages are not extrapolated."
+  },
+  "core_skip_reconciliation": {
+    "current_core_cases": 4672,
+    "ci_passed": 4526,
+    "ci_skipped": 146,
+    "matching_passed_identity_count": 146,
+    "missing": [],
+    "scope": "Identity matches across current and earlier recorded campaigns; historical pass is not a new whole-suite invocation.",
+    "receipt_sha256": "7a3c642ff9f8aa7d318b55188846b0ccfabd233ce4f8fa6e02f04698d18d2f50",
+    "receipt": "artifacts/publication-0.18.1/host-ci/core-proof/skip-cross-campaign-reconciliation.json"
+  },
+  "receipt_scope": "Accepted pre-publication qualification of the recorded runtime; release integration may add documentation only. Publication receipts are recorded separately."
 }

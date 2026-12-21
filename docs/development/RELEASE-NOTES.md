@@ -2,12 +2,15 @@
 
 This maintenance release follows an independent campaign of new failure and
 cross-feature scenarios, rather than relying only on the existing regression suite.
-See the [qualification record](../validation/reports/0.18.1.md) for measured coverage
+See the [qualification record](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.1/docs/validation/reports/0.18.1.md) for measured coverage
 and platform limits. Successful tests do not certify the absence of all defects.
 
-The [native CI qualification](../validation/reports/0.18.1-ci.md) passed all
+The [native CI qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.1/docs/validation/reports/0.18.1-ci.md) passed all
 19 Windows checks, the kernel isolation check, clean Host and Driver builds,
 and the standard offline installation at the same source revision.
+The [final Feedback acceptance](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.1/docs/validation/reports/0.18.1-feedback.md)
+repeats these gates on the extended candidate and records the complete Host,
+Chromium, real-image and actual Driver lifecycle results.
 
 - **Archive and resume:** a local import whose files were parsed before its session
   commit failed now travels in the archive before local storage is released. Verified
@@ -37,7 +40,7 @@ and the standard offline installation at the same source revision.
 - **Native Windows archives:** verified solid 7-Zip batch reading can use an
   explicitly configured LZMA-capable `bsdtar.exe`. Windows' system TAR may lack
   this codec. CAB keeps its system decoder, and individual-member fallback remains
-  available. See the [native qualification recipe](../../scripts/qualification/README.md).
+  available. See the [native qualification recipe](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.1/scripts/qualification/README.md).
 - **Clean Host images:** the service user can read the bundled licence notices.
 - **Search and Timeline:** Save case and Save session work while a temporary overview
   grid is open. The saved session retains the original analysis, view and display.
