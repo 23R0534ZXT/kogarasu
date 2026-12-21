@@ -1619,6 +1619,8 @@ EN = {
     "Planification": "Schedule",
     "Port distant": "Remote port",
     "Port local": "Local port",
+    "Inode local": "Local inode",
+    "Inode distant": "Remote inode",
     "Protocole": "Protocol",
     "Utilisateur": "User",
     "Valeur": "Value",

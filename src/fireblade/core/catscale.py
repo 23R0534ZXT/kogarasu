@@ -84,6 +84,8 @@ HEADERS = [
     "Port local",
     "Adresse distante",
     "Port distant",
+    "Inode local",
+    "Inode distant",
     "Chemin",
     "Cible",
     "SHA1",
@@ -202,6 +204,11 @@ def identity(path):
 
 def kind(path):
     name = PurePosixPath(str(path).replace("\\", "/")).name.casefold()
+    # A hostname can itself contain a reader token (for example hashes-node).
+    # Only the collector's output suffix describes this file's format.
+    dated = re.fullmatch(r".*-(?:\d{8}|\d{6})-\d{4}-(.+)", name)
+    if dated:
+        name = dated[1]
     if name in ("eipp.log", "history.log") and "/apt/" in str(path).lower().replace("\\", "/"):
         return "apt-log"
     if re.fullmatch(r"dpkg\.log(?:\.\d+)?", name):
@@ -354,16 +361,20 @@ def records(lines, path, warnings, *, headers=None):
                     headers.append({"line": number, "text": raw})
                 continue
             elif values:
-                with_protocol = values[0].lower() in (
+                with_protocol = bool(columns and columns[0] == "Netid") or values[0].lower() in (
                     "tcp",
                     "udp",
                     "u_str",
                     "u_dgr",
+                    "u_seq",
                     "raw",
                     "nl",
                     "p_raw",
                     "dccp",
                     "sctp",
+                    "icmp",
+                    "icmp6",
+                    "v_str",
                 )
                 offset = 1 if with_protocol else 0
                 if (
@@ -371,16 +382,28 @@ def records(lines, path, warnings, *, headers=None):
                     and values[offset + 1].isdigit()
                     and values[offset + 2].isdigit()
                 ):
-                    local, lp = endpoint(values[offset + 3])
-                    remote, rp = endpoint(values[offset + 4])
+                    unix = with_protocol and values[0].casefold() in ("u_str", "u_dgr", "u_seq")
+                    if unix:
+                        if (
+                            len(values) < offset + 7
+                            or not values[offset + 4].isdigit()
+                            or not values[offset + 6].isdigit()
+                        ):
+                            yield row(number, raw)
+                            continue
+                        local, lp = values[offset + 3 : offset + 5]
+                        remote, rp = values[offset + 5 : offset + 7]
+                    else:
+                        local, lp = endpoint(values[offset + 3])
+                        remote, rp = endpoint(values[offset + 4])
                     fields = {
                         "Protocole": values[0] if with_protocol else "",
                         "État": values[offset],
                         "Adresse locale": local,
-                        "Port local": lp,
+                        "Inode local" if unix else "Port local": lp,
                         "Adresse distante": remote,
-                        "Port distant": rp,
-                        "Détail": " ".join(values[offset + 5 :]),
+                        "Inode distant" if unix else "Port distant": rp,
+                        "Détail": " ".join(values[offset + (7 if unix else 5) :]),
                     }
                     match = re.search(r"pid=(\d+)", text)
                     if match:
@@ -409,7 +432,7 @@ def records(lines, path, warnings, *, headers=None):
                 if match:
                     fields.update(PID=match[1], Processus=match[2])
         elif mode == "hashes":
-            match = re.fullmatch(r"(\\?)([0-9a-fA-F]{40}|[0-9a-fA-F]{64}) [ *](.*)", text)
+            match = re.fullmatch(r"(\\?)([0-9a-fA-F]{40}|[0-9a-fA-F]{64}) [ *](.*)", raw)
             if match:
                 fields = {"SHA1" if len(match[2]) == 40 else "SHA256": match[2], "Chemin": match[3]}
                 if match[1]:
@@ -550,6 +573,10 @@ def records(lines, path, warnings, *, headers=None):
                 continue
             if fields:
                 fields = enrich(fields, raw)
+        if mode == "history" and fields.get("Horodatage"):
+            from fireblade.core.linux_log_formats import utc_time
+
+            fields["Horodatage UTC"] = utc_time(fields["Horodatage"], epoch=True)
         if not fields and mode in ("text", "systemd"):
             if re.fullmatch(r"\[[^\]]+\]", text):
                 section = text[1:-1]
@@ -660,6 +687,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     outputs = {}
     writers = {}
     used = {}
+    segments = {}
+    allowed_fields = set(HEADERS)
     handles = []
     members = []
     warnings = []
@@ -686,20 +715,35 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         last_progress = now
 
     def write(family, row):
-        if family not in writers:
+        extra = row.keys() - allowed_fields
+        if extra:
+            raise ValueError(f"Unknown CatScale fields: {sorted(extra)}")
+        present = {key for key, value in row.items() if value or value == 0}
+        if family not in writers or not present <= used[family]:
+            # Start a new schema segment only when a later row introduces a
+            # field. Stable families are written directly in their final shape;
+            # earlier records are never rewritten on each schema change.
             target = output / ("CatScale — " + family + ".csv")
+            if family in writers:
+                writers[family][2].close()
+                used[family].update(present)
+                target = target.with_suffix(f".segment-{len(segments[family])}")
+            else:
+                outputs[family] = dict(csv=str(target), family=family, rows=0)
+                used[family] = present
+                segments[family] = []
+            fields = [field for field in HEADERS if field in used[family]]
             handle = target.open("x", encoding="utf-8", newline="")
             handles.append(handle)
-            writer = csv.DictWriter(handle, HEADERS)
-            writer.writeheader()
-            writers[family] = writer
-            outputs[family] = dict(csv=str(target), family=family, rows=0)
-            used[family] = set()
+            writer = csv.writer(handle)
+            writer.writerow(fields)
+            writers[family] = writer, fields, handle
+            segments[family].append((target, fields))
         if row.get("Source"):
             row["Source"] = filesystem_display(row["Source"])
-        writers[family].writerow(row)
+        writer, fields, _handle = writers[family]
+        writer.writerow([row.get(field, "") for field in fields])
         outputs[family]["rows"] += 1
-        used[family].update(key for key, value in row.items() if value or value == 0)
 
     def metadata(entry, category, *, target="", size=None, digest="", detail=""):
         path = entry["path"]
@@ -1347,33 +1391,42 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     finally:
         for handle in handles:
             handle.close()
-    # Remove entirely empty fields using a disk-backed second pass, so each
-    # family's grid shows relevant columns without loading the CSV into memory.
+    # Consolidate only families whose schema grew. Every segment is streamed
+    # once, in source order, with the final canonical union of nonempty fields.
     compacted = 0
     row_total = sum(item["rows"] for item in outputs.values())
     report_progress("Preparing CatScale tables", force=True, fraction=0.8)
     for family, item in outputs.items():
+        check_cancel()
+        if len(segments[family]) == 1:
+            compacted += item["rows"]
+            continue
         target = Path(item["csv"])
         compact = target.with_suffix(".compact")
-        with (
-            target.open(encoding="utf-8", newline="") as incoming,
-            compact.open("x", encoding="utf-8", newline="") as outgoing,
-        ):
-            reader = csv.reader(incoming)
-            header = next(reader)
-            indices = [index for index, field in enumerate(header) if field in used[family]]
+        fields = [field for field in HEADERS if field in used[family]]
+        with compact.open("x", encoding="utf-8", newline="") as outgoing:
             writer = csv.writer(outgoing)
-            writer.writerow([header[index] for index in indices])
-            for row in reader:
-                check_cancel()
-                writer.writerow([row[index] for index in indices])
-                compacted += 1
-                if compacted % 4096 == 0:
-                    report_progress(
-                        "Preparing CatScale tables",
-                        fraction=0.8 + 0.2 * compacted / max(1, row_total),
-                    )
+            writer.writerow(fields)
+            for segment, columns in segments[family]:
+                positions = {field: index for index, field in enumerate(columns)}
+                indices = [positions.get(field) for field in fields]
+                with segment.open(encoding="utf-8", newline="") as incoming:
+                    reader = csv.reader(incoming)
+                    next(reader)
+                    for row in reader:
+                        check_cancel()
+                        writer.writerow(
+                            [row[index] if index is not None else "" for index in indices]
+                        )
+                        compacted += 1
+                        if compacted % 4096 == 0:
+                            report_progress(
+                                "Preparing CatScale tables",
+                                fraction=0.8 + 0.2 * compacted / max(1, row_total),
+                            )
         compact.replace(target)
+        for segment, _columns in segments[family][1:]:
+            segment.unlink()
     report_progress("CatScale tables ready", force=True, fraction=1.0)
     if totals["raw"]:
         warnings.append(

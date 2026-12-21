@@ -84,7 +84,9 @@ ZIP_DOCUMENT_SUFFIXES = {
     ".apk": "apk",
     ".whl": "whl",
 }
-MAX_DEPTH = 8
+# Count decoding stages: an unnamed compressed TAR can need both a stream and
+# an archive hop. Keep room for ten such containers inside a ZIP, with a finite cap.
+MAX_DEPTH = 32
 MAX_MEMBERS = 500_000
 MAX_BYTES = 64 * 1024**3  # shared across the inventory's nested archives
 PARALLEL_ZIP_MIN_BYTES = 32 * 1024**2

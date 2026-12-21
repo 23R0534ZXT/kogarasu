@@ -88,6 +88,12 @@ COMBINED_NAMES = (
 )
 SPLIT_NAMES = (("date", "time"), ("logdate", "logtime"), ("jour", "heure"))
 SINGLE_NAMES = ("date", "time", "horodatage", "dateheure")
+CATSCALE_FILE_CLOCKS = (
+    "Dernière modification",
+    "Dernier accès",
+    "Changement métadonnées",
+    "Création",
+)
 TIMELINE_GROUPS = {
     "analysis": "cast(source AS VARCHAR)",
     "day": (
@@ -248,6 +254,11 @@ def time_candidates(headers, preferred=()):
     )
     if {"sourcecreated", "sourcemodified", "targetcreated"} <= by_name.keys():
         candidates.append(by_name["sourcemodified"])
+    # CatScale stat exports keep their French schema in saved analyses. Use
+    # the file's modification clock before the other recorded stat clocks.
+    candidates.extend(
+        by_name[name] for name in normalized_headers(CATSCALE_FILE_CLOCKS) if name in by_name
+    )
     candidates.extend(i for i, name in enumerate(names) if name in declared and i not in paired)
     candidates.extend(
         i for i, name in enumerate(names) if i not in paired and ARTIFACT_CLOCK.search(name)
@@ -285,7 +296,13 @@ def discover_time_columns(case, preferred=()):
     rows = int(case.info["rows"])
     starts = (1, max(1, rows // 2 - 7), max(1, rows - 15))
     sample = sorted({row for start in starts for row in range(start, min(rows + 1, start + 16))})
-    remaining = [i for i in range(len(case.headers)) if i not in named]
+    # CatScale's collection receipt is metadata, including when it contains a
+    # full calendar value. It must not replace an absent or date-only event.
+    remaining = [
+        i
+        for i, name in enumerate(normalized_headers(case.headers))
+        if i not in named and name != "collecte"
+    ]
     for offset in range(0, len(remaining), 64):
         case.check_cancelled()
         indexes = remaining[offset : offset + 64]
