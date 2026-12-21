@@ -44,7 +44,8 @@ jobs:
     if: ${{ !inputs.profile_only }}
     name: Windows / Python ${{ matrix.python }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # The source command already takes about 27 minutes, excluding provisioning.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +54,14 @@ jobs:
       QT_QPA_PLATFORM: windows
       PYTHONUTF8: '1'
     steps:
+      - name: Preserve exact repository fixture bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - name: Set a stable browser installation path
+        shell: pwsh
+        run: |
+          $browsers = Join-Path $env:RUNNER_TEMP "playwright-browsers"
+          "PLAYWRIGHT_BROWSERS_PATH=$browsers" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -67,6 +76,8 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements/development.txt
         # The whole development set: the suite imports the web driver, which needs
         # fastapi and httpx. A missing one is a collection error for every test.
+      - name: Install checked-out project for child processes
+        run: python -m pip install --no-deps -e .
       - name: Install Chromium for optional browser checks
         shell: pwsh
         run: |
