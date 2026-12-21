@@ -94,15 +94,21 @@ def runtime_binaries():
 
 
 def stage_resources(root, destination):
+    from packaging.utils import canonicalize_name
+
     root, destination = Path(root).resolve(), Path(destination).resolve()
     destination.mkdir(parents=True, exist_ok=True)
     legal = destination / "legal"
     shutil.copytree(root / "licenses", legal, dirs_exist_ok=True)
+    pinned = runtime_pins(root / "requirements/runtime.txt")
+    declared_names = {canonicalize_name(name): name for name in pinned}
     packages = []
-    for installed in resolved_distributions(
-        (*runtime_pins(root / "requirements/runtime.txt"), "pyinstaller")
-    ):
-        name = installed.metadata["Name"]
+    for installed in resolved_distributions((*pinned, "pyinstaller")):
+        # Wheel metadata may spell PySide6-Essentials as PySide6_Essentials.
+        # Keep the declared identity, including dots in names such as dissect.util.
+        name = declared_names.get(
+            canonicalize_name(installed.metadata["Name"]), installed.metadata["Name"]
+        )
         notices = []
         for file in installed.files or []:
             license_file = any(
@@ -153,7 +159,7 @@ def stage_resources(root, destination):
         source_modified=modified,
         maturity="prototype",
         dependencies=[dict(name=p["name"], version=p["version"]) for p in packages],
-        runtime_requirements=runtime_pins(root / "requirements/runtime.txt"),
+        runtime_requirements=pinned,
     )
     (destination / "build").mkdir(exist_ok=True)
     (destination / "build" / "build-info.json").write_text(

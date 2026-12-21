@@ -290,6 +290,67 @@ def text_fields(text, path=""):
             "Octets": web[7],
             "Détail": web[8],
         }
+    if stripped.startswith("["):
+        # util-linux utmpdump prints eight bracketed fields: type, PID, ID,
+        # user, line, host, address, ISO time. The type is not seconds since boot.
+        dump = re.fullmatch(
+            r"\[(-?\d{1,5})\] +\[(-?\d{1,10})\]" + r" +\[([^\]\r\n]*)\]" * 6,
+            stripped,
+        )
+        if dump:
+            parts = dump.groups()
+            stamp = parts[7]
+            valid = (
+                0 <= int(parts[0]) <= 9
+                and -(2**31) <= int(parts[1]) < 2**31
+                and re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d"
+                    r"(?:[.,]\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+                    stamp,
+                )
+            )
+            if valid:
+                try:
+                    datetime.fromisoformat(stamp)
+                    ipaddress.ip_address(parts[6].strip())
+                except ValueError:
+                    valid = False
+            if valid:
+                return {
+                    "Format": "utmpdump",
+                    "Événement": parts[0],
+                    "PID": parts[1],
+                    "Utilisateur": parts[3].rstrip(),
+                    "Chemin": parts[4].rstrip(),
+                    "Hôte": parts[5].rstrip(),
+                    "Adresse distante": parts[6].strip(),
+                    "Horodatage": stamp,
+                    "Champs": encoded(
+                        dict(
+                            zip(
+                                (
+                                    "ut_type",
+                                    "ut_pid",
+                                    "ut_id",
+                                    "ut_user",
+                                    "ut_line",
+                                    "ut_host",
+                                    "ut_addr_v6",
+                                    "ut_tv",
+                                ),
+                                parts,
+                                strict=True,
+                            )
+                        )
+                    ),
+                }
+        name = plain_name(path)
+        if (
+            re.match(r"\[-?\d+\](?: +\[[^\]\r\n]*\]){7}", stripped)
+            or name in ("utmpdump", "utmpdump.txt", "last-utmpdump.txt")
+            or name.endswith("-last-utmpdump.txt")
+        ):
+            return {}  # A malformed report remains raw, including its original clock text.
     kernel = (
         re.match(r"^\[\s*(\d+(?:\.\d+)?)\]\s*(.*)", stripped) if stripped.startswith("[") else None
     )
@@ -624,6 +685,8 @@ def journal_rows(stream):
     References: systemd JOURNAL_FILE_FORMAT. Hash/seal verification is not done.
     Random access uses the original file or a disk spool for compressed streams.
     """
+    from sys import getsizeof
+
     stream.seek(0, 2)
     length = stream.tell()
     stream.seek(0)
@@ -690,6 +753,11 @@ def journal_rows(stream):
                 yield reference
             current = next_array
 
+    # DATA objects are immutable and may supply many distinct ENTRY objects.
+    # Bound decoded records separately from the per-entry expansion budget;
+    # large fields remain uncached, and each invocation owns its own cache.
+    data_cache = {}
+    cached_bytes = 0
     count = 0
     for offset in entry_offsets():
         typ, flags, size, data = object_at(offset, 3)
@@ -704,43 +772,58 @@ def journal_rows(stream):
         for position in range(48, len(data), width):
             check_cancel()
             (ref,) = struct.unpack_from("<I" if compact else "<Q", data, position)
-            _, compression, _, payload = object_at(ref, 1)
-            skip = 56 if compact else 48
-            if len(payload) < skip:
-                raise ValueError("Objet DATA journal tronqué")
-            payload = payload[skip:]
-            if compression == 1:
-                decoder = lzma.LZMADecompressor(memlimit=MAX_OBJECT)
-                payload = decoder.decompress(payload, max_length=MAX_OBJECT + 1)
-                if len(payload) > MAX_OBJECT or not decoder.eof:
-                    raise ValueError("Données XZ journal tronquées ou supérieures à 64 Mio")
-            elif compression == 2:
-                import lz4.block
+            cached = data_cache.get(ref)
+            if cached is None:
+                _, compression, _, payload = object_at(ref, 1)
+                skip = 56 if compact else 48
+                if len(payload) < skip:
+                    raise ValueError("Objet DATA journal tronqué")
+                payload = payload[skip:]
+                if compression == 1:
+                    decoder = lzma.LZMADecompressor(memlimit=MAX_OBJECT)
+                    payload = decoder.decompress(payload, max_length=MAX_OBJECT + 1)
+                    if len(payload) > MAX_OBJECT or not decoder.eof:
+                        raise ValueError("Données XZ journal tronquées ou supérieures à 64 Mio")
+                elif compression == 2:
+                    import lz4.block
 
-                if len(payload) < 8:
-                    raise ValueError("Données LZ4 journal tronquées")
-                (expanded,) = struct.unpack_from("<Q", payload)
-                if expanded > MAX_OBJECT:
-                    raise ValueError("Données LZ4 journal supérieures à 64 Mio")
-                payload = lz4.block.decompress(payload[8:], uncompressed_size=expanded)
-                if len(payload) != expanded:
-                    raise ValueError("Taille LZ4 journal incohérente")
-            elif compression == 4:
-                from fireblade.core.linux_streams import StrictZstd
+                    if len(payload) < 8:
+                        raise ValueError("Données LZ4 journal tronquées")
+                    (expanded,) = struct.unpack_from("<Q", payload)
+                    if expanded > MAX_OBJECT:
+                        raise ValueError("Données LZ4 journal supérieures à 64 Mio")
+                    payload = lz4.block.decompress(payload[8:], uncompressed_size=expanded)
+                    if len(payload) != expanded:
+                        raise ValueError("Taille LZ4 journal incohérente")
+                elif compression == 4:
+                    from fireblade.core.linux_streams import StrictZstd
 
-                with io.BufferedReader(StrictZstd(io.BytesIO(payload))) as reader:
-                    payload = reader.read(MAX_OBJECT + 1)
-                if len(payload) > MAX_OBJECT:
-                    raise ValueError("Données Zstandard journal supérieures à 64 Mio")
-            elif compression:
-                raise ValueError("Compression systemd journal inconnue")
-            entry_bytes += len(payload)
+                    with io.BufferedReader(StrictZstd(io.BytesIO(payload))) as reader:
+                        payload = reader.read(MAX_OBJECT + 1)
+                    if len(payload) > MAX_OBJECT:
+                        raise ValueError("Données Zstandard journal supérieures à 64 Mio")
+                elif compression:
+                    raise ValueError("Compression systemd journal inconnue")
+                payload_size = len(payload)
+            else:
+                key, value, payload_size = cached
+            entry_bytes += payload_size
             if entry_bytes > MAX_OBJECT:
                 raise ValueError("Entrée journal développée supérieure à 64 Mio")
-            key, sep, value = payload.partition(b"=")
-            if not sep:
-                raise ValueError("Champ systemd journal sans séparateur")
-            fields.setdefault(display(key), []).append(display(value))
+            if cached is None:
+                key, sep, value = payload.partition(b"=")
+                if not sep:
+                    raise ValueError("Champ systemd journal sans séparateur")
+                key, value = display(key), display(value)
+                if payload_size <= 64 * 1024 and len(data_cache) < 4096:
+                    decoded = (key, value, payload_size)
+                    retained = getsizeof(ref) + getsizeof(decoded)
+                    retained += sum(getsizeof(item) for item in decoded)
+                    if cached_bytes + retained <= 4 * 1024 * 1024:
+                        data_cache[ref] = decoded
+                        cached_bytes += retained
+                del payload
+            fields.setdefault(key, []).append(value)
         values = {key: value[0] for key, value in fields.items()}
         count += 1
         yield {

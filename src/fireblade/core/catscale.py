@@ -30,7 +30,9 @@ from fireblade.core.encodings import filesystem_display
 from fireblade.core.errors import OperationCancelled, job_cancelled
 from fireblade.core.protected_zip import archive_error_status
 
-COLLECTION_ROOTS = frozenset(("catscale_out", "fsecure-out", "fsecure_out"))
+COLLECTION_ROOTS = frozenset(
+    ("catscale_out", "catscale_output", "catscale output", "fsecure-out", "fsecure_out")
+)
 INVENTORY_FAMILY = "Inventaire des fichiers CatScale"
 UNREAD_STATUSES = frozenset(("skipped", "unsupported", "error"))
 TAR_SUFFIXES = tuple(suffix for suffix in archives.SUFFIXES if suffix != ".zip")
@@ -84,6 +86,8 @@ HEADERS = [
     "Port local",
     "Adresse distante",
     "Port distant",
+    "Inode local",
+    "Inode distant",
     "Chemin",
     "Cible",
     "SHA1",
@@ -200,14 +204,33 @@ def identity(path):
     return "", ""
 
 
+def _report_stem(path):
+    name = PurePosixPath(str(path).replace("\\", "/")).name.casefold()
+    return PurePosixPath(name.removesuffix(".decompressed")).stem.lstrip(".")
+
+
+def _has_report_suffix(stem, suffix):
+    return stem == suffix or stem.endswith("-" + suffix)
+
+
 def kind(path):
     name = PurePosixPath(str(path).replace("\\", "/")).name.casefold()
+    # A hostname can itself contain a reader token (for example hashes-node).
+    # Only the collector's output suffix describes this file's format.
+    dated = re.fullmatch(r".*-(?:\d{8}|\d{6})-\d{4}-(.+)", name)
+    if dated:
+        name = dated[1]
     if name in ("eipp.log", "history.log") and "/apt/" in str(path).lower().replace("\\", "/"):
         return "apt-log"
     if re.fullmatch(r"dpkg\.log(?:\.\d+)?", name):
         return "dpkg-log"
+    stem = _report_stem(name)
     for token, label in [
-        ("processes-", "processes"),
+        ("processes-axwwso", "processes"),
+        ("processes-auxsww", "processes"),
+        ("processes-auxww", "processes"),
+        ("processes-ef", "processes"),
+        ("processes-e", "processes"),
         ("process-details", "proc-status"),
         ("processhashes", "hashes"),
         ("hashes", "hashes"),
@@ -215,8 +238,12 @@ def kind(path):
         ("binhashes", "hashes"),
         ("exec-perm-files", "hashes"),
         ("ss-anepo", "ss"),
-        ("netstat-", "netstat"),
-        ("lsof-", "lsof"),
+        ("netstat-pvwanoee", "netstat"),
+        ("netstat-pvtanoee", "netstat"),
+        ("netstat-antup", "netstat"),
+        ("netstat-an", "netstat"),
+        ("lsof-list-open-files", "lsof"),
+        ("lsof-anp", "lsof"),
         ("full-timeline", "timeline"),
         ("deb-package-verify", "dpkg-verify"),
         ("deb-packages", "dpkg-list"),
@@ -231,11 +258,13 @@ def kind(path):
         ("bashhistory", "history"),
         ("zsh_history", "history"),
     ]:
-        if token in name:
+        # Custom OUTFILE values need not contain a date and can contain
+        # another reader's name. Match the report suffix, not its prefix.
+        if _has_report_suffix(stem, token):
             return label
     if name in ("passwd", "shadow", "group"):
         return name
-    if "links" in name:
+    if _has_report_suffix(stem, "links"):
         return "links"
     if location(path)[0] == "Journaux et connexions":
         return "logs"
@@ -249,14 +278,18 @@ def endpoint(value):
     return address.strip("[]"), port
 
 
-def records(lines, path, warnings, *, headers=None):
+def records(lines, path, warnings, *, headers=None, mode=None):
     """Yield physical line references and parsed fields; failed matches remain raw."""
-    mode = kind(path)
+    mode = mode or kind(path)
+    stem = _report_stem(path)
     columns = None
     section = ""
     owner = ""
     block = None
     history_time = ""
+    history_epoch, history_utc = None, ""
+    if mode == "history":
+        from fireblade.core.linux_log_formats import utc_time
     if mode == "logs":
         from fireblade.core.linux_log_formats import enrich
         from fireblade.core.linux_logs import TextLogDecoder
@@ -310,9 +343,9 @@ def records(lines, path, warnings, *, headers=None):
                 fields = {
                     "Chemin": section,
                     "PID": match[1] if match else "",
-                    "Commande" if "cmdline" in str(path).casefold() else "Valeur": raw.replace(
-                        "\0", " ␀ "
-                    ),
+                    "Commande"
+                    if _has_report_suffix(stem, "process-cmdline")
+                    else "Valeur": raw.replace("\0", " ␀ "),
                 }
         elif mode in ("processes", "lsof"):
             if (
@@ -354,16 +387,20 @@ def records(lines, path, warnings, *, headers=None):
                     headers.append({"line": number, "text": raw})
                 continue
             elif values:
-                with_protocol = values[0].lower() in (
+                with_protocol = bool(columns and columns[0] == "Netid") or values[0].lower() in (
                     "tcp",
                     "udp",
                     "u_str",
                     "u_dgr",
+                    "u_seq",
                     "raw",
                     "nl",
                     "p_raw",
                     "dccp",
                     "sctp",
+                    "icmp",
+                    "icmp6",
+                    "v_str",
                 )
                 offset = 1 if with_protocol else 0
                 if (
@@ -371,16 +408,28 @@ def records(lines, path, warnings, *, headers=None):
                     and values[offset + 1].isdigit()
                     and values[offset + 2].isdigit()
                 ):
-                    local, lp = endpoint(values[offset + 3])
-                    remote, rp = endpoint(values[offset + 4])
+                    unix = with_protocol and values[0].casefold() in ("u_str", "u_dgr", "u_seq")
+                    if unix:
+                        if (
+                            len(values) < offset + 7
+                            or not values[offset + 4].isdigit()
+                            or not values[offset + 6].isdigit()
+                        ):
+                            yield row(number, raw)
+                            continue
+                        local, lp = values[offset + 3 : offset + 5]
+                        remote, rp = values[offset + 5 : offset + 7]
+                    else:
+                        local, lp = endpoint(values[offset + 3])
+                        remote, rp = endpoint(values[offset + 4])
                     fields = {
                         "Protocole": values[0] if with_protocol else "",
                         "État": values[offset],
                         "Adresse locale": local,
-                        "Port local": lp,
+                        "Inode local" if unix else "Port local": lp,
                         "Adresse distante": remote,
-                        "Port distant": rp,
-                        "Détail": " ".join(values[offset + 5 :]),
+                        "Inode distant" if unix else "Port distant": rp,
+                        "Détail": " ".join(values[offset + (7 if unix else 5) :]),
                     }
                     match = re.search(r"pid=(\d+)", text)
                     if match:
@@ -409,7 +458,7 @@ def records(lines, path, warnings, *, headers=None):
                 if match:
                     fields.update(PID=match[1], Processus=match[2])
         elif mode == "hashes":
-            match = re.fullmatch(r"(\\?)([0-9a-fA-F]{40}|[0-9a-fA-F]{64}) [ *](.*)", text)
+            match = re.fullmatch(r"(\\?)([0-9a-fA-F]{40}|[0-9a-fA-F]{64}) [ *](.*)", raw)
             if match:
                 fields = {"SHA1" if len(match[2]) == 40 else "SHA256": match[2], "Chemin": match[3]}
                 if match[1]:
@@ -529,7 +578,7 @@ def records(lines, path, warnings, *, headers=None):
         elif mode == "history":
             extended = (
                 re.fullmatch(r": (\d+):(\d+);(.*)", raw)
-                if "zsh_history" in str(path).casefold()
+                if _has_report_suffix(stem, "zsh_history")
                 else None
             )
             if extended:
@@ -550,6 +599,11 @@ def records(lines, path, warnings, *, headers=None):
                 continue
             if fields:
                 fields = enrich(fields, raw)
+        if mode == "history" and fields.get("Horodatage"):
+            if fields["Horodatage"] != history_epoch:
+                history_epoch = fields["Horodatage"]
+                history_utc = utc_time(history_epoch, epoch=True)
+            fields["Horodatage UTC"] = history_utc
         if not fields and mode in ("text", "systemd"):
             if re.fullmatch(r"\[[^\]]+\]", text):
                 section = text[1:-1]
@@ -657,9 +711,12 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
 
     csv.field_size_limit(2**31 - 1)
     source, output = Path(source), Path(output)
+    source_family = location(source)[0]
     outputs = {}
     writers = {}
     used = {}
+    segments = {}
+    allowed_fields = set(HEADERS)
     handles = []
     members = []
     warnings = []
@@ -686,20 +743,35 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         last_progress = now
 
     def write(family, row):
-        if family not in writers:
+        extra = row.keys() - allowed_fields
+        if extra:
+            raise ValueError(f"Unknown CatScale fields: {sorted(extra)}")
+        present = {key for key, value in row.items() if value or value == 0}
+        if family not in writers or not present <= used[family]:
+            # Start a new schema segment only when a later row introduces a
+            # field. Stable families are written directly in their final shape;
+            # earlier records are never rewritten on each schema change.
             target = output / ("CatScale — " + family + ".csv")
+            if family in writers:
+                writers[family][2].close()
+                used[family].update(present)
+                target = target.with_suffix(f".segment-{len(segments[family])}")
+            else:
+                outputs[family] = dict(csv=str(target), family=family, rows=0)
+                used[family] = present
+                segments[family] = []
+            fields = [field for field in HEADERS if field in used[family]]
             handle = target.open("x", encoding="utf-8", newline="")
             handles.append(handle)
-            writer = csv.DictWriter(handle, HEADERS)
-            writer.writeheader()
-            writers[family] = writer
-            outputs[family] = dict(csv=str(target), family=family, rows=0)
-            used[family] = set()
+            writer = csv.writer(handle)
+            writer.writerow(fields)
+            writers[family] = writer, fields, handle
+            segments[family].append((target, fields))
         if row.get("Source"):
             row["Source"] = filesystem_display(row["Source"])
-        writers[family].writerow(row)
+        writer, fields, _handle = writers[family]
+        writer.writerow([row.get(field, "") for field in fields])
         outputs[family]["rows"] += 1
-        used[family].update(key for key, value in row.items() if value or value == 0)
 
     def metadata(entry, category, *, target="", size=None, digest="", detail=""):
         path = entry["path"]
@@ -865,7 +937,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             raw_rows=0,
         )
         members.append(entry)
-        family = location(path)[0] or "Collecte CatScale"
+        family = location(path)[0] or source_family or "Collecte CatScale"
         found_host, found_collection = identity(path)
         report_progress(path, force=True)
         try:
@@ -927,7 +999,9 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                                 read(incoming, member_path, depth + 1)
                             members[before].update(size=item.size, stored_size=stored)
                             continue
-                        if item.isfile() and PurePosixPath(item.name).name.casefold() == "lastlog":
+                        if item.isfile() and re.fullmatch(
+                            r"lastlog(?:[.-].*)?", PurePosixPath(item.name).name.casefold()
+                        ):
                             try:
                                 sparse_lastlog(archive, item, member_path, stored, extents)
                                 continue
@@ -1032,7 +1106,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     def read(stream, path, depth=0):
         check_cancel()
         report_progress(path, force=True)
-        family = location(path)[0] or "Collecte CatScale"
+        family = location(path)[0] or source_family or "Collecte CatScale"
         entry = dict(path=path, status="pending")
         members.append(entry)
         name = path.casefold()
@@ -1203,21 +1277,41 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 return
             # Peek without assuming seek support on streamed tar members.
             mode = kind(path)
+            if mode == "text" and family == "Journaux et connexions":
+                mode = "logs"
             encoding = bom_encoding(prefix)
             from fireblade.core import linux_logs
 
             is_journal = prefix.startswith(b"LPKSHHRH")
             is_export = prefix.startswith((b"__CURSOR=", b"__REALTIME_TIMESTAMP="))
             if is_journal or is_export:
-                # Native systemd journals contain a random-access object index. Use
-                # the existing bounded reader with an anonymous, disk-backed spool.
+                # Only a plain native journal can reuse the selected regular
+                # source. Archived/decompressed streams and export envelopes
+                # still finish their verified spool before any row is decoded.
                 entry.update(
                     kind="systemd journal" if is_journal else "Journal export", rows=0, raw_rows=0
                 )
-                with SpooledTemporaryFile(max_size=1024 * 1024) as spool:
-                    for data in chunks(incoming):
-                        spool.write(data)
-                        report_progress(path)
+                direct_journal = (
+                    is_journal
+                    and depth == 0
+                    and stream is source_stream
+                    and stream.seekable()
+                    and stat.S_ISREG(os.fstat(stream.fileno()).st_mode)
+                )
+                with (
+                    nullcontext(stream)
+                    if direct_journal
+                    else SpooledTemporaryFile(max_size=1024 * 1024)
+                ) as spool:
+                    if direct_journal:
+                        # Account for the complete physical source, including
+                        # unreferenced padding, exactly as the former copy did.
+                        spool.seek(0, os.SEEK_END)
+                        budget.consume(spool.tell())
+                    else:
+                        for data in chunks(incoming):
+                            spool.write(data)
+                            report_progress(path)
                     spool.seek(0)
                     decoder = linux_logs.journal_rows if is_journal else linux_logs.export_rows
                     for row in decoder(spool):
@@ -1277,7 +1371,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             headers = []
             lines = AlignedLines(incoming, encoding) if encoding else incoming
             for row in records(
-                numbered_lines(lines, budget, encoding), path, warnings, headers=headers
+                numbered_lines(lines, budget, encoding), path, warnings, headers=headers, mode=mode
             ):
                 observed_host = row.get("Hôte", "")
                 if observed_host and record_host and observed_host != record_host:
@@ -1347,33 +1441,42 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     finally:
         for handle in handles:
             handle.close()
-    # Remove entirely empty fields using a disk-backed second pass, so each
-    # family's grid shows relevant columns without loading the CSV into memory.
+    # Consolidate only families whose schema grew. Every segment is streamed
+    # once, in source order, with the final canonical union of nonempty fields.
     compacted = 0
     row_total = sum(item["rows"] for item in outputs.values())
     report_progress("Preparing CatScale tables", force=True, fraction=0.8)
     for family, item in outputs.items():
+        check_cancel()
+        if len(segments[family]) == 1:
+            compacted += item["rows"]
+            continue
         target = Path(item["csv"])
         compact = target.with_suffix(".compact")
-        with (
-            target.open(encoding="utf-8", newline="") as incoming,
-            compact.open("x", encoding="utf-8", newline="") as outgoing,
-        ):
-            reader = csv.reader(incoming)
-            header = next(reader)
-            indices = [index for index, field in enumerate(header) if field in used[family]]
+        fields = [field for field in HEADERS if field in used[family]]
+        with compact.open("x", encoding="utf-8", newline="") as outgoing:
             writer = csv.writer(outgoing)
-            writer.writerow([header[index] for index in indices])
-            for row in reader:
-                check_cancel()
-                writer.writerow([row[index] for index in indices])
-                compacted += 1
-                if compacted % 4096 == 0:
-                    report_progress(
-                        "Preparing CatScale tables",
-                        fraction=0.8 + 0.2 * compacted / max(1, row_total),
-                    )
+            writer.writerow(fields)
+            for segment, columns in segments[family]:
+                positions = {field: index for index, field in enumerate(columns)}
+                indices = [positions.get(field) for field in fields]
+                with segment.open(encoding="utf-8", newline="") as incoming:
+                    reader = csv.reader(incoming)
+                    next(reader)
+                    for row in reader:
+                        check_cancel()
+                        writer.writerow(
+                            [row[index] if index is not None else "" for index in indices]
+                        )
+                        compacted += 1
+                        if compacted % 4096 == 0:
+                            report_progress(
+                                "Preparing CatScale tables",
+                                fraction=0.8 + 0.2 * compacted / max(1, row_total),
+                            )
         compact.replace(target)
+        for segment, _columns in segments[family][1:]:
+            segment.unlink()
     report_progress("CatScale tables ready", force=True, fraction=1.0)
     if totals["raw"]:
         warnings.append(

@@ -8,7 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from _browser import browser_page
+from _browser import browser_page, requires_posix_host_store
 from conftest import make_case
 from PIL import Image
 from playwright.sync_api import expect
@@ -341,6 +341,7 @@ def test_recovery_kind_filters_rows_and_tabs_ignore_a_stale_run_preview(server):
         expect(view.locator(_IMAGE_PREVIEW)).not_to_be_visible()
 
 
+@requires_posix_host_store
 def test_recovery_real_png_thumbnail_is_visible_in_both_themes_and_narrow_view(server):
     name = "Recovery visual real PNG"
     case = make_case(server, name, "Host\nWK-13\n")
@@ -395,16 +396,42 @@ def test_recovery_real_png_thumbnail_is_visible_in_both_themes_and_narrow_view(s
                     else:
                         preview.scroll_into_view_if_needed()
                     page.screenshot(path=str(destination / f"recovery-preview-{width}-{theme}.png"))
-        tabs = view.get_by_role("tablist", name="Recovered file view", exact=True)
-        tabs.get_by_role("tab", name="Details", exact=True).click()
-        expect(view.locator("#recovery-provenance")).to_contain_text(sha256(candidate).hexdigest())
-        with page.expect_download() as downloaded:
-            view.get_by_role("button", name="Download selected file", exact=True).click()
-        assert Path(downloaded.value.path()).read_bytes() == candidate
-        with page.expect_download() as downloaded:
-            view.get_by_role("button", name="Download JSON manifest", exact=True).click()
-        manifest = json.loads(Path(downloaded.value.path()).read_text())
-        assert manifest["files"][0]["sha256"] == sha256(candidate).hexdigest()
+                tabs = view.get_by_role("tablist", name="Recovered file view", exact=True)
+                tabs.get_by_role("tab", name="Details", exact=True).click()
+                expect(view.locator("#recovery-provenance")).to_contain_text(
+                    sha256(candidate).hexdigest()
+                )
+                for label in ("Download selected file", "Download JSON manifest"):
+                    button = view.get_by_role("button", name=label, exact=True)
+                    button.scroll_into_view_if_needed()
+                    hit = button.evaluate(
+                        """node => {
+                          const rect = element => {
+                            const {x, y, width, height, bottom} = element.getBoundingClientRect();
+                            return {x, y, width, height, bottom};
+                          };
+                          const box = rect(node);
+                          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+                          const workbench = document.querySelector('.recovery-workbench');
+                          const status = rect(document.querySelector('#recovery-status'));
+                          const output = rect(document.querySelector('.recovery-output'));
+                          return {uncovered: node.contains(hit), button: node.id, hit: hit?.id,
+                            box, status, output, statusAfterContent: status.y >= output.bottom,
+                            workbench: rect(workbench), flex: getComputedStyle(workbench).flex};
+                        }"""
+                    )
+                    assert hit["uncovered"] and hit["statusAfterContent"], (width, theme, hit)
+                    with page.expect_download() as downloaded:
+                        button.click()
+                    payload = Path(downloaded.value.path()).read_bytes()
+                    if label == "Download selected file":
+                        assert payload == candidate
+                    else:
+                        assert (
+                            json.loads(payload)["files"][0]["sha256"]
+                            == sha256(candidate).hexdigest()
+                        )
+                tabs.get_by_role("tab", name="Preview", exact=True).click()
         assert source.read_bytes() == original
 
 

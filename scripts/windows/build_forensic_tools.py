@@ -10,7 +10,7 @@ import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePath
 
 
 def unpack(archive, destination):
@@ -36,6 +36,23 @@ def load_evtx_fixture(spec):
 
 ARCHIVE_PREFIX = "Fireblade/_internal/resources/"
 PATH_LIMIT = 160
+WINDOWS_PATH_LIMIT = 259
+
+
+def path_length(path):
+    """Win32 counts UTF-16 code units, including both halves of non-BMP characters."""
+    return len(str(path).encode("utf-16-le")) // 2
+
+
+def archive_path_budget(*roots):
+    """Bound archive-relative paths by every concrete absolute extraction root."""
+    roots = [root if isinstance(root, PurePath) else Path(root) for root in roots]
+    if not roots or any(not root.is_absolute() for root in roots):
+        raise ValueError("Choose concrete absolute Windows qualification roots")
+    budget = min(WINDOWS_PATH_LIMIT - path_length(str(root).rstrip("/\\")) - 1 for root in roots)
+    if budget < 1:
+        raise ValueError("Extraction root leaves no Windows path budget")
+    return budget
 
 
 def _unique(folder, stem, tag, suffix):
@@ -47,40 +64,58 @@ def _unique(folder, stem, tag, suffix):
     return target
 
 
-def shorten_paths(resources, archive_prefix=ARCHIVE_PREFIX, limit=PATH_LIMIT):
+def shorten_paths(
+    resources, archive_prefix=ARCHIVE_PREFIX, limit=PATH_LIMIT, *, contract_limit=None
+):
     """Shorten only independent Hayabusa rule filenames; preserve all other paths.
 
     A path budget is not permission to move contractually named resources, DLLs,
     map files or license notices. Fail before modifying the tree if such a path
-    is too long.
+    is too long. A caller may explicitly supply a larger contractual budget
+    derived from concrete qualification roots; independent rules keep `limit`.
     """
     resources = Path(resources)
+    contract_limit = limit if contract_limit is None else contract_limit
+    limit = min(limit, contract_limit)
+    prefix_length = path_length(archive_prefix)
     rules = resources / "forensic-tools" / "Hayabusa" / "rules"
     overlong = [
         path
         for path in sorted(resources.rglob("*"))
         if path.is_file()
-        and len(archive_prefix) + len(path.relative_to(resources).as_posix()) > limit
+        and prefix_length + path_length(path.relative_to(resources).as_posix()) > limit
     ]
+    overlong_rules = []
     for path in overlong:
         if (
             path.suffix.lower() not in (".yml", ".yaml")
             or not path.is_relative_to(rules)
             or len(path.relative_to(rules).parts) < 2
         ):
-            raise ValueError("Resource path too long; preserve its contractual name: " + str(path))
+            if prefix_length + path_length(path.relative_to(resources).as_posix()) > contract_limit:
+                raise ValueError(
+                    "Resource path too long; preserve its contractual name: " + str(path)
+                )
+        else:
+            overlong_rules.append(path)
     renamed = {}
-    for path in overlong:
+    for path in overlong_rules:
         relative = path.relative_to(resources).as_posix()
         # Keep the rule's top-level family and map directly to the final name.
         family = rules / path.relative_to(rules).parts[0]
-        budget = limit - len(archive_prefix) - len(family.relative_to(resources).as_posix()) - 1
+        budget = limit - prefix_length - path_length(family.relative_to(resources).as_posix()) - 1
         tag = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:10]
         keep = budget - len(tag) - len(path.suffix) - 1
         if keep < 1:
             raise ValueError("Rule family path too long: " + str(family))
-        target = _unique(family, path.stem[:keep], tag, path.suffix)
-        if len(archive_prefix) + len(target.relative_to(resources).as_posix()) > limit:
+        stem, units = [], 0
+        for character in path.stem:
+            units += 2 if ord(character) > 0xFFFF else 1
+            if units > keep:
+                break
+            stem.append(character)
+        target = _unique(family, "".join(stem), tag, path.suffix)
+        if prefix_length + path_length(target.relative_to(resources).as_posix()) > limit:
             raise ValueError("Rule path too long after shortening: " + relative)
         path.rename(target)
         renamed[relative] = target.relative_to(resources).as_posix()
@@ -90,7 +125,7 @@ def shorten_paths(resources, archive_prefix=ARCHIVE_PREFIX, limit=PATH_LIMIT):
         if directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
     for path in resources.rglob("*"):
-        if len(archive_prefix) + len(path.relative_to(resources).as_posix()) > limit:
+        if prefix_length + path_length(path.relative_to(resources).as_posix()) > contract_limit:
             raise ValueError("Resource path too long in final staging: " + str(path))
     return renamed
 
@@ -110,17 +145,27 @@ def pinned_checkout(spec, destination):
         raise ValueError("Révision du parseur incorrecte")
 
 
-def build(root, resources):
+def build(root, resources, *, archive_roots=()):
     root, resources = Path(root), Path(resources)
+    contract_limit = PATH_LIMIT
+    if archive_roots:
+        contract_limit = min(
+            archive_path_budget(*archive_roots),
+            archive_path_budget(resources.resolve()) + path_length(ARCHIVE_PREFIX),
+        )
+    print(
+        f"Windows resource path budgets: rules={min(PATH_LIMIT, contract_limit)}, contracts={contract_limit}",
+        flush=True,
+    )
     cache = root / "build" / "forensic-sources"
     cache.mkdir(parents=True, exist_ok=True)
     # A failed or interrupted old checkout stays untouched and cannot influence
     # this build. Only our private staging tree is cleaned.
     with tempfile.TemporaryDirectory(prefix="run-", dir=cache) as checkout:
-        return build_from_checkout(root, resources, Path(checkout))
+        return build_from_checkout(root, resources, Path(checkout), contract_limit=contract_limit)
 
 
-def build_from_checkout(root, resources, checkout):
+def build_from_checkout(root, resources, checkout, *, contract_limit=PATH_LIMIT):
     lock = json.loads((root / "config/forensic-toolchain.json").read_text())
     destination = resources / "forensic-tools"
     destination.mkdir(parents=True, exist_ok=True)
@@ -393,7 +438,7 @@ def build_from_checkout(root, resources, checkout):
         raise ValueError("Hôte Shellbags absent")
     (destination / "manifest.json").write_text(json.dumps(lock, indent=2), encoding="utf-8")
     stage_parser_fixtures(root, destination)
-    shortened = shorten_paths(resources)
+    shortened = shorten_paths(resources, contract_limit=contract_limit)
     if shortened:
         (destination / "shortened-paths.json").write_text(
             json.dumps(shortened, indent=2, ensure_ascii=False), encoding="utf-8"

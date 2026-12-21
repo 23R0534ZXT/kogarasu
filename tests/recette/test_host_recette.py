@@ -130,6 +130,41 @@ def test_a_difference_is_reported_and_a_pinned_failure_fails_the_run():
     )
 
 
+@pytest.mark.parametrize("separator", ["/", "\\"])
+@pytest.mark.parametrize("source_in_inventory_folder", [False, True])
+def test_source_accounting_uses_generated_receipt_instead_of_path_spelling(
+    separator, source_in_inventory_folder
+):
+    source = (
+        "acquisition/results/inventory/real-source.csv"
+        if source_in_inventory_folder
+        else "acquisition/activity.csv"
+    )
+    observed = {
+        "files": [
+            {"path": source.replace("/", separator), "status": "complete", "tools": ["native"]},
+            {
+                "path": "case/results/inventory/generated.csv".replace("/", separator),
+                "status": "complete",
+                "tools": ["native"],
+                "generated": True,
+            },
+        ],
+        "analyses": [
+            {"label": "activity.csv", "rows": 2},
+            {"label": "Files inventory", "rows": 1},
+        ],
+    }
+    checks = {
+        check.name: check for check in host_recette.base_checks(observed, 1, {"status": "complete"})
+    }
+    assert checks["every-file-accounted-for"].actual == 1
+    assert checks["every-file-accounted-for"].verdict == host_recette.PASS
+    exports = host_recette.check_exports({"exports_rows": 2}, observed)
+    assert exports[0].actual == exports[0].expected == 2
+    assert exports[0].verdict == host_recette.PASS
+
+
 def test_an_empty_pack_cannot_qualify_from_the_dialog_alone(tmp_path, service):
     pack = tmp_path / "empty-pack"
     pack.mkdir()

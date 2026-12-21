@@ -79,12 +79,19 @@ def _stream_hash(stream, progress=None):
 
 
 def _identity(status):
+    identity_time = status.st_ctime_ns
+    if os.name == "nt":
+        # Windows 3.12+ deprecates ctime; path and fd values can differ.
+        # Keep creation-time identity there, and metadata-change time on POSIX.
+        birthtime = getattr(status, "st_birthtime_ns", None)
+        if birthtime is not None:
+            identity_time = birthtime
     return [
         status.st_dev,
         status.st_ino,
         status.st_size,
         status.st_mtime_ns,
-        status.st_ctime_ns,
+        identity_time,
         status.st_nlink,
     ]
 

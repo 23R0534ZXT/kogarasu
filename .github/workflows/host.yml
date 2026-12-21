@@ -9,6 +9,11 @@ on:
     branches: [main]
     paths-ignore: ['docs/**', '*.md', 'licenses/**']
   workflow_dispatch:
+    inputs:
+      clean_images:
+        description: Rebuild the Host and Driver images with fresh base images and no build cache
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,6 +59,16 @@ jobs:
       - name: Formatting
         if: matrix.suite == 'core'
         run: python -m ruff format --check src scripts tests
+      - uses: actions/setup-node@v4
+        if: matrix.suite == 'core'
+        with:
+          node-version: '24'
+      - name: Private feedback receiver contracts and build
+        if: matrix.suite == 'core'
+        run: |
+          node --test deploy/feedback/tests/feedback.test.mjs
+          node deploy/feedback/scripts/build.mjs
+          node deploy/feedback/scripts/validate.mjs
       - name: Lint
         if: matrix.suite == 'core'
         run: python -m ruff check src scripts tests
@@ -105,6 +120,8 @@ jobs:
         with:
           context: .
           file: deploy/host/Dockerfile.driver
+          no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
+          pull: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
           load: true
           tags: fireblade-driver:ci
       - name: The driver starts
@@ -134,6 +151,8 @@ jobs:
         with:
           context: .
           file: Dockerfile
+          no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
+          pull: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
           load: true
           tags: fireblade:ci
           cache-from: type=gha,scope=host
@@ -175,6 +194,8 @@ jobs:
         with:
           context: .
           file: deploy/host/Dockerfile.driver
+          no-cache: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
+          pull: ${{ github.event_name == 'workflow_dispatch' && inputs.clean_images }}
           load: true
           tags: fireblade-driver:ci
           cache-from: type=gha,scope=driver
@@ -211,5 +232,9 @@ jobs:
             artifacts/recette.json
             artifacts/driver-lifecycle.xml
             artifacts/driver-lifecycle-qualified.json
-            artifacts/driver-lifecycle/
+            artifacts/driver-lifecycle/run-*/*.json
+            artifacts/driver-lifecycle/run-*/*.png
+            artifacts/driver-lifecycle/run-*/*.txt
+            artifacts/driver-lifecycle/run-*/*.zip
+            artifacts/driver-lifecycle/run-*/proofs/
           retention-days: 30

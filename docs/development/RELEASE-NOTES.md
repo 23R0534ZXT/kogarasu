@@ -1,3 +1,82 @@
+# Kogarasu 0.18.2 — Direct feedback and CatScale corrections
+
+The gold **Feedback** button opens a form inside Kogarasu. Send a bug report or
+suggestion without a GitHub or ChatGPT account. A reply email is optional.
+Messages go to the project's private maintainer inbox, with a receipt after
+storage; they are not published as GitHub Issues.
+
+Only the entered feedback and Kogarasu version are sent after **Send**. Case
+contents, paths, logs and screenshots are not attached. Failed deliveries retain
+the draft, and retrying an unchanged submission does not create duplicates.
+Offline mode keeps the text available and prevents delivery.
+
+The startup invitation and public feedback form are now in English. They retain
+Kogarasu's classic Qt appearance, keyboard navigation and compact layouts.
+The Driver forwards explicit feedback receiver and offline settings when creating
+case containers; existing containers need recreation after an environment change.
+Both Compose deployments honor these settings. Feedback refuses redirects, keeps
+the same retry identity after undone edits, and waits before opening linked evidence
+so keyboard focus stays in the form.
+
+See the [acceptance record](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/private-feedback.md)
+and [receiver source](https://github.com/23R0534ZXT/kogarasu/tree/v0.18.2/deploy/feedback).
+
+CatScale file timelines now choose the recorded modification date before access,
+metadata-change and birth dates. Explicit analyst choices remain honored. Collection
+metadata does not become an event date, and Bash/Zsh Unix epochs also have a usable
+UTC clock. Original timestamp strings, offsets, nanoseconds and raw lines remain available.
+Complete Apache dates with a trailing year and `utmpdump` ISO timestamps now enter
+the timeline with their source timezone semantics. Partial Syslog dates and kernel
+uptime values remain visible without an invented calendar date.
+
+Recursive imports cover ten nested ZIP/TAR/TAR.GZ containers, including misleading
+extensions and RAR members. The finite limit is now 32 decoding stages; byte and
+member limits still apply and unread members remain explicit. Unix socket addresses
+and inodes are separated correctly, hostname and custom output-prefix tokens no longer select the wrong
+reader, and hash paths keep significant trailing spaces.
+Exact `CatScale_Output` and `CatScale Output` roots are recognized. Generic archive
+extraction retains their collector context while keeping independent CSV and SQLite
+tables on their normal readers.
+
+Stable CatScale CSV schemas avoid an unnecessary rewrite, journal DATA objects
+use a bounded per-file cache, and direct native journals avoid a redundant temporary
+copy. Source verification and bounded archive processing remain in place. These
+changes do **not** establish the requested 10×
+import speedup. See the [CatScale audit](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/catscale-import-audit.md)
+for the pinned public corpus, full-row comparison, measured timings and remaining limits.
+
+Windows destruction certificates flush through a writable handle. File identity
+uses the explicit Windows creation timestamp where available, avoiding false
+replacement refusals caused by Python 3.12 path/handle ctime differences. Source
+fingerprints and replacement/link/change checks remain in place. Muted light-theme
+captions also have more contrast at small system font sizes, including Silver.
+External archive commands use bounded Windows pipe handling instead of POSIX pipe
+polling. Alert evidence also resolves relocated Windows paths consistently after
+exporting and importing a case.
+
+PDF and ODT export keep a private Writer profile outside deeply nested case paths.
+This fixes silent Windows conversion failures while keeping report publication
+atomic on the destination volume. A failed conversion or publication retains the
+previous deliverable.
+
+Concurrent receipt writers now serialize the final atomic replacement on Windows.
+Receipt encoding remains parallel; failed publication keeps the previous receipt
+and reports the error.
+
+On narrow screens, Files & recovery keeps its status below the workspace content.
+The status no longer covers the JSON-manifest download button; file and manifest
+downloads remain reachable in both themes.
+
+The pinned public collection was independently checked across all 212,631 rows,
+5,158,311 cells and 111,779 dated clocks. Controlled benchmark medians were 1.158×
+for complete import and 1.445× for the native journal parser; these are not a 10×
+claim or a throughput prediction for other collections. Existing 64-GiB work and
+256-MiB ordinary archived-member limits remain explicit. Large GNU-sparse lastlog
+records are read through stored extents rather than expanded zero holes.
+
+See the [release qualification](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.2/docs/validation/reports/0.18.2-ci.md)
+for the Windows, kernel, clean-image and offline-installation results.
+
 # Kogarasu 0.18.1 — Case continuity and analyst workflow corrections
 
 This maintenance release follows an independent campaign of new failure and

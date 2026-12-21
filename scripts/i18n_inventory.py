@@ -307,7 +307,7 @@ CODE_LIKE = re.compile(
 FILE_LIKE = re.compile(r"\*\.[A-Za-z]|^[.\\/]|[A-Za-z]:\\")
 # These literal tables and patterns are consumed by the timestamp parser.
 PARSER_CONSTANTS = {
-    os.path.join("core", "timestamps.py"): {"_MONTHS", "_WORD", "_DATE_SEPARATOR"},
+    "core/timestamps.py": {"_MONTHS", "_WORD", "_DATE_SEPARATOR"},
 }
 
 
@@ -364,7 +364,12 @@ def strings_in(path):
         tree = ast.parse(source)
     except SyntaxError:
         return []
-    data_names = PARSER_CONSTANTS.get(os.path.relpath(path, ROOT), ())
+    try:
+        module = os.path.relpath(path, ROOT).replace("\\", "/")
+    except ValueError:
+        # A file on another Windows drive has no known module-scoped parser data.
+        module = None
+    data_names = PARSER_CONSTANTS.get(module, ())
     nondisplay = {
         id(value)
         for node in tree.body

@@ -53,10 +53,10 @@ def path_key(folder, aliases, value):
     if member:
         target = (folder / member).resolve()
         if target.is_relative_to(folder):
-            return str(target)
-    if re.match(r"^(?:[a-zA-Z]:/|//)", name):
-        return name.casefold()
-    return str((folder / name).resolve())
+            name = str(target).replace("\\", "/")
+    if not re.match(r"^(?:[a-zA-Z]:/|//)", name):
+        name = str((folder / name).resolve()).replace("\\", "/")
+    return name.casefold() if re.match(r"^(?:[a-zA-Z]:/|//)", name) else name
 
 
 def carried_aliases(folder):

@@ -23,7 +23,7 @@ class BoundedRead(io.BytesIO):
 
 
 def endpoint(app, path):
-    return next(route.endpoint for route in app.routes if route.path == path)
+    return next(route.endpoint for route in app.routes if getattr(route, "path", None) == path)
 
 
 def test_small_control_uploads_read_with_a_bounded_budget(tmp_path):

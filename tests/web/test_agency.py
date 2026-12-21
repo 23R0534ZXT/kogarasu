@@ -44,6 +44,22 @@ def calls(tmp_path) -> list:
     return json.loads(path.read_text(encoding="utf-8"))["calls"] if path.exists() else []
 
 
+@pytest.mark.parametrize(
+    "source", [r"C:\Users\Analyst\Case volumes\case", "/srv/case volumes/case"]
+)
+def test_fake_daemon_reports_the_complete_bind_source(tmp_path, monkeypatch, source):
+    monkeypatch.setenv("FAKE_DOCKER_STATE", str(tmp_path / "docker.json"))
+    docker = agency.Docker([sys.executable, str(FAKE)])
+    docker.run("run", "--name", "mount-fixture", "-v", source + ":/data/library", "fixture-image")
+
+    inspected = docker.run("container", "inspect", "-f", "fixture", "mount-fixture").splitlines()
+
+    assert len(inspected) == 5
+    assert json.loads(inspected[4]) == [
+        {"Source": source, "Destination": "/data/library", "Type": "bind"}
+    ]
+
+
 def test_a_case_gets_its_own_volume_with_the_desktop_layout(driver):
     identifier = driver.create("Driver case")["id"]
     volume = driver.volumes.folder(identifier)
@@ -72,6 +88,18 @@ def test_opening_a_case_creates_one_container_over_that_volume(driver, tmp_path)
     # Opening it again is not a second container.
     driver.open(identifier)
     assert len([call for call in calls(tmp_path) if call[0] == "run"]) == 1
+
+
+def test_case_hosts_inherit_explicit_feedback_receiver_and_offline_mode(
+    driver, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("FIREBLADE_FEEDBACK_URL", "https://feedback.example.test")
+    monkeypatch.setenv("FIREBLADE_OFFLINE", "1")
+    identifier = driver.create("Private feedback case")["id"]
+    driver.open(identifier)
+    [launched] = [call for call in calls(tmp_path) if call[0] == "run"]
+    assert "FIREBLADE_FEEDBACK_URL=https://feedback.example.test" in launched
+    assert "FIREBLADE_OFFLINE=1" in launched
 
 
 def test_the_ceiling_stops_the_oldest_case_container(driver):
@@ -294,16 +322,17 @@ def test_the_container_mounts_the_folder_as_the_daemon_sees_it(tmp_path, monkeyp
     """In a container the driver reads /data/volumes; docker needs the host's own path."""
     monkeypatch.setenv("FAKE_DOCKER_STATE", str(tmp_path / "docker.json"))
     monkeypatch.setattr(agency.CaseContainer, "wait_healthy", lambda self, timeout=25.0: None)
+    daemon_volumes = (tmp_path / "daemon-visible-volumes").absolute()
     driver = agency.Agency(
         tmp_path / "volumes",
         tmp_path / "certificates",
         docker=agency.Docker([sys.executable, str(FAKE)]),
-        host_volumes="/srv/fireblade/volumes",
+        host_volumes=daemon_volumes,
     )
     identifier = driver.create("Mounted case")["id"]
     driver.open(identifier)
     launched = next(call for call in calls(tmp_path) if call[0] == "run")
-    expected = f"{Path('/srv/fireblade/volumes') / identifier}:/data/library"
+    expected = f"{daemon_volumes / identifier}:/data/library"
     assert expected in launched, launched
     assert driver.volumes.folder(identifier).is_dir()
 

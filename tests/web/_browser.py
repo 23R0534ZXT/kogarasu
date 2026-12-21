@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from _host_requirements import requires_posix_host_store as requires_posix_host_store
 
 pytest.importorskip("playwright.sync_api")
 uvicorn = pytest.importorskip("uvicorn")
@@ -120,7 +121,7 @@ def dismiss_feedback(page):
     """Acknowledge the real startup invitation before an unrelated UI scenario."""
     intro = page.locator("#feedback-intro")
     if intro.is_visible():
-        intro.get_by_role("button", name="J'ai compris", exact=True).click()
+        intro.get_by_role("button", name="Got it", exact=True).click()
 
 
 @contextlib.contextmanager

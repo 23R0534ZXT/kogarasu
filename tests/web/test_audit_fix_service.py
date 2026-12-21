@@ -151,7 +151,7 @@ def test_distinct_external_analyses_keep_distinct_annotations(host):
     assert lib.rows(cid, 0)["row_marks"]
     assert lib.rows(cid, 1)["row_marks"] == {}
     [event] = case_workspace.load(lib.library.folder(cid))["evidence_events"]
-    assert event["origin"]["record"] == str(root / "One" / "analysis.duckdb")
+    assert event["origin"]["record"] == (root / "One" / "analysis.duckdb").as_posix()
 
 
 def test_replaced_analysis_is_not_read_from_old_handle(host):
@@ -162,6 +162,9 @@ def test_replaced_analysis_is_not_read_from_old_handle(host):
     replacement = _snapshot(
         root / "replacement.duckdb", _csv(root / "Two.csv", ["Record"], [["Two"]])
     )
+    # NTFS refuses replacement while DuckDB holds the file. Retain the cached
+    # Case and its old identity so the real stale-handle branch is still tested.
+    lib._open[cid, 0].close()
     os.replace(replacement.path, original.path)
     with pytest.raises(ServiceError, match="source file changed"):
         lib.rows(cid, 0)
@@ -938,10 +941,17 @@ def test_shutdown_refuses_a_reservation_still_reading_case_metadata(host, monkey
 
 def test_finished_task_cache_is_bounded(host, monkeypatch):
     import time
+    from itertools import count
+    from types import SimpleNamespace
+
+    from fireblade.web import service
 
     lib, cid, _ = host
     _save(lib, cid, _sources(host, ("One",)))
     monkeypatch.setattr(lib, "MAX_FINISHED_JOBS", 2, raising=False)
+    # Equal completion ticks are ordered by UUID, not by submission order.
+    ticks = count()
+    monkeypatch.setattr(service, "clock", SimpleNamespace(monotonic=lambda: next(ticks) / 1000))
     jobs = []
     for _ in range(3):
         job = lib.start_task(cid, "search", {"text": "One"})["job"]
@@ -952,7 +962,7 @@ def test_finished_task_cache_is_bounded(host, monkeypatch):
             if result["finished"]:
                 break
             time.sleep(0.02)
-        assert result["status"] == "done"
+        assert result["finished"] and result["status"] == "done"
     with pytest.raises(ServiceError, match="does not exist"):
         lib.task(jobs[0])
     assert lib.task(jobs[-1])["result"]["total"] == 1

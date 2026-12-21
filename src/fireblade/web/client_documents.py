@@ -1293,7 +1293,12 @@ def _writer_export(markup, title, target, output, *, template, subject):
     writer = shutil.which("soffice") or shutil.which("libreoffice")
     if not writer:
         raise ValueError(f"{output.upper()} conversion is unavailable on this host.")
-    with TemporaryDirectory(prefix=f".client-{output}-", dir=target.parent) as tmp:
+    # Keep the profile short, while staging report files beside the final target
+    # so publication remains an atomic replacement on the same volume.
+    with (
+        TemporaryDirectory(prefix="fw-") as profile_tmp,
+        TemporaryDirectory(prefix=f".client-{output}-", dir=target.parent) as tmp,
+    ):
         folder = Path(tmp).resolve()
         source = folder / "report.docx"
         if output == "odt":
@@ -1308,7 +1313,7 @@ def _writer_export(markup, title, target, output, *, template, subject):
             result = subprocess.run(
                 [
                     writer,
-                    "-env:UserInstallation=" + (folder / "profile").as_uri(),
+                    "-env:UserInstallation=" + Path(profile_tmp).resolve().as_uri(),
                     "--headless",
                     "--convert-to",
                     conversion,

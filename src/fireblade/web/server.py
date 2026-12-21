@@ -361,6 +361,7 @@ def create_app(
     *,
     memory_worker: list[str] | None = None,
 ) -> FastAPI:
+    from fireblade.web.feedback import feedback_router
     from fireblade.web.memory_routes import memory_router
 
     library = Library(root, tools_root=tools_root, plugins_root=plugins_root)
@@ -378,6 +379,7 @@ def create_app(
     )
 
     app.add_middleware(BrowserOrigin, offline=offline.enabled())
+    app.include_router(feedback_router(version or "0"))
 
     @app.exception_handler(UnknownCase)
     async def _unknown_case(_request, exc: UnknownCase):

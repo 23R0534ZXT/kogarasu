@@ -1,0 +1,539 @@
+{
+  "version": "0.18.2",
+  "published_release": false,
+  "code_commit": "b9e81832a13962676e7b6036e1a6c367f4bf8f83",
+  "base_commit": "82e6d35dddffe8d7b16ad005b895f0a671b9eb07",
+  "branch": "feature/private-feedback",
+  "review": {
+    "base": "82e6d35dddffe8d7b16ad005b895f0a671b9eb07",
+    "head": "c08eae45cb88481c9ef1ac9edf18a0e3965f6c62",
+    "important": 4,
+    "minor": 3,
+    "fixed": 7,
+    "remaining_findings": 0
+  },
+  "targeted_suite": {
+    "passed": 104,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0,
+    "warnings": 61,
+    "seconds": 136.03
+  },
+  "collector_suite": {
+    "passed": 16,
+    "skipped": 0,
+    "failures": 0
+  },
+  "host_ci": {
+    "run_id": 50797397956,
+    "commit": "37901e1dac043a760fbdaed1ccd752b63422298b",
+    "status": "completed",
+    "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50797397956",
+    "browser_matrix": {
+      "run_id": 50797397956,
+      "commit": "37901e1dac043a760fbdaed1ccd752b63422298b",
+      "collected": 934,
+      "ci_passed": 933,
+      "ci_skipped": 1,
+      "failures": 0,
+      "errors": 0,
+      "duplicates": 0,
+      "missing": 0,
+      "same_identity_writer_replay_passed": 1,
+      "skipped_identities": [
+        {
+          "nodeid": "tests/web/test_browser_release_0181_report_controls.py::test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy",
+          "classname": "tests.web.test_browser_release_0181_report_controls",
+          "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy"
+        }
+      ],
+      "suites": [
+        {
+          "suite": "qualified-browser-1",
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "total": 279,
+          "passed": 279,
+          "skipped_cases": []
+        },
+        {
+          "suite": "qualified-browser-2",
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "total": 236,
+          "passed": 236,
+          "skipped_cases": []
+        },
+        {
+          "suite": "qualified-browser-3",
+          "failure": 0,
+          "error": 0,
+          "skipped": 1,
+          "total": 220,
+          "passed": 219,
+          "skipped_cases": [
+            {
+              "classname": "tests.web.test_browser_release_0181_report_controls",
+              "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy",
+              "message": "Set FIREBLADE_REPORT_CONTROLS_URL to a real Host with LibreOffice for the GUI Writer roundtrip"
+            }
+          ]
+        },
+        {
+          "suite": "qualified-browser-4",
+          "failure": 0,
+          "error": 0,
+          "skipped": 0,
+          "total": 199,
+          "passed": 199,
+          "skipped_cases": []
+        }
+      ]
+    },
+    "core": {
+      "suite": "qualified-core",
+      "failure": 0,
+      "error": 0,
+      "skipped": 146,
+      "total": 4707,
+      "passed": 4561,
+      "seconds": 1078.88,
+      "warnings": 1185,
+      "artifact_id": 17437192574,
+      "fastapi": "0.168.3"
+    },
+    "collector": {
+      "passed": 16,
+      "skipped": 0,
+      "failures": 0,
+      "validated_worker_sha256": "17578d6a2d8a4706b9ab42a9a4ddb7ac167ee9d1e389de926acc6eef28222fe4"
+    },
+    "extended_archives": {
+      "passed": 33,
+      "warnings": 2,
+      "seconds": 35.06
+    },
+    "format_lint_javascript_syntax": "passed",
+    "conditional_identity_reconciliation": {
+      "current_skipped": 146,
+      "historical_pass_identity_matches": 146,
+      "missing_historical_identity_matches": [],
+      "scope": "Identity reconciliation with recorded 0.18.1 campaigns only; not fresh native execution for 0.18.2. Current image/Driver executions are recorded separately."
+    },
+    "driver_lifecycle": {
+      "passed": true,
+      "executed": 1,
+      "skipped": 0,
+      "commit": "37901e1dac043a760fbdaed1ccd752b63422298b",
+      "seconds": 34.06,
+      "artifact_id": 17437047834,
+      "phases": [
+        {
+          "phase": "images_and_library",
+          "status": "passed"
+        },
+        {
+          "phase": "create_import_search_note_save",
+          "status": "passed"
+        },
+        {
+          "phase": "reopen_saved_case",
+          "status": "passed"
+        },
+        {
+          "phase": "second_case_and_reconnection",
+          "status": "passed"
+        },
+        {
+          "phase": "prefixed_export",
+          "status": "passed"
+        }
+      ],
+      "physical_readback": [
+        {
+          "case": "A",
+          "bytes": 50,
+          "sha256": "18ab95d362123918149746afd8372753c0d342542dd6d0d62b040f293c49d286",
+          "actual_acquisition_bytes_verified": true
+        },
+        {
+          "case": "B",
+          "bytes": 51,
+          "sha256": "0bedf499d0080a6213df3511a5bba85e960c02900be0485b5b7aae78d72fb18c",
+          "actual_acquisition_bytes_verified": true
+        }
+      ],
+      "case_generations": {
+        "A": 3,
+        "B": 1
+      },
+      "feedback_environment_and_offline_post_executed": true,
+      "page_errors": 0,
+      "failed_browser_api_responses": 0,
+      "cleanup_errors": 0,
+      "proof_upload_succeeded": true,
+      "live_runtime_volumes_excluded": true
+    },
+    "image_gui": {
+      "passed": 22,
+      "skipped": 0,
+      "failures": 0,
+      "seconds": 42.69
+    },
+    "offline_package": {
+      "passed": true,
+      "checks": [
+        "sha256",
+        "standard_install",
+        "isolated_network",
+        "readers",
+        "investigation",
+        "export",
+        "persistence"
+      ]
+    },
+    "host_and_driver_builds": "passed",
+    "driver_smoke": "passed",
+    "conclusion": "success",
+    "run": {
+      "id": 50797397956,
+      "status": "completed",
+      "conclusion": "success",
+      "head_sha": "37901e1dac043a760fbdaed1ccd752b63422298b",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50797397956"
+    },
+    "jobs": [
+      {
+        "id": 156762643739,
+        "name": "Host tests (browser-4)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156762644226,
+        "name": "Host tests (browser-3)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156762644263,
+        "name": "Host tests (browser-2)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156762644384,
+        "name": "Host tests (core)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156762644442,
+        "name": "Host tests (browser-1)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156774392067,
+        "name": "Driver image starts",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 156774392080,
+        "name": "Recette on the real image",
+        "status": "completed",
+        "conclusion": "success"
+      }
+    ],
+    "pack_recette": {
+      "scenarios": 8,
+      "passed_checks": 54,
+      "known_limits": [
+        {
+          "name": "no-file-in-error",
+          "expected": 0,
+          "actual": 1,
+          "verdict": "known-limit",
+          "note": "Pinned dirty UsrClass.dat without transaction logs: RECmd refused it and Shellbags reported a readable-base warning; 523 rows retained. Partial read."
+        }
+      ],
+      "failures": 0
+    }
+  },
+  "collector": {
+    "project_id": "appgprj_6b28f825eca08191a0077cfeb556aaef",
+    "source_commit": "b8011ae378718331f38f4e4b4a7210c1e082a509",
+    "deployment": "appgdep_6b290b7022a08191a17a7ace19175a34",
+    "status": "succeeded",
+    "environment_revision": 1,
+    "worker_sha256": "17578d6a2d8a4706b9ab42a9a4ddb7ac167ee9d1e389de926acc6eef28222fe4",
+    "canonical_source_matches": true
+  },
+  "live_anonymous_journey": {
+    "version": "0.18.2",
+    "message": "[Validation technique] English startup and anonymous in-app feedback delivery. Synthetic test only; no investigation data.",
+    "receiver": "https://kogarasu-feedback-23r.tuftedmill16.chatgpt.site",
+    "passed": true,
+    "receipt_id": "f704f6c59ce64482b76b98ad09d0e36f",
+    "frontend_payload": {
+      "kind": "bug",
+      "message": "[Validation technique] English startup and anonymous in-app feedback delivery. Synthetic test only; no investigation data.",
+      "contact": "",
+      "submission_id": "95f72959f3c2f0bd2e2bf10a493d6152"
+    },
+    "pages": 1,
+    "page_errors": [],
+    "account_used": false,
+    "server_stopped": true,
+    "d1_readback_verified": true,
+    "owner_browser_login_verified": false,
+    "owner_browser_login_limit": "Shared browser initialization failed: the gaas-browser node_repl sandbox cannot be disabled.",
+    "source_commit": "b9e81832a13962676e7b6036e1a6c367f4bf8f83"
+  },
+  "live_inbox_boundary": {
+    "passed": true,
+    "statuses": {
+      "anonymous": 401,
+      "untrusted_identity": 401,
+      "anonymous_page": 302,
+      "lookalike_media_type": 415
+    },
+    "deployment": "appgdep_6b290b7022a08191a17a7ace19175a34",
+    "live_owner_login_verified": false
+  },
+  "inbox_url": "https://kogarasu-feedback-23r.tuftedmill16.chatgpt.site/inbox",
+  "owner_browser_login": {
+    "confirmed_by_user": true,
+    "visible_validation_messages": 4,
+    "persistent_owner_binding_present": true,
+    "automated_browser_login_verified": false,
+    "reason": "User confirmed seeing all four live messages after opening the private inbox. Native D1 read confirmed owner binding exists; its value was not recorded. Shared browser could not initialize.",
+    "live_status_change_observed": false,
+    "status_change_coverage": "Actual SQLite authorization/status contracts and local real-Chromium UI fixture; no production archive click observed."
+  },
+  "synthetic_live_messages": 4,
+  "writer_replay": {
+    "source_commit": "b9e81832a13962676e7b6036e1a6c367f4bf8f83",
+    "version": "0.18.2",
+    "passed": true,
+    "executed": 1,
+    "skipped": 0,
+    "case": "tests/web/test_browser_release_0181_report_controls.py::test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy",
+    "converter": "LibreOfficeDev 26.8.0.0.alpha0 2c87e51eeaa2b413ff4ae097b2705eea1995d8e5",
+    "intercepted_requests": false,
+    "server_stopped": true
+  },
+  "qualification_commit": "37901e1dac043a760fbdaed1ccd752b63422298b",
+  "runtime_unchanged_since": "b9e81832a13962676e7b6036e1a6c367f4bf8f83",
+  "upload_test_compatibility": {
+    "local_passed": 30,
+    "local_skipped": 0,
+    "local_warnings": 61,
+    "local_seconds": 15.58,
+    "local_fastapi": "0.165.0",
+    "ci_red_fastapi": "0.168.3",
+    "assertions_preserved": true,
+    "runtime_changes": false
+  },
+  "rejected_host_ci": [
+    {
+      "run_id": 50789434829,
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50789434829",
+      "status": "failure",
+      "commit": "b9e81832a13962676e7b6036e1a6c367f4bf8f83",
+      "browser_matrix": {
+        "collected": 934,
+        "ci_passed": 933,
+        "ci_skipped": 1,
+        "failures": 0,
+        "errors": 0,
+        "duplicates": 0,
+        "missing": 0,
+        "same_identity_writer_replay_passed": 1,
+        "skipped_identities": [
+          "tests/web/test_browser_release_0181_report_controls.py::test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy"
+        ],
+        "suites": [
+          {
+            "suite": "browser-1",
+            "failure": 0,
+            "error": 0,
+            "skipped": 0,
+            "total": 279,
+            "passed": 279,
+            "skipped_cases": []
+          },
+          {
+            "suite": "browser-2",
+            "failure": 0,
+            "error": 0,
+            "skipped": 0,
+            "total": 236,
+            "passed": 236,
+            "skipped_cases": []
+          },
+          {
+            "suite": "browser-3",
+            "failure": 0,
+            "error": 0,
+            "skipped": 1,
+            "total": 220,
+            "passed": 219,
+            "skipped_cases": [
+              {
+                "classname": "tests.web.test_browser_release_0181_report_controls",
+                "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy",
+                "message": "Set FIREBLADE_REPORT_CONTROLS_URL to a real Host with LibreOffice for the GUI Writer roundtrip"
+              }
+            ]
+          },
+          {
+            "suite": "browser-4",
+            "failure": 0,
+            "error": 0,
+            "skipped": 0,
+            "total": 199,
+            "passed": 199,
+            "skipped_cases": []
+          }
+        ]
+      },
+      "core": {
+        "passed": 4559,
+        "failed": 2,
+        "skipped": 146,
+        "seconds": 873.87,
+        "reason": "Upload test helper assumed every FastAPI route entry has a path; 0.168.3 includes lazy router entries."
+      },
+      "images_executed": false
+    },
+    {
+      "run_id": 50792906221,
+      "commit": "452071ded0e98df17bb749bc744d60898110e07a",
+      "status": "failure",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50792906221",
+      "browser_matrix": {
+        "run_id": 50792906221,
+        "commit": "452071ded0e98df17bb749bc744d60898110e07a",
+        "collected": 934,
+        "ci_passed": 933,
+        "ci_skipped": 1,
+        "failures": 0,
+        "errors": 0,
+        "duplicates": 0,
+        "missing": 0,
+        "same_identity_writer_replay_passed": 1,
+        "skipped_identities": [
+          {
+            "nodeid": "tests/web/test_browser_release_0181_report_controls.py::test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy",
+            "classname": "tests.web.test_browser_release_0181_report_controls",
+            "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy"
+          }
+        ],
+        "suites": [
+          {
+            "suite": "final-browser-1",
+            "failure": 0,
+            "error": 0,
+            "skipped": 0,
+            "total": 279,
+            "passed": 279,
+            "skipped_cases": []
+          },
+          {
+            "suite": "final-browser-2",
+            "failure": 0,
+            "error": 0,
+            "skipped": 0,
+            "total": 236,
+            "passed": 236,
+            "skipped_cases": []
+          },
+          {
+            "suite": "final-browser-3",
+            "failure": 0,
+            "error": 0,
+            "skipped": 1,
+            "total": 220,
+            "passed": 219,
+            "skipped_cases": [
+              {
+                "classname": "tests.web.test_browser_release_0181_report_controls",
+                "name": "test_masked_writer_exchange_cancel_then_import_and_pdf_deliver_the_revised_copy",
+                "message": "Set FIREBLADE_REPORT_CONTROLS_URL to a real Host with LibreOffice for the GUI Writer roundtrip"
+              }
+            ]
+          },
+          {
+            "suite": "final-browser-4",
+            "failure": 0,
+            "error": 0,
+            "skipped": 0,
+            "total": 199,
+            "passed": 199,
+            "skipped_cases": []
+          }
+        ]
+      },
+      "core": {
+        "suite": "final-core",
+        "failure": 0,
+        "error": 0,
+        "skipped": 146,
+        "total": 4707,
+        "passed": 4561,
+        "seconds": 803.27,
+        "warnings": 1200,
+        "artifact_id": 17435701739,
+        "fastapi": "0.168.3"
+      },
+      "collector": {
+        "passed": 16,
+        "skipped": 0,
+        "failures": 0,
+        "validated_worker_sha256": "17578d6a2d8a4706b9ab42a9a4ddb7ac167ee9d1e389de926acc6eef28222fe4"
+      },
+      "extended_archives": {
+        "passed": 33,
+        "warnings": 2,
+        "seconds": 34.76
+      },
+      "format_lint_javascript_syntax": "passed",
+      "conditional_identity_reconciliation": {
+        "current_skipped": 146,
+        "historical_pass_identity_matches": 146,
+        "missing_historical_identity_matches": [],
+        "scope": "Identity reconciliation with recorded 0.18.1 campaigns only; not fresh native execution for 0.18.2. Current image/Driver executions are recorded separately."
+      },
+      "host_image_built": true,
+      "driver_image_built": true,
+      "offline_package": "passed",
+      "image_gui": {
+        "passed": 22,
+        "skipped": 0,
+        "seconds": 43.87
+      },
+      "driver_lifecycle": {
+        "passed": false,
+        "reason": "Playwright expression polling refused by offline CSP; partial-import cleanup masked it, and raw live volumes blocked proof upload."
+      }
+    }
+  ],
+  "offline_harness_compatibility": {
+    "local_passed": 32,
+    "local_skipped": 0,
+    "local_warnings": 2,
+    "local_seconds": 11.28,
+    "production_csp_unchanged": true,
+    "application_runtime_changes": false,
+    "actual_driver_green_pending": false,
+    "actual_driver_green": true
+  },
+  "validation_status": "complete_for_feature_scope",
+  "deferred_review_findings": [],
+  "native_0182_windows_kernel_rerun": false
+}

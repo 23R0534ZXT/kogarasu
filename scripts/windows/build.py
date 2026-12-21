@@ -86,6 +86,8 @@ def main():
         check=True,
     )
     generated = root / "build" / "windows" / "resources"
+    staging = root / "build" / "windows" / "output"
+    destination = root / "dist"
     if generated.exists():
         shutil.rmtree(generated)
     subprocess.run(
@@ -112,16 +114,16 @@ def main():
         root / "build/windows/plugin-fixture/Fireblade.PluginFunctionsFixture.dll",
         generated / "plugin-host/Fireblade.PluginFunctionsFixture.dll",
     )
+    from scripts.windows.build_forensic_tools import archive_path_budget
     from scripts.windows.build_forensic_tools import build as build_forensic_tools
 
-    build_forensic_tools(root, generated)
+    build_forensic_tools(root, generated, archive_roots=(staging, destination))
     from scripts.release import application_version
     from scripts.windows.version_info import write_version_file
 
     version_file = write_version_file(
         root / "build/windows/version-info.txt", application_version(root)
     )
-    staging = root / "build" / "windows" / "output"
     command = [
         str(python),
         "-m",
@@ -211,7 +213,6 @@ def main():
     verification_report = report_path.with_name("windows-bundle-" + uuid.uuid4().hex + ".json")
     receipt = verify(candidate, verification_report)
     manifest = receipt["bundle_verification"]["files"]
-    destination = root / "dist"
     destination.mkdir(exist_ok=True)
     bundle = destination / "Fireblade"
     archive = destination / ("Fireblade-%s-win64.zip" % application_version(root))
@@ -227,11 +228,21 @@ def main():
         with zipfile.ZipFile(staged_archive, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as stream:
             for path in sorted(staged_bundle.rglob("*")):
                 stream.write(path, Path("Fireblade") / path.relative_to(staged_bundle))
-        archive_sha = verify_bundle_archive(staged_archive, manifest)
+        extraction_roots = (
+            staging,
+            destination,
+            temporary,
+            Path(receipt["bundle_verification"]["qualified_extraction_root"]),
+        )
+        archive_sha = verify_bundle_archive(
+            staged_archive, manifest, extraction_roots=extraction_roots
+        )
         receipt["bundle_verification"].update(
             archive=archive.name,
             archive_sha256=archive_sha,
             archive_readback_verified=True,
+            archive_path_budget=archive_path_budget(*extraction_roots),
+            archive_qualification_roots=[str(directory) for directory in extraction_roots],
         )
         staged_manifest.write_text(
             json.dumps(receipt["bundle_verification"], indent=2, ensure_ascii=False),

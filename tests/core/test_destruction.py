@@ -197,14 +197,25 @@ def test_changed_planned_file_is_retained_and_never_reported_as_destroyed(
         with path.open("ab") as stream:
             stream.write(b"later evidence")
     else:
-        path.write_bytes(b"x" * 32)
+        before = path.read_bytes()
+        observed = path.stat()
+        path.write_bytes(b"y" * 32)
+        # A rapid Windows write need not advance mtime; make this change observable.
+        os.utime(path, ns=(observed.st_atime_ns, observed.st_mtime_ns + 2_000_000_000))
+        changed = path.stat()
+        assert path.read_bytes() != before
+        assert changed.st_size == observed.st_size == 32
+        assert changed.st_mtime_ns != observed.st_mtime_ns
     record = destroy(entries, method)
     assert record["status"] == "partial"
     assert record["files"][0]["state"] == "failed"
+    assert record["files"][0]["passes_done"] == 0
     assert not record["files"][0]["deleted"]
     assert not record["files"][0]["verified"]
     assert outside.read_bytes() == original
     assert path.exists()
+    if replacement == "content":
+        assert path.read_bytes() == b"y" * 32
 
 
 def test_replacement_during_write_preparation_does_not_change_another_file(tmp_path, monkeypatch):

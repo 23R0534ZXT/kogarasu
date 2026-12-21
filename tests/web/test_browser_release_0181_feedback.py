@@ -31,9 +31,9 @@ def open_start(browser, server, *, width=1400):
 
 
 def acknowledge(page):
-    welcome = page.get_by_role("dialog", name="Kogarasu a besoin de vous")
+    welcome = page.get_by_role("dialog", name="Kogarasu needs your feedback")
     expect(welcome).to_be_visible()
-    welcome.get_by_role("button", name="J'ai compris", exact=True).click()
+    welcome.get_by_role("button", name="Got it", exact=True).click()
     expect(welcome).not_to_be_visible()
     expect(page.locator("#version")).to_contain_text("Host")
 
@@ -47,15 +47,15 @@ def capture(page, name):
 
 def test_startup_invitation_supports_keyboard_and_unblocks_the_workspace(feedback_browser, server):
     _context, page = open_start(feedback_browser, server)
-    welcome = page.get_by_role("dialog", name="Kogarasu a besoin de vous")
+    welcome = page.get_by_role("dialog", name="Kogarasu needs your feedback")
     expect(welcome).to_be_visible(timeout=2000)
-    expect(welcome).to_contain_text("Kogarasu est encore jeune")
-    expect(welcome).to_contain_text("signaler un bug")
-    expect(welcome).to_contain_text("proposer une amélioration")
-    expect(welcome).to_contain_text("nouvelles versions")
+    expect(welcome).to_contain_text("Kogarasu is still young")
+    expect(welcome).to_contain_text("report a bug")
+    expect(welcome).to_contain_text("suggest an improvement")
+    expect(welcome).to_contain_text("new releases")
     box = welcome.bounding_box()
     assert box and box["width"] <= 510, box
-    expect(welcome.get_by_role("button", name="J'ai compris", exact=True)).to_be_focused()
+    expect(welcome.get_by_role("button", name="Got it", exact=True)).to_be_focused()
     capture(page, "feedback-welcome")
     for key in ["Tab", "Tab", "Shift+Tab", "Shift+Tab"]:
         page.keyboard.press(key)
@@ -74,9 +74,9 @@ def test_dismissal_survives_reload_but_a_new_session_is_invited(feedback_browser
     acknowledge(page)
     page.reload()
     expect(page.locator("#version")).to_contain_text("Host")
-    expect(page.get_by_role("dialog", name="Kogarasu a besoin de vous")).not_to_be_visible()
+    expect(page.get_by_role("dialog", name="Kogarasu needs your feedback")).not_to_be_visible()
     _fresh_context, fresh_page = open_start(feedback_browser, server)
-    expect(fresh_page.get_by_role("dialog", name="Kogarasu a besoin de vous")).to_be_visible()
+    expect(fresh_page.get_by_role("dialog", name="Kogarasu needs your feedback")).to_be_visible()
 
 
 def test_dismissal_is_shared_with_a_new_tool_tab_in_the_same_browser_session(
@@ -86,7 +86,7 @@ def test_dismissal_is_shared_with_a_new_tool_tab_in_the_same_browser_session(
     acknowledge(page)
     child = context.new_page()
     child.goto(server[0] + "/")
-    expect(child.get_by_role("dialog", name="Kogarasu a besoin de vous")).not_to_be_visible()
+    expect(child.get_by_role("dialog", name="Kogarasu needs your feedback")).not_to_be_visible()
     expect(child.locator("#version")).to_contain_text("Host")
 
 
@@ -120,7 +120,7 @@ def test_feedback_stays_beside_checklist_visible_and_legible(
     feedback_browser, server, width, theme
 ):
     _context, page = open_start(feedback_browser, server, width=width)
-    welcome = page.get_by_role("dialog", name="Kogarasu a besoin de vous")
+    welcome = page.get_by_role("dialog", name="Kogarasu needs your feedback")
     expect(welcome).to_be_visible()
     box = welcome.bounding_box()
     assert box and box["width"] <= min(width - 16, 510), box
@@ -159,7 +159,7 @@ def test_feedback_stays_beside_checklist_visible_and_legible(
 
 def test_backdrop_click_cannot_move_keyboard_focus_out_of_the_invitation(feedback_browser, server):
     _context, page = open_start(feedback_browser, server)
-    welcome = page.get_by_role("dialog", name="Kogarasu a besoin de vous")
+    welcome = page.get_by_role("dialog", name="Kogarasu needs your feedback")
     expect(welcome).to_be_visible()
     page.mouse.click(10, 10)
     page.keyboard.press("Shift+Tab")
@@ -169,30 +169,27 @@ def test_backdrop_click_cannot_move_keyboard_focus_out_of_the_invitation(feedbac
     assert welcome.evaluate("dialog => dialog.contains(document.activeElement)")
 
 
-def test_french_invitation_declares_its_language_to_assistive_technology(feedback_browser, server):
+def test_english_invitation_declares_its_language_to_assistive_technology(feedback_browser, server):
     _context, page = open_start(feedback_browser, server)
-    welcome = page.get_by_role("dialog", name="Kogarasu a besoin de vous")
+    welcome = page.get_by_role("dialog", name="Kogarasu needs your feedback")
     expect(welcome).to_be_visible()
-    assert welcome.evaluate("dialog => dialog.closest('[lang]').lang") == "fr"
+    assert welcome.evaluate("dialog => dialog.closest('[lang]').lang") == "en"
 
 
 def test_feedback_in_the_invitation_also_resumes_startup(feedback_browser, server):
     context, page = open_start(feedback_browser, server)
-    context.route(
-        "https://github.com/**",
-        lambda route: route.fulfill(status=200, content_type="text/html", body="Feedback"),
-    )
-    welcome = page.get_by_role("dialog", name="Kogarasu a besoin de vous")
-    with page.expect_popup() as opened:
-        welcome.get_by_role("button", name="Feedback", exact=True).click()
-    popup = opened.value
-    popup.wait_for_load_state()
-    assert popup.url == "https://github.com/23R0534ZXT/kogarasu/issues/new"
+    welcome = page.get_by_role("dialog", name="Kogarasu needs your feedback")
+    welcome.get_by_role("button", name="Feedback", exact=True).click()
+    form = page.get_by_role("dialog", name="Send feedback", exact=True)
+    expect(form).to_be_visible()
     expect(welcome).not_to_be_visible()
     expect(page.locator("#version")).to_contain_text("Host")
+    assert len(context.pages) == 1
+    form.get_by_role("button", name="Close", exact=True).click()
+    expect(form).not_to_be_visible()
 
 
-def test_feedback_opens_github_without_case_data_or_an_opener(feedback_browser, server):
+def test_feedback_sends_only_explicit_text_without_case_data(feedback_browser, server):
     name = "Private investigation feedback must not transmit"
     make_case(server, name, "Secret,Path\nPrivate value,C:/evidence/secret.csv\n")
     context, page = open_start(feedback_browser, server)
@@ -203,17 +200,16 @@ def test_feedback_opens_github_without_case_data_or_an_opener(feedback_browser, 
     requests = []
 
     def receive(route):
-        requests.append({"url": route.request.url, "headers": route.request.headers})
-        route.fulfill(status=200, content_type="text/html", body="<title>Feedback</title>")
+        requests.append(route.request.post_data_json)
+        route.fulfill(status=201, json={"id": "b" * 32, "received": True})
 
-    context.route("https://github.com/**", receive)
-    with page.expect_popup() as opened:
-        page.get_by_role("button", name="Feedback", exact=True).click()
-    popup = opened.value
-    popup.wait_for_load_state()
-    assert popup.url == "https://github.com/23R0534ZXT/kogarasu/issues/new"
-    assert popup.evaluate("window.opener === null")
-    assert len(requests) == 1
-    assert requests[0]["url"] == popup.url
-    assert "referer" not in requests[0]["headers"]
+    page.route("**/api/feedback", receive)
+    page.get_by_role("button", name="Feedback", exact=True).click()
+    page.get_by_label("Your message", exact=True).fill("A synthetic suggestion")
+    page.get_by_role("button", name="Send", exact=True).click()
+    expect(page.locator("#feedback-result")).to_contain_text("was received")
+    assert len(requests) == 1 and len(context.pages) == 1
+    assert set(requests[0]) == {"submission_id", "kind", "message", "contact"}
+    assert requests[0]["message"] == "A synthetic suggestion"
+    assert requests[0]["contact"] == ""
     expect(page.locator("#casecombo-label")).to_contain_text(name)

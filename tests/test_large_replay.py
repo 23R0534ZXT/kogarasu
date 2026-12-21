@@ -65,6 +65,9 @@ def test_replay_preserves_record_boundaries(tmp_path, monkeypatch, payload, head
 
 
 def test_replay_checks_every_copy_against_the_published_source(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(100 * 1024**3, 0, 100 * 1024**3)
+    )
     payload = b"Name\noriginal\n"
     source = tmp_path / "base.csv"
     source.write_bytes(payload)

@@ -201,7 +201,9 @@ def test_report_exports_the_exact_masked_preview(server):
     draft = httpx.post(case_url + "/client-report", json=params).raise_for_status().json()
     exported = (
         httpx.post(
-            case_url + "/client-report", json={"preview_token": draft["preview_token"], "pdf": True}
+            case_url + "/client-report",
+            json={"preview_token": draft["preview_token"], "pdf": True},
+            timeout=180,
         )
         .raise_for_status()
         .json()

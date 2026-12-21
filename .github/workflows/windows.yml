@@ -15,6 +15,10 @@ on:
         description: Run only the native Windows source stall diagnostic
         type: boolean
         default: false
+      writer_diagnostic:
+        description: Run only private native Writer PDF and ODT diagnostics
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,7 +29,7 @@ concurrency:
 
 jobs:
   quality:
-    if: ${{ !inputs.profile_only }}
+    if: ${{ !inputs.profile_only && !inputs.writer_diagnostic }}
     name: Python syntax and name checks
     runs-on: ubuntu-latest
     steps:
@@ -41,18 +45,28 @@ jobs:
         run: for file in src/fireblade/web/static/*.js; do node --check "$file"; done
 
   tests:
-    if: ${{ !inputs.profile_only }}
-    name: Windows / Python ${{ matrix.python }}
+    if: ${{ !inputs.profile_only && !inputs.writer_diagnostic }}
+    name: Windows / Python ${{ matrix.python }} / ${{ matrix.group }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    # Each runner executes one complete source group within the existing limit.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         python: ${{ fromJSON(inputs.full_validation && '["3.11","3.12","3.13"]' || '["3.12"]') }}
+        group: [core, desktop, browser-1, browser-2, browser-3, browser-4, other]
     env:
       QT_QPA_PLATFORM: windows
       PYTHONUTF8: '1'
     steps:
+      - name: Preserve exact repository fixture bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - name: Set a stable browser installation path
+        shell: pwsh
+        run: |
+          $browsers = Join-Path $env:RUNNER_TEMP "playwright-browsers"
+          "PLAYWRIGHT_BROWSERS_PATH=$browsers" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -67,8 +81,12 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements/development.txt
         # The whole development set: the suite imports the web driver, which needs
         # fastapi and httpx. A missing one is a collection error for every test.
+      - name: Install checked-out project for child processes
+        run: python -m pip install --no-deps -e .
+      - name: Diagnose native destruction file identity
+        continue-on-error: true
+        run: python -m scripts.windows.diagnose_destruction_identity
       - name: Install Chromium for optional browser checks
-        if: ${{ inputs.full_validation }}
         shell: pwsh
         run: |
           python -m pip install "playwright>=1.48,<2"
@@ -84,21 +102,25 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $writer | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Full source suite (full_validation adds the 3.11/3.13 matrix)
+      - name: Source group (full_validation adds the 3.11/3.13 matrix)
         shell: pwsh
         run: |
-          python -m pytest -q --junitxml=artifacts/windows-source-tests.xml
+          # Writer's PATH entry also contains its own unrelated Python runtime.
+          $python = Join-Path $env:pythonLocation "python.exe"
+          & $python -c "import sys; print(sys.executable)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python -m scripts.windows.source_suite --group "${{ matrix.group }}" --out "artifacts/windows-source-python-${{ matrix.python }}-${{ matrix.group }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Windows-tests-python-${{ matrix.python }}
+          name: Windows-tests-python-${{ matrix.python }}-${{ matrix.group }}
           path: artifacts/
           retention-days: 14
 
   native_storage:
     name: Native Windows UNC and long paths
-    if: ${{ !inputs.profile_only }}
+    if: ${{ !inputs.profile_only && !inputs.writer_diagnostic }}
     runs-on: windows-latest
     timeout-minutes: 15
     env:
@@ -121,7 +143,7 @@ jobs:
 
   portable:
     name: Windows x64 executable
-    if: ${{ !inputs.profile_only }}
+    if: ${{ !inputs.profile_only && !inputs.writer_diagnostic }}
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -152,7 +174,7 @@ jobs:
 
   native_readers:
     name: Native upstream reader matrix
-    if: ${{ !inputs.profile_only }}
+    if: ${{ !inputs.profile_only && !inputs.writer_diagnostic }}
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -269,9 +291,95 @@ jobs:
             artifacts/visual/**/*.png
           retention-days: 14
 
+  writer_diagnostic:
+    name: Native Windows Writer diagnostic
+    if: ${{ inputs.writer_diagnostic }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      QT_QPA_PLATFORM: windows
+    steps:
+      - name: Preserve exact repository fixture bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - name: Set a stable browser installation path
+        shell: pwsh
+        run: |
+          $browsers = Join-Path $env:RUNNER_TEMP "playwright-browsers"
+          "PLAYWRIGHT_BROWSERS_PATH=$browsers" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements/development.txt
+            requirements/runtime.txt
+            requirements-core.txt
+            requirements-driver.txt
+      - name: Install locked development dependencies
+        shell: pwsh
+        run: |
+          $python = Join-Path $env:pythonLocation "python.exe"
+          & $python -m pip install --only-binary=:all: -r requirements/development.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install checked-out project for child processes
+        shell: pwsh
+        run: |
+          $python = Join-Path $env:pythonLocation "python.exe"
+          & $python -m pip install --no-deps -e .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Chromium as in the source qualification
+        shell: pwsh
+        run: |
+          $python = Join-Path $env:pythonLocation "python.exe"
+          & $python -m pip install "playwright>=1.48,<2"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python -m playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install Writer as in the source qualification
+        shell: pwsh
+        run: |
+          $writer = Join-Path $env:ProgramFiles "LibreOffice\program"
+          if (-not (Test-Path (Join-Path $writer "soffice.exe"))) {
+            choco install libreoffice-fresh --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $writer | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Observe private short and API-depth PDF and ODT conversions
+        shell: pwsh
+        run: |
+          $python = Join-Path $env:pythonLocation "python.exe"
+          & $python -m scripts.windows.diagnose_writer --out artifacts/writer-diagnostic/report.json --include-source-failures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-writer-diagnostic
+          path: artifacts/writer-diagnostic/
+          retention-days: 14
+
+  identity_diagnostic:
+    name: Native Windows file identity diagnostic
+    if: github.event_name == 'workflow_dispatch' && inputs.profile_only && !inputs.writer_diagnostic
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: >-
+          python -m pip install --only-binary=:all: -r requirements/runtime.txt
+      - run: python -m scripts.windows.diagnose_destruction_identity
+
   profile:
     name: Native Windows responsiveness diagnostic
-    if: github.event_name == 'workflow_dispatch' && inputs.profile_only
+    if: github.event_name == 'workflow_dispatch' && inputs.profile_only && !inputs.writer_diagnostic
     runs-on: windows-latest
     timeout-minutes: 30
     env:

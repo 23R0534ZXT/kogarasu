@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 import httpx
 import pytest
-from _browser import browser_page
+from _browser import browser_page, requires_posix_host_store
 from conftest import make_case
 from playwright.sync_api import expect
 
@@ -51,6 +51,7 @@ def pending_yara_source(server, name):
                 route.abort()
 
 
+@requires_posix_host_store
 def test_yara_rule_download_preserves_edits_entered_while_loading(server):
     edited = "rule AnalystEdit { condition: false }"
     with pending_yara_source(server, "Review YARA pending source edits") as (page, pending, _, _):
@@ -66,6 +67,7 @@ def test_yara_rule_download_preserves_edits_entered_while_loading(server):
         expect(page.locator("#memory-yara-source")).to_have_value(edited, timeout=1000)
 
 
+@requires_posix_host_store
 def test_yara_rule_cannot_save_before_its_source_has_loaded(server):
     with pending_yara_source(server, "Review YARA pending save") as (page, pending, store, rule):
         writes = []
@@ -89,6 +91,7 @@ def test_yara_rule_cannot_save_before_its_source_has_loaded(server):
         assert store.export_rules(rule["id"]) == "rule StoredRule { condition: true }"
 
 
+@requires_posix_host_store
 def test_yara_rule_failed_download_preserves_text_and_does_not_allow_save(server):
     edited = "rule AnalystEdit { condition: false }"
     with pending_yara_source(server, "Review YARA interrupted source") as (
@@ -108,6 +111,7 @@ def test_yara_rule_failed_download_preserves_text_and_does_not_allow_save(server
         assert store.export_rules(rule["id"]) == "rule StoredRule { condition: true }"
 
 
+@requires_posix_host_store
 def test_yara_late_failed_selection_does_not_affect_a_reselected_rule(server):
     edited = "rule AnalystEdit { condition: false }"
     with pending_yara_source(server, "Review YARA reselected rule") as (page, pending, _, rule):
@@ -135,6 +139,7 @@ def test_yara_late_failed_selection_does_not_affect_a_reselected_rule(server):
         expect(page.locator("#memory-yara-save")).to_be_enabled()
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize("outcome", ["success", "error"])
 def test_yara_delayed_save_does_not_discard_further_edits(server, yara_save_backend, outcome):
     first = "rule FirstEdit { condition: false }"
@@ -194,6 +199,7 @@ def test_yara_delayed_save_does_not_discard_further_edits(server, yara_save_back
         )
 
 
+@requires_posix_host_store
 def test_yara_delayed_save_error_cannot_change_another_case_editor(server, yara_save_backend):
     other_name = "Review YARA save destination case"
     other = make_case(server, other_name, "Host,Message\nOTHER,Separate evidence\n")

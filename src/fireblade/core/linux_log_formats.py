@@ -137,6 +137,7 @@ def enrich(fields, text):
     if fields.get("Lecture") in ("Raw", "Declaration") or fmt in (
         "Zeek TSV",
         "W3C extended",
+        "utmpdump",
         "utmp glibc LE",
         "lastlog glibc LE",
         "Linux acct_v3",

@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from _host_requirements import requires_posix_host_store
 
 from fireblade.core import recovery as engine
 from fireblade.core.case_package import export_package, import_package
@@ -14,6 +15,7 @@ from fireblade.web import recovery
 from fireblade.web.service import Library
 
 
+@requires_posix_host_store
 def test_stop_during_publication_retains_already_verified_output(tmp_path, monkeypatch):
     library = Library(tmp_path / "cases")
     identifier = library.create_case("Recovery publication stop")["id"]
@@ -49,6 +51,7 @@ def test_stop_during_publication_retains_already_verified_output(tmp_path, monke
         library.close()
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize("stop", ["cancel", "limit"])
 def test_source_change_after_verified_output_retracts_even_when_stopped(
     tmp_path, monkeypatch, stop
@@ -93,6 +96,7 @@ def test_source_change_after_verified_output_retracts_even_when_stopped(
         library.close()
 
 
+@requires_posix_host_store
 def test_deleted_options_do_not_require_a_carving_format(tmp_path):
     source = tmp_path / "disk.raw"
     source.write_bytes(b"acquired image")
@@ -100,6 +104,7 @@ def test_deleted_options_do_not_require_a_carving_format(tmp_path):
     assert selected["operation"] == "deleted"
 
 
+@requires_posix_host_store
 def test_carving_still_rejects_an_explicit_empty_format_selection(tmp_path):
     source = tmp_path / "disk.raw"
     source.write_bytes(b"acquired image")
@@ -107,6 +112,7 @@ def test_carving_still_rejects_an_explicit_empty_format_selection(tmp_path):
         recovery.options({"source": str(source), "operation": "carve", "formats": []})
 
 
+@requires_posix_host_store
 def test_publication_deadline_discards_unverified_copy_and_keeps_verified_prefix(
     tmp_path, monkeypatch
 ):
@@ -158,6 +164,7 @@ def test_publication_deadline_discards_unverified_copy_and_keeps_verified_prefix
         library.close()
 
 
+@requires_posix_host_store
 def test_verified_cancelled_prefix_remains_portable_after_source_disappears(tmp_path, monkeypatch):
     library = Library(tmp_path / "cases")
     identifier = library.create_case("Portable stopped recovery")["id"]
@@ -208,6 +215,7 @@ def test_verified_cancelled_prefix_remains_portable_after_source_disappears(tmp_
         library.close()
 
 
+@requires_posix_host_store
 def test_time_limited_scan_retains_completed_output(tmp_path, monkeypatch):
     library = Library(tmp_path / "cases")
     identifier = library.create_case("Recovery scan timeout")["id"]

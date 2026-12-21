@@ -1,4 +1,5 @@
 from io import BytesIO
+from pathlib import Path
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
@@ -25,7 +26,7 @@ def test_directory_tree_uses_the_receipt_after_the_folder_is_gone(tmp_path):
     with TestClient(create_app(root)) as client:
         response = client.post(
             f"/api/cases/{identifier}/import-directory-tree",
-            json={"collections": [result["collection"].split("/")[-1]]},
+            json={"collections": [Path(result["collection"]).name]},
         )
         assert response.status_code == 200, response.text
         nodes = response.json()["trees"][0]["nodes"]
@@ -59,7 +60,7 @@ def test_directory_tree_preserves_nested_archive_and_unread_members(tmp_path):
     try:
         identifier = service.create_case("Archive tree")["id"]
         result = service.import_source(identifier, source, organization="files")
-        nodes = service.import_directory_tree(identifier, [result["collection"].split("/")[-1]])[
+        nodes = service.import_directory_tree(identifier, [Path(result["collection"]).name])[
             "trees"
         ][0]["nodes"]
     finally:

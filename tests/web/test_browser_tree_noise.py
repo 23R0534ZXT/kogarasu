@@ -1,6 +1,7 @@
 """Keep generic configuration shapes out of the main forensic navigation."""
 
 import json
+from pathlib import Path
 
 from _audit import pick_import_source
 from playwright.sync_api import expect
@@ -44,9 +45,9 @@ def test_wide_configuration_documents_are_named_and_collapsed_behind_the_artifac
         "state.openCase.analyses.find(item => item.family === 'Supporting files')"
     )
     assert merged["source_info"]["rows"] == 2
-    assert {file["path"].rsplit("/", 1)[-1] for file in merged["tree_source_files"]} == {
-        "config-alpha.json",
-        "config-beta.json",
+    assert {Path(file["path"]) for file in merged["tree_source_files"]} == {
+        folder / "config-alpha.json",
+        folder / "config-beta.json",
     }
     support.click()
     for prefix in ("alpha", "beta"):

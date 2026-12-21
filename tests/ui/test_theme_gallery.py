@@ -2,7 +2,7 @@ import copy
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QFontDatabase, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialogButtonBox, QPushButton
 
@@ -36,6 +36,36 @@ def test_each_gallery_theme_persists_and_renders_readable_controls(qt_applicatio
         button.close()
         button.deleteLater()
     finally:
+        apply_theme(qt_application)
+
+
+@pytest.mark.parametrize("point_size", [9, 10, 12])
+def test_silver_disabled_caption_remains_readable_at_small_system_font_sizes(
+    qt_application, point_size
+):
+    preset = THEMES["silver"]
+    button = QPushButton("Ouvrir un fichier")
+    try:
+        apply_theme(qt_application, preset.mode, preset.palette())
+        font = QFontDatabase.systemFont(QFontDatabase.GeneralFont)
+        font.setPointSizeF(point_size)
+        button.setFocusPolicy(Qt.NoFocus)
+        button.resize(180, 36)
+        button.setEnabled(False)
+        button.show()
+        QTest.qWait(20)
+        # Initial stylesheet polishing restores the application font.
+        button.setFont(font)
+        QTest.qWait(20)
+        assert button.font().pointSizeF() == point_size
+
+        rendered = rendered_contrast(button)
+
+        assert rendered["contrast"] >= 4.5
+        assert rendered["ink_pixels"] >= 5
+    finally:
+        button.close()
+        button.deleteLater()
         apply_theme(qt_application)
 
 

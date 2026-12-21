@@ -7,8 +7,10 @@ import os
 import shutil
 import tempfile
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
+from scripts.windows.build_forensic_tools import PATH_LIMIT, archive_path_budget, path_length
 from scripts.windows.qa_process import passed_checks, run_executable
 
 REQUIRED_CHECKS = {
@@ -89,15 +91,14 @@ def bundle_manifest(folder):
     return entries
 
 
-def verify_bundle_archive(archive, expected):
+def verify_bundle_archive(archive, expected, *, extraction_roots=()):
     """Compare the decompressed bytes of the exact final archive with the qualified tree."""
+    limit = archive_path_budget(*extraction_roots) if extraction_roots else PATH_LIMIT
     wanted = {"Fireblade/" + item["path"]: item for item in expected}
     seen = set()
     with zipfile.ZipFile(archive) as stream:
         for member in stream.infolist():
-            from scripts.windows.build_forensic_tools import PATH_LIMIT
-
-            if len(member.filename.rstrip("/")) > PATH_LIMIT:
+            if path_length(member.filename.rstrip("/")) > limit:
                 raise ValueError(
                     "Archive member path too long for the distribution budget: " + member.filename
                 )
@@ -115,6 +116,15 @@ def verify_bundle_archive(archive, expected):
         raise ValueError("Archive is missing verified bundle files")
     with Path(archive).open("rb") as incoming:
         return hashlib.file_digest(incoming, "sha256").hexdigest()
+
+
+@contextmanager
+def relocation_directory():
+    """Use a private short runner-temp root while retaining Unicode relocation."""
+    with tempfile.TemporaryDirectory(prefix="fb-", dir=os.environ.get("RUNNER_TEMP")) as temporary:
+        copied = Path(temporary).resolve() / "Application été"
+        copied.mkdir()
+        yield copied
 
 
 def verify(executable, report_path, timeout=360):
@@ -159,13 +169,17 @@ def verify(executable, report_path, timeout=360):
         environment.pop(key, None)
     system_root = Path(environment.get("SystemRoot", r"C:\Windows"))
     environment["PATH"] = os.pathsep.join(map(str, [system_root / "System32", system_root]))
-    with tempfile.TemporaryDirectory(prefix="Fireblade dossier ") as temporary:
-        temporary = Path(temporary)
-        copied = temporary / "Application été"
-        copied.mkdir()
+    with relocation_directory() as copied:
+        temporary = copied.parent
         # The product is the folder now: copy it whole and start the exe inside it, so
         # a missing DLL or a plugin left behind fails here and not on a tester's machine.
         target_folder = copied / executable.parent.name
+        path_budget = archive_path_budget(copied)
+        longest_member = max(
+            path_length(executable.parent.name + "/" + entry["path"]) for entry in manifest
+        )
+        if longest_member > path_budget:
+            raise ValueError("Relocated bundle path too long for Windows qualification root")
         shutil.copytree(executable.parent, target_folder)
         target = target_folder / executable.name
         if bundle_manifest(target_folder) != manifest:
@@ -223,6 +237,10 @@ def verify(executable, report_path, timeout=360):
             adjacent_files=adjacent,
             extraction_cleaned=extraction_cleaned,
             relocated_unicode_path=True,
+            qualified_extraction_root=str(copied),
+            qualified_archive_path_budget=path_budget,
+            longest_archive_member=longest_member,
+            longest_qualified_windows_path=259 - path_budget + longest_member,
             host_python_paths_removed=True,
         )
         if not valid:

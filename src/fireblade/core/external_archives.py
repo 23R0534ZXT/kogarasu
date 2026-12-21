@@ -353,7 +353,7 @@ def _password_line(password):
     return password + b"\n"
 
 
-def _windows_decoder(args, maximum, check, password, output, env):
+def _windows_decoder(args, maximum, check, password, output, env, *, input_data=None):
     """Drain both Windows anonymous pipes while the caller checks limits and cancellation."""
     diagnostic = bytearray()
 
@@ -367,15 +367,19 @@ def _windows_decoder(args, maximum, check, password, output, env):
         while block := stream.read(64 * 1024):
             diagnostic.extend(block[: MAX_DIAGNOSTIC - len(diagnostic)])
 
-    def write_password(stream, secret):
+    def write_input(stream, data):
         with contextlib.suppress(BrokenPipeError), stream:
-            stream.write(secret)
+            stream.write(data)
 
-    secret = _password_line(password) if password is not None else None
+    pending_input = (
+        input_data
+        if input_data is not None
+        else (_password_line(password) if password is not None else None)
+    )
     with (
         subprocess.Popen(
             args,
-            stdin=subprocess.PIPE if secret is not None else subprocess.DEVNULL,
+            stdin=subprocess.PIPE if pending_input is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=env,
@@ -386,8 +390,8 @@ def _windows_decoder(args, maximum, check, password, output, env):
         deadline = time.monotonic() + COMMAND_TIMEOUT
         try:
             pending = {pool.submit(read_output, proc.stdout), pool.submit(read_errors, proc.stderr)}
-            if secret is not None:
-                pending.add(pool.submit(write_password, proc.stdin, secret))
+            if pending_input is not None:
+                pending.add(pool.submit(write_input, proc.stdin, pending_input))
             while pending or proc.poll() is None:
                 check()
                 if time.monotonic() >= deadline:
@@ -421,17 +425,18 @@ def _run(
     try:
         # Do not expose deployment secrets or inherited key settings to native readers.
         env = {"PATH": os.defpath, "LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
-        if os.name == "nt":
-            executable = Path(args[0])
-            system_tar = Path(os.environ.get("SystemRoot", "")) / "System32" / "tar.exe"
-            if executable.stem.casefold() in ("7z", "7zz", "bsdtar") or (
-                system_tar.is_absolute() and executable == system_tar
-            ):
-                return _windows_decoder(args, maximum, check, password, output, env)
         if home is not None:
             # Some GnuPG builds need HOME when starting an agent. Never use
             # the Host account's keyring or config for an evidence identity.
             env.update(HOME=home, GNUPGHOME=home)
+        if os.name == "nt":
+            if age_fd or gpg_fd:
+                raise ValueError(
+                    "Decoder requires separate password descriptors unavailable on Windows"
+                )
+            return _windows_decoder(
+                args, maximum, check, password, output, env, input_data=input_data
+            )
         kwargs = {}
         if age_fd or gpg_fd:
             read_fd, write_fd = os.pipe()

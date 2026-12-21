@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from fireblade.core.models import FilterGroup
 from fireblade.ui.advanced_dialogs import FilterDialog, RulesDialog, SortDialog
+from fireblade.ui.workspace_tabs import WorkspaceTabs
 from fireblade.validation.gui_driver import GuiRun
 
 
@@ -61,6 +62,13 @@ def text_target(widget, rect):
 
 def rendered_contrast(widget, rect=None):
     r = rect or widget.rect().adjusted(5, 3, -5, -3)
+    if isinstance(widget, WorkspaceTabs):
+        target = widget.childAt(r.center())
+        while target is not None and not isinstance(target, QTabBar):
+            target = target.parentWidget()
+        if isinstance(target, QTabBar):
+            r = QRect(target.mapFrom(widget, r.topLeft()), r.size())
+            widget = target
     expected, owner, setter = text_target(widget, r)
     if not expected.strip():
         raise AssertionError("No expected text in capture region")
@@ -99,19 +107,15 @@ def rendered_contrast(widget, rect=None):
     bg = luminance(background)
     # Check actual glyphs in either explicit application theme. This catches
     # white-on-white and black-on-black regressions, not only palette settings.
-    foreground = [
-        (rgb, count)
-        for rgb, count in changed.items()
-        if (luminance(rgb) > 0.5 if bg < 0.3 else luminance(rgb) < 0.2)
-    ]
-    ink = sum(count for _, count in foreground)
-    contrast = max(
-        (
-            (max(bg, luminance(rgb)) + 0.05) / (min(bg, luminance(rgb)) + 0.05)
-            for rgb, _ in foreground
-        ),
-        default=1,
-    )
+    contrasts = []
+    ink = 0
+    for rgb, count in changed.items():
+        level = luminance(rgb)
+        pixel_contrast = (max(bg, level) + 0.05) / (min(bg, level) + 0.05)
+        contrasts.append(pixel_contrast)
+        if pixel_contrast >= 4.5:
+            ink += count
+    contrast = max(contrasts, default=1)
     if ink < 5 or contrast < 4.5:
         raise AssertionError(
             f"Illegible rendered text: ink={ink}, contrast={contrast:.2f}, background={background}"

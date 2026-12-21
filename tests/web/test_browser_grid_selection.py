@@ -4,6 +4,19 @@ from _audit import cell, select
 from playwright.sync_api import expect
 
 
+def _native_clipboard(page, text):
+    """Measure the browser/OS transport without using the app's copy command."""
+    return page.evaluate(
+        """async text => {
+          await navigator.clipboard.writeText(text);
+          const native = await navigator.clipboard.readText();
+          await navigator.clipboard.writeText("");
+          return native;
+        }""",
+        text,
+    )
+
+
 def test_cell_range_and_noncontiguous_copy(page):
     # Keep row selection (and its actions) available through the row number.
     select(page, 0, 2)
@@ -16,24 +29,22 @@ def test_cell_range_and_noncontiguous_copy(page):
     expect(page.locator("#body td.cell-selected")).to_have_count(3)
     cell(page, 2, 2).click(modifiers=["Control", "Alt"])
     expect(page.locator("#body td.cell-selected")).to_have_count(4)
-    page.keyboard.press("Control+c")
-    page.wait_for_function(
-        "document.querySelector('#status').textContent.includes('4 cell(s) copied')"
-    )
     expected = [
         [cell(page, 0, 1).inner_text(), ""],
         [cell(page, 1, 1).inner_text(), cell(page, 1, 2).inner_text()],
         ["", cell(page, 2, 2).inner_text()],
     ]
-    assert page.evaluate("navigator.clipboard.readText()") == "\n".join(
-        "\t".join(row) for row in expected
+    expected_clipboard = _native_clipboard(page, "\n".join("\t".join(row) for row in expected))
+    page.keyboard.press("Control+c")
+    page.wait_for_function(
+        "document.querySelector('#status').textContent.includes('4 cell(s) copied')"
     )
+    assert page.evaluate("navigator.clipboard.readText()") == expected_clipboard
+    page.evaluate("navigator.clipboard.writeText('')")
     cell(page, 1, 2).click(button="right")
     page.locator('#row-menu [data-act="copy-cells"]').click()
     expect(page.locator("#body td.cell-selected")).to_have_count(4)
-    assert page.evaluate("navigator.clipboard.readText()") == "\n".join(
-        "\t".join(row) for row in expected
-    )
+    assert page.evaluate("navigator.clipboard.readText()") == expected_clipboard
 
 
 def test_cell_context_menu_and_control_click_select_entire_rows(page):
@@ -263,9 +274,13 @@ def test_one_selected_cell_copies_the_complete_original_text(server):
     writer = csv.writer(source)
     writer.writerow(["Message", "Host"])
     writer.writerow([value, "PC01"])
-    make_case(server, "Long selected value", source.getvalue())
+    content = source.getvalue()
+    case = make_case(server, "Long selected value", content)
+    original = server[2] / case / "events.csv"
+    assert original.read_bytes() == content.encode("utf-8")
     with browser_page(server[0], "Long selected value") as page:
         page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+        expected_clipboard = _native_clipboard(page, value)
         cell(page, 0, 0).click()
         assert page.locator("#selected-cell-content").text_content() == value
         page.click("#details-toggle")
@@ -274,4 +289,6 @@ def test_one_selected_cell_copies_the_complete_original_text(server):
         page.wait_for_function(
             "document.querySelector('#status').textContent.includes('1 cell(s) copied')"
         )
-        assert page.evaluate("navigator.clipboard.readText()") == value
+        assert page.evaluate("navigator.clipboard.readText()") == expected_clipboard
+        assert page.locator("#selected-cell-content").text_content() == value
+    assert original.read_bytes() == content.encode("utf-8")

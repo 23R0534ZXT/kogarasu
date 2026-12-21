@@ -1,7 +1,7 @@
 """A copied library item must remain editable and saveable after its write."""
 
 import pytest
-from _browser import browser_page
+from _browser import browser_page, requires_posix_host_store
 from conftest import make_case
 from playwright.sync_api import expect
 
@@ -9,6 +9,7 @@ from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.memory_artifacts import MemoryArtifacts
 
 
+@requires_posix_host_store
 @pytest.mark.parametrize("kind", ["rules", "sets"])
 def test_copied_yara_item_can_be_edited_and_saved_without_reselecting(server, monkeypatch, kind):
     monkeypatch.setattr("fireblade.web.memory_jobs.MemoryRuns._need_worker", lambda self: None)
@@ -52,6 +53,7 @@ def test_copied_yara_item_can_be_edited_and_saved_without_reselecting(server, mo
             assert store.export_rules(copied_id) == updated_text
 
 
+@requires_posix_host_store
 def test_imported_github_set_can_be_reviewed_and_saved_immediately(server, monkeypatch):
     monkeypatch.setattr("fireblade.web.memory_jobs.MemoryRuns._need_worker", lambda self: None)
     monkeypatch.setattr(

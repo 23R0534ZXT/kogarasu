@@ -10,6 +10,10 @@ from playwright.sync_api import expect
 def _panel(page):
     page.click("#checklist-toggle")
     panel = page.locator("#artifact-checklist")
+    # Opening refreshes the cards; wait before focusing a button it can replace.
+    status = panel.locator("#checklist-load-status")
+    expect(status).not_to_contain_text("Reading case reviews")
+    expect(status).not_to_contain_text("Close and reopen to retry.")
     return panel
 
 

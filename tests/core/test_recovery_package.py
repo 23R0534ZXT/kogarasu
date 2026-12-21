@@ -1,5 +1,8 @@
+"""Portable recovery packages, plus Host API checks requiring its POSIX store."""
+
 import hashlib
 import json
+import os
 import shutil
 import time
 import zipfile
@@ -8,6 +11,10 @@ import pytest
 
 from fireblade.core.case_package import export_package, import_package, verify_package
 from fireblade.core.investigations import InvestigationLibrary
+
+POSIX_HOST_STORE = pytest.mark.skipif(
+    os.name != "posix", reason="Host recovery API uses secure POSIX storage in its Linux container"
+)
 
 RUN_ID = "a" * 32
 
@@ -228,7 +235,9 @@ def corrupt_schema(record, corruption):
         raise AssertionError(corruption)
 
 
-@pytest.mark.parametrize("direction", ["export", "import", "api"])
+@pytest.mark.parametrize(
+    "direction", ["export", "import", pytest.param("api", marks=POSIX_HOST_STORE, id="api")]
+)
 @pytest.mark.parametrize(
     "corruption",
     [
@@ -322,6 +331,7 @@ def test_portable_rejects_recovery_schema_that_host_cannot_read(tmp_path, direct
     assert not list(target.root.glob("*/case.json"))
 
 
+@POSIX_HOST_STORE
 def test_portable_transfer_retains_interrupted_receipt_without_claiming_completion(tmp_path):
     from fastapi.testclient import TestClient
 
@@ -350,6 +360,7 @@ def test_portable_transfer_retains_interrupted_receipt_without_claiming_completi
         assert (persisted / "manifest.json").read_bytes() == receipt
 
 
+@POSIX_HOST_STORE
 def test_real_carving_remains_downloadable_after_portable_transfer_without_source(tmp_path):
     from fastapi.testclient import TestClient
 

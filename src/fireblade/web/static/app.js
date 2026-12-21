@@ -12022,6 +12022,10 @@ function wireDialogAccessibility() {
 }
 
 function wire() {
+  for (const id of ["feedback-kind", "feedback-message", "feedback-contact"]) {
+    $(id).addEventListener("input", feedbackDraftChanged);
+    $(id).addEventListener("change", feedbackDraftChanged);
+  }
   wireExportTemplates();
   wireReportDrafts();
   alertEvidence.wire();
@@ -13345,6 +13349,103 @@ function wire() {
 }
 
 let feedbackIntroResolve = null;
+let feedbackAvailable = false;
+let feedbackSending = false;
+let feedbackSubmission = null;
+let feedbackStatusRevision = 0;
+let feedbackNoticeSource = "";
+
+function feedbackDraft() {
+  return { kind: $("feedback-kind").value, message: $("feedback-message").value, contact: $("feedback-contact").value.trim() };
+}
+
+function feedbackNotice(text, error = false, source = "delivery") {
+  $("feedback-result").textContent = text;
+  $("feedback-result").classList.toggle("is-error", error);
+  feedbackNoticeSource = source;
+}
+
+function updateFeedbackForm() {
+  const draft = feedbackDraft();
+  const count = Array.from(draft.message).length;
+  $("feedback-count").textContent = `${count} / 10000`;
+  $("feedback-count").classList.toggle("is-error", count > 10000);
+  const valid = draft.message.trim().length > 0 && count <= 10000 && $("feedback-contact").checkValidity();
+  for (const id of ["feedback-kind", "feedback-message", "feedback-contact"]) $(id).disabled = feedbackSending;
+  $("feedback-send").disabled = feedbackSending || !feedbackAvailable || !valid;
+  $("feedback-send").textContent = feedbackSending ? "Sending…" : "Send";
+}
+
+function feedbackDraftChanged() {
+  if (!feedbackSending && feedbackAvailable) feedbackNotice("");
+  updateFeedbackForm();
+}
+
+function waitForFeedbackClose() {
+  const modal = $("feedback-modal");
+  if (!modal.classList.contains("show")) return Promise.resolve();
+  return new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (modal.classList.contains("show")) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
+  });
+}
+
+async function openFeedback() {
+  closeModals();
+  $("feedback-modal").classList.add("show");
+  feedbackAvailable = false;
+  updateFeedbackForm();
+  const revision = ++feedbackStatusRevision;
+  try {
+    const status = await api("/api/feedback/status", { redirect: "error" });
+    if (revision !== feedbackStatusRevision) return;
+    feedbackAvailable = status.available === true;
+    if (status.offline) feedbackNotice("Offline mode: sending needs an Internet connection. You can copy your message and send it later.", false, "availability");
+    else if (!feedbackAvailable) feedbackNotice("The feedback service is not configured. Your text remains available.", true, "availability");
+    else if (feedbackNoticeSource === "availability") feedbackNotice("");
+  } catch (_) {
+    if (revision === feedbackStatusRevision) feedbackNotice("Could not check the feedback service. Close this window and try again; your text is kept.", true, "availability");
+  }
+  updateFeedbackForm();
+}
+
+async function sendFeedback() {
+  if (feedbackSending || !feedbackAvailable || $("feedback-send").disabled) return;
+  const draft = feedbackDraft(), fingerprint = JSON.stringify(draft);
+  if (!feedbackSubmission || feedbackSubmission.fingerprint !== fingerprint) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const id = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+    feedbackSubmission = { fingerprint, payload: Object.freeze({ ...draft, submission_id: id }) };
+  }
+  const submitted = feedbackSubmission;
+  feedbackSending = true;
+  feedbackNotice("Sending your feedback…");
+  updateFeedbackForm();
+  try {
+    const receipt = await api("/api/feedback", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(submitted.payload), redirect: "error",
+    });
+    if (receipt.received !== true || !/^[0-9a-f]{32}$/.test(receipt.id || "")) throw Error("The service did not confirm delivery. Your text is kept.");
+    const unchanged = JSON.stringify(feedbackDraft()) === submitted.fingerprint;
+    if (unchanged) {
+      $("feedback-message").value = "";
+      $("feedback-contact").value = "";
+    }
+    feedbackSubmission = null;
+    feedbackNotice(`Thank you! Your feedback was received. Reference: ${receipt.id}` + (unchanged ? "" : " Your edits have been kept."));
+  } catch (error) {
+    feedbackNotice(error.message || "Delivery is not confirmed. Your text is kept; you can try again.", true);
+  } finally {
+    feedbackSending = false;
+    updateFeedbackForm();
+  }
+}
 
 function showFeedbackWelcome() {
   try {
@@ -13934,16 +14035,17 @@ async function act(name, node) {
         `Kogarasu Host ${$("version").textContent.replace("Kogarasu ", "")} — the same core as the Windows edition, ` +
         "served over HTTP. The palette, the density and the grid behaviour are carried over from the desktop window. " +
         (state.offline
-          ? "Offline mode: external update checks and connected rewriting are disabled."
-          : "Everything stays on this machine unless an optional inference service is configured. The release check is optional.");
+          ? "Offline mode: external update checks, feedback sending and connected rewriting are disabled."
+          : "Case data stays on this machine unless an optional inference service is configured. Feedback sends only what you enter and only when you choose Send. The release check is optional.");
       $("about-modal").classList.add("show");
       break;
     case "about-close": closeModals(); break;
     case "feedback-open":
-      closeModals();
-      window.open("https://github.com/23R0534ZXT/kogarasu/issues/new", "_blank", "noopener,noreferrer");
+      await openFeedback();
       break;
     case "feedback-close": closeModals(); break;
+    case "feedback-form-close": closeModals(); break;
+    case "feedback-send": await sendFeedback(); break;
     case "toggle-artifacts":
       changeDock("tree", $("artifacts").hidden ? copyPrefs.tree : "hidden");
       break;

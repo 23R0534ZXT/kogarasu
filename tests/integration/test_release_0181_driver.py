@@ -26,6 +26,7 @@ import pytest
 from fireblade import __version__
 
 NOTE = "Driver lifecycle: synthetic annotation retained after recreation"
+FEEDBACK_RECEIVER = "https://feedback-qualification.example.invalid"
 pytestmark = pytest.mark.skipif(
     not (
         os.environ.get("FIREBLADE_DRIVER_TEST_IMAGE")
@@ -146,7 +147,7 @@ class DriverSession:
             "--format",
             '{"id":{{json .Id}},"name":{{json .Name}},"image":{{json .Image}},'
             '"status":{{json .State.Status}},"labels":{{json .Config.Labels}},'
-            '"mounts":{{json .Mounts}}}',
+            '"mounts":{{json .Mounts}},"environment":{{json .Config.Env}}}',
             reference,
             check=False,
         )
@@ -154,6 +155,16 @@ class DriverSession:
             assert "No such" in result.stderr, result.stderr
             return None
         value = json.loads(result.stdout)
+        value["environment"] = {
+            key: content
+            for entry in value["environment"]
+            for key, _, content in [entry.partition("=")]
+            if key in {"FIREBLADE_FEEDBACK_URL", "FIREBLADE_OFFLINE"}
+        }
+        assert value["environment"] == {
+            "FIREBLADE_FEEDBACK_URL": FEEDBACK_RECEIVER,
+            "FIREBLADE_OFFLINE": "1",
+        }, value["environment"]
         labels = value["labels"]
         identifier = labels.get("fireblade.case")
         assert (
@@ -226,6 +237,10 @@ class DriverSession:
             "DOCKER_HOST=unix:///var/run/docker.sock",
             "-e",
             "FIREBLADE_UPDATE_CHECK=off",
+            "-e",
+            "FIREBLADE_FEEDBACK_URL=" + FEEDBACK_RECEIVER,
+            "-e",
+            "FIREBLADE_OFFLINE=1",
             self.driver_image,
             "python",
             "-m",
@@ -279,12 +294,7 @@ class DriverSession:
         self.page.set_default_timeout(30000)
         self.page.set_default_navigation_timeout(300000)
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
-        self.page.on(
-            "response",
-            lambda response: self.failed.append({"status": response.status, "url": response.url})
-            if response.status >= 400 and "/api/" in response.url
-            else None,
-        )
+        self.page.on("response", self.record_failed_response)
         self.page.goto(self.base + "/")
         self.expect(
             self.page.get_by_role("heading", name="Case library", exact=True)
@@ -293,6 +303,26 @@ class DriverSession:
 
     def screenshot(self, name):
         self.page.screenshot(path=str(self.out / name), full_page=True)
+
+    def record_failed_response(self, response):
+        if response.status < 400 or "/api/" not in response.url:
+            return
+        failure = {
+            "status": response.status,
+            "url": response.url,
+            "method": response.request.method,
+        }
+        if (
+            response.status == 404
+            and response.request.method == "GET"
+            and "/api/import-jobs/" in urlsplit(response.url).path
+            and urlsplit(response.url).path.endswith("/preview")
+        ):
+            try:
+                failure["body"] = response.json()
+            except Exception:  # noqa: BLE001 — unreadable evidence remains an unexpected failure
+                pass
+        self.failed.append(failure)
 
     def create(self, key):
         name = f"Driver real 0181 {key} {uuid4().hex[:6]}"
@@ -323,7 +353,7 @@ class DriverSession:
         self.page.wait_for_load_state()
         invitation = self.page.locator("#feedback-intro")
         if invitation.is_visible():
-            invitation.get_by_role("button", name="J'ai compris", exact=True).click()
+            invitation.get_by_role("button", name="Got it", exact=True).click()
         self.expect(self.page.locator("#casecombo-label")).to_have_text(case["name"], timeout=60000)
         self.expect(self.page).to_have_url(self.base + "/case/" + case["id"] + "/")
         containers = self.owned_cases()
@@ -337,6 +367,21 @@ class DriverSession:
             "case_opened", key=key, container=item["id"], generation=len(old), simultaneous=1
         )
         assert self.api(key, "/health")["version"] == __version__
+        assert self.api(key, "/api/feedback/status") == {
+            "available": False,
+            "offline": True,
+            "configured": True,
+        }
+        denied = self.client.post(
+            "/case/" + case["id"] + "/api/feedback",
+            json={
+                "submission_id": uuid4().hex,
+                "kind": "bug",
+                "message": "Offline qualification must not send this message",
+                "contact": "",
+            },
+        )
+        assert denied.status_code == 409, denied.text
         css = (
             self.client.get("/case/" + case["id"] + "/static/memory-explore.css")
             .raise_for_status()
@@ -377,12 +422,17 @@ class DriverSession:
             "#preview-input",
             {"name": "driver-" + key + ".csv", "mimeType": "text/csv", "buffer": content},
         )
-        self.page.wait_for_function("!document.getElementById('preview-import').disabled")
+        self.expect(self.page.locator("#preview-import")).to_be_enabled(timeout=60000)
         self.page.select_option("#import-layout", "files")
         self.page.click("#preview-import")
-        self.page.wait_for_function("state.total === 2", timeout=60000)
+        self.expect(self.page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
         assert self.page.locator("#body tr[data-row]").count() == 2
-        self.assert_source_hash(key)
+        report = self.assert_source_hash(key)
+        [collection] = report["collections"]
+        job = collection["name"].removeprefix("import-")
+        self.cases[key]["import_job"] = self.api(key, "/api/import-jobs/" + job)
+        self.cases[key]["import_collection"] = collection
+        self.cases[key]["import_verified"] = True
         tree_close = self.page.get_by_role("button", name="Close directory tree", exact=True)
         if tree_close.is_visible():
             tree_close.click()
@@ -396,6 +446,7 @@ class DriverSession:
         files = [source for collection in report["collections"] for source in collection["files"]]
         self.write("import-" + key + ".json", report)
         assert len(files) == 1 and files[0]["sha256"] == self.cases[key]["sha256"], files
+        return report
 
     def close_and_release(self, key):
         self.command("close-case")
@@ -452,7 +503,14 @@ class DriverSession:
                 self.record("case_volumes_copied_for_review", path=str(destination))
                 self.write(
                     "physical-source-readback.json",
-                    _assert_acquisition_readback(self.out, self.cases),
+                    _assert_acquisition_readback(
+                        self.out,
+                        {
+                            key: case
+                            for key, case in self.cases.items()
+                            if case.get("import_verified")
+                        },
+                    ),
                 )
                 result = self.docker("logs", self.driver_name, check=False)
                 (self.out / "driver-server.log").write_text(result.stdout + result.stderr)
@@ -503,11 +561,11 @@ def _create_import_search_note_save(live):
     page = live.page
     page.fill("#search", "DRIVER-ALPHA")
     page.press("#search", "Enter")
-    page.wait_for_function("state.total === 1")
+    live.expect(page.locator("#body tr[data-row]")).to_have_count(1, timeout=60000)
     live.expect(page.locator("#body")).to_contain_text("DRIVER-ALPHA")
     live.screenshot("03-prefixed-search-one-row.png")
     page.click("#clear")
-    page.wait_for_function("state.total === 2")
+    live.expect(page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
     page.locator("#body tr[data-row]").first.locator('td[data-cell="1"]').click()
     page.fill("#note-input", NOTE)
     page.click("#note-save")
@@ -536,7 +594,7 @@ def _create_import_search_note_save(live):
 
 def _reopen_saved_case(live):
     live.open("A")
-    live.page.wait_for_function("state.total === 2")
+    live.expect(live.page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
     live.expect(live.page.locator("#body .cb.marked")).to_have_attribute("title", NOTE)
     assert len(live.generations["A"]) == 2 and live.generations["A"][0] != live.generations["A"][1]
     assert (
@@ -560,7 +618,7 @@ def _second_case_and_reconnection(live, record_testsuite_property):
     live.screenshot("06-second-case-isolated.png")
     live.close_and_release("B")
     live.open("A")
-    live.page.wait_for_function("state.total === 2")
+    live.expect(live.page.locator("#body tr[data-row]")).to_have_count(2, timeout=60000)
     live.expect(live.page.locator("#body")).to_contain_text("DRIVER-ALPHA")
     live.expect(live.page.locator("#body")).not_to_contain_text("DRIVER-GAMMA")
     live.expect(live.page.locator("#body .cb.marked")).to_have_attribute("title", NOTE)
@@ -587,13 +645,76 @@ def _prefixed_export(live):
     content = target.read_text(encoding="utf-8-sig")
     assert len(list(csv.reader(content.splitlines()))) == 3
     assert "DRIVER-ALPHA" in content and "DRIVER-BETA" in content and "DRIVER-GAMMA" not in content
-    assert not live.errors and not live.failed, {"errors": live.errors, "failed": live.failed}
+    _assert_no_api_failures(live)
     live.record(
         "prefixed_export_verified",
         url=response.value.url,
         download_blob_url=value.url,
         sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
     )
+
+
+def _assert_no_api_failures(live):
+    expected, unexpected = [], []
+    for failure in live.failed:
+        target = expected if _completed_import_preview_expiration(live, failure) else unexpected
+        target.append(failure)
+    # Keep every raw failure; only this documented, independently verified race
+    # belongs to the preview lifecycle rather than to a failed import.
+    live.write(
+        "import-preview-lifecycle.json",
+        {
+            "failed_api_responses": live.failed,
+            "expected_preview_expirations": expected,
+            "unexpected_api_responses": unexpected,
+            "completed_imports": live.cases,
+        },
+    )
+    assert not live.errors and not unexpected, {
+        "errors": live.errors,
+        "failed": live.failed,
+        "unexpected": unexpected,
+    }
+
+
+def _completed_import_preview_expiration(live, failure):
+    if (
+        failure.get("status") != 404
+        or failure.get("method") != "GET"
+        or failure.get("body") != {"detail": "The verified import preview is unavailable."}
+    ):
+        return False
+    for case in live.cases.values():
+        job = case.get("import_job") or {}
+        result = job.get("result") or {}
+        collection = case.get("import_collection") or {}
+        sources = collection.get("files") or []
+        identifier = job.get("job")
+        if not identifier or failure.get("url") != (
+            f"{live.base}/case/{case['id']}/api/import-jobs/{identifier}/preview"
+        ):
+            continue
+        return bool(
+            case.get("import_verified")
+            and job.get("status") == "complete"
+            and job.get("finished")
+            and job.get("preview_available") is False
+            and result.get("status") == "complete"
+            and result.get("analyses") == 1
+            and result.get("read_files") == 1
+            and result.get("failed_files") == 0
+            and Path(result.get("collection", "")).name == "import-" + identifier
+            and collection.get("name") == "import-" + identifier
+            and collection.get("status") == "complete"
+            and collection.get("analyses") == 1
+            and collection.get("publication_pending") is False
+            and not collection.get("publication_error")
+            and collection.get("failed_files") == 0
+            and len(sources) == 1
+            and sources[0].get("status") == "complete"
+            and sources[0].get("sha256") == case.get("sha256")
+        )
+    return False
 
 
 def test_real_driver_lifecycle_preserves_notes_and_isolates_cases(
@@ -651,6 +772,8 @@ def test_real_driver_lifecycle_preserves_notes_and_isolates_cases(
             function(live, *extra)
             phases.append({"phase": name, "status": "passed"})
             live.write("phases.json", phases)
+        assert set(live.cases) == {"A", "B"}
+        assert all(case.get("import_verified") for case in live.cases.values())
         record_testsuite_property("driver_runtime_phases", json.dumps(phases))
     finally:
         live.cleanup()

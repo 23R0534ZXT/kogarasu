@@ -242,9 +242,7 @@ def base_checks(
     """What every import owes: it ends, every file has a line in the report, nothing is in error."""
     checks = []
     # the files inventory the import writes for the binaries is not a file of the source
-    accounted = len(
-        [item for item in observed["files"] if "/results/inventory/" not in item.get("path", "")]
-    )
+    accounted = sum(not item.get("generated", False) for item in observed["files"])
     checks.append(
         Check(
             "every-file-accounted-for",
@@ -344,12 +342,11 @@ def check_exports(expected: dict, observed: dict) -> list[Check]:
     """The csv and the tsv carry the same schema and are read as one family: their rows add up."""
     want = expected.get("exports_rows")
     # the files inventory (one line per binary of the pack) is not an export of the pack
-    listed = "/results/inventory/"
     readable = sum(
         1
         for item in observed["files"]
         if item.get("status") == "complete"
-        and listed not in item.get("path", "")
+        and not item.get("generated", False)
         and "Inventory" not in item.get("tools", [])
     )
     got = sum(

@@ -92,8 +92,10 @@ def test_driver_keeps_unassigned_legacy_photos_until_the_operator_moves_them(tmp
         tmp_path / "volumes",
         tmp_path / "certificates",
         docker=docker,
-        case_uid=os.getuid(),
-        case_gid=os.getgid(),
+        # This checks annex preservation with mock Docker, including hosts
+        # without POSIX ownership APIs. Keep the real owner where supported.
+        case_uid=os.getuid() if hasattr(os, "getuid") else None,
+        case_gid=os.getgid() if hasattr(os, "getgid") else None,
     )
     case_id = agency.create("Training archive")["id"]
     volume = agency.volumes.library(case_id)

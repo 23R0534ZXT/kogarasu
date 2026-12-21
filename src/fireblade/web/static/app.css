@@ -1772,7 +1772,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .recovery-type-images{color:#327d58}.recovery-type-documents{color:#356b9c}.recovery-type-archives{color:#916a28}.recovery-type-executables{color:#7b5695}.recovery-type-artifacts{color:#8a5838}
 :root[data-theme=dark] .recovery-type-images{color:#8fc9a9}:root[data-theme=dark] .recovery-type-documents{color:#98bde0}:root[data-theme=dark] .recovery-type-archives{color:#d7b97e}:root[data-theme=dark] .recovery-type-executables{color:#c6a9dc}:root[data-theme=dark] .recovery-type-artifacts{color:#dbb092}
 @media(max-width:1150px){#recovery-inspector{flex-basis:270px;width:270px}#recovery-setup{flex-basis:250px;width:250px}}
-@media(max-width:980px){#recovery-view{overflow:auto}.recovery-workbench{flex-direction:column;overflow:visible}.recovery-output{overflow:visible;flex:none}#recovery-setup{width:auto;flex:none;border-right:0;border-bottom:3px double var(--border);overflow:visible}.recovery-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.recovery-step{margin:0}.recovery-launch{grid-column:2;grid-row:2}.recovery-grid{max-height:45vh}.recovery-result-panes{min-height:270px}#recovery-options{margin:0}.recovery-toolbar h2{flex:1 1 100%}}
+@media(max-width:980px){#recovery-view{overflow:auto}.recovery-workbench{flex:none;flex-direction:column;overflow:visible}.recovery-output{overflow:visible;flex:none}#recovery-setup{width:auto;flex:none;border-right:0;border-bottom:3px double var(--border);overflow:visible}.recovery-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.recovery-step{margin:0}.recovery-launch{grid-column:2;grid-row:2}.recovery-grid{max-height:45vh}.recovery-result-panes{min-height:270px}#recovery-options{margin:0}.recovery-toolbar h2{flex:1 1 100%}}
 @media(max-width:650px){.recovery-form{display:block}.recovery-step,#recovery-options{margin-bottom:8px}.recovery-result-panes{flex-direction:column}#recovery-inspector{max-width:100%;width:100%;flex:none;border-left:0;border-top:3px double var(--border)}.recovery-toolbar .btn{font-size:11px}#recovery-provenance{grid-template-columns:minmax(0,1fr);gap:2px}#recovery-provenance dd{margin-bottom:5px}.recovery-history .btn{font-size:11px}#recovery-manifest{flex:1}.recovery-kinds button{font-size:11px}}
 /* Compact family rows keep the three setup steps visible in a desktop pane. */
 .recovery-format-family{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;padding:2px 4px;margin-top:3px}
@@ -1788,3 +1788,11 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #recovery-ready span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:980px){#recovery-setup{overflow:visible}.recovery-form{display:block;height:auto}.recovery-setup-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;overflow:visible}.recovery-setup-fields>#recovery-options{grid-column:1 / -1}.recovery-launch{margin:0 7px 7px}}
 @media(max-width:650px){.recovery-setup-fields{display:block}}
+
+#feedback-modal .dialog { width: min(520px, calc(100vw - 16px)); border-radius: 2px; }
+#feedback-modal .feedback-field { display: flex; flex-direction: column; gap: 5px; margin-top: 12px; }
+#feedback-modal textarea { width: 100%; min-height: 120px; resize: vertical; font: inherit; }
+#feedback-modal input, #feedback-modal select { font: inherit; }
+#feedback-modal .is-error { color: var(--status-error); }
+#feedback-result { min-height: 2.5em; overflow-wrap: anywhere; }
+#feedback-send { font-weight: 700; }
