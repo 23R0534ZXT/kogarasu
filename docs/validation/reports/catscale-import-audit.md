@@ -299,3 +299,41 @@ corrected code; the old-state campaign does not qualify those later changes.
 The actual user collection was not provided. This public corpus and archive
 matrix cannot establish compatibility, completeness or 10× performance for every
 distribution, locale, damaged archive, encryption variant or future collector version.
+
+## Frozen-runtime qualification and Windows source follow-up
+
+At `6f96f8ab`, the complete independent public oracles passed again: 212,631 rows,
+5,158,311 cells, exactly 151 justified corrections and all 111,779 dated clocks.
+The focused campaign passed 582 tests, including 157 new CatScale cases. The full
+GUI campaign passed 488 cases with four helper-dependent skips; two dialog cases
+subsequently passed with a real isolated .NET helper, and the other two use the
+same validation functions executed by the native Windows EXE. An additional 49
+managed-reader cases passed; a CLR4-specific case remained skipped on Linux.
+
+The exact-source [Host CI](https://github.com/23R0534ZXT/kogarasu/actions/runs/50869019001)
+passed 4,772 core cases, 934 browser cases, 22 real-image cases and the actual
+Driver lifecycle. Three build commands were verified with `--no-cache --pull`;
+standard offline installation and the required real-kernel isolation case passed.
+Conditional skips remain recorded. The recette retains one explicit known limit:
+a pinned dirty UsrClass.dat has no transaction logs, so only its readable base is
+available. Native Windows passed 47 relocated-EXE checks, 56 visual checks, 43
+3-GiB checks, four 320-analysis checks and three UNC/long-path cases.
+
+The three monolithic Windows source suites reached 45 minutes with failures and
+were stopped automatically. They do not qualify the entire source suite. The
+follow-up partitions Pytest's actual complete collection into seven disjoint file
+groups per Python version, retains all test files, and reports separate manifests
+and JUnit. Portable fixtures now use native paths, executable names and filesystem
+timestamps actually stored. Linux-only shell and acquisition-store prerequisites
+are explicit and narrowly scoped; all 51 portable Recovery cases remain active
+on Windows, while its 23 POSIX-store scenarios continue to execute on Linux.
+
+Qualification tooling also fixes a cross-drive translation-inventory failure,
+false-zero Windows latency measurements by using the high-resolution interval
+clock, and generated-file accounting by using the API's explicit receipt flag.
+The latency threshold and source-integrity assertions are unchanged. The Qt focus
+probe waits for its original scrollbar-range precondition within the existing
+deadline; native confirmation belongs to the new Windows jobs. The follow-up
+changes tests, CI and qualification tools; application and worker source remain
+byte-identical to the qualified `6f96f8ab` runtime. Final source-job results are
+tracked on [PR #61](https://github.com/23R0534ZXT/kogarasu/pull/61).
