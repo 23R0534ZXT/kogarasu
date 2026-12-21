@@ -358,12 +358,13 @@ Eight new PDF/ODT cases first failed against the previous code, then passed with
 the correction, including renderer refusal, timeout, publication failure,
 previous-deliverable retention and temporary-directory cleanup.
 
-The native candidate must still pass the normal Windows source matrix and fresh
-Host qualification. Diagnostic runs confine their default temporary directory
-to a private short root for observation; their reports explicitly do not certify
-standard operating-system temporary-directory settings. Normal source jobs do
-not apply this diagnostic override. The performance target and archive limits
-above remain unchanged.
+Release qualification includes the normal Windows source matrix and a fresh
+Host build; the final source-job results are tracked on [PR #61](https://github.com/23R0534ZXT/kogarasu/pull/61).
+Diagnostic runs confine their default temporary directory to a private short
+root for observation; their reports explicitly do not certify standard
+operating-system temporary-directory settings. Normal source jobs do not apply
+this diagnostic override. The performance target and archive limits above remain
+unchanged.
 
 
 ## Recovery workspace on narrow screens
@@ -380,3 +381,19 @@ native hit checks and eight actual file/manifest downloads cover 1,400- and
 390-pixel widths in both themes. The original failing flow and an actual status
 interception at a nearby viewport height remain preserved as evidence; clicking
 is not forced and no pointer interception or timeout is suppressed.
+
+## Concurrent receipt publication on Windows
+
+The final source matrix exposed an NTFS permission refusal when two threads
+replaced the same receipt concurrently. A process-local mutex now covers only
+the final `os.replace`; encoding, unique temporary files and stream closure remain
+parallel. Errors propagate without retries, and unsuccessful publication retains
+the previous complete receipt and removes its temporary file.
+
+The deterministic regression first reproduced three overlapping-publication
+failures, then passed all five new cases. A separate [native Windows/Python 3.11
+run](https://github.com/23R0534ZXT/kogarasu/actions/runs/50913449348) passed all six
+targeted tests without skips and all 800 real concurrent calls: 400 complete JSON
+receipts, no exceptions, no leaked temporary files. This is an in-process
+publication correction; the probe does not establish interprocess coordination
+or a comparative speedup.
