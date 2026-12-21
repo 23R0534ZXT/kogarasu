@@ -1,6 +1,7 @@
 import csv
 import io
 import lzma
+import os
 import tarfile
 import zipfile
 from pathlib import Path
@@ -442,7 +443,7 @@ def test_extracted_catscale_links_are_inventoried_without_opening_targets(tmp_pa
             "path": str(tracked),
             "status": "inventoried",
             "kind": "symlink",
-            "target": str(other),
+            "target": os.readlink(tracked),
             "rows": 1,
         }
     ]
