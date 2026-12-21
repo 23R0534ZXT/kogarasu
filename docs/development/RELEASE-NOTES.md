@@ -14,7 +14,7 @@ and the standard offline installation at the same source revision.
   portable source directories also remain eligible for subsequent archival.
 - **Feedback:** a raised gold button beside Checklist opens the project's GitHub
   Issues page. A startup invitation explains how to report bugs and suggest
-  improvements; dismissal lasts for the browser-tab session. Feedback is available
+  improvements; dismissal lasts for the browser session across tool tabs. Feedback is available
   before a case is opened and does not attach case contents automatically.
 - **Files & recovery:** fully verified outputs survive a stop or scan deadline.
   Publication has a separate bounded 120-second verification budget. JPEG metadata

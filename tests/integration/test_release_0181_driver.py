@@ -320,6 +320,10 @@ class DriverSession:
             )
         self.page.get_by_role("link", name=case["name"], exact=True).click(timeout=300000)
         self.page.wait_for_selector("#menubar", timeout=60000)
+        self.page.wait_for_load_state()
+        invitation = self.page.locator("#feedback-intro")
+        if invitation.is_visible():
+            invitation.get_by_role("button", name="J'ai compris", exact=True).click()
         self.expect(self.page.locator("#casecombo-label")).to_have_text(case["name"], timeout=60000)
         self.expect(self.page).to_have_url(self.base + "/case/" + case["id"] + "/")
         containers = self.owned_cases()

@@ -13,7 +13,9 @@ an explicit click; no case content is attached automatically.
 
 The French welcome explains the requested message, with **Feedback** and
 **J'ai compris** actions. Show it before the workspace becomes interactive, once
-per browser-tab session after dismissal. Escape dismisses it too; keyboard focus
+per browser session after dismissal, including new tool tabs. Use a first-party
+session cookie containing only the dismissal flag, with tab session storage as
+a fallback. Escape dismisses it too; keyboard focus
 stays in the dialog and returns to the header button. Blocked session storage
 must still allow the analyst to close the window and use the app.
 

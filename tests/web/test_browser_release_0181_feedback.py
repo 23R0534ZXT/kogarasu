@@ -79,12 +79,32 @@ def test_dismissal_survives_reload_but_a_new_session_is_invited(feedback_browser
     expect(fresh_page.get_by_role("dialog", name="Kogarasu a besoin de vous")).to_be_visible()
 
 
-def test_blocked_session_storage_does_not_block_startup(feedback_browser, server):
+def test_dismissal_is_shared_with_a_new_tool_tab_in_the_same_browser_session(
+    feedback_browser, server
+):
+    context, page = open_start(feedback_browser, server)
+    acknowledge(page)
+    child = context.new_page()
+    child.goto(server[0] + "/")
+    expect(child.get_by_role("dialog", name="Kogarasu a besoin de vous")).not_to_be_visible()
+    expect(child.locator("#version")).to_contain_text("Host")
+
+
+@pytest.mark.parametrize("cookies_available", [True, False])
+def test_blocked_session_storage_does_not_block_startup(
+    feedback_browser, server, cookies_available
+):
     context = feedback_browser.new_context()
     context.add_init_script(
         "Object.defineProperty(window, 'sessionStorage', {get() {"
         "throw new DOMException('Storage blocked', 'SecurityError'); }});"
     )
+    if not cookies_available:
+        context.add_init_script(
+            "Object.defineProperty(Document.prototype, 'cookie', {get() {"
+            "throw new DOMException('Cookies blocked', 'SecurityError'); }, set() {"
+            "throw new DOMException('Cookies blocked', 'SecurityError'); }});"
+        )
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))

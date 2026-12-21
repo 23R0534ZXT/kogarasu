@@ -271,6 +271,10 @@ def run(
         try:
             page.goto(url.rstrip("/") + "/")
             page.wait_for_selector("#menubar")
+            invitation = page.locator("#feedback-intro")
+            if invitation.is_visible():
+                tour.shot("startup feedback invitation")
+                invitation.get_by_role("button", name="J'ai compris", exact=True).click()
             page.wait_for_timeout(1200)
             tour.shot("start")
             page.click('.tabs .tab:text-is("Cases")')

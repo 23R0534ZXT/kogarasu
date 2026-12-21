@@ -13348,6 +13348,9 @@ let feedbackIntroResolve = null;
 
 function showFeedbackWelcome() {
   try {
+    if (document.cookie.split(";").some(item => item.trim() === "kogarasu-feedback-intro=dismissed")) return Promise.resolve();
+  } catch (_) { /* A refused cookie can fall back to storage for this tab. */ }
+  try {
     if (window.sessionStorage.getItem("kogarasu-feedback-intro") === "dismissed") return Promise.resolve();
   } catch (_) { /* The invitation must work when browser storage is unavailable. */ }
   $("feedback-button").focus({ preventScroll: true });
@@ -13359,6 +13362,10 @@ function closeModals({ progressTransition = false } = {}) {
   if (feedbackIntroResolve) {
     const resolve = feedbackIntroResolve;
     feedbackIntroResolve = null;
+    try {
+      document.cookie = "kogarasu-feedback-intro=dismissed; Path=/; SameSite=Strict"
+        + (location.protocol === "https:" ? "; Secure" : "");
+    } catch (_) { /* Remembering the invitation never prevents dismissal. */ }
     try { window.sessionStorage.setItem("kogarasu-feedback-intro", "dismissed"); }
     catch (_) { /* Closing the invitation never depends on browser storage. */ }
     resolve();

@@ -170,9 +170,46 @@ jobs:
           FIREBLADE_IMAGE_URL=http://127.0.0.1:8080 FIREBLADE_IMAGE_PACK=/pack \
           FIREBLADE_IMAGE_PACK_LOCAL="$PWD/artifacts/pack/Fireblade-Test-Pack-v1" \
             python -m pytest tests/image -q -p no:cacheprovider --confcutdir=tests/image
+      - name: Build the real Driver for the case lifecycle qualification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/host/Dockerfile.driver
+          load: true
+          tags: fireblade-driver:ci
+          cache-from: type=gha,scope=driver
+      - name: Qualify the actual Driver and Host through their browser interface
+        shell: bash
+        env:
+          DOCKER_HOST: unix:///var/run/docker.sock
+          TMPDIR: ${{ runner.temp }}/d0181
+          FIREBLADE_DRIVER_TEST_IMAGE: fireblade-driver:ci
+          FIREBLADE_HOST_TEST_IMAGE: fireblade:ci
+          FIREBLADE_DRIVER_TEST_ARTIFACTS: ${{ github.workspace }}/artifacts/driver-lifecycle
+        run: |
+          set -euo pipefail
+          mkdir -p "$TMPDIR"
+          python -m pytest tests/integration/test_release_0181_driver.py -q \
+            -p no:cacheprovider --confcutdir=tests/integration \
+            --junitxml=artifacts/driver-lifecycle.xml
+          python - <<'PY'
+          import json, os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          cases = ET.parse('artifacts/driver-lifecycle.xml').findall('.//testcase')
+          assert len(cases) == 1
+          assert cases[0].get('name') == 'test_real_driver_lifecycle_preserves_notes_and_isolates_cases'
+          assert not any(cases[0].find(kind) is not None for kind in ('failure', 'error', 'skipped'))
+          Path('artifacts/driver-lifecycle-qualified.json').write_text(json.dumps({
+              'passed': True, 'executed': 1, 'skipped': 0, 'commit': os.environ['GITHUB_SHA']
+          }, indent=2) + '\n')
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Recette-report
-          path: artifacts/recette.json
+          path: |
+            artifacts/recette.json
+            artifacts/driver-lifecycle.xml
+            artifacts/driver-lifecycle-qualified.json
+            artifacts/driver-lifecycle/
           retention-days: 30

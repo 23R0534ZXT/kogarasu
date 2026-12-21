@@ -1,0 +1,347 @@
+{
+  "schema": 1,
+  "version": "0.18.1",
+  "validated_commit": "a850cd7db9f516208c6ac92d902e4809299020cd",
+  "native_and_clean_build_run": {
+    "id": 50759944658,
+    "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658",
+    "status": "completed",
+    "conclusion": "success"
+  },
+  "checks": {
+    "windows": {
+      "passed": 19,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0,
+      "duplicates": 0,
+      "source_python_modules_verified": 271,
+      "junit_sha256": "300a13a687c465ec834526419df4c847c99ac5bb8f5a8ee0659b7d0e08dc45f9",
+      "results": [
+        {
+          "nodeid": "tests/core/test_native_batches.py::test_evtx_summary_validates_localized_record_counts[\\xa0-oem]",
+          "status": "passed",
+          "seconds": "0.072"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_installed_7zip_reads_ordinary_cab_and_7z",
+          "status": "passed",
+          "seconds": "0.146"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_windows_pipes_enforce_bounds_and_cancellation",
+          "status": "passed",
+          "seconds": "0.019"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_failed_windows_7zip_member_keeps_no_corrupt_output",
+          "status": "passed",
+          "seconds": "0.041"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_windows_encrypted_headers_verify_before_returning_members",
+          "status": "passed",
+          "seconds": "0.136"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_windows_decoder_discovery_ignores_files_in_current_directory",
+          "status": "passed",
+          "seconds": "0.001"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_reads_named_verified_members_together",
+          "status": "passed",
+          "seconds": "0.116"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_solid_7zip_reads_named_members_including_nested_directories",
+          "status": "passed",
+          "seconds": "0.069"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_solid_7zip_retries_individually_on_crc_mismatch",
+          "status": "passed",
+          "seconds": "0.423"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_retries_individually_if_decoders_disagree[bytes]",
+          "status": "passed",
+          "seconds": "0.397"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_retries_individually_if_decoders_disagree[missing_name]",
+          "status": "passed",
+          "seconds": "0.383"
+        },
+        {
+          "nodeid": "tests/core/test_external_archives_windows.py::test_solid_cab_preserves_shared_budget_and_cancels_before_publication",
+          "status": "passed",
+          "seconds": "0.070"
+        },
+        {
+          "nodeid": "tests/web/test_upload_folder.py::test_sibling_mkdir_during_windows_upload_path_resolution",
+          "status": "passed",
+          "seconds": "0.002"
+        },
+        {
+          "nodeid": "tests/web/test_upload_folder.py::test_extended_upload_parent_requires_a_matching_physical_ancestor",
+          "status": "passed",
+          "seconds": "0.002"
+        },
+        {
+          "nodeid": "tests/core/test_audit_fix_ingestion_plugins.py::test_dictionary_reader_keeps_the_union_and_nonnull_types[FIREBLADE_LEGACY_PLUGIN_HOST-FIREBLADE_LEGACY_PLUGIN_FIXTURE-LegacyDictionaryReader]",
+          "status": "passed",
+          "seconds": "0.293"
+        },
+        {
+          "nodeid": "tests/core/test_native_windows_storage.py::test_windows_extended_long_unicode_paths",
+          "status": "passed",
+          "seconds": "0.081"
+        },
+        {
+          "nodeid": "tests/core/test_native_windows_storage.py::test_actual_unc_import_export_reopen_and_source_alias_protection",
+          "status": "passed",
+          "seconds": "8.902"
+        },
+        {
+          "nodeid": "tests/windows/test_native.py::test_default_case_directory_is_user_local_appdata",
+          "status": "passed",
+          "seconds": "1.375"
+        },
+        {
+          "nodeid": "tests/windows/test_native.py::test_windows_locked_export_keeps_existing_file",
+          "status": "passed",
+          "seconds": "0.071"
+        }
+      ],
+      "bsdtar_version": "bsdtar 3.8.11 - libarchive 3.8.11 liblzma/5.8.5 cng/2.0 libb2/bundled",
+      "bsdtar_sha256": "c338963bfee9f935340fcb6c3afba97777fee809c6cf8e08f3a823da1562e417",
+      "native_batch_verified": true
+    },
+    "kernel": {
+      "passed": 1,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0,
+      "duplicates": 0,
+      "source_python_modules_verified": 271,
+      "junit_sha256": "cf7fc2675fcc256646a07120d125c9b51714010c7f9ff1e25d33d47c7c139ba9",
+      "results": [
+        {
+          "nodeid": "tests/test_memory_worker_sandbox.py::test_worker_reads_its_dump_and_symbols_and_denies_another_cases_data_and_network",
+          "status": "passed",
+          "seconds": "0.035"
+        }
+      ],
+      "landlock_abi": 8,
+      "kernel": "7.0.0-1020-azure"
+    },
+    "host": {
+      "passed": true,
+      "image_id": "sha256:653c506633b79c823442716eace4ef6b09a9ac806d8e6c611ab1a33b2d34ad8d",
+      "files_verified": 250,
+      "worker_files_verified": 13,
+      "clean_no_cache_pull_build": true,
+      "registry_push": false
+    },
+    "driver": {
+      "passed": true,
+      "image_id": "sha256:49d413b794584e61c63d8c9047fb858148a3ada0cb8ae430e8ccc1fe6083ebe1",
+      "files_verified": 191,
+      "worker_files_verified": 0,
+      "clean_no_cache_pull_build": true,
+      "registry_push": false
+    },
+    "offline": {
+      "passed": true,
+      "commit": "a850cd7db9f516208c6ac92d902e4809299020cd",
+      "image_id": "sha256:653c506633b79c823442716eace4ef6b09a9ac806d8e6c611ab1a33b2d34ad8d",
+      "version": "0.18.1",
+      "standard_installer": true,
+      "sha256": "143fca64d5c1a8a921d5f310f5555bb621483987cf0d000a923502a3dd3c23c9",
+      "bytes": 607817731
+    }
+  },
+  "artifacts": [
+    {
+      "id": 17420507455,
+      "name": "candidate-offline-linux-amd64",
+      "size_in_bytes": 603805514,
+      "digest": "sha256:d3400a449be2e8d5974632fa4352e18f9a0afc0f787ab2bd6473ca3d51b0a876",
+      "expires_at": "2026-12-28T08:30:13Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420507455",
+      "zip_verified_locally": false
+    },
+    {
+      "id": 17420442149,
+      "name": "qualification-windows",
+      "size_in_bytes": 1550166,
+      "digest": "sha256:26cac9d1258e047dcb68f4e310eaa78bcfd7b6db51e2e05ba8af0c672f342160",
+      "expires_at": "2027-01-20T08:30:53Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420442149",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17420228312,
+      "name": "qualification-host",
+      "size_in_bytes": 168513,
+      "digest": "sha256:a0cc5f292bc8d46ba781e9e4999567619fcbc3d8b8441a9904daa1cf10215557",
+      "expires_at": "2027-01-20T08:30:29Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420228312",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17420147420,
+      "name": "qualification-complete",
+      "size_in_bytes": 2050,
+      "digest": "sha256:538a36fead5b4f9b77cf9b92cb0f2180bba9c33314251cbaa3bee9c7ca71f539",
+      "expires_at": "2027-01-20T08:31:03Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17420147420",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17419634655,
+      "name": "qualification-kernel",
+      "size_in_bytes": 16683,
+      "digest": "sha256:120550b1ec56769a3c2a8768b93e645e20961f2901ca63bdbf2c45e2c727f80f",
+      "expires_at": "2027-01-20T08:26:17Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17419634655",
+      "zip_verified_locally": true
+    },
+    {
+      "id": 17418924712,
+      "name": "qualification-driver",
+      "size_in_bytes": 85072,
+      "digest": "sha256:afe5481a26594c88e6f16a206290da28048cde48fae063c0bb6b18f43104b20a",
+      "expires_at": "2027-01-20T08:26:36Z",
+      "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944658/artifacts/17418924712",
+      "zip_verified_locally": true
+    }
+  ],
+  "unchanged_original_test_modules": {
+    "tests/core/test_native_batches.py": "d7cbd24627d8f4ea4ea7786f3bf51fe7278d5f04b51c2e646f809dea7047ad1d",
+    "tests/core/test_external_archives_windows.py": "859d8d60e343aff7edbcd99b0d1beb74205da58cd468ecf4402fbd9449e5a25f",
+    "tests/web/test_upload_folder.py": "75531b752670def6fb542ef710a0c98dcafdc592eb40857fc0738b0ee60782d3",
+    "tests/core/test_audit_fix_ingestion_plugins.py": "f538deddbe31b09d7d56e5b0d6cc4b87da05b698c8d7805fb6f414b800ad259e",
+    "tests/core/test_native_windows_storage.py": "028e6a47faf4234610f731187fdabc0996c43be7ea6e8f481ee062516ee92e51",
+    "tests/windows/test_native.py": "cc2ec3ce642060293e84900388903731f844d32f2c49a2155181eed1ad78b1c6",
+    "tests/test_memory_worker_sandbox.py": "a75b075605b8bf43e16c2ffe21b7e71185e6fb537d1c91ab9bd3abfc1d137b26"
+  },
+  "local_browser_campaign": {
+    "junit": "artifacts/publication-0.18.1/feedback-qualified-final.xml",
+    "passed": 65,
+    "skipped": 0,
+    "failures": 0,
+    "warnings": 51,
+    "seconds": 213.91,
+    "new_feedback_cases": 17,
+    "new_driver_navigation_cases": 1,
+    "new_cases": [
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_startup_invitation_supports_keyboard_and_unblocks_the_workspace"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_dismissal_survives_reload_but_a_new_session_is_invited"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_blocked_session_storage_does_not_block_startup"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[light-1400]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[light-760]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[light-700]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[light-640]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[light-390]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[dark-1400]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[dark-760]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[dark-700]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[dark-640]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_stays_beside_checklist_visible_and_legible[dark-390]"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_backdrop_click_cannot_move_keyboard_focus_out_of_the_invitation"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_french_invitation_declares_its_language_to_assistive_technology"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_in_the_invitation_also_resumes_startup"
+      },
+      {
+        "classname": "tests.web.test_browser_release_0181_feedback",
+        "name": "test_feedback_opens_github_without_case_data_or_an_opener"
+      },
+      {
+        "classname": "tests.web.test_browser_driver",
+        "name": "test_slow_initial_case_load_keeps_the_tab_chosen_after_the_invitation"
+      }
+    ]
+  },
+  "wheel": {
+    "wheel": "artifacts/qualification-0.18.1/dist/fireblade_forensics-0.18.1-py3-none-any.whl",
+    "sha256": "4656e9130ebb34bd0e86e7e4c98c96c61f22f7c0cdc1c488ad44019b6cef9c2c",
+    "version": "0.18.1",
+    "source_commit": "a850cd7db9f516208c6ac92d902e4809299020cd",
+    "expected_files": 318,
+    "missing": [],
+    "extra": [],
+    "mismatches": [],
+    "timestamp": "2026-12-21T08:29:52.234382+00:00",
+    "scope": "Python modules and declared static assets; Feedback candidate, not publication."
+  },
+  "complete_host_workflow": {
+    "id": 50759944048,
+    "status": "cancellation_requested",
+    "url": "https://github.com/23R0534ZXT/kogarasu/actions/runs/50759944048",
+    "failed_jobs": [
+      {
+        "name": "Host tests (core)",
+        "passed": 4523,
+        "failed": 3,
+        "skipped": 146
+      },
+      {
+        "name": "Host tests (browser-2)",
+        "passed": 192,
+        "failed": 1,
+        "skipped": 1
+      }
+    ],
+    "reason": "Startup welcome was repeated in new evidence tabs; visual tour did not acknowledge it. Correction verified locally and awaits a new candidate CI."
+  },
+  "published": false
+}
