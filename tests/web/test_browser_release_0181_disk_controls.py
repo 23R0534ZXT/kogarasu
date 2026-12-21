@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from _browser import browser_page
+from _browser import browser_page, requires_posix_host_store
 from conftest import make_case
 from playwright.sync_api import expect
 from test_browser_import_audit import _grid
@@ -200,6 +200,7 @@ def test_native_image_sort_filter_tree_then_analyse_preserves_rows_and_provenanc
         assert _digest(image.read_bytes()) == original
 
 
+@requires_posix_host_store
 def test_recovery_mib_budgets_survive_jobs_paging_previews_and_exact_downloads(server):
     name = "Recovery GUI byte budgets and second page"
     identifier = make_case(server, name)
@@ -225,9 +226,9 @@ def test_recovery_mib_budgets_survive_jobs_paging_previews_and_exact_downloads(s
         page.route("**/api/tasks/*", lambda route: held.append(route), times=1)
         page.get_by_role("tab", name="Files & recovery", exact=True).click()
         view = page.get_by_role("tabpanel", name="Files & recovery", exact=True)
-        expect(view.get_by_role("button", name="Start recovery", exact=True)).to_be_enabled()
         view.get_by_label("Image on Host", exact=True).fill(str(source))
         view.get_by_role("radio", name="Find by file type", exact=True).check()
+        expect(view.get_by_role("button", name="Start recovery", exact=True)).to_be_enabled()
         for checkbox in view.locator("[data-recovery-family]").all():
             checkbox.uncheck()
         documents = view.locator('.recovery-format-family:has([data-recovery-family="documents"])')

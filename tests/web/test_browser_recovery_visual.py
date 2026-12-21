@@ -8,7 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from _browser import browser_page
+from _browser import browser_page, requires_posix_host_store
 from conftest import make_case
 from PIL import Image
 from playwright.sync_api import expect
@@ -341,6 +341,7 @@ def test_recovery_kind_filters_rows_and_tabs_ignore_a_stale_run_preview(server):
         expect(view.locator(_IMAGE_PREVIEW)).not_to_be_visible()
 
 
+@requires_posix_host_store
 def test_recovery_real_png_thumbnail_is_visible_in_both_themes_and_narrow_view(server):
     name = "Recovery visual real PNG"
     case = make_case(server, name, "Host\nWK-13\n")

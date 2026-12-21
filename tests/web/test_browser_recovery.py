@@ -5,7 +5,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 
-from _browser import browser_page
+from _browser import browser_page, requires_posix_host_store
 from conftest import make_case
 from PIL import Image
 from playwright.sync_api import expect
@@ -240,6 +240,7 @@ def test_recovery_partition_offset_and_late_catalogue_stay_with_their_case(serve
         expect(view.get_by_label("Partition sector offset", exact=True)).to_have_value("0")
 
 
+@requires_posix_host_store
 def test_recovery_carves_a_real_image_and_downloads_exact_candidate_bytes(server):
     name = "Recovery real image"
     case = make_case(server, name, "Host\nWK-05\n")
