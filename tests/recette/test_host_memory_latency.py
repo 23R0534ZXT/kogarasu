@@ -183,6 +183,51 @@ def test_unmet_p95_threshold_fails_even_with_two_successful_probes(host_url, cap
     assert all(probe["p95_s"] > 0.000000001 for probe in report["probes"].values())
 
 
+def test_subtick_response_duration_cannot_pass_a_one_nanosecond_threshold(monkeypatch):
+    from types import SimpleNamespace
+
+    from scripts.recette import host_memory_latency
+
+    elapsed_ns = 0
+
+    def precise_clock():
+        return elapsed_ns / 1_000_000_000
+
+    def coarse_clock():
+        # Windows Python 3.11/3.12 monotonic can use GetTickCount64.
+        return (elapsed_ns // 15_625_000) * 15_625_000 / 1_000_000_000
+
+    def sleep(seconds):
+        nonlocal elapsed_ns
+        elapsed_ns += round(seconds * 1_000_000_000)
+
+    def request(method, path):
+        nonlocal elapsed_ns
+        assert (method, path) == ("GET", "/health")
+        elapsed_ns += 100_000
+        return {"status": "ok"}
+
+    monkeypatch.setattr(
+        host_memory_latency,
+        "time",
+        SimpleNamespace(monotonic=coarse_clock, perf_counter=precise_clock, sleep=sleep),
+    )
+    probes = host_memory_latency.measure(
+        SimpleNamespace(timeout=1, json=request),
+        {"health": ("/health", lambda body: body == {"status": "ok"})},
+        start_deadline=0.25,
+        interval=0.25,
+    )
+    assert probes["health"] == {
+        "attempts": 1,
+        "successes": 1,
+        "errors": 0,
+        "timeouts": 0,
+        "p95_s": 0.0001,
+    }
+    assert probes["health"]["p95_s"] > 0.000000001
+
+
 @pytest.mark.parametrize(
     ("threshold", "failure", "exit_code"),
     [([], "errors", 0), (["--max-p95", "1"], "errors", 1), (["--max-p95", "1"], "timeouts", 1)],

@@ -68,7 +68,7 @@ def measure(host, targets, start_deadline, interval):
         readings = samples[name]
         while True:
             with guard:
-                started = time.monotonic()
+                started = time.perf_counter()
                 if started >= start_deadline:
                     return
                 readings.append(("timeout", None))
@@ -80,10 +80,10 @@ def measure(host, targets, start_deadline, interval):
             except (OSError, http.client.HTTPException, ValueError):
                 outcome = "error"
             with guard:
-                finished = time.monotonic()
+                finished = time.perf_counter()
                 if finished <= started + host.timeout:
                     readings[-1] = (outcome, finished - started)
-            time.sleep(max(0, min(start_deadline, started + interval) - time.monotonic()))
+            time.sleep(max(0, min(start_deadline, started + interval) - time.perf_counter()))
 
     # The socket timeout measures inactivity. Bound the full wait even if a
     # server trickles data or name resolution blocks after the last start.
@@ -94,7 +94,7 @@ def measure(host, targets, start_deadline, interval):
     for worker in workers:
         worker.start()
     for worker in workers:
-        worker.join(max(0, finish_deadline - time.monotonic()))
+        worker.join(max(0, finish_deadline - time.perf_counter()))
     with guard:
         return {name: summarize(readings) for name, readings in samples.items()}
 
@@ -160,7 +160,9 @@ def main(argv=None):
         ),
     }
     started_unix_s = time.time()
-    started = time.monotonic()
+    # Older Windows monotonic clocks can quantize a fast response to zero.
+    # Keep request durations and all deadlines on the high-resolution clock.
+    started = time.perf_counter()
     probes = measure(host, targets, started + args.duration, args.interval)
     passed = all(
         probe["p95_s"] is not None
@@ -184,7 +186,7 @@ def main(argv=None):
                 "http_timeout_s": args.http_timeout,
                 "max_p95_s": args.max_p95,
                 "started_unix_s": started_unix_s,
-                "elapsed_s": round(time.monotonic() - started, 3),
+                "elapsed_s": round(time.perf_counter() - started, 3),
                 "probes": probes,
             },
             indent=2,
