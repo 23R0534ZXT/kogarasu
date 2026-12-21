@@ -1,10 +1,12 @@
 """Observe native stat/handle differences using only private synthetic files."""
 
 import json
+import linecache
 import os
 import platform
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from fireblade.core import destruction
@@ -16,6 +18,46 @@ PAYLOAD = bytes(range(256)) * 16
 
 def stat_fields(info):
     return {name: getattr(info, name, None) for name in STAT_FIELDS}
+
+
+@contextmanager
+def observe_identity(calls):
+    original = destruction._identity
+
+    def observed(info):
+        identity = original(info)
+        caller = sys._getframe(1)
+        try:
+            local = caller.f_locals
+            calls.append(
+                {
+                    "sequence": len(calls) + 1,
+                    "caller": {
+                        "file": caller.f_code.co_filename,
+                        "function": caller.f_code.co_name,
+                        "line": caller.f_lineno,
+                    },
+                    "argument_roles": [name for name, value in local.items() if value is info]
+                    or ["temporary expression"],
+                    "open_flags": local.get("flags"),
+                    "handles": {
+                        name: {"descriptor": local[name].fileno(), "mode": local[name].mode}
+                        for name in ("proof", "stream")
+                        if name in local and not local[name].closed
+                    },
+                    "fields": stat_fields(info),
+                    "identity": list(identity),
+                }
+            )
+        finally:
+            del caller
+        return identity
+
+    destruction._identity = observed
+    try:
+        yield
+    finally:
+        destruction._identity = original
 
 
 def snapshot(stage, path, **handles):
@@ -75,15 +117,25 @@ def main():
 
         victim = root / "destruction-observation.bin"
         victim.write_bytes(PAYLOAD)
-        report["destruction"] = {"before": stat_fields(victim.stat())}
+        identity_calls = []
+        report["destruction"] = {
+            "before": stat_fields(victim.stat()),
+            "identity_calls": identity_calls,
+            "observation": "Original _identity delegated unchanged; observation can affect timing.",
+        }
         try:
-            entries = destruction.plan([victim], root)
-            report["destruction"]["planned_identity"] = entries[0]["identity"]
-            report["destruction"]["record"] = destruction.destroy(
-                entries, "dod3", operator="Synthetic Windows CI diagnostic"
-            )
+            with observe_identity(identity_calls):
+                entries = destruction.plan([victim], root)
+                report["destruction"]["planned_identity"] = entries[0]["identity"]
+                report["destruction"]["record"] = destruction.destroy(
+                    entries, "dod3", operator="Synthetic Windows CI diagnostic"
+                )
         except Exception as error:
             report["destruction"]["error"] = {"type": type(error).__name__, "message": str(error)}
+        # Source lookup waits until the guarded operation has finished.
+        for call in identity_calls:
+            caller = call["caller"]
+            caller["source"] = linecache.getline(caller["file"], caller["line"]).strip()
         report["destruction"]["after_exists"] = victim.exists()
         if victim.exists():
             report["destruction"]["after"] = stat_fields(victim.stat())

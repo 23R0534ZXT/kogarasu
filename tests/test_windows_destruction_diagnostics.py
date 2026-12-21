@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pypdf import PdfReader
 
-from fireblade.core import destruction_certificate
+from fireblade.core import destruction, destruction_certificate
 
 
 @pytest.fixture
@@ -87,6 +87,7 @@ def test_identity_diagnostic_uses_private_fixtures_and_reports_named_stat_fields
 ):
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     diagnostic = importlib.import_module("scripts.windows.diagnose_destruction_identity")
+    original_identity = destruction._identity
 
     diagnostic.main()
 
@@ -115,4 +116,36 @@ def test_identity_diagnostic_uses_private_fixtures_and_reports_named_stat_fields
     assert Path(record["files"][0]["path"]).is_relative_to(tmp_path)
     assert record["files"][0]["size"] == 4096
     assert record["status"] in {"complete", "partial"}
+    calls = report["destruction"].get("identity_calls")
+    assert calls, "Observe the identities consumed by the actual destruction guards"
+    assert {"plan", "_planned_status", "_planned_stream"} <= {
+        call["caller"]["function"] for call in calls
+    }
+    for call in calls:
+        assert expected_fields <= call["fields"].keys()
+        assert call["argument_roles"]
+        assert isinstance(call["caller"]["line"], int)
+        assert call["caller"]["source"]
+        assert len(call["identity"]) == 6
+    assert destruction._identity is original_identity
     assert list(tmp_path.iterdir()) == []
+
+
+def test_identity_observer_delegates_and_restores_the_original_after_an_exception(tmp_path):
+    diagnostic = importlib.import_module("scripts.windows.diagnose_destruction_identity")
+    original_identity = destruction._identity
+    path = tmp_path / "private.bin"
+    path.write_bytes(b"data")
+    status = path.stat()
+    expected = original_identity(status)
+    calls = []
+
+    with pytest.raises(RuntimeError, match="Fixture interruption"):
+        with diagnostic.observe_identity(calls):
+            assert destruction._identity(status) == expected
+            raise RuntimeError("Fixture interruption")
+
+    assert destruction._identity is original_identity
+    assert calls[0]["fields"]["st_size"] == 4
+    assert "status" in calls[0]["argument_roles"]
+    assert calls[0]["identity"] == expected
