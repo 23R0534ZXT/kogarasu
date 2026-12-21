@@ -202,7 +202,7 @@ def make_case(server, name, csv_text=None, organization="files"):
     (evidence / identifier).mkdir()
     if csv_text is not None:
         source = evidence / identifier / "events.csv"
-        source.write_text(csv_text)
+        source.write_text(csv_text, encoding="utf-8", newline="")
         started = httpx.post(
             f"{base}/api/cases/{identifier}/import-jobs",
             data={"source": str(source), "organization": organization},
