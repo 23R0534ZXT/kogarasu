@@ -702,6 +702,44 @@ def check_tar_end(archive):
             raise tarfile.ReadError("Additional data after the TAR end records was not imported")
 
 
+class GzipTarStream:
+    """Forward-only TAR cursor with a view onto each decoded gzip block."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.block = memoryview(b"")
+        self.position = 0
+
+    def tell(self):
+        return self.position
+
+    def seekable(self):
+        return False
+
+    def seek(self, position):
+        if position < self.position:
+            raise tarfile.StreamError("seeking backwards is not allowed")
+        for _ in self.views(position - self.position):
+            pass
+        return self.position
+
+    def views(self, size):
+        while size > 0:
+            if not self.block:
+                self.block = memoryview(self.stream.read(GZIP_TAR_BLOCK_SIZE))
+                if not self.block:
+                    return
+            width = min(size, len(self.block))
+            view = self.block[:width]
+            self.block = self.block[width:]
+            self.position += width
+            size -= width
+            yield view
+
+    def read(self, size):
+        return b"".join(self.views(size))
+
+
 def parse(source, output, *, label=None, link_target=None, request_password=None, on_progress=None):
     """Write one CSV per family, return outputs and a complete input disposition list.
 
@@ -808,6 +846,25 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 return
             budget.consume(len(data))
             yield data
+
+    def binary_chunks(stream, tar_tail):
+        if tar_tail is None:
+            yield from chunks(stream)
+            return
+        cursor, end = tar_tail
+        # The member reader may have fetched bytes beyond the signature.
+        # Consume those bytes before borrowing directly from the TAR cursor.
+        buffered = stream.raw.tell() - stream.tell()
+        if buffered:
+            data = stream.read(buffered)
+            budget.consume(len(data))
+            yield data
+        for view in cursor.views(end - cursor.tell()):
+            check_cancel()
+            budget.consume(len(view))
+            yield view
+        if cursor.tell() != end:
+            raise tarfile.ReadError("unexpected end of data")
 
     def decompress(stream, suffix):
         if suffix == ".gz":
@@ -976,11 +1033,10 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             gzip_payload = isinstance(payload, gzip.GzipFile)
             # read1 delivers decoded data before a later call checks the gzip
             # footer. The TAR reader can retain complete members on corruption.
+            counted = Counted(payload, read_once=gzip_payload)
+            cursor = GzipTarStream(counted) if gzip_payload else None
             with tarfile.open(
-                fileobj=Counted(payload, read_once=gzip_payload),
-                mode="r|",
-                bufsize=GZIP_TAR_BLOCK_SIZE if gzip_payload else tarfile.RECORDSIZE,
-                tarinfo=CheckedTarInfo,
+                fileobj=cursor or counted, mode="r:" if cursor else "r|", tarinfo=CheckedTarInfo
             ) as archive:
                 for ordinal, item in enumerate(archive, 1):
                     budget.count_member()
@@ -1044,7 +1100,8 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                         )
                     elif item.isfile():
                         with archive.extractfile(item) as incoming:
-                            read(incoming, member_path, depth + 1)
+                            tar_tail = (cursor, item.offset_data + item.size) if cursor else None
+                            read(incoming, member_path, depth + 1, tar_tail=tar_tail)
                 check_tar_end(archive)
             # tar stops at its end marker. Drain the decompressor to check its integrity.
             for _ in chunks(payload):
@@ -1112,7 +1169,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                             )
                         )
 
-    def read(stream, path, depth=0):
+    def read(stream, path, depth=0, *, tar_tail=None):
         check_cancel()
         report_progress(path, force=True)
         family = location(path)[0] or source_family or "Collecte CatScale"
@@ -1386,7 +1443,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                 digest = hashlib.sha256(prefix)
                 size = len(prefix)
                 budget.consume(size)
-                for data in chunks(stream):
+                for data in binary_chunks(stream, tar_tail):
                     digest.update(data)
                     size += len(data)
                 metadata(entry, "binary", size=size, digest=digest.hexdigest())

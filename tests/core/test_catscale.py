@@ -322,6 +322,29 @@ def test_gzip_tar_preserves_complete_members_before_reporting_a_bad_footer(tmp_p
     assert max(requests, default=0) >= 128 * 1024
 
 
+def test_gzip_tar_binary_hashes_stay_within_member_boundaries(tmp_path):
+    block_size = 1024 * 1024
+    body = bytes(range(256)) * (block_size // 256)
+    first = body + b"\x00first tail"
+    second = b"\x00second head" + body[::-1] + body[:511]
+    inner = archive_bytes(".tgz", [("first.bin", first), ("second.bin", second)])
+    source = tmp_path / "catscale_lab.tgz"
+    source.write_bytes(
+        archive_bytes(".tgz", [("nested.tgz", inner), ("settings.txt", b"Name: lab\n")])
+    )
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    root, nested, first_member, second_member, settings = report["members"]
+    assert root["status"] == nested["status"] == "archive"
+    assert settings["status"] == "complete" and settings["rows"] == 1
+    for member, content in ((first_member, first), (second_member, second)):
+        assert member["status"] == "inventoried" and member["size"] == len(content)
+        assert member["sha256"] == hashlib.sha256(content).hexdigest()
+
+
 def corpus(root):
     root.mkdir()
     for family in ("Process_and_Network", "Persistence", "System_Info", "Logs"):
