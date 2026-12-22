@@ -1,4 +1,6 @@
 import csv
+import gzip
+import hashlib
 import io
 import lzma
 import os
@@ -289,6 +291,58 @@ def test_compressed_tar_in_zip_counts_the_inflated_zip_member_in_the_shared_budg
     report = parse(source, output)
 
     assert any("décompressées" in entry.get("reason", "") for entry in report["members"])
+
+
+def test_gzip_tar_preserves_complete_members_before_reporting_a_bad_footer(tmp_path, monkeypatch):
+    payload = b"\x00" + b"contents of a collected binary\n" * 6000
+    contents = archive_bytes(
+        ".tgz", [("catscale_out/Misc/image.bin", payload), ("settings.txt", b"Name: lab\n")]
+    )
+    source = tmp_path / "catscale_lab.tgz"
+    output = tmp_path / "out"
+    output.mkdir()
+    damaged = bytearray(contents)
+    damaged[-8] ^= 0x80
+    source.write_bytes(damaged)
+    read_once, requests = gzip.GzipFile.read1, []
+
+    def observe(stream, size=-1):
+        requests.append(size)
+        return read_once(stream, size)
+
+    monkeypatch.setattr(gzip.GzipFile, "read1", observe)
+
+    report = parse(source, output)
+
+    root, binary, settings = report["members"]
+    assert root["status"] == "error" and "CRC check failed" in root["reason"]
+    assert binary["status"] == "inventoried" and binary["size"] == len(payload)
+    assert binary["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert settings["status"] == "complete" and settings["rows"] == 1
+    assert max(requests, default=0) >= 128 * 1024
+
+
+def test_gzip_tar_binary_hashes_stay_within_member_boundaries(tmp_path):
+    block_size = 1024 * 1024
+    body = bytes(range(256)) * (block_size // 256)
+    first = body + b"\x00first tail"
+    second = b"\x00second head" + body[::-1] + body[:511]
+    inner = archive_bytes(".tgz", [("first.bin", first), ("second.bin", second)])
+    source = tmp_path / "catscale_lab.tgz"
+    source.write_bytes(
+        archive_bytes(".tgz", [("nested.tgz", inner), ("settings.txt", b"Name: lab\n")])
+    )
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    root, nested, first_member, second_member, settings = report["members"]
+    assert root["status"] == nested["status"] == "archive"
+    assert settings["status"] == "complete" and settings["rows"] == 1
+    for member, content in ((first_member, first), (second_member, second)):
+        assert member["status"] == "inventoried" and member["size"] == len(content)
+        assert member["sha256"] == hashlib.sha256(content).hexdigest()
 
 
 def corpus(root):

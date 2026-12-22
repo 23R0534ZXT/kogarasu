@@ -710,8 +710,19 @@ def parse(
                     # component may be used for a file in the case workspace.
                     label = re.sub(r"[^a-zA-Z0-9_. -]", "_", table)[:100]
                     target = output / f"{number:03d}-{label}.csv"
+                    # sqlite3 returns strings, numbers, None and bytes. The CSV
+                    # writer already serializes the first three as _cell does.
+                    # Convert BLOBs explicitly so their bytes remain reversible.
                     count = _write_rows(
-                        target, header, ([_cell(value) for value in row] for row in cursor)
+                        target,
+                        header,
+                        (
+                            [
+                                "hex:" + value.hex() if type(value) is bytes else value
+                                for value in row
+                            ]
+                            for row in cursor
+                        ),
                     )
                 except sqlite3.Error as exc:
                     warnings.append(f"{table}: {exc}")

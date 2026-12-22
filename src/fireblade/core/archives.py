@@ -940,11 +940,17 @@ def extract(
     context = compressed_stream(archive, compression) if compression else archive.open("rb")
     try:
         with context as payload:
+            gzip_payload = isinstance(payload, gzip.GzipFile)
+            # A large read() can reach a bad footer before returning otherwise
+            # valid bytes. read1() lets TAR consume those bytes before the next
+            # read reports the error, while avoiding many TAR-sized copies.
+            read_payload = payload.read1 if gzip_payload else payload.read
 
             class Counted:
                 def read(self, size):
                     check()
-                    data = payload.read(size)
+                    remaining = max(0, MAX_BYTES - budget.tar_bytes)
+                    data = read_payload(min(size, remaining + 1))
                     budget.tar_bytes += len(data)
                     if budget.tar_bytes > MAX_BYTES:
                         raise ValueError("Archive traversal limit reached")
@@ -952,7 +958,12 @@ def extract(
 
             counted = Counted()
             stopped = False
-            with tarfile.open(fileobj=counted, mode="r|", tarinfo=CheckedTarInfo) as tarred:
+            with tarfile.open(
+                fileobj=counted,
+                mode="r|",
+                bufsize=256 * 1024 if gzip_payload else tarfile.RECORDSIZE,
+                tarinfo=CheckedTarInfo,
+            ) as tarred:
                 for member in tracked(tarred):
                     if not unpack(
                         member.name,

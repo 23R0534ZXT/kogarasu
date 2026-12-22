@@ -83,6 +83,30 @@ def test_small_writer_cleans_up_unpublished_output(small_import, interrupt):
     assert not collection.report["documents"]
 
 
+def test_medium_reader_output_is_published_from_one_private_writer(small_import, monkeypatch):
+    collection, csv = small_import
+    csv.write_bytes(b"Name,Value\r\n" + b'"quoted, text",001\r\n' * 3000)
+    assert 32 * 1024 < csv.stat().st_size <= 256 * 1024
+    connections = []
+    real = duckdb.connect
+
+    def observe(*args, **kwargs):
+        connections.append(Path(args[0]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(duckdb, "connect", observe)
+    document = collection._import_once(csv, "reader", None, False, collection.settings)
+    path = Path(document["path"])
+    assert document["verification"] == {"rows": 3000, "expected": 3000, "status": "ok"}
+    assert len(connections) == 1 and connections[0] != path
+    assert not connections[0].exists()
+    with closing(Case(path, read_only=True)) as reopened:
+        assert reopened.rows_by_ids([1, 3000]) == {
+            1: (1, "quoted, text", "001"),
+            3000: (3000, "quoted, text", "001"),
+        }
+
+
 @pytest.mark.parametrize("kind", ["reader", "native"])
 def test_existing_analysis_is_never_opened_or_replaced(small_import, monkeypatch, kind):
     collection, csv = small_import

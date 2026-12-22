@@ -138,6 +138,32 @@ def test_incomplete_tar_second_end_record_retains_recovered_members(tmp_path, co
     assert digest(source) == before
 
 
+@pytest.mark.parametrize("corrupt_footer", [False, True])
+def test_gzip_tar_batches_reads_and_retains_members_before_footer_error(
+    tmp_path, monkeypatch, corrupt_footer
+):
+    expected = {"sample.csv": CSV * 16000, "other.csv": OTHER}
+    compressed = bytearray(gzip.compress(tar_blob(expected)))
+    if corrupt_footer:
+        compressed[-8] ^= 1
+    source = tmp_path / "capture.tar.gz"
+    source.write_bytes(compressed)
+    reads = []
+    read1 = gzip.GzipFile.read1
+
+    def observe(payload, size):
+        reads.append(size)
+        return read1(payload, size)
+
+    monkeypatch.setattr(gzip.GzipFile, "read1", observe)
+    destination = tmp_path / "out"
+    files, problems = archives.extract(source, destination)
+    assert read_members(files, destination) == expected
+    assert bool(problems) == corrupt_footer
+    assert source.read_bytes() == compressed
+    assert any(size >= 128 * 1024 for size in reads)
+
+
 @pytest.mark.parametrize("extension,kind,compress", STREAMS)
 def test_stream_concat_and_renamed_signature(tmp_path, extension, kind, compress):
     source = tmp_path / "table.payload"
