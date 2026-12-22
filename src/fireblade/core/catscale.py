@@ -144,6 +144,7 @@ HEADERS = [
 MAX_LINE = 1024 * 1024
 MAX_MEMBER = 256 * 1024 * 1024
 MAX_SMALL_SPARSE = 1024 * 1024
+GZIP_TAR_BLOCK_SIZE = 1024 * 1024
 MAX_EXPANDED = archives.MAX_BYTES
 MAX_MEMBERS = 100000
 MAX_DEPTH = archives.MAX_DEPTH
@@ -844,12 +845,14 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         return reason is not None
 
     class Counted:
-        def __init__(self, stream):
+        def __init__(self, stream, *, read_once=False):
             self.stream = stream
+            self.read_block = stream.read1 if read_once else stream.read
 
         def read(self, size):
             check_cancel()
-            data = self.stream.read(size)
+            remaining = max(1, MAX_EXPANDED - budget.expanded)
+            data = self.read_block(remaining if size < 0 else min(size, remaining))
             budget.consume(len(data))
             return data
 
@@ -970,8 +973,14 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     def read_tar(stream, path, suffix, depth):
         compression = TAR_COMPRESSIONS.get(suffix, Path(suffix).suffix)
         with decompress(stream, compression) if compression else nullcontext(stream) as payload:
+            gzip_payload = isinstance(payload, gzip.GzipFile)
+            # read1 delivers decoded data before a later call checks the gzip
+            # footer. The TAR reader can retain complete members on corruption.
             with tarfile.open(
-                fileobj=Counted(payload), mode="r|", tarinfo=CheckedTarInfo
+                fileobj=Counted(payload, read_once=gzip_payload),
+                mode="r|",
+                bufsize=GZIP_TAR_BLOCK_SIZE if gzip_payload else tarfile.RECORDSIZE,
+                tarinfo=CheckedTarInfo,
             ) as archive:
                 for ordinal, item in enumerate(archive, 1):
                     budget.count_member()

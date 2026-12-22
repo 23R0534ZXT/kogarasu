@@ -389,7 +389,6 @@ def assert_sparse_collection(
     # Observe the real sparse TAR reader and decompressor. The read guard fails
     # before an accidental full-member read can allocate or walk 70 GiB of zeros.
     original_member_read = tarfile._FileInFile.read
-    original_gzip_read = gzip.GzipFile.read
     reads = {"gzip_bytes": 0, "member_bytes": 0, "member_calls": 0, "spans": []}
 
     def bounded_member_read(raw, size=None):
@@ -409,16 +408,20 @@ def assert_sparse_collection(
             reads["spans"].append((start, len(data)))
         return data
 
-    def measured_gzip_read(stream, size=-1):
-        data = original_gzip_read(stream, size)
-        reads["gzip_bytes"] += len(data)
-        assert reads["gzip_bytes"] <= 1024 * 1024
-        return data
+    def measure_gzip_read(read):
+        def measured(stream, size=-1):
+            data = read(stream, size)
+            reads["gzip_bytes"] += len(data)
+            assert reads["gzip_bytes"] <= 1024 * 1024
+            return data
+
+        return measured
 
     output = tmp_path / "results"
     with monkeypatch.context() as observe:
         observe.setattr(tarfile._FileInFile, "read", bounded_member_read)
-        observe.setattr(gzip.GzipFile, "read", measured_gzip_read)
+        observe.setattr(gzip.GzipFile, "read", measure_gzip_read(gzip.GzipFile.read))
+        observe.setattr(gzip.GzipFile, "read1", measure_gzip_read(gzip.GzipFile.read1))
         report = Collection(root, output, ToolPack(tmp_path / "no-engines")).parse()
 
     dispositions = [

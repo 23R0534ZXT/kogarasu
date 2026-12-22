@@ -1,4 +1,6 @@
 import csv
+import gzip
+import hashlib
 import io
 import lzma
 import os
@@ -289,6 +291,35 @@ def test_compressed_tar_in_zip_counts_the_inflated_zip_member_in_the_shared_budg
     report = parse(source, output)
 
     assert any("décompressées" in entry.get("reason", "") for entry in report["members"])
+
+
+def test_gzip_tar_preserves_complete_members_before_reporting_a_bad_footer(tmp_path, monkeypatch):
+    payload = b"\x00" + b"contents of a collected binary\n" * 6000
+    contents = archive_bytes(
+        ".tgz", [("catscale_out/Misc/image.bin", payload), ("settings.txt", b"Name: lab\n")]
+    )
+    source = tmp_path / "catscale_lab.tgz"
+    output = tmp_path / "out"
+    output.mkdir()
+    damaged = bytearray(contents)
+    damaged[-8] ^= 0x80
+    source.write_bytes(damaged)
+    read_once, requests = gzip.GzipFile.read1, []
+
+    def observe(stream, size=-1):
+        requests.append(size)
+        return read_once(stream, size)
+
+    monkeypatch.setattr(gzip.GzipFile, "read1", observe)
+
+    report = parse(source, output)
+
+    root, binary, settings = report["members"]
+    assert root["status"] == "error" and "CRC check failed" in root["reason"]
+    assert binary["status"] == "inventoried" and binary["size"] == len(payload)
+    assert binary["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert settings["status"] == "complete" and settings["rows"] == 1
+    assert max(requests, default=0) >= 128 * 1024
 
 
 def corpus(root):
