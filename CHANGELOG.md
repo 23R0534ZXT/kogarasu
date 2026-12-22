@@ -7,6 +7,12 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.18.3] — 2026-12-22
+
+- Read nested CatScale TAR.GZ archives in larger blocks and hash binary members directly from decoded blocks. Retain complete members and report a corrupt gzip footer.
+- Reuse verified solid 7-Zip decoders inside CatScale and avoid rewriting rows already using a family's final CSV schema.
+- Open small generated CSVs through a single staged analysis writer and batch inserts for wide SQLite exports and low-memory CSV imports.
+
 ## [0.18.2] — 2026-12-21
 
 - Send feedback directly from Kogarasu without a GitHub account, using an optional reply email and a private maintainer inbox; retain failed drafts and deduplicate explicit retries.
@@ -819,7 +825,9 @@ Update band, folders sent from the browser, certificate folder chosen by the ana
 ## [0.8.0] — 2026-11-23
 One container per case, driven by a small driver; erasing a case removes its container and volume.
 
-[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/23R0534ZXT/kogarasu/compare/v0.18.3...HEAD
+[0.18.3]: https://github.com/23R0534ZXT/kogarasu/compare/v0.18.2...v0.18.3
+[0.18.2]: https://github.com/23R0534ZXT/kogarasu/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/23R0534ZXT/kogarasu/compare/v0.18.0...v0.18.1
 [0.17.10]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.9...v0.17.10
 [0.17.9]: https://github.com/23R0534ZXT/kogarasu/compare/v0.17.8...v0.17.9

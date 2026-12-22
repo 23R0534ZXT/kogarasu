@@ -1,3 +1,22 @@
+# Kogarasu 0.18.3 — Faster CatScale and collection imports
+
+Kogarasu reads nested CatScale TAR.GZ archives in larger blocks and computes
+binary file fingerprints directly from the decoded data. Gzip integrity checks
+still report damaged archives and keep complete members recovered before the error.
+Nested solid 7-Zip archives reuse a verified decoder, and CatScale copies CSV
+segments already written in their final schema.
+
+Small generated CSVs now open through a single analysis writer. Wide SQLite
+exports and the low-memory CSV reader insert rows in batches while preserving
+row order, cell values and source provenance.
+
+On Linux, two complete imports of the same synthetic collection took **50.8 s**
+and **59.0 s**, compared with **382.2 s** on the original baseline. The collection
+held 1.004 GB compressed and 70 GB of dense files across four CatScale branches,
+each with ten TAR.GZ layers. Both runs used four workers on the normal import
+path. The 352 binary fingerprints and all 5,196 table rows matched after reopening
+the results. Timings depend on the workload. [Import performance validation](https://github.com/23R0534ZXT/kogarasu/blob/v0.18.3/docs/validation/reports/0.18.3-import-performance.md)
+
 # Kogarasu 0.18.2 — Direct feedback and CatScale corrections
 
 The gold **Feedback** button opens a form inside Kogarasu. Send a bug report or
