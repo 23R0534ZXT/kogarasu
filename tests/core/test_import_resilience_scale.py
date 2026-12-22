@@ -279,11 +279,13 @@ def test_checkpoint_memory_restart_then_failed_fallback_removes_both_attempts(
                 raise duckdb.OutOfMemoryException("next native batch cannot fit")
             return native.read_csv(*args, **kwargs)
 
-        def executemany(self, statement, params):
-            if fallback_counts:
-                raise OSError("fallback storage write interrupted")
-            native.executemany(statement, params)
-            fallback_counts.append(native.execute("SELECT COUNT(*) FROM events").fetchone()[0])
+        def execute(self, statement, *args):
+            if statement.startswith("INSERT INTO events SELECT") and "unnest(" in statement:
+                existing = native.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+                if existing:
+                    fallback_counts.append(existing)
+                    raise OSError("fallback storage write interrupted")
+            return native.execute(statement, *args)
 
     def progress(message):
         if message.endswith(" enregistrements écrits…") and case.streaming_chunks:

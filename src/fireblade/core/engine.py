@@ -939,11 +939,30 @@ class Case:
             + ", ".join(f'"c{i}" VARCHAR' for i in range(len(headers) + len(extras)))
             + ")"
         )
+        fields = ",".join(f"record[{index}]" for index in range(1, len(headers) + len(extras) + 1))
         statement = (
-            "INSERT INTO events VALUES ("
-            + ",".join("?" for _ in range(len(headers) + len(extras) + 1))
-            + ")"
+            f"INSERT INTO events SELECT row_number() OVER () + ?::BIGINT,{fields} "
+            "FROM (SELECT unnest(?::JSON::VARCHAR[][]) AS record)"
         )
+        pending, size, written = [], 0, 0
+        extra_values = [value for _name, value in extras]
+
+        def flush():
+            nonlocal size
+            self.check_cancelled()
+            try:
+                inserted = self.db.execute(
+                    statement, [written - len(pending), "[" + ",".join(pending) + "]"]
+                ).fetchone()[0]
+            except (duckdb.OutOfMemoryException, MemoryError) as exc:
+                raise duckdb.OutOfMemoryException(
+                    f"Out of Memory Error: insert into events failed at row {written}"
+                ) from exc
+            if inserted != len(pending):
+                raise ValueError("The CSV batch did not retain every record.")
+            pending.clear()
+            size = 0
+
         with source.open(encoding="utf-8-sig", newline="") as incoming:
             if not delimiter:
                 sample = incoming.read(65536)
@@ -951,34 +970,27 @@ class Case:
                 delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
             reader = csv.reader(incoming, delimiter=delimiter, strict=True)
             next((row for row in reader if row), None)
-            pending, size, written = [], 0, 0
             for row in reader:
                 self.check_cancelled()
                 if not row:
                     continue
                 if len(row) != len(headers):
                     raise ValueError(f"CSV incohérent à la ligne {reader.line_num}")
-                written += 1
                 # DuckDB's default null string is the empty CSV field, quoted or not.
-                pending.append(
-                    [written]
-                    + [value if value else None for value in row]
-                    + [value for _name, value in extras]
+                record = json.dumps(
+                    [value or None for value in row] + extra_values,
+                    ensure_ascii=False,
+                    separators=(",", ":"),
                 )
-                size += sum(len(value) for value in row)
-                if len(pending) >= 64 or size >= 1024 * 1024:
-                    try:
-                        self.db.executemany(statement, pending)
-                    except (duckdb.OutOfMemoryException, MemoryError) as exc:
-                        # Stay on this path and start over with a larger budget:
-                        # the caller drops the analysis and imports again.
-                        raise duckdb.OutOfMemoryException(
-                            "Out of Memory Error: insert into events failed at row %d" % written
-                        ) from exc
-                    pending, size = [], 0
+                record_size = len(record.encode("utf-8")) + 1
+                if pending and (len(pending) == 64 or size + record_size > 1024 * 1024):
+                    flush()
                     progress(f"Import sur disque · {written:,} enregistrements écrits…")
+                pending.append(record)
+                size += record_size
+                written += 1
             if pending:
-                self.db.executemany(statement, pending)
+                flush()
 
     def add_derived_columns(self, definitions):
         """Add declarative columns atomically; source metadata/bytes stay intact."""

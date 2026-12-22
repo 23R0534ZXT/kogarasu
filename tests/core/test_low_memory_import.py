@@ -22,7 +22,7 @@ def wide_source(path, rows=24):
 
 
 def test_wide_parser_csv_retries_under_64mb_and_preserves_every_cell(tmp_path, monkeypatch):
-    # The row-by-row path is the last resort: it is exercised on its own here.
+    # Exercise the last-resort CSV reader without the wider native scan.
     monkeypatch.setattr(Case, "_import_wide", lambda *_args, **_kwargs: False)
     source = tmp_path / "wide.csv"
     expected = wide_source(source)
@@ -64,6 +64,38 @@ def test_cancelling_fallback_rolls_back_every_insert(tmp_path, monkeypatch):
             == 0
         )
         assert not case.headers
+    finally:
+        case.close()
+
+
+def test_wide_fallback_inserts_bounded_batches_without_changing_cells(tmp_path, monkeypatch):
+    monkeypatch.setattr(Case, "_import_wide", lambda *_args, **_kwargs: False)
+    source = tmp_path / "wide.csv"
+    expected = wide_source(source, 150)
+    case = Case(tmp_path / "batched.timeline", settings=Settings(memory_mb=64, threads=1))
+    connection = case.db
+    inserts = []
+
+    class ObservedConnection:
+        def __getattr__(self, name):
+            return getattr(connection, name)
+
+        def executemany(self, query, values):
+            inserts.extend([1] * len(values))
+            return connection.executemany(query, values)
+
+        def execute(self, query, *args, **kwargs):
+            if query.startswith("INSERT INTO events "):
+                inserts.append(1)
+            return connection.execute(query, *args, **kwargs)
+
+    case.db = ObservedConnection()
+    progress = []
+    try:
+        case.import_csv(source, delimiter=";", progress=progress.append)
+        assert "Import à mémoire réduite…" in progress
+        assert case.page(View()) == [(number, *row) for number, row in enumerate(expected, 1)]
+        assert 1 < len(inserts) <= 4
     finally:
         case.close()
 
