@@ -18,7 +18,7 @@ import tarfile
 import time
 import zipfile
 import zlib
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import SpooledTemporaryFile
@@ -1164,6 +1164,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                         original=source if depth == 0 else None,
                     ) as origin,
                     external_archives.volume_source(origin, check_cancel) as local,
+                    ExitStack() as decoder_scope,
                 ):
                     if external_kind in external_archives.ARCHIVE_KINDS:
                         reader = external_archives.ExternalArchive(
@@ -1174,7 +1175,22 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                             MAX_MEMBERS - budget.members,
                             kind=external_kind,
                         )
-                        for ordinal, member in enumerate(reader.members(), 1):
+                        archive_members = reader.members()
+                        open_member = reader.open
+                        if external_kind in ("cab", "7zip"):
+                            from fireblade.core import solid_archives
+
+                            # Reuse the two independently verified decoder streams.
+                            # Otherwise reopening each member restarts the solid block.
+                            open_member = decoder_scope.enter_context(
+                                solid_archives.open_members(
+                                    reader,
+                                    archive_members,
+                                    MAX_EXPANDED - budget.expanded,
+                                    archives._safe,
+                                )
+                            )
+                        for ordinal, member in enumerate(archive_members, 1):
                             budget.count_member()
                             member_path = path + f"[entry {ordinal}]!/" + member.name
                             if rejected(
@@ -1195,7 +1211,7 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                                 # Count the decoder's work even if the next reader
                                 # rejects the member before consuming all of it.
                                 budget.consume(member.size)
-                                with reader.open(member) as child:
+                                with open_member(member) as child:
                                     read(child, member_path, depth + 1)
                             except (OperationCancelled, LimitReached):
                                 raise
@@ -1454,10 +1470,16 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         target = Path(item["csv"])
         compact = target.with_suffix(".compact")
         fields = [field for field in HEADERS if field in used[family]]
+        earlier = segments[family][:-1]
+        final_segment, final_columns = segments[family][-1]
+        family_end = compacted + item["rows"]
+        header = io.StringIO(newline="")
+        csv.writer(header).writerow(fields)
+        header_text = header.getvalue()
         with compact.open("x", encoding="utf-8", newline="") as outgoing:
+            outgoing.write(header_text)
             writer = csv.writer(outgoing)
-            writer.writerow(fields)
-            for segment, columns in segments[family]:
+            for segment, columns in earlier:
                 positions = {field: index for index, field in enumerate(columns)}
                 indices = [positions.get(field) for field in fields]
                 with segment.open(encoding="utf-8", newline="") as incoming:
@@ -1474,6 +1496,30 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
                                 "Preparing CatScale tables",
                                 fraction=0.8 + 0.2 * compacted / max(1, row_total),
                             )
+            # The final segment already has the canonical schema. Copy its
+            # generated UTF-8 records verbatim, including quoted multiline cells.
+            outgoing.flush()
+            header_bytes = header_text.encode("utf-8")
+            with final_segment.open("rb") as incoming:
+                if final_columns != fields or incoming.read(len(header_bytes)) != header_bytes:
+                    raise ValueError("Invalid final CatScale table segment header")
+                size = os.fstat(incoming.fileno()).st_size - len(header_bytes)
+                copied = 0
+                while copied < size:
+                    check_cancel()
+                    block = incoming.read(min(size - copied, 1024 * 1024))
+                    if not block:
+                        raise ValueError("CatScale table segment was truncated")
+                    outgoing.buffer.write(block)
+                    copied += len(block)
+                    approximate = compacted + (family_end - compacted) * copied / max(1, size)
+                    report_progress(
+                        "Preparing CatScale tables",
+                        fraction=0.8 + 0.2 * approximate / max(1, row_total),
+                    )
+                if size < 0 or incoming.read(1):
+                    raise ValueError("CatScale table segment length changed")
+            compacted = family_end
         compact.replace(target)
         for segment, _columns in segments[family][1:]:
             segment.unlink()

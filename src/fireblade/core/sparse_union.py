@@ -9,11 +9,25 @@ import csv
 import hashlib
 import json
 import uuid
+from itertools import compress, islice
 
 FORMAT = "sparse-union-v1"
 SOURCE_FIELDS = "sparse-columns-v1"
 PREFIX = 4
 FIELD_COLUMN = "__fireblade_fields"
+
+_READER_BATCH_ROWS = 512
+_READER_BATCH_BYTES = 1024 * 1024
+_INSERT_READER_BATCH = """
+    INSERT INTO events
+    SELECT entry.id, entry.c0, entry.c1, entry.c2, entry.c3, map(entry.keys, entry.vals)
+    FROM (
+        SELECT unnest(?::JSON::STRUCT(
+            id BIGINT, c0 VARCHAR, c1 VARCHAR, c2 VARCHAR, c3 VARCHAR,
+            keys INTEGER[], vals VARCHAR[]
+        )[]) AS entry
+    )
+""".strip()
 
 
 def sparse(info):
@@ -46,6 +60,19 @@ def import_wide_reader_table(case, path, extras):
         )
         additional = [value for _name, value in extras]
         number = 0
+        batch, size = [], 0
+
+        def flush():
+            nonlocal size
+            case.check_cancelled()
+            count = case.db.execute(_INSERT_READER_BATCH, ["[" + ",".join(batch) + "]"]).fetchone()[
+                0
+            ]
+            if count != len(batch):
+                raise ValueError("The reader table did not retain every record.")
+            batch.clear()
+            size = 0
+
         for row in reader:
             case.check_cancelled()
             if not row:
@@ -54,18 +81,30 @@ def import_wide_reader_table(case, path, extras):
                 raise ValueError(f"CSV incohérent à la ligne physique {reader.line_num}")
             number += 1
             row.extend(additional)
-            keys = [i for i in range(PREFIX, len(row)) if row[i]]
-            # Binding a Python list makes DuckDB probe optional Python
-            # types for each element. Bind two strings and decode them natively.
-            case.db.execute(
-                "INSERT INTO events VALUES (?,?,?,?,?,map(?::JSON::INTEGER[],?::JSON::VARCHAR[]))",
-                [
-                    number,
-                    *(value or None for value in row[:PREFIX]),
-                    json.dumps(keys),
-                    json.dumps([row[i] for i in keys], ensure_ascii=False),
-                ],
+            keys = list(compress(range(PREFIX, len(row)), islice(row, PREFIX, None)))
+            # One bound JSON string avoids Python type detection on every field.
+            record = json.dumps(
+                dict(
+                    id=number,
+                    c0=row[0] or None,
+                    c1=row[1] or None,
+                    c2=row[2] or None,
+                    c3=row[3] or None,
+                    keys=keys,
+                    vals=[row[index] for index in keys],
+                ),
+                ensure_ascii=False,
+                separators=(",", ":"),
             )
+            record_size = len(record.encode("utf-8")) + 1
+            if batch and (
+                len(batch) == _READER_BATCH_ROWS or size + record_size > _READER_BATCH_BYTES
+            ):
+                flush()
+            batch.append(record)
+            size += record_size
+        if batch:
+            flush()
     return headers
 
 
