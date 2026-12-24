@@ -100,22 +100,47 @@ def test_wide_fallback_inserts_bounded_batches_without_changing_cells(tmp_path, 
         case.close()
 
 
-def test_fallback_also_handles_schema_probe_memory_exhaustion(tmp_path):
+@pytest.fixture
+def exhaust_native_csv(monkeypatch):
     import duckdb
 
+    def reject_probe(*args, **kwargs):
+        raise duckdb.OutOfMemoryException("CSV sample too large")
+
+    monkeypatch.setattr(duckdb.DuckDBPyConnection, "read_csv", reject_probe)
+
+
+@pytest.mark.parametrize(("size_mib", "char"), [(15, "x"), (2, "\x01")])
+def test_low_memory_fallback_preserves_oversized_rows(tmp_path, exhaust_native_csv, size_mib, char):
+    source = tmp_path / "large-cell.csv"
+    large = char * (size_mib * 1024**2)
+    expected = [(1, "first", "001"), (2, large, None), (3, 'last "\n雪"', "NULL")]
+    with source.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream, delimiter=";")
+        writer.writerow(["Name", "Value"])
+        writer.writerows(row[1:] for row in expected)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    case = Case(tmp_path / "large.timeline", settings=Settings(memory_mb=64, threads=1))
+    progress = []
+    try:
+        info = case.import_csv(
+            source, delimiter=";", progress=progress.append, provenance={"artifact": "Evidence"}
+        )
+        assert "Import à mémoire réduite…" in progress
+        assert info["rows"] == len(expected)
+        assert case.db.execute("SELECT * FROM events ORDER BY __row_id").fetchall() == [
+            (*row, "Evidence") for row in expected
+        ]
+        assert info["sha256"] == hashlib.sha256(source.read_bytes()).hexdigest() == digest
+    finally:
+        case.close()
+
+
+def test_fallback_also_handles_schema_probe_memory_exhaustion(tmp_path, exhaust_native_csv):
     source = tmp_path / "source.csv"
     source.write_text("Name;Value\nalice;001\nbob;002\n")
     case = Case(tmp_path / "probe.timeline", settings=Settings(memory_mb=64, threads=1))
-    connection = case.db
-
-    class ProbeFailure:
-        def __getattr__(self, name):
-            return getattr(connection, name)
-
-        def read_csv(self, *a, **k):
-            raise duckdb.OutOfMemoryException("CSV sample too large")
-
-    case.db = ProbeFailure()
     try:
         case.import_csv(source)
         assert case.page(View()) == [(1, "alice", "001"), (2, "bob", "002")]
