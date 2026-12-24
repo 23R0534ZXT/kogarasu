@@ -345,6 +345,31 @@ def test_gzip_tar_binary_hashes_stay_within_member_boundaries(tmp_path):
         assert member["sha256"] == hashlib.sha256(content).hexdigest()
 
 
+def test_gzip_tar_keeps_complete_cat_scale_rows_before_expansion_limit(tmp_path, monkeypatch):
+    from fireblade.core import catscale
+
+    monkeypatch.setattr(catscale, "MAX_EXPANDED", 64 * 1024)
+    source = tmp_path / "catscale_lab.tgz"
+    content = archive_bytes(
+        ".tgz", [("settings.txt", b"Name: lab\n"), ("image.bin", b"\0" * 2**21)]
+    )
+    source.write_bytes(content)
+    output = tmp_path / "out"
+    output.mkdir()
+
+    report = parse(source, output)
+
+    root, settings, image = report["members"]
+    assert root["status"] == "partial"
+    assert settings["status"] == "complete" and settings["rows"] == report["structured"] == 1
+    assert image["status"] == "error" and "décompressées" in image["reason"]
+    (table,) = report["outputs"]
+    with Path(table["csv"]).open(encoding="utf-8", newline="") as stream:
+        (row,) = csv.DictReader(stream)
+    assert (row["Clé"], row["Valeur"]) == ("Name", "lab")
+    assert source.read_bytes() == content
+
+
 def corpus(root):
     root.mkdir()
     for family in ("Process_and_Network", "Persistence", "System_Info", "Logs"):

@@ -705,8 +705,9 @@ def check_tar_end(archive):
 class GzipTarStream:
     """Forward-only TAR cursor with a view onto each decoded gzip block."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, budget):
         self.stream = stream
+        self.budget = budget
         self.block = memoryview(b"")
         self.position = 0
 
@@ -725,11 +726,16 @@ class GzipTarStream:
 
     def views(self, size):
         while size > 0:
+            check_cancel()
             if not self.block:
-                self.block = memoryview(self.stream.read(GZIP_TAR_BLOCK_SIZE))
+                remaining = max(1, MAX_EXPANDED - self.budget.expanded)
+                self.block = memoryview(self.stream.read1(min(GZIP_TAR_BLOCK_SIZE, remaining)))
                 if not self.block:
                     return
             width = min(size, len(self.block))
+            # Charge traversal at the cursor. Read-ahead must leave room for
+            # the member reader to account for the bytes it interprets.
+            self.budget.consume(width)
             view = self.block[:width]
             self.block = self.block[width:]
             self.position += width
@@ -860,7 +866,6 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             budget.consume(len(data))
             yield data
         for view in cursor.views(end - cursor.tell()):
-            check_cancel()
             budget.consume(len(view))
             yield view
         if cursor.tell() != end:
@@ -902,14 +907,13 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         return reason is not None
 
     class Counted:
-        def __init__(self, stream, *, read_once=False):
+        def __init__(self, stream):
             self.stream = stream
-            self.read_block = stream.read1 if read_once else stream.read
 
         def read(self, size):
             check_cancel()
             remaining = max(1, MAX_EXPANDED - budget.expanded)
-            data = self.read_block(remaining if size < 0 else min(size, remaining))
+            data = self.stream.read(remaining if size < 0 else min(size, remaining))
             budget.consume(len(data))
             return data
 
@@ -1033,10 +1037,11 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             gzip_payload = isinstance(payload, gzip.GzipFile)
             # read1 delivers decoded data before a later call checks the gzip
             # footer. The TAR reader can retain complete members on corruption.
-            counted = Counted(payload, read_once=gzip_payload)
-            cursor = GzipTarStream(counted) if gzip_payload else None
+            cursor = GzipTarStream(payload, budget) if gzip_payload else None
             with tarfile.open(
-                fileobj=cursor or counted, mode="r:" if cursor else "r|", tarinfo=CheckedTarInfo
+                fileobj=cursor if cursor else Counted(payload),
+                mode="r:" if cursor else "r|",
+                tarinfo=CheckedTarInfo,
             ) as archive:
                 for ordinal, item in enumerate(archive, 1):
                     budget.count_member()

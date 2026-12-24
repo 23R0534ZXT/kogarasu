@@ -949,8 +949,10 @@ def extract(
             class Counted:
                 def read(self, size):
                     check()
-                    remaining = max(0, MAX_BYTES - budget.tar_bytes)
-                    data = read_payload(min(size, remaining + 1))
+                    remaining = MAX_BYTES - budget.tar_bytes
+                    # Hand the remaining bytes to TAR before probing for overflow.
+                    # A probe at the boundary also lets an exact-budget stream end.
+                    data = read_payload(min(size, max(1, remaining)))
                     budget.tar_bytes += len(data)
                     if budget.tar_bytes > MAX_BYTES:
                         raise ValueError("Archive traversal limit reached")
