@@ -53,8 +53,8 @@ permissions:
   packages: write
 
 concurrency:
-  group: containers-${{ github.ref }}
-  cancel-in-progress: true
+  group: containers-${{ github.ref }}-${{ inputs.promote_revision != '' && 'promote' || inputs.offline_release != '' && 'offline' || 'build' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.promote_revision == '' && inputs.offline_release == '' }}
 
 jobs:
   promote-version:

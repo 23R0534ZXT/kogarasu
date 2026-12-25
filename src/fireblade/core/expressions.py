@@ -368,8 +368,6 @@ class Compiler:
             sql = f"try_cast({value.sql} AS DECIMAL(38,10))"
         elif kind == "date":
             sql = f"try_cast({calendar_text_sql(value.sql)} AS TIMESTAMPTZ)"
-        elif kind == "boolean":
-            sql = f"coalesce(try_cast({value.sql} AS BOOLEAN),FALSE)"
         else:
             sql = f"cast({value.sql} AS VARCHAR)"
         return Value(sql, kind, value.parameters)
@@ -489,7 +487,8 @@ class Compiler:
             value = args[0]
             if node.value in ("not", "!"):
                 value = self.cast(value, "boolean")
-                return Value(f"NOT ({value.sql})", "boolean", value.parameters)
+                # Negating a condition also matches rows where it could not be evaluated.
+                return Value(f"({value.sql}) IS NOT TRUE", "boolean", value.parameters)
             if node.value == "-" and value.native_tag == "u64":
                 raise ValueError("Une constante UInt64 ne peut être négative")
             value = self.cast(value, "number")

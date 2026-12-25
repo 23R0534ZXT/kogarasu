@@ -108,6 +108,8 @@ def test_container_revision_is_opt_in_and_never_a_stable_alias(tmp_path, version
 def test_promotion_waits_for_image_pair_update_and_offline_qualification():
     containers = workflow("containers")
     assert "container/v*" in containers["on"]["push"]["tags"]
+    assert "inputs.promote_revision" in containers["concurrency"]["group"]
+    assert "github.ref_type != 'tag'" in containers["concurrency"]["cancel-in-progress"]
     promotion = containers["jobs"]["promote-release"]
     assert promotion["needs"] == ["host", "driver", "offline", "qualify-pair"]
     assert "'refs/tags/v'" in promotion["if"] and "'refs/tags/container/v'" in promotion["if"]
