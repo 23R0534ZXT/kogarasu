@@ -158,21 +158,25 @@ def test_the_timeline_chart_and_its_caption_ride_in_the_report(library):
 
 def test_the_last_coverage_check_is_part_of_the_report(library):
     lib, identifier = library
-    lib.coverage(identifier)
+    coverage = lib.coverage(identifier)
+    assert coverage["saved"]
     result = lib.report(identifier, "Coverage", selected={"index": 0, "row_ids": [1]})
-    text = _html(lib, identifier, result).lower()
-    assert "coverage" in text or "couverture" in text
+    text = _html(lib, identifier, result)
+    assert f"Snapshot of {coverage['report']['created'][:10]}" in text
+    assert "last check performed" in text
+    assert "No coverage check attached" not in text
 
 
-def test_the_date_columns_are_written_the_way_preferences_ask_by_the_cores_own_functions(tmp_path):
+def test_the_date_columns_apply_the_recorded_offset_and_keep_the_fraction(tmp_path):
     from test_browser_findings import _alerts_text
-
-    from fireblade.core.timestamps import display_timestamp, format_timestamp
 
     root = tmp_path / "cases"
     root.mkdir()
     source = tmp_path / "Alertes Hayabusa.csv"
-    source.write_text(_alerts_text(), encoding="utf-8-sig")
+    stamp = "2026-11-02T10:00:00.1234+05:30"
+    source.write_text(
+        _alerts_text().replace("2026-11-02T10:00:00Z", stamp, 1), encoding="utf-8-sig"
+    )
     lib = Library(root)
     try:
         identifier = InvestigationLibrary(root).create("Dates", "", "windows")["id"]
@@ -180,6 +184,7 @@ def test_the_date_columns_are_written_the_way_preferences_ask_by_the_cores_own_f
         plain = lib.rows(identifier, 0, limit=1)
         assert plain["timestamps"], "a recognised profile names its date columns"
         raw = plain["rows"][0][1 + plain["timestamps"][0]]
+        assert raw == "2026-11-02T04:30:00.123400000Z"
         iso = lib.rows(identifier, 0, limit=1, date_format="iso")["rows"][0][
             1 + plain["timestamps"][0]
         ]
@@ -187,10 +192,15 @@ def test_the_date_columns_are_written_the_way_preferences_ask_by_the_cores_own_f
             1 + plain["timestamps"][0]
         ]
         custom = lib.rows(
-            identifier, 0, limit=1, date_format="custom", date_pattern="dd/MM/yyyy HH:mm"
+            identifier,
+            0,
+            limit=1,
+            date_format="custom",
+            date_pattern="dd/MM/yyyy HH:mm:ss.fffffff zzz",
         )["rows"][0][1 + plain["timestamps"][0]]
-        assert iso == display_timestamp(raw, "iso") and iso7 == display_timestamp(raw, "iso7")
-        assert custom == format_timestamp(raw, "dd/MM/yyyy HH:mm") and custom != raw
+        assert iso == "2026-11-02 04:30:00.123400000Z"
+        assert iso7 == "2026-11-02 04:30:00.123400000Z"
+        assert custom == "02/11/2026 04:30:00.123400000 +00:00"
     finally:
         lib.close()
 

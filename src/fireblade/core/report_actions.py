@@ -14,6 +14,7 @@ The two rules that matter for an examiner:
 """
 
 import csv
+import errno
 import hashlib
 import os
 import re
@@ -105,17 +106,48 @@ def copy_unprocessed(entries, destination, root=None):
             continue
         relative = relative_to_root(source, root) if root else Path(source.name)
         target = destination / relative
-        if target.exists():
+        if os.path.lexists(target):
             skipped.append(str(source))
             continue
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil_copy(source, target)
+            with tempfile.TemporaryDirectory(prefix=".copy-", dir=target.parent) as stage:
+                staged = Path(stage) / "complete"
+                shutil_copy(source, staged)
+                _publish_copy(staged, target)
+        except FileExistsError:
+            skipped.append(str(source))
+            continue
         except OSError as error:
             failed.append((str(source), str(error)))
             continue
         copied.append(str(source))
     return {"copied": copied, "skipped": skipped, "failed": failed, "destination": str(destination)}
+
+
+def _publish_copy(staged, target):
+    if os.name == "nt":
+        staged.rename(target)
+        return
+    try:
+        os.link(staged, target)
+        return
+    except OSError as error:
+        if error.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM, errno.ENOSYS):
+            raise
+    # Removable drives may lack hard links. Reserve the unused name exclusively,
+    # then replace that reservation with the already closed, complete copy.
+    with target.open("xb") as stream:
+        reserved = os.fstat(stream.fileno())
+    try:
+        os.replace(staged, target)
+    except BaseException:
+        try:
+            if os.path.samestat(target.lstat(), reserved):
+                target.unlink()
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def shutil_copy(source, target):

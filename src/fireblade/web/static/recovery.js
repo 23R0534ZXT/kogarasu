@@ -275,11 +275,23 @@ const recoveryWorkspace = (() => {
     if (!current(value) || value.busy || $("recovery-start").disabled) return;
     const invalid = $("recovery-form").querySelector("input:invalid,select:invalid");
     if (invalid) { for (let parent = invalid.parentElement; parent && parent !== $("recovery-form"); parent = parent.parentElement) if (parent.tagName === "DETAILS") parent.open = true; invalid.reportValidity(); invalid.focus(); return; }
-    if (!isCarving() && !value.geometryOverride && value.capabilities?.partitions !== false) {
-      const source = $("recovery-source").value.trim();
+    const source = $("recovery-source").value.trim();
+    const operation = $("recovery-operation").value;
+    const sectorSize = Number($("recovery-sector-size").value);
+    const carving = isCarving();
+    const limits = {
+      max_files: Number($("recovery-max-files").value),
+      max_file_bytes: Number($("recovery-max-file").value) * MIB,
+      max_total_bytes: Number($("recovery-max-total").value) * MIB,
+    };
+    if (!carving && !value.geometryOverride && value.capabilities?.partitions !== false) {
       if (value.partitions === null) {
         const found = await detectPartitions();
         if (!current(value) || source !== $("recovery-source").value.trim() || !found) return;
+        if (operation !== $("recovery-operation").value) {
+          status("Recovery method changed. Select Start recovery to confirm the new method.");
+          return;
+        }
       }
       if (!value.partitionChosen) {
         status(value.partitions?.length ? "Choose a partition, then select Start recovery." : "No partition was found. Set the offset in Advanced options to continue.");
@@ -289,12 +301,11 @@ const recoveryWorkspace = (() => {
       }
     }
     const formats = [...value.enabledFormats || []];
-    if (isCarving() && !formats.length) { status("Select at least one file type."); return; }
-    const payload = { source: $("recovery-source").value.trim(), operation: $("recovery-operation").value, offset: isCarving() ? 0 : Number($("recovery-offset").value), sector_size: Number($("recovery-sector-size").value), ...(isCarving() ? { formats } : {}),
-      max_files: Number($("recovery-max-files").value), max_file_bytes: Number($("recovery-max-file").value) * MIB, max_total_bytes: Number($("recovery-max-total").value) * MIB };
+    if (carving && !formats.length) { status("Select at least one file type."); return; }
+    const payload = { source, operation, offset: carving ? 0 : Number($("recovery-offset").value), sector_size: sectorSize, ...(carving ? { formats } : {}), ...limits };
     value.busy = true; $("recovery-manual-source").open = false; updateControls(); status("Recovery is running. Use Jobs for progress or Stop.");
     let result, failure = "";
-    try { result = await runTask("recovery", payload, isCarving() ? "Carve file candidates" : "Recover deleted entries", value.caseId); }
+    try { result = await runTask("recovery", payload, carving ? "Carve file candidates" : "Recover deleted entries", value.caseId); }
     catch (error) { failure = error.message; }
     finally { value.busy = false; if (current(value)) { value.offset = 0; value.kind = "all"; $("recovery-filter").value = ""; updateControls(); await loadCatalogue(result?.id); if (result?.id && window.innerWidth < 981) setupOpen(false); if (failure) { setupOpen(true); $("recovery-manual-source").open = true; status(failure); } } }
   }

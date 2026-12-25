@@ -148,6 +148,32 @@ GZIP_TAR_BLOCK_SIZE = 1024 * 1024
 MAX_EXPANDED = archives.MAX_BYTES
 MAX_MEMBERS = 100000
 MAX_DEPTH = archives.MAX_DEPTH
+_SEGMENT_FIELD = re.compile(r'("[^"]*(?:""[^"]*)*"|[^,"\r\n]*)(,|\r\n\Z)')
+
+
+def _segment_records(stream):
+    """Keep generated CSV cells verbatim without changing Python's process-wide CSV limit."""
+    parts = []
+    quoted = False
+    for physical_line in stream:
+        parts.append(physical_line)
+        quoted ^= bool(physical_line.count('"') % 2)
+        if quoted:
+            continue
+        record = "".join(parts)
+        parts.clear()
+        fields = []
+        end = 0
+        for field in _SEGMENT_FIELD.finditer(record):
+            if field.start() != end:
+                break
+            fields.append(field[1])
+            end = field.end()
+        if end != len(record) or not record.endswith("\r\n"):
+            raise ValueError("Invalid generated CatScale table record")
+        yield fields
+    if parts:
+        raise ValueError("CatScale table segment was truncated")
 
 
 def check_cancel():
@@ -705,8 +731,9 @@ def check_tar_end(archive):
 class GzipTarStream:
     """Forward-only TAR cursor with a view onto each decoded gzip block."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, budget):
         self.stream = stream
+        self.budget = budget
         self.block = memoryview(b"")
         self.position = 0
 
@@ -725,11 +752,16 @@ class GzipTarStream:
 
     def views(self, size):
         while size > 0:
+            check_cancel()
             if not self.block:
-                self.block = memoryview(self.stream.read(GZIP_TAR_BLOCK_SIZE))
+                remaining = max(1, MAX_EXPANDED - self.budget.expanded)
+                self.block = memoryview(self.stream.read1(min(GZIP_TAR_BLOCK_SIZE, remaining)))
                 if not self.block:
                     return
             width = min(size, len(self.block))
+            # Charge traversal at the cursor. Read-ahead must leave room for
+            # the member reader to account for the bytes it interprets.
+            self.budget.consume(width)
             view = self.block[:width]
             self.block = self.block[width:]
             self.position += width
@@ -748,7 +780,6 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
     """
     from fireblade.core.linux_streams import AlignedLines, StrictBlocks, bom_encoding, validate_zip
 
-    csv.field_size_limit(2**31 - 1)
     source, output = Path(source), Path(output)
     source_family = location(source)[0]
     outputs = {}
@@ -791,19 +822,26 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             # field. Stable families are written directly in their final shape;
             # earlier records are never rewritten on each schema change.
             target = output / ("CatScale — " + family + ".csv")
-            if family in writers:
-                writers[family][2].close()
-                used[family].update(present)
+            previous = writers.get(family)
+            available_fields = used.get(family, set()) | present
+            if previous is not None:
                 target = target.with_suffix(f".segment-{len(segments[family])}")
-            else:
-                outputs[family] = dict(csv=str(target), family=family, rows=0)
-                used[family] = present
-                segments[family] = []
-            fields = [field for field in HEADERS if field in used[family]]
+            fields = [field for field in HEADERS if field in available_fields]
             handle = target.open("x", encoding="utf-8", newline="")
             handles.append(handle)
             writer = csv.writer(handle)
-            writer.writerow(fields)
+            try:
+                writer.writerow(fields)
+                if previous is not None:
+                    previous[2].close()
+            except BaseException:
+                handle.close()
+                target.unlink(missing_ok=True)
+                raise
+            if previous is None:
+                outputs[family] = dict(csv=str(target), family=family, rows=0)
+                segments[family] = []
+            used[family] = available_fields
             writers[family] = writer, fields, handle
             segments[family].append((target, fields))
         if row.get("Source"):
@@ -860,7 +898,6 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             budget.consume(len(data))
             yield data
         for view in cursor.views(end - cursor.tell()):
-            check_cancel()
             budget.consume(len(view))
             yield view
         if cursor.tell() != end:
@@ -902,14 +939,13 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         return reason is not None
 
     class Counted:
-        def __init__(self, stream, *, read_once=False):
+        def __init__(self, stream):
             self.stream = stream
-            self.read_block = stream.read1 if read_once else stream.read
 
         def read(self, size):
             check_cancel()
             remaining = max(1, MAX_EXPANDED - budget.expanded)
-            data = self.read_block(remaining if size < 0 else min(size, remaining))
+            data = self.stream.read(remaining if size < 0 else min(size, remaining))
             budget.consume(len(data))
             return data
 
@@ -1033,10 +1069,11 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
             gzip_payload = isinstance(payload, gzip.GzipFile)
             # read1 delivers decoded data before a later call checks the gzip
             # footer. The TAR reader can retain complete members on corruption.
-            counted = Counted(payload, read_once=gzip_payload)
-            cursor = GzipTarStream(counted) if gzip_payload else None
+            cursor = GzipTarStream(payload, budget) if gzip_payload else None
             with tarfile.open(
-                fileobj=cursor or counted, mode="r:" if cursor else "r|", tarinfo=CheckedTarInfo
+                fileobj=cursor if cursor else Counted(payload),
+                mode="r:" if cursor else "r|",
+                tarinfo=CheckedTarInfo,
             ) as archive:
                 for ordinal, item in enumerate(archive, 1):
                     budget.count_member()
@@ -1544,17 +1581,17 @@ def parse(source, output, *, label=None, link_target=None, request_password=None
         header_text = header.getvalue()
         with compact.open("x", encoding="utf-8", newline="") as outgoing:
             outgoing.write(header_text)
-            writer = csv.writer(outgoing)
             for segment, columns in earlier:
                 positions = {field: index for index, field in enumerate(columns)}
                 indices = [positions.get(field) for field in fields]
                 with segment.open(encoding="utf-8", newline="") as incoming:
-                    reader = csv.reader(incoming)
+                    reader = _segment_records(incoming)
                     next(reader)
                     for row in reader:
                         check_cancel()
-                        writer.writerow(
-                            [row[index] if index is not None else "" for index in indices]
+                        outgoing.write(
+                            ",".join(row[index] if index is not None else "" for index in indices)
+                            + "\r\n"
                         )
                         compacted += 1
                         if compacted % 4096 == 0:

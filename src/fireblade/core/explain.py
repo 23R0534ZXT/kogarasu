@@ -50,8 +50,11 @@ class Pack:
     neighbours: list = field(default_factory=list)  # dicts, other groups nearby
     missing: list = field(default_factory=list)  # what Fireblade could not prove
     prompt: str = ""
+    sent_events: set[int] | None = None
 
     def numbers(self):
+        if self.sent_events is not None:
+            return self.sent_events
         return {row.number for row in self.facts}
 
 
@@ -118,7 +121,7 @@ def build_pack(group, rows, groups, incidents, rows_by_number=None, style="plain
         neighbours=neighbours[:12],
         missing=missing,
     )
-    pack.prompt = render_prompt(pack, style=style)
+    pack.prompt, pack.sent_events = _render_prompt(pack, MAX_PROMPT_CHARS, style)
     return pack
 
 
@@ -141,6 +144,10 @@ def render_prompt(pack, limit=MAX_PROMPT_CHARS, style="plain"):
     Kept deliberately plain: one block of facts, one block of neighbours, an explicit
     list of what is unknown, and the citation format spelled out.
     """
+    return _render_prompt(pack, limit, style)[0]
+
+
+def _render_prompt(pack, limit, style):
     lines = [
         "You assist a forensic analyst. Answer only from the EVIDENCE below.",
         "Return JSON with these keys:",
@@ -155,9 +162,7 @@ def render_prompt(pack, limit=MAX_PROMPT_CHARS, style="plain"):
         "              the command that runs right after it;",
         "  missing   - what the evidence does not establish.",
         "The only valid event numbers are the ones printed in brackets at the start of an",
-        "EVIDENCE line: they run from 1 to %d for this finding. A number outside that range"
-        % len(pack.facts),
-        "does not exist, and the other findings listed below carry no numbers at all.",
+        "EVIDENCE line belonging to this finding. The other findings carry no event numbers.",
         "Never invent an event, a host, a user, a path or a time. If the evidence is thin,",
         "say so in missing instead of guessing, and leave facts or links empty.",
         "",
@@ -171,10 +176,21 @@ def render_prompt(pack, limit=MAX_PROMPT_CHARS, style="plain"):
         "",
         "EVIDENCE",
     ]
+    if style == "fewshot":
+        lines[:0] = [EXAMPLE, ""]
+    sent = set()
+    used = sum(len(line) + 1 for line in lines)
     for row in pack.facts:
-        lines.append(
-            "[evt %d] %s %s id=%s %s" % (row.number, row.stamp, row.host, row.event_id, row.text)
+        values = " ".join(
+            " ".join(value.splitlines())
+            for value in (row.stamp, row.host, "id=" + row.event_id, row.text)
         )
+        line = f"[evt {row.number}] {values}"
+        if used + len(line) > limit:
+            break
+        lines.append(line)
+        sent.add(row.number)
+        used += len(line) + 1
     if not pack.facts:
         lines.append("(no event rows were stored for this rule)")
     if pack.neighbours:
@@ -197,11 +213,8 @@ def render_prompt(pack, limit=MAX_PROMPT_CHARS, style="plain"):
         lines.append("NOT AVAILABLE")
         for item in pack.missing:
             lines.append("- " + item)
-    if style == "fewshot":
-        lines.insert(0, EXAMPLE)
-        lines.insert(1, "")
     text = "\n".join(lines)
-    return text[:limit]
+    return text[:limit], sent
 
 
 # The shape the model must produce. A schema is not a truth guarantee, but it turns an
@@ -268,7 +281,7 @@ def read_answer(text, pack):
     for item in data.get("facts") or []:
         if not isinstance(item, dict):
             continue
-        cited = [int(value) for value in (item.get("events") or []) if isinstance(value, int)]
+        cited = [value for value in (item.get("events") or []) if type(value) is int]
         unknown = [value for value in cited if value not in known]
         if unknown:
             dropped.append(

@@ -35,6 +35,15 @@ def select_only(sql):
     return sql
 
 
+class DetectionText(str):
+    """Keep the original first finding alongside its display text."""
+
+    def __new__(cls, text, first):
+        value = super().__new__(cls, text)
+        value.first_finding = first
+        return value
+
+
 class CaseTools:
     """`query(sql, params)` runs on the interface's connection, on its own thread."""
 
@@ -55,26 +64,24 @@ class CaseTools:
         return run
 
     # ------------------------------------------------------------------ reading
-    def headers(self):
-        """The names the analyst gave the columns, kept in the metadata table.
-
-        An imported analysis exposes `events` as `__row_id, c0, c1, ...`: the real
-        headers live in `metadata`, as JSON. Reading only the view is why the assistant
-        once decided that a case had no timestamp and no text to search.
-        """
-        if getattr(self, "_headers", None) is None:
-            self._headers = []
+    def source_info(self):
+        """Return the logical schema and its storage format."""
+        if getattr(self, "_source_info", None) is None:
+            self._source_info = {}
             try:
                 rows = self.query("SELECT value FROM metadata WHERE key='source'", [])
                 if rows and rows[0] and rows[0][0]:
                     import json
 
-                    self._headers = [
-                        str(name) for name in json.loads(rows[0][0]).get("headers") or []
-                    ]
+                    info = json.loads(rows[0][0])
+                    if isinstance(info, dict):
+                        self._source_info = info
             except Exception:  # noqa: BLE001 - a case without metadata is still a case
-                self._headers = []
-        return self._headers
+                self._source_info = {}
+        return self._source_info
+
+    def headers(self):
+        return [str(name) for name in self.source_info().get("headers") or []]
 
     def physical(self):
         """The concrete column names of the view, in order."""
@@ -97,6 +104,10 @@ class CaseTools:
     def labels(self):
         """What each column really is, in the order the rows come back."""
         headers = self.headers()
+        from fireblade.core.sparse_union import sparse
+
+        if sparse(self.source_info()):
+            return headers
         names = []
         for name in self.physical():
             if name.startswith("__"):
@@ -111,12 +122,21 @@ class CaseTools:
     def columns(self):
         """Logical name (casefold) to the column to put in the SQL."""
         if self._columns is None:
+            from fireblade.core.sparse_union import column_sql, sparse
+
+            info = self.source_info()
             self._columns = {}
-            for physical, label in zip(
-                [name for name in self.physical() if not name.startswith("__")], self.labels()
-            ):
-                self._columns.setdefault(label.casefold(), physical)
-                self._columns.setdefault(physical.casefold(), physical)
+            if sparse(info):
+                for index, label in enumerate(self.headers()):
+                    column = column_sql(info, index)
+                    self._columns.setdefault(label.casefold(), column)
+                    self._columns.setdefault(f"c{index}", column)
+            else:
+                for physical, label in zip(
+                    [name for name in self.physical() if not name.startswith("__")], self.labels()
+                ):
+                    self._columns.setdefault(label.casefold(), physical)
+                    self._columns.setdefault(physical.casefold(), physical)
         return self._columns
 
     def column(self, candidates):
@@ -130,19 +150,23 @@ class CaseTools:
         """The timeline's per-row clock selection and UTC nanosecond order key."""
         from types import SimpleNamespace
 
+        from fireblade.core.sparse_union import column_sql, sparse
         from fireblade.core.timeline import clock_choice_sql, time_candidates
 
         headers = self.labels()
+        info = self.source_info()
         columns = [name for name in self.physical() if not name.startswith("__")]
         candidates = time_candidates(headers)
         if not candidates:
             return None
 
         def column(index):
+            if sparse(info):
+                return column_sql(info, index)
             name = '"' + columns[index].replace('"', '""') + '"'
             return f"cast({name} AS VARCHAR)"
 
-        source = SimpleNamespace(headers=headers, sparse=False, column=column)
+        source = SimpleNamespace(headers=headers, info=info, column=column)
         selection, _labels = clock_choice_sql(source, candidates)
         return f"(SELECT *, {selection} AS __clock FROM events) events", "__clock.ns"
 
@@ -339,14 +363,16 @@ class CaseTools:
                 return "This case has no text column to search.", 0
         if host:
             column = self.column(HOST_COLUMNS)
-            if column:
-                where.append("%s ILIKE ?" % column)
-                params.append(host)
+            if not column:
+                return "This case has no host column for the requested filter.", 0
+            where.append("%s ILIKE ?" % column)
+            params.append(host)
         if event_id:
             column = self.column(ID_COLUMNS)
-            if column:
-                where.append("CAST(%s AS VARCHAR) = ?" % column)
-                params.append(event_id)
+            if not column:
+                return "This case has no event identifier column for the requested filter.", 0
+            where.append("CAST(%s AS VARCHAR) = ?" % column)
+            params.append(event_id)
         limit = min(limit or ROW_LIMIT, ROW_LIMIT)
         return self._render(
             "SELECT * FROM events WHERE %s ORDER BY 1 DESC LIMIT %d" % (" AND ".join(where), limit),
@@ -397,7 +423,9 @@ class CaseTools:
                     else " (%s occurrences)" % item["count"],
                 )
             )
-        return "\n".join(lines), len(items[:limit])
+        first = {key: items[0].get(key, "") for key in ("title", "level", "host", "start")}
+        first["start"] = str(first["start"] or "")
+        return DetectionText("\n".join(lines), first), len(items[:limit])
 
     def around(self, host="", timestamp="", minutes=5, limit=0):
         """What else happened on that host in the same few minutes: the first real pivot."""
@@ -417,7 +445,9 @@ class CaseTools:
             return "Invalid timestamp; give an ISO date or instant.", 0
         where = [f"({key}) BETWEEN cast(? AS HUGEINT) AND cast(? AS HUGEINT)"]
         host_column = self.column(HOST_COLUMNS)
-        if host and host_column:
+        if host and not host_column:
+            return "This case has no host column for the requested filter.", 0
+        if host:
             where.append("%s ILIKE ?" % host_column)
             params.append(host)
         limit = min(max(int(limit or 0), 10), ROW_LIMIT)
@@ -439,7 +469,9 @@ class CaseTools:
         source, key = clock
         where, params = [], []
         host_column = self.column(HOST_COLUMNS)
-        if host and host_column:
+        if host and not host_column:
+            return "This case has no host column for the requested filter.", 0
+        if host:
             where.append("%s ILIKE ?" % host_column)
             params.append(host)
         # Calendar hours do not require TIMESTAMP_NS's limited year range.
@@ -480,7 +512,9 @@ class CaseTools:
         source, key = clock
         where, params = [], []
         host_column = self.column(HOST_COLUMNS)
-        if host and host_column:
+        if host and not host_column:
+            return "This case has no host column for the requested filter.", 0
+        if host:
             where.append("%s ILIKE ?" % host_column)
             params.append(host)
         stamp = str(timestamp or "").strip()
@@ -554,7 +588,8 @@ class CaseTools:
     def stats(self, column=""):
         """A column at a glance: how many distinct, how many empty, the range."""
         columns = self.columns()
-        name = columns.get(str(column or "").strip().casefold())
+        requested = str(column or "").strip()
+        name = columns.get(requested.casefold())
         if not name:
             return "That column is not in this case.", 0
         try:
@@ -568,18 +603,40 @@ class CaseTools:
         total, filled, distinct, low, high = row
         return (
             "%s: %s row(s), %s filled, %s distinct, from %s to %s"
-            % (name, total, filled, distinct, _clip(low, 40), _clip(high, 40))
+            % (requested, total, filled, distinct, _clip(low, 40), _clip(high, 40))
         ), 1
 
     # ------------------------------------------------------------------ rendering
     def _render(self, sql, params, title=""):
+        from fireblade.core.sparse_union import column_sql, sparse
+
+        info = self.source_info()
+        if sparse(info):
+            header = self.headers()
+            preferred = set(
+                DETAIL_COLUMNS
+                + HOST_COLUMNS
+                + TIME_COLUMNS
+                + ID_COLUMNS
+                + SOURCE_COLUMNS
+                + ARTIFACT_COLUMNS
+            )
+            positions = sorted(
+                range(len(header)),
+                key=lambda index: (header[index].casefold() not in preferred, index),
+            )[:24]
+            fields = ", ".join(["__row_id", *(column_sql(info, index) for index in positions)])
+            sql = sql.replace("SELECT * EXCLUDE (__clock)", "SELECT " + fields, 1)
+            sql = sql.replace("SELECT * FROM", "SELECT " + fields + " FROM", 1)
+            labels = [header[index] for index in positions]
+        else:
+            labels = self.labels()
         try:
             rows = self.query(sql, params)
         except Exception as error:  # noqa: BLE001
             return "The query was refused: %s" % error, 0
         if not rows:
             return "Nothing matches in this case.", 0
-        labels = self.labels()
         skip = 1 if self.physical()[:1] == ["__row_id"] else 0
         lines = [(title or "rows") + ": %d" % len(rows)]
         if labels:

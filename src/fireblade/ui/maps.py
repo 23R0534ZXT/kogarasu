@@ -170,13 +170,10 @@ class CircularMap(FindingMap):
         size = 24 * 60 / self.BINS
         bins = [dict(count=0, level=None, owner=None) for _ in range(self.BINS)]
         for group in dated:
-            index = min(
-                self.BINS - 1, int(((group.start - day_start).total_seconds() / 60) // size)
-            )
+            index = int(((group.start - day_start).total_seconds() / 60) // size) % self.BINS
             bins[index]["count"] += group.count
             if bins[index]["level"] is None or RANKS[group.level] > RANKS[bins[index]["level"]]:
                 bins[index]["level"] = group.level
-            if bins[index]["owner"] is None or RANKS[group.level] > RANKS[bins[index]["level"]]:
                 # The slice is one click target: it must open the worst thing in it.
                 bins[index]["owner"] = group.key
         return bins
@@ -188,8 +185,8 @@ class CircularMap(FindingMap):
         colours = self.colours()
         self.paint_shell(
             painter,
-            "The day",
-            "angle = time of day - one ray per ten minutes - length = alerts in it",
+            "Time of day",
+            "One ray per ten minutes of the clock, across the displayed dates",
         )
         if not self.groups:
             painter.setPen(colours["dim"])
@@ -276,13 +273,18 @@ class CircularMap(FindingMap):
                 first,
                 int((((selected.end or selected.start) - day_start).total_seconds() / 60) // size),
             )
-            self._wedge(painter, centre, inner, outer, first, last, colours)
+            span = min(self.BINS - 1, last - first)
+            first %= self.BINS
+            self._wedge(painter, centre, inner, outer, first, first + span, colours)
 
         # The summary sits in the middle only when the hole is wide enough for it; on a
         # short panel it used to spill over the rays, so it moves under the dial instead.
+        first_date = day_start.date()
+        last_date = max(group.start.date() for group in dated)
+        dates = str(first_date) if first_date == last_date else f"{first_date} to {last_date}"
         summary = [
             dated[0].host or "all hosts",
-            day_start.strftime("%Y-%m-%d"),
+            dates,
             "%d findings" % len(self.groups),
         ]
         if inner >= 58:

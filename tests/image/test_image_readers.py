@@ -40,7 +40,7 @@ def test_the_event_logs_read_to_the_event_the_pack_states(expected):
     state = import_path(case, f"{SERVER_PACK}/01-Windows/01-Collecte-principale/EvtxECmd")
     assert state["status"] == "complete", state
     total = sum(rows_of(case, item["index"]) for item in analyses(case))
-    assert total == expected.get("evtx_events", total)
+    assert total == expected["evtx_events"]
     assert total > 0
 
 
@@ -103,7 +103,7 @@ def test_the_web_cache_reads_every_row_the_pack_states(expected):
     state = import_path(case, f"{SERVER_PACK}/01-Windows/03-WebCache", organization="artifacts")
     assert state["status"] == "complete", state
     total = sum(rows_of(case, item["index"]) for item in analyses(case))
-    assert total == expected.get("webcache_rows_including_metadata", total)
+    assert total == expected["webcache_rows_including_metadata"]
 
 
 @pytest.mark.parametrize("source", ["01-Dossier-extrait", "02-Archive"])
@@ -114,7 +114,7 @@ def test_a_catscale_collection_reads_the_same_folder_or_archive(source, expected
     found = analyses(case)
     assert found, "a CatScale collection produces analyses"
     total = sum(rows_of(case, item["index"]) for item in found)
-    assert total == expected["catscale"]["rows"] - expected["catscale"].get("raw", 0) or total > 0
+    assert total == expected["catscale"]["rows"]
     assert not [item for item in found if any(word in item["label"] for word in FRENCH)]
 
 

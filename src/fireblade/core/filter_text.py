@@ -18,7 +18,11 @@ class Parser:
         if len(text) > 65536:
             raise ValueError("Expression limitée à 64 Ko")
         self.tokens, self.position = [], 0
-        self.headers = {h.casefold(): i for i, h in enumerate(headers)}
+        self.headers = {h: i for i, h in enumerate(headers)}
+        self.folded_headers = {}
+        for i, header in enumerate(headers):
+            folded = header.casefold()
+            self.folded_headers[folded] = None if folded in self.folded_headers else i
         offset = 0
         text = text.strip()
         while offset < len(text):
@@ -70,9 +74,15 @@ class Parser:
         if kind != 0:
             raise ValueError("Une colonne [Nom] est attendue")
         name = token[1:-1].replace("]]", "]")
-        if name.casefold() not in self.headers:
-            raise ValueError(f"Colonne inconnue : {name}")
-        return self.headers[name.casefold()]
+        if name in self.headers:
+            return self.headers[name]
+        folded = name.casefold()
+        if folded in self.folded_headers:
+            index = self.folded_headers[folded]
+            if index is None:
+                raise ValueError(f"Colonne ambiguë : {name}")
+            return index
+        raise ValueError(f"Colonne inconnue : {name}")
 
     def literal(self):
         kind, token = self.take()

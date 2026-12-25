@@ -72,6 +72,8 @@ from fireblade.ui.maps import ChainMap, CircularMap, HeatMap
 
 COLUMNS = ("Time", "Level", "Rule", "Host", "Count", "Event IDs", "MITRE")
 VIEWS = (("Clock", CircularMap), ("Heat map", HeatMap), ("Chain", ChainMap))
+FALLBACK_ROWS = 5_000
+FALLBACK_BYTES = 8 * 1024**2
 
 
 def shrinkable(label):
@@ -94,13 +96,15 @@ class HayabusaPanel(QWidget):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self.groups, self.incidents, self.rows = [], [], []
+        self.groups, self.incidents = [], []
         self.selected = -1
         self.summary = dict(groups=0, hits=0, levels={})
         self.assistant = Assistant()
         self.chat = None
         self._case_scope = None
         self._loaded_case = None
+        self._fallback_case = None
+        self.install_job = None
         self._request_context = None
         self._build()
 
@@ -163,7 +167,7 @@ class HayabusaPanel(QWidget):
         host_layout.addWidget(self.map_stack, 1)
         for _label, factory in VIEWS:
             widget = factory()
-            widget.group_selected.connect(self.select_group)
+            widget.group_selected.connect(self.select_visible_group)
             widget.hide()
             self.map_layout.addWidget(widget)
             self.maps[factory] = widget
@@ -317,7 +321,7 @@ class HayabusaPanel(QWidget):
     def reload_if_stale(self):
         self.ensure_assistant_scope()
         case = self.analysis()
-        if case is not self._loaded_case or not self.groups:
+        if self._fallback_case is None and (case is not self._loaded_case or not self.groups):
             self.reload()
 
     def analysis(self):
@@ -350,7 +354,7 @@ class HayabusaPanel(QWidget):
         self._pack = None
         self.selected = -1
         self._loaded_case = None
-        self.groups, self.incidents, self.rows = [], [], []
+        self.groups, self.incidents = [], []
         self.summary = summarise([])
         self.explanation.clear()
         self.ask.clear()
@@ -374,10 +378,12 @@ class HayabusaPanel(QWidget):
         self.new_conversation.setEnabled(available)
 
     def reload(self):
+        if self._fallback_case is not None:
+            return
         self.ensure_assistant_scope()
         case = self.analysis()
         self._loaded_case = case
-        self.groups, self.incidents, self.rows = [], [], []
+        self.groups, self.incidents = [], []
         self.summary = summarise([])
         self.selected = -1
         self._pack = None
@@ -393,32 +399,17 @@ class HayabusaPanel(QWidget):
             )
             self.render()
             return
-        # DuckDB groups the alerts: a folder that produced millions of rows never has to
-        # fit in memory. The in-memory path stays as the fallback, and says so.
-        self.mode = "sql"
+        # DuckDB handles large analyses without loading the input into Python.
         try:
             with case.operation():
-                self.groups, self.incidents = group_alerts_sql(case)
-        except Exception as exc:  # a broken analysis must say why
-            try:
-                self.rows = self.read_rows(case)
-                self.groups, self.incidents = group_alerts(self.rows)
-                # Samples are positions in that list; the rest of the panel addresses rows
-                # by identifier, exactly as the SQL path does.
-                for group in self.groups:
-                    group.samples = [
-                        self.rows[index]["__row_id"]
-                        for index in group.samples
-                        if index < len(self.rows)
-                    ]
-                self.mode = "python"
-            except Exception as nested:
-                self.groups, self.incidents, self.rows = [], [], []
-                self.mode = "none"
-                self.refresh_suggestions()
-                self.state.setText("The Hayabusa table could not be read: %s (%s)" % (nested, exc))
-                self.render()
-                return
+                groups, incidents = group_alerts_sql(case)
+        except Exception as exc:
+            self.start_bounded_fallback(case, str(exc))
+            return
+        self.show_findings(groups, incidents, "sql")
+
+    def show_findings(self, groups, incidents, mode):
+        self.groups, self.incidents, self.mode = groups, incidents, mode
         self.summary = summarise(self.groups)
         self.selected = -1
         self.refresh_suggestions()
@@ -434,21 +425,64 @@ class HayabusaPanel(QWidget):
         )
         self.render()
 
+    def start_bounded_fallback(self, case, sql_error):
+        self._fallback_case = case
+        self.refresh_button.setEnabled(False)
+        self.state.setText(
+            "DuckDB grouping failed. Checking whether the bounded fallback can read this table…"
+        )
+        self.render()
+
+        def work():
+            rows = self.read_rows(case)
+            groups, incidents = group_alerts(rows)
+            for group in groups:
+                # The Python grouping returns sample positions; callers use row IDs.
+                group.samples = [rows[index]["__row_id"] for index in group.samples]
+            return groups, incidents
+
+        def release():
+            self._fallback_case = None
+            self.refresh_button.setEnabled(True)
+            return self._loaded_case is case and self.analysis() is case
+
+        def done(result):
+            if release():
+                self.show_findings(*result, "python")
+
+        def failed(message="Grouping was interrupted"):
+            if release():
+                self.state.setText(
+                    f"The Hayabusa table could not be grouped: {message} ({sql_error})"
+                )
+                self.refresh_suggestions()
+                self.render()
+
+        self.window.run(work, done, on_error=failed, on_cancel=failed)
+
     def read_rows(self, case):
-        """Every alert row, as a dict keyed by the analysis' own column names."""
+        """Read the complete fallback population only if it fits both input budgets."""
         headers = list(case.headers)
         wanted = self.wanted_columns(case)
-        columns = ",".join(
+        columns = [
             case.column(headers.index(name)) if name != "__row_id" else "__row_id"
             for name in wanted
+        ]
+        projection = ",".join(f"{column} AS value_{index}" for index, column in enumerate(columns))
+        population = f"SELECT {projection} FROM events LIMIT {FALLBACK_ROWS + 1}"
+        widths = "+".join(
+            f"coalesce(octet_length(encode(CAST(value_{index} AS VARCHAR))), 0)"
+            for index in range(len(columns))
         )
         with case.operation():
-            cursor = case.db.execute("SELECT %s FROM events" % columns)
-            rows = []
-            while batch := cursor.fetchmany(4096):
-                for values in batch:
-                    rows.append(dict(zip(wanted, values)))
-        return rows
+            count, size = case.db.execute(
+                f"SELECT count(*), coalesce(sum({widths}), 0) FROM ({population}) AS bounded"
+            ).fetchone()
+            if count > FALLBACK_ROWS or size > FALLBACK_BYTES:
+                raise ValueError(
+                    "The complete table exceeds the fallback limit (5,000 alerts or 8 MiB)"
+                )
+            return [dict(zip(wanted, values)) for values in case.db.execute(population).fetchall()]
 
     def visible_groups(self):
         floors = {
@@ -484,9 +518,16 @@ class HayabusaPanel(QWidget):
         self.fill_table(visible)
         widget = self.maps[self._active]
         widget.set_data([group for _index, group in visible], self.incidents)
-        if self.selected < 0 and visible:
+        if self.selected not in self._visible and visible:
             self.select_group(visible[0][0])
         else:
+            if not visible:
+                self.selected = -1
+                self._pack = None
+                self.explanation.clear()
+                widget.select("")
+                self.maps[ChainMap].set_pack(None)
+                self.update_assistant_controls()
             self.show_card()
         levels = self.summary.get("levels", {})
         self.status.setText(
@@ -532,6 +573,10 @@ class HayabusaPanel(QWidget):
         self.render()
 
     # ---------------------------------------------------------------- selection
+    def select_visible_group(self, index):
+        if 0 <= index < len(self._visible):
+            self.select_group(self._visible[index])
+
     def select_group(self, index):
         if not 0 <= index < len(self.groups):
             return
@@ -1093,20 +1138,24 @@ class HayabusaPanel(QWidget):
 
     def setup_assistant(self):
         """Fetch the engine and the weights, with a progress the analyst can read."""
+        if self.install_job is not None:
+            return
         chooser = ModelChooser(self.assistant.status().available_mb, self)
         if chooser.exec() != QDialog.DialogCode.Accepted:
             chooser.deleteLater()
             return
         model = chooser.model()
         chooser.deleteLater()
+        if model is None:
+            return
         self.setup_button.setEnabled(False)
         self.progress_label.setText("Starting the download of %s…" % model)
-        root = str(self.assistant.root)
         job = InstallJob(self, model)
         self.install_job = job
         job.progress.connect(self.install_progress)
         job.done.connect(self.install_done)
         job.failed.connect(self.install_failed)
+        job.finished.connect(self.install_finished)
         job.start()
 
     def install_progress(self, received, total):
@@ -1123,15 +1172,20 @@ class HayabusaPanel(QWidget):
         status = self.assistant.status()
         self.assistant_state.setText(status.detail)
         self.progress_label.setText("Installed · " + status.state)
-        self.setup_button.setEnabled(True)
         group = self.current_group()
         if group is not None:
             self.show_explanation(group)
 
     def install_failed(self, message):
-        self.setup_button.setEnabled(False)
+        self.setup_button.setEnabled(self.install_job is None)
         self.progress_label.setText("")
         self.explanation.appendPlainText("Installation failed: %s" % message)
+
+    def install_finished(self):
+        job = self.install_job
+        self.install_job = None
+        self.setup_button.setEnabled(True)
+        job.deleteLater()
 
     # ---------------------------------------------------------------- the grid
     def open_imports(self):
@@ -1256,10 +1310,13 @@ class ModelChooser(QDialog):
             ),
             None,
         )
-        (preferred or chosen).setChecked(True)
+        selected = preferred or chosen
+        if selected is not None:
+            selected.setChecked(True)
         layout.addStretch(1)
         box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         box.button(QDialogButtonBox.Ok).setText("Download")
+        box.button(QDialogButtonBox.Ok).setEnabled(selected is not None)
         box.button(QDialogButtonBox.Cancel).setText("Cancel")
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
@@ -1269,13 +1326,13 @@ class ModelChooser(QDialog):
         for radio, name in self.buttons:
             if radio.isChecked():
                 return name
-        return self.buttons[0][1]
+        return None
 
 
 class InstallJob(QThread):
     """Download outside the UI thread: 1.6 GB over a home link is minutes, not seconds."""
 
-    progress = Signal(int, int)
+    progress = Signal(object, object)
     done = Signal(str)
     failed = Signal(str)
 

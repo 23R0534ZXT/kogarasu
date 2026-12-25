@@ -2810,6 +2810,7 @@ async function openCase(identifier, analysisIndex = null, familyLayout = false, 
     if (changedCase) {
       rememberReviewPlace();
       recentGridSchemas.clear();
+      dismissClientDialog();
     }
     state.openCase = detail;
     if (changedCase) memoryWorkspace.setCase(detail.id);
@@ -2909,6 +2910,7 @@ function closeCase({ discardConfirmed = false } = {}) {
   recentGridSchemas.clear();
   rememberReviewPlace();
   caseOpenRevision += 1;
+  dismissClientDialog();
   const searchVisible = $("tab-search-results").classList.contains("active");
   state.openCase = null;
   memoryWorkspace.setCase(null);
@@ -4830,7 +4832,7 @@ function dateCondition() {
   if (!chosen) return [null, ""];
   const [year, month, day] = chosen.split("-").map(Number);
   const pad = (value) => String(value).padStart(2, "0");
-  const start = `${year}-${pad(month)}-${pad(day)}`;
+  const start = `${year}-${pad(mode === "year" ? 1 : month)}-${pad(mode === "day" ? day : 1)}`;
   let end;
   if (mode === "year") end = `${year + 1}-01-01`;
   else if (mode === "month") end = month === 12 ? `${year + 1}-01-01` : `${year}-${pad(month + 1)}-01`;
@@ -4846,10 +4848,10 @@ async function addDateCondition() {
   try {
     const [atoms, label] = dateCondition();
     if (!atoms || !atoms.length) { say("Pick a date first", true); return; }
-    const expression = state.expression && Array.isArray(state.expression.children)
-      ? state.expression : { logic: "and", children: [] };
-    for (const atom of atoms) expression.children.push(atom);
-    state.expression = expression;
+    const previous = state.expression;
+    const children = !previous?.children?.length ? []
+      : previous.logic === "and" ? previous.children : [previous];
+    state.expression = { logic: "and", children: [...children, ...atoms] };
     closeModals();
     if (!await filterHistory.advanced()) return;
     commandResult(`Date filter: ${$("date-column").selectedOptions[0].textContent} · ${label} · ${state.total} results`);
@@ -6218,6 +6220,9 @@ function showCoverage(payload) {
     : "";
   coverageState.note = payload.report
     ? `Checked on ${caseTime(payload.report.created)} — ${payload.report.expected_profile} profile.`
+      + (payload.report.stale ? " This check is out of date. Rerun it before exporting the CSV." : "")
+      + (payload.report.unavailable_destinations?.length
+        ? ` Import storage unavailable: ${payload.report.unavailable_destinations.join(", ")}.` : "")
       + " An absence is a point to verify, never a proof that the machine had nothing."
     : "";
   renderCoverage();
@@ -6228,6 +6233,7 @@ function renderCoverage() {
     ? coverageState.report : null;
   for (const id of ["coverage-export-json", "coverage-export-csv", "coverage-level", "coverage-search"])
     $(id).disabled = !report;
+  $("coverage-export-csv").disabled = !report || report.stale === true;
   const box = $("coverage-rows");
   $("coverage-note").textContent = coverageState.note;
   if (!report) {
@@ -8377,8 +8383,14 @@ async function migrateSourceClocks(detail) {
     await apiPut(`/api/cases/${detail.id}/timeline/clock`, {
       ...choice, recorded_path: source.recorded_path, migrate: true,
     });
+    const pending = reviewSetting(key, {});
+    if (JSON.stringify(pending[source.recorded_path]) !== JSON.stringify(value)) continue;
+    delete pending[source.recorded_path];
+    if (Object.keys(pending).length) storeReviewSetting(key, pending);
+    else {
+      try { browserPreferences.removeItem(key); } catch (_) { /* Browser storage is optional. */ }
+    }
   }
-  try { browserPreferences.removeItem(key); } catch (_) { /* Browser storage is optional. */ }
 }
 
 function renderTimelineDates(payload) {
@@ -13472,6 +13484,7 @@ function closeModals({ progressTransition = false } = {}) {
     resolve();
   }
   if (!progressTransition) modalDismissRevision++;
+  dismissClientDialog();
   if (displayedOperation) paintProgressPreview(null);
   displayedOperation = null;
   $("disk-recovery-key").value = "";
@@ -13567,28 +13580,58 @@ const CLIENT_FIELDS = [["client", "name", "cm-name"], ["client", "reference", "c
   ["engagement", "contract", "cm-contract"], ["engagement", "lead", "cm-lead"],
   ["engagement", "start", "cm-start"], ["engagement", "end", "cm-end"], ["engagement", "notes", "cm-notes"]];
 
+let clientDialogContext = null;
+
+function dismissClientDialog() {
+  clientDialogContext = null;
+  $("client-modal").classList.remove("show");
+}
+
+function currentClientDialog(context) {
+  return clientDialogContext === context && state.openCase?.id === context.caseId
+    && caseOpenRevision === context.caseRevision;
+}
+
 async function openClientDialog() {
-  if (!state.openCase) { say("Open a case first", true); return; }
+  const caseId = state.openCase?.id;
+  if (!caseId) { say("Open a case first", true); return; }
+  dismissClientDialog();
+  const context = { caseId, caseRevision: caseOpenRevision, saving: false };
+  clientDialogContext = context;
   try {
-    const payload = await api(`/api/cases/${state.openCase.id}/client`);
+    const payload = await api(`/api/cases/${caseId}/client`);
+    if (!currentClientDialog(context)) return;
     for (const [group, field, id] of CLIENT_FIELDS) $(id).value = (payload[group] || {})[field] || "";
     $("cm-result").textContent = "";
+    $("client-save").disabled = false;
     $("client-modal").classList.add("show");
   } catch (error) {
-    say(error.message, true);
+    if (currentClientDialog(context)) say(error.message, true);
   }
 }
 
 async function saveClientDialog() {
+  const context = clientDialogContext;
+  if (!context || !currentClientDialog(context) || context.saving
+      || !$("client-modal").classList.contains("show")) return;
   const body = { client: {}, engagement: {} };
   for (const [group, field, id] of CLIENT_FIELDS) body[group][field] = $(id).value;
+  context.saving = true;
+  $("client-save").disabled = true;
   try {
-    await apiPut(`/api/cases/${state.openCase.id}/client`, body);
+    await apiPut(`/api/cases/${context.caseId}/client`, body);
+    if (!currentClientDialog(context)) return;
     closeModals();
     say("Client and mission saved");
   } catch (error) {
+    if (!currentClientDialog(context)) return;
     $("cm-result").textContent = error.message;
     say(error.message, true);
+  } finally {
+    if (currentClientDialog(context)) {
+      context.saving = false;
+      $("client-save").disabled = false;
+    }
   }
 }
 

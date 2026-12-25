@@ -3,13 +3,15 @@
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel, QMessageBox, QWidget
 from test_audit_fix_desktop_state import load, new_analysis, wait_idle
 from test_audit_fix_desktop_state import window as window_fixture
 
 from fireblade.core.models import Filter, View
+from fireblade.ui import case_destruction_dialog, destruction_dialog
 from fireblade.ui.case_destruction_dialog import CaseDestructionDialog
 from fireblade.validation.appearance import rendered_contrast
 from fireblade.validation.gui_driver import GuiRun
@@ -30,6 +32,88 @@ def test_irreversible_operation_dialog_cannot_close_while_worker_is_pending(wind
     finally:
         dialog.job = None
         dialog.reject()
+
+
+def test_evidence_destruction_holds_the_dialog_until_the_worker_finishes(window, monkeypatch):
+    class InertJob(QObject):
+        progressed = Signal(int, int, str)
+        finished = Signal()
+
+        def __init__(self, *args):
+            super().__init__()
+            self.error = "Inert worker finished"
+
+        def start(self):
+            pass
+
+    case = window.create_investigation("Audit case")
+    source = window.investigation_library.folder(case["id"]) / "synthetic.txt"
+    source.write_text("synthetic evidence")
+    errors = []
+    monkeypatch.setattr(window, "error", errors.append)
+    monkeypatch.setattr(destruction_dialog, "DestructionJob", InertJob)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.Yes)
+    window.show()
+    dialog = destruction_dialog.DestructionDialog(window)
+    try:
+        dialog.show()
+        dialog.set_all(True)
+        dialog.understood.setChecked(True)
+        dialog.phrase.setText("DETRUIRE")
+        dialog.operator.setText("Operator")
+        dialog.reason.setPlainText("Synthetic test")
+        dialog.go.click()
+        assert isinstance(dialog.job, InertJob)
+        QTest.keyClick(dialog, Qt.Key_Escape)
+        QTest.keyClick(dialog, Qt.Key_Escape)
+        assert dialog.isVisible() and not dialog.close()
+        assert not window.close()
+        dialog.job.finished.emit()
+        assert dialog.close()
+        assert source.read_text() == "synthetic evidence"
+        assert errors == ["Destruction interrompue : Inert worker finished"]
+    finally:
+        if dialog.job is not None:
+            dialog.job.finished.emit()
+        dialog.close()
+
+
+def test_case_destruction_holds_the_library_lease_during_an_inert_job(
+    window, tmp_path, monkeypatch
+):
+    class InertJob(QObject):
+        progressed = Signal(int, int, str)
+        finished_ok = Signal(object)
+        failed = Signal(str)
+        finished = Signal()
+
+        def __init__(self, *args):
+            super().__init__()
+
+        def start(self):
+            pass
+
+    case = window.create_investigation("Audit case")
+    monkeypatch.setattr(case_destruction_dialog, "CaseDestructionJob", InertJob)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.Yes)
+    dialog = CaseDestructionDialog(window)
+    try:
+        dialog.certificate.setText(str(tmp_path / "certificate.html"))
+        dialog.understood.setChecked(True)
+        dialog.phrase.setText(case["name"])
+        dialog.start()
+        assert isinstance(dialog.job, InertJob)
+        with pytest.raises(ValueError, match="déjà ouvert"):
+            with window.investigation_library.lease(case["id"]):
+                pytest.fail("Second owner entered during case destruction")
+        dialog.job.failed.emit("Inert worker finished")
+        dialog.job.finished.emit()
+        with window.investigation_library.lease(case["id"]):
+            assert window.investigation_library.read(case["id"])["name"] == case["name"]
+    finally:
+        if dialog.job is not None:
+            dialog.job.finished.emit()
+        dialog.close()
 
 
 def test_background_collection_owns_report_saves(window, tmp_path):

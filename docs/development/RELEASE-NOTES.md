@@ -1,3 +1,20 @@
+# Kogarasu 0.18.4 — Evidence integrity and release qualification
+
+TAR.GZ imports retain the complete members read before an expansion limit. Wide CSV imports
+preserve oversized rows, their order, and their source references when DuckDB runs with a
+limited memory budget.
+
+A memory timeline reports partial coverage when one of its sources fails and keeps events
+from sources that completed. Before erasing a Driver case, Kogarasu verifies that its Host
+container has stopped. Case forms stay tied to the case that opened them.
+
+Portable cases retain their memory results when another collection is unavailable. The Host
+accounts for registered external collections in coverage and evidence review. Timeline, filter,
+and report changes preserve the recorded evidence and show when results are incomplete.
+
+The release workflow qualifies the Host and Driver images by digest and verifies the offline
+package before promoting the public image tags and publishing the release.
+
 # Kogarasu 0.18.3 — Faster CatScale and collection imports
 
 Kogarasu reads nested CatScale TAR.GZ archives in larger blocks and computes

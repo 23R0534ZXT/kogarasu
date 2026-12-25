@@ -10,6 +10,7 @@ Skipped without Qt or without Playwright and a Chromium.
 
 import os
 import time
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -121,18 +122,22 @@ def test_two_filters_on_values_of_one_column_are_both_kept(desktop, host):
     window.filter_value(HEADERS.index("User"), "alice")
     window.filter_value(HEADERS.index("User"), "bob")
     expected = _ids(window, app)
-    _context(host, "User", "alice", "filter-value")
-    bob = _host_ids(host)
     assert expected == []
-    assert bob  # the first filter applied; bob rows are gone, so a second on bob is empty:
-    # the second filter needs a bob cell: put the first filter away, filter bob, then alice again
-    host.evaluate("void act('clear-filters')")
-    _host_ids(host)
-    _context(host, "User", "bob", "filter-value")
-    _host_ids(host)
-    host.evaluate(
-        "state.filters.push({column: 2, operator: 'eq', value: 'alice'}); void loadRows(true)"
-    )
+    requests = []
+
+    def delay_first_filter(route):
+        filters = parse_qs(urlsplit(route.request.url).query).get("filter", [])
+        requests.append(filters)
+        if filters != ["2:eq:alice"]:
+            route.continue_()
+
+    host.route("**/rows?**", delay_first_filter)
+    # A slow first response leaves the Bob cells visible long enough for the second real click.
+    with host.expect_request(lambda request: "2%3Aeq%3Aalice" in request.url):
+        _context(host, "User", "alice", "filter-value")
+    with host.expect_response(lambda response: "2%3Aeq%3Abob" in response.url):
+        _context(host, "User", "bob", "filter-value")
+    assert ["2:eq:alice", "2:eq:bob"] in requests
     assert _host_ids(host) == expected
 
 
@@ -141,8 +146,7 @@ def test_exclude_a_value(desktop, host):
     _reset(window, app)
     window.filter_value(HEADERS.index("Host"), "PC01", exclude=True)
     expected = _ids(window, app)
-    _context(host, "Host", "PC02", "exclude-value")
-    host.evaluate("state.filters[0].value = 'PC01'; void loadRows(true)")
+    _context(host, "Host", "PC01", "exclude-value")
     assert _host_ids(host) == expected
 
 

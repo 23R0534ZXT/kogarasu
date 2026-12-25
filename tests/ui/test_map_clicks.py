@@ -75,3 +75,19 @@ def test_a_click_on_empty_canvas_selects_nothing(qt_application):
     QTest.mouseClick(dial, Qt.LeftButton, pos=dial.rect().topLeft() + dial.rect().topLeft() / 2)
 
     assert chosen == []
+
+
+def test_the_clock_uses_time_of_day_and_opens_the_most_severe_finding(qt_application):
+    dial = CircularMap()
+    dial.set_data(
+        [
+            Group("low", "low", datetime(2026, 11, 14, 10)),
+            Group("critical", "critical", datetime(2026, 11, 14, 10, 5)),
+            Group("next", "high", datetime(2026, 11, 15, 8)),
+        ],
+        [],
+    )
+    bins = dial._bins(*dial._day())
+    assert bins[60] == {"count": 2, "level": "critical", "owner": "critical"}
+    assert bins[48]["owner"] == "next"
+    assert bins[-1]["count"] == 0

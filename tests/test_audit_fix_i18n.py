@@ -12,6 +12,16 @@ def test_inventory_recognizes_single_french_word_on_a_button(tmp_path):
     assert not i18n_inventory.looks_french("quit_button")
 
 
+def test_inventory_counts_a_qt_warning_without_picking_up_logs(tmp_path):
+    path = tmp_path / "dialog.py"
+    path.write_text(
+        'QMessageBox.warning(parent, "Lecture arrêtée", "Aucun fichier sélectionné")\n'
+        'logger.warning("Erreur terminale enregistrée dans le journal")\n',
+        encoding="utf-8",
+    )
+    assert i18n_inventory.strings_in(path) == ["Lecture arrêtée", "Aucun fichier sélectionné"]
+
+
 def test_gather_rejects_duplicate_json_keys(tmp_path):
     path = tmp_path / "labels.json"
     path.write_text('{"Nom": "Name", "Nom": "Display name"}', encoding="utf-8")

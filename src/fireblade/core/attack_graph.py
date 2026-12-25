@@ -405,7 +405,9 @@ def navigator_layer(graph, *, name="Fireblade", description="", case=""):
             if source.get("kind") in ("host", "account"):
                 hosts_of[target["id"]]["hosts"].add(source.get("label", ""))
         elif edge.get("label") == "tactic" and source.get("kind") == "technique":
-            stages[source["id"]] = tactic_slug(target.get("label", ""))
+            slug = tactic_slug(target.get("label", ""))
+            if slug:
+                stages.setdefault(source["id"], set()).add(slug)
     techniques = []
     for node_id, found in hosts_of.items():
         code = found["code"]
@@ -420,9 +422,10 @@ def navigator_layer(graph, *, name="Fireblade", description="", case=""):
             + (", ".join(hosts[:12]) + ("…" if len(hosts) > 12 else "") or "no host named"),
             metadata=[dict(name="Hosts", value=", ".join(hosts))],
         )
-        if stages.get(node_id):
-            entry["tactic"] = stages[node_id]
-        techniques.append(entry)
+        if node_id in stages:
+            techniques.extend({**entry, "tactic": tactic} for tactic in sorted(stages[node_id]))
+        else:
+            techniques.append(entry)
     techniques.sort(key=lambda item: (item.get("tactic", ""), item["techniqueID"]))
     highest = max((item["score"] for item in techniques), default=20)
     layer = dict(

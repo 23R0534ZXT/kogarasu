@@ -438,28 +438,35 @@ class CoveragePanel(QWidget):
             self.reader.interrupt()
 
     def launch(self):
-        """Start the audit now, or as soon as the running query frees the window."""
-        if self.window.can_open_file():
+        """Start after pending imports and queries have published their results."""
+        if self._ready_to_audit():
             self._audit()
             return
         if self._waiting:
             return
         self._waiting, self._waits = True, 120
-        self.status.setText("The check starts as soon as the running query finishes.")
+        self.status.setText("The check starts after the running import or query finishes.")
         QTimer.singleShot(500, self._start_when_idle)
+
+    def _ready_to_audit(self):
+        return (
+            not getattr(self.window, "disk_job", None)
+            and not getattr(self.window, "_folder_queue", ())
+            and self.window.can_open_file()
+        )
 
     def _start_when_idle(self):
         if not self._waiting:
             return
         self._waits -= 1
-        if self.window.can_open_file():
+        if self._ready_to_audit():
             self._waiting = False
             self._audit()
             return
         if self._waits <= 0:
             self._waiting = False
             self.status.setText(
-                "No check started: a query is still running. Interrupt it, then launch the check again."
+                "No check started: an import or query is still running. Wait for it or interrupt it."
             )
             return
         QTimer.singleShot(500, self._start_when_idle)
@@ -476,7 +483,7 @@ class CoveragePanel(QWidget):
         self.window.remember_active()
         reader = WorkspaceReader(self.window.documents, self.window.settings, self.window.case)
         self.reader = reader
-        active = copy.deepcopy(self.window.collection.report) if self.window.collection else None
+        active = copy.deepcopy(self.window.collection_read_snapshot(self.window.collection))
         data = self.window.active_investigation
         paths = (
             [str(Path(c["path"]) / "collection.json") for c in data.get("collections", [])]

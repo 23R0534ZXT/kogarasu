@@ -586,6 +586,16 @@ class Case:
                         )
                     if compact is not None:
                         headers = compact
+                    elif (needs_validation or input_path != source) and (
+                        multiline := csv_chunks.multiline_header(
+                            input_path, delimiter, options["skiprows"]
+                        )
+                    ):
+                        separator, header = multiline
+                        headers = csv_chunks.fallback_headers(header)
+                        self._import_csv_rows(
+                            input_path, headers, separator, progress, provenance_columns
+                        )
                     else:
                         try:
                             if input_path != source:
@@ -940,28 +950,39 @@ class Case:
             + ")"
         )
         fields = ",".join(f"record[{index}]" for index in range(1, len(headers) + len(extras) + 1))
-        statement = (
+        batch_statement = (
             f"INSERT INTO events SELECT row_number() OVER () + ?::BIGINT,{fields} "
             "FROM (SELECT unnest(?::JSON::VARCHAR[][]) AS record)"
         )
-        pending, size, written = [], 0, 0
+        row_statement = (
+            "INSERT INTO events VALUES ("
+            + ",".join("?" for _ in range(1 + len(headers) + len(extras)))
+            + ")"
+        )
+        batch_limit = 1024 * 1024
+        pending, size, written = [], 1, 0
         extra_values = [value for _name, value in extras]
 
-        def flush():
-            nonlocal size
+        def insert(statement, parameters, count):
             self.check_cancelled()
             try:
-                inserted = self.db.execute(
-                    statement, [written - len(pending), "[" + ",".join(pending) + "]"]
-                ).fetchone()[0]
+                inserted = self.db.execute(statement, parameters).fetchone()[0]
             except (duckdb.OutOfMemoryException, MemoryError) as exc:
                 raise duckdb.OutOfMemoryException(
                     f"Out of Memory Error: insert into events failed at row {written}"
                 ) from exc
-            if inserted != len(pending):
+            if inserted != count:
                 raise ValueError("The CSV batch did not retain every record.")
+
+        def flush():
+            nonlocal size
+            insert(
+                batch_statement,
+                [written - len(pending), "[" + ",".join(pending) + "]"],
+                len(pending),
+            )
             pending.clear()
-            size = 0
+            size = 1
 
         with source.open(encoding="utf-8-sig", newline="") as incoming:
             if not delimiter:
@@ -977,18 +998,22 @@ class Case:
                 if len(row) != len(headers):
                     raise ValueError(f"CSV incohérent à la ligne {reader.line_num}")
                 # DuckDB's default null string is the empty CSV field, quoted or not.
-                record = json.dumps(
-                    [value or None for value in row] + extra_values,
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                )
-                record_size = len(record.encode("utf-8")) + 1
-                if pending and (len(pending) == 64 or size + record_size > 1024 * 1024):
+                values = [value or None for value in row] + extra_values
+                record, record_size = None, batch_limit
+                if sum(len(value) for value in values if value is not None) < batch_limit:
+                    record = json.dumps(values, ensure_ascii=False, separators=(",", ":"))
+                    record_size = len(record.encode("utf-8")) + 1
+                if pending and (len(pending) == 64 or size + record_size > batch_limit):
                     flush()
                     progress(f"Import sur disque · {written:,} enregistrements écrits…")
-                pending.append(record)
-                size += record_size
                 written += 1
+                # Large records would otherwise require a second, possibly
+                # much larger, copy while DuckDB decodes the JSON.
+                if record is None or record_size >= batch_limit:
+                    insert(row_statement, [written, *values], 1)
+                else:
+                    pending.append(record)
+                    size += record_size
             if pending:
                 flush()
 
@@ -996,33 +1021,35 @@ class Case:
         """Add declarative columns atomically; source metadata/bytes stay intact."""
         from fireblade.core.derived import compile_definition
 
-        if not self.headers:
-            raise ValueError("Importez une source avant de calculer des colonnes")
         definitions = list(definitions)
-        if not definitions or len(self.derived) + len(definitions) > 64:
-            raise ValueError("De 1 à 64 colonnes dérivées par analyse")
-        planned = self.derived + definitions
-        headers = self.headers[: len(self.info["headers"])]
-        sql = 'SELECT * FROM "__fireblade_source_events"'
-        for definition in planned:
-            name = definition.get("name") if isinstance(definition, dict) else None
-            if not isinstance(name, str) or name.casefold() in {h.casefold() for h in headers}:
-                raise ValueError("Nom de colonne dérivée absent ou déjà utilisé")
-
-            def column(index):
-                if index in (-1, -2, -3):
-                    return self.expression_column(index)
-                if type(index) is not int or not 0 <= index < len(headers):
-                    raise ValueError(
-                        "Une colonne dérivée ne peut référencer que les colonnes précédentes"
-                    )
-                return self._storage_column(index)
-
-            column.case = self
-            expression = compile_definition(definition, headers, column, self.numeric_expression)
-            sql = f'SELECT events.*, cast(({expression}) AS VARCHAR) AS "c{len(headers)}" FROM ({sql}) AS events'
-            headers.append(name)
         with self.operation(final_check=False):
+            if not self.headers:
+                raise ValueError("Importez une source avant de calculer des colonnes")
+            if not definitions or len(self.derived) + len(definitions) > 64:
+                raise ValueError("De 1 à 64 colonnes dérivées par analyse")
+            planned = self.derived + definitions
+            headers = self.headers[: len(self.info["headers"])]
+            sql = 'SELECT * FROM "__fireblade_source_events"'
+            for definition in planned:
+                name = definition.get("name") if isinstance(definition, dict) else None
+                if not isinstance(name, str) or name.casefold() in {h.casefold() for h in headers}:
+                    raise ValueError("Nom de colonne dérivée absent ou déjà utilisé")
+
+                def column(index):
+                    if index in (-1, -2, -3):
+                        return self.expression_column(index)
+                    if type(index) is not int or not 0 <= index < len(headers):
+                        raise ValueError(
+                            "Une colonne dérivée ne peut référencer que les colonnes précédentes"
+                        )
+                    return self._storage_column(index)
+
+                column.case = self
+                expression = compile_definition(
+                    definition, headers, column, self.numeric_expression
+                )
+                sql = f'SELECT events.*, cast(({expression}) AS VARCHAR) AS "c{len(headers)}" FROM ({sql}) AS events'
+                headers.append(name)
             try:
                 self.db.execute("BEGIN")
                 if not self.derived and not self.info.get("columnar_shapes"):

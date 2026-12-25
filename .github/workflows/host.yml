@@ -174,9 +174,8 @@ jobs:
           curl -fsS -o "$RUNNER_TEMP/kogarasu-index.html" http://127.0.0.1:8080/
           grep -q "Kogarasu" "$RUNNER_TEMP/kogarasu-index.html"
       - name: Put the pack through the image and compare with what it is known to hold
-        # Not blocking yet: the first runs on real artifacts calibrate the expectations that are
-        # not pinned. The report says, check by check, what was measured; the import, the
-        # accounting of every file and the absence of errors already fail the run.
+        # Declared counts, imports and file accounting must pass. The report also records
+        # observations for capabilities with no pinned expectation.
         run: >-
           python -m scripts.recette.host_recette --pack artifacts/pack/Fireblade-Test-Pack-v1
           --image fireblade:ci --report artifacts/recette.json

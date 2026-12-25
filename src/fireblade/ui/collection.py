@@ -263,6 +263,8 @@ class CollectionMixin(AlertContextMixin):
                 report = cached[1]
             else:
                 report = json.loads(checkpoint.read_text(encoding="utf-8"))
+                if not isinstance(report, dict):
+                    return None
                 self._live_collection_checkpoint = (key, report)
         except (OSError, ValueError):
             return None
@@ -501,6 +503,12 @@ class CollectionMixin(AlertContextMixin):
             )
         self.show_collection_report(report)
         self.workbench.setCurrentIndex(1)
+        if session_error := report.get("session_error"):
+            self.coverage_notice(
+                "Collecte", "warning", str(session_error), report.get("output", "")
+            )
+            self.statusBar().showMessage(str(session_error))
+            return
         if not report["documents"]:
             return
         collection = self.collection
@@ -691,12 +699,16 @@ class CollectionMixin(AlertContextMixin):
             QTimer.singleShot(150, self.start_next_folder)
             return
         sources, organization = self._folder_queue.pop(0)
-        parent = self.investigation_data_directory("Collectes") or user_directory() / "Collectes"
-        parent.mkdir(parents=True, exist_ok=True)
-        output = parent / (datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
         try:
             from dataclasses import replace
 
+            parent = (
+                self.investigation_data_directory("Collectes") or user_directory() / "Collectes"
+            )
+            parent.mkdir(parents=True, exist_ok=True)
+            output = parent / (
+                datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+            )
             # The collection gets the whole budget: halving it was what made a 3 GiB export
             # fail at 64 MB. An import that still runs out grows once instead of dying.
             settings = replace(

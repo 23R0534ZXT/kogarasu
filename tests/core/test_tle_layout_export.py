@@ -99,7 +99,7 @@ def test_exported_criteria_select_same_source_events(tmp_path, condition):
         target = tmp_path / "data.layout"
         write_tle_layout(target, HEADERS, before, COLUMNS)
         after = read_tle_layout(target, HEADERS).view
-        assert case.count(before) == case.count(after)
+        assert case.page(before) == case.page(after)
     finally:
         case.close()
 

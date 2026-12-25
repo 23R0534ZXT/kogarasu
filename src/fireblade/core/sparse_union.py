@@ -28,6 +28,7 @@ _INSERT_READER_BATCH = """
         )[]) AS entry
     )
 """.strip()
+_INSERT_READER_ROW = "INSERT INTO events VALUES (?,?,?,?,?,map(?::INTEGER[],?::VARCHAR[]))"
 
 
 def sparse(info):
@@ -60,18 +61,19 @@ def import_wide_reader_table(case, path, extras):
         )
         additional = [value for _name, value in extras]
         number = 0
-        batch, size = [], 0
+        batch, size = [], 1
+
+        def insert(statement, parameters, expected):
+            case.check_cancelled()
+            count = case.db.execute(statement, parameters).fetchone()[0]
+            if count != expected:
+                raise ValueError("The reader table did not retain every record.")
 
         def flush():
             nonlocal size
-            case.check_cancelled()
-            count = case.db.execute(_INSERT_READER_BATCH, ["[" + ",".join(batch) + "]"]).fetchone()[
-                0
-            ]
-            if count != len(batch):
-                raise ValueError("The reader table did not retain every record.")
+            insert(_INSERT_READER_BATCH, ["[" + ",".join(batch) + "]"], len(batch))
             batch.clear()
-            size = 0
+            size = 1
 
         for row in reader:
             case.check_cancelled()
@@ -82,27 +84,38 @@ def import_wide_reader_table(case, path, extras):
             number += 1
             row.extend(additional)
             keys = list(compress(range(PREFIX, len(row)), islice(row, PREFIX, None)))
-            # One bound JSON string avoids Python type detection on every field.
-            record = json.dumps(
-                dict(
-                    id=number,
-                    c0=row[0] or None,
-                    c1=row[1] or None,
-                    c2=row[2] or None,
-                    c3=row[3] or None,
-                    keys=keys,
-                    vals=[row[index] for index in keys],
-                ),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-            record_size = len(record.encode("utf-8")) + 1
+            values = [row[index] for index in keys]
+            prefix = row[:PREFIX]
+            record, record_size = None, _READER_BATCH_BYTES
+            if sum(map(len, prefix)) + sum(map(len, values)) < _READER_BATCH_BYTES:
+                # One bound JSON string avoids Python type detection for small rows.
+                record = json.dumps(
+                    dict(
+                        id=number,
+                        c0=row[0] or None,
+                        c1=row[1] or None,
+                        c2=row[2] or None,
+                        c3=row[3] or None,
+                        keys=keys,
+                        vals=values,
+                    ),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+                record_size = len(record.encode("utf-8")) + 1
             if batch and (
                 len(batch) == _READER_BATCH_ROWS or size + record_size > _READER_BATCH_BYTES
             ):
                 flush()
-            batch.append(record)
-            size += record_size
+            if record is None or record_size >= _READER_BATCH_BYTES:
+                insert(
+                    _INSERT_READER_ROW,
+                    [number, *(value or None for value in prefix), keys, values],
+                    1,
+                )
+            else:
+                batch.append(record)
+                size += record_size
         if batch:
             flush()
     return headers

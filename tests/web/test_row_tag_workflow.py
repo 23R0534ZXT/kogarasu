@@ -69,6 +69,27 @@ def test_mark_is_a_counted_group_and_source_backed_observation(evidence):
         assert lib.rows(case, index, groups=[-3])["rows"][0] == ["Investigate", 1]
 
 
+def test_removing_last_quick_tag_preserves_an_action_link_to_the_observation(evidence):
+    root, lib, case, index = evidence
+    lib.row_mark(case, index, 1, "H", "High", "")
+    with TestClient(create_app(root)) as client:
+        base = f"/api/cases/{case}"
+        [observation] = client.get(base + "/tracking").raise_for_status().json()["events"]
+        response = client.post(
+            base + "/actions",
+            json={
+                "title": "Review observation",
+                "observation": observation["id"],
+            },
+        ).raise_for_status()
+        lib.row_mark(case, index, 1, "", "", "H")
+        assert response.json()["observation"] == observation["id"]
+        retained = (
+            client.get(base + "/tracking/events/" + observation["id"]).raise_for_status().json()
+        )
+        assert retained["tags"] == [] and retained["origin"] == observation["origin"]
+
+
 def test_bulk_quick_tags_are_atomic_and_keep_source_links(evidence):
     root, lib, case, index = evidence
     lib.row_mark(case, index, 2, "L", "Low", "")

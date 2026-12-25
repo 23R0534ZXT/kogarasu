@@ -39,10 +39,10 @@ def available(root):
     return os.access(pack / "chainsaw", os.X_OK) and (pack / "rules").is_dir()
 
 
-def verified_inputs(case_folder, inputs, progress):
+def verified_inputs(reports, inputs, progress):
     origins = {}
     seen = set()
-    for report in sorted((case_folder / "collections").glob("*/collection.json")):
+    for report in reports:
         if report.is_symlink() or report.parent.is_symlink() or report.parent.parent.is_symlink():
             continue
         for record in json.loads(report.read_bytes()).get("files", []):
@@ -133,7 +133,7 @@ def run(library, identifier, progress=None):
     inputs.mkdir(parents=True)
     try:
         try:
-            origins = verified_inputs(case_folder, inputs, progress)
+            origins = verified_inputs(library._case_inventory_paths(case_folder), inputs, progress)
             raw = run_dir / "results.jsonl"
             if progress:
                 progress(f"Chainsaw is checking {len(origins)} verified event log(s)")

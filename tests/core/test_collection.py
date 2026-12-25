@@ -1,6 +1,5 @@
 import json
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -141,20 +140,33 @@ def test_output_inside_evidence_and_existing_outputs_are_refused(collection):
 
 
 def test_cancel_kills_running_engine_tree(tmp_path):
-    event = threading.Event()
-    timer = threading.Timer(0.3, event.set)
-    timer.start()
+    ready = tmp_path / "child-ready"
+    resumed = tmp_path / "child-survived"
+
+    class CancelAfterChildStarts:
+        def is_set(self):
+            return ready.is_file()
+
+    child = (
+        "import sys, time; from pathlib import Path; "
+        "Path(sys.argv[1]).touch(); time.sleep(2); Path(sys.argv[2]).touch()"
+    )
+    parent = (
+        "import sys, subprocess; "
+        "subprocess.Popen([sys.executable, '-c', sys.argv[1], *sys.argv[2:]]).wait()"
+    )
     started = time.monotonic()
-    try:
-        with cancellation_scope(event), pytest.raises(OperationCancelled):
-            execute(
-                [sys.executable, "-c", "import time; time.sleep(30)"],
-                tmp_path,
-                tmp_path / "process.log",
-            )
-    finally:
-        timer.cancel()
+    with cancellation_scope(CancelAfterChildStarts()), pytest.raises(OperationCancelled):
+        execute(
+            [sys.executable, "-c", parent, child, str(ready), str(resumed)],
+            tmp_path,
+            tmp_path / "process.log",
+            timeout=10,
+        )
     assert time.monotonic() - started < 10
+    assert ready.is_file()
+    time.sleep(2.2)
+    assert not resumed.exists(), "Stopping the reader left its subprocess running"
 
 
 def test_inventory_preserves_unknown_and_unfollowed_symlinks(collection, monkeypatch):
@@ -401,7 +413,15 @@ def test_files_are_parsed_in_parallel_and_merged_in_file_order(tmp_path):
     assert parallel.workers() == 4 and single.workers() == 1
 
     def order(item):
-        return [Path(document["path"]).name for document in item.report["documents"]]
+        observed = []
+        for document in item.report["documents"]:
+            case = Case(document["path"], read_only=True)
+            try:
+                [(row_id, user, value, *_)] = case.page(View())
+                observed.append((Path(document["source"]["path"]).name, row_id, user, value))
+            finally:
+                case.close()
+        return observed
 
     statuses = [(entry["status"], entry.get("error")) for entry in parallel.report["files"]]
     assert statuses == [("complete", None)] * 6, statuses
@@ -416,6 +436,11 @@ def test_files_are_parsed_in_parallel_and_merged_in_file_order(tmp_path):
         return [Path(entry["path"]).name for entry in item.report["files"]]
 
     assert files(parallel) == files(single) == sorted(files(single))
+    assert (
+        order(parallel)
+        == order(single)
+        == [(f"log{index:02}.csv", 1, "alice", f"{index:03}") for index in range(6)]
+    )
 
 
 def test_a_folder_parses_on_the_machines_threads_when_left_automatic(tmp_path):

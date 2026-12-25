@@ -68,14 +68,20 @@ def test_choosing_an_indicator_shows_only_its_details_and_all_iocs_shows_them_ag
     page.wait_for_function(f"iocState.selected === null && iocState.count === {total}")
 
 
-def test_details_come_in_pages_of_250(page):
-    command(page, "show-ioc", menu="findings")
-    page.fill("#ioc-input", "10.0.0.1\n10.0.0.2\n10.0.0.3")
-    page.click("#ioc-scan")
-    page.wait_for_function("iocState.list.length > 0", timeout=60000)
-    assert page.evaluate("iocState.pageSize") == 250
-    assert page.evaluate("iocState.hits.length") <= 250
-    assert "details" in page.inner_text("#ioc-status")
+def test_details_come_in_pages_of_250(server):
+    name = "IOC exact page boundary"
+    make_case(server, name, "Timestamp,IP\n" + "2026-11-01T10:00:00Z,192.0.2.1\n" * 260)
+    with browser_page(server[0], name) as page:
+        command(page, "show-ioc", menu="findings")
+        page.fill("#ioc-input", "192.0.2.1")
+        page.click("#ioc-scan")
+        page.wait_for_function("iocState.hits.length === 250", timeout=60000)
+        assert page.evaluate("iocState.pageSize") == 250
+        first = page.evaluate("iocState.hits.map(hit => hit.row_id)")
+        page.click("#ioc-next")
+        page.wait_for_function("iocState.offset === 250 && iocState.hits.length === 10")
+        second = page.evaluate("iocState.hits.map(hit => hit.row_id)")
+        assert first + second == list(range(1, 261))
 
 
 def test_a_double_click_opens_the_source_row(hunted):

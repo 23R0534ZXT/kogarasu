@@ -18,6 +18,17 @@ APP_COMMIT = "ad1991921b615a209636f0d2c972db0002fb4fe8"
 APP_RELEASE = "prototype-ad1991921b615a209636f0d2c972db0002fb4fe8"
 APP_SHA256 = "828b67897f0ec2971576e99728c6b03b48c344abdda84debf7f36e3f41ec7202"
 DOWNLOAD = "https://github.com/23R0534ZXT/kogarasu/releases/download/" + TAG + "/" + ARCHIVE
+# Counts for the synthetic records in write_catscale and validation.catscale.write_corpus.
+# The parser being qualified must not compute the oracle for its own output.
+CATSCALE_FAMILIES = {
+    "Conteneurs et virtualisation": 2,
+    "Journaux et connexions": 2,
+    "Fichiers et chronologie": 1,
+    "Persistance": 4,
+    "Processus et réseau": 8,
+    "Système": 5,
+    "Utilisateurs": 4,
+}
 ROWS = [
     [
         "EVTX",
@@ -274,8 +285,6 @@ def verify_archive(archive):
 
 
 def package(directory, project, volume_rows=100000, source_commit=None):
-    from fireblade.core.catscale import parse
-
     project, directory = Path(project), Path(directory)
     directory.mkdir(parents=True)
     root = directory / ROOT
@@ -324,22 +333,10 @@ def package(directory, project, volume_rows=100000, source_commit=None):
     tar_directory(extracted, linux / "02-Archive/catscale_node-20261102-1000.tar.gz")
     write_volume(linux / "03-Volume/catscale_volume-20261102-1000.tar.gz", volume_rows)
     write_exports(root / "03-Exports")
-    scratch = directory / "catscale-expectations"
-    scratch.mkdir()
-    totals = {}
-    structured = raw = 0
-    for index, path in enumerate(sorted(extracted.rglob("*"))):
-        if not path.is_file():
-            continue
-        output = scratch / str(index)
-        output.mkdir()
-        result = parse(path, output)
-        for item in result["outputs"]:
-            totals[item["family"]] = totals.get(item["family"], 0) + item["rows"]
-        structured += result["structured"]
-        raw += result["raw"]
     expected = dict(
-        catscale=dict(rows=structured + raw, structured=structured, raw=raw, families=totals),
+        catscale=dict(
+            rows=sum(CATSCALE_FAMILIES.values()), structured=25, raw=1, families=CATSCALE_FAMILIES
+        ),
         volume_rows=volume_rows,
         exports_rows=6,
         shellbags=523,

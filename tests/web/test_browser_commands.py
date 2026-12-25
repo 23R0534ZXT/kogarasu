@@ -8,6 +8,7 @@ Skipped without Playwright and a Chromium; never failed for lack of them.
 """
 
 import csv
+import os
 
 import httpx
 import pytest
@@ -139,8 +140,15 @@ def test_the_advanced_filter_combines_conditions(page):
     selects.nth(1).select_option(label="User")
     selects.nth(2).select_option("eq")
     dialog.locator("input").first.fill("alice")
+    dialog.locator("[data-expr-add]").click()
+    second = dialog.locator(".expr-row").last
+    second.locator("[data-expr-col]").select_option(label="Host")
+    second.locator("[data-expr-op]").select_option("eq")
+    second.locator("[data-expr-value]").fill("PC02")
     dialog.locator('[data-act="expr-apply"]').click()
-    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 20')")
+    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 5 row')")
+    assert set(_column_values(page, "User")) == {"alice"}
+    assert set(_column_values(page, "Host")) == {"PC02"}
     command(page, "expression-andor")
     page.locator('.modal.show [data-act="expr-clear"]').click()
     page.wait_for_function(f"document.getElementById('pageinfo').innerText.includes('/ {ROWS}')")
@@ -554,6 +562,32 @@ def test_a_date_condition_keeps_the_rows_of_that_day(page):
     command(page, "clear-filters")
 
 
+def test_date_window_intersects_an_or_filter_and_covers_the_calendar_period(page):
+    page.evaluate("""async () => {
+      state.expression = {logic: "or", children: [
+        {column: 2, operator: "eq", value: "alice"},
+        {column: 2, operator: "eq", value: "bob"},
+      ]};
+      await loadRows(true);
+    }""")
+    assert total(page) == 40
+    command(page, "date-filter")
+    page.select_option("#date-column", label="Time")
+    page.select_option("#date-mode", "day")
+    page.fill("#date-day", "2026-11-02")
+    for mode, interval in (
+        ("month", ["2026-11-01", "2026-12-01"]),
+        ("year", ["2026-01-01", "2027-01-01"]),
+    ):
+        page.select_option("#date-mode", mode)
+        assert page.evaluate("dateCondition()[0].map(atom => atom.value)") == interval
+    page.select_option("#date-mode", "day")
+    page.click("#date-add")
+    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 8')")
+    assert {value[:10] for value in _column_values(page, "Time")} == {"2026-11-02"}
+    assert set(_column_values(page, "User")) == {"alice", "bob"}
+
+
 def test_a_derived_column_from_an_expression_joins_the_grid(page):
     command(page, "derived")
     page.fill("#derived-name", "HostLower")
@@ -570,6 +604,7 @@ def test_a_derived_column_from_an_expression_joins_the_grid(page):
 
 
 def test_a_derived_column_converts_a_date_into_the_chosen_format(page):
+    original = _column_values(page, "Time")
     command(page, "derived")
     page.fill("#derived-name", "Day")
     page.select_option("#derived-operation", "timestamp")
@@ -579,7 +614,7 @@ def test_a_derived_column_converts_a_date_into_the_chosen_format(page):
         "[...document.querySelectorAll('#head tr:first-child th')].some(t => t.innerText.startsWith('Day'))"
     )
     values = _column_values(page, "Day")
-    assert len(values) == ROWS and all(v for v in values)
+    assert values == [value.removesuffix("Z") + ".000000000Z" for value in original]
 
 
 def test_the_cell_window_shows_the_whole_value_and_copies_it(page):
@@ -602,8 +637,9 @@ def test_provenance_gives_the_sha256_of_the_source_file(page, server):
         "/[0-9a-f]{64}/.test(document.querySelector('.modal.show .dialog').innerText)"
     )
     shown = set(__import__("re").findall(r"[0-9a-f]{64}", page.inner_text(".modal.show .dialog")))
-    hashes = {hashlib.sha256(path.read_bytes()).hexdigest() for path in evidence.glob("*/*.csv")}
-    assert shown & hashes, (shown, hashes)
+    case = page.evaluate("state.openCase.id")
+    expected = hashlib.sha256((evidence / case / "events.csv").read_bytes()).hexdigest()
+    assert expected in shown, (shown, expected)
 
 
 def test_reload_and_stop_keep_the_analysis_as_it_was(page):
@@ -909,9 +945,10 @@ def test_an_indicator_hunt_finds_every_row_that_holds_it(page):
 def test_an_indicator_that_is_nowhere_matches_nothing(page):
     _hunt(page, "203.0.113.99")
     page.wait_for_function(
-        "document.getElementById('ioc-summary').innerText.includes('0')", timeout=30000
+        "document.getElementById('ioc-summary').innerText.includes('0 matching fields · 0 details kept')",
+        timeout=30000,
     )
-    assert page.locator("#ioc-rows tr").count() == 0 or "0" in page.inner_text("#ioc-summary")
+    assert page.locator("#ioc-rows tr[data-hit]").count() == 0
 
 
 def test_the_hunt_exports_its_matches_and_its_summary(page, tmp_path):
@@ -1472,14 +1509,17 @@ def test_messages_keeps_what_the_window_said_and_clears_it(page):
     )
 
 
-def test_history_lists_the_states_of_the_case_and_restores_one(page):
-    page.keyboard.press("Control+s")
+def test_history_lists_the_revision_saved_by_the_current_case(page):
+    with page.expect_response(lambda response: response.url.endswith("/save")) as saved:
+        page.keyboard.press("Control+s")
+    assert saved.value.ok
+    revision = saved.value.json()["revision"]
     page.wait_for_function("document.getElementById('status').innerText.startsWith('Case saved')")
     command(page, "case-history")
     page.wait_for_function(
         "document.querySelector('.modal.show .dialog').innerText.includes('Case state')"
     )
-    assert page.locator('.modal.show .dialog button:text-is("Restore")').count() >= 1
+    assert page.locator(f'#history-list [data-history-restore="{revision}.json"]').count() == 1
 
 
 def test_a_report_is_built_in_html_with_the_title_the_analyst_gave(page, tmp_path):
@@ -1519,6 +1559,9 @@ def test_the_help_windows_open_with_their_text(page):
 # -- Profiles and plugins ---------------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("FIREBLADE_TEST_IMAGE")), reason="isolates the in-process plug-in directory"
+)
 def test_an_installed_plugin_names_the_profile_of_the_next_file_previewed(
     page, tmp_path, monkeypatch
 ):
@@ -1548,6 +1591,9 @@ def test_an_installed_plugin_names_the_profile_of_the_next_file_previewed(
     )
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("FIREBLADE_TEST_IMAGE")), reason="isolates the in-process plug-in directory"
+)
 def test_a_profile_is_created_from_the_open_analysis_and_listed(page, tmp_path, monkeypatch):
     monkeypatch.setenv("FIREBLADE_PLUGINS", str(tmp_path / "plugins"))
     command(page, "profiles-plugins")
@@ -1725,16 +1771,15 @@ def test_the_coverage_findings_can_be_filtered_by_severity_and_text(page):
     page.wait_for_function(
         "document.querySelector('.modal.show .dialog').innerText.length > 400", timeout=120000
     )
-    options = page.eval_on_selector_all(
-        "#coverage-level option", "els => els.map(e => e.innerText)"
-    )
-    assert len(options) >= 3, options
-    before = page.inner_text(".modal.show .dialog")
+    page.wait_for_selector("#coverage-rows tr.sev-info")
+    before = page.locator("#coverage-rows tr[class^='sev-']").count()
+    page.select_option("#coverage-level", "error")
+    assert page.locator("#coverage-rows tr.sev-info").count() == 0
+    assert page.locator("#coverage-rows tr[class^='sev-']").count() < before
+    page.select_option("#coverage-level", "")
     page.fill("#coverage-search", "zzzz-no-such-finding")
-    page.wait_for_timeout(500)
-    assert page.inner_text(".modal.show .dialog") != before or "zzzz" in page.input_value(
-        "#coverage-search"
-    )
+    assert page.locator("#coverage-rows tr[class^='sev-']").count() == 0
+    assert "Nothing matches this filter." in page.inner_text("#coverage-rows")
 
 
 def test_the_coverage_check_finds_no_error_in_a_readable_analysis_the_grid_has_open(page):

@@ -103,3 +103,8 @@ def test_a_batch_reads_the_ranges_in_order(tmp_path, monkeypatch):
     assert len(results) == 3
     assert all(result["outputs"] for result in results)
     assert sum(result["members"][0]["rows"] for result in results) == 300
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    whole = linux_logs.parse(source, reference)["outputs"][0]["csv"]
+    actual = [row for result in results for row in read_rows(result["outputs"][0]["csv"])[1:]]
+    assert actual == read_rows(whole)[1:]

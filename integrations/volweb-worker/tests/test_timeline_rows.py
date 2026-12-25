@@ -46,8 +46,12 @@ def timeline_run(tmp_path, monkeypatch):
     }
 
     def construct(context, _automagics, plugin, base, progress, _handler):
+        from volatility3.framework.exceptions import UnsatisfiedException
+
         if plugin is Timeliner:
             return plugin(context, f"{base}.Timeliner", progress)
+        if plugin is FileSource and isinstance(failure, UnsatisfiedException):
+            raise failure
         return plugin()
 
     monkeypatch.setattr(plugins, "construct_plugin", construct)
@@ -105,10 +109,23 @@ def test_timeline_emits_each_source_item_once_with_its_own_date_types(timeline_r
 
 def test_failed_timeline_source_keeps_only_completed_sources(timeline_run):
     (primary, graph), output = timeline_run(ValueError("Incomplete source"))
-    assert primary["status"] == graph["status"] == "complete"
+    assert primary["status"] == graph["status"] == "partial"
+    assert primary["error"] == graph["error"]
+    assert "volatility3.plugins.linux.lsof.Lsof" in primary["error"]
+    assert "Incomplete source" in primary["error"]
     rows = read_csv(output, primary)
     assert [row["Plugin"] for row in rows] == ["ProcessSource", "ProcessSource"]
     assert [row["Created Date"] for row in rows] == [date(0).isoformat(), date(1).isoformat()]
+
+
+def test_timeline_lists_sources_skipped_during_construction(timeline_run):
+    from volatility3.framework.exceptions import UnsatisfiedException
+
+    (primary, graph), output = timeline_run(UnsatisfiedException({}))
+    assert primary["status"] == graph["status"] == "partial"
+    assert "volatility3.plugins.linux.lsof.Lsof" in primary["error"]
+    assert "requirements" in primary["error"]
+    assert len(read_csv(output, primary)) == 2
 
 
 def test_timeline_timeout_does_not_publish_partial_csv_or_graph(timeline_run):

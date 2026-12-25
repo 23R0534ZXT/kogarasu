@@ -349,14 +349,23 @@ def test_native_connection_work_keeps_gui_timer_running_and_uses_worker(qt_appli
     main = threading.get_ident()
     ticks = []
     worker = []
+    running, release = threading.Event(), threading.Event()
     timer = QTimer()
     timer.setInterval(10)
-    timer.timeout.connect(lambda: ticks.append(time.monotonic()))
+
+    def tick():
+        if running.is_set():
+            ticks.append(time.monotonic())
+            if len(ticks) == 5:
+                release.set()
+
+    timer.timeout.connect(tick)
     timer.start()
 
     def slow_native_operation():
         worker.append(threading.get_ident())
-        time.sleep(0.3)
+        running.set()
+        assert release.wait(10), "The GUI did not process timer events while the worker was active"
         return 42
 
     try:

@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -56,11 +57,30 @@ def verify_pack(pack):
         manifest["hayabusa"]["version"] == expected["hayabusa"]["version"],
         "Hayabusa version declaration differs from the pinned toolchain",
     )
-    for key in ("shellbags", "webcache"):
-        if key in expected:
+    if "shellbags" in expected:
+        declaration = manifest.get("shellbags", {})
+        metadata = {"source_commit", "binary_sha256"}
+        require(
+            {key: value for key, value in declaration.items() if key not in metadata}
+            == expected["shellbags"],
+            "shellbags declaration differs from the toolchain",
+        )
+        if metadata & declaration.keys():
+            commit = declaration.get("source_commit")
             require(
-                manifest.get(key) == expected[key], f"{key} declaration differs from the toolchain"
+                isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit),
+                "Invalid Shellbags source commit declaration",
             )
+            require(
+                declaration.get("binary_sha256")
+                == digest(pack.root / "Shellbags" / "Shellbags.dll"),
+                "Shellbags declaration does not match the binary SHA-256",
+            )
+    if "webcache" in expected:
+        require(
+            manifest.get("webcache") == expected["webcache"],
+            "webcache declaration differs from the toolchain",
+        )
     binaries = {str(path) for tool in HELP_TOOLS for path in pack.command(tool)}
     require(all(Path(path).is_file() for path in binaries), "A required reader binary is absent")
     qa = pack.root / "qa"

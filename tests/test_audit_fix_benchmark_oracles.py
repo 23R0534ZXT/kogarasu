@@ -277,14 +277,8 @@ def test_disk_matrix_refuses_incomplete_or_unpinned_results(tmp_path, monkeypatc
         )
 
 
-@pytest.mark.parametrize("fault", ["missing_source", "truncated_export"])
+@pytest.mark.parametrize("fault", [None, "missing_source", "truncated_export"])
 def test_coverage_oracle_rejects_unobserved_cardinality(tmp_path, monkeypatch, fault):
-    # Only the benchmark's external data-producing boundaries are substituted;
-    # never generate or import the default 120,000-row workload in this test.
-    monkeypatch.setattr(
-        coverage, "range", lambda *a: range(2) if a == (60000,) else range(*a), raising=False
-    )
-
     class StubCase:
         def __init__(self, path):
             self.path = Path(path)
@@ -293,8 +287,20 @@ def test_coverage_oracle_rejects_unobserved_cardinality(tmp_path, monkeypatch, f
             self.info = dict(path=str(source), size=source.stat().st_size, sha256=sha(source))
 
         def export(self, path, view):
-            Path(path).write_text("Timestamp,User,Description,Empty\n")
-            return dict(verified_rows=6000, written=6000, expected=6000, sha256=sha(path))
+            with Path(path).open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(coverage.HEADERS)
+                if fault != "truncated_export":
+                    for n in (0, 10):
+                        writer.writerow(
+                            [
+                                coverage.DATES[n % 4],
+                                "watch",
+                                f"Event {n} · quoted, multiline\nvalue",
+                                "",
+                            ]
+                        )
+            return dict(verified_rows=2, written=2, expected=2, sha256=sha(path))
 
         def close(self):
             pass
@@ -306,11 +312,11 @@ def test_coverage_oracle_rejects_unobserved_cardinality(tmp_path, monkeypatch, f
                 dict(
                     path=d.path,
                     source=d.source_info["path"],
-                    read=60000,
-                    selected=6000,
-                    dated=30000,
-                    undated=30000,
-                    naive=15000,
+                    read=20,
+                    selected=2,
+                    dated=10,
+                    undated=10,
+                    naive=5,
                     empty_columns=["Empty"],
                 )
                 for d in reader.documents
@@ -319,8 +325,15 @@ def test_coverage_oracle_rejects_unobserved_cardinality(tmp_path, monkeypatch, f
 
     monkeypatch.setattr(coverage, "Case", StubCase)
     monkeypatch.setattr(coverage, "audit", audit)
-    with pytest.raises((AssertionError, SystemExit)):
-        coverage.main()
+    if fault is None:
+        assert coverage.benchmark(tmp_path, rows_per_source=20)["verified_export_rows"] == 2
+    else:
+        expected = {
+            "missing_source": "Coverage must report both independent sources",
+            "truncated_export": "Missing or incorrect exported record 0",
+        }[fault]
+        with pytest.raises(AssertionError, match=expected):
+            coverage.benchmark(tmp_path, rows_per_source=20)
 
 
 def test_timeline_export_recounts_a_shortened_actual_file(tmp_path, monkeypatch):

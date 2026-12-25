@@ -40,12 +40,23 @@ def rows(path, limit_pages=LIMIT_PAGES, limit_lines=LIMIT_LINES):
     reader_class = backend()
     if reader_class is None:
         return [], dict(kind="pdf", status="missing", pages=0, text_pages=0, warnings=[])
+    path = Path(path)
+    try:
+        with path.open("rb") as stream:
+            return _stream_rows(
+                stream, reader_class, filesystem_display(path), limit_pages, limit_lines
+            )
+    except OSError as error:
+        return [], dict(
+            kind="pdf", status="unreadable", pages=0, text_pages=0, warnings=[str(error)]
+        )
+
+
+def _stream_rows(stream, reader_class, source, limit_pages, limit_lines):
     from fireblade.core.textreader import stamp_of
 
-    path = Path(path)
-    source = filesystem_display(path)
     try:
-        document = reader_class(str(path))
+        document = reader_class(stream)
         if getattr(document, "is_encrypted", False):
             # Reading it would need a password: say so instead of returning a scan.
             return [], dict(kind="pdf", status="encrypted", pages=0, text_pages=0, warnings=[])

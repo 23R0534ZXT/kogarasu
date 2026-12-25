@@ -7,6 +7,13 @@ The full notes of each release are in [docs/development/RELEASE-NOTES.md](docs/d
 
 ## [Unreleased]
 
+## [0.18.4] — 2026-12-25
+
+- Keep complete TAR.GZ members read before an expansion limit and preserve oversized CSV rows, their order, and their provenance under a limited memory budget.
+- Preserve available memory results in portable cases and identify partial memory timelines and graphs.
+- Keep case forms tied to their original case, verify that the Host has stopped before case erasure, and account for registered external collections in evidence review.
+- Qualify the exact Host and Driver images and the offline package before promoting release tags and making the release public.
+
 ## [0.18.3] — 2026-12-22
 
 - Read nested CatScale TAR.GZ archives in larger blocks and hash binary members directly from decoded blocks. Retain complete members and report a corrupt gzip footer.

@@ -620,7 +620,7 @@ def test_memory_plugin_statistics_follow_the_selected_image_and_can_retry(server
     case, memory, _ = memory_fixture(server, name)
     endpoint = f"{case}/memory"
     memory["sources"].append({**memory["sources"][0], "id": "other", "name": "WK-04.raw"})
-    outcomes = {"complete": 1, "empty": 1, "error": 1, "timeout": 1}
+    outcomes = {"complete": 1, "empty": 1, "partial": 1, "error": 1, "timeout": 1}
     zeroes = dict.fromkeys(outcomes, 0)
     requests = []
 
@@ -634,7 +634,7 @@ def test_memory_plugin_statistics_follow_the_selected_image_and_can_retry(server
             [
                 {
                     "name": "Network",
-                    "plugin_count": 3,
+                    "plugin_count": 4,
                     "row_count": 0,
                     "statuses": {**outcomes, "complete": 0},
                 },
@@ -651,7 +651,7 @@ def test_memory_plugin_statistics_follow_the_selected_image_and_can_retry(server
         route.fulfill(
             json={
                 "source_id": source,
-                "plugin_count": 4 if categories else 0,
+                "plugin_count": 5 if categories else 0,
                 "row_count": 42 if categories else 0,
                 "statuses": outcomes if categories else zeroes,
                 "categories": categories,
@@ -669,11 +669,22 @@ def test_memory_plugin_statistics_follow_the_selected_image_and_can_retry(server
         assert requests == []
         page.get_by_text("Plugin statistics", exact=True).click(timeout=1500)
         expect(table.get_by_role("columnheader")).to_have_text(
-            ["Category", "Plugins", "Complete", "No rows", "Failed", "Timed out", "Rows"],
+            [
+                "Category",
+                "Plugins",
+                "Complete",
+                "No rows",
+                "Partial",
+                "Failed",
+                "Timed out",
+                "Rows",
+            ],
         )
-        expect(table.get_by_role("row", name="Total 4 1 1 1 1 42", exact=True)).to_be_visible()
-        expect(table.get_by_role("row", name="Network 3 0 1 1 1 0", exact=True)).to_be_visible()
-        expect(table.get_by_role("row", name="Processes 1 1 0 0 0 42", exact=True)).to_be_visible()
+        expect(table.get_by_role("row", name="Total 5 1 1 1 1 1 42", exact=True)).to_be_visible()
+        expect(table.get_by_role("row", name="Network 4 0 1 1 1 1 0", exact=True)).to_be_visible()
+        expect(
+            table.get_by_role("row", name="Processes 1 1 0 0 0 0 42", exact=True)
+        ).to_be_visible()
         page.get_by_label("Image", exact=True).select_option("other")
         expect(page.get_by_text("Statistics temporarily unavailable.", exact=True)).to_be_visible()
         expect(table).to_be_hidden()

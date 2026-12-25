@@ -112,9 +112,9 @@ def write_rule(parent, ordinal, rule, names, headers, warnings):
         ]
         units = rule.icon_threshold_modes or [rule.icon_threshold_mode] * len(thresholds)
         comparisons = rule.icon_comparisons or [">="] * len(thresholds)
-        entries = [
-            (rule.icon_floor or "0", rule.icon_floor_mode, rule.icon_floor_comparison)
-        ] + list(zip(thresholds, units, comparisons))
+        entries = [(rule.icon_floor, rule.icon_floor_mode, rule.icon_floor_comparison)] + list(
+            zip(thresholds, units, comparisons)
+        )
         # DevExpress precedence is high to low, including mixed units.
         for ordinal, index in enumerate(reversed(range(len(entries))), 1):
             value, unit, comparison = entries[index]

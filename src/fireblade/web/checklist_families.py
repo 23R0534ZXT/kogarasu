@@ -28,9 +28,12 @@ def _report_sources(report, signature):
     return origins
 
 
-def _collection_origins(folder, aliases, notes):
+def _collection_origins(folder, aliases, external, notes):
     origins = {}
-    for parent in case_information.portable_roots(folder):
+    parents = dict.fromkeys(
+        root for area in (folder, *external) for root in case_information.portable_roots(area)
+    )
+    for parent in parents:
         for report in parent.glob("collections/*/collection.json"):
             if report.resolve() != report:
                 continue
@@ -39,7 +42,7 @@ def _collection_origins(folder, aliases, notes):
                 for path, label, name in _report_sources(
                     report, (stat.st_ino, stat.st_ctime_ns, stat.st_size)
                 ):
-                    raw = evidence._spelling(folder, path, aliases)
+                    raw = evidence._spelling(folder, path, aliases, external)
                     if raw:
                         origins[raw] = (label, name)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -91,18 +94,19 @@ def _family_review(key, label, progress):
 
 
 def inventory(library, identifier, data=None):
-    folder, sources, aliases, _, notes = evidence._state(library, identifier)
+    folder, sources, aliases, external, _, notes = evidence._state(library, identifier)
     if data is None:
         data = ws.load(folder)
     tracking.restore_observation_rows(folder, data)
     tags = row_tags.row_labels(data)
-    origins = _collection_origins(folder, aliases, notes) if sources else {}
+    origins = _collection_origins(folder, aliases, external, notes) if sources else {}
     reviews = data.get("artifact_reviews", {})
     families = {}
-    for raw, source in sources.items():
+    for source in sources.values():
+        raw = source.raw
         doc = source.document
-        grid = evidence._local(folder, doc["path"], aliases)
-        if grid is None or evidence._local(folder, str(raw)) is None:
+        grid = evidence._local(folder, doc["path"], aliases, external)
+        if grid is None or evidence._local(folder, str(raw), external=external) is None:
             notes.append("A registered source is missing. Its records were omitted.")
             continue
         if raw in origins:
@@ -121,7 +125,10 @@ def inventory(library, identifier, data=None):
         )
         if key not in families:
             families[key] = _family_review(key, label, reviews.get(key, guide.DEFAULT))
-        record = raw.relative_to(folder).as_posix()
+        # Family links and tags share the tracking API's reference format.
+        record = (
+            raw.relative_to(folder).as_posix() if raw.is_relative_to(folder) else raw.as_posix()
+        )
         families[key]["sources"].append(
             dict(
                 record=record,

@@ -965,12 +965,31 @@ class MemorySources:
 
     def complete_upload(self, upload_id: str) -> dict:
         with self._locked_upload(upload_id) as (directory, upload):
+            filename = upload_id + ".upload"
             if "source" in upload:
-                return upload["source"]
+                # The receipt is saved before removing the staging file. A retry
+                # after an interrupted unlink must complete that cleanup.
+                source = upload["source"]
+                destination = self._staging(self._destination(upload["destination"]))
+                with suppress(FileNotFoundError), _directory(destination) as staging:
+                    with _open_file(destination / filename) as stream:
+                        expected = self._verify_open_file(stream, source)
+                        info = os.stat(filename, dir_fd=staging, follow_symlinks=False)
+                        actual = (
+                            info.st_dev,
+                            info.st_ino,
+                            info.st_size,
+                            info.st_mtime_ns,
+                            info.st_ctime_ns,
+                        )
+                        if actual != expected:
+                            raise ValueError("The staged memory file changed before cleanup.")
+                        os.unlink(filename, dir_fd=staging)
+                    os.fsync(staging)
+                return source
             if upload["offset"] != upload["size"]:
                 raise ValueError("The memory upload is incomplete.")
             area = self._destination(upload["destination"])
-            filename = upload_id + ".upload"
             with _open_file(self._staging(area) / filename) as stream:
                 before = _fingerprint(stream)
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()

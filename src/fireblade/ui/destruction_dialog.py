@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
-    QProgressDialog,
+    QProgressBar,
     QPushButton,
     QVBoxLayout,
 )
@@ -137,6 +137,8 @@ class DestructionDialog(QDialog):
         self.reason.setPlaceholderText(
             "Fin de mission, restitution du matériel, décision du client…"
         )
+        self.operator.textChanged.connect(self.check_ready)
+        self.reason.textChanged.connect(self.check_ready)
         form.addRow("Opérateur :", self.operator)
         form.addRow("Témoin :", self.witness)
         form.addRow("Motif / base légale :", self.reason)
@@ -172,13 +174,31 @@ class DestructionDialog(QDialog):
         self.status = QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.progress = QProgressBar()
+        self.progress.hide()
+        layout.addWidget(self.progress)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        self.close_button = buttons.button(QDialogButtonBox.Close)
         self.go = QPushButton("Détruire et produire le PV")
         self.go.setEnabled(False)
         self.go.clicked.connect(self.start)
         buttons.addButton(self.go, QDialogButtonBox.AcceptRole)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def reject(self):
+        if self.job is None:
+            super().reject()
+
+    def done(self, result):
+        if self.job is None:
+            super().done(result)
+
+    def closeEvent(self, event):
+        if self.job is not None:
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def populate(self):
         self.list.clear()
@@ -227,7 +247,8 @@ class DestructionDialog(QDialog):
 
     def check_ready(self, *_):
         ready = (
-            self.folder is not None
+            self.job is None
+            and self.folder is not None
             and self.selected()
             and self.understood.isChecked()
             and self.phrase.text().strip().upper() == "DETRUIRE"
@@ -239,6 +260,7 @@ class DestructionDialog(QDialog):
             self.status.setText(
                 "Prêt. Le procès-verbal sera enregistré dans le dossier destruction du case."
             )
+        return bool(ready)
 
     def add_attachments(self):
         paths, _ = QFileDialog.getOpenFileNames(
@@ -250,7 +272,10 @@ class DestructionDialog(QDialog):
         self.photo_label.setText(f"{len(self.attachments)} pièce(s) jointe(s)")
 
     def start(self):
-        if self.folder is None:
+        if not self.check_ready():
+            return
+        if (self.window.active_investigation or {}).get("id") != self.case["id"]:
+            self.status.setText("Le case actif a changé ; opération refusée.")
             return
         open_paths = {
             str(getattr(document, "path", "")) for document in getattr(self.window, "documents", [])
@@ -278,10 +303,9 @@ class DestructionDialog(QDialog):
         except (OSError, ValueError) as exc:
             self.window.error(str(exc))
             return
-        self.progress = QProgressDialog("Destruction en cours…", None, 0, 100, self)
-        self.progress.setWindowModality(Qt.WindowModal)
-        self.progress.setMinimumDuration(0)
-        self.progress.setCancelButton(None)
+        self.progress.setValue(0)
+        self.progress.show()
+        self.status.setText("Destruction en cours…")
         self.job = DestructionJob(
             entries,
             self.method.currentData(),
@@ -292,20 +316,27 @@ class DestructionDialog(QDialog):
         self.job.progressed.connect(self.on_progress)
         self.job.finished.connect(self.finish)
         self.go.setEnabled(False)
+        self.close_button.setEnabled(False)
+        self.window._case_destruction_in_progress = True
         self.job.start()
 
     def on_progress(self, done, total, path):
         percent = int(done * 100 / total) if total else 0
         self.progress.setValue(min(100, percent))
-        self.progress.setLabelText(f"{percent} % — {Path(path).name}")
+        self.status.setText(f"{percent} % — {Path(path).name}")
 
     def finish(self):
-        self.progress.setValue(100)
-        self.progress.close()
-        if self.job.error:
-            self.window.error("Destruction interrompue : " + self.job.error)
+        self.progress.hide()
+        job = self.job
+        self.job = None
+        self.window._case_destruction_in_progress = False
+        self.close_button.setEnabled(True)
+        self.update_total()
+        job.deleteLater()
+        if job.error:
+            self.window.error("Destruction interrompue : " + job.error)
             return
-        record = self.job.record
+        record = job.record
         record["attachments"] = self.attachments
         try:
             destruction.store_record(self.folder, record)

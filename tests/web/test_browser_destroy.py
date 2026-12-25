@@ -89,6 +89,9 @@ def test_the_certificate_carries_the_operator_the_witness_the_reason_the_method_
     page, server, tmp_path
 ):
     name = page.inner_text("#casecombo-label")
+    identifier = page.evaluate("state.openCase.id")
+    case_dir = server[1] / identifier
+    assert case_dir.is_dir()
     folder = tmp_path / "certificates-here"
     _open_dialog(page)
     page.select_option("#destroy-method", "dod7")
@@ -121,7 +124,7 @@ def test_the_certificate_carries_the_operator_the_witness_the_reason_the_method_
     assert html.count("<img") == 2, "both photos ride in the certificate"
     assert re.search(r"[0-9a-f]{64}", text), "the fingerprints of the files are in it"
     assert not FRENCH.search(text), FRENCH.findall(text)[:8]
-    assert not any(item.name == name for item in server[1].iterdir() if item.is_dir())
+    assert not case_dir.exists()
 
 
 @pytest.mark.parametrize(("method", "passes"), [("dod3", 3), ("dod7", 7), ("quick", 0)])

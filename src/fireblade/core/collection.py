@@ -25,7 +25,7 @@ from pathlib import Path
 
 import duckdb
 
-from fireblade.core import catscale, csv_chunks
+from fireblade.core import catscale, csv_chunks, sessions
 from fireblade.core.encodings import filesystem_display
 from fireblade.core.engine import Case
 from fireblade.core.errors import OperationCancelled, job_cancelled
@@ -215,13 +215,27 @@ def normalise_sources(root):
         path = Path(item)
         unique.setdefault(Path(os.path.abspath(path)), path)
     folders = {
-        absolute for absolute, path in unique.items() if path.is_dir() and not path.is_symlink()
-    }
-    return [
-        path
+        absolute
         for absolute, path in unique.items()
-        if not any(parent in folders for parent in absolute.parents)
-    ]
+        if path.is_dir() and not _directory_alias(path)
+    }
+
+    def covered_by_walk(path):
+        parents = list(path.parents)
+        if not folders.intersection(parents):
+            return False
+        for parent in parents:
+            if parent in folders:
+                return True
+            if _directory_alias(parent):
+                return False
+        return False
+
+    return [path for absolute, path in unique.items() if not covered_by_walk(absolute)]
+
+
+def _directory_alias(path):
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
 def common_root(sources):
@@ -269,7 +283,7 @@ def verify_analysis(path):
 _JSON_PUBLICATION_LOCK = threading.Lock()
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, session=False):
     path = Path(path)
     temporary = None
     try:
@@ -310,6 +324,8 @@ def atomic_json(path, value):
                 stream.write("}")
             else:
                 json.dump(value, stream, ensure_ascii=False, indent=2)
+        if session and temporary.stat().st_size > sessions.MAX_SESSION_BYTES:
+            raise sessions.SessionMetadataTooLarge()
         with _JSON_PUBLICATION_LOCK:
             os.replace(temporary, path)
     finally:
@@ -1352,12 +1368,12 @@ class Collection:
         self.root, self.output = common_root(self.sources), Path(output).resolve()
         # The common root is a display convenience, not the authority to read another file.
         self._source_folders = {
-            item.resolve() for item in self.sources if item.is_dir() and not item.is_symlink()
+            item.resolve() for item in self.sources if item.is_dir() and not _directory_alias(item)
         }
         self._source_files = {
-            item.parent.resolve() / item.name if item.is_symlink() else item.resolve()
+            item.parent.resolve() / item.name if _directory_alias(item) else item.resolve()
             for item in self.sources
-            if not item.is_dir() or item.is_symlink()
+            if not item.is_dir() or _directory_alias(item)
         }
         if not _reopening:
             missing = [str(item) for item in self.sources if not item.exists()]
@@ -1499,9 +1515,20 @@ class Collection:
         self.report["summary"] = self.summary()
         session = self.output / "collection.fireblade-session"
         if self.report["documents"]:
-            atomic_json(session, collection_session_payload(self.report["documents"]))
+            try:
+                atomic_json(
+                    session, collection_session_payload(self.report["documents"]), session=True
+                )
+            except sessions.SessionMetadataTooLarge as exc:
+                self.report["session_error"] = str(exc)
+                if self.report["status"] == "complete":
+                    self.report["status"] = "partial"
+                session.unlink(missing_ok=True)
+            else:
+                self.report.pop("session_error", None)
         else:
             session.unlink(missing_ok=True)
+            self.report.pop("session_error", None)
         # Reopen uses the report as the commit marker for the session.
         atomic_json(self.output / "collection.json", self.report)
         self._last_checkpoint = time.monotonic()
@@ -1930,7 +1957,7 @@ class Collection:
         return [
             os.walk(folder, followlinks=False, onerror=on_error)
             for folder in self.sources
-            if not folder.is_symlink() and folder.is_dir()
+            if not _directory_alias(folder) and folder.is_dir()
         ]
 
     def inventorize(self, on_error):
@@ -1948,7 +1975,7 @@ class Collection:
             except OSError as exc:
                 on_error(exc)
                 continue
-            if source.is_symlink() or source.is_file():
+            if _directory_alias(source) or source.is_file():
                 # A file chosen on its own is a source like a folder is; it is not
                 # skipped because its parent was not selected.
                 entry = dict(path=str(source), status="pending", tools=[], origin="file")
@@ -1968,7 +1995,7 @@ class Collection:
                 dirs.sort()
                 for name in list(dirs):
                     path = Path(directory) / name
-                    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+                    if _directory_alias(path):
                         dirs.remove(name)
                         if path.is_symlink() and catscale.recognized(path):
                             entry = dict(path=str(path), status="pending", tools=[])

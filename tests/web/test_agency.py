@@ -148,6 +148,51 @@ def test_a_wrong_confirmation_destroys_nothing(driver):
     assert driver.volumes.has(identifier)
 
 
+@pytest.mark.parametrize("failure", ["ps", "container", "stop", "rm"])
+def test_erasure_preserves_case_when_docker_cannot_confirm_it_is_stopped(
+    driver, monkeypatch, failure
+):
+    identifier = driver.create("Keep files on Docker error")["id"]
+    driver.open(identifier)
+    folder = driver.volumes.case_folder(identifier)
+    evidence = folder / "evidence.csv"
+    evidence.write_bytes(b"column\nsynthetic\n")
+    docker_run = driver.docker.run
+
+    def unavailable(*args, check=True):
+        if args[0] == failure:
+            if check:
+                raise agency.DockerError("Docker could not confirm the requested operation")
+            return ""
+        return docker_run(*args, check=check)
+
+    monkeypatch.setattr(driver.docker, "run", unavailable)
+    monkeypatch.setattr(agency, "destroy_case", lambda *a, **k: pytest.fail("Reached erasure"))
+    with pytest.raises(agency.DockerError, match="could not confirm"):
+        driver.destroy(identifier, {"confirmation": "Keep files on Docker error"})
+    assert evidence.read_bytes() == b"column\nsynthetic\n"
+    assert identifier not in driver.erasing
+
+
+def test_erasure_checks_a_renamed_case_container_by_its_owned_label(driver, tmp_path, monkeypatch):
+    identifier = driver.create("Renamed case container")["id"]
+    case = driver.open(identifier)
+    state_file = tmp_path / "docker.json"
+    snapshot = json.loads(state_file.read_text())
+    snapshot["containers"]["a-renamed-case"] = snapshot["containers"].pop(case.name)
+    state_file.write_text(json.dumps(snapshot))
+    reached = RuntimeError("reached the inert erasure callback")
+
+    def observe(*args, **kwargs):
+        assert json.loads(state_file.read_text())["containers"] == {}
+        raise reached
+
+    monkeypatch.setattr(agency, "destroy_case", observe)
+    with pytest.raises(RuntimeError, match="inert erasure callback"):
+        driver.destroy(identifier, {"confirmation": "Renamed case container"})
+    assert driver.volumes.has(identifier)
+
+
 def test_destroy_refuses_a_second_case_folder_even_without_readable_metadata(driver):
     identifier = driver.create("Owner")["id"]
     driver.open(identifier)

@@ -250,11 +250,11 @@ def canonical_keys(headers):
 
 def verify_stored_ids(case, count):
     # Do not use a UI count cached from import metadata as the oracle.
-    actual, first, last = case.db.execute(
-        "SELECT count(*), min(__row_id), max(__row_id) FROM events"
+    actual, unique, first, last = case.db.execute(
+        "SELECT count(*), count(DISTINCT __row_id), min(__row_id), max(__row_id) FROM events"
     ).fetchone()
     require(
-        actual == count and (not count or (first == 1 and last == count)),
+        actual == unique == count and (not count or (first == 1 and last == count)),
         "Stored rows/identifiers differ from the source receipt",
     )
 

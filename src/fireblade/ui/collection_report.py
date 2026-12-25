@@ -86,23 +86,20 @@ def preview_text(path, limit=PREVIEW_LIMIT):
         return translate("Fichier illisible : ") + str(error)
     if not data:
         return translate("Fichier vide (0 octet).")
-    controls = sum(1 for byte in data if byte < 9 or 13 < byte < 32)
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        if b"\0" in data or controls > max(8, len(data) // 20):
-            rows = []
-            for offset in range(0, len(data), 16):
-                block = data[offset : offset + 16]
-                printable = "".join(chr(b) if 32 <= b < 127 else "." for b in block)
-                rows.append(
-                    f"{offset:08x}  "
-                    + " ".join(f"{b:02x}" for b in block).ljust(47)
-                    + "  "
-                    + printable
-                )
-            text = "\n".join(rows)
-        else:
+    controls = sum(1 for byte in data if (byte < 32 and byte not in (9, 10, 13)) or byte == 127)
+    if b"\0" in data or controls > len(data) // 20:
+        rows = []
+        for offset in range(0, len(data), 16):
+            block = data[offset : offset + 16]
+            printable = "".join(chr(b) if 32 <= b < 127 else "." for b in block)
+            rows.append(
+                f"{offset:08x}  " + " ".join(f"{b:02x}" for b in block).ljust(47) + "  " + printable
+            )
+        text = "\n".join(rows)
+    else:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
             text = data.decode("cp1252", "replace")
     if size > len(data):
         text += "\n\n" + translate("Aperçu tronqué : {} premiers octets sur {}.").format(
@@ -604,6 +601,18 @@ class CollectionReport(QWidget):
         if callable(self.on_changed):
             self.on_changed()
 
+    def update_current_outcome(self):
+        row = self.proxy.mapToSource(self.table.currentIndex()).row()
+        if row >= 0:
+            self._row_signatures[row] = row_signature(self.model.entries[row])
+            self.model.dataChanged.emit(
+                self.model.index(row, 0), self.model.index(row, self.model.columnCount() - 1)
+            )
+            self.summary.setText(self.summary_text())
+        self.details.clear()
+        self.show_entry(self.table.currentIndex())
+        self.notify()
+
     def show_entry(self, current, *_):
         self.refresh_buttons()
         if not current.isValid():
@@ -712,9 +721,7 @@ class CollectionReport(QWidget):
         if self.read_only or not entry:
             return
         actions.set_ignored(entry, not entry.get("ignored"))
-        self.refresh_buttons()
-        self.show_entry(self.table.currentIndex())
-        self.notify()
+        self.update_current_outcome()
 
     def remove_current(self):
         entry = self.current_entry()
@@ -740,9 +747,7 @@ class CollectionReport(QWidget):
             QMessageBox.warning(self, translate("Suppression impossible"), translate(str(error)))
             return
         entry.update(record)
-        self.model.layoutChanged.emit()
-        self.show_entry(self.table.currentIndex())
-        self.notify()
+        self.update_current_outcome()
 
     def open_results(self):
         if self.report:

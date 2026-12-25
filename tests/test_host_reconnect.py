@@ -50,6 +50,7 @@ if args[:2] == ["container", "inspect"]:
     elif "PortBindings" in field: print("127.0.0.1 8080 8080/tcp")
     elif field == "{{.HostConfig.NetworkMode}}": print("bridge")
     elif field == "{{.HostConfig.AutoRemove}}": print("false")
+    elif field.startswith("{{.HostConfig.NanoCpus}}|"): print("0|0|0|0|||0|0|0|null")
     elif field == "{{.State.Running}}": print(os.environ.get("TEST_RUNNING", "true"))
     elif field == "{{.State.Health.Status}}": print("healthy")
     elif field.startswith("{{json .Config.Cmd}}"): print("default-settings")

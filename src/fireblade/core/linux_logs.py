@@ -859,6 +859,8 @@ def export_rows(stream):
         raw = stream.readline(MAX_LINE + 1)
         if len(raw) > MAX_LINE:
             raise ValueError("Champ journal export supérieur à 8 Mio")
+        if raw and not raw.endswith(b"\n"):
+            raise ValueError(f"Champ texte journal export tronqué à {offset}")
         if not raw or raw == b"\n":
             if fields:
                 values = {k: v[0] for k, v in fields.items()}

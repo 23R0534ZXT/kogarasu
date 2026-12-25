@@ -19,7 +19,7 @@ from stat import S_ISLNK
 from threading import RLock
 from time import monotonic
 from urllib.parse import quote, unquote, urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 from zipfile import BadZipFile, ZipFile
 
 import httpx
@@ -1483,7 +1483,7 @@ def _stix_timestamp(value):
     return stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def stix_bundle(indicators, *, case_id, created_at=None):
+def stix_bundle(indicators, *, case_id, source_id=None, created_at=None):
     """Export existing tracked case indicators or Indicator objects as STIX 2.1."""
     if not isinstance(case_id, str) or not case_id.strip():
         raise ValueError("A case identifier is required for STIX export")
@@ -1509,6 +1509,9 @@ def stix_bundle(indicators, *, case_id, created_at=None):
         seen.add(key)
         record_id = record.get("id")
         stix_id = UUID(record_id, version=4) if record_id else uuid4()
+        if source_id is not None:
+            # An image projection carries distinct references and a source-specific description.
+            stix_id = uuid5(stix_id, f"kogarasu-memory:{source_id}")
         added = _time(record.get("added"))
         date = _stix_timestamp(added) if added else timestamp
         modified = _time(record.get("stix_modified"))

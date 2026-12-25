@@ -79,6 +79,42 @@ def test_rectangular_multiline_paste_is_saved_and_undone_as_one_action(journal_p
     expect(sheet_cell(page, first, "comment")).to_have_text("")
 
 
+def test_paste_keeps_a_final_explicitly_empty_cell(journal_page):
+    page, _base, _case = journal_page
+    first, second = first_ids(page)[:2]
+    target = sheet_cell(page, first, "comment")
+    target.click()
+    page.evaluate("navigator.clipboard.writeText('First\\nPrevious')")
+    page.keyboard.press("Control+v")
+    expect(sheet_cell(page, second, "comment")).to_have_text("Previous")
+    target.click()
+    page.evaluate("navigator.clipboard.writeText('Revised\\n\"\"')")
+    page.keyboard.press("Control+v")
+    expect(target).to_have_text("Revised")
+    expect(sheet_cell(page, second, "comment")).to_have_text("")
+
+
+def test_sort_by_instant_across_a_repeated_local_hour(journal_page):
+    page, base, case = journal_page
+    events_url = f"{base}/api/cases/{case}/tracking/events"
+    observations = []
+    for row, date in ((1, "2026-10-25T00:50:00Z"), (2, "2026-10-25T01:10:00Z")):
+        response = httpx.post(events_url, json={"analysis": 0, "row": row, "time": date})
+        response.raise_for_status()
+        observations.append(response.json()["id"])
+    page.reload()
+    page.evaluate(
+        "async id => { await openCase(id); state.openCase.display_timezone = 'Europe/Paris'; }",
+        case,
+    )
+    open_sheet(page)
+    page.locator('[data-sheet-sort="time"]').click()
+    ordered = [identifier for identifier in first_ids(page) if identifier in observations]
+    assert ordered == observations
+    expect(sheet_cell(page, observations[0], "time")).to_contain_text("02:50")
+    expect(sheet_cell(page, observations[1], "time")).to_contain_text("02:10")
+
+
 def test_custom_column_literal_text_and_column_controls_persist(journal_page):
     page, base, case = journal_page
     page.get_by_role("button", name="Add column…", exact=True).click()

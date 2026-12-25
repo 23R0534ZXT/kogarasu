@@ -164,6 +164,21 @@ def test_gzip_tar_batches_reads_and_retains_members_before_footer_error(
     assert any(size >= 128 * 1024 for size in reads)
 
 
+def test_gzip_tar_recovers_first_member_with_little_traversal_budget_left(tmp_path):
+    source = tmp_path / "capture.tar.gz"
+    source.write_bytes(gzip.compress(tar_blob({"sample.csv": CSV, "image.bin": b"x" * 2**21})))
+    before = digest(source)
+    budget = archives.ExtractionBudget(tar_bytes=archives.MAX_BYTES - 64 * 1024)
+    destination = tmp_path / "out"
+
+    files, problems = archives.extract(source, destination, budget=budget)
+
+    assert read_members(files, destination) == {"sample.csv": CSV}
+    assert sorted(path.name for path in destination.iterdir()) == ["sample.csv"]
+    assert any("Archive traversal limit reached" in problem for problem in problems)
+    assert digest(source) == before
+
+
 @pytest.mark.parametrize("extension,kind,compress", STREAMS)
 def test_stream_concat_and_renamed_signature(tmp_path, extension, kind, compress):
     source = tmp_path / "table.payload"

@@ -342,16 +342,16 @@
     "Filters > Search all analyses…": {
       "act": "global-search"
     },
-    "Exporter > Export…": {
+    "Export > Export…": {
       "act": "export-csv"
     },
-    "Exporter > Export bookmarks and notes…": {
+    "Export > Export bookmarks and notes…": {
       "act": "export-annotations"
     },
-    "Exporter > Export the portable case…": {
+    "Export > Export the portable case…": {
       "act": "export-portable"
     },
-    "Exporter > Create an HTML / PDF report…": {
+    "Export > Create an HTML / PDF report…": {
       "act": "report"
     },
     "Help > Full tutorial — all features": {

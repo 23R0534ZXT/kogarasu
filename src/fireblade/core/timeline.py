@@ -15,6 +15,7 @@ from fireblade.core.collection_organization import _insert_stream, _source_range
 from fireblade.core.errors import OperationCancelled
 from fireblade.core.models import View, analysis_label
 from fireblade.core.paths import evidence_name
+from fireblade.core.sparse_union import FORMAT as SPARSE_UNION
 from fireblade.core.timestamps import (
     calendar_clock_sql,
     calendar_text_sql,
@@ -280,13 +281,13 @@ def selected_time_candidates(case, document, columns):
             and all(type(i) is int and 0 <= i < len(case.headers) for i in parts)
             else []
         )
-    return discover_time_columns(
-        case, document.view.timestamp_columns or ([3] if case.sparse else [])
-    )
+    return discover_time_columns(case, document.view.timestamp_columns)
 
 
 def discover_time_columns(case, preferred=()):
     """Use named clocks first, then validate timestamp-like values in a bounded sample."""
+    if not preferred and case.info.get("storage_format") == SPARSE_UNION:
+        preferred = [3]
     candidates = time_candidates(case.headers, preferred)
     # Sparse grids can have hundreds of thousands of virtual fields. Their
     # common clock and original column names still supply the known candidates.
@@ -358,7 +359,11 @@ def clock_zone_column(headers):
 def clock_choice_sql(case, candidates, zone="UTC", date_order="auto"):
     """Select an interpretable clock and its exact field together for each record."""
     readings, labels = [], []
-    common = case.column(3) if case.sparse and candidates[:1] == [3] else None
+    common = (
+        case.column(3)
+        if getattr(case, "info", {}).get("storage_format") == SPARSE_UNION and candidates[:1] == [3]
+        else None
+    )
     headers, declarations = zip(*map(_clock_header, case.headers)) if case.headers else ((), ())
     names = normalized_headers(headers)
     zone_index = clock_zone_column(case.headers)

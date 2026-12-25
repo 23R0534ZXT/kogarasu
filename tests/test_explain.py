@@ -1,5 +1,7 @@
 """The evidence pack is small, bounded, and every citation it accepts exists in it."""
 
+from datetime import UTC, datetime, timedelta
+
 from fireblade.core.explain import (
     build_pack,
     citations,
@@ -12,10 +14,10 @@ from fireblade.core.findings import group_alerts
 
 
 def rows(count=3, title="Encoded PowerShell", level="high"):
-    # A real clock: minute = index, so 50 rows stay 50 valid timestamps inside one hour.
+    start = datetime(2026, 11, 14, 14, tzinfo=UTC)
     return [
         dict(
-            Timestamp="2026-11-14T14:%02d:00Z" % index,
+            Timestamp=(start + timedelta(minutes=index)).isoformat().replace("+00:00", "Z"),
             RuleTitle=title,
             Level=level,
             Computer="PC01",
@@ -39,14 +41,19 @@ def pack_for(items=None, extra=()):
 def test_the_pack_numbers_its_events_and_the_prompt_uses_the_same_numbers():
     pack, _group = pack_for()
     assert [row.number for row in pack.facts] == [1, 2, 3]
-    assert "[evt 1]" in pack.prompt and "[evt 1]" in pack.prompt
+    evidence = pack.prompt.split("\nEVIDENCE\n", 1)[1]
+    assert all(f"[evt {number}]" in evidence for number in (1, 2, 3))
     assert "EVIDENCE" in pack.prompt and "FINDING" in pack.prompt
 
 
 def test_the_prompt_stays_a_page():
-    pack, _ = pack_for(rows(count=400))
+    events = rows(count=400)
+    groups, incidents = group_alerts(events)
+    [group] = groups
+    assert group.count == 400 and group.start is not None and group.end is not None
+    pack = build_pack(group, events, groups, incidents)
     assert len(pack.prompt) <= 6000
-    assert len(pack.facts) <= 40
+    assert 0 < len(pack.facts) <= 40
 
 
 def test_a_citation_that_exists_is_accepted_and_one_that_does_not_is_refused():

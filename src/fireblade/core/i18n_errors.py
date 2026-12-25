@@ -85,6 +85,7 @@ ERRORS = {
     "Champs virtuels indisponibles dans une collection": "Virtual fields are not available in a collection",
     "Référence parent hors du contexte de collection": "Parent reference outside the collection context",
     "Colonne absente ou ambiguë : {}": "Column missing or ambiguous: {}",
+    "Colonne ambiguë : {}": "Ambiguous column: {}",
     "Un GUID se compare par égalité ou différence": "A GUID is compared by equality or difference",
     "Constante Char : un caractère requis": "Char constant: one character is required",
     "Valeur littérale attendue": "A literal value is expected",

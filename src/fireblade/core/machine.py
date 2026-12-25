@@ -9,6 +9,7 @@ means half of a 4-core VM and half of a 32-core server.
 import os
 from dataclasses import dataclass
 
+from fireblade.core.preferences import MAX_RESOURCE_THREADS
 from fireblade.core.settings import auto_threads, physical_memory_mb
 
 LEVELS = ("light", "balanced", "fast", "maximum")
@@ -33,7 +34,7 @@ class Effort:
 
 def _fit(threads, memory, cpu, ram):
     """A level never promises more than the machine has."""
-    return min(cpu, max(1, int(threads))), min(ram, max(64, int(memory)))
+    return min(cpu, MAX_RESOURCE_THREADS, max(1, int(threads))), min(ram, max(64, int(memory)))
 
 
 def tone_for(share):

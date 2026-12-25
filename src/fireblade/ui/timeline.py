@@ -5,7 +5,7 @@ import json
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -1261,6 +1261,8 @@ class TimelinePanel(QWidget):
         verdict: the rows show the parents the artefacts recorded, and the analyst reads
         them.
         """
+        if not self.state_loaded:
+            self.load_state()
         self.pending_pivot = anchor
         self.saved_bounds = None
         self.saved_sources = None
@@ -1270,21 +1272,31 @@ class TimelinePanel(QWidget):
         self.source_filter = None
         # A collection or a first build may still be running: the request is armed and
         # applied as soon as the store exists, instead of being dropped.
-        if self.loading:
-            return
-        if not self.state_loaded:
-            self.load_state()
-        self.apply_query()
+        if not self.loading:
+            self.apply_query()
 
     def apply_pending_pivot(self):
         """Once the store exists: narrow to the launch window and say what was searched."""
         anchor = getattr(self, "pending_pivot", None)
         if not anchor or not self.store or self.loading:
             return
-        if self.query.text() != anchor["token"]:
-            # The page shown was built before the request: ask again, once.
+        if not self.window.can_open_file():
+            # A queued completion can reach the UI before the worker has
+            # returned to the thread pool. Apply the pending filter afterwards.
+            QTimer.singleShot(50, self.apply_pending_pivot)
+            return
+        applied = self.applied_filters
+        if (
+            applied.get("text") != anchor["token"]
+            or applied.get("kind") != "text"
+            or applied.get("exact")
+            or applied.get("sources") is not None
+        ):
+            # The page was built before the request. Check the real query state.
             self.query.setText(anchor["token"])
+            self.kind.setCurrentIndex(max(0, self.kind.findData("text")))
             self.exact.setChecked(False)
+            self.source_filter = None
             self.apply_query()
             return
         self.pending_pivot = None
@@ -1293,15 +1305,18 @@ class TimelinePanel(QWidget):
             moment_ns = self.store.parse_time(moment) if moment else None
         except Exception:
             moment_ns = None
-        minutes = 30
         where = anchor.get("host") or translate("hôte non nommé")
         # Kept aside: narrowing the window refreshes the page and rewrites the stats line.
-        self.pivot_note = translate(
-            "Quête du lanceur de {} · {} · fenêtre ± {} min autour de {}"
-        ).format(anchor["token"], where, minutes, moment or translate("l’instant inconnu"))
-        if moment_ns:
+        if moment_ns is not None:
+            self.pivot_note = translate(
+                "Quête du lanceur de {} · {} · de 30 min avant à 2 min après {}"
+            ).format(anchor["token"], where, moment)
             self.select_range(
-                moment_ns - minutes * 60 * 1_000_000_000, moment_ns + 2 * 60 * 1_000_000_000
+                moment_ns - 30 * 60 * 1_000_000_000, moment_ns + 2 * 60 * 1_000_000_000
+            )
+        else:
+            self.pivot_note = translate("Quête du lanceur de {} · {} · sans limite horaire").format(
+                anchor["token"], where
             )
         if self.pivot_note not in self.stats.text():
             self.stats.setText(self.stats.text() + "\n" + self.pivot_note)
@@ -1467,11 +1482,8 @@ class TimelineMixin:
         """From a row: the timeline, searching for the process that started it."""
         if not self.can_open_file() or not anchor:
             return
-        self.show_timeline()
-        panel = self.timeline_panel
-        if not panel.state_loaded:
-            panel.load_state()
-        panel.pivot(anchor)
+        self.timeline_panel.pivot(anchor)
+        self.workbench.setCurrentIndex(self.timeline_tab_index)
 
     def correlate_value(self, column, value):
         if value is None or not self.can_open_file():

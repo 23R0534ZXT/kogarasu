@@ -1610,6 +1610,10 @@ class Window(
         if getattr(self, "_case_destruction_in_progress", False):
             event.ignore()
             return
+        if getattr(getattr(self, "hayabusa_panel", None), "install_job", None) is not None:
+            self.statusBar().showMessage("Wait for the local model installation before closing.")
+            event.ignore()
+            return
         if (
             getattr(self, "disk_job", None) is not None
             or self.disk_pool.activeThreadCount()

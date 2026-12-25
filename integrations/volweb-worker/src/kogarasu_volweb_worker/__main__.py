@@ -395,7 +395,9 @@ def extraction_handler(output, plugin_id, files, budget, tag, scratch=None):
     return CapturedFile
 
 
-def build_grid(request, plugin, identifier, parameters, file_handler, timeline_sources=None):
+def build_grid(
+    request, plugin, identifier, parameters, file_handler, timeline_sources=None, failures=None
+):
     from volatility3.framework import automagic, contexts, plugins
     from volatility3.framework.automagic.stacker import choose_os_stackers
     from volatility3.plugins.timeliner import TimeLinerInterface
@@ -418,14 +420,14 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
             context, selected_automagics, reference, request, callback
         )
 
-    selected_timeline = []
+    selected_timeline = {}
     if timeline_sources is not None:
         requested_parameters = dict(request.plugins)
         for key in timeline_sources:
             source = resolve_analysis(request.operating_system, key)
             if not issubclass(source, TimeLinerInterface):
                 continue
-            selected_timeline.append(source)
+            selected_timeline.setdefault(source, key)
             source_parameters = checked_parameters(source, requested_parameters.get(key, {}))
             for name, value in source_parameters.items():
                 context.config[f"plugins.{plugin.__name__}.{source.__name__}.{name}"] = value
@@ -467,8 +469,10 @@ def build_grid(request, plugin, identifier, parameters, file_handler, timeline_s
     if timeline_sources is not None:
         from .timeline_events import timeline_rows
 
-        constructed.usable_plugins = list(dict.fromkeys(selected_timeline))
-        constructed._generator = partial(timeline_rows, constructed)
+        constructed.usable_plugins = list(selected_timeline)
+        constructed._generator = partial(
+            timeline_rows, constructed, planned=selected_timeline, failures=failures
+        )
         if request.preferred_symbol is not None:
             constructed.automagics = selected_automagics
     return constructed.run()
@@ -491,6 +495,7 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
     limit, rows, size = limits
     local_files = []
     timeline_sources = None
+    timeline_failures = []
     handler = denied_file_handler()
     succeeded = False
 
@@ -550,7 +555,15 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
             )
 
         with report_netstat_symbol_errors(identifier), gui_pool_offsets(identifier):
-            grid = build_grid(request, plugin, identifier, parameters, handler, timeline_sources)
+            grid = build_grid(
+                request,
+                plugin,
+                identifier,
+                parameters,
+                handler,
+                timeline_sources,
+                timeline_failures,
+            )
             result.update(
                 write_grid(
                     grid,
@@ -560,7 +573,13 @@ def run_item(request, identifier, parameters, output, cache, index, limits, file
                     plugin_id=identifier,
                 )
             )
-        result["status"] = "complete" if result["row_count"] or local_files else "empty"
+        if timeline_failures:
+            result.update(
+                status="partial",
+                error="Timeline sources incomplete: " + "; ".join(timeline_failures),
+            )
+        else:
+            result["status"] = "complete" if result["row_count"] or local_files else "empty"
         succeeded = True
     except TimeoutError as exc:
         result.update(status="timeout", error=str(exc))
@@ -619,7 +638,10 @@ def run_timeline_graph(primary, output, limits):
             result.update(
                 write_grid(grid, output / "timeline-graph.csv", max_rows, max_bytes=max_bytes)
             )
-        result["status"] = "complete" if result["row_count"] else "empty"
+        if primary["status"] == "partial":
+            result.update(status="partial", error=primary["error"])
+        else:
+            result["status"] = "complete" if result["row_count"] else "empty"
     except (OSError, ValueError, KeyError, csv.Error) as exc:
         result.update(status="error", error=f"{type(exc).__name__}: {exc}"[:1000])
     finally:

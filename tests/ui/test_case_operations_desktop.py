@@ -50,9 +50,18 @@ def test_the_action_table_has_the_six_requested_columns(qt_application, tmp_path
         assert values[2] == "En attente du client" and values[3] == "Remédiation"
         assert values[4] == "Direction SI" and "Réinitialiser les comptes" in values[5]
         panel.scope.setCurrentIndex(panel.scope.findData("all"))
-        panel.refresh()
         assert headers(panel.actions_table)[0] == "Case"
         assert panel.actions_table.item(0, 0).text() == "Affaire A"
+        panel.scope.setCurrentIndex(panel.scope.findData("case"))
+        assert panel.actions_table.rowCount() == 1
+        case_workspace.add_action(window.investigation_library.folder(case["id"]), "An update")
+        from PySide6.QtWidgets import QPushButton
+
+        refresh = next(
+            button for button in panel.findChildren(QPushButton) if button.text() == "Actualiser"
+        )
+        refresh.click()
+        assert panel.actions_table.rowCount() == 2
     finally:
         window.close()
 
@@ -181,8 +190,14 @@ def test_destroying_evidence_lists_the_case_but_never_its_record(qt_application,
             dialog.phrase.setText("DETRUIRE")
             dialog.operator.setText("M. Martin")
             dialog.reason.setPlainText("Fin de mission")
-            dialog.update_total()
             assert dialog.go.isEnabled()
+            dialog.operator.clear()
+            assert not dialog.go.isEnabled()
+            dialog.operator.setText("M. Martin")
+            dialog.reason.clear()
+            assert not dialog.go.isEnabled()
+            dialog.start()
+            assert dialog.job is None
         finally:
             dialog.deleteLater()
     finally:

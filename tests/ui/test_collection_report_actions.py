@@ -23,6 +23,9 @@ def test_preview_shows_binary_as_bytes_instead_of_mojibake(tmp_path):
     path.write_bytes(bytes(range(256)))
     text = report.preview_text(path)
     assert "00000000" in text and "00 01 02 03" in text
+    path.write_bytes(bytes(range(4)))
+    text = report.preview_text(path)
+    assert "00000000" in text and "00 01 02 03" in text
 
 
 def test_preview_falls_back_to_cp1252_for_latin_text(tmp_path):
@@ -45,6 +48,38 @@ def test_preview_of_a_missing_file_is_a_message_not_a_crash(tmp_path):
 def test_outcome_puts_an_ignored_entry_out_of_the_counts():
     assert report.outcome(entry("unsupported", ignored=True)) == "ignored"
     assert report.outcome(entry("complete", ignored=True)) == "ignored"
+
+
+def test_ignoring_a_selected_file_updates_the_filter_and_the_summary(qt_application):
+    widget = report.CollectionReport()
+    widget.set_report({"status": "complete", "source": "input", "files": [entry("complete")]}, "")
+    try:
+        widget.status.setCurrentIndex(widget.status.findData("complete"))
+        assert widget.proxy.rowCount() == 1
+        widget.table.setCurrentIndex(widget.proxy.index(0, 0))
+        widget.ignore_button.click()
+        assert widget.proxy.rowCount() == 0
+        assert "0 réussis" in widget.summary.text() and "1 écartés" in widget.summary.text()
+        widget.status.setCurrentIndex(widget.status.findData("ignored"))
+        assert widget.proxy.rowCount() == 1
+    finally:
+        widget.deleteLater()
+
+
+def test_removing_a_file_reclassifies_the_visible_outcome(qt_application, monkeypatch):
+    widget = report.CollectionReport()
+    record = entry("complete")
+    widget.set_report({"status": "complete", "source": "input", "files": [record]}, "")
+    monkeypatch.setattr(report.QMessageBox, "warning", lambda *_: report.QMessageBox.Yes)
+    monkeypatch.setattr(report.actions, "remove_source", lambda _entry: {"status": "deleted"})
+    try:
+        widget.status.setCurrentIndex(widget.status.findData("complete"))
+        widget.table.setCurrentIndex(widget.proxy.index(0, 0))
+        widget.remove_button.click()
+        assert widget.proxy.rowCount() == 0
+        assert "0 réussis" in widget.summary.text() and "1 non reconnus" in widget.summary.text()
+    finally:
+        widget.deleteLater()
 
 
 def test_outcome_classifies_every_state_used_by_the_report():

@@ -1147,14 +1147,31 @@ def test_partial_certificate_result_keeps_durable_journal_and_no_missing_path(ho
 
 
 def test_timeline_http_download_streams_generated_csv(tmp_path, monkeypatch):
+    from fireblade.web.server import TemporaryDownloadResponse
+
     monkeypatch.setenv("FIREBLADE_UPDATE_CHECK", "off")
+    monkeypatch.setattr(TemporaryDownloadResponse, "chunk_size", 64)
     source = _csv(
         tmp_path / "events.csv",
         ["Timestamp", "Description"],
         [["2026-07-02T01:00:00Z", "Recorded"]],
     )
-    with TestClient(create_app(tmp_path / "cases"), raise_server_exceptions=False) as client:
-        lib = client.app.state.library
+    app = create_app(tmp_path / "cases")
+    emitted = []
+
+    async def record_response(scope, receive, send):
+        async def record(message):
+            if (
+                scope.get("path", "").endswith("/timeline/export")
+                and message["type"] == "http.response.body"
+            ):
+                emitted.append(message.get("body", b""))
+            await send(message)
+
+        await app(scope, receive, record)
+
+    with TestClient(record_response) as client:
+        lib = app.state.library
         cid = lib.create_case("Review")["id"]
         lib.import_source(cid, source)
         original = Path.read_bytes
@@ -1169,6 +1186,9 @@ def test_timeline_http_download_streams_generated_csv(tmp_path, monkeypatch):
         assert response.status_code == 200
         assert response.headers["X-Fireblade-written"] == "1"
         assert "Recorded" in response.text
+        assert len([part for part in emitted if part]) > 1
+        assert all(len(part) <= 64 for part in emitted)
+        assert b"".join(emitted) == response.content
 
 
 def test_unpublished_import_retains_a_resumable_receipt(host):

@@ -214,6 +214,16 @@ def numbers(server, request):
         yield page
 
 
+@pytest.fixture()
+def numbers_out_of_order(server, request):
+    from _browser import browser_page
+
+    name = "Independent group orders " + request.node.name[:40]
+    make_case(server, name, "Group,Value\nA,20\nB,30\nC,10\nA,2\nB,3\nC,1\n")
+    with browser_page(server[0], name) as page:
+        yield page
+
+
 def _group_by(page, column):
     command(page, "group-column")
     page.locator("#group-levels").get_by_role("checkbox", name=column, exact=True).check()
@@ -270,28 +280,30 @@ def test_a_group_summary_computes_what_it_says_for_each_group(numbers):
         assert table[group][-7:] == [4, 4, 4, sum(values), sum(values) / 4, low, 4 * low], table
 
 
-def test_the_groups_are_ordered_by_a_summary_in_both_directions(numbers):
-    _group_by(numbers, "Group")
-    _summarise(numbers, "sum", order="summary", which=0, descending=True)
-    order = numbers.eval_on_selector_all(
+def test_the_groups_are_ordered_by_a_summary_in_both_directions(numbers_out_of_order):
+    page = numbers_out_of_order
+    _group_by(page, "Group")
+    _summarise(page, "sum", order="summary", which=0, descending=True)
+    order = page.eval_on_selector_all(
         "#body tr[data-group]", "els => els.map(e => e.dataset.value)"
     )
-    assert order == ["C", "B", "A"], order
-    _summarise(numbers, "sum", order="summary", which=0, descending=False)
-    order = numbers.eval_on_selector_all(
+    assert order == ["B", "A", "C"], order
+    _summarise(page, "sum", order="summary", which=0, descending=False)
+    order = page.eval_on_selector_all(
         "#body tr[data-group]", "els => els.map(e => e.dataset.value)"
     )
-    assert order == ["A", "B", "C"], order
+    assert order == ["C", "A", "B"], order
 
 
-def test_the_groups_are_ordered_by_their_value_when_asked(numbers):
-    _group_by(numbers, "Group")
-    _summarise(numbers, "sum", order="value", descending=False)
-    assert numbers.eval_on_selector_all(
+def test_the_groups_are_ordered_by_their_value_when_asked(numbers_out_of_order):
+    page = numbers_out_of_order
+    _group_by(page, "Group")
+    _summarise(page, "sum", order="value", descending=False)
+    assert page.eval_on_selector_all(
         "#body tr[data-group]", "els => els.map(e => e.dataset.value)"
     ) == ["A", "B", "C"]
-    _summarise(numbers, "sum", order="value", descending=True)
-    assert numbers.eval_on_selector_all(
+    _summarise(page, "sum", order="value", descending=True)
+    assert page.eval_on_selector_all(
         "#body tr[data-group]", "els => els.map(e => e.dataset.value)"
     ) == ["C", "B", "A"]
 

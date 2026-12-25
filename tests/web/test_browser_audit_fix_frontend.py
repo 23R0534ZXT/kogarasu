@@ -14,6 +14,17 @@ def _settled(page):
     page.wait_for_function("rowsRequest === null")
 
 
+def test_missing_chromium_leaves_no_playwright_context(monkeypatch, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setenv("FIREBLADE_CHROMIUM", str(tmp_path / "absent-chromium"))
+    with pytest.raises(pytest.skip.Exception, match="no Chromium available"):
+        with browser_page("http://127.0.0.1:9", "Synthetic case"):
+            pytest.fail("The browser must fail before navigation")
+    with sync_playwright() as playwright:
+        assert playwright.chromium.name == "chromium"
+
+
 @pytest.mark.parametrize("column", [-1, 0])
 def test_toggling_the_last_selection_off_leaves_no_action_targets(server, column):
     case = make_case(server, f"Deselect {column}", "Name,Value\nOne,1\nTwo,2\n")

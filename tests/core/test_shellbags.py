@@ -65,3 +65,25 @@ def test_actual_shellbags_host_parses_public_hive_without_modifying_it(tmp_path)
         timeout=20,
     )
     assert result.returncode != 0
+
+
+def test_shellbags_bounds_dirty_hive_and_companion_log_input(tmp_path):
+    host = os.environ.get("FIREBLADE_SHELLBAGS_HOST")
+    dotnet = os.environ.get("FIREBLADE_DOTNET")
+    if not host or not dotnet:
+        pytest.skip("Actual .NET Shellbags host required")
+    source = tmp_path / "UsrClass.dat"
+    fixture = Path(__file__).parents[1] / "fixtures/browser-artifacts/UsrClass.dat.gz"
+    source.write_bytes(gzip.decompress(fixture.read_bytes()))
+    with source.with_suffix(".dat.LOG1").open("wb") as stream:
+        stream.truncate(512 * 1024**2)
+    output = tmp_path / "results"
+    result = subprocess.run(
+        [dotnet, host, "-f", str(source), "--csv", str(output)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode != 0
+    assert "Hive and transaction logs exceed 512 MiB" in result.stderr
+    assert not list(output.glob("*.csv"))

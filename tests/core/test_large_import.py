@@ -1,16 +1,13 @@
 """The import must finish whatever the memory: a file far larger than the budget.
 
-This is the promise that separates Fireblade from a tool that only works on a big
-machine: a 15 GiB /var/log/ on a 1 GiB VM still has to become an analysis. The test
-does not simulate memory pressure with a flag — it imports a file several times larger
-than the configured budget, which is how the failure was met in the field.
+The test uses the real DuckDB buffer setting and imports a file larger than that
+budget. The separate retry tests exercise the adaptive capacity paths.
 """
 
 import csv
 
 import pytest
 
-from fireblade.core.collection import Collection, ToolPack
 from fireblade.core.settings import Settings
 
 ROWS = 120000
@@ -28,25 +25,38 @@ def write_big_log(path, rows=ROWS, columns=WIDE):
             )
 
 
-def test_a_file_far_larger_than_the_budget_is_still_imported(tmp_path):
+def test_a_file_larger_than_the_active_budget_is_still_imported(tmp_path, monkeypatch):
     root = tmp_path / "evidence"
     root.mkdir()
     source = root / "auth.log"
     write_big_log(source)
     size = source.stat().st_size
-    # A budget hundreds of times smaller than the file: the case met on a small VM.
     settings = Settings(memory_mb=64, threads=1)
-    collection = Collection(root, tmp_path / "work", ToolPack(tmp_path / "pack"), settings=settings)
-    collection.report["organization"] = "files"
-    collection.prepare_output()
-
-    assert size > 64 * 1024 * 1024 // 4, "le fichier doit dépasser franchement le budget"
-    document = collection.import_result(str(source), "native", register=False)
-
     from fireblade.core.engine import Case
 
-    case = Case(document["path"])
+    case = Case(tmp_path / "direct.timeline", settings=settings)
     try:
+
+        def budget():
+            value, unit = (
+                case.db.execute("SELECT current_setting('memory_limit')").fetchone()[0].split()
+            )
+            assert unit == "MiB"
+            return float(value)
+
+        before = budget()
+        assert before <= 64 and size > before * 1024**2
+        scan = case._import_single_pass
+        observed_budgets = []
+
+        def verify_budget(*args, **kwargs):
+            observed_budgets.append(budget())
+            return scan(*args, **kwargs)
+
+        monkeypatch.setattr(case, "_import_single_pass", verify_budget)
+        case.import_csv(source)
+        assert observed_budgets == [before]
+        assert budget() == before
         assert case.info["rows"] == ROWS
         # Columns are named c0, c1... in file order, so c0 is the timestamp and c1 the first value.
         values = case.db.execute('SELECT "c1" FROM events WHERE __row_id = ?', [ROWS]).fetchone()

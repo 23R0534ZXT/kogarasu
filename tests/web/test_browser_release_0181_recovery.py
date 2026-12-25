@@ -2,6 +2,7 @@
 
 import shutil
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from _browser import browser_page
@@ -9,6 +10,40 @@ from conftest import make_case
 from playwright.sync_api import expect
 
 from tests.core.test_recovery import deleted_fat
+
+
+def test_method_change_during_partition_detection_requires_a_new_confirmation(server):
+    name = "Recovery method " + uuid4().hex[:8]
+    identifier = make_case(server, name)
+    with browser_page(server[0], name, wait_rows=False) as page:
+        pending = []
+        submitted = []
+        page.route(
+            f"**/api/cases/{identifier}/recovery",
+            lambda route: route.fulfill(
+                status=200, json={"capabilities": {"available": True, "partitions": True}}
+            ),
+        )
+        page.route("**/recovery/partitions?*", lambda route: pending.append(route))
+        page.route(
+            f"**/api/cases/{identifier}/tasks",
+            lambda route: (
+                submitted.append(route.request.post_data_json),
+                route.fulfill(status=400),
+            ),
+        )
+        page.get_by_role("tab", name="Files & recovery", exact=True).click()
+        view = page.get_by_role("tabpanel", name="Files & recovery", exact=True)
+        view.get_by_label("Image on Host", exact=True).fill("/placeholder/synthetic.raw")
+        with page.expect_request(lambda request: "/recovery/partitions?" in request.url):
+            view.get_by_role("button", name="Start recovery", exact=True).click()
+        assert len(pending) == 1
+        view.get_by_role("radio", name="Find by file type", exact=True).check()
+        pending[0].fulfill(status=200, json={"partitions": [{"offset": 40}]})
+        expect(view.locator("#recovery-status")).to_have_text(
+            "Recovery method changed. Select Start recovery to confirm the new method."
+        )
+        assert not submitted
 
 
 def test_deleted_recovery_after_deselecting_every_carving_family(server):

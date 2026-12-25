@@ -143,18 +143,19 @@ class ColumnManager(QDialog):
                 return
 
     def show_column(self, column, position=None):
+        self.sync_order()
         if column in self.showing or column not in range(len(self.headers)):
             return
-        if column not in self.showing:
-            self.available = [c for c in self.available if c != column]
-            if position is None or not 0 <= position <= len(self.showing):
-                self.showing.append(column)
-            else:
-                self.showing.insert(position, column)
+        self.available = [c for c in self.available if c != column]
+        if position is None or not 0 <= position <= len(self.showing):
+            self.showing.append(column)
+        else:
+            self.showing.insert(position, column)
         self.refresh()
         self._select(self.right, column)
 
     def hide_column(self, column):
+        self.sync_order()
         if column not in self.showing:
             return
         index = self.showing.index(column)
@@ -168,6 +169,7 @@ class ColumnManager(QDialog):
 
     def move_column(self, column, position):
         """Reorder a visible column; the pane order is the truth."""
+        self.sync_order()
         if column not in self.showing:
             return
         self.showing.remove(column)

@@ -13,6 +13,34 @@ from fireblade.core.engine import Case
 from fireblade.core.models import Filter, FormatRule, View
 from fireblade.core.timestamps import range_bound, time_from_ns, timestamp_key
 
+_CHANNEL_ALIASES = {
+    "application": "app",
+    "security": "sec",
+    "system": "sys",
+    "microsoft-windows-sysmon/operational": "sysmon",
+    "microsoft-windows-powershell/operational": "pwsh",
+    "windows powershell": "pwshclassic",
+    "microsoft-windows-taskscheduler/operational": "tasksch",
+}
+
+
+def channel_aliases(tools_root):
+    """Map original Windows channel names to the Hayabusa export abbreviations."""
+    aliases = dict(_CHANNEL_ALIASES)
+    if tools_root:
+        config = Path(tools_root) / "Hayabusa" / "rules" / "config" / "channel_abbreviations.txt"
+        try:
+            with config.open(encoding="utf-8-sig", newline="") as stream:
+                overrides = {
+                    row["Channel"].strip().casefold(): row["Abbreviation"].strip().casefold()
+                    for row in csv.DictReader(stream)
+                    if row.get("Channel") and row.get("Abbreviation")
+                }
+        except (OSError, UnicodeError, csv.Error):
+            return aliases
+        aliases.update(overrides)
+    return aliases
+
 
 def path_key(value):
     return os.path.normcase(os.path.normpath(str(value)))
@@ -47,6 +75,13 @@ def _instant_ns(value):
         return range_bound(str(value).strip(), "UTC")
     except (ValueError, TypeError, OverflowError):
         return None
+
+
+def _clock_resolution(value):
+    match = re.search(r"\d{2}:\d{2}:\d{2}(?:[.,](\d+))?", str(value))
+    if not match:
+        return 86400 * 10**9
+    return 10 ** (9 - min(9, len(match[1] or "")))
 
 
 def _reference_paths(report, paths):
@@ -117,8 +152,15 @@ def build_context(
         raise ValueError("Aucune analyse EvtxECmd disponible pour relier cette alerte")
     anchors = {}
     derived_machines = []
-    stamp = _instant_ns(parts(alert.get("Timestamp"))[0]) if parts(alert.get("Timestamp")) else None
+    time_parts = parts(alert.get("Timestamp"))
+    stamp = _instant_ns(time_parts[0]) if time_parts else None
+    # Aggregated alerts report a group clock, so a group timestamp cannot
+    # contradict the individual timestamp of one member of that group.
+    expected_time = stamp if not ambiguous and len(time_parts) == 1 else None
+    channels = {value.casefold() for value in parts(alert.get("Channel"))}
+    channel_map = channel_aliases(collection.pack.root) if channels else {}
     total_candidates = 0
+    contradictions = 0
 
     def open_source(document):
         case = Case(document["path"], settings=collection.settings, read_only=True)
@@ -137,6 +179,7 @@ def build_context(
                 time=find("TimeCreated", "Timestamp"),
                 machine=find("Computer"),
                 event=find("EventId", "EventID"),
+                channel=find("Channel"),
             )
         except BaseException:
             close_source(case)
@@ -207,8 +250,32 @@ def build_context(
             with case.operation():
                 rows = case.db.execute(query, args + [max_events + 1]).fetchall()
             total_candidates += len(rows)
-            for row in rows[: max_events - len(anchors)]:
+            for row in rows:
                 item = take(case, columns, row, source, True)
+                channel = (
+                    str(item["values"][columns["channel"]] or "").strip().casefold()
+                    if columns["channel"] is not None
+                    else ""
+                )
+                resolution = (
+                    max(_clock_resolution(time_parts[0]), _clock_resolution(item["time_text"]))
+                    if expected_time is not None
+                    else 1
+                )
+                if (
+                    expected_time is not None
+                    and item["time"] is not None
+                    and item["time"] // resolution != expected_time // resolution
+                ) or (
+                    channels
+                    and channel
+                    and channel not in channels
+                    and channel_map.get(channel) not in channels
+                ):
+                    contradictions += 1
+                    continue
+                if len(anchors) >= max_events:
+                    continue
                 anchors[(item["analysis"], item["row"])] = item
                 if stamp is None and item["time"] is not None:
                     stamp = item["time"]
@@ -231,7 +298,9 @@ def build_context(
         notes.append(
             "Événement référencé non retrouvé : aucune ligne n’est présentée comme une correspondance certaine."
         )
-    if total_candidates > len(anchors):
+    if contradictions:
+        notes.append("Horodatage ou canal incompatible avec l’alerte pour une référence EVTX.")
+    if total_candidates > len(anchors) + contradictions:
         notes.append("Références limitées par la taille maximale du contexte.")
     if total_candidates > 1:
         ambiguous = True

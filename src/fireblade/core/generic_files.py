@@ -20,7 +20,6 @@ import hashlib
 import io
 import json
 import re
-import shutil
 import sqlite3
 import stat
 import struct
@@ -546,9 +545,9 @@ def _sqlite_connection(source, output, warnings):
                 tempfile.TemporaryDirectory(prefix="sqlite-work-", dir=output)
             )
             working = Path(directory) / "database.sqlite"
-            shutil.copyfile(source, working)
+            _copy_sqlite_file(source, working)
             working_wal = working.with_name(working.name + "-wal")
-            shutil.copyfile(wal, working_wal)
+            _copy_sqlite_file(wal, working_wal)
             if _incomplete_wal(working_wal):
                 warnings.append(
                     "SQLite WAL is incomplete or unrecognized; "
@@ -561,6 +560,24 @@ def _sqlite_connection(source, output, warnings):
         connection = sqlite3.connect(uri, uri=True)
         resources.callback(connection.close)
         yield connection
+
+
+def _copy_sqlite_file(source, target):
+    with source.open("rb") as incoming, target.open("xb") as outgoing:
+        while block := incoming.read(1024 * 1024):
+            _check_cancelled()
+            outgoing.write(block)
+
+
+def _check_cancelled():
+    if job_cancelled():
+        raise OperationCancelled()
+
+
+def _sqlite_rows(cursor):
+    for row in cursor:
+        _check_cancelled()
+        yield ["hex:" + value.hex() if type(value) is bytes else value for value in row]
 
 
 def _json_text(source, compressed, encoding=None, source_bytes=None):
@@ -701,6 +718,7 @@ def parse(
             ]
             for number, table in enumerate(tables):
                 progress(f"{name} : {table}")
+                _check_cancelled()
                 try:
                     cursor = connection.execute(
                         f'SELECT * FROM "{table.replace(chr(34), chr(34) * 2)}"'
@@ -713,17 +731,7 @@ def parse(
                     # sqlite3 returns strings, numbers, None and bytes. The CSV
                     # writer already serializes the first three as _cell does.
                     # Convert BLOBs explicitly so their bytes remain reversible.
-                    count = _write_rows(
-                        target,
-                        header,
-                        (
-                            [
-                                "hex:" + value.hex() if type(value) is bytes else value
-                                for value in row
-                            ]
-                            for row in cursor
-                        ),
-                    )
+                    count = _write_rows(target, header, _sqlite_rows(cursor))
                 except sqlite3.Error as exc:
                     warnings.append(f"{table}: {exc}")
                     continue

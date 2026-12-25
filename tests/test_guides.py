@@ -1,6 +1,5 @@
 """The built-in guides exist in English, and the interface opens them in English."""
 
-import os
 import re
 
 import pytest
@@ -48,7 +47,10 @@ def test_an_english_guide_keeps_the_french_structure():
             return sum(1 for line in text.splitlines() if line.startswith("#"))
 
         assert count(english) == count(french), f"{name}: headings differ"
-        assert not os.path.splitext(english)[0].endswith("-en-en")
+
+
+def test_english_guide_filenames_have_one_language_suffix():
+    assert not list(resource_path("docs/guides").glob("*-en-en.md"))
 
 
 def test_english_guide_fragment_links_match_actual_headings():

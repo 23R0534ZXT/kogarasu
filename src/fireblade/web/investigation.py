@@ -532,12 +532,12 @@ def register(app, library):
 
     @app.get(base + "/tracking/rewrite")
     def rewrite_settings(identifier: str):
-        library.library.folder(identifier)
+        library.library.read(identifier)
         return {"enabled": tracking.rewrite_configured()}
 
     @app.post(base + "/tracking/rewrite")
     def rewrite_description(identifier: str, payload: dict):
-        library.library.folder(identifier)
+        library.library.read(identifier)
         try:
             return {"description": tracking.rewrite(payload.get("description"))}
         except (ValueError, OSError) as exc:

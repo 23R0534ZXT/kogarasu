@@ -157,6 +157,28 @@ fi
 
 create_options=(--pull never --platform linux/amd64 --restart unless-stopped
     --publish "$publish" --volumes-from "$old")
+resources=$(inspect '{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuPeriod}}|{{.HostConfig.CpuQuota}}|{{.HostConfig.CpuShares}}|{{.HostConfig.CpusetCpus}}|{{.HostConfig.CpusetMems}}|{{.HostConfig.Memory}}|{{.HostConfig.MemoryReservation}}|{{.HostConfig.MemorySwap}}|{{json .HostConfig.MemorySwappiness}}' "$old")
+IFS='|' read -r nano_cpus cpu_period cpu_quota cpu_shares cpu_set memory_nodes \
+    memory memory_reservation memory_swap memory_swappiness <<< "$resources"
+for value in "$nano_cpus" "$cpu_period" "$cpu_quota" "$cpu_shares" "$memory" "$memory_reservation" "$memory_swap"; do
+    [[ "$value" =~ ^-?[0-9]+$ ]] || die "Could not read the previous container's resource limits."
+done
+if ((nano_cpus > 0)); then
+    printf -v cpus '%d.%09d' "$((nano_cpus / 1000000000))" "$((nano_cpus % 1000000000))"
+    create_options+=(--cpus "$cpus")
+else
+    if ((cpu_period != 0)); then create_options+=(--cpu-period "$cpu_period"); fi
+    if ((cpu_quota != 0)); then create_options+=(--cpu-quota "$cpu_quota"); fi
+fi
+if ((cpu_shares != 0)); then create_options+=(--cpu-shares "$cpu_shares"); fi
+if [[ -n "$cpu_set" ]]; then create_options+=(--cpuset-cpus "$cpu_set"); fi
+if [[ -n "$memory_nodes" ]]; then create_options+=(--cpuset-mems "$memory_nodes"); fi
+if ((memory != 0)); then create_options+=(--memory "$memory"); fi
+if ((memory_reservation != 0)); then create_options+=(--memory-reservation "$memory_reservation"); fi
+if ((memory_swap != 0)); then create_options+=(--memory-swap "$memory_swap"); fi
+if [[ "$memory_swappiness" =~ ^[0-9]+$ ]]; then
+    create_options+=(--memory-swappiness "$memory_swappiness")
+fi
 reconnect_flags=()
 if [[ -n ${destinations[0]:-} ]]; then
     sources=$(inspect '{{range .Mounts}}{{println .Source}}{{end}}' "$old")

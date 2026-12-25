@@ -135,7 +135,7 @@ def test_draft_rejects_a_table_beyond_word_column_limit(body):
 
 
 def test_technical_pdf_long_narrow_cell_remains_on_visible_pages(tmp_path):
-    """The end of a very tall row is drawn inside page margins (WF-03)."""
+    """Every line of a very tall row is drawn inside page margins (WF-03)."""
     from pypdf import PdfReader
 
     text = "ordinary record " * 200 + "FINAL-OBSERVATION"
@@ -145,16 +145,20 @@ def test_technical_pdf_long_narrow_cell_remains_on_visible_pages(tmp_path):
     )
     target = pdf.text_pdf(markup, tmp_path / "report.pdf", title="Long report")
     reader = PdfReader(target)
-    positions = []
+    fragments = []
 
-    def visit(text, _cm, tm, _font, _size):
-        if "FINAL-OBSERVATION" in text:
-            positions.append(tm[5])
+    def visit(fragment, _cm, tm, _font, _size):
+        line = fragment.strip()
+        if line and line.split(maxsplit=1)[0] in {"ordinary", "record", "FINAL-OBSERVATION"}:
+            fragments.append((line, tm[5]))
 
+    assert len(reader.pages) >= 2
     for page in reader.pages:
+        start = len(fragments)
         page.extract_text(visitor_text=visit)
-    assert positions and all(48 <= y <= 842 for y in positions)
-    assert len(reader.pages) >= 3
+        lines = fragments[start:]
+        assert lines and all(48 <= y <= float(page.mediabox.top) - 48 for _, y in lines)
+    assert " ".join(line for line, _ in fragments) == text
 
 
 @pytest.mark.skipif(

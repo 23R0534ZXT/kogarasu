@@ -91,7 +91,10 @@ def test_source_runtime_probe_reads_every_version_pin(tmp_path):
     assert source.runtime_pins(requirements) == {"first": "1.0", "second": "2.0"}
 
 
-def test_visual_matrix_rejects_requested_scales_that_were_not_observed(tmp_path, monkeypatch):
+@pytest.mark.parametrize("misreported", [False, True])
+def test_visual_matrix_requires_each_requested_scale_to_be_observed(
+    tmp_path, monkeypatch, misreported
+):
     # Baseline imports winreg on Windows; supply an inert stub on other hosts.
     # The stub is never backed by a user's registry.
     import importlib
@@ -114,15 +117,39 @@ def test_visual_matrix_rejects_requested_scales_that_were_not_observed(tmp_path,
     out = tmp_path / "reports"
 
     def run(command, **_kwargs):
-        Path(command[-1]).write_text(
-            json.dumps(dict(status="passed", scale_factor=1.0, frozen=True, platform="win32")),
+        report = Path(command[-1])
+        mode, scale = report.parent.name.split("-")
+        factor = float(scale)
+        if misreported and (mode, factor) == ("light", 1.25):
+            factor = 1.0
+        (report.parent / "capture.png").write_bytes(b"synthetic screenshot")
+        report.write_text(
+            json.dumps(
+                dict(
+                    status="passed",
+                    scale_factor=factor,
+                    frozen=True,
+                    platform="win32",
+                    qt_platform="windows",
+                    observed_theme=mode,
+                    palette_dark=mode == "dark",
+                    checks=[
+                        dict(name=name, status="passed")
+                        for name in sorted(matrix.APPEARANCE_CHECKS)
+                    ],
+                    screenshots=["capture.png"],
+                )
+            ),
             encoding="utf-8",
         )
         return 0
 
     monkeypatch.setattr(matrix, "run_executable", run)
     monkeypatch.setattr(sys, "argv", ["visual_matrix", "--exe", str(exe), "--out", str(out)])
-    with pytest.raises(RuntimeError):
+    if misreported:
+        with pytest.raises(RuntimeError, match=r"Visual QA did not attest light x 1\.25"):
+            matrix.main()
+    else:
         matrix.main()
 
 

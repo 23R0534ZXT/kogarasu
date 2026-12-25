@@ -748,6 +748,11 @@ class MemoryRuns:
                         "status": report["results"][0]["status"]
                         if report["results"]
                         else "complete",
+                        **(
+                            {"error": report["results"][0]["error"]}
+                            if report["results"] and report["results"][0]["status"] == "partial"
+                            else {}
+                        ),
                     }
                 )
                 _save_record(path, current)

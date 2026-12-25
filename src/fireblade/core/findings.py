@@ -80,9 +80,9 @@ def instant(value):
 
 
 def _from_common_formats(text):
-    for pattern in ("%Y-%m-%d %H:%M:%S%.f %z", "%Y-%m-%d %H:%M:%S %z", "%Y/%m/%d %H:%M:%S%.f %z"):
+    for pattern in ("%Y/%m/%d %H:%M:%S.%f%z", "%Y/%m/%d %H:%M:%S%z"):
         try:
-            return datetime.strptime(text, pattern)
+            return datetime.strptime(text.replace(" -", "-"), pattern)
         except ValueError:
             continue
     raise ValueError(text)

@@ -349,19 +349,20 @@ def test_incompatible_provider_and_event_aliases_cannot_establish_creation(works
     assert result["edges"] == []
 
 
-def test_recorded_parent_pid_and_image_can_veto_an_exact_identity_match(workspace):
+@pytest.mark.parametrize(("pid", "image"), [("43", "parent.exe"), ("77", "different.exe")])
+def test_recorded_parent_pid_and_image_can_veto_an_exact_identity_match(workspace, pid, image):
     client, _, case, add = workspace
     index = add(
         "contradictory-creator.csv",
         CREATION + ",ParentProcessId,ParentImage",
         [
-            (*create(PARENT, "", r"C:\Windows\parent.exe", 0), "", ""),
-            (*create(CHILD, PARENT, "child.exe", 1), "0x2b", r"C:\Temp\different.exe"),
+            (*create(PARENT, "", "parent.exe", 0)[:-1], 77, "", ""),
+            (*create(CHILD, PARENT, "child.exe", 1), pid, image),
         ],
     )
     result = task(client, case, analysis=index, row_id=2)["result"]
     assert result["summary"]["parent_status"] == "ambiguous"
-    assert result["anchor"]["parent_pid"] == "0x2b"
+    assert result["anchor"]["parent_pid"] == pid
     assert result["edges"] == []
 
 
@@ -1300,7 +1301,7 @@ def test_snapshot_start_must_agree_with_the_pid_history_at_capture(workspace):
 
 
 def test_correlated_childs_parent_guid_resolves_the_launchers_source(workspace):
-    client, _, case, add = workspace
+    _, library, case, add = workspace
     index = add(
         "sysmon.csv",
         CREATION,
@@ -1314,7 +1315,14 @@ def test_correlated_childs_parent_guid_resolves_the_launchers_source(workspace):
         "Host,CaptureTimeUtc,PID,ProcessName",
         [("NODE-01", "2026-10-12T10:02:00", 42, "child.exe")],
     )
-    result = task(client, case, analysis=selected, row_id=1)["result"]
+    progress = []
+    result = library.process_lineage(
+        case, analysis=selected, row_id=1, progress=lambda _message, **stats: progress.append(stats)
+    )
+    amounts = [stage["done"] for stage in progress]
+    percentages = [stage["percent"] for stage in progress if stage.get("percent") is not None]
+    assert amounts == sorted(amounts)
+    assert percentages == sorted(percentages) and percentages[-1] == 100
     [lead] = result["candidates"]
     assert lead["basis"] == "reported_identity" and lead["confidence"] == "candidate"
     assert lead["record"]["image"] == r"C:\Windows\shell.exe"

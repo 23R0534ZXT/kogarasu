@@ -308,6 +308,9 @@ def test_split_family_stays_at_collection_level_across_folder_pages(browser_page
     tree.get_by_role("button", name="Split Amcache into 2 grids").wait_for()
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("FIREBLADE_TEST_IMAGE")), reason="injects an in-process writer failure"
+)
 def test_layout_failure_refreshes_published_grids_before_retry(browser_page, host, monkeypatch):
     from fireblade.web.service import Library
 

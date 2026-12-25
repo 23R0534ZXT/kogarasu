@@ -232,6 +232,9 @@ class CaseDestructionDialog(QDialog):
         ).get("id") != (self.case or {}).get("id"):
             self.status.setText("Le case actif a changé ; opération refusée.")
             return
+        if self.window._active_investigation_lease is None:
+            self.status.setText("The case lock is unavailable. Reopen the case before destruction.")
+            return
         destination = Path(self.certificate.text().strip())
         folder = Path(self.folder)
         if destination == folder or folder in destination.resolve().parents:
@@ -259,13 +262,12 @@ class CaseDestructionDialog(QDialog):
             != QMessageBox.Yes
         ):
             return
-        # Fireblade must let go of the case before overwriting it: an open analysis
-        # keeps the .timeline locked, and a reopened collection keeps its output open.
+        # Close database handles before overwriting. Keep the case lease until
+        # finalization so another window cannot reopen the files during erasure.
         self.window._case_destruction_in_progress = True
         try:
             self.window.detach()
             self.window.collection = None
-            self.window.release_investigation_lease()
         except Exception as exc:
             self.window._case_destruction_in_progress = False
             self.status.setText(str(exc))

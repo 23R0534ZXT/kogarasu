@@ -304,7 +304,7 @@ def base_checks(
 
 
 def compare(name: str, want, got, note: str = "") -> Check | None:
-    return None if want is None else Check(name, want, got, PASS if want == got else INFO, note)
+    return None if want is None else Check(name, want, got, PASS if want == got else FAIL, note)
 
 
 def check_catscale(expected: dict, observed: dict) -> list[Check]:
@@ -358,7 +358,7 @@ def check_exports(expected: dict, observed: dict) -> list[Check]:
                 "exports-rows",
                 want * readable,
                 got,
-                PASS if readable and got == want * readable else INFO,
+                PASS if readable and got == want * readable else FAIL,
                 f"{readable} readable files of {want} rows each",
             )
         ]

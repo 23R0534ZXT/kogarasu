@@ -95,6 +95,7 @@ class WorkspaceSearch:
                         raise OperationCancelled()
                 view = copy.deepcopy(document.view) if respect_filters else View()
                 view.search = text
+                view.groups = []
                 count = case.count(view)
                 sample = []
                 if count:
@@ -176,11 +177,22 @@ class SearchDialog(QDialog):
             self.task.interrupt()
 
     def finished(self):
+        if self.window.workspace_search is self.task:
+            self.window.workspace_search = None
         self.task = None
         self.search.setEnabled(True)
         self.stop.setEnabled(False)
         self.text.setEnabled(True)
         self.filters.setEnabled(True)
+
+    def reset_workspace(self):
+        self.cancel()
+        self.finished()
+        self.results = []
+        self.text.clear()
+        self.table.setRowCount(0)
+        self.details.clear()
+        self.message.setText(translate("Double-cliquez un résultat pour ouvrir l’analyse filtrée."))
 
     def start(self):
         if self.task or not self.text.text().strip() or not self.window.can_open_file():
@@ -197,6 +209,8 @@ class SearchDialog(QDialog):
         task = self.task
 
         def done(results):
+            if self.task is not task:
+                return
             self.finished()
             self.results = results
             self.table.setRowCount(len(results))
@@ -222,6 +236,8 @@ class SearchDialog(QDialog):
             self.show_sample()
 
         def failed(message="Recherche interrompue"):
+            if self.task is not task:
+                return
             self.finished()
             self.message.setText(message)
 

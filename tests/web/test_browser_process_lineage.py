@@ -167,6 +167,16 @@ def test_unanswered_progress_poll_reconnects_to_the_same_lineage_job(server):
     name = "Lineage progress timeout"
     make_case(server, name, _case_csv(PARENT))
     with browser_page(server[0], name) as page:
+        starts = []
+        polled = []
+
+        def watch(request):
+            if request.method == "POST" and request.url.endswith("/tasks"):
+                starts.append(request.url)
+            elif re.search(r"/api/tasks/[0-9a-f]{32}$", request.url):
+                polled.append(request.url)
+
+        page.on("request", watch)
         page.evaluate("""() => {
           const timeout = AbortSignal.timeout.bind(AbortSignal);
           AbortSignal.timeout = ms => timeout(ms === JOB_REQUEST_TIMEOUT ? 1000 : ms);
@@ -178,6 +188,7 @@ def test_unanswered_progress_poll_reconnects_to_the_same_lineage_job(server):
         expect(progress.get_by_role("button", name="Stop")).to_be_enabled()
         expect(dialog).to_be_visible()
         expect(page.locator("#background-jobs")).to_be_hidden()
+        assert len(starts) == 1 and len(polled) >= 2 and len(set(polled)) == 1
 
 
 def test_unresolved_launcher_is_reported_without_a_parent_edge(server):

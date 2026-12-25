@@ -47,7 +47,7 @@ RULER = re.compile(r"^\s*[-=]{2,}(?:\s+[-=]{2,})*\s*$")
 MARKDOWN_RULE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
 FIXED_GAPS = re.compile(r" {2,}")
 SYSLOG_DATE = re.compile(
-    r"^\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+",
+    r"^\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}(?=\s)",
     re.I,
 )
 
