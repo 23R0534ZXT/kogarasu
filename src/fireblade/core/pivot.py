@@ -63,7 +63,9 @@ PARENT_COLUMNS = (
     "parent process name",
 )
 
-_WINDOWS_PATH = re.compile(r'[A-Za-z]:\\[^"\'<>|]*')
+_WINDOWS_EXECUTABLE = re.compile(
+    r'^"?(?:[A-Za-z]:\\|\\\\)[^"<>|]*?\.(?:exe|com|bat|cmd|ps1)(?=\s|"|$)', re.I
+)
 _SHELLS = (
     "powershell.exe",
     "pwsh.exe",
@@ -105,17 +107,18 @@ def _token_of(value, shell_hint=""):
     text = str(value or "").strip()
     if not text:
         return ""
-    found = _WINDOWS_PATH.search(text)
+    found = _WINDOWS_EXECUTABLE.match(text)
     if found:
-        name = PureWindowsPath(found.group(0).strip()).name
+        name = PureWindowsPath(found.group(0).lstrip('"')).name
         if name:
             return name
     lowered = text.casefold()
     for shell in _SHELLS:
         if shell in lowered:
             return shell
-    first = re.split(r"[\s;|&]+", text.strip('"'))[0]
-    return first[:60]
+    quoted = re.match(r'^"([^"]+)"', text)
+    first = quoted[1] if quoted else re.split(r"[\s;|&]+", text)[0]
+    return (_basename(first) if quoted is None else PureWindowsPath(first).name)[:60]
 
 
 def anchor_of(headers, values):

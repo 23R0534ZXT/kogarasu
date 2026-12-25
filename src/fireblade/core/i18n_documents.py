@@ -76,6 +76,8 @@ DOCUMENTS = {
     "Le dossier actif a changé. Relancez le rapport depuis le dossier voulu.": "The active case has changed. Generate the report again from the intended case.",
     "Aucune analyse ouverte dans ce dossier au moment de la génération.": "No analyses were open in this case when the report was generated.",
     "Date du contrôle": "Coverage check date",
+    "Contrôle de couverture à actualiser.": "The coverage check is outdated and needs to be refreshed.",
+    "Historique des filtres Timeline Explorer non repris.": "Timeline Explorer filter history was not imported.",
     "Aucun écart de couverture signalé par ce contrôle.": "This check reported no gaps in collection coverage.",
     "3. Indicateurs confirmés": "3. Confirmed indicators",
     "4. Actions et suivi": "4. Actions and follow-up",

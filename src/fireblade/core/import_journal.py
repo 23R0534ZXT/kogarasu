@@ -44,10 +44,12 @@ class ImportJournal:
         line = json.dumps(record, ensure_ascii=False, default=str)
         with self._lock:
             try:
-                with self.path.open(
-                    "a", encoding="utf-8", errors="backslashreplace", newline="\n"
-                ) as stream:
-                    stream.write(line + "\n")
+                with self.path.open("a+b") as stream:
+                    if stream.tell():
+                        stream.seek(-1, 2)
+                        if stream.read(1) != b"\n":
+                            stream.write(b"\n")  # Separate the last torn record from the next one.
+                    stream.write((line + "\n").encode("utf-8", errors="backslashreplace"))
                 self.count += 1
             except OSError as exc:
                 # A read-only folder, a full disk: the import still runs, and the

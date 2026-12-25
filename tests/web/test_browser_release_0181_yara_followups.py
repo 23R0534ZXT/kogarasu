@@ -1,5 +1,7 @@
 """A copied library item must remain editable and saveable after its write."""
 
+import os
+
 import pytest
 from _browser import browser_page, requires_posix_host_store
 from conftest import make_case
@@ -7,6 +9,10 @@ from playwright.sync_api import expect
 
 from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.memory_artifacts import MemoryArtifacts
+
+pytestmark = pytest.mark.skipif(
+    bool(os.environ.get("FIREBLADE_TEST_IMAGE")), reason="substitutes the in-process YARA compiler"
+)
 
 
 @requires_posix_host_store

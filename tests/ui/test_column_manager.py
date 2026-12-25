@@ -69,11 +69,16 @@ def test_width_and_pinning_are_reported_for_visible_columns_only():
 
 
 def test_pane_order_is_the_display_order():
-    dialog = build(order=[0, 1, 2])
+    dialog = build(order=[0, 1, 2, 3], hidden=[3])
     try:
         item = dialog.right.takeItem(0)
         dialog.right.insertItem(2, item)
-        assert dialog.state()["order"][:3] == [1, 2, 0]
+        dialog.show_column(3)
+        assert dialog.state()["order"][:4] == [1, 2, 0, 3]
+        item = dialog.right.takeItem(3)
+        dialog.right.insertItem(0, item)
+        dialog.hide_column(2)
+        assert dialog.state()["order"][:3] == [3, 1, 0]
     finally:
         dialog.deleteLater()
 

@@ -586,6 +586,16 @@ class Case:
                         )
                     if compact is not None:
                         headers = compact
+                    elif (needs_validation or input_path != source) and (
+                        multiline := csv_chunks.multiline_header(
+                            input_path, delimiter, options["skiprows"]
+                        )
+                    ):
+                        separator, header = multiline
+                        headers = csv_chunks.fallback_headers(header)
+                        self._import_csv_rows(
+                            input_path, headers, separator, progress, provenance_columns
+                        )
                     else:
                         try:
                             if input_path != source:
@@ -1011,33 +1021,35 @@ class Case:
         """Add declarative columns atomically; source metadata/bytes stay intact."""
         from fireblade.core.derived import compile_definition
 
-        if not self.headers:
-            raise ValueError("Importez une source avant de calculer des colonnes")
         definitions = list(definitions)
-        if not definitions or len(self.derived) + len(definitions) > 64:
-            raise ValueError("De 1 à 64 colonnes dérivées par analyse")
-        planned = self.derived + definitions
-        headers = self.headers[: len(self.info["headers"])]
-        sql = 'SELECT * FROM "__fireblade_source_events"'
-        for definition in planned:
-            name = definition.get("name") if isinstance(definition, dict) else None
-            if not isinstance(name, str) or name.casefold() in {h.casefold() for h in headers}:
-                raise ValueError("Nom de colonne dérivée absent ou déjà utilisé")
-
-            def column(index):
-                if index in (-1, -2, -3):
-                    return self.expression_column(index)
-                if type(index) is not int or not 0 <= index < len(headers):
-                    raise ValueError(
-                        "Une colonne dérivée ne peut référencer que les colonnes précédentes"
-                    )
-                return self._storage_column(index)
-
-            column.case = self
-            expression = compile_definition(definition, headers, column, self.numeric_expression)
-            sql = f'SELECT events.*, cast(({expression}) AS VARCHAR) AS "c{len(headers)}" FROM ({sql}) AS events'
-            headers.append(name)
         with self.operation(final_check=False):
+            if not self.headers:
+                raise ValueError("Importez une source avant de calculer des colonnes")
+            if not definitions or len(self.derived) + len(definitions) > 64:
+                raise ValueError("De 1 à 64 colonnes dérivées par analyse")
+            planned = self.derived + definitions
+            headers = self.headers[: len(self.info["headers"])]
+            sql = 'SELECT * FROM "__fireblade_source_events"'
+            for definition in planned:
+                name = definition.get("name") if isinstance(definition, dict) else None
+                if not isinstance(name, str) or name.casefold() in {h.casefold() for h in headers}:
+                    raise ValueError("Nom de colonne dérivée absent ou déjà utilisé")
+
+                def column(index):
+                    if index in (-1, -2, -3):
+                        return self.expression_column(index)
+                    if type(index) is not int or not 0 <= index < len(headers):
+                        raise ValueError(
+                            "Une colonne dérivée ne peut référencer que les colonnes précédentes"
+                        )
+                    return self._storage_column(index)
+
+                column.case = self
+                expression = compile_definition(
+                    definition, headers, column, self.numeric_expression
+                )
+                sql = f'SELECT events.*, cast(({expression}) AS VARCHAR) AS "c{len(headers)}" FROM ({sql}) AS events'
+                headers.append(name)
             try:
                 self.db.execute("BEGIN")
                 if not self.derived and not self.info.get("columnar_shapes"):

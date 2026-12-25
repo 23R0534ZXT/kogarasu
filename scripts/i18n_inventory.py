@@ -422,7 +422,13 @@ def strings_in(path):
             if isinstance(current, ast.Call):
                 caller = _call_name(current)
                 break
-        if caller in INTERNAL_CALLS:
+        message_box = (
+            isinstance(current, ast.Call)
+            and isinstance(current.func, ast.Attribute)
+            and _call_name(current) in {"critical", "information", "warning", "question"}
+            and ast.unparse(current.func.value).rsplit(".", 1)[-1] == "QMessageBox"
+        )
+        if caller in INTERNAL_CALLS and not message_box:
             continue
         if caller is not None and caller not in SURFACE_CALLS:
             continue

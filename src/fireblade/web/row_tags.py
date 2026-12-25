@@ -329,6 +329,7 @@ def update_mark(data, origin, fields, sources, current, code, label, context=Non
                 for hypothesis in data.get("hypotheses", [])
                 for link in hypothesis["links"]
             )
+            and not any(action.get("observation") == event["id"] for action in data["actions"])
         ):
             events.remove(event)
         discard_mark(bucket, record, line)

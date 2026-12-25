@@ -14,6 +14,13 @@ MAX_SESSION_BYTES = 64 * 1024 * 1024  # bounded metadata, no fixed analysis-coun
 _DEFAULT_VIEW = asdict(View())
 
 
+class SessionMetadataTooLarge(ValueError):
+    """The session cannot be represented within the reader's metadata budget."""
+
+    def __init__(self):
+        super().__init__("Session metadata exceeds its memory budget")
+
+
 def compact_view(view):
     """Version 1 readers restore missing view fields from the View defaults."""
     return {

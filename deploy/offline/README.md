@@ -217,7 +217,12 @@ sauvegardes, utiliser des noms de volumes **neufs** et conserver les volumes d'o
 ```bash
 (
 set -e
-docker stop kogarasu-offline-relay kogarasu-offline
+containers=$(docker container ls --all --format '{{.Names}}')
+for container in kogarasu-offline-relay kogarasu-offline; do
+    if grep -Fxq -- "$container" <<< "$containers"; then
+        docker stop "$container"
+    fi
+done
 cd /chemin/vers/kogarasu-backup
 sha256sum --check SHA256SUMS
 old_image=$(docker inspect -f '{{.Image}}' kogarasu-offline-previous)

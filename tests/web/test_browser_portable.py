@@ -86,14 +86,17 @@ def test_a_bookmarked_row_survives_the_portable_round_trip(page, host):
     assert rows["total"] == 40
 
 
-def test_history_keeps_a_state_after_a_change_and_restores_it(page, host):
+def test_history_lists_the_recovery_point_created_by_manual_save(page, host):
     base, identifier, _tmp = host
     before = httpx.get(f"{base}/api/cases/{identifier}/history").json()["count"]
     page.locator("#body tr[data-row] .markcell .cb").nth(0).click(modifiers=["Shift"])
     page.wait_for_function(
         "document.querySelectorAll('#body .cb.on, #body .cb.checked, #body .cb.marked').length > 0"
     )
-    page.keyboard.press("Control+s")  # Save case: a recovery point is asked for, and announced
+    with page.expect_response(lambda response: response.url.endswith("/save")) as saved:
+        page.keyboard.press("Control+s")
+    assert saved.value.ok
+    revision = saved.value.json()["revision"]
     page.wait_for_function("document.getElementById('status').innerText.includes('recovery point')")
     after = httpx.get(f"{base}/api/cases/{identifier}/history").json()["count"]
     assert after > before, f"Save case leaves a state to recover: {before} -> {after}"
@@ -106,6 +109,4 @@ def test_history_keeps_a_state_after_a_change_and_restores_it(page, host):
     page.mouse.down()
     page.mouse.up()
     page.wait_for_selector("#history-modal.show")
-    page.wait_for_function(
-        "document.querySelectorAll('#history-modal button').length > 1", timeout=15000
-    )
+    page.locator(f'#history-list [data-history-restore="{revision}.json"]').wait_for()

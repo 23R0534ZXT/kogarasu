@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from _audit import column_values, command, headers, pick_import_source, rows, total
+from _audit import column_values, command, headers, pick_import_source, total
 
 
 def _root_condition(page, group, column, operator, value):
@@ -16,27 +16,26 @@ def _root_condition(page, group, column, operator, value):
 def test_the_advanced_filter_nests_groups_and_each_group_combines_in_its_own_way(page):
     command(page, "expression-andor")
     root = page.locator("#expr-root > .expr-group").first
-    # alice AND (event 4625 OR event 4688): alice's rows are all 4624, so the nested group matters
+    # bob AND (host PC01 OR host PC03) must exclude half of Bob's records.
     _root_condition(page, root, "User", "eq", "bob")
     root.locator(":scope > .expr-actions [data-expr-add]").click()
     root.locator(":scope > .expr-actions [data-expr-group-add]").click()
     nested = root.locator(":scope > .expr-children > .expr-group").first
     nested.locator(":scope > .expr-head [data-expr-logic]").select_option("or")
-    _root_condition(page, nested, "Event", "eq", "4625")
+    _root_condition(page, nested, "Host", "eq", "PC01")
     nested.locator(":scope > .expr-actions [data-expr-add]").click()
-    _root_condition(page, nested, "Event", "eq", "4688")
+    _root_condition(page, nested, "Host", "eq", "PC03")
     page.click('[data-act="expr-apply"]')
-    # bob is every third row starting at 1: his events are 4625 only (i % 3 == 1)
-    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 20')")
+    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 10 row')")
     assert set(column_values(page, "User")) == {"bob"}
+    assert set(column_values(page, "Host")) == {"PC01", "PC03"}
     # remove the nested group: the filter is bob alone again, and the blank condition left is ignored
     command(page, "expression-andor")
     page.locator("#expr-root [data-expr-group-remove]").first.click()
     assert page.locator("#expr-root .expr-group").count() == 1
-    page.click('[data-act="expr-clear"]')
-    # Wait for the whole analysis, not for the row count read while bob's page may still show.
-    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 60 row')")
-    assert rows(page) == 60
+    page.click('[data-act="expr-apply"]')
+    page.wait_for_function("document.getElementById('pageinfo').innerText.includes('/ 20 row')")
+    assert set(column_values(page, "User")) == {"bob"}
     page.keyboard.press("Escape")
 
 
@@ -71,7 +70,7 @@ def test_the_disk_window_walks_a_mounted_folder_and_adds_what_it_reads(page, ser
     case = page.evaluate("state.openCase.id")
     volume = evidence / case / "volume" / "Windows" / "System32" / "winevt" / "Logs"
     volume.mkdir(parents=True)
-    (volume / "System.evtx").write_text("Time,Host\n2026-11-01T10:00:00Z,PC1\n")
+    (volume / "mounted-events.csv").write_text("Time,Host\n2026-11-01T10:00:00Z,PC1\n")
     before = page.evaluate("state.openCase.analyses.length")
     pick_import_source(page, "disk-open", entry="menu")
     page.fill("#disk-source", str(evidence / case / "volume"))
@@ -83,11 +82,10 @@ def test_the_disk_window_walks_a_mounted_folder_and_adds_what_it_reads(page, ser
     page.select_option("#disk-kind", "mounted")
     page.click("#disk-start")
     page.wait_for_function(
-        "document.getElementById('status').innerText.toLowerCase().includes('disk')", timeout=60000
+        "count => state.openCase.analyses.length === count + 1", arg=before, timeout=60000
     )
-    page.wait_for_timeout(1500)
-    assert page.locator("#disk-modal.show").count() == 0 or True
-    assert page.evaluate("state.openCase.analyses.length") >= before
+    assert page.locator("#disk-modal").is_hidden()
+    page.wait_for_function("document.getElementById('body').textContent.includes('PC1')")
 
 
 def test_the_small_windows_close_by_their_own_buttons(page):

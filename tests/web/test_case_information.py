@@ -53,6 +53,49 @@ def test_archive_receipt_annotations_survive_handoff_and_reject_stale_edits(tmp_
         assert after["analyst"] == "Alex" and after["archives"] == info["archives"]
 
 
+def test_saving_the_analyst_keeps_annotations_for_a_disconnected_import(tmp_path, monkeypatch):
+    volumes = tmp_path / "volumes"
+    drive = volumes / "Drive"
+    drive.mkdir(parents=True)
+    monkeypatch.setenv("FIREBLADE_IMPORT_STORAGE", str(volumes))
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as archive:
+        archive.writestr("sample.csv", "ID,Message\n1,Synthetic record\n")
+    with TestClient(create_app(tmp_path / "cases")) as client:
+        case = client.post("/api/cases", json={"name": "Archive receipt"}).raise_for_status().json()
+        base = f"/api/cases/{case['id']}"
+        client.post(
+            base + "/upload?destination=Drive&organization=files",
+            files={"file": ("sample.zip", raw.getvalue())},
+        ).raise_for_status()
+        first = client.get(base + "/information").raise_for_status().json()
+        [archive] = first["archives"]
+        client.put(
+            base + "/information",
+            json={
+                "analyst": "Original",
+                "revision": first["revision"],
+                "descriptions": {archive["key"]: "Keep the verified archive annotation"},
+            },
+        ).raise_for_status()
+        disconnected = volumes / "Unplugged"
+        drive.rename(disconnected)
+        offline = client.get(base + "/information").raise_for_status().json()
+        assert offline["archives"] == [] and offline["unavailable_destinations"] == ["Drive"]
+        client.put(
+            base + "/information",
+            json={
+                "analyst": "New analyst",
+                "revision": offline["revision"],
+                "descriptions": {},
+            },
+        ).raise_for_status()
+        disconnected.rename(drive)
+        reattached = client.get(base + "/information").raise_for_status().json()
+        assert reattached["analyst"] == "New analyst"
+        assert reattached["archives"][0]["description"] == "Keep the verified archive annotation"
+
+
 def test_repeated_archive_names_keep_the_original_name_and_separate_receipts(tmp_path):
     with TestClient(create_app(tmp_path)) as http:
         created = http.post("/api/cases", json={"name": "Repeat acquisition"}).json()

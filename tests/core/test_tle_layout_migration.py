@@ -1,4 +1,5 @@
 import csv
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from fireblade.core.engine import Case
 from fireblade.core.profile_catalog import CATALOG
 from fireblade.core.profiles import detect_profile, profile_transformations
 from fireblade.core.tle_layout import read_tle_layout
+from fireblade.core.tle_layout_export import write_tle_layout
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "tle-layouts"
 
@@ -64,6 +66,31 @@ def test_layout_filter_rules_summaries_and_datetime_groups_execute(tmp_path):
         assert layout.view.format_rules[0].foreground == "#ffffff"
         font_rule = layout.view.format_rules[0]
         assert font_rule.bold and font_rule.italic and font_rule.underline and font_rule.strikeout
+    finally:
+        case.close()
+
+
+def test_real_forensic_timeline_layout_still_colors_only_the_matching_events(tmp_path):
+    definition = next(profile for profile in CATALOG if profile["name"] == "ForensicTimeline")
+    source = tmp_path / "forensic.csv"
+    with source.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=definition["signature"])
+        writer.writeheader()
+        for artifact, reader in [("Event Logs", "Chainsaw"), ("Event Logs", "Hayabusa"), ("Unknown", "Chainsaw")]:
+            writer.writerow({"DateTime": "2026-02-01T10:00:00Z", "ArtifactName": artifact, "Tool": reader})
+    case = Case(tmp_path / "forensic.timeline")
+    try:
+        case.import_csv(source)
+        original = read_tle_layout(FIXTURES / "ForensicTimeline.layout", case.headers)
+        target = tmp_path / "roundtrip.layout"
+        write_tle_layout(target, case.headers, original.view, original.columns)
+        exported = read_tle_layout(target, case.headers)
+        for layout in (original, exported):
+            view = replace(layout.view, groups=[])
+            matches = case.page_styles(view, case.page(view))
+            assert matches.get(1) == (0, 1)
+            assert matches.get(2) == (0, 2)
+            assert not matches.get(3)
     finally:
         case.close()
 

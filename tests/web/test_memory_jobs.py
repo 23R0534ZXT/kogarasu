@@ -24,6 +24,8 @@ import sys
 import time
 from pathlib import Path
 
+PARTIAL_TIMELINE = False
+
 if sys.argv[1] == "catalog":
     print(json.dumps([
         {"id": plugin, "title": plugin, "category": "Processes", "parameters": {},
@@ -62,6 +64,8 @@ manifest = {"version": 1, "results": [{
     "file": result.name, "sha256": hashlib.sha256(result.read_bytes()).hexdigest(),
     "row_count": 2,
 }], "files": []}
+if plan["operation"] == "timeline" and PARTIAL_TIMELINE:
+    manifest["results"][0].update(status="partial", error="Timeline source PsScan failed")
 if plan["operation"] == "extract":
     contents = b"test artifact"
     (parsed.output / "sample.bin").write_bytes(contents)
@@ -71,9 +75,12 @@ if plan["operation"] == "extract":
 """
 
 
-def worker_command(tmp_path):
+def worker_command(tmp_path, *, partial_timeline=False):
     script = tmp_path / "memory_oracle.py"
-    script.write_text(WORKER, encoding="utf-8")
+    script.write_text(
+        WORKER.replace("PARTIAL_TIMELINE = False", f"PARTIAL_TIMELINE = {partial_timeline!r}"),
+        encoding="utf-8",
+    )
     return [sys.executable, str(script)]
 
 
@@ -255,9 +262,13 @@ def test_can_cancel_during_capture_verification_before_starting_worker(tmp_path,
         assert cancelled["progress"]["completed"] == 0 and not cancelled["results"]
 
 
-def test_memory_run_can_include_a_timeline_with_its_artifacts(tmp_path):
+@pytest.mark.parametrize("partial_timeline", [False, True])
+def test_memory_run_can_include_a_timeline_with_its_artifacts(tmp_path, partial_timeline):
     with TestClient(
-        create_app(tmp_path / "cases", memory_worker=worker_command(tmp_path))
+        create_app(
+            tmp_path / "cases",
+            memory_worker=worker_command(tmp_path, partial_timeline=partial_timeline),
+        )
     ) as client:
         case_id = create_case(client, "Memory analysis and timeline")
         url = f"/api/cases/{case_id}/memory"
@@ -284,6 +295,15 @@ def test_memory_run_can_include_a_timeline_with_its_artifacts(tmp_path):
         assert complete["progress"]["completed"] == 2
         assert [result["operation"] for result in complete["results"]] == ["plugins", "timeline"]
         assert all(result["analysis_index"] is not None for result in complete["results"])
+        timeline = complete["results"][1]
+        assert timeline["status"] == ("partial" if partial_timeline else "complete")
+        assert timeline["row_count"] == 2
+        if partial_timeline:
+            assert timeline["error"] == "Timeline source PsScan failed"
+        statistics = (
+            client.get(f"{url}/sources/{source['id']}/statistics").raise_for_status().json()
+        )
+        assert statistics["statuses"]["partial"] == int(partial_timeline)
         replay = client.post(f"{url}/runs", json=request).raise_for_status().json()
         assert replay["id"] == run["id"]
         assert client.get(f"/api/cases/{case_id}").json()["analysis_count"] == 2

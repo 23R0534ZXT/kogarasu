@@ -17,6 +17,7 @@ import hashlib
 import heapq
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -1161,13 +1162,15 @@ class Library:
         except (ServiceError, ValueError, OSError, KeyError):
             pass
         groups = {}
-        shown = ""
+        files = []
         for collection, _receipt in self._recorded_import_reports(folder)[0]:
             try:
                 csv_path = self.detection_sources(identifier, collection.name)
             except (ServiceError, OSError, ValueError):
                 continue
-            shown = csv_path.name
+            files.append(csv_path.name)
+            source = f"{collection.name}/{csv_path.name}"
+            identity = self._finding_identity(folder, csv_path, {})
             with csv_path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
                 reader = csv.DictReader(stream)
                 for line, record in enumerate(reader, start=1):
@@ -1175,7 +1178,7 @@ class Library:
                     title = (record.get("RuleTitle") or "").strip()
                     if not host or not title:
                         continue
-                    key = f"{host}|{title}"
+                    key = hashlib.sha256(json.dumps([identity, host, title]).encode()).hexdigest()
                     group = groups.get(key)
                     if group is None:
                         groups[key] = Group(
@@ -1193,11 +1196,17 @@ class Library:
                             end=None,
                             count=1,
                             samples=[line],
+                            source=source,
                         )
                     else:
                         group.count += 1
                         group.samples.append(line)
-        return list(groups.values()), {"analysis": None, "label": "", "rows": 0, "file": shown}
+        return list(groups.values()), {
+            "analysis": None,
+            "label": f"the detection output across {len(files)} files" if len(files) > 1 else "",
+            "rows": sum(group.count for group in groups.values()),
+            "file": files[0] if len(files) == 1 else "",
+        }
 
     def add_graph_node(self, identifier: str, label: str, tags=None, kind: str = "custom") -> dict:
         """Add a node the data does not carry, as the desktop's free node does.
@@ -2437,7 +2446,7 @@ class Library:
         case = self._case_for(identifier, index)
         with case.lock:
             stored = case.views()
-        return {"views": sorted(name for name in stored if not name.startswith("__"))}
+        return {"views": sorted(name for name in stored if not name.startswith("__fireblade_"))}
 
     @_case_operation
     def save_view(self, identifier: str, index: int, name: str, view: dict) -> dict:
@@ -2450,6 +2459,8 @@ class Library:
         clean = name.strip() if isinstance(name, str) else ""
         if not clean or len(clean) > 120:
             raise ServiceError("Invalid view name (1 to 120 characters).")
+        if clean.startswith("__fireblade_"):
+            raise ServiceError("This view name is reserved for Kogarasu settings.")
         case = self._recorded_case(identifier, index, (view or {}).get("recorded_path"))
         saved = self._grid_view(case, view or {})
         self._save_presentation_view(identifier, case, clean, saved)
@@ -2499,6 +2510,8 @@ class Library:
 
     @_case_operation
     def view(self, identifier: str, index: int, name: str, *, recorded_path=None) -> dict:
+        if name.startswith("__fireblade_"):
+            raise ServiceError("View not found.")
         case = self._recorded_case(identifier, index, recorded_path)
         with case.lock:
             stored = case.views().get(name)
@@ -2695,10 +2708,11 @@ class Library:
                     values = ["" if value is None else str(value) for value, _count in rows]
                     return {"statistic": statistic, "values": values}
                 rows = case.db.execute(
-                    f"SELECT avg(TRY_CAST({expression} AS DOUBLE)) FROM events"
+                    f"SELECT avg(v) FROM (SELECT TRY_CAST({expression} AS DOUBLE) v FROM events) "
+                    "WHERE isfinite(v)"
                 ).fetchone()
                 average = rows[0] if rows else None
-                if average is None:
+                if average is None or not math.isfinite(average):
                     return None
                 compare = "ge" if statistic in ("above_avg", "above_eq_avg") else "le"
                 return {
@@ -3317,8 +3331,7 @@ class Library:
                 raise ServiceError(str(exc)) from exc
         raise ServiceError("This collection is not in the case.")
 
-    def _recorded_import_reports(self, folder, selected="", *, include_legacy=True):
-        """Case-local receipts only, before any presentation-only repairs."""
+    def _recorded_import_directories(self, folder):
         registered = self.library.read(folder.name).get("collections") or []
         directories = set(self._local_receipt_directories(folder))
         for entry in registered:
@@ -3327,6 +3340,11 @@ class Library:
                 candidate = folder / candidate
             if self._collection_key(folder, candidate):
                 directories.add(candidate)
+        return directories
+
+    def _recorded_import_reports(self, folder, selected="", *, include_legacy=True):
+        """Case-local receipts only, before any presentation-only repairs."""
+        directories = self._recorded_import_directories(folder)
         if selected:
             with suppress(ServiceError):
                 directories.add(self._collection_directory(folder, selected))
@@ -4803,13 +4821,15 @@ class Library:
             if len(raw) > MAX_SESSION_BYTES:
                 raise ValueError
             session = json.loads(raw)
-            docs, selected = session["documents"], session.get("active", 0)
+            docs, saved_closed = session["documents"], session.get("closed", [])
+            selected = session.get("active", 0 if docs else -1)
             if (
                 session.get("format") != "fireblade-session"
                 or session.get("version") != 1
                 or not isinstance(docs, list)
+                or not isinstance(saved_closed, list)
                 or type(selected) is not int
-                or not 0 <= selected < len(docs)
+                or (not 0 <= selected < len(docs) if docs else selected != -1)
             ):
                 raise ValueError
         except (KeyError, ValueError, TypeError, RecursionError) as exc:
@@ -4817,7 +4837,7 @@ class Library:
 
         data = self.library.read(identifier)
         folder = self.library.folder(identifier)
-        opened, _, closed = self._session_snapshots(identifier, with_closed=True)
+        opened, active, closed = self._session_snapshots(identifier, with_closed=True)
         known = {}
         for snapshot in [*opened, *closed]:
             path = Path(snapshot.path)
@@ -4826,11 +4846,11 @@ class Library:
                 known[path.relative_to(folder).as_posix()] = snapshot
 
         live_indices = {item.path: i for i, item in enumerate(opened)}
-        restored, missing = {}, []
+        restored, restored_closed, missing = {}, {}, []
         restore_id = uuid.uuid4().hex
         active_path = None
         try:
-            for position, doc in enumerate(docs):
+            for position, doc in enumerate(chain(docs, saved_closed)):
                 recorded = doc["path"].replace("\\", "/")
                 parts = Path(recorded).parts
                 key = Path(recorded).as_posix()
@@ -4840,7 +4860,7 @@ class Library:
                 if original is None:
                     missing.append(Path(recorded).name)
                     continue
-                if original.path in restored:
+                if original.path in restored or original.path in restored_closed:
                     raise ServiceError("The session lists the same analysis twice.")
                 view = View.from_json(json.dumps(doc["view"]))
                 # Validate changed view settings against the registered database
@@ -4860,7 +4880,8 @@ class Library:
                     layout = self._display_fields(doc["web_display"])
                     layout["restore_id"] = restore_id
                 layout["session_view"] = True
-                restored[original.path] = replace(
+                outputs = restored if position < len(docs) else restored_closed
+                outputs[original.path] = replace(
                     original,
                     view=view,
                     header_state=base64.b64decode(doc["header"], validate=True),
@@ -4870,11 +4891,14 @@ class Library:
                     active_path = original.path
         except (AttributeError, KeyError, TypeError, ValueError, RecursionError) as exc:
             raise ServiceError("The session contains invalid analysis settings.") from exc
-        if not restored:
+        if not restored and not restored_closed:
             raise ServiceError("None of the analyses in this session belong to this case.")
-        tabs = list(restored.values()) + [item for item in opened if item.path not in restored]
-        active_path = active_path or next(iter(restored))
-        active = next(i for i, item in enumerate(tabs) if item.path == active_path)
+        tabs = list(restored.values()) + [
+            restored_closed.get(item.path, item) for item in opened if item.path not in restored
+        ]
+        if restored:
+            active_path = active_path or next(iter(restored))
+            active = next(i for i, item in enumerate(tabs) if item.path == active_path)
         self.close_case(identifier)
         self.library.save(
             identifier,
@@ -4883,7 +4907,9 @@ class Library:
             data.get("collections") or [],
             data.get("active_collection"),
             data["revision"],
-            closed=[item for item in closed if item.path not in restored],
+            closed=[
+                restored_closed.get(item.path, item) for item in closed if item.path not in restored
+            ],
         )
         return {
             "added": len(restored),
@@ -5331,19 +5357,33 @@ class Library:
                 )
             index = entry["index"] if entry else None
             label = entry["label"] if entry else f"Hayabusa alerts ({collection})"
-            if entry:
-                case = self._case_for(identifier, index, entry)
-                found, count, error = self._group_finding_analysis(
-                    case, source_identity=self._finding_identity(folder, case.path, case.info)
-                )
-            elif db is not None:
-                with closing(Case(db, settings=self._settings(), read_only=True)) as case:
+            try:
+                if entry:
+                    case = self._case_for(identifier, index, entry)
                     found, count, error = self._group_finding_analysis(
                         case, source_identity=self._finding_identity(folder, case.path, case.info)
                     )
-            else:
-                with csv_path.open(encoding="utf-8-sig", errors="replace", newline="") as stream:
-                    rows = list(csv.DictReader(stream))
+                elif db is not None:
+                    with closing(Case(db, settings=self._settings(), read_only=True)) as case:
+                        found, count, error = self._group_finding_analysis(
+                            case,
+                            source_identity=self._finding_identity(folder, case.path, case.info),
+                        )
+            except (duckdb.Error, ValueError, OSError, ServiceError) as exc:
+                errors.append(f"{type(exc).__name__}: {exc}"[:200])
+                index = entry = db = None
+            if entry is None and db is None:
+                if csv_path is None:
+                    continue
+                try:
+                    with csv_path.open(
+                        encoding="utf-8-sig", errors="replace", newline=""
+                    ) as stream:
+                        rows = list(csv.DictReader(stream))
+                except (OSError, csv.Error) as exc:
+                    errors.append(f"{type(exc).__name__}: {exc}"[:200])
+                    continue
+                label = f"{collection}/{csv_path.name}"
                 found, _ = group_alerts(
                     rows, source_identity=self._finding_identity(folder, csv_path, {})
                 )
@@ -5557,6 +5597,7 @@ class Library:
                     pass
 
     def _hunt_root(self, identifier: str) -> Path:
+        self.library.read(identifier)
         return self.library.folder(identifier) / "IOC-hunts"
 
     def _hunt_store(self, identifier: str, name: str):
@@ -5849,13 +5890,15 @@ class Library:
     def _coverage_path(self, identifier: str) -> Path:
         return self.library.folder(identifier) / "coverage-last.json"
 
-    @staticmethod
-    def _coverage_inventories(folder: Path):
+    def _case_inventory_paths(self, folder: Path):
+        directories = self._recorded_import_directories(folder)
+        # Older portable cases number their collections and may have no registry entry.
+        directories.update(path.parent for path in folder.glob("collections/*/collection.json"))
         return sorted(
-            [
-                *folder.glob("collections/*/collection.json"),
-                *folder.glob("Disks/*/collection/collection.json"),
-            ]
+            path
+            for directory in directories
+            if self._collection_key(folder, directory)
+            and not (path := directory / "collection.json").is_symlink()
         )
 
     def _coverage_context(self, identifier: str) -> str:
@@ -5875,11 +5918,16 @@ class Library:
             for item in self._search_entries(data)
         ]
         inventories = [
-            (str(path.relative_to(folder)), file_identity(path))
-            for path in self._coverage_inventories(folder)
+            (str(path), file_identity(path)) for path in self._case_inventory_paths(folder)
         ]
         material = json.dumps(
-            [entries, inventories, timeline_views.saved_clocks(folder)], sort_keys=True
+            [
+                entries,
+                inventories,
+                sorted(self.import_storage.unavailable(folder).values()),
+                timeline_views.saved_clocks(folder),
+            ],
+            sort_keys=True,
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
@@ -5890,6 +5938,10 @@ class Library:
         # Old checks do not establish the Host scope either, and must be
         # refreshed instead of being presented as current.
         report["stale"] = report.get("host_context") != self._coverage_context(identifier)
+        folder = self.library.folder(identifier)
+        report["unavailable_destinations"] = sorted(
+            self.import_storage.unavailable(folder).values()
+        )
         return report
 
     @_case_operation
@@ -5917,7 +5969,7 @@ class Library:
             raise ServiceError("This case has no analysis to check yet.")
         collections = []
         folder = self.library.folder(identifier)
-        for inventory in self._coverage_inventories(folder):
+        for inventory in self._case_inventory_paths(folder):
             try:
                 collections.append(json.loads(inventory.read_text(encoding="utf-8")))
             except (OSError, ValueError):
@@ -5939,6 +5991,9 @@ class Library:
         )
         report["host_context"] = checked_context
         report["stale"] = checked_context != self._coverage_context(identifier)
+        report["unavailable_destinations"] = sorted(
+            self.import_storage.unavailable(folder).values()
+        )
         saved = False
         try:
             coverage_core.save_report(self._coverage_path(identifier), report)
@@ -6002,6 +6057,10 @@ class Library:
         report = self._load_coverage(identifier)
         if created is not None and report.get("created") != created:
             raise ServiceError("The saved check changed. Refresh the coverage panel.")
+        if as_csv and report["stale"]:
+            raise ServiceError(
+                "This coverage check is out of date. Run it again before exporting the CSV."
+            )
         report = english.data(report)
         with tempfile.TemporaryDirectory(prefix="fbcoverage-") as directory:
             target = Path(directory) / ("coverage.csv" if as_csv else "coverage.json")

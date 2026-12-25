@@ -130,7 +130,7 @@ def read_graphic(item, node, kind, text, properties, color, resolve, aliases, wa
         entries = (
             list(reversed(entries))
             if len(set(entry_modes)) > 1
-            else sorted(entries, key=lambda e: Decimal(text(e, "Value", "0")))
+            else sorted(entries, key=lambda e: Decimal(text(e, "Value", "0") or "-Infinity"))
         )
         label = (text(icon_set, "Name") + " " + text(entries[0], "PredefinedName")).lower()
         rule.icon_set = next(

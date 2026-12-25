@@ -968,7 +968,7 @@ def memory_router(library, command=None):
     def export_stix(identifier: str, source_id: str | None = None):
         def bundle():
             return memory_artifacts.stix_bundle(
-                indicators(identifier, source_id), case_id=identifier
+                indicators(identifier, source_id), case_id=identifier, source_id=source_id
             )
 
         return Response(

@@ -214,6 +214,10 @@ def build(
             parts.append(
                 '<p class="muted"><b>Date du contrôle</b> · ' + _date(coverage["created"]) + "</p>"
             )
+        if coverage.get("stale"):
+            parts.append(
+                '<p class="warning">Contrôle de couverture à actualiser.</p>'
+            )
         if issues:
             parts.append(
                 _table(
@@ -228,7 +232,7 @@ def build(
                 parts.append(
                     '<p class="muted">Seuls les 50 premiers écarts de couverture sont affichés.</p>'
                 )
-        else:
+        elif not coverage.get("stale"):
             parts.append('<p class="muted">Aucun écart de couverture signalé par ce contrôle.</p>')
 
     if include_detector_counts:

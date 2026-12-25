@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import time
 
 from fastapi.testclient import TestClient
 
@@ -163,3 +164,12 @@ def test_timeline_build_allows_published_grid_reads_until_it_finishes(tmp_path, 
             assert browser.get(f"/api/tasks/{job}").raise_for_status().json()["status"] == "running"
         finally:
             release.set()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            result = browser.get(f"/api/tasks/{job}").raise_for_status().json()
+            if result["status"] != "running":
+                break
+            time.sleep(0.02)
+        assert result["status"] == "done", result
+        assert result["result"]["count"] == 1
+        assert "Still available" in result["result"]["rows"][0][4]

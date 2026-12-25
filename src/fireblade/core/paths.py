@@ -166,6 +166,7 @@ def ensure_export_destination(
                     "destruction",
                     "evidence",
                     "collections",
+                    "memory",
                     "Disks",
                     "analyses",
                     "sources",

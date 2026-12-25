@@ -8,6 +8,8 @@ from pathlib import Path
 
 from fireblade.runtime.windows_paths import user_directory
 
+MAX_RESOURCE_THREADS = 32
+
 
 @dataclass
 class Preferences:
@@ -42,8 +44,8 @@ class Preferences:
     def validate(self):
         for name, low, high in (
             ("resource_memory_mb", 0, 16384),
-            ("query_threads", 0, 32),
-            ("parsing_threads", 0, 32),
+            ("query_threads", 0, MAX_RESOURCE_THREADS),
+            ("parsing_threads", 0, MAX_RESOURCE_THREADS),
         ):
             value = getattr(self, name)
             if (

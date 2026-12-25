@@ -52,7 +52,9 @@ def test_catalog_diagnostics_distinguish_missing_disabled_and_unlisted_plugins(m
             return []
 
     installed = (PSLIST, disabled, unlisted, target, catalog.PROCESS_YARA["windows"])
-    registry = dict.fromkeys((*installed, "volatility3.plugins.linux.pslist.PsList"), InstalledPlugin)
+    registry = dict.fromkeys(
+        (*installed, "volatility3.plugins.linux.pslist.PsList"), InstalledPlugin
+    )
     declared = dict.fromkeys((PSLIST, removed, disabled, alias), {"category": "Test"})
     monkeypatch.setattr(catalog, "source_entries", lambda _os: declared)
     monkeypatch.setattr(catalog, "EXTRACT", {"windows": {}})
@@ -413,10 +415,13 @@ def test_timeline_worker_publishes_the_volweb_graph_alongside_original_events(
     cache.mkdir()
     request = worker.Request(source, "windows", [(PSLIST, {})], (), "timeline", {})
 
-    def decode_fixture(_request, _plugin, identifier, parameters, _handler, timeline_sources):
+    def decode_fixture(
+        _request, _plugin, identifier, parameters, _handler, timeline_sources, failures
+    ):
         assert identifier == TIMELINER
         assert timeline_sources == [PSLIST]
         assert parameters == {}
+        assert failures == []
         return renderers.TreeGrid(
             [("Plugin", str), ("Created Date", datetime)],
             iter(

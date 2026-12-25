@@ -16,6 +16,7 @@ import html
 import os
 import shutil
 import tempfile
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -102,11 +103,12 @@ def store_attachments(case_folder, paths, captions=None):
             raise ValueError(f"At most {MAX_ATTACHMENTS} attachments are allowed")
         source = Path(value)
         data, mime = _photo(source)
-        name = f"{index + 1:02d}-" + re_safe(source.name)
+        name = f"{index + 1:02d}-{uuid.uuid4().hex}-" + re_safe(source.name)[:50]
         target = folder / name
         if target.is_symlink():
             raise ValueError("Invalid case attachment destination.")
-        target.write_bytes(data)
+        with target.open("xb") as stream:
+            stream.write(data)
         stored.append(
             dict(
                 name=name,

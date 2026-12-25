@@ -48,14 +48,23 @@ def looks_like_case(folder):
     return any(folder.glob("*.fireblade-session"))
 
 
-def collect(folder, *, limit=MAX_CASE_FILES):
-    """Every regular file under the case folder, in a stable order, with its size."""
+def _case_root(folder):
     root = Path(folder)
-    if root.is_symlink():
+    if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()):
         raise ValueError("Le dossier du case est un lien ; il n’est jamais suivi")
     root = root.resolve()
     if not root.is_dir():
         raise ValueError("Le dossier du case n’existe pas")
+    return root
+
+
+def collect(folder, *, limit=MAX_CASE_FILES):
+    """Every regular file under the case folder, in a stable order, with its size."""
+    root = _case_root(folder)
+    return _collect(root, limit)
+
+
+def _collect(root, limit):
     if not looks_like_case(root):
         raise ValueError("Ce dossier ne ressemble pas à un case Fireblade ; destruction refusée")
     files, folders, links = [], [], []
@@ -64,7 +73,9 @@ def collect(folder, *, limit=MAX_CASE_FILES):
         folders.append(current_path)
         for name in list(directories):
             candidate = current_path / name
-            if candidate.is_symlink():
+            if candidate.is_symlink() or (
+                hasattr(candidate, "is_junction") and candidate.is_junction()
+            ):
                 links.append(str(candidate.relative_to(root).as_posix()))
                 directories.remove(name)
         for name in names:
@@ -341,12 +352,12 @@ def destroy_case(
     """
     progress = progress or (lambda _message: None)
     certificate_path = Path(certificate_path).resolve()
-    root = Path(folder).resolve()
+    root = _case_root(folder)
     if certificate_path == root or root in certificate_path.parents:
         raise ValueError("Le procès-verbal doit être écrit hors du case, puisque le case disparaît")
     if on_progress:
         on_progress("Inventorying case files and outside copies", percent=3.0)
-    files, folders, links = collect(root)
+    files, folders, links = _collect(root, MAX_CASE_FILES)
     if not files:
         raise ValueError("Le case ne contient aucun fichier à détruire")
     total = sum(item["size"] for item in files)

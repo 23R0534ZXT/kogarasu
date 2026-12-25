@@ -68,7 +68,9 @@ fixture, mounts only that fixture's temporary parent (case and sibling evidence 
 only on loopback and removes the container on completion. The test process's UID/GID avoids
 root-owned temporary case files. `--plugins` points into the same writable temporary volume;
 changing the parent Python process environment cannot reconfigure an already running container.
-Without the variable the existing in-process test mode is kept.
+The launcher passes `FIREBLADE_OFFLINE` when starting the container. Tests that inject Python
+failures, pause a parser or replace the rule compiler run with the in-process Host, which is the
+default when `FIREBLADE_TEST_IMAGE` is unset.
 
 ```bash
 docker build -t kagarasu:qualification .

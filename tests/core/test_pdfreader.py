@@ -47,6 +47,15 @@ def test_every_page_keeps_its_own_number(tmp_path):
     assert [row[3] for row in produced] == ["page un", "page deux", "page trois"]
 
 
+def test_fixture_pdf_preserves_literal_backslashes_and_parentheses(tmp_path):
+    pytest.importorskip("pypdf")
+    body = r"C:\temp\test (texte non fermé"
+    path = tmp_path / "literal.pdf"
+    path.write_bytes(build_pdf(body))
+    [line], _ = pdfreader.rows(path)
+    assert line[3] == body
+
+
 def test_a_page_without_text_does_not_hide_the_others(tmp_path):
     pytest.importorskip("pypdf")
     path = tmp_path / "mixte.pdf"

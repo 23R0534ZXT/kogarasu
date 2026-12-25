@@ -1,8 +1,7 @@
 name: Publish the Host release
 
-# A version tag publishes the Host edition: that version's notes, and the images the
-# containers workflow pushes under the same tag. The desktop is frozen at 0.7.9 — no
-# executable is built or attached here.
+# Prepare release notes as a draft. The containers workflow publishes the draft after
+# qualifying and promoting the images and attaching the offline package.
 
 on:
   push:
@@ -22,7 +21,7 @@ permissions:
 
 jobs:
   release:
-    name: Release notes and images
+    name: Prepare release notes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -33,6 +32,23 @@ jobs:
       - name: Validate release tag against the checked-out project
         id: release_tag
         run: python -m scripts.host_release "$TAG" >> "$GITHUB_OUTPUT"
+      - name: Create or verify the tag for a manual release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]
+          if current=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}"); then
+            if [[ -z "$current" ]]; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+            else
+              # Prefer the peeled commit when a maintainer created an annotated tag.
+              [[ $(tail -n1 <<< "$current" | cut -f1) == "$GITHUB_SHA" ]]
+            fi
+          else
+            exit 1
+          fi
       - name: Write the notes of this version
         run: |
           python - <<'PY'
@@ -58,7 +74,7 @@ jobs:
                   f"See the [driver deployment guide](https://github.com/{repo}/blob/v{tag}/deploy/host/README.md).", "",
                   "## Air-gapped installation — Host (Linux/amd64)", "",
                   f"Download `kogarasu-offline-v{tag}-linux-amd64.tar.gz` and its `.sha256` companion "
-                  "from the assets below once the container workflow has qualified and attached them. "
+                  "from the assets below. "
                   "Verify the checksum on both the transfer and isolated workstations, extract, "
                   "then run `bash install.sh` with a local Docker Engine already installed. "
                   "The archive includes all application dependencies and readers. "
@@ -68,17 +84,20 @@ jobs:
           Path("release-title.txt").write_text(title.strip(), encoding="utf-8")
           print(title.strip())
           PY
-      - name: Create the release
+      - name: Prepare the draft
         env:
           PRERELEASE: ${{ steps.release_tag.outputs.stable != 'true' }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --target "$GITHUB_SHA" --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
+          set -euo pipefail
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == true ]]; then
+              gh release edit "$TAG" --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
+            fi
           else
-            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
+            gh release create "$TAG" --verify-tag --draft --prerelease="$PRERELEASE" --title "$(cat release-title.txt)" --notes-file release-body.md
           fi
       - name: Build the images for the new tag
         if: github.event_name == 'workflow_dispatch'
         run: gh workflow run containers.yml --ref "$TAG"
-      - name: Say what was published
+      - name: Show the release record
         run: gh release view "$TAG" --json url,tagName,name --jq '"\(.tagName) \(.name) — \(.url)"'

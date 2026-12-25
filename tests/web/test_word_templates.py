@@ -102,6 +102,36 @@ def test_intake_uses_labeled_table_cells_and_drops_sample_values():
     assert b"Earlier case" not in _xml(payload)
 
 
+def test_intake_keeps_all_investigator_context_fields_in_word():
+    data = empty()
+    data["incident_context"] = {
+        key: f"Context field {key}" for key in incident_documents.FIELDS if key != "discovered"
+    }
+    simple = Document()
+    simple.add_heading("Formulaire de réponse à incident", level=1)
+    reference = Document()
+    reference.add_paragraph("Formulaire de réponse à incident", style="Title")
+    for columns, label in zip(
+        (4, 4, 2, 4, 2, 3, 3, 3),
+        (
+            "Récapitulatif",
+            "Contacts",
+            "Objectifs",
+            "Description de l’incident",
+            "Périmètre",
+            "Liste des actifs suspects",
+            "Chronologie",
+            "Description des informations disponibles",
+        ),
+        strict=True,
+    ):
+        reference.add_table(rows=2, cols=columns).cell(0, 0).text = label
+    for template in (None, _bytes(simple), _bytes(reference)):
+        rendered = Document(BytesIO(incident_documents.intake("Exercise", data, template=template)))
+        for value in data["incident_context"].values():
+            assert value in rendered.element.xml
+
+
 def test_destruction_uses_template_geometry_with_current_record():
     model = Document()
     model.sections[0].bottom_margin = Mm(14)

@@ -14,8 +14,12 @@ DATE_COLUMNS = (
 )
 
 
-def timeline_rows(timeliner, sources):
+def timeline_rows(timeliner, sources, *, planned, failures):
     events = {}
+    constructed = {type(source) for source in sources}
+    for source, identifier in planned.items():
+        if source not in constructed:
+            failures.append(f"{identifier}: requirements unavailable")
     for index, source in enumerate(sources):
         plugin = type(source).__name__
         timeliner._progress_callback(index * 100 // len(sources), f"Running plugin {plugin}...")
@@ -27,6 +31,8 @@ def timeline_rows(timeliner, sources):
             raise
         except Exception as error:
             logger.info("Timeline source %s failed: %s", plugin, error)
+            detail = str(error).replace("\0", " ")[:180]
+            failures.append(f"{planned[type(source)]}: {type(error).__name__}: {detail}")
             continue
         for description, dates in source_events.items():
             events.setdefault((plugin, description), {}).update(dates)

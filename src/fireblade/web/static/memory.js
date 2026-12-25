@@ -405,8 +405,8 @@ const memoryWorkspace = (() => {
         name.scope = "row";
         name.textContent = category.name;
         row.append(name);
-        const { complete, empty, error, timeout } = category.statuses;
-        for (const count of [category.plugin_count, complete, empty, error, timeout, category.row_count]) {
+        const { complete, empty, partial = 0, error, timeout } = category.statuses;
+        for (const count of [category.plugin_count, complete, empty, partial, error, timeout, category.row_count]) {
           row.insertCell().textContent = count.toLocaleString();
         }
       }

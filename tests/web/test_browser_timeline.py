@@ -268,7 +268,7 @@ def test_timeline_selection_disambiguates_sources_with_the_same_basename(server)
             assert page.locator("#timeline-info-extra").inner_text() == f"Row 1 · {source}"
 
 
-def test_a_duration_narrows_the_window_and_back_returns_to_the_one_before(timeline):
+def test_a_duration_narrows_the_records_to_the_requested_interval(timeline):
     page = timeline
     page.uncheck("#timeline-undated")  # the desktop starts with the undated rows included
     page.click('[data-act="timeline-duration"]')
@@ -277,6 +277,8 @@ def test_a_duration_narrows_the_window_and_back_returns_to_the_one_before(timeli
     page.fill("#ask-input", "2026-11-02T23:30")
     page.click('[data-act="ask-ok"]')
     page.wait_for_function("document.getElementById('status').innerText.startsWith('Duration:')")
+    status_text = status(page)
+    assert "2026-11-02T00:30" in status_text and "2026-11-02T23:30" in status_text
     page.wait_for_function("!document.getElementById('timeline-info').innerText.includes('/ 704')")
     narrowed = _count(page)
     assert 0 < narrowed < 704
@@ -555,11 +557,14 @@ def test_chart_uses_one_stack_per_bucket_and_keeps_source_counts(timeline):
 
 def test_the_overview_and_the_chart_answer_the_mouse(timeline):
     page = timeline
+    page.click('[data-act="tl-zoom-in"]')
+    page.wait_for_function("timelineState.window !== null")
+    initial_start = page.evaluate("timelineState.window[0]")
     canvas = page.locator("#timeline-overview-canvas")
     box = canvas.bounding_box()
     # click in the overview: the window moves there
     page.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] / 2)
-    page.wait_for_timeout(500)
+    page.wait_for_function("before => timelineState.window[0] < before", arg=initial_start)
     chart = page.locator("#timeline-hist")
     area = chart.bounding_box()
     # drag on the chart: a duration is selected
@@ -567,10 +572,13 @@ def test_the_overview_and_the_chart_answer_the_mouse(timeline):
     page.mouse.down()
     page.mouse.move(area["x"] + area["width"] * 0.6, area["y"] + area["height"] * 0.5, steps=6)
     page.mouse.up()
-    page.wait_for_timeout(800)
+    page.wait_for_function("!timelineState.loading && timelineState.rangeRecords && timelineState.start !== null")
+    assert 0 < _count(page) < 704
+    previous_span = page.evaluate("timelineState.payload.histogram.bins")
     # the wheel zooms, a double click fits
+    chart.hover()
     page.mouse.wheel(0, -300)
-    page.wait_for_timeout(500)
+    page.wait_for_function("span => timelineState.window !== null && timelineState.window[1] - timelineState.window[0] + 1 < span", arg=previous_span)
     chart.dblclick()
     page.wait_for_function(
         "document.getElementById('timeline-window').innerText.includes('whole extent')"

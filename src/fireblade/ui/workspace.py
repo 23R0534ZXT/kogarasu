@@ -76,10 +76,14 @@ class WorkspaceMixin:
         if current and not any(c["path"] == str(current.output) for c in collections):
             collections.append(dict(path=str(current.output), name=current.root.name))
         current_report = self.collection_read_snapshot(current) if current else None
-        if current_report:
-            for context in current_report.get("contexts", []):
+        contexts = current_report.get("contexts") if isinstance(current_report, dict) else None
+        for context in contexts if isinstance(contexts, list) else []:
+            if isinstance(context, dict) and isinstance(context.get("analysis"), str):
                 self._analysis_labels[context["analysis"]] = (
-                    str(context["rule"])[:120] + " · ± " + str(context["minutes"]) + " min"
+                    str(context.get("rule", ""))[:120]
+                    + " · ± "
+                    + str(context.get("minutes", 0))
+                    + " min"
                 )
         origins = dict(getattr(self, "_analysis_origins", {}))
         # Read saved provenance only once per collection, never open inactive databases.
@@ -95,12 +99,17 @@ class WorkspaceMixin:
                         data = json.loads(report.read_text(encoding="utf-8"))
                     else:
                         data = {}
-                    if data:
+                    if isinstance(data, dict):
+                        documents = data.get("documents")
                         cache[path] = {
                             d["path"]: d["navigation"]
-                            for d in data.get("documents", [])
-                            if d.get("navigation")
+                            for d in (documents if isinstance(documents, list) else [])
+                            if isinstance(d, dict)
+                            and isinstance(d.get("path"), str)
+                            and isinstance(d.get("navigation"), dict)
                         }
+                    else:
+                        cache[path] = {}
                 except (OSError, ValueError, KeyError):
                     cache[path] = {}
             origins.update(cache.get(path, {}))

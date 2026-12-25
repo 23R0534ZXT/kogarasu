@@ -195,7 +195,16 @@ class InvestigationLibrary:
     @contextmanager
     def lock(self, identifier, _active=False):
         # OS locks are released after a crash; the small lock file may remain.
-        path = self.folder(identifier) / ("case.active.lock" if _active else "case.lock")
+        folder = self.folder(identifier)
+        path = folder / "case.lock"
+        if _active:
+            # Keep the lease outside the case so its directory can be removed
+            # while the lock is held, including on Windows.
+            leases = self.root / ".case-leases"
+            leases.mkdir(exist_ok=True)
+            if leases.resolve() != leases:
+                raise ValueError("Le verrou du case est un lien")
+            path = leases / f"{identifier}.lock"
         if path.is_symlink():
             raise ValueError("Le verrou du case est un lien")
         with path.open("a+b") as stream:
@@ -220,6 +229,8 @@ class InvestigationLibrary:
                 )
                 raise ValueError(message) from exc
             try:
+                if _active and not folder.is_dir():
+                    raise UnknownCase("Case introuvable")
                 yield
             finally:
                 stream.seek(0)

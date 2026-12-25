@@ -164,6 +164,7 @@ def test_disk_workspace_browses_the_tree_and_filters_across_directory_pages(empt
 def test_disk_explorer_paginates_and_resets_to_root_when_switching_image(empty_page, server):
     from hashlib import sha256
     from pathlib import Path
+    from shutil import copyfile
 
     from tests.core.test_disk import fat_image, two_partition_image
 
@@ -177,7 +178,8 @@ def test_disk_explorer_paginates_and_resets_to_root_when_switching_image(empty_p
         fat[start + 11] = 0x20
     image = two_partition_image(folder / "two-volumes.raw", (volume, fat))
     original = sha256(image.read_bytes()).digest()
-    other = Path(__file__).resolve().parents[1] / "data/ewf/synthetic-fat.E01"
+    other = folder / "synthetic-fat.E01"
+    copyfile(Path(__file__).resolve().parents[1] / "data/ewf/synthetic-fat.E01", other)
     page = empty_page
     page.locator("#grid-empty").get_by_role("button", name="Import evidence…").click()
     page.click('#import-source-modal [data-act="disk-open"]')

@@ -114,25 +114,31 @@ def test_source_statistics_use_latest_active_plugin_results_from_its_case(tmp_pa
         statistics = client.get(endpoint).raise_for_status().json()
         assert statistics["source_id"] == source["id"]
         assert statistics["plugin_count"] == 4 and statistics["row_count"] == 4
-        assert statistics["statuses"] == {"complete": 1, "empty": 1, "error": 1, "timeout": 1}
+        assert statistics["statuses"] == {
+            "complete": 1,
+            "empty": 1,
+            "partial": 0,
+            "error": 1,
+            "timeout": 1,
+        }
         assert statistics["categories"] == [
             {
                 "name": "Kernel",
                 "plugin_count": 1,
                 "row_count": 0,
-                "statuses": {"complete": 0, "empty": 1, "error": 0, "timeout": 0},
+                "statuses": {"complete": 0, "empty": 1, "partial": 0, "error": 0, "timeout": 0},
             },
             {
                 "name": "Other",
                 "plugin_count": 1,
                 "row_count": 0,
-                "statuses": {"complete": 0, "empty": 0, "error": 0, "timeout": 1},
+                "statuses": {"complete": 0, "empty": 0, "partial": 0, "error": 0, "timeout": 1},
             },
             {
                 "name": "Processes",
                 "plugin_count": 2,
                 "row_count": 4,
-                "statuses": {"complete": 1, "empty": 0, "error": 1, "timeout": 0},
+                "statuses": {"complete": 1, "empty": 0, "partial": 0, "error": 1, "timeout": 0},
             },
         ]
         plugins = {item["plugin_id"]: item for item in statistics["plugins"]}
@@ -156,7 +162,7 @@ def test_source_statistics_use_latest_active_plugin_results_from_its_case(tmp_pa
             "source_id": source["id"],
             "plugin_count": 0,
             "row_count": 0,
-            "statuses": {"complete": 0, "empty": 0, "error": 0, "timeout": 0},
+            "statuses": {"complete": 0, "empty": 0, "partial": 0, "error": 0, "timeout": 0},
             "categories": [],
             "plugins": [],
         }

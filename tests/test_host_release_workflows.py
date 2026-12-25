@@ -55,6 +55,8 @@ def test_release_validates_manual_or_pushed_tag_before_creating_release():
     assert steps.index(guard) < steps.index(publish)
     assert publish["env"]["PRERELEASE"] == "${{ steps.release_tag.outputs.stable != 'true' }}"
     assert '--prerelease="$PRERELEASE"' in publish["run"]
+    assert "--verify-tag --draft" in publish["run"]
+    assert "--draft=false" not in publish["run"]
 
 
 @pytest.mark.parametrize("image", ["host", "driver"])
@@ -78,12 +80,7 @@ def test_tag_images_require_the_checkout_version_for_stable_aliases(image):
     assert steps.index(guard) < steps.index(login) < steps.index(meta) < steps.index(build)
     assert meta["with"]["flavor"] == "latest=false"
     aliases = meta["with"]["tags"].splitlines()
-    assert [rule for rule in aliases if "value=latest" in rule] == [
-        "type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}"
-    ]
-    assert [rule for rule in aliases if "{{major}}.{{minor}}" in rule] == [
-        "type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}"
-    ]
+    assert not [rule for rule in aliases if "value=latest" in rule or "type=semver" in rule]
     assert build["with"]["tags"] == "${{ steps.meta.outputs.tags }}"
 
 
@@ -108,18 +105,25 @@ def test_container_revision_is_opt_in_and_never_a_stable_alias(tmp_path, version
         assert result.stdout.splitlines() == ["revision=0.16.3-r1", "stable=false"]
 
 
-def test_revision_promotion_waits_for_both_images():
+def test_promotion_waits_for_image_pair_update_and_offline_qualification():
     containers = workflow("containers")
     assert "container/v*" in containers["on"]["push"]["tags"]
-    promotion = containers["jobs"]["promote-revision"]
-    assert promotion["needs"] == ["host", "driver", "offline"]
-    assert promotion["if"] == "startsWith(github.ref, 'refs/tags/container/v')"
+    promotion = containers["jobs"]["promote-release"]
+    assert promotion["needs"] == ["host", "driver", "offline", "qualify-pair"]
+    assert "'refs/tags/v'" in promotion["if"] and "'refs/tags/container/v'" in promotion["if"]
     script = next(step["run"] for step in promotion["steps"] if "run" in step)
-    assert script.index("http://127.0.0.1:8080/health") < script.index("imagetools create")
+    assert script.rindex("promote_host_images.sh") < script.index("gh release edit")
+    pair = containers["jobs"]["qualify-pair"]
+    qualification = "\n".join(step.get("run", "") for step in pair["steps"])
+    assert (
+        "kogarasu@$HOST_DIGEST" in qualification
+        and "kogarasu-driver@$DRIVER_DIGEST" in qualification
+    )
+    assert "test_real_driver_lifecycle_preserves_notes_and_isolates_cases" in qualification
+    assert '"$UPDATE_CANDIDATE"' in qualification and '"$UPDATE_ALIAS"' in qualification
+    assert "imagetools create" not in qualification
     for image in ("host", "driver"):
         assert containers["jobs"][image]["outputs"]["digest"] == "${{ steps.build.outputs.digest }}"
-        meta = next(step for step in containers["jobs"][image]["steps"] if step.get("id") == "meta")
-        assert "startsWith(github.ref, 'refs/tags/v')" in meta["with"]["tags"]
 
 
 def test_offline_package_uses_host_digest_and_is_tested_before_upload():
@@ -133,7 +137,7 @@ def test_offline_package_uses_host_digest_and_is_tested_before_upload():
     assert script.index("build_offline_package.sh") < script.index("docker image rm")
     assert script.index("docker image rm") < script.index("test_offline_package.sh")
     assert script.index("test_offline_package.sh") < script.index("gh release upload")
-    assert '"$asset" "$asset.sha256"' in script
+    assert script.index('upload "$asset"') < script.index('upload "$asset.sha256"')
 
 
 def test_offline_revision_routes_to_the_base_release_and_preserves_existing_assets():
@@ -143,7 +147,9 @@ def test_offline_revision_routes_to_the_base_release_and_preserves_existing_asse
     names = next(step for step in steps if step.get("id") == "package")
     assert 'release="v${REVISION%-r*}"' in names["run"]
     assert 'asset="kogarasu-offline-v$REVISION-linux-amd64.tar.gz"' in names["run"]
-    upload = next(step for step in steps if step.get("name") == "Attach the qualified revision")
+    upload = next(
+        step for step in steps if step.get("name") == "Attach the qualified archive and SHA-256"
+    )
     assert upload["env"]["TAG"] == "${{ steps.package.outputs.release }}"
     assert "--clobber" not in upload["run"]
     assert 'upload "$asset"' in upload["run"]

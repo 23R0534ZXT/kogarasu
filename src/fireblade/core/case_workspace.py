@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import RLock
 
@@ -1116,16 +1118,29 @@ def tag_node(folder, label, kind="custom", tags=(), position=None, node_id=None)
     (``host:srv01``, ``technique:t1059-001``); without it a free node is created from
     the label, so an analyst can add a node the data does not carry.
     """
-    node_id = node_id or "custom-" + re.sub(r"[^a-z0-9]+", "-", label.casefold()).strip("-")[:60]
-
+    label = _text(label, "Graph node label", 200)
+    folded = unicodedata.normalize("NFC", label.casefold())
+    slug = re.sub(r"[^a-z0-9]+", "-", folded).strip("-")[:60]
+    legacy_id = "custom-" + slug
     def change(data):
+        nonlocal node_id
+        if node_id is None:
+            nodes = data["graph"]["nodes"]
+            used = next((item for item in nodes if item["id"] == legacy_id), None)
+            if used is not None and unicodedata.normalize("NFC", used["label"].casefold()) == folded:
+                node_id = legacy_id  # Preserve the ID of an existing node with the same label.
+            elif used is None and folded == slug and slug:
+                node_id = legacy_id
+            else:
+                digest = sha256(folded.encode("utf-8", errors="surrogatepass")).hexdigest()[:16]
+                node_id = legacy_id + "-" + digest
         node = next((item for item in data["graph"]["nodes"] if item["id"] == node_id), None)
         if node is None:
             if len(data["graph"]["nodes"]) >= LIMITS["nodes"]:
                 raise ValueError("The attack graph is too large")
             node = dict(
                 id=node_id,
-                label=_text(label, "Graph node label", 200),
+                label=label,
                 kind=_choice(kind, "Graph node kind", NODE_KINDS),
                 tags=[],
             )

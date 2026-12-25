@@ -8,6 +8,22 @@ using Registry.Other;
 // Offline traversal only; no access to the live Windows Registry or file targets.
 internal static class Program
 {
+    const long InputLimit = 512L * 1024 * 1024;
+
+    static byte[] ReadInput(string path, ref long remaining)
+    {
+        using var stream = File.OpenRead(path);
+        long length = stream.Length;
+        if (length > remaining)
+            throw new InvalidDataException("Hive and transaction logs exceed 512 MiB Shellbags input limit");
+        var data = new byte[(int)length];
+        stream.ReadExactly(data);
+        if (stream.ReadByte() != -1)
+            throw new IOException("Shellbags input grew while being read");
+        remaining -= length;
+        return data;
+    }
+
     static string[] Roots = {
         @"Local Settings\Software\Microsoft\Windows\Shell\BagMRU",
         @"Local Settings\Software\Microsoft\Windows\ShellNoRoam\BagMRU",
@@ -22,18 +38,23 @@ internal static class Program
         try {
             string Option(string key) { var i=Array.IndexOf(args,key); if(i<0 || i+1>=args.Length)throw new ArgumentException("Missing "+key); return args[i+1]; }
             var source=Path.GetFullPath(Option("-f"));var output=Path.GetFullPath(Option("--csv"));
-            if(new FileInfo(source).Length>512L*1024*1024)throw new Exception("Hive exceeds 512 MiB Shellbags limit");
-            Directory.CreateDirectory(output);
-            var hive=new RegistryHive(File.ReadAllBytes(source),source){RecoverDeleted=false};
+            long remaining = InputLimit;
+            var hive=new RegistryHive(ReadInput(source, ref remaining),source){RecoverDeleted=false};
             if(hive.Header.PrimarySequenceNumber!=hive.Header.SecondarySequenceNumber || !hive.Header.ValidateCheckSum()) {
                 var logs=Directory.EnumerateFiles(Path.GetDirectoryName(source)!).Where(p=>
                     (p.Equals(source+".LOG1",StringComparison.OrdinalIgnoreCase)||p.Equals(source+".LOG2",StringComparison.OrdinalIgnoreCase)) &&
                     !File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint)).ToList();
-                if(logs.Count>0)hive.ProcessTransactionLogs(logs.Select(p=>new TransactionLogFileInfo(p,File.ReadAllBytes(p))).ToList(),true);
+                if(logs.Count>0) {
+                    var transactions = new List<TransactionLogFileInfo>();
+                    foreach (var log in logs)
+                        transactions.Add(new TransactionLogFileInfo(log, ReadInput(log, ref remaining)));
+                    hive.ProcessTransactionLogs(transactions,true);
+                }
                 if(hive.Header.PrimarySequenceNumber!=hive.Header.SecondarySequenceNumber || !hive.Header.ValidateCheckSum())
                     Console.WriteLine("[WRN] Dirty hive or invalid checksum: Shellbags reflect the readable base; transaction recovery was unavailable or incomplete.");
             }
             if(!hive.ParseHive())throw new Exception("Hive could not be parsed");
+            Directory.CreateDirectory(output);
             using var writer=new StreamWriter(Path.Combine(output,"Shellbags.csv"),false,new UTF8Encoding(false));
             void Row(params object?[] cells)=>writer.WriteLine(string.Join(",",cells.Select(cell=>"\""+(Convert.ToString(cell,CultureInfo.InvariantCulture)??"").Replace("\"","\"\"")+"\"")));
             Row("Path","Value","ShellItemType","MRUPosition","NodeSlot","BagMRUKeyLastWriteUtc","ShellItemModified","ShellItemCreated","ShellItemAccessed","Status","RegistryKey","ValueName","SourceHive","RawHex");

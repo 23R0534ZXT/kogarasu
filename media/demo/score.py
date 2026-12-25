@@ -75,9 +75,9 @@ def fade_edges(wave, time, attack, release):
 
 
 class Score:
-    def __init__(self):
-        self.mix = np.zeros((SAMPLE_RATE * DURATION, 2), dtype=np.float64)
-        self.random = np.random.default_rng(20261201)
+    def __init__(self, duration=DURATION, *, seed=20261201):
+        self.mix = np.zeros((round(SAMPLE_RATE * duration), 2), dtype=np.float64)
+        self.random = np.random.default_rng(seed)
 
     def add(self, at, wave, level, pan=0):
         start = round(at * SAMPLE_RATE)

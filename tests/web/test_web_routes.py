@@ -2356,36 +2356,28 @@ def test_a_profile_folder_the_process_cannot_enter_holds_no_plugin(tmp_path, mon
     assert profile_plugins.load_plugins(tmp_path) == ([], [])
 
 
-def test_downloaded_exports_do_not_accumulate_in_the_temporary_folder(
-    case_with_analysis, tmp_path, monkeypatch
-):
+def test_downloaded_exports_do_not_accumulate_in_the_temporary_folder(case_with_analysis):
     from fastapi.testclient import TestClient
 
-    import fireblade.web.service as host_service
     from fireblade.web.server import create_app
 
     root, identifier = case_with_analysis
-    target = tmp_path / "download-temporaries"
-    target.mkdir()
     app = create_app(root)
-    monkeypatch.setattr(host_service.tempfile, "gettempdir", lambda: str(target))
+    target = app.state.library._temporary_dir
     with TestClient(app) as client:
         result = client.get(f"/api/cases/{identifier}/analyses/0/export")
         assert result.status_code == 200 and "alice" in result.text
-    assert not list(target.glob("fireblade-*"))
+        assert target.is_dir() and not list(target.glob("fireblade-*"))
 
 
-def test_a_full_disk_during_export_translation_removes_incomplete_outputs(
-    service, tmp_path, monkeypatch
-):
+def test_a_full_disk_during_export_translation_removes_incomplete_outputs(service, monkeypatch):
     import fireblade.web.service as host_service
 
     lib, identifier = service
-    target = tmp_path / "download-temporaries"
-    target.mkdir()
-    monkeypatch.setattr(host_service.tempfile, "gettempdir", lambda: str(target))
+    target = lib._temporary_dir
 
     def fail(path, case):
+        assert path.parent == target
         path.with_name(path.name + ".part").write_text("partial header")
         raise OSError(28, "No space left on device")
 

@@ -60,7 +60,19 @@ def evidence(tmp_path):
                 PROCESS,
                 "Peer address",
             ),
-            ("10:20:00Z", "WK-01", "", "", "", "", "", "", "", "", "Later action"),
+            (
+                "10:20:00Z",
+                "WK-01",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Later action mentions 203.0.113.99 and unstructured.example.test",
+            ),
             ("10:01:00Z", "Unknown", "alice", "", "", "", "", "", "", PROCESS, "Unknown host"),
             ("10:02:00", "WK-01", "", "", "", "", "", "", "", "", "No offset"),
             ("not a date", "WK-01", "", "", "", "", "", "invalid", "", "", "Invalid time"),
@@ -139,6 +151,9 @@ def test_observed_relationships_link_only_structured_fields(evidence):
     } <= labels
     assert not any(node["label"] == "Unknown" and node["kind"] == "host" for node in nodes.values())
     assert not any(node["label"] == "invalid" and node["kind"] == "hash" for node in nodes.values())
+    assert {node["label"] for node in nodes.values()}.isdisjoint(
+        {"203.0.113.99", "unstructured.example.test"}
+    )
     account_edges = [edge for edge in edges if edge["relation"] == "host_account"]
     assert sorted(edge["count"] for edge in account_edges) == [1, 2]
     assert len({edge["target"] for edge in account_edges}) == 2

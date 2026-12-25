@@ -73,6 +73,7 @@ def details(library, identifier):
         case_name=case["name"],
         analyst=info.get("analyst", ""),
         archives=receipts,
+        unavailable_destinations=sorted(library.import_storage.unavailable(folder).values()),
         revision=workspace["revision"],
     )
 
@@ -100,8 +101,14 @@ def update(library, identifier, payload):
             for key, value in descriptions.items()
         },
     )
+
+    def preserve_unseen(data):
+        previous = data.get("case_information", {}).get("descriptions", {})
+        info["descriptions"] = {**previous, **info["descriptions"]}
+        data["case_information"] = info
+
     try:
-        case_workspace.mutate(folder, lambda data: data.update(case_information=info), revision)
+        case_workspace.mutate(folder, preserve_unseen, revision)
     except ValueError as exc:
         if str(exc).startswith("This case was changed elsewhere"):
             raise HTTPException(status_code=409, detail=str(exc)) from exc

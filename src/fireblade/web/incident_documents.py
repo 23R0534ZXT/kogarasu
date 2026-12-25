@@ -89,6 +89,23 @@ _INTAKE_GROUPS = (
     "Description, objectifs et périmètre",
     "Liste des actifs suspects",
     "Chronologie",
+    "Description des informations disponibles",
+)
+_INTAKE_EVIDENCE = (
+    ("Constats", "assessment"),
+    ("Première trace confirmée", "first_trace"),
+    ("Dernière trace confirmée", "last_trace"),
+    ("Confidentialité", "confidentiality"),
+    ("Disponibilité", "availability"),
+    ("Intégrité", "integrity"),
+    ("Analyse Active Directory", "directory_analysis"),
+    ("Analyse du pare-feu", "firewall_analysis"),
+    ("Analyse des outils offensifs", "tool_analysis"),
+    ("Analyse statique", "static_analysis"),
+    ("Analyse dynamique", "dynamic_analysis"),
+    ("Limites", "limitations"),
+    ("Recommandations", "recommendations"),
+    ("Mesures de prévention", "prevention"),
 )
 
 
@@ -126,6 +143,7 @@ def intake(name, data, *, template: bytes | None = None, display_timezone="UTC")
         ],
         [("Actif", "Type", "Observations"), *entities],
         [("Date et heure", "Machine", "Description"), *events],
+        [(label, context.get(key)) for label, key in _INTAKE_EVIDENCE],
     )
     if template is None:
         doc = Document()
@@ -207,10 +225,8 @@ def _reference_intake(model, sources, name, client, context, entities, events):
         [("Liste des actifs suspects",), ("Actif", "Type", "Observations"), *entities],
         [("Chronologie",), ("Date et heure", "Machine", "Description"), *events],
         [
-            ("Description des informations disponibles",),
-            ("Constats", field("assessment")),
-            ("Limites", field("limitations")),
-            ("Recommandations", field("recommendations")),
+            (_INTAKE_GROUPS[-1],),
+            *((label, field(key)) for label, key in _INTAKE_EVIDENCE),
         ],
     ]
     model.doc.add_page_break()

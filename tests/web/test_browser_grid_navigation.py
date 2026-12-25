@@ -1,5 +1,6 @@
 """Navigation through a real grid while nonessential metadata is slow or unavailable."""
 
+import os
 import threading
 
 import httpx
@@ -209,6 +210,9 @@ def test_medium_width_large_grid_keeps_mounted_cells_bounded(server):
         assert page.locator("#body td").count() < 6500
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("FIREBLADE_TEST_IMAGE")), reason="holds the in-process parser checkpoint"
+)
 def test_layout_controls_are_case_scoped_while_a_real_import_runs(server, monkeypatch):
     from fireblade.core.collection import Collection
 

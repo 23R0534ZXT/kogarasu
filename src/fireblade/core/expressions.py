@@ -350,7 +350,7 @@ class Compiler:
             return Value(date.sql, "text", date.parameters, ns)
         if kind == "boolean":
             return Value(
-                f"coalesce(try_cast(({value.sql}) AS BOOLEAN),FALSE)",
+                f"try_cast(({value.sql}) AS BOOLEAN)",
                 "boolean",
                 value.parameters,
             )

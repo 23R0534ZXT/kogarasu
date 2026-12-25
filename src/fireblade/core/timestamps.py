@@ -152,11 +152,12 @@ def _clock_value(value, source_zone, display_zone, separator, *, preserve_format
     if value is None or value == "":
         return ""
     text = value.isoformat() if hasattr(value, "isoformat") else str(value)
-    if not _WALL.fullmatch(text.strip()):
+    stripped = text.strip()
+    if not _WALL.fullmatch(stripped):
         return text  # Calendar-only deadlines and source text keep their meaning.
     try:
         instant = datetime.fromisoformat(
-            text.strip().replace(" UTC", "+00:00").replace("Z", "+00:00")
+            stripped.replace(" UTC", "+00:00").replace("Z", "+00:00")
         )
         if instant.tzinfo is None:
             fixed = fixed_offset_seconds(source_zone)
@@ -168,10 +169,10 @@ def _clock_value(value, source_zone, display_zone, separator, *, preserve_format
         local = instant.astimezone(case_zone(display_zone))
     except (ValueError, OverflowError):
         return text
-    fraction = re.search(r"[.,](\d+)", text)
+    fraction = re.search(r"[.,](\d+)", stripped)
     digits = fraction.group(1) if fraction else ""
     if preserve_format:
-        separator = text[10]
+        separator = stripped[10]
     else:
         digits = digits.rstrip("0")
     local_iso = local.replace(microsecond=0).isoformat(sep=separator)

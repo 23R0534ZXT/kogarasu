@@ -309,13 +309,16 @@ class WorkspaceLayout:
         window.timeline_panel.focus_button.setText("Rétablir")
 
     def side_by_side(self):
+        workbench = self.window.workbench
+        index = self.window.timeline_tab_index
+        if not workbench.isTabEnabled(index):
+            return
         self.leave_focus()
         self.window.show_timeline()
-        self.window.workbench.detach_panel(self.window.timeline_tab_index)
-        self.window.workbench.setCurrentIndex(0)
-        self.window.resizeDocks(
-            [self.window.workbench.panels[self.window.timeline_tab_index][1]], [650], Qt.Horizontal
-        )
+        dock = workbench.detach_panel(index)
+        if dock is not None:
+            workbench.setCurrentIndex(0)
+            self.window.resizeDocks([dock], [650], Qt.Horizontal)
 
     def reset(self):
         self.leave_focus()

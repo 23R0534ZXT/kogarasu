@@ -497,9 +497,19 @@ def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
             },
         },
     )
+    contents = b'{"metadata":{"format":"6.2.0"},"symbols":{}}'
+    digest = hashlib.sha256(contents).hexdigest()
+
+    def store(route):
+        assert route.request.method == "POST"
+        assert route.request.post_data_buffer == contents
+        item = {"id": "symbols", "name": "kernel.json", "os": "windows", "size": len(contents), "sha256": digest}
+        memory["symbols"].append(item)
+        route.fulfill(json=item)
 
     def resume(route):
         assert route.request.method == "POST"
+        assert [item["sha256"] for item in memory["symbols"]] == [digest]
         run.update(
             status="running",
             error=None,
@@ -509,6 +519,7 @@ def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
 
     with browser_page(server[0], name) as page:
         page.route(endpoint, lambda route: route.fulfill(json=memory))
+        page.route(f"{endpoint}/symbols?**", store)
         page.route(f"{endpoint}/runs/run/resume", resume)
         page.get_by_role("tab", name="Memory", exact=True).click()
         expect(page.get_by_text("Import the exact symbol table.", exact=False)).to_be_visible(
@@ -519,6 +530,11 @@ def test_memory_waits_for_matching_symbols_and_resumes_the_same_run(server):
         expect(symbols).to_contain_text("Import the exact symbol table.")
         expect(symbols).to_contain_text("Windows kernel PDB · ntkrnlmp.pdb", timeout=1500)
         expect(symbols).to_contain_text("51DF3C7D7993410C90BACF5A8C8B11FA · age 1")
+        symbols.get_by_label("Symbol file").set_input_files(
+            {"name": "kernel.json", "mimeType": "application/json", "buffer": contents}
+        )
+        symbols.get_by_role("button", name="Add symbols", exact=True).click()
+        expect(symbols.get_by_role("table", name="Case memory symbols")).to_contain_text("kernel.json")
         symbols.get_by_role("button", name="Close", exact=True).click()
         page.get_by_role("button", name="Resume", exact=True).click()
         expect(page.get_by_text("Symbols loaded.", exact=False)).to_be_visible()

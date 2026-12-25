@@ -369,7 +369,7 @@
       },
       "volatility3.plugins.windows.malware.unhooked_system_calls.UnhookedSystemCalls": {
         "icon": "Phishing",
-        "description": "Looks for signs of Skeleton Key malware",
+        "description": "Looks for unhooked system calls in Windows processes",
         "category": "Malware",
         "display": "True"
       },
@@ -630,7 +630,7 @@
       },
       "volatility3.plugins.linux.graphics.fbdev.Fbdev": {
         "icon": "Photo",
-        "description": "Extract framebuffers from the fbdev graphics subsystem",
+        "description": "Lists framebuffer devices and metadata from the fbdev graphics subsystem",
         "category": "Kernel",
         "display": "True"
       },

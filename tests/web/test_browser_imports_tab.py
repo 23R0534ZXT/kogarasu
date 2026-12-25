@@ -4,6 +4,7 @@ analyst can do about the files it could not read.
 Skipped without Playwright and a Chromium; never failed for lack of them.
 """
 
+import hashlib
 import time
 
 import httpx
@@ -221,6 +222,15 @@ def test_a_file_is_set_aside_from_the_retry_window(empty_page, server):
 def test_delete_removes_a_file_the_case_holds_and_keeps_its_hash_in_the_report(empty_page, server):
     page = empty_page
     folder = _mixed(page, server, inside_case=True)
+    identifier = page.evaluate("state.openCase.id")
+    inventory = f"{server[0]}/api/cases/{identifier}/collection-files"
+
+    def receipt():
+        files = httpx.get(inventory).raise_for_status().json()["files"]
+        return next(item for item in files if item["path"] == str(folder / "notes.txt"))
+
+    digest = hashlib.sha256((folder / "notes.txt").read_bytes()).hexdigest()
+    assert receipt()["sha256"] == digest
     page.locator("#imports-rows tr", has_text="notes.txt").click()
     page.once("dialog", lambda dialog: dialog.accept())  # "Delete … from the evidence tree?"
     page.click('[data-act="import-delete"]')
@@ -232,6 +242,8 @@ def test_delete_removes_a_file_the_case_holds_and_keeps_its_hash_in_the_report(e
     page.wait_for_function(
         "[...document.querySelectorAll('#imports-rows tr')].some(r => r.innerText.includes('notes.txt'))"
     )
+    saved = receipt()
+    assert saved["status"] == "deleted" and saved["sha256"] == digest
 
 
 def test_delete_refuses_an_original_the_case_only_read_where_it_stands(empty_page, server):

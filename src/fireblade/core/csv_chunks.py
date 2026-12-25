@@ -104,6 +104,29 @@ def fallback_headers(row):
     return labels
 
 
+def multiline_header(path, delimiter, skiprows):
+    """Return a parsed header when a quoted field spans physical lines."""
+    matches = []
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for _ in range(skiprows):
+            stream.readline()
+        start = stream.tell()
+        if stream.readline().count('"') % 2 == 0:
+            return None
+        for separator in ((delimiter,) if delimiter else (",", ";", "\t", "|")):
+            stream.seek(start)
+            reader = csv.reader(stream, delimiter=separator, strict=True)
+            try:
+                header = next(reader, [])
+            except csv.Error:
+                continue
+            if reader.line_num > 1:
+                matches.append((separator, header))
+    if matches:
+        return max(matches, key=lambda match: len(match[1]))
+    return None
+
+
 def leading_blank_records(source, check_cancelled):
     """Count empty physical records before the header in the normalized UTF-8 input.
 

@@ -724,6 +724,7 @@ tbody td.pinned-left,tbody td.pinned-right{position:sticky;z-index:1;background:
 tbody tr:nth-child(even) td.pinned-left,tbody tr:nth-child(even) td.pinned-right{background:var(--alt)}
 tbody tr:hover td.pinned-left,tbody tr:hover td.pinned-right{background:var(--row-hover)}
 tbody tr.sel td.pinned-left,tbody tr.sel td.pinned-right{background:var(--sel);color:var(--sel-text)}
+#grid tbody tr[style*="background"]:not(.sel,.tagged-row,:hover) :is(td.pinned-left,td.pinned-right,td.markcell,td.grid-note-column){background:inherit}
 th.pinned-left,th.pinned-right{border-right:1px solid var(--border-strong)}
 
 /* The grouped counts, drawn from the same page of groups as the grid. */
@@ -843,7 +844,7 @@ td.noted .notemark{position:absolute;top:2px;right:2px;width:0;height:0;
   #preview-choose,#import-destination{justify-self:start}
   #import-modal #preview-server{min-width:0;width:100%}
 }
-#preview-server{height:22px;border:1px solid var(--border);background:var(--base);font-family:inherit;font-size:12px;padding:0 5px;outline:none}
+#preview-server{height:22px;border:1px solid var(--border);background:var(--base);font-family:inherit;font-size:12px;padding:0 5px}
 
 /* ---------- advanced filter editor ---------- */
 .expr-root{max-height:56vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
@@ -1199,7 +1200,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 .markcell .quick-mark { min-width: 18px; width: auto; min-height: 14px; color: var(--accent-dark); font-size: 9px; font-weight: 600; line-height: 13px; border-color: var(--accent); }
 .markcell .quick-mark.marked { background: var(--base); box-shadow: inset 0 -2px var(--accent-dark); }
 .markcell .quick-mark.marked::after { color: var(--accent-dark); margin-left: 2px; }
-#grid tbody tr.tagged-row td:not([style]) { background: var(--tag-row); color: var(--tag-text); }
+#grid tbody tr.tagged-row td { background: var(--tag-row); color: var(--tag-text); }
 #grid tbody tr.tagged-row.sel td { box-shadow: inset 0 -2px var(--accent-dark); }
 #grid .tagged-row .quick-mark { background: white; color: var(--tag-letter); border-color: #786d52; }
 #quick-mark-colours { max-height: 230px; overflow-y: auto; margin-block: 8px; }
@@ -1352,6 +1353,7 @@ tr.gtotal td{background:var(--header);border-top:2px solid var(--border-strong)}
 #grid thead .grid-note-column { background: var(--header); z-index: 5; }
 #grid tbody tr:nth-child(even) .grid-note-column { background: var(--alt); }
 #grid tbody tr.sel .grid-note-column { background: var(--sel); }
+#grid tbody tr.tagged-row .grid-note-column { background: var(--tag-row); }
 .grid-note-button { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 1px 0; color: inherit; font: inherit; cursor: pointer; }
 .grid-note-empty { color: var(--muted); }
 .grid-note-button:hover { text-decoration: underline; }

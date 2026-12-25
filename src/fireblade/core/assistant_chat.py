@@ -161,6 +161,7 @@ class Step:
     rows: int = 0
     text: str = ""
     reason: str = ""
+    finding: dict | None = None
 
 
 @dataclass
@@ -425,7 +426,16 @@ class Chat:
                 text, count = self.tools.call(tool, arguments)
             except (KeyError, ValueError) as error:
                 text, count = "The lookup failed: %s" % error, 0
-            steps.append(Step(tool=tool, arguments=arguments, rows=count, text=text, reason=reason))
+            steps.append(
+                Step(
+                    tool=tool,
+                    arguments=arguments,
+                    rows=count,
+                    text=text,
+                    reason=reason,
+                    finding=getattr(text, "first_finding", None),
+                )
+            )
             evidence.append("--- %s ---\n%s" % (tool, _clip_page(text)))
             return steps[-1]
 
@@ -477,14 +487,21 @@ class Chat:
         for step in steps:
             if step.tool != "findings":
                 continue
+            if step.finding is not None:
+                return step.finding
+            # Older lookup providers return their formatted findings alone.
             for line in step.text.splitlines():
                 if not line.startswith("- "):
                     continue
-                parts = [part.strip() for part in line[2:].split(",")]
-                if len(parts) >= 4:
-                    host = parts[2][3:] if parts[2].lower().startswith("on ") else parts[2]
-                    stamp = parts[3][3:] if parts[3].lower().startswith("at ") else parts[3]
-                    return dict(title=parts[0], level=parts[1], host=host, start=stamp)
+                fields = line[2:].rsplit(", ", 3)
+                if len(fields) == 4:
+                    title, level, host, stamp = fields
+                    return dict(
+                        title=title,
+                        level=level,
+                        host=host.removeprefix("on "),
+                        start=stamp.removeprefix("at "),
+                    )
         return None
 
     # ------------------------------------------------------------------ the check

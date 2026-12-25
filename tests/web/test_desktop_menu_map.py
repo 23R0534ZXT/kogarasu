@@ -9,6 +9,7 @@ to the desktop cannot slip by unmapped.
 import json
 import os
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -93,32 +94,9 @@ def test_the_map_lists_exactly_the_commands_of_the_desktop_window():
         capture_output=True,
         text=True,
         timeout=120,
-        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "FIREBLADE_LANGUAGE": "en"},
     )
     assert done.returncode == 0, done.stderr[-400:]
     commands = json.loads(done.stdout.strip().splitlines()[-1])
-    # The menus' names and some labels are spelled in the window's language; the number of commands of
-    # each menu is not: a command added to or removed from the desktop changes one of these counts.
-    import unicodedata
-
-    def menu_of(command):
-        head = command.partition(" > ")[0]
-        head = unicodedata.normalize("NFKD", head).encode("ascii", "ignore").decode().casefold()
-        return {
-            "affichage": "view",
-            "fichier": "case",
-            "analyse": "analysis",
-            "edition": "edit",
-            "filtres": "filters",
-            "export": "exporter",
-            "aide": "help",
-        }.get(head, head)
-
-    def counts(items):
-        found = {}
-        for item in items:
-            found[menu_of(item)] = found.get(menu_of(item), 0) + 1
-        return found
-
-    assert len(commands) == len(MAP), (len(commands), len(MAP))
-    assert counts(commands) == counts(MAP), (counts(commands), counts(MAP))
+    actual, mapped = Counter(commands), Counter(MAP.keys())
+    assert actual == mapped, {"unmapped": actual - mapped, "stale": mapped - actual}

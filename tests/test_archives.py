@@ -232,14 +232,18 @@ def test_an_archive_no_log_reader_owns_is_opened_and_its_members_read(tmp_path):
     root.mkdir()
     library = Library(root)
     identifier = InvestigationLibrary(root).create("Zip of tables", "", "windows")["id"]
-    library.import_source(identifier, folder, organization="files")
-    labels = {item["label"] for item in library.case(identifier)["analyses"]}
-    names = [item["name"] for item in library.imports(identifier)["collections"][0]["files"]]
-    assert {"events.csv", "more.csv"} <= labels or len(labels) >= 1, (labels, names)
-    assert any("tables.zip!/a/events.csv" in name for name in names) or "tables.zip" in labels, (
-        names
-    )
-    library.close()
+    try:
+        library.import_source(identifier, folder, organization="files")
+        analyses = library.case(identifier)["analyses"]
+        observed = {}
+        for index, analysis in enumerate(analyses):
+            data = library.rows(identifier, index)
+            observed[analysis["label"]] = [row[2] for row in data["rows"]]
+        assert observed == {"events.csv": ["alice"], "more.csv": ["bob"]}
+        names = {item["name"] for item in library.imports(identifier)["collections"][0]["files"]}
+        assert {"tables.zip!/a/events.csv", "tables.zip!/b/more.csv"} <= names
+    finally:
+        library.close()
 
 
 def test_import_recognizes_archive_contents_even_when_extensions_are_missing(tmp_path):

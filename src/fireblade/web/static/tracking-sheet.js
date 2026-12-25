@@ -19,11 +19,18 @@ const investigationSheet = (() => {
   const text = (event, field) => field === "source" ? observationSource(event.origin)
     : field === "time" ? caseTime(event.time) || "" : field === "tags" ? observationTagText(event.tags || []) : String(raw(event, field));
   function rows() {
+    const utc = new Map();
+    function instant(event) {
+      if (!utc.has(event.id)) utc.set(event.id, caseTime(event.time, "UTC").replace(/Z$/, ""));
+      return utc.get(event.id);
+    }
     return [...displayedEvents.values()].filter(event => [...sheet.filters].every(([field, term]) =>
       text(event, field).toLocaleLowerCase().includes(term.toLocaleLowerCase())))
       .sort((a, b) => {
         for (const sort of sheet.sorts) {
-          const result = compare.compare(text(a, sort.field), text(b, sort.field));
+          const result = sort.field === "time"
+            ? Number(instant(a) > instant(b)) - Number(instant(a) < instant(b))
+            : compare.compare(text(a, sort.field), text(b, sort.field));
           if (result) return result * sort.direction;
         }
         return 0;
@@ -301,7 +308,7 @@ const investigationSheet = (() => {
     if (await save(transaction, mode)) { render(); grid().focus({preventScroll: true}); }
   }
   function parseTsv(input) {
-    const rows = [], row = []; let value = "", quoted = false;
+    const rows = [], row = []; let value = "", quoted = false, explicitCell = false;
     const text = input.replace(/^\uFEFF/, "");
     for (let index = 0; index < text.length; index++) {
       const character = text[index];
@@ -309,15 +316,15 @@ const investigationSheet = (() => {
         if (character === '"' && text[index + 1] === '"') { value += '"'; index++; }
         else if (character === '"') quoted = false;
         else value += character;
-      } else if (character === '"' && !value) quoted = true;
+      } else if (character === '"' && !value) { quoted = true; explicitCell = true; }
       else if (character === "\t") { row.push(value); value = ""; }
       else if (character === "\n" || character === "\r") {
         if (character === "\r" && text[index + 1] === "\n") index++;
-        row.push(value); rows.push([...row]); row.length = 0; value = "";
+        row.push(value); rows.push([...row]); row.length = 0; value = ""; explicitCell = false;
       } else value += character;
     }
     if (quoted) throw new Error("The pasted text has an unclosed quoted cell.");
-    if (value || row.length || !rows.length) { row.push(value); rows.push(row); }
+    if (value || row.length || explicitCell || !rows.length) { row.push(value); rows.push(row); }
     return rows;
   }
   function selectedMatrix() {

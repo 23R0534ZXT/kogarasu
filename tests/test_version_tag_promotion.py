@@ -114,3 +114,69 @@ else:
             assert actual[ref + ":0.16.7"] == state[ref + ":0.16.7-r9"]
             assert actual[ref + ":0.16.7-r9"] == state[ref + ":0.16.7-r9"]
             assert actual[ref + ":latest"] == state[ref + ":latest"]
+
+
+@pytest.mark.parametrize("outcome", ["commit", "copy fails", "inspect fails"])
+def test_qualified_pair_restores_previous_aliases_on_promotion_failure(tmp_path, outcome):
+    docker = tmp_path / "docker"
+    state_file = tmp_path / "registry.json"
+    docker.write_text(
+        f"#!{sys.executable}\n"
+        + r"""import json, os, sys
+from pathlib import Path
+path = Path(os.environ["TEST_REGISTRY"])
+data = json.loads(path.read_text())
+_, _, action, *args = sys.argv[1:]
+if action == "inspect":
+    ref = args[0]
+    if data["outcome"] == "inspect fails" and ref.endswith("/kagarasu-host:latest"):
+        sys.exit("registry unavailable")
+    if '@' in ref:
+        digest = ref.split('@')[1]
+    else:
+        digest = data["tags"].get(ref)
+        if digest is None:
+            sys.exit(f"ERROR: {ref}: not found")
+    print("Digest: " + digest)
+else:
+    assert action == "create" and args[:2] == ["--prefer-index=false", "-t"]
+    target, source = args[2:]
+    digest = source.split('@')[1]
+    data["tags"][target] = digest
+    data["changes"].append(target)
+    path.write_text(json.dumps(data))
+    if data["outcome"] == "copy fails" and len(data["changes"]) == 3:
+        sys.exit("connection lost after updating a tag")
+""",
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+    registry = "ghcr.io/example"
+    base = "sha256:" + "0" * 64
+    host = "sha256:" + "1" * 64
+    driver = "sha256:" + "2" * 64
+    before = {f"{registry}/{image}:latest": base for image in IMAGES}
+    state_file.write_text(json.dumps({"outcome": outcome, "tags": before, "changes": []}))
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/promote_host_images.sh"), registry, host, driver, "latest"],
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "TEST_REGISTRY": str(state_file),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    after = json.loads(state_file.read_text())
+    if outcome == "commit":
+        assert result.returncode == 0, result.stderr
+        assert after["tags"] == {
+            f"{registry}/{image}:latest": driver if image.endswith("driver") else host
+            for image in IMAGES
+        }
+    else:
+        assert result.returncode != 0
+        assert after["tags"] == before
+        if outcome == "inspect fails":
+            assert after["changes"] == []

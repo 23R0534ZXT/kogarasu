@@ -32,9 +32,8 @@ def client(tmp_path):
 @pytest.mark.parametrize("route", ROUTES)
 def test_missing_case_is_not_found(client, route, identifier):
     answer = client.get(route.format(identifier=identifier))
-    assert answer.status_code < 500, answer.text
-    if answer.status_code >= 400:
-        assert re.search(r"case", answer.json()["detail"], re.IGNORECASE)
+    assert answer.status_code == 404, answer.text
+    assert re.search(r"case", answer.json()["detail"], re.IGNORECASE)
 
 
 def test_a_case_read_after_it_left_the_library_is_not_found(client, tmp_path):

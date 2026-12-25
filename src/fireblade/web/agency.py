@@ -142,7 +142,7 @@ class CaseContainer:
         # On the private network the container's name is its address; nothing is published.
         return f"http://{self.name}:{self.port}"
 
-    def inspect_owned(self, reference: str) -> DockerInstance | None:
+    def inspect_owned(self, reference: str, *, checked: bool = False) -> DockerInstance | None:
         """Return Docker's immutable ID, state and image only for this case's mount."""
         details = self.docker.run(
             "container",
@@ -150,25 +150,38 @@ class CaseContainer:
             "-f",
             "{{.Id}}\n{{.State.Status}}\n{{.Image}}\n{{json .Config.Labels}}\n{{json .Mounts}}",
             reference,
-            check=False,
+            check=checked,
         ).splitlines()
         if len(details) != 5:
+            if checked:
+                raise DockerError("Could not verify the case container's state and ownership.")
             return None
         container_id, state, image, labels_json, mounts_json = details
         labels = json.loads(labels_json) or {}
+        mounts = json.loads(mounts_json)
+        bound_here = any(
+            mount.get("Type") == "bind" and mount.get("Source") == str(self.volume)
+            for mount in mounts
+        )
         if (
             labels.get(ROLE_LABEL) != "case"
             or labels.get(CASE_LABEL) != self.identifier
             or labels.get(DRIVER_LABEL, self.driver_id) != self.driver_id
         ):
+            if checked and bound_here:
+                raise DockerError(
+                    "A container mounts this case but its ownership cannot be verified."
+                )
             return None
-        library = [m for m in json.loads(mounts_json) if m.get("Destination") == "/data/library"]
+        library = [m for m in mounts if m.get("Destination") == "/data/library"]
         if (
             len(library) == 1
             and library[0].get("Type") == "bind"
             and library[0].get("Source") == str(self.volume)
         ):
             return DockerInstance(container_id, state, image)
+        if checked and bound_here:
+            raise DockerError("A container mounts this case outside its expected library.")
         return None
 
     def state(self) -> str:
@@ -499,7 +512,9 @@ class Agency:
 
     # -- one case, one container ------------------------------------------
 
-    def container(self, identifier: str, *, existing_name: str = "") -> CaseContainer:
+    def container(
+        self, identifier: str, *, existing_name: str = "", adopt_legacy: bool = True
+    ) -> CaseContainer:
         self.volumes.folder(identifier)  # validated here, not in a docker argument
         environment = {"FIREBLADE_CERTIFICATES": str(self.host_certificates)}
         for key in ("FIREBLADE_FEEDBACK_URL", "FIREBLADE_OFFLINE"):
@@ -519,7 +534,7 @@ class Agency:
         if existing_name:
             if existing_name == legacy_name:
                 case.name = legacy_name
-        elif case.inspect_owned(legacy_name):
+        elif adopt_legacy and case.inspect_owned(legacy_name):
             case.name = legacy_name
         return case
 
@@ -723,6 +738,24 @@ class Agency:
             with self.lock:
                 self.erasing.discard(identifier)
 
+    def _erasure_containers(self, identifier):
+        canonical = self.container(identifier, adopt_legacy=False).name
+        legacy = f"fireblade-case-{identifier[:8]}"
+        # A successful daemon listing distinguishes absence from Docker being unavailable.
+        listing = self.docker.run("ps", "-a", "--format", '{{.Names}}|{{.Label "fireblade.case"}}')
+        owned = []
+        for line in listing.splitlines():
+            name, marker, label = line.partition("|")
+            if not name or not marker:
+                raise DockerError("Could not verify the daemon's list of containers.")
+            if name in (canonical, legacy) or label == identifier:
+                case = self.container(identifier, adopt_legacy=False)
+                case.name = name
+                instance = case.inspect_owned(name, checked=True)
+                if instance:
+                    owned.append((case, instance))
+        return owned
+
     def _destroy_reserved(self, identifier, payload, *, on_progress):
         payload = payload or {}
         # The certificate folder is the driver's own: it is mounted from the host, and a
@@ -760,15 +793,22 @@ class Agency:
                     f"Preserve or move {self.host_volumes / identifier / legacy.relative_to(library_root)} before erasure."
                 )
         with self.lock:
-            case = self.container(identifier)
-            instance = case.inspect_owned(case.name)
-            if instance:
-                if instance.state in ACTIVE_STATES and (instance.state != "running" or case.busy()):
-                    raise DockerError("This case is busy. Finish running work before erasure.")
-                if on_progress:
-                    on_progress("Stopping the case container", percent=1.0)
-                case.stop()
-                case.remove()
+            owned = self._erasure_containers(identifier)
+            if len(owned) > 1:
+                raise DockerError(
+                    "Several containers claim this case. Reconcile them before erasure."
+                )
+            for case, instance in owned:
+                if instance.state == "running" and not case.busy():
+                    if on_progress:
+                        on_progress("Stopping the case container", percent=1.0)
+                    self.docker.run("stop", instance.identifier)
+                elif instance.state not in {"created", "exited", "dead"}:
+                    raise DockerError("The case container is busy or its stop state is uncertain.")
+                # Non-forced removal succeeds only once Docker confirms it is stopped.
+                self.docker.run("rm", instance.identifier)
+            if owned and self._erasure_containers(identifier):
+                raise DockerError("The case container is still present. Erasure was refused.")
             self.opened.pop(identifier, None)
         extras = [str(path) for path in owned_outputs]
 

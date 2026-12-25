@@ -457,9 +457,7 @@ def audit(
                         "Les filtres de cette vue ne retiennent aucune ligne.",
                         "Ce résultat ne constitue pas une absence sur l’ensemble des données.",
                     )
-                candidates = discover_time_columns(
-                    case, document.view.timestamp_columns or ([3] if case.sparse else [])
-                )
+                candidates = discover_time_columns(case, document.view.timestamp_columns)
                 first = candidates[0] if candidates else None
                 index = first[0] if isinstance(first, tuple) else first
                 zone = "UTC"
@@ -1002,7 +1000,9 @@ def export_report(target, report, protected=()):
         ) as stream:
             temporary = Path(stream.name)
         if target.suffix.lower() == ".csv":
-            with temporary.open("w", encoding="utf-8-sig", newline="") as stream:
+            with temporary.open(
+                "w", encoding="utf-8-sig", errors="backslashreplace", newline=""
+            ) as stream:
                 writer = csv.writer(stream)
                 writer.writerow(
                     [
@@ -1038,7 +1038,11 @@ def export_report(target, report, protected=()):
                         ]
                     )
         else:
-            temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.write_text(
+                json.dumps(report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+                errors="backslashreplace",
+            )
         check()
         os.replace(temporary, target)
     finally:
@@ -1052,9 +1056,7 @@ def save_report(path, report):
     path = Path(path)
     if path.is_symlink():
         raise ValueError("Le bilan de couverture est un lien")
-    if len(json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8")) > 32 * 1024**2:
-        raise ValueError("Bilan de couverture limité à 32 Mio ; exporter le résultat séparément")
-    write_json(path, report)
+    write_json(path, report, max_bytes=32 * 1024**2)
 
 
 def load_report(path):

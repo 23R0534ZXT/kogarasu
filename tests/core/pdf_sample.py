@@ -34,7 +34,13 @@ def build_pdf(text="Paiement du 14/11/2026 confirmé", pages=1, page_size=(240, 
         if body is None:
             objects.append(b"<< /Length 0 >>\nstream\n\nendstream")
         else:
-            stream = b"BT /F1 12 Tf 20 150 Td (" + body.encode("cp1252") + b") Tj ET"
+            literal = (
+                body.encode("cp1252")
+                .replace(b"\\", b"\\\\")
+                .replace(b"(", b"\\(")
+                .replace(b")", b"\\)")
+            )
+            stream = b"BT /F1 12 Tf 20 150 Td (" + literal + b") Tj ET"
             objects.append(
                 b"<< /Length "
                 + str(len(stream)).encode("ascii")

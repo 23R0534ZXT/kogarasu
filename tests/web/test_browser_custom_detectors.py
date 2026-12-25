@@ -1,10 +1,16 @@
 """Create and use a local detection rule from the catalogue."""
 
+import os
+
+import pytest
 from _audit import command
 
 from fireblade.web.service import Library
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("FIREBLADE_TEST_IMAGE")), reason="substitutes in-process rule directories"
+)
 def test_new_rule_can_be_reviewed_disabled_reopened_and_removed(page, tmp_path, monkeypatch):
     folder = tmp_path / "pack"
     folder.mkdir()

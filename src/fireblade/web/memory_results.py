@@ -17,8 +17,9 @@ from fireblade.core.csv_chunks import file_identity
 from fireblade.core.engine import Case
 from fireblade.web.service import _case_operation
 
-GRID_STATUSES = {"complete", "empty"}
+GRID_STATUSES = {"complete", "empty", "partial"}
 RESULT_STATUSES = GRID_STATUSES | {"error", "timeout"}
+TIMELINE = "volatility3.plugins.timeliner.Timeliner"
 
 
 def _digest(value):
@@ -62,7 +63,8 @@ def _manifest(raw_manifest, attempt):
             or status not in RESULT_STATUSES
             or type(count) is not int
             or count < 0
-            or (status != "complete" and count != 0)
+            or (status not in {"complete", "partial"} and count != 0)
+            or (status == "partial" and plugin_id not in {TIMELINE, TIMELINE + "Graph"})
         ):
             raise ValueError("Invalid or duplicated memory plugin result.")
         plugin_ids.add(plugin_id)
@@ -72,8 +74,8 @@ def _manifest(raw_manifest, attempt):
             if status not in GRID_STATUSES or not name.endswith(".csv") or name.casefold() in names:
                 raise ValueError("Invalid memory grid output.")
             names.add(name.casefold())
-        elif status == "complete" or digest is not None:
-            raise ValueError("A completed memory grid must identify its CSV and digest.")
+        elif status in {"complete", "partial"} or digest is not None:
+            raise ValueError("A published memory grid must identify its CSV and digest.")
         fields = entry.get("fields")
         if fields is not None and (
             not isinstance(fields, list)
@@ -84,6 +86,8 @@ def _manifest(raw_manifest, attempt):
         error = entry.get("error")
         if error is not None and not isinstance(error, str):
             raise ValueError("Invalid memory result diagnostic.")
+        if status == "partial":
+            _text(error, "timeline diagnostic", 100_000)
         result = {
             "plugin_id": plugin_id,
             "title": _text(entry.get("title"), "plugin title", 400),

@@ -13,6 +13,11 @@ from fireblade.core.tle_layout_export import write_tle_layout
 
 ROOT = Path(__file__).parents[1] / "fixtures/tle-layouts"
 MANIFEST = json.loads((ROOT / "upstream-layouts.json").read_text())
+HISTORY_LAYOUTS = {
+    "TLEFileTimelines.ForensicTimeline.layout",
+    "TLEFileTimelines.PsortTimeline.layout",
+    "TLEFileTimelines.SuperTimeline.layout",
+}
 
 
 @pytest.mark.parametrize("entry", MANIFEST["files"], ids=lambda entry: entry["file"])
@@ -30,10 +35,15 @@ def test_all_published_layouts_import_and_export_with_pinned_provenance(tmp_path
         if name and name not in headers:
             headers.append(name)
     before = read_tle_layout(source, headers)
-    assert not before.warnings
+    assert before.warnings == (
+        ["Historique des filtres Timeline Explorer non repris."]
+        if entry["file"] in HISTORY_LAYOUTS
+        else []
+    )
     exported = tmp_path / "exported.layout"
     write_tle_layout(exported, headers, before.view, before.columns)
     after = read_tle_layout(exported, headers)
+    assert not after.warnings
     assert [(c["column"], c["position"], c["width"]) for c in after.columns] == [
         (c["column"], c["position"], c["width"]) for c in before.columns
     ]
@@ -41,5 +51,8 @@ def test_all_published_layouts_import_and_export_with_pinned_provenance(tmp_path
     assert after.view.search == before.view.search
     assert after.view.pinned_columns == before.view.pinned_columns
     assert after.view.right_pinned_columns == before.view.right_pinned_columns
-    assert len(after.view.format_rules) == len(before.view.format_rules)
+    assert [rule.condition for rule in after.view.format_rules] == [
+        rule.condition for rule in before.view.format_rules
+    ]
+    assert after.view.expression == before.view.expression
     assert after.view.layout_styles == before.view.layout_styles

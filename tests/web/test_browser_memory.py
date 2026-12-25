@@ -606,15 +606,21 @@ def test_large_memory_upload_resumes_at_the_confirmed_offset(server):
     }
     sources = []
     pending_chunks = []
+    verified = []
 
     def write_chunk(route):
         assert route.request.method == "PUT"
-        assert int(route.request.url.rsplit("/", 1)[-1]) == receipt["offset"]
-        if receipt["offset"] == 0:
+        offset = int(route.request.url.rsplit("/", 1)[-1])
+        assert offset == receipt["offset"]
+        body = route.request.post_data_buffer
+        if offset == 0:
+            assert len(body) == chunk_size and body[0] == 0xA5 and not any(body[1:])
             pending_chunks.append(route)
         else:
+            assert body == b"\x3c"
             receipt["offset"] = source["size"]
             route.fulfill(json=receipt)
+        verified.append((offset, len(body)))
 
     def complete(route):
         assert receipt["offset"] == source["size"]
@@ -643,7 +649,10 @@ def test_large_memory_upload_resumes_at_the_confirmed_offset(server):
         dialog.get_by_label("Memory image file").evaluate(
             """(input, size) => {
             const transfer = new DataTransfer();
-            transfer.items.add(new File([new Uint8Array(size)], 'WK-03.raw'));
+            const data = new Uint8Array(size);
+            data[0] = 0xA5;
+            data[size - 1] = 0x3C;
+            transfer.items.add(new File([data], 'WK-03.raw'));
             input.files = transfer.files;
         }""",
             source["size"],
@@ -663,6 +672,7 @@ def test_large_memory_upload_resumes_at_the_confirmed_offset(server):
         expect(dialog.get_by_role("status")).to_contain_text("Upload paused")
         dialog.get_by_role("button", name="Resume upload", exact=True).click()
         expect(page.get_by_label("Image", exact=True)).to_have_value("dump")
+        assert verified == [(0, chunk_size), (chunk_size, 1)]
 
 
 def test_memory_yara_run_references_selected_rule_revisions(server):

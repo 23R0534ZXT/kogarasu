@@ -118,15 +118,15 @@ def test_a_difference_is_reported_and_a_pinned_failure_fails_the_run():
         "one of two files has no line"
     )
     assert (
-        by_name["catscale-Persistance"].verdict == host_recette.INFO
+        by_name["catscale-Persistance"].verdict == host_recette.FAIL
         and by_name["catscale-Persistance"].actual == 7
     )
     failing = {"scenarios": [{"checks": [vars(item) for item in checks]}]}
     assert host_recette.verdict(failing, strict=False) == 1
-    only_info = {"scenarios": [{"checks": [vars(by_name["catscale-Persistance"])]}]}
+    wrong_rows = {"scenarios": [{"checks": [vars(by_name["catscale-Persistance"])]}]}
     assert (
-        host_recette.verdict(only_info, strict=False) == 0
-        and host_recette.verdict(only_info, strict=True) == 1
+        host_recette.verdict(wrong_rows, strict=False) == 1
+        and host_recette.verdict(wrong_rows, strict=True) == 1
     )
 
 

@@ -92,50 +92,79 @@ def wrap(line: str, width: int = CHARS_PER_LINE) -> list[str]:
     return out
 
 
-_NARROW = set("iljtfI.,:;'|!() ")
-_WIDE = set("MWmw@%")
+# Standard Helvetica advances for WinAnsi bytes 32–255, in thousandths of an em.
+# Helvetica-compatible values are also published in the Nimbus Sans AFM metrics.
+# fmt: off
+HELVETICA_ADVANCES = (
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333,
+    278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278,
+    584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278,
+    500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944,
+    667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556,
+    278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500,
+    278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584, 0, 556, 0,
+    222, 556, 333, 1000, 556, 556, 333, 1000, 667, 333, 1000, 0, 611, 0,
+    0, 222, 222, 333, 333, 350, 556, 1000, 333, 1000, 500, 333, 944, 0,
+    500, 667, 278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556,
+    584, 333, 737, 333, 400, 584, 333, 333, 333, 556, 537, 278, 333, 333,
+    365, 556, 834, 834, 834, 611, 667, 667, 667, 667, 667, 667, 1000, 722,
+    667, 667, 667, 667, 278, 278, 278, 278, 722, 722, 778, 778, 778, 778,
+    778, 584, 778, 722, 722, 722, 722, 667, 667, 611, 556, 556, 556, 556,
+    556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, 556, 556,
+    556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500,
+)
+
+HELVETICA_BOLD_ADVANCES = (
+    278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333,
+    278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333,
+    584, 584, 584, 611, 975, 722, 722, 722, 722, 667, 611, 778, 722, 278,
+    556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944,
+    667, 667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556,
+    333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556,
+    333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584, 0, 556, 0,
+    278, 556, 500, 1000, 556, 556, 333, 1000, 667, 333, 1000, 0, 611, 0,
+    0, 278, 278, 500, 500, 350, 556, 1000, 333, 1000, 556, 333, 944, 0,
+    500, 667, 278, 333, 556, 556, 556, 556, 280, 556, 333, 737, 370, 556,
+    584, 333, 737, 333, 400, 584, 333, 333, 333, 611, 556, 278, 333, 333,
+    365, 556, 834, 834, 834, 611, 722, 722, 722, 722, 722, 722, 1000, 722,
+    667, 667, 667, 667, 278, 278, 278, 278, 722, 722, 778, 778, 778, 778,
+    778, 584, 778, 722, 722, 722, 722, 667, 667, 611, 556, 556, 556, 556,
+    556, 556, 889, 556, 556, 556, 556, 556, 278, 278, 278, 278, 611, 611,
+    611, 611, 611, 611, 611, 584, 611, 611, 611, 611, 611, 556, 611, 556,
+)
+# fmt: on
 
 
-def _width(text: str, size: float) -> float:
-    """Helvetica width by class of glyph: close enough to never overrun a column."""
-    return sum(_glyph_width(char) for char in text) * size
+def _width(text: str, size: float, *, bold: bool = False) -> float:
+    widths = HELVETICA_BOLD_ADVANCES if bold else HELVETICA_ADVANCES
+    return sum(widths[byte - 32] for byte in text.encode("cp1252") if byte >= 32) * size / 1000
 
 
-def _glyph_width(char):
-    if char in _NARROW:
-        return 0.3
-    if char in _WIDE:
-        return 0.85
-    if char.isupper():
-        return 0.7
-    if char.isdigit():
-        return 0.56
-    return 0.54
-
-
-def wrap_width(text: str, points: float, size: float) -> list[str]:
+def wrap_width(text: str, points: float, size: float, *, bold=False) -> list[str]:
     """Wrap on spaces so that no line is wider than `points`; a long token is cut."""
     if "\n" in text:
-        return [line for raw in text.split("\n") for line in wrap_width(raw, points, size)]
+        return [
+            line for raw in text.split("\n") for line in wrap_width(raw, points, size, bold=bold)
+        ]
     if points < size:
         raise ValueError("A PDF column is too narrow for readable text.")
     out, current = [], ""
     current_width = 0.0
     for word in text.split(" "):
-        word_width = _width(word, size)
+        word_width = _width(word, size, bold=bold)
         if word_width > points:
             if current:
                 out.append(current)
                 current, current_width = "", 0.0
             start, measured = 0, 0.0
             for i, char in enumerate(word):
-                width = _glyph_width(char) * size
+                width = _width(char, size, bold=bold)
                 if measured + width > points and i > start:
                     out.append(word[start:i])
                     start, measured = i, 0.0
                 measured += width
             word, word_width = word[start:], measured
-        separator = size * _glyph_width(" ") if current else 0
+        separator = _width(" ", size, bold=bold) if current else 0
         if current_width + separator + word_width <= points:
             current += (" " if current else "") + word
             current_width += separator + word_width
@@ -326,7 +355,7 @@ def _layout(blocks):
                 pages.append(_Page())
         elif kind in HEADING_STYLE:
             size, leading, after = HEADING_STYLE[kind]
-            lines = wrap_width(block[1], TEXT_WIDTH, size)
+            lines = wrap_width(block[1], TEXT_WIDTH, size, bold=True)
             need(leading * len(lines) + after + 2 * LEADING)
             page().y -= 4
             for line in lines:
@@ -346,15 +375,15 @@ def _layout(blocks):
             header = rows[0] if all(cell[1] for cell in rows[0]) else None
             body = rows[1:] if header else rows
 
-            def wrapped(row, widths=widths):
+            def wrapped(row, widths=widths, *, bold=False):
                 return [
-                    wrap_width(row[i][0], widths[i] - 2 * CELL_PAD, TABLE_SIZE)
+                    wrap_width(row[i][0], widths[i] - 2 * CELL_PAD, TABLE_SIZE, bold=bold)
                     if i < len(row)
                     else [""]
                     for i in range(len(widths))
                 ]
 
-            header_cells = wrapped(header) if header else None
+            header_cells = wrapped(header, bold=True) if header else None
 
             def capacity():
                 return max(0, int((page().y - MARGIN_BOTTOM - 14 - 4) // TABLE_LEADING))

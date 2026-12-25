@@ -231,9 +231,15 @@ def test_invalid_manifest_is_rejected_before_any_result_is_published(memory_case
                 "plugin_id": entry["plugin_id"],
             }
         )
+    case_folder = library.library.folder(case_id)
+    original = (case_folder / "case.json").read_bytes()
+    collections = case_folder / "collections"
+    artifacts = sorted(collections.rglob("*"))
     with pytest.raises(ValueError):
         publish(memory_case, value)
     assert library.case(case_id)["analyses"] == []
+    assert sorted(collections.rglob("*")) == artifacts
+    assert (case_folder / "case.json").read_bytes() == original
 
 
 def test_published_plugin_cannot_be_replaced_by_a_different_manifest(memory_case):

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import urllib.error
 from dataclasses import dataclass
 from pathlib import Path
@@ -220,32 +221,41 @@ class Assistant:
 
 
 _SERVERS = {}
+_SERVER_LOCK = threading.RLock()
 
 
 def shared_server(root, assistant=None):
     """One engine per installation, started on first use and reused for the next question.
 
-    Loading the weights costs tens of seconds on four cores; paying that again for every
-    follow-up would make the chat unusable. The server is stopped by ``close_servers()``
-    when the window closes, and by nothing else.
+    Loading weights again is necessary when the configured model or runtime changes.
     """
     key = str(Path(root).resolve())
-    server = _SERVERS.get(key)
-    if server is not None and server.process is not None and server.process.poll() is None:
-        return server
     assistant = assistant or Assistant(root)
-    server = Server(assistant.runtime, assistant.weights)
-    server.start()
-    _SERVERS[key] = server
-    return server
+    with _SERVER_LOCK:
+        server = _SERVERS.pop(key, None)
+        if server is not None:
+            if (
+                server.process is not None
+                and server.process.poll() is None
+                and server.model_path == assistant.weights
+                and server.server_path == assistant.runtime
+            ):
+                _SERVERS[key] = server
+                return server
+            server.stop()
+        server = Server(assistant.runtime, assistant.weights)
+        server.start()
+        _SERVERS[key] = server
+        return server
 
 
 def close_servers():
-    for key, server in list(_SERVERS.items()):
-        try:
-            server.stop()
-        finally:
-            _SERVERS.pop(key, None)
+    with _SERVER_LOCK:
+        for key, server in list(_SERVERS.items()):
+            try:
+                server.stop()
+            finally:
+                _SERVERS.pop(key, None)
 
 
 def answer(root, pack, question="", memory_mb=None, progress=None, schema=None):
@@ -277,8 +287,11 @@ def answer(root, pack, question="", memory_mb=None, progress=None, schema=None):
         # The engine can die mid-answer, and did: on eight gigabytes the weights plus a
         # long context leave little room, and the socket is simply refused afterwards.
         # Starting a fresh engine and asking once more turns a dead feature into a delay.
-        server.stop()
-        _SERVERS.pop(str(Path(root).resolve()), None)
+        with _SERVER_LOCK:
+            server.stop()
+            key = str(Path(root).resolve())
+            if _SERVERS.get(key) is server:
+                _SERVERS.pop(key, None)
         restarted = True
         server = shared_server(root, assistant)
         result = ask(server.port, prompt, schema=schema)

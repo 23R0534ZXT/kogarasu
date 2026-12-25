@@ -32,6 +32,7 @@ on:
       - 'scripts/host_release.py'
       - 'scripts/build_offline_package.sh'
       - 'scripts/test_offline_package.sh'
+      - 'scripts/promote_host_images.sh'
       - '.github/workflows/containers.yml'
     tags: ['v*', 'container/v*']
   workflow_dispatch:
@@ -126,6 +127,7 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       revision: ${{ steps.release_tag.outputs.revision }}
+      stable: ${{ steps.release_tag.outputs.stable }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate release tag against the checked-out project
@@ -151,9 +153,6 @@ jobs:
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=raw,value=${{ steps.release_tag.outputs.revision || 'unused' }},enable=${{ steps.release_tag.outputs.revision != '' }}
-            type=semver,pattern={{version}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}
-            type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}
       - name: Build and push the case image
         id: build
         uses: docker/build-push-action@v6
@@ -196,9 +195,6 @@ jobs:
             type=raw,value=edge,enable={{is_default_branch}}
             type=sha,prefix=sha-
             type=raw,value=${{ steps.release_tag.outputs.revision || 'unused' }},enable=${{ steps.release_tag.outputs.revision != '' }}
-            type=semver,pattern={{version}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.release_tag.outputs.stable == 'true' }}
-            type=raw,value=latest,enable=${{ steps.release_tag.outputs.stable == 'true' }}
       - name: Build and push the driver image
         id: build
         uses: docker/build-push-action@v6
@@ -256,16 +252,19 @@ jobs:
           version="${TAG#v}"
           out="$RUNNER_TEMP/offline"
           mkdir -p "$out"
-          archive_digest=""
+          for attempt in {1..30}; do
+            if release=$(gh release view "$TAG" --json assets,isDraft,isImmutable); then break; fi
+            sleep 10
+          done
+          [[ -n "$release" ]]
           if [[ -n "$REVISION" ]]; then
-            release=$(gh release view "$TAG" --json assets,isDraft,isImmutable)
             if ! jq -e '.isDraft == false and .isImmutable == false' <<< "$release" >/dev/null; then
               echo "The base release must be published and accept additional assets." >&2
               exit 1
             fi
-            archive_digest=$(jq -r --arg name "$ASSET" '.assets[] | select(.name == $name) |
-              if .state == "uploaded" then .digest // "invalid" else "invalid" end' <<< "$release")
           fi
+          archive_digest=$(jq -r --arg name "$ASSET" '.assets[] | select(.name == $name) |
+            if .state == "uploaded" then .digest // "invalid" else "invalid" end' <<< "$release")
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/kogarasu@$HOST_DIGEST"
           docker pull --platform linux/amd64 "$image"
           image_id=$(docker image inspect -f '{{.Id}}' "$image")
@@ -305,8 +304,7 @@ jobs:
           set -euo pipefail
           scripts/test_offline_package.sh "$RUNNER_TEMP/offline/$ASSET"
           [[ $(docker image inspect -f '{{.Id}}' "kogarasu-offline:${TAG#v}") == "$EXPECTED_IMAGE_ID" ]]
-      - name: Attach the qualified revision
-        if: env.REVISION != ''
+      - name: Attach the qualified archive and SHA-256
         shell: bash
         env:
           TAG: ${{ steps.package.outputs.release }}
@@ -335,24 +333,6 @@ jobs:
           # Upload the archive first so a retry can recover a missing checksum from it.
           upload "$asset"
           upload "$asset.sha256"
-      - name: Attach qualified archive and SHA-256 to the matching release
-        if: env.REVISION == ''
-        shell: bash
-        env:
-          TAG: ${{ steps.package.outputs.release }}
-          ASSET: ${{ steps.package.outputs.asset }}
-        run: |
-          set -euo pipefail
-          # Tag-triggered release.yml runs in parallel; manual release dispatch creates it first.
-          for attempt in {1..30}; do
-            if gh release view "$TAG" >/dev/null 2>&1; then
-              break
-            fi
-            sleep 10
-          done
-          gh release view "$TAG" >/dev/null
-          asset="$RUNNER_TEMP/offline/$ASSET"
-          gh release upload "$TAG" "$asset" "$asset.sha256" --clobber
 
   offline-backfill:
     name: Backfill an existing release with a qualified offline package
@@ -426,76 +406,67 @@ jobs:
           } > "$RUNNER_TEMP/new-release.md"
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/new-release.md"
 
-  promote-revision:
-    name: Promote tested container revision
-    if: startsWith(github.ref, 'refs/tags/container/v')
-    needs: [host, driver, offline]
+  qualify-pair:
+    name: Qualify the exact Host and Driver images
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/container/v')
+    needs: [host, driver]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Promote the built Host and Driver digests
-        id: promote
+      - name: Load the two candidate digests
         env:
           HOST_DIGEST: ${{ needs.host.outputs.digest }}
           DRIVER_DIGEST: ${{ needs.driver.outputs.digest }}
-          REVISION: ${{ needs.host.outputs.revision }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
           set -euo pipefail
-          [[ "$HOST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$DRIVER_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          [[ "$REVISION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-r[1-9][0-9]*$ ]]
+          [[ "$HOST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$DRIVER_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
-          docker buildx imagetools inspect "$registry/kogarasu@$HOST_DIGEST"
-          docker buildx imagetools inspect "$registry/kogarasu-driver@$DRIVER_DIGEST"
-          # Smoke-test the exact published Host image with an empty, isolated case library.
-          docker pull "$registry/kogarasu@$HOST_DIGEST"
-          smoke=$(docker run -d "$registry/kogarasu@$HOST_DIGEST")
-          trap 'docker rm -f "$smoke" >/dev/null 2>&1 || true' EXIT
-          expected="${REVISION%-r*}"
-          ready=false
-          for attempt in {1..30}; do
-            if docker exec "$smoke" python -c 'import json,sys,urllib.request; d=json.load(urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=3)); assert d["status"] == "ok" and d["version"] == sys.argv[1] and d["cases"] == 0 and d["errors"] == 0' "$expected" 2>/dev/null; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          if [[ "$ready" != true ]]; then
-            docker logs "$smoke"
-            exit 1
-          fi
-          docker exec "$smoke" python -c 'from fireblade.core.external_archives import KINDS, available; assert all(available(kind) for kind in KINDS)'
-          docker rm -f "$smoke" >/dev/null
-          trap - EXIT
-          current_release=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          if [[ "$current_release" != "v$expected" ]]; then
-            echo "Release $current_release is current; the revision is available by its pinned tag."
-            exit 0
-          fi
-          previous=$(docker buildx imagetools inspect "$registry/kogarasu:latest" | awk '$1 == "Digest:" {print $2}')
-          [[ "$previous" =~ ^sha256:[0-9a-f]{64}$ ]]
-          echo "previous=$previous" >> "$GITHUB_OUTPUT"
-          for image in kogarasu-driver kagarasu-driver; do
-            docker buildx imagetools create --prefer-index=false \
-              -t "$registry/$image:$expected" -t "$registry/$image:latest" "$registry/$image@$DRIVER_DIGEST"
-          done
-          for image in kogarasu kogarasu-host kagarasu kagarasu-host; do
-            docker buildx imagetools create --prefer-index=false \
-              -t "$registry/$image:$expected" -t "$registry/$image:latest" "$registry/$image@$HOST_DIGEST"
-          done
-      - name: Verify the README update command from GitHub
-        if: steps.promote.outputs.previous != '' && github.repository == '23R0534ZXT/kogarasu'
+          docker pull --platform linux/amd64 "$registry/kogarasu@$HOST_DIGEST"
+          docker pull --platform linux/amd64 "$registry/kogarasu-driver@$DRIVER_DIGEST"
+          docker tag "$registry/kogarasu@$HOST_DIGEST" kogarasu-host:qualification
+          docker tag "$registry/kogarasu-driver@$DRIVER_DIGEST" kogarasu-driver:qualification
+          docker run --rm --network none --entrypoint python kogarasu-host:qualification \
+            -c 'from fireblade.core.external_archives import KINDS, available; assert all(available(kind) for kind in KINDS)'
+      - name: Exercise the Driver and Host through their browser interface
         env:
-          PREVIOUS: ${{ steps.promote.outputs.previous }}
+          DOCKER_HOST: unix:///var/run/docker.sock
+          TMPDIR: ${{ runner.temp }}/pair
+          FIREBLADE_DRIVER_TEST_IMAGE: kogarasu-driver:qualification
+          FIREBLADE_HOST_TEST_IMAGE: kogarasu-host:qualification
+        run: |
+          set -euo pipefail
+          mkdir -p "$TMPDIR"
+          python -m pip install httpx playwright pytest
+          python -m pip install -e . --no-deps
+          python -m playwright install --with-deps chromium
+          python -m pytest tests/integration/test_release_0181_driver.py -q \
+            -p no:cacheprovider --confcutdir=tests/integration --junitxml="$RUNNER_TEMP/pair.xml"
+          python - <<'PYQUAL'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+
+          report = Path(os.environ["RUNNER_TEMP"]) / "pair.xml"
+          cases = ET.parse(report).findall(".//testcase")
+          assert len(cases) == 1 and cases[0].get("name") == "test_real_driver_lifecycle_preserves_notes_and_isolates_cases"
+          assert all(cases[0].find(kind) is None for kind in ("failure", "error", "skipped"))
+          PYQUAL
+      - name: Verify the updater against the candidate digest before promotion
+        if: github.repository == '23R0534ZXT/kogarasu' && (needs.host.outputs.stable == 'true' || needs.host.outputs.revision != '')
+        env:
           EXPECTED: ${{ needs.host.outputs.digest }}
         shell: bash
         run: |
@@ -506,10 +477,28 @@ jobs:
           cd "$work"
           mkdir cases imports
           chmod 0777 imports
+          previous=$(docker buildx imagetools inspect "$image" | awk '$1 == "Digest:" {print $2}')
+          [[ "$previous" =~ ^sha256:[0-9a-f]{64}$ ]]
+          PREVIOUS=$previous
           previous="$repository@$PREVIOUS"
+          export UPDATE_DOCKER UPDATE_ALIAS="$image" UPDATE_CANDIDATE="$repository@$EXPECTED"
+          UPDATE_DOCKER=$(command -v docker)
+          mkdir bin
+          cat > bin/docker <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ $# == 4 && "$1 $2 $3" == "pull --platform linux/amd64" && "$4" == "$UPDATE_ALIAS" ]]; then
+            "$UPDATE_DOCKER" pull --platform linux/amd64 "$UPDATE_CANDIDATE"
+            exec "$UPDATE_DOCKER" tag "$UPDATE_CANDIDATE" "$UPDATE_ALIAS"
+          fi
+          exec "$UPDATE_DOCKER" "$@"
+          SH
+          chmod +x bin/docker
+          export PATH="$work/bin:$PATH"
           docker pull --platform linux/amd64 "$previous"
           docker tag "$previous" "$image"
           docker run --pull never -d --name kogarasu --restart unless-stopped \
+            --cpus 1.25 --memory 256m \
             -p 127.0.0.1:18880:8080 -v "$work/cases:/data/cases" \
             -v kogarasu-update-test-plugins:/data/plugins \
             --mount "type=bind,source=$work/imports,target=/data/import-destinations/Invest" "$image"
@@ -517,12 +506,12 @@ jobs:
           curl -fsS --retry 8 --retry-all-errors http://127.0.0.1:18880/health | jq -e '.status == "ok"'
           old_case=$(curl -fsS -H 'Content-Type: application/json' -d '{"name":"Update check"}' http://127.0.0.1:18880/api/cases | jq -er .id)
           docker exec --user 10001 kogarasu python -c 'from pathlib import Path; Path("/data/import-destinations/Invest/update-check").write_text("preserved"); Path("/data/plugins/update-check").write_text("preserved")'
-          curl -fsSLo kogarasu-update.sh --retry 5 --retry-all-errors \
-            https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh
+          cp "$GITHUB_WORKSPACE/deploy/host/update.sh" kogarasu-update.sh
           bash kogarasu-update.sh
           updated=$(docker inspect --format '{{.Id}}' kogarasu)
           if [[ "$PREVIOUS" != "$EXPECTED" ]]; then [[ "$updated" != "$old" ]]; fi
           [[ $(docker inspect --format '{{.Image}}' kogarasu) == "$(docker image inspect --format '{{.Id}}' "$repository@$EXPECTED")" ]]
+          [[ $(docker inspect --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}' kogarasu) == '1250000000 268435456' ]]
           curl -fsS --retry 8 --retry-all-errors http://127.0.0.1:18880/health | jq -e '.status == "ok"'
           curl -fsS "http://127.0.0.1:18880/api/cases/$old_case" | jq -e '.name == "Update check"'
           docker exec --user 10001 kogarasu python -c 'from pathlib import Path; assert Path("/data/import-destinations/Invest/update-check").read_text() == "preserved"; assert Path("/data/plugins/update-check").read_text() == "preserved"'
@@ -540,7 +529,7 @@ jobs:
             curl -fsS "http://127.0.0.1:18880/static/$file" | cmp "$GITHUB_WORKSPACE/src/fireblade/web/static/$file" -
           done
           docker exec kogarasu python -c 'from fireblade.web.observation_context import columns, description; assert description(columns({"Channel": "Microsoft-Windows-PowerShell/Operational", "EventID": "4104"}), {}).startswith("PowerShell script block")'
-          curl -fsSLo kogarasu-update.sh https://raw.githubusercontent.com/23R0534ZXT/kogarasu/main/deploy/host/update.sh && bash kogarasu-update.sh
+          bash kogarasu-update.sh
           [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$updated" ]]
 
           # Two disposable Linux filesystems exercise interactive discovery and binding.
@@ -565,6 +554,7 @@ jobs:
           printf '%s %s\n' "${choices[@]}" | script -qec 'bash kogarasu-update.sh' /dev/null
           configured=$(docker inspect --format '{{.Id}}' kogarasu)
           [[ "$configured" != "$updated" ]]
+          [[ $(docker inspect --format '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}' kogarasu) == '1250000000 268435456' ]]
           menu=$(printf '\n' | script -qec 'bash kogarasu-update.sh' /dev/null)
           [[ "$menu" != *"$work/Partition"* && "$menu" != *"$work/Archive Drive"* ]]
           [[ $(docker inspect --format '{{.Id}}' kogarasu) == "$configured" ]]
@@ -573,3 +563,69 @@ jobs:
           printf 'Name,Value\nPartition,1\n' > "$work/evidence.csv"
           curl -fsS -F "file=@$work/evidence.csv" "http://127.0.0.1:18880/api/cases/$case_id/upload?destination=Partition" >/dev/null
           docker exec --user 10001 kogarasu python -c 'from pathlib import Path; import sys; root=Path("/data/import-destinations") / "Partition" / sys.argv[1]; assert any((root / "collections").glob("*/collection.json")); assert any((root / "evidence").glob("*/evidence.csv")); assert (root.parent.parent / "Invest" / "update-check").read_text() == "preserved"' "$case_id"
+
+  promote-release:
+    name: Promote the qualified Host and Driver and publish the release
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/container/v')
+    needs: [host, driver, offline, qualify-pair]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: host-container-release-promotion
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOST_DIGEST: ${{ needs.host.outputs.digest }}
+      DRIVER_DIGEST: ${{ needs.driver.outputs.digest }}
+      REVISION: ${{ needs.host.outputs.revision }}
+      STABLE: ${{ needs.host.outputs.stable }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote verified digests and make the draft public
+        shell: bash
+        run: |
+          set -euo pipefail
+          registry="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+          if [[ -n "$REVISION" ]]; then
+            version=${REVISION%-r*}
+            current=$(gh release view --json tagName --jq .tagName)
+            if [[ "$current" != "v$version" ]]; then
+              echo "The qualified revision remains available under its pinned revision tag."
+              exit 0
+            fi
+            bash scripts/promote_host_images.sh "$registry" "$HOST_DIGEST" "$DRIVER_DIGEST" "$version" "${version%.*}" latest
+            exit 0
+          fi
+
+          tag="$GITHUB_REF_NAME"
+          version=${tag#v}
+          package="kogarasu-offline-$tag-linux-amd64.tar.gz"
+          release=$(gh release view "$tag" --json isDraft,assets)
+          jq -e --arg package "$package" '.assets as $assets |
+            all([$package, ($package + ".sha256")][]; . as $name |
+              $assets | any(.name == $name and .state == "uploaded"))' <<< "$release"
+          tags=("$version")
+          latest=false
+          if [[ "$STABLE" == true ]]; then
+            published=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
+              --jq '.[] | .tagName | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))')
+            current=$(sort -V <<< "$published" | tail -n 1)
+            if [[ -z "$current" || $(printf '%s\n' "$current" "$tag" | sort -V | tail -n 1) == "$tag" ]]; then
+              latest=true
+              tags+=("${version%.*}" latest)
+            fi
+          fi
+          bash scripts/promote_host_images.sh "$registry" "$HOST_DIGEST" "$DRIVER_DIGEST" "${tags[@]}"
+          if [[ $(jq -r .isDraft <<< "$release") == true ]]; then
+            gh release edit "$tag" --draft=false --latest="$latest"
+          fi
+          gh release view "$tag" --json url --jq .url

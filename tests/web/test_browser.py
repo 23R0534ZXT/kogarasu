@@ -610,7 +610,7 @@ def test_every_shortcut_a_menu_announces_is_wired(page):
         "palette": ("Control+k", "#palette-modal.show"),
     }
     for act, (combination, result) in expected.items():
-        assert act in announced, f"{act} no longer announces its shortcut"
+        assert announced[act].lower() == combination.replace("Control", "Ctrl").lower()
         page.keyboard.press(combination)
         page.wait_for_selector(result, timeout=5000)
         page.keyboard.press("Escape")

@@ -599,6 +599,30 @@ def test_upload_resumes_at_acknowledged_offset_after_reopen(tmp_path):
     assert len(list(tmp_path.rglob("*.data"))) == 1
 
 
+def test_upload_completion_retries_removal_of_the_staging_link(tmp_path, monkeypatch):
+    store = memory_sources.MemorySources(tmp_path)
+    token = store.begin_upload("capture.raw", "linux", len(PAYLOAD))["id"]
+    store.write_upload(token, 0, [PAYLOAD])
+    unlink = memory_sources.os.unlink
+
+    def interrupted(path, *args, **kwargs):
+        if path == token + ".upload":
+            raise OSError("temporary staging cleanup failure")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as disabled:
+        disabled.setattr(memory_sources.os, "unlink", interrupted)
+        with pytest.raises(OSError, match="temporary staging cleanup failure"):
+            store.complete_upload(token)
+    source = store.get_upload(token)["source"]
+    payload = store.source_path(source["id"])
+    assert payload.stat().st_nlink == 2
+    assert store.complete_upload(token) == source
+    assert not list(tmp_path.rglob(token + ".upload"))
+    assert payload.stat().st_nlink == 1
+    assert store.remove_source(source["id"]) == source
+
+
 def test_interrupted_chunk_rolls_back_to_previous_offset(tmp_path):
     def interrupted():
         yield PAYLOAD[7:]

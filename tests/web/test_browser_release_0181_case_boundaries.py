@@ -81,6 +81,48 @@ def _open(page, spec):
     expect(page.locator("#body tr[data-row]").first).to_be_visible()
 
 
+def test_delayed_client_details_cannot_fill_or_save_into_another_case(server, pair):
+    a, b = pair
+    endpoints = {spec["id"]: f"/api/cases/{spec['id']}/client" for spec in (a, b)}
+    with httpx.Client(base_url=server[0]) as client:
+        for spec in (a, b):
+            client.put(
+                endpoints[spec["id"]], json={"client": {"name": spec["name"]}}
+            ).raise_for_status()
+        previous = client.get(endpoints[a["id"]]).raise_for_status().json()
+        with browser_page(server[0], a["name"]) as page:
+            pending = []
+
+            def delay(route):
+                if route.request.method == "GET":
+                    pending.append(route)
+                else:
+                    route.continue_()
+
+            page.route(f"**{endpoints[a['id']]}", delay)
+            page.locator("#tab-actions").click()
+            with page.expect_request(lambda request: request.url.endswith(endpoints[a["id"]])):
+                page.locator("#client-open").click()
+            assert len(pending) == 1
+            _open(page, b)
+            with page.expect_response(lambda response: response.url.endswith(endpoints[a["id"]])):
+                pending[0].fulfill(status=200, json=previous)
+            page.wait_for_load_state("networkidle")
+            expect(page.locator("#client-modal")).to_be_hidden()
+
+            page.locator("#tab-actions").click()
+            page.locator("#client-open").click()
+            expect(page.locator("#cm-name")).to_have_value(b["name"])
+            page.locator("#cm-name").fill("Updated second case client")
+            with page.expect_response(lambda response: response.request.method == "PUT") as saved:
+                page.locator("#client-save").click()
+            assert saved.value.url.endswith(endpoints[b["id"]]) and saved.value.ok
+        assert client.get(endpoints[a["id"]]).json()["client"]["name"] == a["name"]
+        assert (
+            client.get(endpoints[b["id"]]).json()["client"]["name"] == "Updated second case client"
+        )
+
+
 def _context(page, column, action):
     page.locator(f"#body tr[data-row='1'] [data-cell='{column}']").click(button="right")
     page.locator(f'#row-menu [data-act="{action}"]').click()

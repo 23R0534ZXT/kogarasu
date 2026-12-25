@@ -277,19 +277,25 @@ def test_archive_and_free_the_space_packs_the_case_outside_its_folder_and_restor
     assert page.locator("#body tr[data-row]").count() == ROWS
 
 
-def test_a_case_that_holds_its_originals_is_not_archived_and_the_refusal_is_in_english(page):
+def test_a_case_that_holds_its_originals_is_not_archived_and_the_refusal_is_in_english(page, server):
+    identifier = page.evaluate("state.openCase.id")
+    case = f"/api/cases/{identifier}"
+    source = server[1] / identifier / "originals" / "inventory.csv"
+    source.parent.mkdir()
+    content = b"Title,Value\nOriginal evidence,1\n"
+    source.write_bytes(content)
+    httpx.post(
+        server[0] + case + "/import", json={"source": str(source), "organization": "files"}, timeout=30
+    ).raise_for_status()
     _cases_tab(page)
-    # the open case's evidence lives outside its folder, so put an original inside to refuse
-    page.evaluate("state.selectedCase = state.openCase.id; renderCases();")
+    _row(page, page.inner_text("#casecombo-label")).click()
     page.once("dialog", lambda dialog: dialog.accept())
-    page.click('#cases-view [data-act="free-space"]')
-    page.wait_for_function(
-        "document.getElementById('status').innerText.length > 0 "
-        "&& !document.getElementById('status').innerText.startsWith('Ready')"
-    )
-    # whatever the outcome, no French reaches the analyst
-    for word in ("Des preuves", "Une source", "archive hors"):
-        assert word not in page.inner_text("#status")
+    with page.expect_response(server[0] + case + "/archive") as archived:
+        page.click('#cases-view [data-act="free-space"]')
+    assert archived.value.status == 400
+    page.wait_for_function("document.getElementById('status').innerText.includes('original source is inside the case')")
+    assert not _api(server, case).get("storage_archive")
+    assert source.read_bytes() == content
 
 
 def test_the_history_button_of_the_tab_opens_the_recovery_points(page):
@@ -321,6 +327,9 @@ def test_a_case_that_is_not_open_is_erased_from_the_list_and_only_its_certificat
     _cases_tab(page)
     page.wait_for_selector('#cases-body tr:has(td:text-is("Erase me from the list"))')
     opened = page.inner_text("#casecombo-label")
+    kept = page.evaluate("state.openCase.id")
+    certificates = server[1] / "certificates"
+    existing = set(certificates.glob("*.html"))
     _row(page, "Erase me from the list").click()
     page.click('#cases-view [data-act="destroy-case"]')
     page.wait_for_selector("#destroy-modal.show")
@@ -332,4 +341,9 @@ def test_a_case_that_is_not_open_is_erased_from_the_list_and_only_its_certificat
         "document.getElementById('status').innerText.startsWith('Case erased')", timeout=90000
     )
     assert not (server[1] / identifier).exists(), "the folder of the case is gone"
-    assert opened  # the other case was opened to show its inventory, and was not the one erased
+    assert page.inner_text("#casecombo-label") == opened
+    assert (server[1] / kept / "case.json").is_file()
+    [certificate] = set(certificates.glob("*.html")) - existing
+    text = certificate.read_text(encoding="utf-8")
+    assert "Evidence destruction certificate" in text and "A. Analyst" in text
+    assert "Erase me from the list" in text and identifier in text

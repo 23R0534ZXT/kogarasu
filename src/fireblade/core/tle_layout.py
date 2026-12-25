@@ -134,6 +134,7 @@ def read_tle_layout(path, headers):
     columns = []
     style_columns = []
     warnings = []
+    numeric_columns = set()
     if profile:
         from fireblade.core.profiles import profile_view
 
@@ -209,10 +210,13 @@ def read_tle_layout(path, headers):
             raise ValueError(f"Intervalle de groupe non traduit : {interval}")
         if interval not in ("Value", "Default"):
             view.group_intervals[str(index)] = mapping[interval]
-        for prop in node.iter("property"):
-            if prop.get("name") == "FormatType" and (prop.text or "") == "DateTime":
-                if index not in view.timestamp_columns:
-                    view.timestamp_columns.append(index)
+        formats = {
+            prop.text for prop in node.iter("property") if prop.get("name") == "FormatType"
+        }
+        if "DateTime" in formats and index not in view.timestamp_columns:
+            view.timestamp_columns.append(index)
+        if "Numeric" in formats:
+            numeric_columns.add(index)
     if not columns or len({c["column"] for c in columns}) != len(columns):
         raise ValueError("Disposition sans colonnes reconnues ou avec doublons")
     view.groups = [
@@ -227,7 +231,11 @@ def read_tle_layout(path, headers):
     view.sorts = [
         SortKey(
             c["column"],
-            "timestamp" if c["column"] in view.timestamp_columns else "text",
+            "timestamp"
+            if c["column"] in view.timestamp_columns
+            else "number"
+            if c["column"] in numeric_columns
+            else "text",
             c["sort"] == "Descending",
         )
         for c in sorted(columns, key=lambda c: c["sort_index"])
@@ -254,6 +262,9 @@ def read_tle_layout(path, headers):
         active = text(root, "ActiveFilterString") or text(root, "FilterString")
         if active:
             view.expression = expression(active)
+    history = properties(root).get("MRUFiltersInfo")
+    if history is not None and len(history):
+        warnings.append("Historique des filtres Timeline Explorer non repris.")
     view.search = text(root, "FindFilterText")
     summary_indices = []
     summary_tags = {}

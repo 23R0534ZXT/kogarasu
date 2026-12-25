@@ -58,3 +58,20 @@ def test_wrapping_is_by_width_so_capitals_do_not_overrun():
     for line in wrap_width(token, 100, 8.5):
         assert _width(line, 8.5) <= 100
     assert "".join(wrap_width(token, 100, 8.5)) == token
+
+
+def test_wide_table_label_wraps_before_the_next_column(tmp_path):
+    label = "W" * 60
+    target = text_pdf(f"<table><tr><td>{label}</td><td>OK</td></tr></table>", tmp_path / "wide.pdf")
+    measured = []
+
+    def positioned(text, _ctm, tm, _font, size):
+        if text.strip():
+            measured.append((text.strip(), tm[4], tm[5], size))
+
+    pypdf.PdfReader(target).pages[0].extract_text(visitor_text=positioned)
+    west = [item for item in measured if set(item[0]) == {"W"}]
+    east = [item for item in measured if item[0] == "OK"]
+    assert "".join(item[0] for item in west) == label
+    assert len(east) == 1 and len({item[2] for item in west}) > 1
+    assert all(x + len(text) * 0.944 * size < east[0][1] for text, x, _y, size in west)

@@ -1,6 +1,6 @@
 """Case-local statistics from recorded memory results."""
 
-STATUSES = ("complete", "empty", "error", "timeout")
+STATUSES = ("complete", "empty", "partial", "error", "timeout")
 OPERATION_CATEGORIES = {"timeline": "Timeline", "yara": "YARA"}
 
 

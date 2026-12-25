@@ -274,6 +274,7 @@ def test_memory_indicator_descriptions_follow_provenance_and_survive_a_portable_
 
         first = attach(capture_a, description="First evidence note.\nSecond line.")
         initial = exported(capture_a)
+        global_initial = exported()
         assert initial["name"] == indicator["label"]
         assert initial["description"] == "First evidence note.\nSecond line."
         assert initial["created"] == initial["modified"] == initial["valid_from"]
@@ -281,8 +282,12 @@ def test_memory_indicator_descriptions_follow_provenance_and_survive_a_portable_
         assert attach(capture_b, description="Other evidence note.")["id"] == first["id"]
         at_b = exported()
         assert at_b["description"] == "Other evidence note."
-        assert at_b["id"] == initial["id"] and at_b["modified"] > initial["modified"]
-        assert exported(capture_a)["description"] == initial["description"]
+        assert at_b["id"] == global_initial["id"] and at_b["modified"] > initial["modified"]
+        from_a, from_b = exported(capture_a), exported(capture_b)
+        assert len({from_a["id"], from_b["id"], at_b["id"]}) == 3
+        assert from_a["id"] == initial["id"]
+        assert from_a["description"] == initial["description"]
+        assert from_b["description"] == at_b["description"]
 
         attach(capture_a)
         attach(capture_a, description="")
@@ -294,7 +299,7 @@ def test_memory_indicator_descriptions_follow_provenance_and_survive_a_portable_
         assert latest["description"] == "Revised first evidence note."
         assert latest["modified"] > at_b["modified"]
         assert [latest[key] for key in ("id", "created", "valid_from", "name", "pattern")] == [
-            initial[key] for key in ("id", "created", "valid_from", "name", "pattern")
+            global_initial[key] for key in ("id", "created", "valid_from", "name", "pattern")
         ]
         assert exported(capture_b)["description"] == at_b["description"]
 

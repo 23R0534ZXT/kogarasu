@@ -4,6 +4,11 @@ const caseInformation = (() => {
   let active;
   function current(request) { return active === request && panel.classList.contains("show"); }
 
+  function unavailable(info) {
+    const missing = info.unavailable_destinations || [];
+    return missing.length ? `Import storage unavailable: ${missing.join(", ")}.` : "";
+  }
+
   function show(receipts) {
     const list = $("case-info-archives");
     list.replaceChildren();
@@ -50,7 +55,7 @@ const caseInformation = (() => {
       $("case-info-analyst").disabled = false;
       show(info.archives);
       $("case-info-save").disabled = false;
-      $("case-info-status").textContent = "";
+      $("case-info-status").textContent = unavailable(info);
       $("case-info-analyst").focus();
     } catch (error) {
       if (current(request)) $("case-info-status").textContent = error.message;
@@ -68,7 +73,7 @@ const caseInformation = (() => {
       const saved = await api(request.path, {method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
       if (!current(request)) return;
       request.revision = saved.revision;
-      $("case-info-status").textContent = "Case information saved.";
+      $("case-info-status").textContent = ["Case information saved.", unavailable(saved)].filter(Boolean).join(" ");
     } catch (error) {
       if (current(request)) $("case-info-status").textContent = error.message;
     } finally {

@@ -48,7 +48,7 @@ def _json(path, digest=None, *, fingerprint=False):
     return (payload, hashlib.sha256(data).hexdigest()) if fingerprint else payload
 
 
-def _spelling(folder, value, aliases):
+def _spelling(folder, value, aliases, external=()):
     if not isinstance(value, str) or not value or "\0" in value:
         return None
     path = Path(value.replace("\\", "/"))
@@ -56,13 +56,14 @@ def _spelling(folder, value, aliases):
         path = Path(aliases[value])
     if not path.is_absolute():
         path = folder / path
-    return (
-        path if path.is_relative_to(folder) and ".." not in path.relative_to(folder).parts else None
-    )
+    for root in (folder, *external):
+        if path.is_relative_to(root) and ".." not in path.relative_to(root).parts:
+            return path
+    return None
 
 
-def _local(folder, value, aliases=None):
-    path = _spelling(folder, value, aliases or {})
+def _local(folder, value, aliases=None, external=()):
+    path = _spelling(folder, value, aliases or {}, external)
     if path is None or path.resolve() != path or not path.is_file():
         return None
     return path
@@ -86,12 +87,22 @@ class Source:
     digest: str
 
 
+def _record_name(folder, path, attached):
+    if path.is_relative_to(folder):
+        return path.relative_to(folder).as_posix()
+    for label, root in attached.items():
+        if path.is_relative_to(root):
+            # A URI distinguishes external sources from case-relative file names.
+            return f"destination://{label}/{path.relative_to(root).as_posix()}"
+    raise ValueError("The source is outside the case's registered import storage.")
+
+
 def _state(library, identifier):
     folder, case = _case(library, identifier)
     sources = {}
     notes = []
     if not case.get("session"):
-        return folder, sources, {}, "empty", notes
+        return folder, sources, {}, (), "empty", notes
     session = _local(folder, case["session"])
     if session is None:
         raise ValueError("The case session is unavailable.")
@@ -100,19 +111,23 @@ def _state(library, identifier):
         raise ValueError("Invalid case session.")
     aliases_path = _local(folder, "package-provenance.json")
     aliases = _json(aliases_path).get("relocation", {}) if aliases_path else {}
+    attached = library.import_storage.attached(folder)
+    external = tuple(attached.values())
     sparse_bytes = 0
     for group in ("documents", "closed"):
         for index, doc in enumerate(layout.get(group, [])):
             try:
                 info = doc["source"]
-                grid = _spelling(folder, doc["path"], aliases)
+                grid = _spelling(folder, doc["path"], aliases, external)
                 if grid is None:
                     raise ValueError
                 refs = info.get("row_sources")
                 if sparse(info):
                     named = Path(str(info["path"]).replace("\\", "/"))
-                    manifest = _local(folder, info["path"], aliases) or _local(
-                        folder, str(grid.parent.parent / "results" / named.parent.name / named.name)
+                    manifest = _local(folder, info["path"], aliases, external) or _local(
+                        folder,
+                        str(grid.parent.parent / "results" / named.parent.name / named.name),
+                        external=external,
                     )
                     if manifest is None:
                         raise ValueError
@@ -128,7 +143,7 @@ def _state(library, identifier):
                 first = 1
                 registered = []
                 for ref in refs:
-                    raw = _spelling(folder, ref["path"], aliases)
+                    raw = _spelling(folder, ref["path"], aliases, external)
                     count = ref["rows"]
                     if (
                         raw is None
@@ -153,13 +168,13 @@ def _state(library, identifier):
                 if first - 1 != info["rows"]:
                     raise ValueError
                 for link in registered:
-                    sources.setdefault(link.raw, link)
+                    sources.setdefault(_record_name(folder, link.raw, attached), link)
             except (OSError, ValueError, TypeError, KeyError):
                 notes.append(
                     "A case grid has missing or unverified source references. Its items were omitted."
                 )
-    version = f"{session.name}:{content_digest}"
-    return folder, sources, aliases, version, notes
+    version = f"{session.name}:{content_digest}:{sorted(attached)}"
+    return folder, sources, aliases, external, version, notes
 
 
 def _signature(secret, *parts):
@@ -363,8 +378,8 @@ def _matches_info(info, expected):
 
 
 @contextmanager
-def _verified(library, identifier, folder, source, aliases):
-    grid = _local(folder, source.document["path"], aliases)
+def _verified(library, identifier, folder, source, aliases, external):
+    grid = _local(folder, source.document["path"], aliases, external)
     if grid is None:
         raise ValueError("The registered grid is unavailable.")
     if grid != source.raw:
@@ -391,27 +406,27 @@ def _scan(library, identifier, secret, area, cursor):
         return {"areas": list(AREAS.values())}
     if area not in AREAS:
         raise HTTPException(404, "Unknown investigation area.")
-    folder, registry, aliases, version, notes = _state(library, identifier)
-    sources = list(registry.values())
+    folder, registry, aliases, external, version, notes = _state(library, identifier)
+    sources = list(registry.items())
     index, _, line = _position(secret, identifier, area, version, cursor)
     items = {"findings": [], "candidates": []}
     total = 0
     opened = 0
     budget = PAGE_ROWS
     while index < len(sources) and opened < PAGE_SOURCES and total < PAGE_MATCHES and budget > 0:
-        source = sources[index]
+        record, source = sources[index]
         stop = source.count
         try:
             # Skip incompatible plain grids using only their already-registered physical schema.
             expected = source.document["source"]
-            raw_grid = _spelling(folder, source.document["path"], aliases) == source.raw
+            raw_grid = _spelling(folder, source.document["path"], aliases, external) == source.raw
             if raw_grid and not _predicate(area, expected, _fields(expected))[0]:
                 index += 1
                 line = 1
                 continue
             opened += 1
             page = []
-            with _verified(library, identifier, folder, source, aliases) as (
+            with _verified(library, identifier, folder, source, aliases, external) as (
                 db,
                 info,
                 table,
@@ -421,7 +436,6 @@ def _scan(library, identifier, secret, area, cursor):
                 where, params = _predicate(area, info, fields)
                 if where and line <= source.count:
                     stop = min(source.count, line + budget - 1)
-                    record = source.raw.relative_to(folder).as_posix()
                     rows = _rows(
                         db,
                         info,
@@ -519,15 +533,19 @@ def _proof(library, identifier, secret, body):
         or len(token) != 64
     ):
         raise ValueError("Choose a source row from the checklist.")
-    folder, registry, aliases, _, _ = _state(library, identifier)
-    raw = _spelling(folder, record, {})
-    source = registry.get(raw)
-    if not source or not raw or raw.relative_to(folder).as_posix() != record or line > source.count:
+    folder, registry, aliases, external, _, _ = _state(library, identifier)
+    source = registry.get(record)
+    if not source or line > source.count:
         raise HTTPException(
             409, "This source is no longer registered in the case. Refresh the investigation area."
         )
     try:
-        with _verified(library, identifier, folder, source, aliases) as (db, info, table, stamp):
+        with _verified(library, identifier, folder, source, aliases, external) as (
+            db,
+            info,
+            table,
+            stamp,
+        ):
             if not hmac.compare_digest(token, _signature(secret, identifier, record, line, stamp)):
                 raise ValueError
             headers = info["headers"][:128]

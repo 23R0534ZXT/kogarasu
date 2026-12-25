@@ -79,6 +79,8 @@ def container_serving(root, image):
             f"{root.parent}:{root.parent}",
             "-e",
             "FIREBLADE_UPDATE_CHECK=off",
+            "-e",
+            "FIREBLADE_OFFLINE",
             image,
             "python",
             "-m",
@@ -130,12 +132,15 @@ def browser_page(url, case_name, width=1400, height=850, wait_rows=True):
 
     FIREBLADE_CHROMIUM points at a browser Playwright did not download itself.
     """
+    playwright = None
     try:
         playwright = sync_playwright().start()
         browser = playwright.chromium.launch(
             executable_path=os.environ.get("FIREBLADE_CHROMIUM") or None
         )
     except Exception as exc:  # noqa: BLE001 - no browser installed here
+        if playwright is not None:
+            playwright.stop()
         pytest.skip(f"no Chromium available: {exc}")
     page = browser.new_page(viewport={"width": width, "height": height})
     page.errors = []

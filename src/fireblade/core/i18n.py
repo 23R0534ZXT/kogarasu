@@ -21,9 +21,14 @@ from functools import lru_cache
 PLACEHOLDER = "{}"
 
 EN = {
+    "Confidentialité": "Confidentiality",
     "Date de découverte": "Discovery date",
     "Date et heure": "Date and time",
+    "Dernière trace confirmée": "Last confirmed trace",
     "Description, objectifs et périmètre": "Description, objectives and scope",
+    "Disponibilité": "Availability",
+    "Mesures de prévention": "Prevention measures",
+    "Première trace confirmée": "First confirmed trace",
     "Récapitulatif et contacts": "Summary and contacts",
     "Sévérité": "Severity",
     "Type d’incident": "Incident type",
@@ -90,6 +95,8 @@ EN = {
     "Analyse réouverte : {}": "Analysis reopened: {}",
     "Qu’est-ce qui a lancé {} ?": "What launched {}?",
     "Quête du lanceur de {} · {} · fenêtre ± {} min autour de {}": "Looking for what launched {} · {} · ± {} min window around {}",
+    "Quête du lanceur de {} · {} · de 30 min avant à 2 min après {}": "Looking for what launched {} · {} · from 30 min before to 2 min after {}",
+    "Quête du lanceur de {} · {} · sans limite horaire": "Looking for what launched {} · {} · without a time limit",
     "hôte non nommé": "host not named",
     "nom de l’ordinateur": "computer name",
     "Règles Hayabusa": "Hayabusa rules",
@@ -1991,8 +1998,9 @@ def lookup(text):
                 continue
             result = target
             for value in match.groups():
-                # The value is often a label of its own: translate it too.
-                result = result.replace(PLACEHOLDER, translate(value), 1)
+                # Translate nested interface labels while keeping evidence names.
+                shown = value if _path_value(value) else translate(value)
+                result = result.replace(PLACEHOLDER, shown, 1)
             return result
     return text
 
@@ -2000,6 +2008,15 @@ def lookup(text):
 def english(text):
     """English display text, whatever language is on: the reference form."""
     return lookup(text)
+
+
+_INLINE_PATH = re.compile(r"((?<!\S)(?:[A-Za-z]:[\\/]|[\\/]{1,2}|\.\.?[\\/])[^;\r\n]+)")
+_NAME_SUFFIX = re.compile(r"[^\s]\.[A-Za-z0-9][A-Za-z0-9_-]{0,15}$")
+
+
+def _path_value(value):
+    value = value.strip()
+    return bool(_INLINE_PATH.fullmatch(value) or _NAME_SUFFIX.search(value))
 
 
 def english_text(text):
@@ -2018,10 +2035,14 @@ def english_text(text):
         if inner != text.strip():
             result = text[: len(text) - len(text.lstrip())] + inner + text[len(text.rstrip()) :]
     # French typography puts a no-break space before a colon: phrases are written with a plain one.
-    result = result.replace("\u00a0", " ").replace("\u202f", " ")
-    for phrase in sorted(_PHRASES, key=len, reverse=True):
-        if phrase in result:
-            result = result.replace(phrase, _PHRASES[phrase])
+    pieces = _INLINE_PATH.split(result)
+    for index in range(0, len(pieces), 2):
+        phrase_text = pieces[index].replace("\u00a0", " ").replace("\u202f", " ")
+        for phrase in sorted(_PHRASES, key=len, reverse=True):
+            if phrase in phrase_text:
+                phrase_text = phrase_text.replace(phrase, _PHRASES[phrase])
+        pieces[index] = phrase_text
+    result = "".join(pieces)
     if " ; " in result:
         # An engine's reasons are joined with " ; ", each one a sentence of its own, and a template
         # that ends in a value swallows the sentences that follow it: what is still unknown is read

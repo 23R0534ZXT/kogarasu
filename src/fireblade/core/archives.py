@@ -728,9 +728,15 @@ def extract(
                     if remaining < 0:
                         raise ValueError("Archive member exceeds its declared size")
                     outgoing.write(block)
-            files.append(out)
             if member_times is not None:
-                member_times[out] = _recorded_times(member, zip_source)
+                try:
+                    member_times[out] = _recorded_times(member, zip_source)
+                except OSError as exc:
+                    member_times[out] = {"modified": None, "created": None, "accessed": None}
+                    problems.append(
+                        ArchiveMemberProblem(name, f"{name}: timestamps unavailable: {exc}")
+                    )
+            files.append(out)
         except OperationCancelled:
             if created:
                 out.unlink(missing_ok=True)

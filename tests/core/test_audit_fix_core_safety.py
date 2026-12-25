@@ -334,4 +334,7 @@ def test_ce23_journal_write_refusal_stops_receipt_processing_and_preserves_known
     assert (folder / "case.json").exists() and (folder / "extra.txt").exists()
     recovered, _ = case_destruction.read_journal(record["journal"])
     assert recovered["status"] == "partial"
-    assert all(item["state"] == "unknown" for item in recovered["files"])
+    assert sorted((item["relative"], item["state"]) for item in recovered["files"]) == [
+        ("case.json", "unknown"),
+        ("extra.txt", "unknown"),
+    ]

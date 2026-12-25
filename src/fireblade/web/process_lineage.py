@@ -1544,9 +1544,8 @@ def build(library, identifier, *, analysis=None, row_id=None, reference=None, pr
     scope = anchor.identity or anchor.creator
     planned = (2 * total if scope else 0) + 4 * total + 2
 
-    def update(phase, current, processed, message):
-        offset = 1 if phase == "creation" else checked + 2
-        done = offset + current
+    def update(_phase, current, processed, message):
+        done = checked + 1 + current
         progress(
             message,
             phase="scan",

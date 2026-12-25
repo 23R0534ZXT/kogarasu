@@ -469,10 +469,29 @@ def _restore_memory_directories(destination):
 
 def _memory_collection_paths(original_collections, portable_collections):
     paths = {}
-    for original, received in zip(original_collections, portable_collections, strict=True):
+    seen = set()
+    for received in portable_collections:
+        destination = PurePosixPath(safe_member(received["path"]))
+        # The portable directory number is the index in the original case.
+        # Missing collections keep their ordinal even though they are omitted.
+        if (
+            destination.parent != PurePosixPath("collections")
+            or not re.fullmatch(r"[0-9]+", destination.name)
+            or len(destination.name) > 10
+        ):
+            raise ValueError("Invalid collection reference in a memory package")
+        ordinal = int(destination.name)
+        if (
+            destination.name != f"{ordinal:04}"
+            or ordinal >= len(original_collections)
+            or ordinal in seen
+        ):
+            raise ValueError("Invalid collection reference in a memory package")
+        seen.add(ordinal)
+        original = original_collections[ordinal]
         old = PurePosixPath(original["path"].replace("\\", "/")).parts[-2:]
         if len(old) == 2 and old[0] == "collections":
-            paths[old] = PurePosixPath(safe_member(received["path"]))
+            paths[old] = destination
     return paths
 
 
@@ -550,9 +569,11 @@ def _recover_memory_publication(run, collection):
             results = [item for item in results if item.get("plugin_id") == expected]
         if len(results) != 1:
             return
+    statuses = {"complete", "empty", "error", "timeout"}
+    if operation == "timeline":
+        statuses.add("partial")
     if any(
-        item.get("attempt") != run["attempt"]
-        or item.get("status") not in {"complete", "empty", "error", "timeout"}
+        item.get("attempt") != run["attempt"] or item.get("status") not in statuses
         for item in results
     ):
         return
@@ -1259,12 +1280,21 @@ def verify_package(source, staging=None, max_bytes=None):
         if info.file_size > MAX_MANIFEST:
             raise ValueError(f"Manifeste limité à {MAX_MANIFEST} octets")
         manifest = json.loads(archive.read(info).decode("utf-8"))
-        if manifest.get("format") != "fireblade-case-package" or manifest.get("version") != 1:
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("format") != "fireblade-case-package"
+            or type(manifest.get("version")) is not int
+            or manifest.get("version") != 1
+        ):
             raise ValueError("Format d’archive de case inconnu")
-        files = manifest["files"]
-        if not isinstance(files, list) or len(files) > MAX_FILES:
+        files = manifest.get("files")
+        if (
+            not isinstance(files, list)
+            or len(files) > MAX_FILES
+            or any(not isinstance(item, dict) for item in files)
+        ):
             raise ValueError("Liste de fichiers invalide")
-        members = {safe_member(item["path"]) for item in files}
+        members = {safe_member(item.get("path")) for item in files}
         if len(members) != len(files) or members != {i.filename for i in infos} - {"manifest.json"}:
             raise ValueError("Fichiers absents, dupliqués ou non déclarés")
         total = 0
@@ -1331,8 +1361,10 @@ def import_package(library, source, *, max_bytes=None):
             members = {item["path"] for item in files}
             member_hashes = {item["path"]: item["sha256"] for item in files}
             _recovery_files(staging, member_hashes)
-            documents = manifest["documents"]
-            if not isinstance(documents, list):
+            documents = manifest.get("documents")
+            if not isinstance(documents, list) or any(
+                not isinstance(doc, dict) for doc in documents
+            ):
                 raise ValueError("Nombre d’analyses invalide")
             if len({doc["database"] for doc in documents}) != len(documents):
                 raise ValueError("Analyses dupliquées dans l’archive")
@@ -1345,7 +1377,12 @@ def import_package(library, source, *, max_bytes=None):
                 or not (0 <= active < open_count or (open_count == 0 and active == -1))
             ):
                 raise ValueError("Onglet actif invalide")
-            original = manifest["case"]
+            original = manifest.get("case")
+            if not isinstance(original, dict) or any(
+                not isinstance(original.get(key), str)
+                for key in ("name", "description", "environment", "status")
+            ):
+                raise ValueError("Description de case invalide dans le manifeste")
             created = library.create(
                 original["name"] + " (import)"
                 if len(original["name"]) <= 111

@@ -8,7 +8,10 @@ from fireblade.core.investigations import InvestigationLibrary
 from fireblade.web.service import Library
 
 
-def test_verified_chainsaw_result_is_a_separate_persistent_analysis(tmp_path, monkeypatch):
+@pytest.mark.parametrize("external", [False, True])
+def test_verified_chainsaw_result_is_a_separate_persistent_analysis(
+    tmp_path, monkeypatch, external
+):
     from fireblade.web import chainsaw
 
     root = tmp_path / "cases"
@@ -17,6 +20,9 @@ def test_verified_chainsaw_result_is_a_separate_persistent_analysis(tmp_path, mo
     (pack / "rules").mkdir(parents=True)
     (pack / "rules" / "test.yml").touch()
     (pack / "chainsaw").touch(mode=0o700)
+    volumes = tmp_path / "volumes"
+    (volumes / "External").mkdir(parents=True)
+    monkeypatch.setenv("FIREBLADE_IMPORT_STORAGE", str(volumes))
     library = Library(root, tools_root=pack.parent)
     folder = library.library.folder(identifier)
     evidence = folder / "sample.evtx"
@@ -26,7 +32,13 @@ def test_verified_chainsaw_result_is_a_separate_persistent_analysis(tmp_path, mo
         "sha256": hashlib.sha256(evidence.read_bytes()).hexdigest(),
         "tools": ["EvtxECmd"],
     }
-    collection = folder / "collections" / "0000"  # portable archives number their collections
+    collection = (
+        library.import_storage.folder(identifier, "External", create=True)
+        / "collections"
+        / "import-evtx"
+        if external
+        else folder / "collections" / "0000"  # Older portable archives number collections.
+    )
     collection.mkdir(parents=True)
     (collection / "collection.json").write_text(json.dumps({"files": [item]}))
 

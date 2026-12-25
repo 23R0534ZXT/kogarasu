@@ -135,6 +135,18 @@ def test_neighbor_cap_keeps_anchor_and_reports_truncation(context_collection):
     assert any(r["Relation à l’alerte"] == "Événement de l’alerte" for r in context_rows(result))
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [dict(Timestamp="2026-11-02T10:01:01Z"), dict(Channel="Security")],
+)
+def test_record_id_does_not_override_a_conflicting_clock_or_channel(context_collection, fields):
+    collection, alert = context_collection
+    result = build_context(collection, {**alert, **fields}, "alerts.timeline", 1)
+    assert result["association"] == "unresolved" and result["references"] == 0
+    assert any("incompatible" in reason for reason in result["notes"])
+    assert all(r["Relation à l’alerte"] == "Proximité temporelle" for r in context_rows(result))
+
+
 @pytest.mark.parametrize("record", ["999", "999 ¦ 1000"])
 def test_unknown_record_is_never_marked_as_matched(context_collection, record):
     collection, alert = context_collection
@@ -278,8 +290,9 @@ def test_context_window_handles_calendar_boundaries(context_collection, timestam
     collection, alert = context_collection
     alert["Timestamp"] = timestamp
     result = build_context(collection, alert, "alerts.timeline", 1)
-    assert result["references"] == 1
-    assert result["events"] == 1
+    assert result["references"] == 0
+    assert result["events"] == 0
+    assert result["association"] == "unresolved"
 
 
 def test_replaced_source_analysis_cannot_be_reported_as_exact(context_collection):

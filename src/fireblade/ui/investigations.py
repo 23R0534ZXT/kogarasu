@@ -510,6 +510,10 @@ class InvestigationMixin:
             self.ioc_panel.reset_workspace()
         if getattr(self, "coverage_panel", None):
             self.coverage_panel.reset_workspace()
+        if getattr(self, "search_panel", None):
+            self.search_panel.reset_workspace()
+            self.search_dock.hide()
+        self.search.clear()
         self.clear_context_preview()
         self.release_investigation_lease()
         self.documents = []
