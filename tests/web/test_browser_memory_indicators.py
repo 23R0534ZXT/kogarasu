@@ -261,11 +261,22 @@ def test_memory_cell_tracks_the_original_column_and_the_native_ioc_pivots_back(s
         page.get_by_role("tab", name="Memory", exact=True).click()
         page.get_by_role("button", name="Open File records", exact=True).click()
         page.locator("#body").get_by_role("cell", name=target, exact=True).click(button="right")
-        page.locator("#row-menu").get_by_role("button", name="Add as indicator", exact=True).click()
+        proof_path = f"{httpx.URL(case).path}/timeline/row/{grid['index']}/2"
+        with page.expect_response(
+            lambda response: (
+                response.request.method == "GET" and httpx.URL(response.url).path == proof_path
+            )
+        ) as verified:
+            page.locator("#row-menu").get_by_role(
+                "button", name="Add as indicator", exact=True
+            ).click()
+        response = verified.value
+        assert response.ok, response.text()
+        assert httpx.URL(response.url).params["recorded_path"] == grid["recorded_path"]
+        proof = response.json()
+        assert proof["values"][proof["columns"].index("Source File Path")] == target
         dialog = page.get_by_role("dialog", name="Track memory indicator")
-        expect(dialog.get_by_label("Indicator value", exact=True)).to_have_value(
-            target, timeout=1500
-        )
+        expect(dialog.get_by_label("Indicator value", exact=True)).to_have_value(target)
         expect(dialog.get_by_label("Indicator value", exact=True)).not_to_be_editable()
         dialog.get_by_label("Indicator type", exact=True).select_option("file-path")
         dialog.get_by_role("button", name="Track", exact=True).click()

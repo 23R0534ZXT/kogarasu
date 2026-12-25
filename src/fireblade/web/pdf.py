@@ -415,7 +415,7 @@ def _layout(blocks):
                         segment(header_cells, 0, lines, True)
 
             def draw(row, head=False):
-                cells = wrapped(row)
+                cells = wrapped(row, bold=head)
                 total = max(map(len, cells))
                 start = 0
                 # Keep ordinary short rows together; a row taller than a page

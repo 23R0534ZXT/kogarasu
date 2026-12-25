@@ -75,3 +75,25 @@ def test_wide_table_label_wraps_before_the_next_column(tmp_path):
     assert "".join(item[0] for item in west) == label
     assert len(east) == 1 and len({item[2] for item in west}) > 1
     assert all(x + len(text) * 0.944 * size < east[0][1] for text, x, _y, size in west)
+
+
+def test_first_table_header_wraps_with_bold_widths(tmp_path):
+    label = "w" * 34
+    markup = (
+        f"<table><tr><th style='width:21%'>{label}</th><th style='width:79%'>Notes</th></tr>"
+        "<tr><td>Reviewed</td><td>Evidence</td></tr></table>"
+    )
+    target = text_pdf(markup, tmp_path / "header.pdf")
+    fragments = []
+
+    def positioned(text, _ctm, tm, _font, size):
+        line = text.strip()
+        if line:
+            fragments.append((line, tm[4], tm[5], size))
+
+    visible = pypdf.PdfReader(target).pages[0].extract_text(visitor_text=positioned)
+    wrapped = [fragment for fragment in fragments if set(fragment[0]) == {"w"}]
+    (notes,) = [fragment for fragment in fragments if fragment[0] == "Notes"]
+    assert "".join(text for text, *_ in wrapped) == label
+    assert all(x + len(text) * 0.778 * size < notes[1] for text, x, _, size in wrapped)
+    assert "Reviewed" in visible and "Evidence" in visible
